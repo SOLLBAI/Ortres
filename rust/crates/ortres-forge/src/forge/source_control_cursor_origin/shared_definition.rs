@@ -8,6 +8,11 @@
 //! `icon` (#2001) ports; `projectChangeRequestHost` is reimplemented locally.
 
 use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use crate::forge::source_control_core::shared_definition::http_url::command_pattern;
 
 /// Origin's git host; its browser pages live under `cursor.com/codebase` instead.
 pub const CURSOR_ORIGIN_GIT_HOST: &str = "origin.cursor.com";
@@ -148,14 +153,9 @@ impl Definition {
     }
 
     pub fn is_change_request_close_command(&self, input: &str) -> bool {
-        // /\borigin\s+pr\s+(?:merge|close)\b/u
-        let words: Vec<&str> = input.split_whitespace().collect();
-        words.windows(3).any(|window| {
-            window[0].eq_ignore_ascii_case("origin")
-                && window[1].eq_ignore_ascii_case("pr")
-                && (window[2].eq_ignore_ascii_case("merge")
-                    || window[2].eq_ignore_ascii_case("close"))
-        })
+        CHANGE_REQUEST_CLOSE_COMMAND
+            .as_ref()
+            .is_some_and(|pattern| pattern.is_match(input))
     }
 
     pub fn author_profile_url(&self) -> Option<&'static str> {
@@ -256,6 +256,10 @@ fn is_change_request_in_project_repository(
         .unwrap_or("");
     identity_repository.eq_ignore_ascii_case(&link.repository)
 }
+
+/// `changeRequestCloseCommand`.
+pub static CHANGE_REQUEST_CLOSE_COMMAND: LazyLock<Option<Regex>> =
+    LazyLock::new(|| command_pattern(r"\borigin\s+pr\s+(?:merge|close)\b"));
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]

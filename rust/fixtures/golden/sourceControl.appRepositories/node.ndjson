@@ -1,0 +1,2 @@
+{"name": "app/forgejo/repositories", "payload": {"provider": "forgejo", "host": "127.0.0.1:<PORT>"}, "exit": {"ok": {"repositories": []}}}
+{"name": "app/gitlab/repositories", "payload": {"provider": "gitlab", "host": "gitlab.localhost"}, "exit": {"ok": {"repositories": []}}}

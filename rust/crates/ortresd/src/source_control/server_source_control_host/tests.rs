@@ -494,6 +494,31 @@ async fn keeps_git_from_opening_a_folder_laid_out_as_a_bare_repository() {
 }
 
 #[tokio::test]
+async fn gives_a_child_the_servers_environment_and_not_only_this_processs() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut environment: HashMap<String, String> = std::env::vars().collect();
+    environment.insert("ORTRES_TEST_INHERITED".to_string(), "server".to_string());
+    let processes = VcsProcess::new(PLATFORM, environment);
+    // A shell alias prints what git's own environment holds, on every platform.
+    let probe = input(
+        "git",
+        &[
+            "-c",
+            "alias.probe=!echo \"[$ORTRES_TEST_INHERITED]\"",
+            "probe",
+        ],
+        &dir.path().to_string_lossy(),
+    );
+    let output = processes.run(probe.clone()).await.expect("run");
+    assert_eq!(output.stdout.trim(), "[server]");
+
+    let mut removed = probe;
+    removed.env = Some(HashMap::from([("ORTRES_TEST_INHERITED".to_string(), None)]));
+    let output = processes.run(removed).await.expect("run");
+    assert_eq!(output.stdout.trim(), "[]");
+}
+
+#[tokio::test]
 async fn retains_spawn_causes_without_the_arguments() {
     let dir = tempfile::tempdir().expect("tempdir");
     let error = processes()

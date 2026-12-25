@@ -14,6 +14,11 @@
 //! provider-definition ports.
 
 use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use crate::forge::source_control_core::shared_definition::http_url::command_pattern;
 
 pub const TANSTACK_SOURCE_HOST: &str = "source.tanstack.com";
 
@@ -295,25 +300,15 @@ impl Definition {
     }
 
     pub fn is_change_request_close_command(&self, input: &str) -> bool {
-        // /\bsrc\s+pr\s+(?:merge|close)\b/u
-        let words: Vec<&str> = input.split_whitespace().collect();
-        words.windows(3).any(|window| {
-            window[0].eq_ignore_ascii_case("src")
-                && window[1].eq_ignore_ascii_case("pr")
-                && (window[2].eq_ignore_ascii_case("merge")
-                    || window[2].eq_ignore_ascii_case("close"))
-        })
+        CHANGE_REQUEST_CLOSE_COMMAND
+            .as_ref()
+            .is_some_and(|pattern| pattern.is_match(input))
     }
 
     pub fn is_change_request_create_command(&self, input: &str) -> bool {
-        // /\bsrc\s+pr\s+(?:create|new)\b/u
-        let words: Vec<&str> = input.split_whitespace().collect();
-        words.windows(3).any(|window| {
-            window[0].eq_ignore_ascii_case("src")
-                && window[1].eq_ignore_ascii_case("pr")
-                && (window[2].eq_ignore_ascii_case("create")
-                    || window[2].eq_ignore_ascii_case("new"))
-        })
+        CHANGE_REQUEST_CREATE_COMMAND
+            .as_ref()
+            .is_some_and(|pattern| pattern.is_match(input))
     }
 
     pub fn author_profile_url(&self, login: &str) -> Option<String> {
@@ -589,6 +584,14 @@ fn encode_uri_component(value: &str) -> String {
     out
 }
 
+/// `changeRequestCloseCommand`.
+pub static CHANGE_REQUEST_CLOSE_COMMAND: LazyLock<Option<Regex>> =
+    LazyLock::new(|| command_pattern(r"\bsrc\s+pr\s+(?:merge|close)\b"));
+
+/// `changeRequestCreateCommand`; `new` is the CLI's alias for `create`.
+pub static CHANGE_REQUEST_CREATE_COMMAND: LazyLock<Option<Regex>> =
+    LazyLock::new(|| command_pattern(r"\bsrc\s+pr\s+(?:create|new)\b"));
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
@@ -712,6 +715,8 @@ mod tests {
         assert_eq!(helper.checkout_command(7), "src pr checkout 7");
         assert!(helper.is_change_request_close_command("src pr merge 7"));
         assert!(helper.is_change_request_create_command("src pr new --fill"));
+        assert!(helper.is_change_request_create_command("(src pr create)"));
+        assert!(!helper.is_change_request_create_command("SRC PR CREATE"));
         assert!(!helper.is_change_request_close_command("src pr checkout 7"));
         assert_eq!(helper.change_request_actions().len(), 9);
         assert_eq!(

@@ -1,0 +1,27 @@
+[
+  {
+    "name": "issues/ok/react",
+    "method": "issues.react",
+    "payload": {
+      "projectId": "p-ok",
+      "tracker": "forgejo",
+      "scope": "owner/ok",
+      "key": "1",
+      "content": "heart",
+      "reacted": true
+    }
+  },
+  {
+    "name": "issues/ok/unreact-comment",
+    "method": "issues.react",
+    "payload": {
+      "projectId": "p-ok",
+      "tracker": "forgejo",
+      "scope": "owner/ok",
+      "key": "1",
+      "subjectId": "11",
+      "content": "heart",
+      "reacted": false
+    }
+  }
+]

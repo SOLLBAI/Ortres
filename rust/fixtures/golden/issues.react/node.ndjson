@@ -1,0 +1,2 @@
+{"name": "issues/ok/react", "payload": {"projectId": "p-ok", "tracker": "forgejo", "scope": "owner/ok", "key": "1", "content": "heart", "reacted": true}, "exit": {"ok": null}}
+{"name": "issues/ok/unreact-comment", "payload": {"projectId": "p-ok", "tracker": "forgejo", "scope": "owner/ok", "key": "1", "subjectId": "11", "content": "heart", "reacted": false}, "exit": {"ok": null}}

@@ -22,6 +22,7 @@ use futures::{FutureExt, SinkExt, StreamExt, TryStreamExt, future, stream};
 use ortres_orchestration::event_store_sql::SqlOrchestrationEventStore;
 use ortres_orchestration::sql_client::SqlClient;
 use ortres_protocol::{Failure, Router, ServerOptions, serve_connection};
+use ortres_shared::host_process::repaired_environment;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
@@ -31,6 +32,7 @@ use tokio::net::TcpListener;
 pub const URL_ENV: &str = "ORTRES_ORTRESD_URL";
 const PATH: &str = "/internal";
 const PING: &str = "internal.ping";
+const HOST_ENVIRONMENT: &str = "internal.host.environment";
 const TICKS: &str = "internal.ticks";
 const STREAM_BRANCH_STATUS: &str = "internal.vcs.streamBranchStatus";
 const REFRESH_BRANCH_STATUS: &str = "internal.vcs.refreshBranchStatus";
@@ -91,6 +93,20 @@ struct Internal {
     read_store: Arc<OnceLock<Arc<crate::db::Store>>>,
     live_threads: LiveThreads,
     effect_schedule: Arc<Schedule>,
+}
+
+/// Takes what Node repaired in its own environment. The values are never logged or echoed.
+fn receive_environment(payload: &Value) -> Result<Value, Failure> {
+    let variables = payload.get("variables").and_then(Value::as_object);
+    let Some(variables) = variables else {
+        return Err(Failure::Die(json!("Expected variables")));
+    };
+    repaired_environment().replace(
+        variables.iter().filter_map(|(name, value)| {
+            value.as_str().map(|value| (name.clone(), value.to_owned()))
+        }),
+    );
+    Ok(Value::Null)
 }
 
 pub async fn serve(
@@ -531,6 +547,9 @@ fn router(
             future::ready(Ok(Value::Null)).boxed()
         })
         .unary(PING, |_, _| async { Ok(json!("pong")) }.boxed())
+        .unary(HOST_ENVIRONMENT, |payload, _| {
+            future::ready(receive_environment(&payload)).boxed()
+        })
         .stream(TICKS, |payload, _| {
             let Some(count) = payload.get("count").and_then(Value::as_u64) else {
                 let defect = json!("Expected a non-negative integer\n  at [\"count\"]");
@@ -925,6 +944,24 @@ mod tests {
                 Err(CallError::Die(json!(format!("Invalid payload for {tag}"))))
             );
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn keeps_the_variables_node_repaired() -> Result<(), String> {
+        let lifecycle = crate::server_lifecycle_events::layer();
+        let url = listen_with_lifecycle(Arc::default(), lifecycle)
+            .await
+            .map_err(|e| e.to_string())?;
+        let client = connect(&url, Some("secret")).await?;
+        // A variable no other test reads: the copy is shared by the whole test program.
+        let send = json!({ "variables": { "FNM_DIR": "/fnm", "OTHER": "ignored" } });
+        assert_eq!(client.call(HOST_ENVIRONMENT, send).await, Ok(Value::Null));
+        assert_eq!(
+            repaired_environment().variables(),
+            [("FNM_DIR".to_owned(), "/fnm".to_owned())]
+        );
+        repaired_environment().replace([]);
         Ok(())
     }
 

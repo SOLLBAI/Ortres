@@ -1,0 +1,2 @@
+{"name": "issues/ok/templates", "payload": {"projectId": "p-ok", "tracker": "forgejo", "scope": "owner/ok"}, "exit": {"ok": {"templates": [{"key": ".forgejo/ISSUE_TEMPLATE/bug.md", "name": "Bug", "about": "A bug", "title": "bug: ", "body": "Steps", "labels": ["bug"], "assignees": []}], "blankIssuesEnabled": true}}}
+{"name": "golden/templates-unknown-project", "payload": {"projectId": "p-none", "tracker": "forgejo", "scope": "owner/ok"}, "exit": {"err": [{"_tag": "Fail", "error": {"_tag": "IssueUnavailableError", "reason": "tracker-unsupported"}}]}}

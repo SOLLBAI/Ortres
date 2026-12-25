@@ -1,4 +1,5 @@
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -6,6 +7,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -69,6 +71,8 @@ import {
   VcsStatusStreamEvent,
   VcsStatusSubscriptionInput,
 } from "@ortres/contracts";
+
+import { environmentRefreshes, readRepairedEnvironment } from "../os-jank.ts";
 
 /** `GitRemoteStatusDetails` (apps/server/src/vcs/GitVcsDriver.ts), in its key order. */
 export const GitRemoteStatusDetails = Schema.Struct({
@@ -359,6 +363,11 @@ export class OrtresdAcpRegistryRpcs extends RpcGroup.make(
  */
 export class OrtresdInternalRpcs extends RpcGroup.make(
   Rpc.make("internal.ping", { success: Schema.Literal("pong") }),
+  // ortresd cannot repair its own PATH: see `fixPath` in os-jank.ts.
+  Rpc.make("internal.host.environment", {
+    payload: { variables: Schema.Record(Schema.String, Schema.String) },
+    success: Schema.Null,
+  }),
   Rpc.make("internal.orchestration.planThreadCreate", {
     payload: ThreadCreatePlanInput,
     success: OrchestrationV2DomainEventJson,
@@ -557,6 +566,23 @@ export const layer = (options: {
     OrtresdInternal,
     Effect.gen(function* () {
       const client = yield* makeClient;
+      const env = yield* HostProcess.Environment;
+      // Subscribed before the first send, so a refresh during it is not missed.
+      const refreshes = yield* PubSub.subscribe(environmentRefreshes);
+      yield* Effect.suspend(() =>
+        client["internal.host.environment"]({ variables: readRepairedEnvironment(env) }),
+      ).pipe(
+        Effect.timeout("10 seconds"),
+        // The cause is not logged: it can hold the values.
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Could not send the repaired environment to ortresd"),
+        ),
+        Effect.andThen(PubSub.take(refreshes)),
+        Effect.forever,
+        Effect.forkScoped,
+      );
       yield* client["internal.ping"]().pipe(
         Effect.timeout("10 seconds"),
         Effect.matchCauseEffect({

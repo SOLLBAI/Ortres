@@ -1,6 +1,7 @@
 //! Port of the `directoryPath` branch of `WorkspaceEntries.list`
 //! (apps/server/src/workspace/WorkspaceEntries.ts) and the error mapping in ws.ts.
 
+use ortres_shared::host_process::repaired_environment;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::io::Write;
@@ -358,6 +359,7 @@ fn check_ignore(
     }
     let mut command = Command::new(git?);
     command
+        .envs(repaired_environment().variables())
         .args([
             "-c",
             "core.fsmonitor=false",

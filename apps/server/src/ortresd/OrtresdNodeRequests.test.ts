@@ -20,6 +20,15 @@ import { VcsAutomaticFetchInterval } from "../vcs/VcsAutomaticFetchInterval.ts";
 import { VcsAutoPullPolicy } from "../vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
+import * as OrtresdAcpRegistry from "./OrtresdAcpRegistry.ts";
+import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
+import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
+import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
+import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
+import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ServerConfig from "../config.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as OrtresdNodeRequests from "./OrtresdNodeRequests.ts";
 
 type Subscription = Queue.Queue<OrtresdInternal.NodeRequest, Cause.Done>;
@@ -334,4 +343,53 @@ it.effect(
       failPull = true;
       assert.deepStrictEqual(yield* pull(["/enabled"]), { attempted: true, pulled: false });
     }),
+);
+
+it.effect("the handlers ortresd's requests are served by include the publish refresh", () =>
+  Effect.gen(function* () {
+    const fake = yield* makeFakeOrtresd;
+    const published: Array<string> = [];
+    const registry = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const projects = yield* OrtresdProjectClones.OrtresdProjectClones;
+        yield* projects.register({
+          create: () => Effect.die("not asked"),
+          done: () => Effect.die("not asked"),
+          published: ({ cwd }) =>
+            Effect.sync(() => {
+              published.push(cwd);
+            }),
+        });
+      }),
+    ).pipe(Layer.provideMerge(OrtresdProjectClones.layer));
+    yield* Layer.build(
+      OrtresdNodeRequests.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerHandlerServices({}),
+            registry,
+            Layer.mock(TaskFolders.TaskFolders)({}),
+            ServerConfig.layerTest("/work/repo", { prefix: "ortres-node-requests-" }).pipe(
+              Layer.provideMerge(NodeServices.layer),
+            ),
+            OrtresdAcpRegistry.layer,
+            OrtresdCheckoutGuard.layer,
+            OrtresdUsagePlan.layer,
+            OrtresdWorkflowCheck.layer,
+            Layer.succeed(SourceControlBuiltInDrivers.SourceControlDrivers, []),
+            Layer.succeed(OrtresdInternal.OrtresdInternal, fake.client),
+          ),
+        ),
+      ),
+    );
+    const requests = yield* Queue.take(fake.subscriptions);
+    yield* Queue.offer(requests, {
+      id: 1,
+      tag: "sourceControlPublished",
+      payload: { cwd: "/work/repo" },
+    });
+    const answer = yield* Queue.take(fake.answers);
+    assert.strictEqual(answer.exit._tag, "Success");
+    assert.deepStrictEqual(published, ["/work/repo"]);
+  }).pipe(Effect.scoped),
 );

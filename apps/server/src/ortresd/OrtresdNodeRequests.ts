@@ -20,6 +20,7 @@ import * as OrtresdAcpRegistry from "./OrtresdAcpRegistry.ts";
 import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
 import * as OrtresdGitHubAppTokens from "./OrtresdGitHubAppTokens.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
+import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
 import * as OrtresdWorktreePlans from "./OrtresdWorktreePlans.ts";
@@ -248,6 +249,7 @@ export const layer = Layer.effectDiscard(
     OrtresdWorkflowCheck.makeHandlers,
     OrtresdAcpRegistry.makeHandlers,
     OrtresdGitHubAppTokens.makeHandlers,
+    OrtresdProjectClones.makeHandlers,
   ]).pipe(
     Effect.flatMap((groups) =>
       Effect.forkScoped(serve(Object.assign({}, ...groups) as NodeRequestHandlers)),

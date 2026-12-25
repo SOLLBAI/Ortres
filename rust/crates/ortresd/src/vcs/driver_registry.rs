@@ -4,6 +4,7 @@
 //! (`probeWorkTree`, `detectRepository`) and `VcsProcess.ts` (`run`) that detection goes through.
 //! `VcsProcess`'s permits are shared by all of the server's processes and are not taken here.
 
+use ortres_shared::host_process::repaired_environment;
 use std::ffi::OsString;
 use std::fmt;
 use std::future::Future;
@@ -402,7 +403,7 @@ async fn run_git(
 /// `VcsProcess.make` for Git commands, started with this process's environment.
 pub fn vcs_process() -> VcsProcessRun {
     Arc::new(|input| {
-        let inherited: Vec<_> = std::env::vars_os().collect();
+        let inherited = repaired_environment().merged(std::env::vars_os().collect::<Vec<_>>());
         let env = server_git_env(&inherited, &input.env, host_process::platform());
         run_git(input, env).boxed()
     })

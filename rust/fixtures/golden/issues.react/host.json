@@ -1,0 +1,66 @@
+[
+  {
+    "case": "issues/ok/react",
+    "client": "server",
+    "method": "POST",
+    "path": "/api/v1/repos/owner/ok/issues/1/reactions",
+    "body": {
+      "content": "heart"
+    },
+    "answer": {
+      "status": 201,
+      "type": "application/json",
+      "body": "{\"content\": \"heart\", \"user\": {\"login\": \"fake-user\", \"full_name\": \"Fake User\", \"avatar_url\": \"\"}}"
+    }
+  },
+  {
+    "case": "issues/ok/unreact-comment",
+    "client": "server",
+    "method": "DELETE",
+    "path": "/api/v1/repos/owner/ok/issues/comments/11/reactions",
+    "body": {
+      "content": "heart"
+    },
+    "answer": {
+      "status": 200,
+      "type": "application/json",
+      "body": "{\"content\": \"heart\", \"user\": {\"login\": \"fake-user\", \"full_name\": \"Fake User\", \"avatar_url\": \"\"}}"
+    }
+  },
+  {
+    "case": "issues/ok/list-search",
+    "client": "server",
+    "method": "GET",
+    "path": "/api/v1/user",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "type": "application/json",
+      "body": "{\"login\": \"fake-user\", \"full_name\": \"Fake User\", \"avatar_url\": \"\"}"
+    }
+  },
+  {
+    "case": "issues/ok/detail",
+    "client": "server",
+    "method": "GET",
+    "path": "/api/v1/repos/owner/ok",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "type": "application/json",
+      "body": "{\"full_name\": \"owner/ok\", \"permissions\": {\"push\": true, \"admin\": false}, \"archived\": false, \"has_issues\": true, \"allow_merge_commits\": true, \"allow_squash_merge\": true, \"allow_rebase\": true, \"allow_rebase_update\": true, \"default_delete_branch_after_merge\": false, \"clone_url\": \"http://127.0.0.1:<PORT>/owner/ok.git\", \"ssh_url\": \"git@127.0.0.1:owner/ok.git\", \"default_branch\": \"main\", \"html_url\": \"http://127.0.0.1:<PORT>/owner/ok\", \"private\": false}"
+    }
+  },
+  {
+    "case": "pulls/missing/comment",
+    "client": "server",
+    "method": "GET",
+    "path": "/api/v1/repos/owner/missing",
+    "body": null,
+    "answer": {
+      "status": 404,
+      "type": "application/json",
+      "body": "{\"message\": \"fake missing\"}"
+    }
+  }
+]

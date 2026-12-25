@@ -8,8 +8,11 @@ use crate::inference::latest_for_thread;
 use crate::list_entries;
 use crate::owned_tables::Caller;
 use crate::proxy::AppState;
+use crate::source_control::source_control_rpc::{self, SourceControlRpc};
+use crate::source_control::source_control_services::SourceControlServices;
 use crate::task_input::{Source, TaskWrite};
 use crate::team_workspace_service::WorkspaceWrite;
+use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt, stream};
 use ortres_fs::metadata::{EntryMetadata, get_metadata};
 use ortres_fs::read_file::{ReadFile, read_file};
@@ -270,6 +273,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(GET_THREAD_INFERENCE_STOP) => {
                         payload.is_some_and(crate::server_get_thread_inference_stop::is_valid_input)
                     }
+                    Some(tag) if is_issue_method(tag) || is_repository_method(tag) => {
+                        payload.is_some_and(Value::is_object)
+                    }
                     _ => false,
                 }
         }
@@ -520,6 +526,9 @@ fn read_file_json(answer: ReadFile) -> Result<Value, Failure> {
 
 /// Methods whose handler may hand its request back to Node.
 pub fn may_hand_back(tag: &str) -> bool {
+    if is_issue_method(tag) || is_repository_method(tag) {
+        return true;
+    }
     matches!(
         tag,
         READ_FILE
@@ -954,6 +963,8 @@ pub fn router(
     let subscribe_db = state.db.clone();
     let lifecycle = state.lifecycle.clone();
     let router = with_table_writes(Router::new(), &scopes, state);
+    let router = with_issues(router, &scopes, state.source_control.as_ref());
+    let router = with_repositories(router, &scopes, state.source_control_rpc.as_ref());
     with_environment_tools(router, &scopes, state)
         .stream(SUBSCRIBE_SERVER_LIFECYCLE, move |_, _| {
             if let Err(failure) = require_scope(&lifecycle_scopes, "orchestration:read") {
@@ -1850,6 +1861,81 @@ pub fn router(
 }
 
 /// The writes of `TaskService` and `TeamWorkspaceService`, to the tables ortresd owns.
+fn is_issue_method(tag: &str) -> bool {
+    crate::issue::issue_rpc::METHODS
+        .iter()
+        .any(|(method, _)| *method == tag)
+}
+
+/// Registered whatever the server can answer: without services every request goes back to Node.
+pub(crate) fn with_issues(
+    mut router: Router,
+    scopes: &Arc<Vec<String>>,
+    services: Option<&Arc<SourceControlServices>>,
+) -> Router {
+    for (tag, scope) in crate::issue::issue_rpc::METHODS {
+        let scopes = scopes.clone();
+        let services = services.cloned();
+        router = router.unary(tag, move |payload, _| match require_scope(&scopes, scope) {
+            Ok(()) => issue_answer(services.clone(), tag, payload),
+            Err(failure) => std::future::ready(Err(failure)).boxed(),
+        });
+    }
+    router
+}
+
+/// A frame of its own, so the router's closure holds only the box.
+fn issue_answer(
+    services: Option<Arc<SourceControlServices>>,
+    tag: &'static str,
+    payload: Value,
+) -> BoxFuture<'static, Result<Value, Failure>> {
+    async move {
+        let services = services.ok_or_else(hand_back)?;
+        services.issue_call(tag, payload).await
+    }
+    .boxed()
+}
+
+/// Publish stays with Node, which is not yet told to refresh after a publish ortresd made.
+pub(crate) fn repository_methods() -> impl Iterator<Item = (&'static str, &'static str)> {
+    source_control_rpc::METHODS
+        .into_iter()
+        .filter(|(method, _)| *method != "sourceControl.publishRepository")
+}
+
+fn is_repository_method(tag: &str) -> bool {
+    repository_methods().any(|(method, _)| method == tag)
+}
+
+pub(crate) fn with_repositories(
+    mut router: Router,
+    scopes: &Arc<Vec<String>>,
+    rpc: Option<&SourceControlRpc>,
+) -> Router {
+    for (tag, scope) in repository_methods() {
+        let scopes = scopes.clone();
+        let rpc = rpc.cloned();
+        router = router.unary(tag, move |payload, _| match require_scope(&scopes, scope) {
+            Ok(()) => repository_answer(rpc.clone(), tag, payload),
+            Err(failure) => std::future::ready(Err(failure)).boxed(),
+        });
+    }
+    router
+}
+
+fn repository_answer(
+    rpc: Option<SourceControlRpc>,
+    tag: &'static str,
+    payload: Value,
+) -> BoxFuture<'static, Result<Value, Failure>> {
+    async move {
+        let rpc = rpc.ok_or_else(hand_back)?;
+        source_control_rpc::call(tag, payload, &rpc).await
+    }
+    .boxed()
+}
+
 fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState) -> Router {
     for tag in [
         TASKS_CREATE,

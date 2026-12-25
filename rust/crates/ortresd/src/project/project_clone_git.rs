@@ -2,6 +2,7 @@
 //! callbacks, where dropping the run ends git and what it started.
 #![allow(dead_code)]
 
+use ortres_shared::host_process::repaired_environment;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -112,8 +113,12 @@ impl Drop for RunningGit {
 }
 
 fn environment(extra: Vec<(String, String)>) -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = std::env::vars_os()
+    let inherited: Vec<(String, String)> = std::env::vars_os()
         .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .collect();
+    let mut env: Vec<(String, String)> = repaired_environment()
+        .merged(inherited)
+        .into_iter()
         .filter(|(name, _)| {
             !REPOSITORY_SELECTORS
                 .iter()

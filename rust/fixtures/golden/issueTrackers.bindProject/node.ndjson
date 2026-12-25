@@ -1,0 +1,2 @@
+{"name": "issues/trackers-unbind", "payload": {"projectId": "p-ok", "binding": null}, "exit": {"ok": null}}
+{"name": "golden/bind-unknown-project", "payload": {"projectId": "p-none", "binding": null}, "exit": {"ok": null}}

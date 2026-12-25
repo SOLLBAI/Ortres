@@ -1,0 +1,62 @@
+[
+  {
+    "case": "issues/ok/templates",
+    "client": "server",
+    "method": "GET",
+    "path": "/api/v1/repos/owner/ok/issue_templates",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "type": "application/json",
+      "body": "[{\"file_name\": \".forgejo/ISSUE_TEMPLATE/bug.md\", \"name\": \"Bug\", \"about\": \"A bug\", \"title\": \"bug: \", \"content\": \"Steps\", \"labels\": [\"bug\"], \"assignees\": []}]"
+    }
+  },
+  {
+    "case": "issues/ok/templates",
+    "client": "server",
+    "method": "GET",
+    "path": "/api/v1/repos/owner/ok/issue_config",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "type": "application/json",
+      "body": "{\"blank_issues_enabled\": true}"
+    }
+  },
+  {
+    "case": "issues/ok/list-search",
+    "client": "server",
+    "method": "GET",
+    "path": "/api/v1/user",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "type": "application/json",
+      "body": "{\"login\": \"fake-user\", \"full_name\": \"Fake User\", \"avatar_url\": \"\"}"
+    }
+  },
+  {
+    "case": "issues/ok/detail",
+    "client": "server",
+    "method": "GET",
+    "path": "/api/v1/repos/owner/ok",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "type": "application/json",
+      "body": "{\"full_name\": \"owner/ok\", \"permissions\": {\"push\": true, \"admin\": false}, \"archived\": false, \"has_issues\": true, \"allow_merge_commits\": true, \"allow_squash_merge\": true, \"allow_rebase\": true, \"allow_rebase_update\": true, \"default_delete_branch_after_merge\": false, \"clone_url\": \"http://127.0.0.1:<PORT>/owner/ok.git\", \"ssh_url\": \"git@127.0.0.1:owner/ok.git\", \"default_branch\": \"main\", \"html_url\": \"http://127.0.0.1:<PORT>/owner/ok\", \"private\": false}"
+    }
+  },
+  {
+    "case": "pulls/missing/comment",
+    "client": "server",
+    "method": "GET",
+    "path": "/api/v1/repos/owner/missing",
+    "body": null,
+    "answer": {
+      "status": 404,
+      "type": "application/json",
+      "body": "{\"message\": \"fake missing\"}"
+    }
+  }
+]

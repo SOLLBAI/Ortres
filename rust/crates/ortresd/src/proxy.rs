@@ -39,6 +39,11 @@ pub struct AppState {
     pub lifecycle: crate::server_lifecycle_events::ServerLifecycleEvents,
     /// The task and team tables, which ortresd writes for Node too.
     pub tables: Arc<crate::owned_tables::OwnedTables>,
+    /// The source control and issue services; `None` leaves their methods with Node.
+    pub source_control:
+        Option<Arc<crate::source_control::source_control_services::SourceControlServices>>,
+    /// The repository methods over the same services.
+    pub source_control_rpc: Option<crate::source_control::source_control_rpc::SourceControlRpc>,
 }
 
 pub async fn handle(

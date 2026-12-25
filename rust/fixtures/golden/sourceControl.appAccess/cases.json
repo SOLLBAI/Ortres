@@ -1,0 +1,20 @@
+[
+  {
+    "name": "app/forgejo/access",
+    "method": "sourceControl.appAccess",
+    "payload": {
+      "provider": "forgejo",
+      "host": "127.0.0.1:<PORT>",
+      "repository": "owner/ok"
+    }
+  },
+  {
+    "name": "app/gitlab/access",
+    "method": "sourceControl.appAccess",
+    "payload": {
+      "provider": "gitlab",
+      "host": "gitlab.localhost",
+      "repository": "owner/ok"
+    }
+  }
+]

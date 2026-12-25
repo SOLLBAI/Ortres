@@ -209,11 +209,14 @@ async fn keeps_gits_explanation_of_a_failed_clone_and_retries_it() {
 
     let failed = ended(&mut events).await;
     assert_eq!(failed["phase"], "failed");
+    // Git's own line about the missing source, which it words differently on Windows.
+    let reason = if cfg!(windows) {
+        format!("'{source}' does not appear to be a git repository")
+    } else {
+        format!("repository '{source}' does not exist")
+    };
     assert!(
-        failed["error"]
-            .as_str()
-            .unwrap()
-            .contains("does not appear to be a git repository"),
+        failed["error"].as_str().unwrap().contains(&reason),
         "{failed}"
     );
 
@@ -238,6 +241,24 @@ async fn cancel_ends_a_running_git_and_removes_what_it_wrote() {
     assert_eq!(json!(clone.phase), "cancelled");
     assert!(!Path::new(&fixture.path("copy")).join(".git").exists());
     assert!(!fixture.action("projectClone.cancel").await);
+}
+
+#[tokio::test]
+async fn deleting_the_project_stops_its_clone_and_removes_what_it_wrote() {
+    // A server on this machine that takes the connection and never answers.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let remote = format!("git://{}/repository", listener.local_addr().unwrap());
+    let fixture = Fixture::new();
+    fixture.start(&remote).await.unwrap();
+    let connection = listener.accept().await.unwrap();
+
+    let answer = discard(json!({ "projectId": "p" }), &fixture.tracker).await;
+    assert_eq!(answer, Ok(Value::Null));
+    drop(connection);
+    assert_eq!(fixture.tracker.get("p"), None);
+    assert!(!Path::new(&fixture.path("copy")).join(".git").exists());
+    let refused = discard(json!({}), &fixture.tracker).await;
+    assert_eq!(refused, Err(hand_back()));
 }
 
 #[tokio::test]
@@ -318,6 +339,8 @@ fn every_method_runs_on_the_main_threads_one_mebibyte_stack() {
                     assert_eq!(ended(&mut events).await["phase"], "done");
                     assert!(!fixture.action("projectClone.cancel").await);
                     ran.push("projectClone.cancel");
+                    let gone = discard(json!({ "projectId": "p" }), &fixture.tracker).await;
+                    assert_eq!(gone, Ok(Value::Null));
                     for (method, _) in METHODS {
                         assert!(ran.contains(&method), "{method} was not run");
                     }

@@ -2,6 +2,7 @@
 
 //! `apps/server/src/project/RepositoryIdentityResolver.ts`.
 
+use ortres_shared::host_process::repaired_environment;
 use std::ffi::OsString;
 use std::future::Future;
 use std::hash::Hash;
@@ -555,7 +556,10 @@ impl RepositoryIdentityResolver {
         (self.run)(ProcessInput {
             command: "git",
             args,
-            env: Some(Arc::new(git_env(&self.env, self.platform))),
+            env: Some(Arc::new(git_env(
+                &repaired_environment().merged(self.env.to_vec()),
+                self.platform,
+            ))),
             timeout: GIT_TIMEOUT,
             max_output_bytes: GIT_MAX_OUTPUT_BYTES,
             truncate: false,

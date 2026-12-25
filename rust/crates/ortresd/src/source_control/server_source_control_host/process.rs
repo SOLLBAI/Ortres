@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::future::{BoxFuture, Shared};
 use futures::stream::{self, BoxStream};
 use futures::{FutureExt as _, StreamExt as _};
+use ortres_shared::host_process::repaired_environment;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
@@ -267,19 +268,22 @@ impl VcsProcess {
         &self,
         input: &SourceControlProcessInput,
     ) -> Result<SourceControlProcessOutput, Value> {
+        // Node sends the environment it repaired after ortresd has started.
+        let inherited = repaired_environment().merged(self.environment.clone());
         let environment = environment_of(
-            &self.environment,
+            &inherited,
             &self.platform,
             &input.command,
             input.env.as_ref(),
         );
         let runner = process_runner::make(
             Arc::new(Spawner {
+                inherited: inherited.clone(),
                 unset: environment.unset,
                 has_stdin: input.stdin.is_some(),
             }),
             &self.platform,
-            self.environment.clone(),
+            inherited,
             None,
         );
         let marker = if input.append_truncation_marker == Some(true) {
@@ -361,6 +365,8 @@ impl VcsProcess {
 }
 
 struct Spawner {
+    /// The server's environment, which a child gets as it would from Node's `process.env`.
+    inherited: HashMap<String, String>,
     unset: Vec<String>,
     has_stdin: bool,
 }
@@ -468,6 +474,7 @@ impl ChildProcessSpawner for Spawner {
         if env.is_some() && !extend_env {
             process.env_clear();
         }
+        process.envs(&self.inherited);
         for name in &self.unset {
             process.env_remove(name);
         }

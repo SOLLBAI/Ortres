@@ -1,0 +1,37 @@
+[
+  {
+    "name": "issues/ok/list",
+    "method": "issues.list",
+    "payload": {
+      "projectId": "p-ok",
+      "state": "open"
+    }
+  },
+  {
+    "name": "issues/ok/list-closed",
+    "method": "issues.list",
+    "payload": {
+      "projectId": "p-ok",
+      "state": "closed"
+    }
+  },
+  {
+    "name": "issues/ok/list-search",
+    "method": "issues.list",
+    "payload": {
+      "projectId": "p-ok",
+      "state": "all",
+      "query": "issue",
+      "involvement": "authored"
+    }
+  },
+  {
+    "name": "issues/missing/list",
+    "method": "issues.list",
+    "payload": {
+      "projectId": "p-missing",
+      "state": "open",
+      "refresh": true
+    }
+  }
+]

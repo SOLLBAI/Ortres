@@ -52,8 +52,22 @@ pub struct IssueProject {
     pub id: String,
     pub title: String,
     pub workspace_root: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "stored_identity")]
     pub repository_identity: Option<RepositoryIdentity>,
+}
+
+/// Node takes a stored identity as it is, so a row it can use must not hide the other projects.
+/// One that cannot be read is resolved from the checkout again.
+fn stored_identity<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<RepositoryIdentity>, D::Error> {
+    let mut stored = Value::deserialize(deserializer)?;
+    if let Some(fields) = stored.as_object_mut()
+        && fields.get("canonicalKey").is_some_and(Value::is_null)
+    {
+        fields.remove("canonicalKey");
+    }
+    Ok(serde_json::from_value(stored).ok())
 }
 
 pub trait IssueProjects: Send + Sync {
@@ -148,7 +162,8 @@ pub enum IssueError {
         detail: String,
         reason: Option<IssueOperationReason>,
         retry_at: Option<f64>,
-        cause: Option<String>,
+        /// The defect as Node encodes it.
+        cause: Option<Value>,
     },
 }
 
@@ -235,7 +250,7 @@ impl Serialize for IssueError {
                     state.serialize_field("retryAt", retry_at)?;
                 }
                 if let Some(cause) = cause {
-                    state.serialize_field("cause", &defect("Error", cause))?;
+                    state.serialize_field("cause", cause)?;
                 }
             }
         }
@@ -281,9 +296,12 @@ pub(super) fn to_issue_error(operation: &str, error: IssueTrackerError) -> Issue
             _ => None,
         },
         retry_at: error.retry_at,
-        cause: Some(format!(
-            "{} failed in {}: {}",
-            error.tracker, error.operation, error.detail
+        cause: Some(defect(
+            "IssueTrackerError",
+            &format!(
+                "{} failed in {}: {}",
+                error.tracker, error.operation, error.detail
+            ),
         )),
     }
 }
@@ -610,7 +628,7 @@ impl IssueService {
             detail: "The project list could not be read.".to_string(),
             reason: None,
             retry_at: None,
-            cause: Some(cause),
+            cause: Some(defect("Error", &cause)),
         })?;
         let shells: Vec<IssueProject> = shells
             .into_iter()
@@ -635,7 +653,7 @@ impl IssueService {
                     detail: "The project's issue tracker binding could not be read.".to_string(),
                     reason: None,
                     retry_at: None,
-                    cause: Some(cause),
+                    cause: Some(defect("Error", &cause)),
                 })?;
         let mut bound: HashMap<String, IssueTrackerProjectBinding> = bound
             .into_iter()

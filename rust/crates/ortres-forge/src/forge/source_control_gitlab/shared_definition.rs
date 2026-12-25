@@ -11,6 +11,11 @@
 //! provider-definition ports.
 
 use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use crate::forge::source_control_core::shared_definition::http_url::command_pattern;
 
 pub const CHECKOUT_COMMAND: &str = r"^glab\s+mr\s+checkout\s+(.+)$";
 pub const CHANGE_REQUEST_REFERENCE: &str =
@@ -202,25 +207,16 @@ impl Definition {
 
     // `accept` is glab's alias for `merge`.
     pub fn is_change_request_close_command(&self, input: &str) -> bool {
-        let words: Vec<&str> = input.split_whitespace().collect();
-        words.windows(3).any(|window| {
-            window[0].eq_ignore_ascii_case("glab")
-                && window[1].eq_ignore_ascii_case("mr")
-                && (window[2].eq_ignore_ascii_case("merge")
-                    || window[2].eq_ignore_ascii_case("accept")
-                    || window[2].eq_ignore_ascii_case("close"))
-        })
+        CHANGE_REQUEST_CLOSE_COMMAND
+            .as_ref()
+            .is_some_and(|pattern| pattern.is_match(input))
     }
 
     // `new` is glab's alias for `create`.
     pub fn is_change_request_create_command(&self, input: &str) -> bool {
-        let words: Vec<&str> = input.split_whitespace().collect();
-        words.windows(3).any(|window| {
-            window[0].eq_ignore_ascii_case("glab")
-                && window[1].eq_ignore_ascii_case("mr")
-                && (window[2].eq_ignore_ascii_case("create")
-                    || window[2].eq_ignore_ascii_case("new"))
-        })
+        CHANGE_REQUEST_CREATE_COMMAND
+            .as_ref()
+            .is_some_and(|pattern| pattern.is_match(input))
     }
 
     // Bot users, unlike GitHub's, have real profile pages.
@@ -516,6 +512,14 @@ fn encode_uri_component(value: &str) -> String {
     out
 }
 
+/// `changeRequestCloseCommand`.
+pub static CHANGE_REQUEST_CLOSE_COMMAND: LazyLock<Option<Regex>> =
+    LazyLock::new(|| command_pattern(r"\bglab\s+mr\s+(?:merge|accept|close)\b"));
+
+/// `changeRequestCreateCommand`; `new` is the CLI's alias for `create`.
+pub static CHANGE_REQUEST_CREATE_COMMAND: LazyLock<Option<Regex>> =
+    LazyLock::new(|| command_pattern(r"\bglab\s+mr\s+(?:create|new)\b"));
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
@@ -681,6 +685,8 @@ mod tests {
             );
         }
         assert!(!definition.is_change_request_create_command("glab mr view 7"));
+        assert!(definition.is_change_request_create_command("(glab mr create)"));
+        assert!(!definition.is_change_request_create_command("GLAB MR CREATE"));
         assert_eq!(definition.checkout_command(7), "glab mr checkout 7");
         assert_eq!(
             definition

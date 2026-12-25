@@ -1,0 +1,20 @@
+[
+  {
+    "name": "app/forgejo/star",
+    "method": "sourceControl.star",
+    "payload": {
+      "provider": "forgejo",
+      "host": "127.0.0.1:<PORT>",
+      "repository": "owner/ok"
+    }
+  },
+  {
+    "name": "app/gitlab/star",
+    "method": "sourceControl.star",
+    "payload": {
+      "provider": "gitlab",
+      "host": "gitlab.localhost",
+      "repository": "owner/ok"
+    }
+  }
+]

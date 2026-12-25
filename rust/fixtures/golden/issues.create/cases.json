@@ -1,0 +1,32 @@
+[
+  {
+    "name": "issues/ok/create",
+    "method": "issues.create",
+    "payload": {
+      "projectId": "p-ok",
+      "tracker": "forgejo",
+      "scope": "owner/ok",
+      "title": "New",
+      "body": "Text",
+      "labels": [
+        "bug"
+      ],
+      "assignees": [
+        "other-user"
+      ]
+    }
+  },
+  {
+    "name": "issues/missing/create",
+    "method": "issues.create",
+    "payload": {
+      "projectId": "p-missing",
+      "tracker": "forgejo",
+      "scope": "owner/missing",
+      "title": "New",
+      "body": "Text",
+      "labels": [],
+      "assignees": []
+    }
+  }
+]

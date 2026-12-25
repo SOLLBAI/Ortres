@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -8,6 +9,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -17,6 +20,7 @@ import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as ServerConfig from "../config.ts";
+import { environmentRefreshes } from "../os-jank.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ResourceCleanupService from "../orchestration-v2/ResourceCleanupService.ts";
 import * as PreviewManager from "../preview/Manager.ts";
@@ -27,6 +31,7 @@ const SECRET = "sidecar-secret";
 const failingAttachment = "thread-1-00000000-0000-4000-8000-0000000000fa-pdf";
 const nativeAttachment = "thread-1-00000000-0000-4000-8000-0000000000dd-pdf";
 let completedAttempt: Deferred.Deferred<number> | undefined;
+let sentEnvironments: Queue.Queue<Readonly<Record<string, string>>> | undefined;
 
 const handlers = OrtresdInternal.OrtresdInternalRpcs.toLayer({
   ...OrtresdInternalTestkit.tableDeferrals,
@@ -43,6 +48,10 @@ const handlers = OrtresdInternal.OrtresdInternalRpcs.toLayer({
       ? Effect.succeed(null)
       : Deferred.succeed(completedAttempt, id).pipe(Effect.as(null)),
   "internal.ping": () => Effect.succeed("pong" as const),
+  "internal.host.environment": ({ variables }) =>
+    sentEnvironments === undefined
+      ? Effect.succeed(null)
+      : Queue.offer(sentEnvironments, variables).pipe(Effect.as(null)),
   "internal.ticks": ({ count }) => Stream.range(0, count - 1),
   "internal.vcs.streamBranchStatus": () => Stream.make({ refName: "main", isRepo: true }),
   "internal.vcs.refreshBranchStatus": () => Effect.die({ _tag: "OrtresdDefer" }),
@@ -217,4 +226,22 @@ it.live("is refused without the sidecar secret", () =>
     const ping = yield* client["internal.ping"]().pipe(Effect.timeout("2 seconds"), Effect.exit);
     assert.isTrue(ping._tag === "Failure");
   }).pipe(Effect.scoped),
+);
+
+it.live("sends ortresd the repaired variables at start and after each refresh", () =>
+  Effect.gen(function* () {
+    const sent = yield* Queue.unbounded<Readonly<Record<string, string>>>();
+    sentEnvironments = sent;
+    const env: NodeJS.ProcessEnv = { Path: "/first", JAVA_HOME: "/jdk", API_TOKEN: "secret" };
+    yield* connect(yield* listen, SECRET).pipe(
+      Effect.provideService(HostProcess.Environment, env),
+    );
+    assert.deepStrictEqual(yield* Queue.take(sent), { PATH: "/first", JAVA_HOME: "/jdk" });
+    env.Path = "/second";
+    yield* PubSub.publish(environmentRefreshes, undefined);
+    assert.deepStrictEqual(yield* Queue.take(sent), { PATH: "/second", JAVA_HOME: "/jdk" });
+  }).pipe(
+    Effect.ensuring(Effect.sync(() => (sentEnvironments = undefined))),
+    Effect.scoped,
+  ),
 );

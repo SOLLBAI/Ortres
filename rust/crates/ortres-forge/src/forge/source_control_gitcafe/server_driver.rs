@@ -1,7 +1,6 @@
 //! Port of `packages/source-control-gitcafe/src/server/driver.ts`.
 //!
-//! An instance is typed here and does not use `SourceControlDriver` in
-//! `source_control_core::server_driver` yet. `gitCafeHosts.ts` is in `server_git_cafe_hosts`.
+//! `gitCafeHosts.ts` is in `server_git_cafe_hosts`.
 #![allow(dead_code)]
 
 use std::collections::HashMap;
@@ -19,8 +18,12 @@ use crate::forge::source_control_core::server_discovery::is_vcs_process_spawn_er
 use crate::forge::source_control_core::server_discovery::{
     ProcessRun, SourceControlProviderDiscoverySpec,
 };
+use crate::forge::source_control_core::server_driver::{
+    SourceControlDriver, SourceControlDriverInstance, define_source_control_driver,
+};
+use crate::forge::source_control_core::shared_definition::SourceControlDefinition;
 use crate::forge::source_control_github::server_git_hub_credentials::{BoxFuture, HostSettings};
-use crate::forge::source_control_github::server_git_hub_rest::HttpClient;
+use crate::forge::source_control_github::server_git_hub_rest::{HttpClient, direct_http_client};
 use crate::server_source_control_host::SourceControlHost;
 
 /// What `makeInstance` builds.
@@ -71,6 +74,37 @@ pub fn make(
         discovery: make_discovery(process, credentials, discovery_host),
         pull_requests: GitCafePullRequestProvider::make(api),
     }
+}
+
+/// `driver`. `definition` is GitCafe's entry in the definition registry.
+pub fn driver(definition: SourceControlDefinition) -> SourceControlDriver {
+    define_source_control_driver(SourceControlDriver {
+        kind: definition.kind.clone(),
+        definition,
+        make: Arc::new(|given| {
+            Box::pin(async move {
+                let server = Arc::new(HostServices::process());
+                let environment = server.environment.clone();
+                let instance = make(
+                    given.host,
+                    direct_http_client(),
+                    server,
+                    environment,
+                    ortres_shared::host_process::working_directory(),
+                );
+                SourceControlDriverInstance {
+                    source_control: Arc::new(instance.source_control),
+                    discovery: instance.discovery,
+                    pull_requests: Some(Arc::new(instance.pull_requests)),
+                    issues: None,
+                    fetch_media: None,
+                    sign_in: None,
+                    is_repository_starred: None,
+                    star_repository: None,
+                }
+            })
+        }),
+    })
 }
 
 #[cfg(test)]

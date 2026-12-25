@@ -1,0 +1,18 @@
+[
+  {
+    "name": "issues/trackers-unbind",
+    "method": "issueTrackers.bindProject",
+    "payload": {
+      "projectId": "p-ok",
+      "binding": null
+    }
+  },
+  {
+    "name": "golden/bind-unknown-project",
+    "method": "issueTrackers.bindProject",
+    "payload": {
+      "projectId": "p-none",
+      "binding": null
+    }
+  }
+]

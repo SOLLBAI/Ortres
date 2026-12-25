@@ -173,6 +173,7 @@ import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdAcpRegistry from "./ortresd/OrtresdAcpRegistry.ts";
 import * as OrtresdAcpSessions from "./ortresd/OrtresdAcpSessions.ts";
 import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
+import * as OrtresdProjectClones from "./ortresd/OrtresdProjectClones.ts";
 import * as OrtresdUsagePlan from "./ortresd/OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./ortresd/OrtresdWorkflowCheck.ts";
 import * as OrtresdNodeRequests from "./ortresd/OrtresdNodeRequests.ts";
@@ -638,6 +639,8 @@ const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(OrtresdWorkflowCheck.layer),
   // Empty until `OrtresdAcpRegistry.layerRegister`, next to the runtime, fills it.
   Layer.provideMerge(OrtresdAcpRegistry.layer),
+  // Empty until `OrtresdProjectClones.layerRegister`, next to the runtime, fills it.
+  Layer.provideMerge(OrtresdProjectClones.layer),
   Layer.provideMerge(
     VcsStatusBroadcaster.layerFromEnvironment.pipe(
       Layer.provide(layerGitWorkflow),
@@ -886,6 +889,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   OrtresdWorkflowCheck.layerRegister,
   // Gives ortresd the ACP catalog that ws.ts and the drivers share.
   OrtresdAcpRegistry.layerRegister,
+  // Gives ortresd the project work around its clones and publishes.
+  OrtresdProjectClones.layerRegister,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
 )

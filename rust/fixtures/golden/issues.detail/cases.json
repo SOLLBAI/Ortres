@@ -1,0 +1,42 @@
+[
+  {
+    "name": "issues/ok/detail",
+    "method": "issues.detail",
+    "payload": {
+      "projectId": "p-ok",
+      "tracker": "forgejo",
+      "scope": "owner/ok",
+      "key": "1"
+    }
+  },
+  {
+    "name": "issues/bad/unknown-project",
+    "method": "issues.detail",
+    "payload": {
+      "projectId": "p-none",
+      "tracker": "forgejo",
+      "scope": "owner/ok",
+      "key": "1"
+    }
+  },
+  {
+    "name": "issues/bad/not-a-number",
+    "method": "issues.detail",
+    "payload": {
+      "projectId": "p-ok",
+      "tracker": "forgejo",
+      "scope": "owner/ok",
+      "key": "abc"
+    }
+  },
+  {
+    "name": "issues/bad/unknown-tracker",
+    "method": "issues.detail",
+    "payload": {
+      "projectId": "p-ok",
+      "tracker": "nope",
+      "scope": "owner/ok",
+      "key": "1"
+    }
+  }
+]

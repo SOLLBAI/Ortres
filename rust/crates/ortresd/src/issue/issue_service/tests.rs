@@ -1351,3 +1351,55 @@ async fn orders_merged_entries_by_created_at_when_sort_is_created_and_updated_at
         ]
     );
 }
+
+#[test]
+fn a_tracker_failure_keeps_the_name_of_its_cause() {
+    let error = to_issue_error(
+        "detail",
+        IssueTrackerError {
+            tracker: kind("forgejo"),
+            operation: "getIssue".to_owned(),
+            reason: IssueTrackerErrorReason::NotFound,
+            detail: "Gone.".to_owned(),
+            retry_at: None,
+            cause: None,
+        },
+    );
+    let wire = serde_json::to_value(&error).expect("encodes");
+    assert_eq!(
+        wire["cause"],
+        serde_json::json!({
+            "name": "IssueTrackerError",
+            "message": "forgejo failed in getIssue: Gone.",
+        })
+    );
+}
+
+#[test]
+fn a_project_is_listed_whatever_its_stored_identity_lacks() {
+    let project = |identity: serde_json::Value| -> IssueProject {
+        serde_json::from_value(json!({
+            "id": "p", "title": "P", "workspaceRoot": "/p", "repositoryIdentity": identity,
+        }))
+        .expect("the project is read")
+    };
+    let locator = json!({
+        "source": "git-remote", "remoteName": "origin", "remoteUrl": "https://example.test/o/r.git",
+    });
+    for identity in [
+        json!({ "locator": locator }),
+        json!({ "canonicalKey": null, "locator": locator }),
+    ] {
+        let kept = project(identity)
+            .repository_identity
+            .expect("the identity is kept");
+        assert_eq!(kept.canonical_key, "");
+    }
+    for unreadable in [
+        json!(null),
+        json!({ "canonicalKey": "example.test/o/r" }),
+        json!("x"),
+    ] {
+        assert_eq!(project(unreadable).repository_identity, None);
+    }
+}

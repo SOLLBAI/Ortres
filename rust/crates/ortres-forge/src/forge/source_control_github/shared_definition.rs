@@ -12,6 +12,11 @@
 //! the same inputs.
 
 use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+use crate::forge::source_control_core::shared_definition::http_url::command_pattern;
 
 pub const CHECKOUT_COMMAND: &str = r"^gh\s+pr\s+checkout\s+(.+)$";
 pub const CHANGE_REQUEST_REFERENCE: &str =
@@ -306,27 +311,16 @@ impl Definition {
     }
 
     pub fn is_change_request_close_command(&self, input: &str) -> bool {
-        // /\bgh\s+(?:pr\s+(?:merge|close)|stack\s+merge)\b/u
-        let words: Vec<&str> = input.split_whitespace().collect();
-        words.windows(3).any(|window| {
-            window[0].eq_ignore_ascii_case("gh")
-                && ((window[1].eq_ignore_ascii_case("pr")
-                    && (window[2].eq_ignore_ascii_case("merge")
-                        || window[2].eq_ignore_ascii_case("close")))
-                    || (window[1].eq_ignore_ascii_case("stack")
-                        && window[2].eq_ignore_ascii_case("merge")))
-        })
+        CHANGE_REQUEST_CLOSE_COMMAND
+            .as_ref()
+            .is_some_and(|pattern| pattern.is_match(input))
     }
 
     // `new` is gh's alias for `create`.
     pub fn is_change_request_create_command(&self, input: &str) -> bool {
-        let words: Vec<&str> = input.split_whitespace().collect();
-        words.windows(3).any(|window| {
-            window[0].eq_ignore_ascii_case("gh")
-                && window[1].eq_ignore_ascii_case("pr")
-                && (window[2].eq_ignore_ascii_case("create")
-                    || window[2].eq_ignore_ascii_case("new"))
-        })
+        CHANGE_REQUEST_CREATE_COMMAND
+            .as_ref()
+            .is_some_and(|pattern| pattern.is_match(input))
     }
 
     pub fn author_profile_url(&self, login: &str, repository_url: &str) -> Option<String> {
@@ -613,6 +607,14 @@ fn encode_uri_component(value: &str) -> String {
     out
 }
 
+/// `changeRequestCloseCommand`.
+pub static CHANGE_REQUEST_CLOSE_COMMAND: LazyLock<Option<Regex>> =
+    LazyLock::new(|| command_pattern(r"\bgh\s+(?:pr\s+(?:merge|close)|stack\s+merge)\b"));
+
+/// `changeRequestCreateCommand`; `new` is the CLI's alias for `create`.
+pub static CHANGE_REQUEST_CREATE_COMMAND: LazyLock<Option<Regex>> =
+    LazyLock::new(|| command_pattern(r"\bgh\s+pr\s+(?:create|new)\b"));
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
@@ -768,6 +770,8 @@ mod tests {
             );
         }
         assert!(!definition.is_change_request_create_command("gh pr view 7"));
+        assert!(definition.is_change_request_create_command("(gh pr create)"));
+        assert!(!definition.is_change_request_create_command("GH PR CREATE"));
         assert!(definition.is_change_request_close_command("gh pr merge 7"));
         assert!(definition.is_change_request_close_command("gh stack merge 7"));
         assert!(!definition.is_change_request_close_command("gh pr checkout 7"));
