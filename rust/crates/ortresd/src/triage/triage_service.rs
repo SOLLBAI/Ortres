@@ -62,9 +62,7 @@ pub type ExecuteGitResult = GitResult;
 
 /// `GitVcsDriver.execute`; errors are `GitCommandError` JSON values.
 pub type GitExecuteFn = Arc<
-    dyn Fn(ExecuteGitInput) -> BoxFuture<'static, Result<ExecuteGitResult, Value>>
-        + Send
-        + Sync,
+    dyn Fn(ExecuteGitInput) -> BoxFuture<'static, Result<ExecuteGitResult, Value>> + Send + Sync,
 >;
 
 /// The Effect services `make` reads, passed in explicitly.
@@ -196,7 +194,14 @@ async fn clone_source(state: &TriageServiceState, commit: &str) -> Result<(), St
         .to_string_lossy()
         .into_owned();
     let result = async {
-        run_git(&state.host, "initSource", &staging, &["init", "--quiet"], 10_000).await?;
+        run_git(
+            &state.host,
+            "initSource",
+            &staging,
+            &["init", "--quiet"],
+            10_000,
+        )
+        .await?;
         run_git(
             &state.host,
             "addSourceRemote",
@@ -378,9 +383,8 @@ impl TriageService {
         let client = describe_client(&input.client);
         let pid = std::process::id();
         let server_version = &self.state.host.server_version;
-        let server = format!(
-            "running (pid {pid}, version {server_version}); this session runs inside it"
-        );
+        let server =
+            format!("running (pid {pid}, version {server_version}); this session runs inside it");
         let session = write_triage_session(&WriteTriageSessionInput {
             base_dir: self.state.config.base_dir.clone(),
             paths: self.state.config.paths.clone(),
@@ -494,9 +498,7 @@ mod tests {
 
     fn default_answer(command: &str) -> BoxFuture<'static, Result<String, Value>> {
         match command {
-            "ls-remote" => ready(format!(
-                "{RELEASE_COMMIT}\trefs/tags/v{SERVER_VERSION}\n"
-            )),
+            "ls-remote" => ready(format!("{RELEASE_COMMIT}\trefs/tags/v{SERVER_VERSION}\n")),
             "rev-parse" => ready(format!("{RELEASE_COMMIT}\n")),
             _ => ready(String::new()),
         }
@@ -513,21 +515,23 @@ mod tests {
         let answer = Arc::new(answer);
         let execute_git: GitExecuteFn = {
             let commands = Arc::clone(&commands);
-            Arc::new(move |input: ExecuteGitInput| -> BoxFuture<'static, Result<GitResult, Value>> {
-                let command = input.args.first().cloned().unwrap_or_default();
-                commands.lock().unwrap().push(command.clone());
-                let answer = Arc::clone(&answer);
-                Box::pin(async move {
-                    let stdout = answer.as_ref()(&command).await?;
-                    Ok(GitResult {
-                        exit_code: Some(0),
-                        stdout,
-                        stderr: String::new(),
-                        stdout_truncated: false,
-                        stderr_truncated: false,
+            Arc::new(
+                move |input: ExecuteGitInput| -> BoxFuture<'static, Result<GitResult, Value>> {
+                    let command = input.args.first().cloned().unwrap_or_default();
+                    commands.lock().unwrap().push(command.clone());
+                    let answer = Arc::clone(&answer);
+                    Box::pin(async move {
+                        let stdout = answer.as_ref()(&command).await?;
+                        Ok(GitResult {
+                            exit_code: Some(0),
+                            stdout,
+                            stderr: String::new(),
+                            stdout_truncated: false,
+                            stderr_truncated: false,
+                        })
                     })
-                })
-            })
+                },
+            )
         };
         let host = TriageServiceHost {
             execute_git,
@@ -594,9 +598,7 @@ mod tests {
                     let _ = fetch_started.send_replace(true);
                     std::future::pending::<Result<String, Value>>().await
                 }),
-                "ls-remote" => ready(format!(
-                    "{RELEASE_COMMIT}\trefs/tags/v{SERVER_VERSION}\n"
-                )),
+                "ls-remote" => ready(format!("{RELEASE_COMMIT}\trefs/tags/v{SERVER_VERSION}\n")),
                 _ => ready(String::new()),
             }
         };
@@ -635,9 +637,7 @@ mod tests {
             *commands.lock().unwrap(),
             vec!["ls-remote".to_owned(), "rev-parse".to_owned()]
         );
-        assert!(
-            read_context(&config).contains("The server cloned the source for its own version")
-        );
+        assert!(read_context(&config).contains("The server cloned the source for its own version"));
     }
 
     #[tokio::test]
