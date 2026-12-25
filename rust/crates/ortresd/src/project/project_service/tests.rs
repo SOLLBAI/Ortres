@@ -305,7 +305,10 @@ async fn keeps_a_valid_tracked_folder_list_and_refuses_the_others() {
                 folder(native(format!("{work}/api"))),
                 folder(native(format!("{work}/api/"))),
             ],
-            format!("Tracked folder '{work}/api' is listed twice."),
+            format!(
+                "Tracked folder '{}' is listed twice.",
+                native(format!("{work}/api"))
+            ),
         ),
         (
             "too-many",
@@ -315,12 +318,18 @@ async fn keeps_a_valid_tracked_folder_list_and_refuses_the_others() {
         (
             "missing",
             vec![folder(native(format!("{work}/gone")))],
-            format!("'{work}/gone' is not a folder on this machine."),
+            format!(
+                "'{}' is not a folder on this machine.",
+                native(format!("{work}/gone"))
+            ),
         ),
         (
             "file",
             vec![folder(native(format!("{work}/notes.txt")))],
-            format!("'{work}/notes.txt' is not a folder on this machine."),
+            format!(
+                "'{}' is not a folder on this machine.",
+                native(format!("{work}/notes.txt"))
+            ),
         ),
     ];
     let create = |key: &str, folders: Vec<ProjectTrackedFolder>| {
