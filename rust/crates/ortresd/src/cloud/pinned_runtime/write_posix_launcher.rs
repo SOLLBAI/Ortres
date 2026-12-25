@@ -452,9 +452,9 @@ pub async fn select_unused_runtimes(
 
     let mut keep_set: HashSet<String> = keep.iter().cloned().collect();
     let state_path = join_path(&[base_dir, PINNED_RUNTIME_DIR, SERVICE_STATE_FILE]);
-    let state_text = (deps.read_file_string)(state_path).await.ok();
+    let state_text = (deps.read_file_string)(state_path.clone()).await.ok();
     // State this version cannot read may reference runtimes in ways it does not know.
-    if state_text.is_none() {
+    if state_text.is_none() && (deps.exists)(&state_path).await {
         return pruned;
     }
     if let Some(state_text) = &state_text {
@@ -474,9 +474,11 @@ pub async fn select_unused_runtimes(
         // Without a process list, a runtime in use would look unused.
         return pruned;
     };
+    // Windows paths are case-insensitive, and shims and process lists need not agree on case.
+    // Separators are folded too: paths here are joined with "/", process lists use "\".
     let fold_case = |value: &str| -> String {
         if deps.platform == "win32" {
-            value.to_lowercase()
+            value.to_lowercase().replace('\\', "/")
         } else {
             value.to_string()
         }
@@ -599,7 +601,10 @@ mod tests {
                     } else {
                         std::fs::remove_file(&path)
                     }
-                    .map_err(|e| e.to_string())
+                    .or_else(|e| match e.kind() {
+                        std::io::ErrorKind::NotFound => Ok(()),
+                        _ => Err(e.to_string()),
+                    })
                 })
             }),
             read_file_string: Arc::new(|path| {
@@ -834,5 +839,53 @@ mod tests {
         // completedAt < settledBefore requires completedAt older than (now - grace); sentinel is now.
         assert!(pruned.is_empty(), "{pruned:?}");
         assert!(versions_dir.join("1.0.0/.install-complete").exists());
+    }
+
+    #[tokio::test]
+    async fn keeps_a_runtime_a_windows_process_names_with_backslashes() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let base = directory.path().to_string_lossy().into_owned();
+        let versions_dir = directory.path().join(PINNED_RUNTIME_DIR).join("versions");
+        std::fs::create_dir_all(versions_dir.join("1.0.0")).expect("mkdir");
+        std::fs::write(versions_dir.join("1.0.0/.install-complete"), "1.0.0").expect("sentinel");
+        let mut deps = fs_deps(directory.path());
+        deps.platform = "win32".to_string();
+        let command_line = format!("\"{base}/userdata\" {base}/runtime/versions/1.0.0/t3.exe")
+            .replace('/', "\\")
+            .to_uppercase();
+        // The same spelling on every host: the folder itself stands for its real path.
+        deps.real_path = Arc::new(|path| {
+            let path = path.to_owned();
+            Box::pin(async move { Ok(path) })
+        });
+        let listing = |stdout: String| RunningDeps {
+            read_directory: Arc::new(|_| Box::pin(async { Ok(Vec::new()) })),
+            read_link: Arc::new(|_| Box::pin(async { None })),
+            run_process: Arc::new(move |_, _| {
+                let stdout = stdout.clone();
+                Box::pin(async move {
+                    Ok(ProcessRunOutput {
+                        stdout,
+                        exit_code: 0,
+                    })
+                })
+            }),
+            windows_powershell_path: "powershell.exe".to_string(),
+        };
+        // Two hours on, the sentinel is past the grace window.
+        let later = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_millis() as i64
+            + 2 * 3_600_000;
+
+        let in_use = listing(command_line);
+        let kept = select_unused_runtimes(&deps, &in_use, &base, &[], &[], later).await;
+        assert!(kept.is_empty(), "{kept:?}");
+        assert!(versions_dir.join("1.0.0/.install-complete").exists());
+
+        let idle = listing("C:\\Windows\\explorer.exe".to_string());
+        let pruned = select_unused_runtimes(&deps, &idle, &base, &[], &[], later).await;
+        assert_eq!(pruned.len(), 1, "{pruned:?}");
     }
 }

@@ -21,6 +21,7 @@ fff-search = { version = "=0.11.0", default-features = false, features = ["ripgr
 notify = "=9.0.0-rc.4"
 ortres-db = { path = "../ortres-db" }
 ortres-forge = { path = "../ortres-forge" }
+ortres-types = { path = "../ortres-types", features = ["server"] }
 ortres-fs = { path = "../ortres-fs" }
 ortres-orchestration = { path = "../ortres-orchestration" }
 ortres-paths = { path = "../ortres-paths" }
@@ -39,7 +40,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0", features = ["preserve_order", "float_roundtrip", "raw_value"] }
 sha2 = "0.10"
 subtle = "2.6"
-sysinfo = { version = "0.39.3", default-features = false, features = ["system"] }
+sysinfo = { version = "0.39.3", default-features = false, features = ["system", "disk"] }
 tempfile = "3.11"
 tokio = { version = "1", default-features = false, features = [
   "rt",
@@ -74,6 +75,7 @@ rustix = { version = "1", features = ["fs", "process"] }
 command-fds = { version = "0.3", features = ["tokio"] }
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 pretty_assertions = "1"
 
 [lints]

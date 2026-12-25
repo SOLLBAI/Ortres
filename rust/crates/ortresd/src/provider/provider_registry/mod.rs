@@ -2,7 +2,11 @@
 
 //! Port of `apps/server/src/provider/ProviderRegistry.ts` lines 1–359: the service, snapshot
 //! loading, workspace snapshots and the model merge. The snapshot merges work on a
-//! `ServerProvider` as its JSON object.
+//! `ServerProvider` as its JSON object. `recover_refresh_failure::layer` makes the service.
+
+pub mod carry_saved_antigravity_account;
+pub mod probe;
+pub mod recover_refresh_failure;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -97,15 +101,14 @@ pub trait ProviderRegistry: Send + Sync {
     fn stream_changes(&self) -> BoxStream<'static, Vec<ServerProvider>>;
 }
 
-/// `loadProviders`: every source's snapshot, read at once. `correlate_snapshot_with_source`
-/// belongs to a later part of the file.
-pub async fn load_providers<Source, Snapshot>(
+/// `loadProviders`: every source's snapshot, read at once.
+pub async fn load_providers<Source, Snapshot, Correlated>(
     provider_sources: &[Source],
     get_snapshot: impl Fn(&Source) -> Snapshot,
-    correlate_snapshot_with_source: impl Fn(&Source, ServerProvider) -> ServerProvider,
-) -> Vec<ServerProvider>
+    correlate_snapshot_with_source: impl Fn(&Source, Snapshot::Output) -> Correlated,
+) -> Vec<Correlated>
 where
-    Snapshot: Future<Output = ServerProvider>,
+    Snapshot: Future,
 {
     let get_snapshot = &get_snapshot;
     let correlate = &correlate_snapshot_with_source;

@@ -548,6 +548,31 @@ mod tests {
             .collect()
     }
 
+    // PullRequestReadCache.test.ts:199
+    #[tokio::test]
+    async fn does_not_keep_a_callers_data_alive_after_its_reads_and_invalidations() {
+        let cache = memory_cache();
+        let mut swept = Vec::new();
+        for index in 0..5 {
+            let groups: Arc<Vec<String>> =
+                Arc::new((0..1_000).map(|id| format!("group-{id}")).collect());
+            swept.push(Arc::downgrade(&groups));
+            for pr in ["pr-1", "pr-2"] {
+                cache.invalidate(pr).await;
+                let held = Arc::clone(&groups);
+                let read = async move { Ok(held.len().to_string()) }.boxed();
+                let answered = cache.get(&format!("{pr}-{index}"), read, &[pr]).await;
+                assert_eq!(answered, Ok("1000".to_owned()));
+                // Answered from the cache, so this read is dropped unpolled.
+                let held = Arc::clone(&groups);
+                let again = async move { Ok(held.len().to_string()) }.boxed();
+                let cached = cache.get(&format!("{pr}-{index}"), again, &[pr]).await;
+                assert_eq!(cached, answered);
+            }
+        }
+        assert!(swept.iter().all(|groups| groups.strong_count() == 0));
+    }
+
     #[tokio::test]
     async fn clears_in_flight_reads_before_a_new_service_can_reuse_them() {
         let directory = tempfile::tempdir().expect("directory");

@@ -1,5 +1,4 @@
-//! `apps/server/src/provider/AntigravityProvider.test.ts`: the cases that run on lines 1–457.
-//! The rest call `onAvailableCommands`, `onSignedOut`, `onSignedIn` or `snapshotForCwd`.
+//! Every case of `apps/server/src/provider/AntigravityProvider.test.ts`.
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::collections::HashMap;
@@ -210,13 +209,18 @@ fn offers_each_model_only_the_thinking_levels_it_reported_when_selected() {
     assert_eq!(thinking_of("unseen"), None);
 }
 
+type Probe =
+    Arc<dyn Fn() -> BoxFuture<'static, Result<Value, AntigravityProbeError>> + Send + Sync>;
+type ProbeUsage = Arc<dyn Fn() -> BoxFuture<'static, ServerProviderUsageLimits> + Send + Sync>;
+
 struct Harness {
     provider: AntigravityProvider,
     initial: watch::Sender<Option<Value>>,
-    probe: Arc<Mutex<Option<Value>>>,
+    probe: Arc<Mutex<Option<Probe>>>,
     probe_calls: Arc<AtomicUsize>,
     safety: Arc<Mutex<bool>>,
     safety_calls: Arc<AtomicUsize>,
+    saved_runtime_modes: Arc<Mutex<Vec<Vec<String>>>>,
 }
 
 #[derive(Default)]
@@ -224,8 +228,22 @@ struct HarnessOptions {
     auth: Option<(&'static str, &'static str)>,
     disabled: bool,
     unsafe_helper: bool,
-    probe_usage:
-        Option<Arc<dyn Fn() -> BoxFuture<'static, ServerProviderUsageLimits> + Send + Sync>>,
+    probe_usage: Option<ProbeUsage>,
+    remembered_runtime_modes: Option<Vec<String>>,
+}
+
+fn commands() -> Vec<Value> {
+    vec![
+        json!({ "name": "plan", "description": "Create a plan", "input": { "type": "text", "hint": "What to plan" } }),
+        json!({ "name": "logout", "description": "Sign out of Google" }),
+    ]
+}
+
+fn expected_commands() -> Value {
+    json!([
+        { "name": "plan", "description": "Create a plan", "input": { "hint": "What to plan" } },
+        { "name": "logout", "description": "Sign out of Google" },
+    ])
 }
 
 fn host() -> ManagedProviderHost {
@@ -240,7 +258,8 @@ fn host() -> ManagedProviderHost {
 
 async fn harness(options: HarnessOptions) -> Harness {
     let initial = watch::Sender::new(None::<Value>);
-    let probe = Arc::new(Mutex::new(None::<Value>));
+    let probe = Arc::new(Mutex::new(None::<Probe>));
+    let saved_runtime_modes: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
     let probe_calls = Arc::new(AtomicUsize::new(0));
     let safety = Arc::new(Mutex::new(!options.unsafe_helper));
     let safety_calls = Arc::new(AtomicUsize::new(0));
@@ -263,7 +282,7 @@ async fn harness(options: HarnessOptions) -> Harness {
                     let next = next.lock().unwrap().clone();
                     async move {
                         match next {
-                            Some(response) => Ok(response),
+                            Some(probe) => probe().await,
                             None => Ok(initial
                                 .wait_for(Option::is_some)
                                 .await
@@ -290,8 +309,14 @@ async fn harness(options: HarnessOptions) -> Harness {
                 auth_type: auth_type.to_owned(),
                 label: label.to_owned(),
             }),
-            remembered_runtime_modes: None,
-            remember_runtime_modes: None,
+            remembered_runtime_modes: options.remembered_runtime_modes,
+            remember_runtime_modes: Some({
+                let saved = Arc::clone(&saved_runtime_modes);
+                Arc::new(move |modes| {
+                    saved.lock().unwrap().push(modes);
+                    async {}.boxed()
+                })
+            }),
             now_iso: Arc::new(|| CHECKED_AT.to_owned()),
             sleep: Arc::new(|_| pending().boxed()),
         },
@@ -306,6 +331,7 @@ async fn harness(options: HarnessOptions) -> Harness {
         probe_calls,
         safety,
         safety_calls,
+        saved_runtime_modes,
     }
 }
 
@@ -337,6 +363,32 @@ impl Harness {
 
     async fn initialize(&self) {
         self.initialize_with(initialize_result("1.5.12")).await;
+    }
+
+    /// `Ref.set(harness.probe, …)` with a settled result.
+    fn probe_with(&self, result: Result<Value, AntigravityProbeError>) {
+        *self.probe.lock().unwrap() = Some(Arc::new(move || {
+            let result = result.clone();
+            async move { result }.boxed()
+        }));
+    }
+
+    fn snapshot(&self) -> Value {
+        snapshot_json(&self.provider)
+    }
+
+    fn snapshot_for(&self, cwd: &str) -> Value {
+        json!(self.provider.snapshot_for_cwd(cwd, None))
+    }
+
+    async fn refresh(&self) -> Value {
+        json!(self.provider.snapshot.refresh().await)
+    }
+
+    async fn start_workspace(&self) {
+        self.start_session("1.5.12", Some("/workspace")).await;
+        self.provider
+            .on_available_commands(&commands(), Some("/workspace"));
     }
 
     async fn start_session(&self, version: &str, cwd: Option<&str>) {
@@ -425,7 +477,7 @@ async fn does_not_replace_a_handshake_version_with_an_unknown_custom_launcher_pr
     let harness = harness(HarnessOptions::default()).await;
     harness.initialize().await;
     harness.start_session("1.5.13", None).await;
-    *harness.probe.lock().unwrap() = Some(initialize_result("unknown"));
+    harness.probe_with(Ok(initialize_result("unknown")));
     let snapshot = json!(harness.provider.snapshot.refresh().await);
     assert_eq!(snapshot["version"], "1.5.13");
 }
@@ -445,7 +497,7 @@ async fn exposes_helper_support_only_when_the_supplied_safety_check_allows_it() 
         false
     );
     *harness.safety.lock().unwrap() = true;
-    *harness.probe.lock().unwrap() = Some(initialize_result("1.5.12"));
+    harness.probe_with(Ok(initialize_result("1.5.12")));
     harness.provider.snapshot.refresh().await;
     assert_eq!(
         snapshot_json(&harness.provider)["supportsTextGeneration"],
@@ -575,4 +627,684 @@ fn only_the_latest_workspaces_are_kept() {
     let kept = keep_latest_workspaces(workspaces);
     assert_eq!(kept.as_array().unwrap().len(), MAX_WORKSPACE_SNAPSHOTS);
     assert_eq!(kept[0], 8);
+}
+
+/// `toMatchObject`: every member of `expected` is in `actual`; arrays match item by item.
+fn assert_matches(actual: &Value, expected: &Value) {
+    match (actual, expected) {
+        (Value::Object(actual), Value::Object(expected)) => {
+            for (key, expected) in expected {
+                assert_matches(actual.get(key).unwrap_or(&Value::Null), expected);
+            }
+        }
+        (Value::Array(actual), Value::Array(expected)) => {
+            assert_eq!(actual.len(), expected.len());
+            for (actual, expected) in actual.iter().zip(expected) {
+                assert_matches(actual, expected);
+            }
+        }
+        _ => assert_eq!(actual, expected),
+    }
+}
+
+fn has_usage(snapshot: &Value) -> bool {
+    snapshot
+        .get("usageLimits")
+        .is_some_and(|limits| !limits.is_null())
+}
+
+fn usage(minute: u32, windows: Value, unavailable: Option<&str>) -> ServerProviderUsageLimits {
+    use ortres_provider::provider_core::server_usage_limits::{
+        ServerProviderUnavailable, ServerProviderUsageWindow,
+    };
+    let text = |window: &Value, key: &str| window[key].as_str().unwrap().to_owned();
+    ServerProviderUsageLimits {
+        checked_at: format!("2026-10-09T12:{minute:02}:00.000Z"),
+        windows: windows
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|window| ServerProviderUsageWindow {
+                id: text(window, "id"),
+                kind: text(window, "kind"),
+                label: text(window, "label"),
+                model_ids: None,
+                provider_ids: None,
+                used_percent: window["usedPercent"].as_f64().unwrap(),
+                resets_at: None,
+                window_duration_mins: None,
+            })
+            .collect(),
+        zero_spend_cap: None,
+        credential_fingerprint: None,
+        reset_credits: None,
+        external_usage: None,
+        unavailable: unavailable.map(|reason| ServerProviderUnavailable {
+            reason: reason.to_owned(),
+            message: None,
+        }),
+    }
+}
+
+fn settled(limits: ServerProviderUsageLimits) -> ProbeUsage {
+    Arc::new(move || {
+        let limits = limits.clone();
+        async move { limits }.boxed()
+    })
+}
+
+fn settable_usage(first: ServerProviderUsageLimits) -> (Arc<Mutex<ProbeUsage>>, ProbeUsage) {
+    let next = Arc::new(Mutex::new(settled(first)));
+    let probe: ProbeUsage = {
+        let next = Arc::clone(&next);
+        Arc::new(move || {
+            let read = Arc::clone(&*next.lock().unwrap());
+            read()
+        })
+    };
+    (next, probe)
+}
+
+// AntigravityProvider.test.ts:302. `mergeProviderSnapshot` merges models with
+// `mergeProviderModels`, which is the ported half.
+#[test]
+fn keeps_each_models_probed_thinking_levels_after_a_restart_observes_only_the_active_model() {
+    let deep = thinking("low", &["low", "medium", "high", "xhigh"]);
+    let setup = json!({ "configOptions": [
+        model_config("neon", json!([
+            { "value": "neon", "name": "Neon" },
+            { "value": "carbon", "name": "Carbon" },
+            { "value": "fixed", "name": "Fixed effort" },
+        ])),
+        deep,
+    ]});
+    let probed = build_antigravity_models_from_session(
+        &setup,
+        &HashMap::from([
+            (
+                "carbon".to_owned(),
+                Some(thinking("low", &["low", "medium", "high"])),
+            ),
+            ("fixed".to_owned(), None),
+        ]),
+    );
+    let restarted = build_antigravity_models_from_session(
+        &setup,
+        &HashMap::from([("neon".to_owned(), Some(deep.clone()))]),
+    );
+    let provider = json!({
+        "instanceId": "antigravity-test",
+        "driver": "antigravity",
+        "status": "ready",
+        "enabled": true,
+        "installed": true,
+        "version": null,
+        "auth": { "status": "authenticated" },
+        "checkedAt": "2026-11-23T01:00:00.000Z",
+        "slashCommands": [],
+        "skills": [],
+        "models": restarted,
+    });
+    let merged = crate::provider::provider_registry::merge_provider_models(
+        &provider, &probed, &restarted, false,
+    );
+    let levels_of = |slug: &str| -> Vec<String> {
+        merged
+            .iter()
+            .find(|model| model["slug"] == slug)
+            .and_then(|model| model["capabilities"]["optionDescriptors"].get(0))
+            .and_then(|descriptor| descriptor["options"].as_array())
+            .into_iter()
+            .flatten()
+            .map(|option| option["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(levels_of("neon"), ["low", "medium", "high", "xhigh"]);
+    assert_eq!(levels_of("carbon"), ["low", "medium", "high"]);
+    assert_eq!(levels_of("fixed"), Vec::<String>::new());
+}
+
+// AntigravityProvider.test.ts:421
+#[tokio::test]
+async fn offers_auto_only_while_the_signed_in_session_advertises_agys_own_auto() {
+    let without_auto = json!(["approval-required", "auto-accept-edits", "full-access"]);
+    let with_auto = json!([
+        "approval-required",
+        "auto-accept-edits",
+        "auto",
+        "full-access"
+    ]);
+    let harness = harness(HarnessOptions::default()).await;
+    harness.initialize().await;
+    let mut setup = session_setup_result();
+    setup["modes"] = json!({
+        "currentModeId": "default",
+        "availableModes": [
+            { "id": "default", "name": "Default" },
+            { "id": "auto", "name": "Auto" },
+        ],
+    });
+    let initialized = initialize_result("1.5.12");
+    let modes = || harness.snapshot()["supportedRuntimeModes"].clone();
+    assert_eq!(modes(), without_auto);
+    harness
+        .provider
+        .on_session_started(&initialized, &setup, None)
+        .await;
+    assert_eq!(modes(), with_auto);
+    harness.start_session("1.5.12", None).await;
+    assert_eq!(modes(), without_auto);
+    harness
+        .provider
+        .on_session_started(&initialized, &setup, None)
+        .await;
+    harness.provider.on_signed_out().await;
+    assert_eq!(modes(), without_auto);
+    assert_eq!(
+        json!(*harness.saved_runtime_modes.lock().unwrap()),
+        json!([with_auto, without_auto, with_auto, without_auto])
+    );
+
+    // A restart offers what the last session advertised before any session starts.
+    let restarted = self::harness(HarnessOptions {
+        remembered_runtime_modes: serde_json::from_value(with_auto.clone()).unwrap(),
+        ..HarnessOptions::default()
+    })
+    .await;
+    restarted.initialize().await;
+    assert_eq!(restarted.snapshot()["supportedRuntimeModes"], with_auto);
+}
+
+// AntigravityProvider.test.ts:477
+#[tokio::test]
+async fn publishes_session_metadata_and_native_commands_without_another_health_probe() {
+    let harness = harness(HarnessOptions::default()).await;
+    harness.initialize().await;
+    let mut changes = harness.provider.snapshot.stream_changes();
+    harness.start_workspace().await;
+    let snapshot = next_matching(&mut changes, |snapshot| {
+        snapshot["auth"]["status"] == "authenticated" && snapshot["slashCommands"] != json!([])
+    })
+    .await;
+    assert_eq!(snapshot["status"], "ready");
+    assert_eq!(snapshot["auth"]["type"], "oauth-personal");
+    assert_eq!(snapshot["supportsTextGeneration"], true);
+    assert_matches(
+        &snapshot["models"],
+        &Value::Array(models_of(&session_setup_result())),
+    );
+    assert_eq!(snapshot["slashCommands"], expected_commands());
+    assert_eq!(
+        harness.snapshot_for("/workspace")["slashCommands"],
+        expected_commands()
+    );
+    assert_eq!(harness.probe_calls.load(Ordering::SeqCst), 1);
+}
+
+// AntigravityProvider.test.ts:506
+#[tokio::test]
+async fn keeps_a_workspaces_native_commands_when_the_catalog_reports_its_own() {
+    let harness = harness(HarnessOptions::default()).await;
+    harness.initialize().await;
+    harness.start_workspace().await;
+    // The catalog probe runs in a scratch directory and reports no cwd.
+    harness
+        .provider
+        .on_available_commands(&commands()[1..], None);
+    assert_eq!(
+        harness.snapshot_for("/workspace")["slashCommands"],
+        expected_commands()
+    );
+    assert_eq!(
+        harness.snapshot()["slashCommands"],
+        json!([expected_commands()[1]])
+    );
+}
+
+// AntigravityProvider.test.ts:523
+#[tokio::test]
+async fn clears_all_account_metadata_on_sign_out_and_authentication_failure() {
+    const MESSAGE: &str = "Connect with Gemini API key to use Antigravity and load models.";
+    let harness = harness(HarnessOptions {
+        auth: Some(("gemini-api-key", "Gemini API key")),
+        ..HarnessOptions::default()
+    })
+    .await;
+    harness.initialize().await;
+    let signed_out = json!({
+        "status": "unauthenticated",
+        "type": "gemini-api-key",
+        "label": "Gemini API key",
+    });
+    for signs_out in [true, false] {
+        harness.start_workspace().await;
+        if signs_out {
+            harness.provider.on_signed_out().await;
+        } else {
+            harness.provider.on_auth_required().await;
+        }
+        assert_matches(
+            &harness.snapshot(),
+            &json!({
+                "installed": true,
+                "status": "warning",
+                "auth": signed_out,
+                "message": MESSAGE,
+                "models": [],
+                "slashCommands": [],
+                "skills": [],
+                "workspaceSnapshots": [],
+                "supportsTextGeneration": false,
+            }),
+        );
+        harness
+            .provider
+            .on_available_commands(&commands(), Some("/workspace"));
+        harness.provider.on_config_options_updated(&[model_config(
+            "gemini-3.7-flash-high",
+            Value::Array(model_options()),
+        )]);
+        assert_eq!(
+            harness.snapshot_for("/workspace")["slashCommands"],
+            json!([])
+        );
+        assert_eq!(harness.snapshot()["models"], json!([]));
+    }
+    let refreshed = harness.refresh().await;
+    assert_eq!(refreshed["auth"], signed_out);
+    assert_eq!(refreshed["message"], MESSAGE);
+    assert_eq!(refreshed["supportsTextGeneration"], false);
+}
+
+// AntigravityProvider.test.ts:561
+#[tokio::test]
+async fn replaces_live_model_choices_and_accepts_an_empty_catalog() {
+    let harness = harness(HarnessOptions::default()).await;
+    harness.initialize().await;
+    harness.start_workspace().await;
+    let before = harness.snapshot();
+    let config = [model_config(
+        "gemini-3.8-flash-high",
+        json!(model_options()[..3]),
+    )];
+    let mut changes = harness.provider.snapshot.stream_changes();
+    harness.provider.on_config_options_updated(&config);
+    let next = next_matching(&mut changes, |snapshot| {
+        snapshot["models"].as_array().unwrap().len() == 3
+    })
+    .await;
+    assert_matches(
+        &next["models"],
+        &Value::Array(models_of(&json!({ "configOptions": config }))),
+    );
+    assert_eq!(next["auth"], before["auth"]);
+    assert_eq!(next["workspaceSnapshots"], before["workspaceSnapshots"]);
+    assert_eq!(next["slashCommands"], expected_commands());
+    harness.provider.on_config_options_updated(&[]);
+    assert_eq!(harness.snapshot()["models"], json!([]));
+}
+
+// AntigravityProvider.test.ts:626
+#[tokio::test]
+async fn replaces_one_accounts_catalog_instead_of_combining_accounts() {
+    let harness = harness(HarnessOptions::default()).await;
+    harness.initialize().await;
+    harness.start_session("1.5.12", None).await;
+    harness.provider.on_signed_out().await;
+    let setup = json!({
+        "sessionId": "new-account-session",
+        "configOptions": [model_config("gemini-pro-agent", json!([model_options()[9]]))],
+    });
+    harness
+        .provider
+        .on_session_started(&initialize_result("1.5.12"), &setup, None)
+        .await;
+    let snapshot = harness.snapshot();
+    assert_eq!(
+        slugs(snapshot["models"].as_array().unwrap()),
+        ["gemini-pro-agent"]
+    );
+}
+
+// AntigravityProvider.test.ts:647
+#[tokio::test]
+async fn retains_known_account_metadata_when_a_local_health_check_fails() {
+    let harness = harness(HarnessOptions::default()).await;
+    harness.initialize().await;
+    harness.start_workspace().await;
+    harness.probe_with(Err(AntigravityProbeError::Acp));
+    let snapshot = harness.refresh().await;
+    assert_eq!(snapshot["installed"], true);
+    assert_eq!(snapshot["status"], "error");
+    assert_eq!(snapshot["auth"]["status"], "authenticated");
+    assert_matches(
+        &snapshot["models"],
+        &Value::Array(models_of(&session_setup_result())),
+    );
+    assert_eq!(snapshot["slashCommands"], expected_commands());
+    assert_eq!(snapshot["workspaceSnapshots"][0]["cwd"], "/workspace");
+}
+
+// AntigravityProvider.test.ts:669
+#[tokio::test]
+async fn distinguishes_missing_executables_from_a_failed_installed_executable() {
+    let harness = harness(HarnessOptions::default()).await;
+    harness.initialize().await;
+    let setup = |detail: &str| {
+        AntigravityProbeError::Setup(ProviderSetupError {
+            instance_id: "antigravity-test".to_owned(),
+            operation: "resolve".to_owned(),
+            detail: detail.to_owned(),
+        })
+    };
+    let spawn = |command_missing| AntigravityProbeError::Spawn { command_missing };
+    for (error, installed) in [
+        (spawn(true), false),
+        (spawn(false), true),
+        (setup("Antigravity is not installed."), false),
+        (
+            setup(
+                "The managed Antigravity runtime changed on disk. Reinstall it in Antigravity setup.",
+            ),
+            false,
+        ),
+    ] {
+        harness.start_workspace().await;
+        harness.probe_with(Err(error));
+        let snapshot = harness.refresh().await;
+        assert_eq!(snapshot["installed"], installed);
+        assert_eq!(snapshot["status"], "error");
+        assert_eq!(snapshot["auth"]["status"], "authenticated");
+        let count = |key: &str| snapshot[key].as_array().unwrap().len();
+        assert_eq!(count("models"), if installed { 11 } else { 0 });
+        assert_eq!(count("slashCommands"), if installed { 2 } else { 0 });
+        assert_eq!(count("workspaceSnapshots"), usize::from(installed));
+        assert_eq!(snapshot["supportsTextGeneration"], installed);
+    }
+}
+
+// AntigravityProvider.test.ts:718
+#[tokio::test]
+async fn does_not_let_an_old_health_result_restore_a_signed_out_account() {
+    let harness = harness(HarnessOptions::default()).await;
+    harness.initialize().await;
+    harness.start_session("1.5.12", None).await;
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    *harness.probe.lock().unwrap() = Some({
+        let (entered, release) = (Arc::clone(&entered), Arc::clone(&release));
+        Arc::new(move || {
+            let (entered, release) = (Arc::clone(&entered), Arc::clone(&release));
+            async move {
+                entered.notify_one();
+                release.notified().await;
+                Ok(initialize_result("1.5.12"))
+            }
+            .boxed()
+        })
+    });
+    let (snapshot, ()) = tokio::join!(harness.refresh(), async {
+        entered.notified().await;
+        harness.provider.on_signed_out().await;
+        release.notify_one();
+    });
+    assert_eq!(snapshot["auth"]["status"], "unauthenticated");
+    assert_eq!(snapshot["models"], json!([]));
+    assert_eq!(snapshot["supportsTextGeneration"], false);
+}
+
+// AntigravityProvider.test.ts:756
+#[tokio::test]
+async fn keeps_discovered_workspace_skills_through_session_and_command_updates() {
+    let harness = harness(HarnessOptions::default()).await;
+    harness.initialize().await;
+    let deploy = json!({
+        "name": "deploy",
+        "description": "Ship it",
+        "path": "/workspace/.agent/skills/deploy",
+        "enabled": true,
+    });
+    let review = json!({
+        "name": "review",
+        "path": "/workspace/.agent/skills/review",
+        "enabled": true,
+    });
+    let skills = [deploy.clone()];
+    let discovered = json!(
+        harness
+            .provider
+            .snapshot_for_cwd("/workspace", Some(&skills))
+    );
+    assert_eq!(discovered["skills"], json!(skills));
+    let published = || {
+        harness.snapshot()["workspaceSnapshots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["cwd"] == "/workspace")
+            .map(|entry| entry["skills"].clone())
+    };
+    harness.start_workspace().await;
+    assert_eq!(published(), Some(json!(skills)));
+    assert_eq!(harness.snapshot_for("/workspace")["skills"], json!(skills));
+
+    let rescanned = [deploy, review];
+    harness
+        .provider
+        .snapshot_for_cwd("/workspace", Some(&rescanned));
+    harness.start_session("1.5.12", Some("/workspace")).await;
+    assert_eq!(published(), Some(json!(rescanned)));
+}
+
+// AntigravityProvider.test.ts:792
+#[tokio::test]
+async fn bounds_workspace_metadata_without_starting_sessions_for_workspace_lookup() {
+    let harness = harness(HarnessOptions::default()).await;
+    harness.initialize().await;
+    harness.start_session("1.5.12", None).await;
+    for index in 0..35 {
+        harness
+            .provider
+            .on_available_commands(&commands(), Some(&format!("/workspace-{index}")));
+    }
+    let snapshot = harness.snapshot_for("/workspace-34");
+    let workspaces = snapshot["workspaceSnapshots"].as_array().unwrap();
+    assert_eq!(workspaces.len(), 32);
+    assert_eq!(workspaces[0]["cwd"], "/workspace-3");
+    assert_eq!(snapshot["slashCommands"], expected_commands());
+    assert_eq!(harness.probe_calls.load(Ordering::SeqCst), 1);
+}
+
+// AntigravityProvider.test.ts:808
+#[tokio::test]
+async fn publishes_limits_retains_a_successful_read_on_failure_and_clears_them_on_sign_out() {
+    let weekly = json!([{
+        "id": "3p-weekly",
+        "kind": "weekly",
+        "label": "Claude & GPT (shared) · Weekly",
+        "usedPercent": 75.0,
+    }]);
+    let (usage_ref, probe_usage) = settable_usage(usage(0, weekly.clone(), None));
+    let harness = harness(HarnessOptions {
+        probe_usage: Some(probe_usage),
+        ..HarnessOptions::default()
+    })
+    .await;
+    let mut published = harness.provider.snapshot.stream_changes();
+    harness.initialize().await;
+    let limits = json!({ "checkedAt": "2026-10-09T12:00:00.000Z", "windows": weekly });
+    let first = next_matching(&mut published, has_usage).await;
+    assert_matches(&first["usageLimits"], &limits);
+    // The second health check is the one the failed background read triggers.
+    let checks = watch::Sender::new(0);
+    *harness.probe.lock().unwrap() = Some({
+        let checks = checks.clone();
+        Arc::new(move || {
+            checks.send_modify(|count| *count += 1);
+            async { Ok(initialize_result("1.5.12")) }.boxed()
+        })
+    });
+    *usage_ref.lock().unwrap() = settled(usage(1, json!([]), Some("probeFailed")));
+    harness.provider.snapshot.refresh().await;
+    checks
+        .subscribe()
+        .wait_for(|count| *count == 2)
+        .await
+        .unwrap();
+    assert_matches(&harness.snapshot()["usageLimits"], &limits);
+    harness.provider.on_signed_out().await;
+    assert!(!has_usage(&harness.snapshot()));
+    *usage_ref.lock().unwrap() = settled(usage(2, json!([]), Some("unsupported")));
+    let mut published = harness.provider.snapshot.stream_changes();
+    harness.provider.snapshot.refresh().await;
+    let unsupported = next_matching(&mut published, |snapshot| {
+        snapshot["usageLimits"]["unavailable"]["reason"] == "unsupported"
+    })
+    .await;
+    assert_eq!(unsupported["usageLimits"]["windows"], json!([]));
+}
+
+// AntigravityProvider.test.ts:863
+#[tokio::test]
+async fn a_quota_read_finishing_after_sign_out_cannot_restore_account_limits() {
+    let (usage_ref, probe_usage) = settable_usage(usage(0, json!([]), None));
+    let harness = harness(HarnessOptions {
+        probe_usage: Some(probe_usage),
+        ..HarnessOptions::default()
+    })
+    .await;
+    let mut published = harness.provider.snapshot.stream_changes();
+    harness.initialize().await;
+    // The first read has ended once its limits are published.
+    next_matching(&mut published, has_usage).await;
+    harness.probe_with(Ok(initialize_result("1.5.12")));
+    let started = Arc::new(tokio::sync::Notify::new());
+    let result = Arc::new(tokio::sync::Notify::new());
+    *usage_ref.lock().unwrap() = {
+        let (started, result) = (Arc::clone(&started), Arc::clone(&result));
+        Arc::new(move || {
+            let (started, result) = (Arc::clone(&started), Arc::clone(&result));
+            async move {
+                started.notify_one();
+                result.notified().await;
+                usage(
+                    1,
+                    json!([{
+                        "id": "gemini-5h",
+                        "kind": "session",
+                        "label": "Gemini · 5-hour",
+                        "usedPercent": 10.0,
+                    }]),
+                    None,
+                )
+            }
+            .boxed()
+        })
+    };
+    tokio::join!(harness.refresh(), async {
+        started.notified().await;
+        harness.provider.on_signed_out().await;
+        result.notify_one();
+    });
+    assert!(!has_usage(&harness.snapshot()));
+}
+
+// AntigravityProvider.test.ts:918
+#[tokio::test]
+async fn a_quota_read_for_the_previous_account_is_dropped_after_a_new_sign_in() {
+    let started = Arc::new(tokio::sync::Notify::new());
+    let (usage_ref, probe_usage) = settable_usage(usage(0, json!([]), None));
+    *usage_ref.lock().unwrap() = {
+        let started = Arc::clone(&started);
+        Arc::new(move || {
+            started.notify_one();
+            pending().boxed()
+        })
+    };
+    let harness = harness(HarnessOptions {
+        probe_usage: Some(probe_usage),
+        ..HarnessOptions::default()
+    })
+    .await;
+    let mut published = harness.provider.snapshot.stream_changes();
+    harness.initialize().await;
+    started.notified().await;
+    let weekly = json!([{
+        "id": "3p-weekly",
+        "kind": "weekly",
+        "label": "Weekly",
+        "usedPercent": 40.0,
+    }]);
+    *usage_ref.lock().unwrap() = settled(usage(1, weekly.clone(), None));
+    // TypeScript's `onSignedIn` runs the harness probe again, which has settled by then.
+    harness.provider.on_signed_in().await;
+    harness.start_session("1.5.12", None).await;
+    let new_limits = next_matching(&mut published, has_usage).await;
+    assert_matches(
+        &new_limits["usageLimits"],
+        &json!({ "checkedAt": "2026-10-09T12:01:00.000Z", "windows": weekly }),
+    );
+    // Switching again must not republish the previous account's limits, even if the read fails.
+    *usage_ref.lock().unwrap() = settled(usage(2, json!([]), Some("probeFailed")));
+    let mut republished = harness.provider.snapshot.stream_changes();
+    harness.provider.on_signed_in().await;
+    assert!(!has_usage(&harness.snapshot()));
+    harness.start_session("1.5.12", None).await;
+    let failed = next_matching(&mut republished, |snapshot| {
+        snapshot["usageLimits"]["unavailable"]["reason"] == "probeFailed"
+    })
+    .await;
+    assert_matches(
+        &failed["usageLimits"],
+        &json!({
+            "checkedAt": "2026-10-09T12:02:00.000Z",
+            "windows": [],
+            "unavailable": { "reason": "probeFailed" },
+        }),
+    );
+}
+
+// AntigravityProvider.test.ts:955. The five-minute timer and the recheck 30 seconds later belong
+// to `makeManagedServerProvider` and are tested there; this runs the checks they make, a
+// periodic one deferring its failure and the recheck not.
+#[tokio::test]
+async fn rechecks_a_ready_provider_after_one_failed_periodic_check_before_publishing_it() {
+    let harness = harness(HarnessOptions::default()).await;
+    harness.initialize().await;
+    harness.start_session("1.5.12", Some("/workspace")).await;
+    assert_eq!(harness.snapshot()["status"], "ready");
+    let shared = &harness.provider.shared;
+    let mut changes = shared.metadata.subscribe();
+    changes.mark_unchanged();
+    harness.probe_with(Err(AntigravityProbeError::Acp));
+    let checked = json!(shared.check_provider(true).await);
+    assert_eq!(checked["status"], "error");
+    assert_eq!(harness.snapshot()["status"], "ready");
+    assert!(!changes.has_changed().unwrap());
+
+    harness.probe_with(Ok(initialize_result("1.5.12")));
+    shared.check_provider(false).await;
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let fail = Arc::new(tokio::sync::Notify::new());
+    *harness.probe.lock().unwrap() = Some({
+        let (entered, fail) = (Arc::clone(&entered), Arc::clone(&fail));
+        Arc::new(move || {
+            let (entered, fail) = (Arc::clone(&entered), Arc::clone(&fail));
+            async move {
+                entered.notify_one();
+                fail.notified().await;
+                Err(AntigravityProbeError::Acp)
+            }
+            .boxed()
+        })
+    });
+    let (checked, ()) = tokio::join!(shared.check_provider(true), async {
+        entered.notified().await;
+        harness.provider.on_signed_out().await;
+        fail.notify_one();
+    });
+    assert_eq!(json!(checked)["auth"]["status"], "unauthenticated");
+    harness.probe_with(Err(AntigravityProbeError::Acp));
+    harness.refresh().await;
+    assert_eq!(harness.snapshot()["auth"]["status"], "unauthenticated");
 }

@@ -3904,6 +3904,7 @@ dependencies = [
  "ortres-provider",
  "ortres-shared",
  "ortres-store",
+ "ortres-types",
  "ortres-winfd",
  "p256",
  "pretty_assertions",

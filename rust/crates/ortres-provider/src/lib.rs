@@ -186,6 +186,7 @@ pub mod provider_grok {
     }
 }
 pub mod provider_muse {
+    pub mod client;
     pub mod host_test_support;
     pub mod server;
     pub mod server_adapter;

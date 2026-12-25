@@ -16,6 +16,7 @@ use futures::StreamExt;
 use futures::future::{BoxFuture, FutureExt};
 use futures::stream::BoxStream;
 use indexmap::IndexMap;
+use ortres_provider::provider_core::server_maintenance::ProviderMaintenanceCapabilities;
 use ortres_shared::js_text::js_trim;
 use serde_json::{Map, Value};
 use tokio::sync::broadcast;
@@ -41,13 +42,25 @@ pub type SnapshotForCwd = Arc<
     dyn Fn(&str) -> BoxFuture<'static, Result<ServerProvider, ProviderDriverError>> + Send + Sync,
 >;
 pub type PresentationField = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+pub type IsAwaitingFirstCheck = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
+/// Cached; `true` resolves fresh.
+pub type ResolveMaintenance =
+    Arc<dyn Fn(bool) -> BoxFuture<'static, ProviderMaintenanceCapabilities> + Send + Sync>;
+pub type WorkspaceRescans = Arc<dyn Fn() -> BoxStream<'static, String> + Send + Sync>;
+pub type InvalidateCaches = Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>;
+pub type DriverEffect =
+    Arc<dyn Fn() -> BoxFuture<'static, Result<(), ProviderDriverError>> + Send + Sync>;
 
-/// The members of `ManagedServerProvider` the registry wraps.
+/// The members of `ManagedServerProvider` the registries read.
 #[derive(Clone)]
 pub struct ManagedServerProvider {
     pub get_snapshot: SnapshotEffect,
     pub refresh: SnapshotEffect,
     pub stream_changes: SnapshotStream,
+    /// True while `get_snapshot` still returns the placeholder from before the first completed
+    /// check.
+    pub is_awaiting_first_check: Option<IsAwaitingFirstCheck>,
+    pub resolve_maintenance: ResolveMaintenance,
 }
 
 /// `ProviderInstance`: what the registry reads or wraps, and the driver's other members, which it
@@ -61,6 +74,13 @@ pub struct ProviderInstance {
     pub accent_color: PresentationField,
     pub snapshot: ManagedServerProvider,
     pub snapshot_for_cwd: Option<SnapshotForCwd>,
+    /// Cwds whose workspace skills or models may have changed. The stream must end when the
+    /// instance is torn down.
+    pub workspace_rescans: Option<WorkspaceRescans>,
+    pub refresh_models: Option<DriverEffect>,
+    pub invalidate_caches: Option<InvalidateCaches>,
+    /// Moves a long-lived service onto a newly updated binary before its version is read back.
+    pub after_update: Option<DriverEffect>,
     pub driver_members: Arc<dyn Any + Send + Sync>,
 }
 
@@ -218,6 +238,8 @@ fn map_snapshot(snapshot: ManagedServerProvider, stamp: &Stamp) -> ManagedServer
                 .map(move |snapshot| stamp(snapshot))
                 .boxed()
         }),
+        is_awaiting_first_check: snapshot.is_awaiting_first_check,
+        resolve_maintenance: snapshot.resolve_maintenance,
     }
 }
 
@@ -987,6 +1009,16 @@ mod tests {
         );
     }
 
+    fn manual_maintenance(driver: &'static str) -> ResolveMaintenance {
+        Arc::new(move |_| {
+            let capabilities =
+                crate::provider::provider_registry::make_manual_provider_maintenance_capabilities(
+                    driver,
+                );
+            futures::future::ready(capabilities).boxed()
+        })
+    }
+
     fn instance(created: &Value) -> ProviderInstance {
         let mut snapshot = json!({ "instanceId": INSTANCE_ID, "driver": "fake" });
         for key in PRESENTATION_KEYS {
@@ -1012,12 +1044,18 @@ mod tests {
                     let snapshot = snapshot.clone();
                     stream::once(async move { snapshot }).boxed()
                 }),
+                is_awaiting_first_check: None,
+                resolve_maintenance: manual_maintenance("fake"),
             },
             snapshot_for_cwd: Some(Arc::new(move |cwd: &str| {
                 let mut snapshot = for_cwd.clone();
                 snapshot["cwd"] = json!(cwd);
                 futures::future::ready(Ok(snapshot)).boxed()
             })),
+            workspace_rescans: None,
+            refresh_models: None,
+            invalidate_caches: None,
+            after_update: None,
             driver_members: Arc::new("adapter"),
         }
     }

@@ -40,6 +40,78 @@ pub trait SecretProviderDriver: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Vec<Option<String>>> + Send + 'a>>;
 }
 
+/// A driver as `defineSecretProviderDriver` builds it, as the resolver reads it.
+impl SecretProviderDriver for crate::server_driver::SecretProviderDriver {
+    fn kind(&self) -> &str {
+        &self.kind
+    }
+
+    fn decode_config(&self, config: &Value) -> Option<Value> {
+        (self.definition.config_schema)(config)
+    }
+
+    fn is_reference(&self, reference: &str) -> bool {
+        (self.definition.is_reference)(reference)
+    }
+
+    fn read<'a>(
+        &'a self,
+        config: &'a Value,
+        references: &'a [String],
+    ) -> Pin<Box<dyn Future<Output = Vec<Option<String>>> + Send + 'a>> {
+        (self.read)(config, references)
+    }
+}
+
+/// `settings.secretProviders`; none when the settings cannot be read.
+fn providers_in(settings: Option<Value>) -> HashMap<String, SecretProviderSettings> {
+    let text = |entry: &Value, key: &str| entry.get(key)?.as_str().map(str::to_owned);
+    settings
+        .as_ref()
+        .and_then(|settings| settings.get("secretProviders")?.as_object())
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, entry)| {
+            let provider = SecretProviderSettings {
+                kind: text(entry, "kind")?,
+                label: text(entry, "label")?,
+                config: entry.get("config").cloned().unwrap_or(Value::Null),
+            };
+            Some((id.clone(), provider))
+        })
+        .collect()
+}
+
+/// The server's resolver over `drivers`, reading the providers from the settings on every use.
+pub fn over_settings(
+    drivers: Vec<Arc<dyn SecretProviderDriver>>,
+    read_settings: Arc<dyn Fn() -> Option<Value> + Send + Sync>,
+) -> SecretResolver {
+    make(drivers, move || providers_in(read_settings()))
+}
+
+/// `BUILT_IN_SECRET_PROVIDER_DRIVER_LIST` (`apps/server/src/secrets/secretProviderDefinitions.ts`),
+/// in the shared registry's order. `runner` spawns `op` from `PATH`.
+pub fn built_in_secret_provider_driver_list(
+    runner: Arc<crate::process_runner::ProcessRunner>,
+) -> Vec<crate::server_driver::SecretProviderDriver> {
+    use crate::forge::secret_provider_onepassword::server_driver as one_password;
+    let spawn = one_password::process_spawn(runner, one_password::ONE_PASSWORD_BINARY.to_owned());
+    vec![one_password::driver(spawn, std::env::temp_dir())]
+}
+
+/// `SecretResolver.layer` of `apps/server/src/secrets`, over every built-in driver.
+pub fn server_layer(
+    read_settings: Arc<dyn Fn() -> Option<Value> + Send + Sync>,
+    runner: Arc<crate::process_runner::ProcessRunner>,
+) -> SecretResolver {
+    let drivers = built_in_secret_provider_driver_list(runner)
+        .into_iter()
+        .map(|driver| Arc::new(driver) as Arc<dyn SecretProviderDriver>)
+        .collect();
+    over_settings(drivers, read_settings)
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     match mutex.lock() {
         Ok(guard) => guard,
@@ -645,5 +717,44 @@ mod tests {
             .await;
         assert_eq!(values, vec![None, None, None, None]);
         assert_eq!(lock(&reads).len(), 0);
+    }
+
+    #[tokio::test]
+    async fn reads_a_1password_reference_once_through_the_settings_it_names() {
+        use crate::forge::secret_provider_onepassword::server_driver as one_password;
+
+        let spawned = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&spawned);
+        let spawn: one_password::SpawnFn = Arc::new(move |args| {
+            recorded.lock().unwrap().push(args);
+            Box::pin(async {
+                Ok(one_password::SpawnOutput {
+                    stdout: "sk-live".to_string(),
+                    code: 0,
+                })
+            })
+        });
+        let account = Arc::new(Mutex::new(json!({ "account": "my.1password.com" })));
+        let config = Arc::clone(&account);
+        let driver = one_password::driver(spawn, std::env::temp_dir());
+        let resolver = over_settings(
+            vec![Arc::new(driver)],
+            Arc::new(move || {
+                Some(json!({ "secretProviders": { "vault": {
+                    "kind": "one_password", "label": "Work", "config": *config.lock().unwrap(),
+                } } }))
+            }),
+        );
+        let reference = [SecretReference {
+            provider: "vault".to_string(),
+            reference: "op://Private/OpenAI/credential".to_string(),
+        }];
+        let read = [Some("sk-live".to_string())];
+        assert_eq!(resolver.read(&reference, false).await, read);
+        // A key the config schema drops is not a changed config.
+        *account.lock().unwrap() = json!({ "account": "my.1password.com", "note": "x" });
+        assert_eq!(resolver.read(&reference, false).await, read);
+        assert_eq!(spawned.lock().unwrap().len(), 1);
+        assert_eq!(resolver.label("vault"), "Work");
     }
 }

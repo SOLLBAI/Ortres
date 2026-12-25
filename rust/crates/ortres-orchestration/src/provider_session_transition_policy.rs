@@ -1,36 +1,12 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ProviderDriverKind {
-    #[serde(rename = "codex")]
-    Codex,
-    #[serde(rename = "claude")]
-    Claude,
-    #[serde(rename = "cursor")]
-    Cursor,
-    #[serde(rename = "opencode")]
-    OpenCode,
-    #[serde(rename = "acp")]
-    Acp,
-}
+use crate::model_switch::{ModelSelection, model_selections_equal};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderContinuationIdentity {
-    pub driver_kind: ProviderDriverKind,
+    pub driver_kind: String,
     pub continuation_key: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ModelSelection {
-    pub instance_id: String,
-    pub model: String,
-}
-
-fn model_selections_equal(a: &ModelSelection, b: &ModelSelection) -> bool {
-    a.instance_id == b.instance_id && a.model == b.model
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,7 +47,7 @@ pub enum ProviderSessionTransition {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderSessionTransitionState {
-    pub driver: ProviderDriverKind,
+    pub driver: String,
     pub continuation_identity: ProviderContinuationIdentity,
     pub model_selection: ModelSelection,
     pub runtime_mode: RuntimeMode,
@@ -82,7 +58,7 @@ pub struct ProviderSessionTransitionState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderSessionTransitionTarget {
-    pub driver: ProviderDriverKind,
+    pub driver: String,
     pub continuation_identity: ProviderContinuationIdentity,
     pub model_selection: ModelSelection,
     pub runtime_mode: RuntimeMode,
@@ -182,9 +158,10 @@ pub fn decide_provider_session_transition(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model_switch::{ProviderOptionSelection, ProviderOptionValue};
 
     fn state(
-        driver: ProviderDriverKind,
+        driver: &str,
         key: &str,
         instance: &str,
         model: &str,
@@ -192,14 +169,15 @@ mod tests {
         workspace: &str,
     ) -> ProviderSessionTransitionState {
         ProviderSessionTransitionState {
-            driver: driver.clone(),
+            driver: driver.to_string(),
             continuation_identity: ProviderContinuationIdentity {
-                driver_kind: driver,
+                driver_kind: driver.to_string(),
                 continuation_key: key.to_string(),
             },
             model_selection: ModelSelection {
                 instance_id: instance.to_string(),
                 model: model.to_string(),
+                options: None,
             },
             runtime_mode: runtime,
             interaction_mode: ProviderInteractionMode::Default,
@@ -208,7 +186,7 @@ mod tests {
     }
 
     fn target(
-        driver: ProviderDriverKind,
+        driver: &str,
         key: &str,
         instance: &str,
         model: &str,
@@ -217,14 +195,15 @@ mod tests {
         available: bool,
     ) -> ProviderSessionTransitionTarget {
         ProviderSessionTransitionTarget {
-            driver: driver.clone(),
+            driver: driver.to_string(),
             continuation_identity: ProviderContinuationIdentity {
-                driver_kind: driver,
+                driver_kind: driver.to_string(),
                 continuation_key: key.to_string(),
             },
             model_selection: ModelSelection {
                 instance_id: instance.to_string(),
                 model: model.to_string(),
+                options: None,
             },
             runtime_mode: runtime,
             interaction_mode: ProviderInteractionMode::Default,
@@ -238,7 +217,7 @@ mod tests {
         let input = DecideProviderSessionTransitionInput {
             current: None,
             target: target(
-                ProviderDriverKind::Codex,
+                "codex",
                 "k",
                 "i1",
                 "m1",
@@ -261,7 +240,7 @@ mod tests {
         let input = DecideProviderSessionTransitionInput {
             current: None,
             target: target(
-                ProviderDriverKind::Codex,
+                "codex",
                 "k",
                 "i1",
                 "m1",
@@ -279,18 +258,11 @@ mod tests {
 
     #[test]
     fn continuation_incompatible_creates_with_handoff() {
-        let cur = state(
-            ProviderDriverKind::Codex,
-            "k1",
-            "i1",
-            "m1",
-            RuntimeMode::FullAccess,
-            "/w",
-        );
+        let cur = state("codex", "k1", "i1", "m1", RuntimeMode::FullAccess, "/w");
         let input = DecideProviderSessionTransitionInput {
             current: Some(cur),
             target: target(
-                ProviderDriverKind::Codex,
+                "codex",
                 "k2",
                 "i1",
                 "m1",
@@ -308,18 +280,11 @@ mod tests {
 
     #[test]
     fn driver_mismatch_creates_with_handoff() {
-        let cur = state(
-            ProviderDriverKind::Codex,
-            "k",
-            "i1",
-            "m1",
-            RuntimeMode::FullAccess,
-            "/w",
-        );
+        let cur = state("codex", "k", "i1", "m1", RuntimeMode::FullAccess, "/w");
         let input = DecideProviderSessionTransitionInput {
             current: Some(cur),
             target: target(
-                ProviderDriverKind::Claude,
+                "claudeAgent",
                 "k",
                 "i1",
                 "m1",
@@ -337,18 +302,11 @@ mod tests {
 
     #[test]
     fn selection_changed_same_instance_no_transition_rejects() {
-        let cur = state(
-            ProviderDriverKind::Codex,
-            "k",
-            "i1",
-            "m1",
-            RuntimeMode::FullAccess,
-            "/w",
-        );
+        let cur = state("codex", "k", "i1", "m1", RuntimeMode::FullAccess, "/w");
         let input = DecideProviderSessionTransitionInput {
             current: Some(cur),
             target: target(
-                ProviderDriverKind::Codex,
+                "codex",
                 "k",
                 "i1",
                 "m2",
@@ -368,18 +326,11 @@ mod tests {
 
     #[test]
     fn selection_changed_create_with_handoff() {
-        let cur = state(
-            ProviderDriverKind::Codex,
-            "k",
-            "i1",
-            "m1",
-            RuntimeMode::FullAccess,
-            "/w",
-        );
+        let cur = state("codex", "k", "i1", "m1", RuntimeMode::FullAccess, "/w");
         let input = DecideProviderSessionTransitionInput {
             current: Some(cur),
             target: target(
-                ProviderDriverKind::Codex,
+                "codex",
                 "k",
                 "i1",
                 "m2",
@@ -397,18 +348,11 @@ mod tests {
 
     #[test]
     fn selection_changed_reject_with_reason() {
-        let cur = state(
-            ProviderDriverKind::Codex,
-            "k",
-            "i1",
-            "m1",
-            RuntimeMode::FullAccess,
-            "/w",
-        );
+        let cur = state("codex", "k", "i1", "m1", RuntimeMode::FullAccess, "/w");
         let input = DecideProviderSessionTransitionInput {
             current: Some(cur),
             target: target(
-                ProviderDriverKind::Codex,
+                "codex",
                 "k",
                 "i1",
                 "m2",
@@ -430,18 +374,11 @@ mod tests {
 
     #[test]
     fn instance_changed_restart_and_resume() {
-        let cur = state(
-            ProviderDriverKind::Codex,
-            "k",
-            "i1",
-            "m1",
-            RuntimeMode::FullAccess,
-            "/w",
-        );
+        let cur = state("codex", "k", "i1", "m1", RuntimeMode::FullAccess, "/w");
         let input = DecideProviderSessionTransitionInput {
             current: Some(cur),
             target: target(
-                ProviderDriverKind::Codex,
+                "codex",
                 "k",
                 "i2",
                 "m1",
@@ -459,18 +396,11 @@ mod tests {
 
     #[test]
     fn runtime_changed_restart_and_resume() {
-        let cur = state(
-            ProviderDriverKind::Codex,
-            "k",
-            "i1",
-            "m1",
-            RuntimeMode::FullAccess,
-            "/w",
-        );
+        let cur = state("codex", "k", "i1", "m1", RuntimeMode::FullAccess, "/w");
         let input = DecideProviderSessionTransitionInput {
             current: Some(cur),
             target: target(
-                ProviderDriverKind::Codex,
+                "codex",
                 "k",
                 "i1",
                 "m1",
@@ -488,18 +418,11 @@ mod tests {
 
     #[test]
     fn workspace_changed_restart_and_resume() {
-        let cur = state(
-            ProviderDriverKind::Codex,
-            "k",
-            "i1",
-            "m1",
-            RuntimeMode::FullAccess,
-            "/w1",
-        );
+        let cur = state("codex", "k", "i1", "m1", RuntimeMode::FullAccess, "/w1");
         let input = DecideProviderSessionTransitionInput {
             current: Some(cur),
             target: target(
-                ProviderDriverKind::Codex,
+                "codex",
                 "k",
                 "i1",
                 "m1",
@@ -517,14 +440,7 @@ mod tests {
 
     #[test]
     fn selection_changed_apply_on_next_turn_switches_model() {
-        let cur = state(
-            ProviderDriverKind::Codex,
-            "k",
-            "i1",
-            "m1",
-            RuntimeMode::FullAccess,
-            "/w",
-        );
+        let cur = state("codex", "k", "i1", "m1", RuntimeMode::FullAccess, "/w");
         // need instanceChanged as well to bypass earlier block? Actually earlier block only when !instanceChanged.
         // Here instanceChanged = false? Wait target instance same i1, model m2, so selectionChanged true, instanceChanged false.
         // Earlier block handles selectionChanged && !instanceChanged, we need to go past it.
@@ -541,7 +457,7 @@ mod tests {
         let input = DecideProviderSessionTransitionInput {
             current: Some(cur),
             target: target(
-                ProviderDriverKind::Codex,
+                "codex",
                 "k",
                 "i1",
                 "m2",
@@ -559,18 +475,11 @@ mod tests {
 
     #[test]
     fn selection_changed_restart_session_restarts() {
-        let cur = state(
-            ProviderDriverKind::Codex,
-            "k",
-            "i1",
-            "m1",
-            RuntimeMode::FullAccess,
-            "/w",
-        );
+        let cur = state("codex", "k", "i1", "m1", RuntimeMode::FullAccess, "/w");
         let input = DecideProviderSessionTransitionInput {
             current: Some(cur),
             target: target(
-                ProviderDriverKind::Codex,
+                "codex",
                 "k",
                 "i1",
                 "m2",
@@ -588,18 +497,11 @@ mod tests {
 
     #[test]
     fn reuse_when_nothing_changed() {
-        let cur = state(
-            ProviderDriverKind::Codex,
-            "k",
-            "i1",
-            "m1",
-            RuntimeMode::FullAccess,
-            "/w",
-        );
+        let cur = state("codex", "k", "i1", "m1", RuntimeMode::FullAccess, "/w");
         let input = DecideProviderSessionTransitionInput {
             current: Some(cur),
             target: target(
-                ProviderDriverKind::Codex,
+                "codex",
                 "k",
                 "i1",
                 "m1",
@@ -617,18 +519,11 @@ mod tests {
 
     #[test]
     fn interaction_mode_change_reuses() {
-        let mut cur = state(
-            ProviderDriverKind::Codex,
-            "k",
-            "i1",
-            "m1",
-            RuntimeMode::FullAccess,
-            "/w",
-        );
+        let mut cur = state("codex", "k", "i1", "m1", RuntimeMode::FullAccess, "/w");
         cur.interaction_mode =
             crate::provider_session_transition_policy::ProviderInteractionMode::Plan;
         let mut tgt = target(
-            ProviderDriverKind::Codex,
+            "codex",
             "k",
             "i1",
             "m1",
@@ -646,6 +541,24 @@ mod tests {
         assert_eq!(
             decide_provider_session_transition(input),
             ProviderSessionTransition::Reuse
+        );
+    }
+
+    #[test]
+    fn an_option_change_is_a_selection_change() {
+        let current = state("grok", "k", "i1", "m1", RuntimeMode::FullAccess, "/w");
+        let mut target = target("grok", "k", "i1", "m1", RuntimeMode::FullAccess, "/w", true);
+        target.model_selection.options = Some(vec![ProviderOptionSelection {
+            id: "fastMode".to_string(),
+            value: ProviderOptionValue::Bool(true),
+        }]);
+        assert_eq!(
+            decide_provider_session_transition(DecideProviderSessionTransitionInput {
+                current: Some(current),
+                target,
+                selection_transition: Some(ProviderSelectionTransitionPlan::ApplyOnNextTurn),
+            }),
+            ProviderSessionTransition::SwitchModelInSession
         );
     }
 }

@@ -1,6 +1,7 @@
 #![allow(clippy::type_complexity)]
 
-//! `ClaudeProvider.ts` lines 308–958 have no TypeScript test; one test per branch.
+//! One test per branch of `ClaudeProvider.ts` lines 308–958, and the `checkClaudeProviderStatus`
+//! cases of `ProviderRegistry.test.ts` lines 4902–5390.
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
@@ -14,6 +15,9 @@ use futures::FutureExt;
 use ortres_provider::claude_launch::ClaudeLaunch;
 use ortres_provider::claude_model_catalog::ClaudeModelCatalog;
 use ortres_provider::claude_session::{ClaudeExitReport, ClaudeTransport, TransportFuture};
+use ortres_provider::provider_core::server_instance_environment::{
+    ProviderInstanceEnvironmentVariable, merge_provider_instance_environment,
+};
 use ortres_provider::provider_core::server_snapshot_probe::{ProbeCommands, Sleep};
 use ortres_provider::server_status::{CommandResult, SpawnAndCollectFn};
 use pretty_assertions::assert_eq;
@@ -802,4 +806,500 @@ async fn workspace_snapshot_keeps_the_machine_fields() {
     assert_eq!(snapshot["slashCommandsPending"], false);
     assert_eq!(snapshot["slashCommands"].as_array().unwrap().len(), 1);
     assert!(sent.lock().unwrap().is_empty());
+}
+
+const NOT_SIGNED_IN: &str =
+    "Claude Code is not authenticated. Run `claude auth login` and try again.";
+
+/// The `checkClaudeProviderStatus` of the TypeScript cases: a CLI of version 1.0.0.
+async fn status_of(
+    settings: &ClaudeProviderSettings,
+    capabilities: ClaudeCapabilitiesProbe,
+    environment: &[(String, String)],
+    home: &str,
+    cwd: &str,
+    model_catalog: &ClaudeModelCatalog,
+) -> Map<String, Value> {
+    check_claude_provider_status(
+        &host(never(), home),
+        &commands(Ok((0, "1.0.0\n"))),
+        ClaudeStatusCheck {
+            settings,
+            resolve_capabilities: Some(ready(Ok(Some(capabilities))).boxed()),
+            environment,
+            cwd: Some(cwd),
+            model_catalog,
+            scoped_limit_names: None,
+            resolve_reset_credits: None,
+        },
+    )
+    .await
+}
+
+fn signed_out() -> ClaudeCapabilitiesProbe {
+    ClaudeCapabilitiesProbe {
+        token_source: Some("none".to_owned()),
+        api_key_source: Some("none".to_owned()),
+        api_provider: Some("firstParty".to_owned()),
+        ..ClaudeCapabilitiesProbe::default()
+    }
+}
+
+/// `status_of` with the default settings in an empty home.
+async fn default_status(
+    capabilities: ClaudeCapabilitiesProbe,
+    environment: &[(&str, &str)],
+) -> Map<String, Value> {
+    let (_directory, home) = home();
+    status_of(
+        &settings(""),
+        capabilities,
+        &self::environment(&home, environment),
+        &home,
+        &home,
+        &catalog(),
+    )
+    .await
+}
+
+fn model_of<'a>(status: &'a Map<String, Value>, slug: &str) -> &'a Value {
+    status["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|model| model["slug"] == slug)
+        .unwrap()
+}
+
+// ProviderRegistry.test.ts:4902 adds models Claude Code reports that the catalog does not know
+#[tokio::test]
+async fn adds_reported_models_the_catalog_does_not_know() {
+    let (_directory, home) = home();
+    let mut settings = settings("");
+    settings.custom_models = json!([{ "slug": "gateway/kimi-3[1m]", "name": "Kimi (mine)" }]);
+    let reported = json!([
+        { "value": "default", "displayName": "Default", "description": "" },
+        { "value": "sonnet", "displayName": "Sonnet", "description": "" },
+        { "value": "claude-haiku-4-5[1m]", "displayName": "Haiku", "description": "" },
+        {
+            "value": "best",
+            "resolvedModel": "claude-opus-5[1m]",
+            "displayName": "Best",
+            "description": "",
+        },
+        { "value": "gateway/kimi-3[1m]", "displayName": "Kimi 3", "description": "" },
+        { "value": "gateway/glm-5[1m]", "displayName": "GLM 5", "description": "" },
+        { "value": "gateway/glm-5", "displayName": "GLM 5 again", "description": "" },
+        {
+            "value": "gateway/claude-relay",
+            "displayName": "Claude Relay",
+            "description": "",
+            "supportsEffort": true,
+            "supportedEffortLevels": ["low", "high"],
+        },
+    ]);
+    let capabilities = ClaudeCapabilitiesProbe {
+        models: Some(serde_json::from_value(reported).unwrap()),
+        ..ClaudeCapabilitiesProbe::default()
+    };
+    let model_catalog = catalog();
+    let status = status_of(
+        &settings,
+        capabilities,
+        &environment(&home, &[]),
+        &home,
+        &home,
+        &model_catalog,
+    )
+    .await;
+    let known: std::collections::HashSet<&str> = model_catalog
+        .models
+        .iter()
+        .map(|entry| entry.model.slug.as_str())
+        .collect();
+    let added: Vec<&Value> = status["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|model| !known.contains(model["slug"].as_str().unwrap()))
+        .collect();
+    let described: Vec<Value> = added
+        .iter()
+        .map(|model| json!([model["slug"], model["name"], model["isCustom"]]))
+        .collect();
+    assert_eq!(
+        described,
+        [
+            json!(["gateway/glm-5[1m]", "GLM 5", false]),
+            json!(["gateway/claude-relay", "Claude Relay", false]),
+            json!(["gateway/kimi-3[1m]", "Kimi (mine)", true]),
+        ]
+    );
+    assert_eq!(added[0]["capabilities"]["optionDescriptors"], json!([]));
+    assert_eq!(
+        added[1]["capabilities"]["optionDescriptors"],
+        json!([{
+            "id": "effort",
+            "label": "Reasoning",
+            "type": "select",
+            "options": [
+                { "id": "default", "label": "Default", "isDefault": true },
+                { "id": "low", "label": "Low" },
+                { "id": "high", "label": "High" },
+            ],
+        }])
+    );
+}
+
+// ProviderRegistry.test.ts:4968 does not let a lazy mise shim install Claude during a status
+// check (#33415). The TypeScript case also returns at once on Windows.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_status_check_does_not_let_a_lazy_mise_shim_install_claude() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_directory, home) = home();
+    let install_marker = std::path::Path::new(&home).join("installed");
+    let binary_path = std::path::Path::new(&home).join("claude");
+    // A `lazy = true` mise shim downloads and installs the tool unless MISE_OFFLINE is set.
+    let script = [
+        "#!/bin/sh".to_owned(),
+        "case \"$MISE_OFFLINE\" in".to_owned(),
+        "  1|true) cat >&2 <<'EOF'".to_owned(),
+        "mise WARN  Failed to resolve tool version list for claude: [/home/u/.config/mise/config.toml] claude@latest: no versions found for claude".to_owned(),
+        "mise ERROR Failed to install aqua:anthropics/claude-code@latest: no versions found for claude".to_owned(),
+        "mise ERROR Version: 2026.11.5 linux-x64 (2026-11-09)".to_owned(),
+        "mise ERROR Run with --verbose or MISE_VERBOSE=1 for more information".to_owned(),
+        "EOF".to_owned(),
+        "  exit 1 ;;".to_owned(),
+        "esac".to_owned(),
+        format!("touch \"{}\"", install_marker.display()),
+        "echo \"2.1.0 (Claude Code)\"".to_owned(),
+    ]
+    .join("\n");
+    std::fs::write(&binary_path, script).unwrap();
+    std::fs::set_permissions(&binary_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut settings = settings("");
+    settings.home.binary_path = binary_path.to_string_lossy().into_owned();
+    let variables: Vec<(String, String)> = std::env::vars()
+        .filter(|(name, _)| name != "MISE_OFFLINE" && name != "HOME")
+        .chain(std::iter::once(("HOME".to_owned(), home.clone())))
+        .collect();
+    let commands = ProbeCommands {
+        spawn_and_collect:
+            ortres_provider::provider_core::server_snapshot_command::spawn_and_collect(),
+        sleep: never(),
+    };
+    let status = check_claude_provider_status(
+        &host(never(), &home),
+        &commands,
+        ClaudeStatusCheck {
+            settings: &settings,
+            resolve_capabilities: Some(ready(Ok(Some(ClaudeCapabilitiesProbe::default()))).boxed()),
+            environment: &variables,
+            cwd: Some(&home),
+            model_catalog: &catalog(),
+            scoped_limit_names: None,
+            resolve_reset_credits: None,
+        },
+    )
+    .await;
+    assert!(
+        !install_marker.exists(),
+        "the Claude --version status probe let mise install Claude"
+    );
+    assert_eq!(
+        status["version"],
+        Value::Null,
+        "mise's own version is not Claude's"
+    );
+}
+
+// ProviderRegistry.test.ts:5011 reports a logged-out CLI as unauthenticated
+#[tokio::test]
+async fn reports_a_logged_out_cli_as_unauthenticated() {
+    let status = default_status(signed_out(), &[("ANTHROPIC_BASE_URL", "")]).await;
+    assert_eq!(status["status"], "error");
+    assert_eq!(status["auth"]["status"], "unauthenticated");
+}
+
+// ProviderRegistry.test.ts:5035 tells a logged-out instance on $name where to sign in
+#[tokio::test]
+async fn tells_a_logged_out_instance_where_to_sign_in() {
+    for (home_path, inherited, config_dir) in [
+        ("/srv/claude-personal", None, Some("/srv/claude-personal")),
+        ("", Some("/srv/claude-work"), Some("/srv/claude-work")),
+        ("", None, None),
+    ] {
+        let (_directory, home) = home();
+        let mut extra = vec![("ANTHROPIC_BASE_URL", "")];
+        if let Some(inherited) = inherited {
+            extra.push(("CLAUDE_CONFIG_DIR", inherited));
+        }
+        let status = status_of(
+            &settings(home_path),
+            signed_out(),
+            &environment(&home, &extra),
+            &home,
+            &home,
+            &catalog(),
+        )
+        .await;
+        assert_eq!(status["auth"]["status"], "unauthenticated");
+        let message = status["message"].as_str().unwrap();
+        match config_dir {
+            None => assert_eq!(message, NOT_SIGNED_IN),
+            Some(config_dir) => {
+                // A home path is resolved to a native path; an inherited value is kept literal.
+                let expected = if home_path.is_empty() {
+                    config_dir.to_owned()
+                } else {
+                    std::path::absolute(config_dir)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned()
+                };
+                let quoted = serde_json::to_string(&expected).unwrap();
+                assert!(
+                    message.contains(&format!("CLAUDE_CONFIG_DIR set to {quoted}")),
+                    "a bare `claude auth login` signs in ~/.claude, not this instance's config \
+                     dir: {message}"
+                );
+            }
+        }
+    }
+}
+
+// ProviderRegistry.test.ts:5093 tells a logged-out CLI which models need a Claude Code update
+#[tokio::test]
+async fn tells_a_logged_out_cli_which_models_need_an_update() {
+    let (_directory, home) = home();
+    let model_catalog: ClaudeModelCatalog = serde_json::from_value(json!({
+        "models": [{
+            "model": {
+                "slug": "claude-next",
+                "name": "Next",
+                "isCustom": false,
+                "capabilities": null,
+            },
+            "runtime": {},
+            "compatibility": { "minVersion": "1.1.0" },
+        }],
+    }))
+    .unwrap();
+    let status = status_of(
+        &settings(""),
+        signed_out(),
+        &environment(&home, &[("ANTHROPIC_BASE_URL", "")]),
+        &home,
+        &home,
+        &model_catalog,
+    )
+    .await;
+    assert_eq!(status["auth"]["status"], "unauthenticated");
+    assert_eq!(
+        status["updateRequiredModels"],
+        json!([{ "slug": "claude-next", "name": "Next", "minVersion": "1.1.0" }])
+    );
+}
+
+/// `mergeProviderInstanceEnvironment` with one instance variable over `ANTHROPIC_BASE_URL`.
+fn instance_environment(
+    home: &str,
+    instance: Option<&str>,
+    inherited: &str,
+) -> Vec<(String, String)> {
+    let overrides: Vec<ProviderInstanceEnvironmentVariable> = instance
+        .map(|value| ProviderInstanceEnvironmentVariable {
+            name: "ANTHROPIC_BASE_URL".to_owned(),
+            value: Some(value.to_owned()),
+            sensitive: false,
+        })
+        .into_iter()
+        .collect();
+    let base = [("HOME", home), ("ANTHROPIC_BASE_URL", inherited)]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .into();
+    merge_provider_instance_environment(Some(&overrides), &base, home, "linux")
+        .into_iter()
+        .collect()
+}
+
+// ProviderRegistry.test.ts:5129 keeps Claude ready with an empty first-party account: $source
+#[tokio::test]
+async fn stays_ready_with_an_empty_first_party_account_on_a_custom_endpoint() {
+    for (base_url, instance) in [
+        ("https://proxy.example/api", None),
+        ("https://api.anthropic.com", Some("http://localhost:8080")),
+    ] {
+        let (_directory, home) = home();
+        let status = status_of(
+            &settings(""),
+            signed_out(),
+            &instance_environment(&home, instance, base_url),
+            &home,
+            &home,
+            &catalog(),
+        )
+        .await;
+        assert_eq!(status["status"], "ready");
+        assert_eq!(status["auth"]["status"], "authenticated");
+        assert_eq!(status["auth"]["type"], "customEndpoint");
+        assert_eq!(status["auth"]["label"], "Custom API endpoint");
+    }
+}
+
+// ProviderRegistry.test.ts:5167 uses the settings endpoint before the process endpoint
+#[tokio::test]
+async fn uses_the_settings_endpoint_before_the_process_endpoint() {
+    for (file, base_url, auth_type, label) in [
+        (
+            json!({ "env": { "ANTHROPIC_BASE_URL": "https://hub.example.ts.net:8317" } }),
+            "https://api.anthropic.com",
+            "customEndpoint",
+            "Custom API endpoint",
+        ),
+        (
+            json!({ "env": { "ANTHROPIC_BASE_URL": "https://api.anthropic.com" } }),
+            "https://proxy.example",
+            "apiKey",
+            "Claude API Key",
+        ),
+        (
+            json!({}),
+            "https://proxy.example",
+            "customEndpoint",
+            "Custom API endpoint",
+        ),
+    ] {
+        let (_directory, home) = home();
+        let (_config_directory, config_dir) = self::home();
+        std::fs::write(
+            std::path::Path::new(&config_dir).join("settings.json"),
+            file.to_string(),
+        )
+        .unwrap();
+        let (_state_directory, state_dir) = self::home();
+        let state_claude = std::path::Path::new(&state_dir).join(".claude");
+        std::fs::create_dir(&state_claude).unwrap();
+        std::fs::write(
+            state_claude.join("settings.json"),
+            json!({ "env": { "ANTHROPIC_BASE_URL": "https://state-dir.example" } }).to_string(),
+        )
+        .unwrap();
+        let capabilities = ClaudeCapabilitiesProbe {
+            token_source: Some("ANTHROPIC_AUTH_TOKEN".to_owned()),
+            ..signed_out()
+        };
+        let status = status_of(
+            &settings(&config_dir),
+            capabilities,
+            &environment(&home, &[("ANTHROPIC_BASE_URL", base_url)]),
+            &home,
+            &state_dir,
+            &catalog(),
+        )
+        .await;
+        assert_eq!(status["status"], "ready");
+        assert_eq!(status["auth"]["type"], auth_type);
+        assert_eq!(status["auth"]["label"], label);
+    }
+}
+
+// ProviderRegistry.test.ts:5229 keeps Claude logged out when the instance endpoint is %s
+#[tokio::test]
+async fn stays_logged_out_for_an_endpoint_that_is_not_custom() {
+    for base_url in [
+        "https://api.anthropic.com",
+        "https://api.anthropic.com:443",
+        "https://api.anthropic.com:8443",
+        "openrouter.ai/api",
+        "localhost:8080",
+        "ftp://proxy.example",
+    ] {
+        let (_directory, home) = home();
+        let status = status_of(
+            &settings(""),
+            signed_out(),
+            &instance_environment(&home, Some(base_url), "https://proxy.example/api"),
+            &home,
+            &home,
+            &catalog(),
+        )
+        .await;
+        assert_eq!(status["status"], "error", "{base_url}");
+        assert_eq!(status["auth"]["status"], "unauthenticated", "{base_url}");
+        assert_eq!(status["auth"].get("type"), None, "{base_url}");
+    }
+}
+
+// ProviderRegistry.test.ts:5265 keeps an API key install authenticated when it reports no token
+// source
+#[tokio::test]
+async fn an_api_key_install_without_a_token_source_is_authenticated() {
+    let capabilities = ClaudeCapabilitiesProbe {
+        api_key_source: Some("ANTHROPIC_API_KEY".to_owned()),
+        ..signed_out()
+    };
+    let status = default_status(capabilities, &[]).await;
+    assert_eq!(status["status"], "ready");
+    assert_eq!(status["auth"]["status"], "authenticated");
+    assert_eq!(status["auth"]["label"], "Claude API Key");
+}
+
+// ProviderRegistry.test.ts:5289 keeps a CLI that says nothing about its account authenticated
+#[tokio::test]
+async fn a_cli_that_says_nothing_about_its_account_is_authenticated() {
+    let status = default_status(ClaudeCapabilitiesProbe::default(), &[]).await;
+    assert_eq!(status["status"], "ready");
+    assert_eq!(status["auth"]["status"], "authenticated");
+}
+
+// ProviderRegistry.test.ts:5308 advertises Ultracode as a toggle on custom models
+#[tokio::test]
+async fn advertises_ultracode_as_a_toggle_on_custom_models() {
+    let (_directory, home) = home();
+    let mut settings = settings("");
+    settings.custom_models = json!([{
+        "slug": "claude-custom-tuned",
+        "capabilities": { "optionDescriptors": [{
+            "id": "effort",
+            "label": "Reasoning",
+            "type": "select",
+            "options": [
+                { "id": "high", "label": "High", "isDefault": true },
+                { "id": "ultracode", "label": "Ultracode" },
+            ],
+        }] },
+    }]);
+    let status = status_of(
+        &settings,
+        ClaudeCapabilitiesProbe::default(),
+        &environment(&home, &[]),
+        &home,
+        &home,
+        &catalog(),
+    )
+    .await;
+    let described: Vec<String> =
+        model_of(&status, "claude-custom-tuned")["capabilities"]["optionDescriptors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|descriptor| {
+                let id = descriptor["id"].as_str().unwrap();
+                if descriptor["type"] == "select" {
+                    let options: Vec<&str> = descriptor["options"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|option| option["id"].as_str().unwrap())
+                        .collect();
+                    format!("{id}:{}", options.join("|"))
+                } else {
+                    format!("{id}:{}", descriptor["type"].as_str().unwrap())
+                }
+            })
+            .collect();
+    assert_eq!(described, ["effort:high|xhigh", "ultracode:boolean"]);
 }
