@@ -285,7 +285,7 @@ impl HttpClient for ReqwestHttp {
     fn get(&self, url: &str) -> Pin<Box<dyn Future<Output = Result<HttpResponse, String>> + Send>> {
         let url = url.to_string();
         Box::pin(async move {
-            let client = reqwest::Client::new();
+            let client = ortres_provider::outbound_client::client();
             let response = client
                 .get(&url)
                 .send()

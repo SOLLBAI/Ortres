@@ -620,7 +620,7 @@ async fn read_grok_account_at(
         );
     };
     let operation = async {
-        let client = reqwest::Client::new();
+        let client = crate::outbound_client::client();
         match fetch_grok_usage(&client, &token, usage_url).await {
             Ok(body) => grok_usage_response_to_limits(&body, &checked_at),
             Err(GrokFetchError::PrivacyMode) => {

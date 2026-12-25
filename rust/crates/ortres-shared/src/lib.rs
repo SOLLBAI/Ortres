@@ -81,6 +81,7 @@ pub mod orchestration_v2_manual_continuation;
 pub mod orchestration_v2_message_sender;
 pub mod orchestration_v2_timeline;
 pub mod ortres_env;
+pub mod outbound_proxy;
 pub mod palette_search;
 pub mod pin_order_key;
 pub mod png;

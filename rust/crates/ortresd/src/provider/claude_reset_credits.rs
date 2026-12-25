@@ -497,7 +497,7 @@ pub struct ReqwestClaudeHttpClient;
 impl ClaudeHttpClient for ReqwestClaudeHttpClient {
     fn execute(&self, request: HttpRequest) -> HttpFuture {
         Box::pin(async move {
-            let client = reqwest::Client::new();
+            let client = ortres_provider::outbound_client::client();
             let mut builder = if request.method == "GET" {
                 client.get(&request.url)
             } else {

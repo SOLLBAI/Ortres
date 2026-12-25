@@ -43,7 +43,7 @@ const ACCESS: [&str; 5] = [
 /// `PeerHttpApi`'s client: only the origin `peerOrigin` checked may receive a pairing code or
 /// token, so a redirect is never followed.
 pub fn peer_http_client() -> Result<reqwest::Client, reqwest::Error> {
-    reqwest::Client::builder()
+    ortres_provider::outbound_client::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
 }

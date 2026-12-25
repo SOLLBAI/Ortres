@@ -110,7 +110,7 @@ pub fn reqwest_http(client: reqwest::Client) -> HttpClient {
 /// [`reqwest_http`] over a client of its own. When that client cannot be built every request
 /// fails, so none goes out through one that follows redirects.
 pub fn direct_http_client() -> HttpClient {
-    let client = reqwest::Client::builder()
+    let client = ortres_provider::outbound_client::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .build();
     match client {

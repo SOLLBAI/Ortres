@@ -787,7 +787,7 @@ pub fn reqwest_http() -> LinearHttp {
 }
 
 async fn send(request: LinearHttpRequest) -> Result<LinearHttpResponse, String> {
-    let response = reqwest::Client::new()
+    let response = ortres_provider::outbound_client::client()
         .post(&request.url)
         .header("authorization", request.authorization)
         .header(

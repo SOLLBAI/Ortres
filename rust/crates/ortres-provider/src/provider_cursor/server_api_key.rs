@@ -40,7 +40,7 @@ impl From<reqwest::Error> for ExchangeCursorApiKeyError {
 /// Trades a user API key for the access token Cursor's RPCs accept, as `@cursor/sdk` does.
 /// `exchangeCursorApiKey` with its 10 second timeout.
 pub async fn exchange_cursor_api_key(api_key: &str) -> Result<String, ExchangeCursorApiKeyError> {
-    let client = reqwest::Client::builder()
+    let client = crate::outbound_client::client_builder()
         .timeout(Duration::from_secs(10))
         .build()?;
     exchange_with_client(&client, api_key, DEFAULT_CURSOR_API_ENDPOINT).await

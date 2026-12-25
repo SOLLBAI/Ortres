@@ -237,7 +237,7 @@ async fn exchange_api_key_at(
 }
 
 async fn fetch_cursor_usage(endpoint: &str, token: &str) -> Result<CursorUsageResponse, ApiError> {
-    let client = reqwest::Client::new();
+    let client = crate::outbound_client::client();
     let response = client
         .post(format!(
             "{endpoint}/aiserver.v1.DashboardService/GetCurrentPeriodUsage"
@@ -289,7 +289,7 @@ async fn read_cursor_usage_limits_at(
                     ),
                 });
             }
-            let client = reqwest::Client::new();
+            let client = crate::outbound_client::client();
             let exchanged = exchange_api_key_at(&client, &api_key, &endpoint).await.ok();
             match exchanged {
                 Some(value) => token = Some(value),

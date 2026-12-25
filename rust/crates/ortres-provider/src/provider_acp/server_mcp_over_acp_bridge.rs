@@ -15,6 +15,8 @@ use ortres_shared::mcp_response_payloads::response_payloads;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex as AsyncMutex, watch};
 
+use crate::outbound_client::client_builder_direct_to_this_machine;
+
 pub const MAX_CONNECTIONS: usize = 16;
 pub const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 pub const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -186,7 +188,10 @@ fn reqwest_fetch() -> FetchImplementation {
         Box::pin(async move {
             let method = reqwest::Method::from_bytes(request.method.as_bytes())
                 .map_err(|error| AcpMcpOverAcpError::new(error.to_string()))?;
-            let client = reqwest::Client::new();
+            let client = client_builder_direct_to_this_machine();
+            let client = client
+                .build()
+                .map_err(|error| AcpMcpOverAcpError::new(error.to_string()))?;
             let mut builder = client.request(method, &request.url);
             for (key, value) in &request.headers {
                 builder = builder.header(key, value);
@@ -545,6 +550,27 @@ mod tests {
     use tokio::sync::{Semaphore, mpsc};
 
     use super::*;
+    use crate::outbound_client::tests::{BEHIND_A_PROXY, connections_to_a_proxy, one_answer};
+
+    #[tokio::test]
+    async fn a_proxy_in_the_environment_sees_no_mcp_request() {
+        if std::env::var_os(BEHIND_A_PROXY).is_none() {
+            let name = "a_proxy_in_the_environment_sees_no_mcp_request";
+            assert_eq!(connections_to_a_proxy(module_path!(), name, &[]), 0);
+            // Also when Node was told to use the proxy.
+            let asked = [("NODE_USE_ENV_PROXY", "1")];
+            assert_eq!(connections_to_a_proxy(module_path!(), name, &asked), 0);
+            return;
+        }
+        let request = FetchRequest {
+            url: one_answer(),
+            method: "POST".to_owned(),
+            headers: HashMap::from([("authorization".to_owned(), "Bearer test".to_owned())]),
+            body: Some(b"{}".to_vec()),
+        };
+        let answered = tokio::time::timeout(Duration::from_secs(30), reqwest_fetch()(request));
+        assert_eq!(answered.await.unwrap().unwrap().status, 200);
+    }
 
     fn encode_response(
         status: u16,

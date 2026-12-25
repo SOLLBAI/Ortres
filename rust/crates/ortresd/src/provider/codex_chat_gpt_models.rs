@@ -144,7 +144,7 @@ async fn chat_gpt_models_at(
     access_token: &str,
     native_models: &[Value],
 ) -> Result<Vec<Value>> {
-    let client = reqwest::Client::new();
+    let client = ortres_provider::outbound_client::client();
     let (status, body) = tokio::time::timeout(CHAT_GPT_MODELS_TIMEOUT, async {
         let response = client.get(url).bearer_auth(access_token).send().await?;
         let status = i64::from(response.status().as_u16());

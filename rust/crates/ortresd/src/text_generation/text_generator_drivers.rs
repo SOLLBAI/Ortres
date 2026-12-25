@@ -105,10 +105,10 @@ pub fn endpoint(connection: &TextGeneratorConnection, path: &str) -> String {
 }
 
 fn http_client() -> reqwest::Client {
-    reqwest::Client::builder()
+    ortres_provider::outbound_client::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+        .unwrap_or_else(|_| ortres_provider::outbound_client::client())
 }
 
 fn reach_error(label: &str, cause: Option<Value>) -> TextGeneratorRequestError {
