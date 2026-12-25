@@ -17,12 +17,18 @@ use serde_json::{Map, Value};
 
 use crate::provider_core::server_usage_limits::ServerProviderUsageLimits;
 use crate::provider_opencode::server_v2_open_code2_schema::{
-    DECLARED_ERRORS, MODEL_LIST_RESPONSE, OPEN_CODE_EVENT, PERMISSION_REPLY_PAYLOAD,
-    PROVIDER_LIST_RESPONSE, SERVER_INFO, SESSION_CREATE_PAYLOAD, SESSION_CREATE_RESPONSE,
-    SESSION_INTERRUPT_RESPONSE, SESSION_MESSAGES_RESPONSE, SESSION_PROMPT_PAYLOAD,
-    SESSION_PROMPT_RESPONSE, Schema, SchemaError, array, literal, parse_json, required, text,
+    COMMAND_LIST_RESPONSE, DECLARED_ERRORS, MODEL_LIST_RESPONSE, OPEN_CODE_EVENT,
+    PERMISSION_REPLY_PAYLOAD, PROVIDER_LIST_RESPONSE, SERVER_INFO, SESSION_CREATE_PAYLOAD,
+    SESSION_CREATE_RESPONSE, SESSION_INTERRUPT_RESPONSE, SESSION_MESSAGES_RESPONSE,
+    SESSION_PROMPT_PAYLOAD, SESSION_PROMPT_RESPONSE, SKILL_LIST_RESPONSE, Schema, SchemaError,
+    array, literal, parse_json, required, text,
 };
 use crate::provider_opencode::server_v2_usage_limits::read_server_usage_limits;
+
+#[path = "server_v2_open_code2_client/session_calls.rs"]
+mod session_calls;
+#[path = "server_v2_open_code2_client/session_control_calls.rs"]
+mod session_control_calls;
 
 /// OpenCode 2 accepts only HTTP Basic auth, always with this user name.
 pub const OPENCODE_USERNAME: &str = "opencode";
@@ -287,7 +293,7 @@ pub fn basic_authorization(password: &str) -> String {
     )
 }
 
-fn base64_encode(input: &[u8]) -> String {
+pub(super) fn base64_encode(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
@@ -384,7 +390,9 @@ pub fn is_message_list_url(url: &str) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HttpMethod {
     Get,
+    Patch,
     Post,
+    Put,
     Delete,
 }
 
@@ -445,7 +453,9 @@ pub fn reqwest_http(client: reqwest::Client) -> HttpSendFn {
             let _ = url.set_password(None);
             let method = match request.method {
                 HttpMethod::Get => reqwest::Method::GET,
+                HttpMethod::Patch => reqwest::Method::PATCH,
                 HttpMethod::Post => reqwest::Method::POST,
+                HttpMethod::Put => reqwest::Method::PUT,
                 HttpMethod::Delete => reqwest::Method::DELETE,
             };
             let mut call = client.request(method, url).query(&request.params);
@@ -817,6 +827,24 @@ impl OpenCodeClient {
         directory: Option<&str>,
     ) -> Result<Vec<Value>, OpenCodeClientError> {
         self.list("/api/provider", directory, &PROVIDER_LIST_RESPONSE)
+            .await
+    }
+
+    /// `client.skill.list(input)`: the listed `Skill.Info`s.
+    pub async fn skill_list(
+        &self,
+        directory: Option<&str>,
+    ) -> Result<Vec<Value>, OpenCodeClientError> {
+        self.list("/api/skill", directory, &SKILL_LIST_RESPONSE)
+            .await
+    }
+
+    /// `client.command.list(input)`: the listed `Command.Info`s.
+    pub async fn command_list(
+        &self,
+        directory: Option<&str>,
+    ) -> Result<Vec<Value>, OpenCodeClientError> {
+        self.list("/api/command", directory, &COMMAND_LIST_RESPONSE)
             .await
     }
 
@@ -1315,7 +1343,7 @@ impl OpenCode2Api {
             .await
     }
 
-    async fn events_within(
+    pub async fn events_within(
         &self,
         subscription: Duration,
         silence: Duration,
@@ -1450,6 +1478,7 @@ fn encode_uri_component(value: &str) -> String {
 }
 
 /// `OpenCode2Client` (`Context.Service`): connect.
+#[derive(Clone)]
 pub struct OpenCode2Client {
     pub http: HttpSendFn,
 }

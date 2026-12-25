@@ -17,7 +17,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use ortres_shared::image::is_svg_attachment;
+use ortres_shared::image::{infer_image_extension, is_svg_attachment};
 use ortres_store::attachment_segment::{
     parse_thread_segment_from_attachment_id, to_safe_thread_attachment_segment,
 };
@@ -113,21 +113,12 @@ fn parse_attachment_uuid(attachment_id: &str) -> Option<String> {
     }
 }
 
+/// `parseAttachmentFileExtension` (attachmentStore).
 pub(crate) fn parse_attachment_file_extension(attachment_id: &str) -> Option<String> {
-    let extension = attachment_id.rsplit('-').next()?;
-    if (1..=10).contains(&extension.len())
-        && !extension.is_empty()
-        && extension != attachment_id
-        && extension.chars().all(|c| c.is_ascii_alphanumeric())
-        && attachment_id[..attachment_id.len() - extension.len() - 1]
-            .chars()
-            .last()
-            .is_some_and(|c| c.is_ascii_hexdigit())
-    {
-        Some(extension.to_string())
-    } else {
-        None
-    }
+    parse_thread_segment_from_attachment_id(attachment_id)?;
+    // The id ends with its UUID, whose last group has 12 digits, or with an extension.
+    let last = attachment_id.rsplit('-').next()?;
+    (last.len() <= 10).then(|| last.to_ascii_lowercase())
 }
 
 fn create_attachment_id(thread_id: &str, extension: Option<&str>) -> Option<String> {
@@ -191,7 +182,7 @@ fn attachment_relative_path_local(attachment: &ChatAttachment) -> Option<String>
         "image" => Some(format!(
             "{}{}",
             attachment.id,
-            infer_image_extension_local(&attachment.mime_type, Some(&attachment.name))
+            infer_image_extension(&attachment.mime_type, Some(&attachment.name))
         )),
         "file" => Some(format!(
             "{}{}",
@@ -200,47 +191,6 @@ fn attachment_relative_path_local(attachment: &ChatAttachment) -> Option<String>
         )),
         _ => None,
     }
-}
-
-fn infer_image_extension_local(mime_type: &str, file_name: Option<&str>) -> String {
-    // Mirrors image.ts inferImageExtension.
-    let base = mime_type
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_lowercase();
-    let from_name = file_name
-        .and_then(|name| name.rsplit('.').next())
-        .filter(|extension| !extension.is_empty() && !extension.contains('/'));
-    let candidates: Vec<String> = [
-        Some(base.clone()),
-        from_name.map(|extension| format!(".{extension}")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    for candidate in candidates {
-        let lowered = candidate.to_lowercase();
-        for (extension, mime) in [
-            (".png", "image/png"),
-            (".jpg", "image/jpeg"),
-            (".jpeg", "image/jpeg"),
-            (".gif", "image/gif"),
-            (".webp", "image/webp"),
-            (".bmp", "image/bmp"),
-            (".avif", "image/avif"),
-            (".svg", "image/svg+xml"),
-        ] {
-            if lowered == *extension || lowered == *mime {
-                return extension.to_string();
-            }
-        }
-        if lowered == "image/jpg" {
-            return ".jpg".to_string();
-        }
-    }
-    ".png".to_string()
 }
 
 fn attachment_file_extension_local(file_name: &str) -> String {
@@ -766,6 +716,56 @@ mod tests {
         );
         assert!(validate_attachment_limits(&[attachment("a", "file", "a.txt", 3)]).is_ok());
         assert_eq!(AttachmentClaimError::new("x").tag(), "AttachmentClaimError");
+    }
+
+    #[test]
+    fn only_an_id_with_a_uuid_carries_a_file_extension() {
+        let uuid = "00000000-0000-4000-8000-0000000000dd";
+        let parsed = |id: String| parse_attachment_file_extension(&id);
+        assert_eq!(
+            parsed(format!("thread-1-{uuid}-pdf")).as_deref(),
+            Some("pdf")
+        );
+        assert_eq!(
+            parsed(format!("thread-1-{uuid}-PDF")).as_deref(),
+            Some("pdf")
+        );
+        assert_eq!(
+            parsed(format!("thread-1-{uuid}-abcdefghij")).as_deref(),
+            Some("abcdefghij")
+        );
+        for id in [
+            format!("thread-1-{uuid}"),
+            format!("thread-1-{uuid}-abcdefghijk"),
+            format!("thread-1-{uuid}.pdf"),
+            format!("folder/thread-1-{uuid}-pdf"),
+            format!("{uuid}-pdf"),
+            "thread-abc".to_owned(),
+            "thread-abc-pdf".to_owned(),
+        ] {
+            assert_eq!(parse_attachment_file_extension(&id), None, "{id}");
+        }
+    }
+
+    #[test]
+    fn an_image_path_carries_the_extension_of_its_type() {
+        let folder = std::env::temp_dir().join("ortres-claims-extension");
+        for (mime_type, name, extension) in [
+            ("image/heic", "photo", "heic"),
+            ("image/heif", "photo", "heif"),
+            ("image/tiff", "scan", "tiff"),
+            ("image/x-icon", "site.ico", "ico"),
+            ("image/unknown", "photo.xyz", "bin"),
+            ("image/png", "photo.jpg", "png"),
+        ] {
+            let attachment = ChatAttachment {
+                mime_type: mime_type.to_owned(),
+                ..attachment("thread-1", "image", name, 1)
+            };
+            let path = resolve_attachment_path(&folder.to_string_lossy(), &attachment);
+            let expected = folder.join(format!("thread-1.{extension}"));
+            assert_eq!(path.map(std::path::PathBuf::from), Some(expected), "{name}");
+        }
     }
 
     #[test]

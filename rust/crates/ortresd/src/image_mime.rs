@@ -2,24 +2,7 @@
 
 //! Image MIME helpers ported from `apps/server/src/imageMime.ts`.
 
-pub const IMAGE_EXTENSION_BY_MIME_TYPE: [(&str, &str); 11] = [
-    ("image/avif", ".avif"),
-    ("image/bmp", ".bmp"),
-    ("image/gif", ".gif"),
-    ("image/heic", ".heic"),
-    ("image/heif", ".heif"),
-    ("image/jpeg", ".jpg"),
-    ("image/jpg", ".jpg"),
-    ("image/png", ".png"),
-    ("image/svg+xml", ".svg"),
-    ("image/tiff", ".tiff"),
-    ("image/webp", ".webp"),
-];
-
-pub const SAFE_IMAGE_FILE_EXTENSIONS: [&str; 12] = [
-    ".avif", ".bmp", ".gif", ".heic", ".heif", ".ico", ".jpeg", ".jpg", ".png", ".svg", ".tiff",
-    ".webp",
-];
+pub use ortres_shared::image::infer_image_extension;
 
 fn is_js_whitespace(character: char) -> bool {
     matches!(
@@ -124,72 +107,6 @@ pub fn parse_base64_data_url(data_url: &str) -> Option<(String, String)> {
         }
     }
     Some((mime_type, base64))
-}
-
-fn normalize_media_type(content_type: &str) -> String {
-    let normalized = content_type.to_lowercase();
-    let normalized = js_trim(&normalized);
-    match normalized.find(';') {
-        Some(index) => js_trim(&normalized[..index]).to_string(),
-        None => normalized.to_string(),
-    }
-}
-
-fn standard_image_extension(mime_type: &str) -> Option<&'static str> {
-    match normalize_media_type(mime_type).as_str() {
-        "image/avif" => Some("avif"),
-        "image/bmp" => Some("bmp"),
-        "image/gif" => Some("gif"),
-        "image/heic" => Some("heic"),
-        "image/heif" => Some("heif"),
-        "image/jpeg" => Some("jpg"),
-        "image/png" => Some("png"),
-        "image/svg+xml" => Some("svg"),
-        "image/webp" => Some("webp"),
-        _ => None,
-    }
-}
-
-fn is_safe_image_extension(extension: &str) -> bool {
-    SAFE_IMAGE_FILE_EXTENSIONS.contains(&extension)
-}
-
-fn file_name_extension(file_name: &str) -> Option<String> {
-    let file_name = js_trim(file_name);
-    let dot = file_name.rfind('.')?;
-    let suffix = file_name.get(dot + 1..)?;
-    if suffix.is_empty()
-        || suffix.len() > 8
-        || !suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
-    {
-        return None;
-    }
-    Some(format!(".{}", suffix.to_ascii_lowercase()))
-}
-
-pub fn infer_image_extension(mime_type: &str, file_name: Option<&str>) -> String {
-    let key = mime_type.to_lowercase();
-    if let Some((_, extension)) = IMAGE_EXTENSION_BY_MIME_TYPE
-        .iter()
-        .find(|(mime, _)| *mime == key)
-    {
-        return (*extension).to_string();
-    }
-
-    if let Some(extension) = standard_image_extension(mime_type) {
-        let dotted = format!(".{extension}");
-        if is_safe_image_extension(&dotted) {
-            return dotted;
-        }
-    }
-
-    let file_name = file_name.map(js_trim).unwrap_or("");
-    if let Some(extension) = file_name_extension(file_name)
-        && is_safe_image_extension(&extension)
-    {
-        return extension;
-    }
-    ".bin".to_string()
 }
 
 #[cfg(test)]
@@ -311,10 +228,5 @@ mod tests {
             parse_base64_data_url("DATA:IMAGE/PNG;BASE64,SGVsbG8="),
             parsed("image/png", "SGVsbG8=")
         );
-    }
-
-    #[test]
-    fn does_not_read_inherited_keys_from_mime_extension_map() {
-        assert_eq!(infer_image_extension("constructor", None), ".bin");
     }
 }

@@ -361,23 +361,23 @@ fn non_empty(item: Schema) -> Schema {
 }
 
 /// `Schema.Record(Schema.String, Schema.Unknown | Schema.Json)`; parsed JSON is always `Json`.
-fn record() -> Schema {
+pub(super) fn record() -> Schema {
     Schema::Record(Box::new(Schema::Text), Box::new(Schema::Unknown))
 }
 
-fn natural() -> Schema {
+pub(super) fn natural() -> Schema {
     Schema::Integer(0, MAX_SAFE_INTEGER)
 }
 
-fn positive() -> Schema {
+pub(super) fn positive() -> Schema {
     Schema::Integer(1, MAX_SAFE_INTEGER)
 }
 
-fn session_id() -> Schema {
+pub(super) fn session_id() -> Schema {
     Schema::StartsWith("ses")
 }
 
-fn message_id() -> Schema {
+pub(super) fn message_id() -> Schema {
     Schema::StartsWith("msg_")
 }
 
@@ -425,7 +425,7 @@ fn is_instruction_hash(text: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
 }
 
-fn model_ref() -> Schema {
+pub(super) fn model_ref() -> Schema {
     Schema::Struct(vec![
         text("id"),
         text("providerID"),
@@ -433,14 +433,14 @@ fn model_ref() -> Schema {
     ])
 }
 
-fn location_ref() -> Schema {
+pub(super) fn location_ref() -> Schema {
     Schema::Struct(vec![
         text("directory"),
         optional("workspaceID", Schema::StartsWith("wrk")),
     ])
 }
 
-fn public_location_ref() -> Schema {
+pub(super) fn public_location_ref() -> Schema {
     Schema::Struct(vec![text("directory")])
 }
 
@@ -495,7 +495,7 @@ fn compaction_reason() -> Schema {
     Schema::Literals(&["auto", "manual"])
 }
 
-fn delivery() -> Schema {
+pub(super) fn delivery() -> Schema {
     Schema::Literals(&["steer", "queue"])
 }
 
@@ -503,7 +503,7 @@ fn shell_status() -> Schema {
     Schema::Literals(&["running", "exited", "timeout", "killed"])
 }
 
-fn shell_output() -> Schema {
+pub(super) fn shell_output() -> Schema {
     Schema::Struct(vec![
         text("output"),
         required("cursor", natural()),
@@ -512,7 +512,7 @@ fn shell_output() -> Schema {
     ])
 }
 
-fn shell_info() -> Schema {
+pub(super) fn shell_info() -> Schema {
     Schema::Struct(vec![
         required("id", Schema::StartsWith("sh_")),
         required("status", shell_status()),
@@ -563,7 +563,7 @@ fn mention() -> Field {
     )
 }
 
-fn prompt_fields() -> Vec<Field> {
+pub(super) fn prompt_fields() -> Vec<Field> {
     let source = Schema::Union(vec![
         Schema::Struct(vec![literal("type", "inline")]),
         Schema::Struct(vec![literal("type", "uri"), text("uri")]),
@@ -824,7 +824,7 @@ pub static SERVER_INFO: LazyLock<Schema> = LazyLock::new(|| {
 });
 
 /// `PublicSessionInfo`.
-fn public_session_info() -> Schema {
+pub(super) fn public_session_info() -> Schema {
     Schema::Struct(vec![
         required("id", session_id()),
         optional("parentID", session_id()),
@@ -933,7 +933,7 @@ pub static PERMISSION_REPLY_PAYLOAD: LazyLock<Schema> = LazyLock::new(|| {
     ])
 });
 
-fn text_record() -> Schema {
+pub(super) fn text_record() -> Schema {
     Schema::Record(Box::new(Schema::Text), Box::new(Schema::Text))
 }
 
@@ -1102,6 +1102,36 @@ pub static PROVIDER_LIST_RESPONSE: LazyLock<Schema> = LazyLock::new(|| {
     ])
 });
 
+/// The response of `skill.list`, with the fields a workspace reads.
+pub static SKILL_LIST_RESPONSE: LazyLock<Schema> = LazyLock::new(|| {
+    Schema::Struct(vec![
+        required("location", public_location_ref()),
+        required(
+            "data",
+            array(Schema::Struct(vec![
+                text("id"),
+                text("name"),
+                text("path"),
+                optional_text("description"),
+            ])),
+        ),
+    ])
+});
+
+/// The response of `command.list`, with the fields a workspace reads.
+pub static COMMAND_LIST_RESPONSE: LazyLock<Schema> = LazyLock::new(|| {
+    Schema::Struct(vec![
+        required("location", public_location_ref()),
+        required(
+            "data",
+            array(Schema::Struct(vec![
+                text("name"),
+                optional_text("description"),
+            ])),
+        ),
+    ])
+});
+
 /// The errors the client's calls declare, with their HTTP status.
 pub static DECLARED_ERRORS: LazyLock<Vec<(u16, &'static str, Schema)>> = LazyLock::new(|| {
     let tagged = |tag: &'static str, mut fields: Vec<Field>| {
@@ -1161,6 +1191,97 @@ pub static DECLARED_ERRORS: LazyLock<Vec<(u16, &'static str, Schema)>> = LazyLoc
             "ServiceUnavailableError",
             tagged("ServiceUnavailableError", vec![optional_text("service")]),
         ),
+        (
+            413,
+            "InstructionEntryValueTooLargeError",
+            tagged(
+                "InstructionEntryValueTooLargeError",
+                vec![
+                    required("actualBytes", safe_integer()),
+                    required("maxBytes", safe_integer()),
+                ],
+            ),
+        ),
+        (
+            400,
+            "RpcError",
+            tagged(
+                "RpcError",
+                vec![text("type"), optional("data", Schema::Unknown)],
+            ),
+        ),
+        (
+            500,
+            "RpcInternalError",
+            tagged(
+                "RpcInternalError",
+                vec![
+                    required(
+                        "type",
+                        Schema::Literals(&["rpc.internal", "rpc.invalid_output"]),
+                    ),
+                    optional("data", Schema::Unknown),
+                ],
+            ),
+        ),
+        (
+            404,
+            "ShellNotFoundError",
+            tagged("ShellNotFoundError", vec![text("id")]),
+        ),
+        (
+            409,
+            "SessionBusyError",
+            tagged("SessionBusyError", vec![text("sessionID")]),
+        ),
+        (
+            404,
+            "AgentNotFoundError",
+            tagged("AgentNotFoundError", vec![text("agentID")]),
+        ),
+        (
+            404,
+            "MessageNotFoundError",
+            tagged(
+                "MessageNotFoundError",
+                vec![text("sessionID"), text("messageID")],
+            ),
+        ),
+        (
+            404,
+            "SkillNotFoundError",
+            tagged("SkillNotFoundError", vec![text("skill")]),
+        ),
+        (
+            404,
+            "McpServerNotFoundError",
+            tagged("McpServerNotFoundError", vec![text("server")]),
+        ),
+        (
+            404,
+            "CommandNotFoundError",
+            tagged("CommandNotFoundError", vec![text("command")]),
+        ),
+        (
+            500,
+            "CommandExecutionError",
+            tagged("CommandExecutionError", vec![text("command")]),
+        ),
+        (
+            404,
+            "FormNotFoundError",
+            tagged("FormNotFoundError", vec![text("id")]),
+        ),
+        (
+            409,
+            "FormAlreadySettledError",
+            tagged("FormAlreadySettledError", vec![text("id")]),
+        ),
+        (
+            400,
+            "FormInvalidAnswerError",
+            tagged("FormInvalidAnswerError", vec![text("id")]),
+        ),
     ]
 });
 
@@ -1206,7 +1327,7 @@ fn live_session_event(kind: &'static str, fields: Vec<Field>) -> Schema {
     ephemeral(kind, session_data(fields))
 }
 
-fn ruleset() -> Schema {
+pub(super) fn ruleset() -> Schema {
     array(Schema::Struct(vec![
         text("action"),
         text("resource"),
@@ -1214,7 +1335,7 @@ fn ruleset() -> Schema {
     ]))
 }
 
-fn inbox_item() -> Schema {
+pub(super) fn inbox_item() -> Schema {
     let item = |kind: &'static str, payload: Vec<Field>| {
         Schema::Struct(vec![
             literal("type", kind),
@@ -1243,7 +1364,7 @@ fn move_payload() -> Vec<Field> {
     ]
 }
 
-fn revert() -> Schema {
+pub(super) fn revert() -> Schema {
     let file = Schema::Struct(vec![
         text("file"),
         text("patch"),
@@ -1591,7 +1712,7 @@ fn session_step_events() -> Vec<Schema> {
     ]
 }
 
-fn form_field() -> Schema {
+pub(super) fn form_field() -> Schema {
     let value = || Schema::Union(vec![Schema::Text, Schema::Number, Schema::Boolean]);
     let option = || {
         Schema::Struct(vec![

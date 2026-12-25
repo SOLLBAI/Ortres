@@ -578,7 +578,7 @@ fn base64_url_encode(bytes: &[u8]) -> String {
 }
 
 /// `openCodeRequestHeaders`: what every request to a 1.x server carries.
-fn open_code_request_headers(
+pub(crate) fn open_code_request_headers(
     directory: &str,
     server_password: Option<&str>,
 ) -> Vec<(String, String)> {

@@ -138,7 +138,7 @@ async fn remove_attachment(attachments_dir: &str, attachment_id: &str) -> io::Re
     let extension = parse_attachment_file_extension(attachment_id);
     let path =
         resolve_attachment_path_by_id_local(attachments_dir, attachment_id, "").or_else(|| {
-            let file = format!("{attachment_id}.{}", extension?.to_lowercase());
+            let file = format!("{attachment_id}.{}", extension?);
             resolve_attachment_relative_path(attachments_dir, &file)
         });
     let Some(path) = path else {
@@ -418,6 +418,24 @@ mod tests {
         }
         assert!(path("keep.pdf").exists());
         assert_eq!(service.cleanup_attachments(&ids).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn an_id_without_a_uuid_names_only_an_image_or_binary_file() {
+        let directory = TempFolder::new("no-uuid");
+        let path = |name: &str| directory.0.join(name);
+        for name in ["thread-abc.png", "thread-abc.png.txt", "thread-abc.abc"] {
+            fs::write(path(name), "test").unwrap();
+        }
+        let service = layer(
+            Arc::new(Owners::default()),
+            directory.0.to_str().unwrap().to_owned(),
+        );
+        let ids = ["thread-abc".to_owned()];
+        assert_eq!(service.cleanup_attachments(&ids).await, Ok(()));
+        assert!(!path("thread-abc.png").exists());
+        assert!(!path("thread-abc.png.txt").exists());
+        assert!(path("thread-abc.abc").exists());
     }
 
     #[tokio::test]

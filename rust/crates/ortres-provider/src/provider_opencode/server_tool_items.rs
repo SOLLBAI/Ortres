@@ -14,7 +14,7 @@ use crate::tool_output::{MAX_TOOL_OUTPUT_IMAGES, read_tool_output_image};
 /// `HTML_RENDER_TOOL_NAME` (`packages/shared/src/htmlRender.ts`): `"html_render"`.
 const HTML_RENDER_TOOL_NAME: &str = "html_render";
 /// `SEND_TO_USER_TOOL_NAME` (`packages/shared/src/toolOutput.ts`): `"send_to_user"`.
-const SEND_TO_USER_TOOL_NAME: &str = "send_to_user";
+pub(super) const SEND_TO_USER_TOOL_NAME: &str = "send_to_user";
 
 /// `openCodeToolOutput`: keeps inline raster images as content blocks beside the text output.
 /// `None` is TS `undefined`; otherwise the output is either a string or `{ content: [...] }`.
@@ -690,7 +690,10 @@ fn compact_dynamic_sent_message(value: Option<&Value>) -> Option<CompactSentMess
 
 /// `sentMessageFromToolItem` from `packages/shared/src/toolOutput.ts`: the text `send_to_user`
 /// showed the user (or `execute`'s Code Mode script returned), unless the result is an error.
-fn sent_message_from_tool_item(tool_name: Option<&str>, output: Option<&Value>) -> Option<String> {
+pub(super) fn sent_message_from_tool_item(
+    tool_name: Option<&str>,
+    output: Option<&Value>,
+) -> Option<String> {
     let tool_name = tool_name?;
     if tool_name != OPENCODE_CODE_MODE_TOOL_NAME
         && resolve_t3_mcp_tool_id(Some(tool_name)).as_deref() != Some(SEND_TO_USER_TOOL_NAME)

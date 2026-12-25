@@ -10,7 +10,8 @@ use std::sync::Arc;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use ortres_types::server::{
-    ServerProvider, ServerSettingsError, ServerSettingsErrorOperation, ServerSettingsErrorTag,
+    ServerProvider, ServerProviderUsageLimits, ServerSettingsError, ServerSettingsErrorOperation,
+    ServerSettingsErrorTag,
 };
 use serde_json::{Map, Value};
 
@@ -214,7 +215,14 @@ pub struct DriverSnapshotHooks<S> {
     pub enrich: Option<EnrichSnapshot<S>>,
     /// Replaces `haveProviderSnapshotSettingsChanged`.
     pub have_settings_changed: Option<HaveSettingsChanged<S>>,
+    /// `checkUsageLimits`.
+    pub check_usage_limits: Option<CheckUsageLimits>,
+    /// `checkProviderOnSettingsChange`.
+    pub check_provider_on_settings_change: Option<HaveSettingsChanged<S>>,
 }
+
+pub type CheckUsageLimits =
+    Arc<dyn Fn() -> BoxFuture<'static, Option<ServerProviderUsageLimits>> + Send + Sync>;
 
 pub type HaveSettingsChanged<S> =
     Arc<dyn Fn(&ProviderSnapshotSettings<S>, &ProviderSnapshotSettings<S>) -> bool + Send + Sync>;
@@ -236,6 +244,8 @@ impl<S> Default for DriverSnapshotHooks<S> {
             resolve_maintenance: None,
             enrich: None,
             have_settings_changed: None,
+            check_usage_limits: None,
+            check_provider_on_settings_change: None,
         }
     }
 }
@@ -308,7 +318,7 @@ where
             }
             .boxed()
         }),
-        check_usage_limits: None,
+        check_usage_limits: hooks.check_usage_limits,
         invalidate_usage_cache: None,
         enrich_snapshot: hooks.enrich.or_else(|| {
             enrich_version_advisory.then(|| {
@@ -336,7 +346,7 @@ where
         }),
         refresh_interval: None,
         refresh_on_interval: hooks.refresh_on_interval,
-        check_provider_on_settings_change: None,
+        check_provider_on_settings_change: hooks.check_provider_on_settings_change,
     };
     let host = ManagedProviderHost {
         get_settings: Arc::clone(&services.get_settings),
