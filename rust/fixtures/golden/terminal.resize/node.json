@@ -1,0 +1,366 @@
+[
+ {
+  "name": "a terminal nobody shows",
+  "steps": [
+   {
+    "call": "terminal.open",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "cols": 80,
+     "rows": 24
+    },
+    "ok": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "worktreePath": null,
+     "status": "running",
+     "pid": 9000,
+     "history": "",
+     "exitCode": null,
+     "exitSignal": null,
+     "label": "Terminal 1",
+     "updatedAt": "<time>",
+     "sequence": 1,
+     "cols": 80,
+     "rows": 24
+    },
+    "pty": [
+     [
+      "spawn",
+      80,
+      24,
+      null
+     ]
+    ],
+    "seen": {}
+   },
+   {
+    "call": "terminal.resize",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cols": 100,
+     "rows": 30
+    },
+    "ok": null,
+    "pty": [
+     [
+      "resize",
+      100,
+      30
+     ]
+    ],
+    "seen": {}
+   },
+   {
+    "call": "terminal.resize",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cols": 100,
+     "rows": 30
+    },
+    "ok": null,
+    "pty": [],
+    "seen": {}
+   }
+  ],
+  "streams": {}
+ },
+ {
+  "name": "the smallest of two viewers",
+  "steps": [
+   {
+    "stream": "wide",
+    "method": "terminal.attach",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "cols": 120,
+     "rows": 40
+    },
+    "pty": [
+     [
+      "spawn",
+      120,
+      40,
+      null
+     ]
+    ],
+    "seen": {
+     "wide": 1
+    }
+   },
+   {
+    "stream": "narrow",
+    "method": "terminal.attach",
+    "client": "b",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cols": 80,
+     "rows": 50
+    },
+    "pty": [
+     [
+      "resize",
+      80,
+      40
+     ]
+    ],
+    "seen": {
+     "wide": 2,
+     "narrow": 1
+    }
+   },
+   {
+    "call": "terminal.resize",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cols": 200,
+     "rows": 60
+    },
+    "ok": null,
+    "pty": [
+     [
+      "resize",
+      80,
+      50
+     ]
+    ],
+    "seen": {
+     "wide": 3,
+     "narrow": 2
+    }
+   },
+   {
+    "call": "terminal.resize",
+    "client": "b",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cols": 90,
+     "rows": 20
+    },
+    "ok": null,
+    "pty": [
+     [
+      "resize",
+      90,
+      20
+     ]
+    ],
+    "seen": {
+     "wide": 4,
+     "narrow": 3
+    }
+   },
+   {
+    "leave": "narrow",
+    "pty": [
+     [
+      "resize",
+      200,
+      60
+     ]
+    ],
+    "seen": {
+     "wide": 5,
+     "narrow": 3
+    }
+   }
+  ],
+  "streams": {
+   "wide": [
+    {
+     "type": "snapshot",
+     "snapshot": {
+      "threadId": "thread-1",
+      "terminalId": "term-1",
+      "cwd": "<dir>",
+      "worktreePath": null,
+      "status": "running",
+      "pid": 9000,
+      "history": "",
+      "exitCode": null,
+      "exitSignal": null,
+      "label": "Terminal 1",
+      "updatedAt": "<time>",
+      "sequence": 1,
+      "cols": 120,
+      "rows": 40
+     }
+    },
+    {
+     "type": "activity",
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "sequence": 2,
+     "hasRunningSubprocess": false,
+     "label": "Terminal 1",
+     "cols": 80,
+     "rows": 40
+    },
+    {
+     "type": "activity",
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "sequence": 3,
+     "hasRunningSubprocess": false,
+     "label": "Terminal 1",
+     "cols": 80,
+     "rows": 50
+    },
+    {
+     "type": "activity",
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "sequence": 4,
+     "hasRunningSubprocess": false,
+     "label": "Terminal 1",
+     "cols": 90,
+     "rows": 20
+    },
+    {
+     "type": "activity",
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "sequence": 5,
+     "hasRunningSubprocess": false,
+     "label": "Terminal 1",
+     "cols": 200,
+     "rows": 60
+    }
+   ],
+   "narrow": [
+    {
+     "type": "snapshot",
+     "snapshot": {
+      "threadId": "thread-1",
+      "terminalId": "term-1",
+      "cwd": "<dir>",
+      "worktreePath": null,
+      "status": "running",
+      "pid": 9000,
+      "history": "",
+      "exitCode": null,
+      "exitSignal": null,
+      "label": "Terminal 1",
+      "updatedAt": "<time>",
+      "sequence": 2,
+      "cols": 80,
+      "rows": 40
+     }
+    },
+    {
+     "type": "activity",
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "sequence": 3,
+     "hasRunningSubprocess": false,
+     "label": "Terminal 1",
+     "cols": 80,
+     "rows": 50
+    },
+    {
+     "type": "activity",
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "sequence": 4,
+     "hasRunningSubprocess": false,
+     "label": "Terminal 1",
+     "cols": 90,
+     "rows": 20
+    }
+   ]
+  }
+ },
+ {
+  "name": "an unknown terminal",
+  "steps": [
+   {
+    "call": "terminal.resize",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cols": 80,
+     "rows": 24
+    },
+    "ok": null,
+    "pty": [],
+    "seen": {}
+   }
+  ],
+  "streams": {}
+ },
+ {
+  "name": "an ended terminal",
+  "steps": [
+   {
+    "call": "terminal.open",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>"
+    },
+    "ok": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "worktreePath": null,
+     "status": "running",
+     "pid": 9000,
+     "history": "",
+     "exitCode": null,
+     "exitSignal": null,
+     "label": "Terminal 1",
+     "updatedAt": "<time>",
+     "sequence": 1,
+     "cols": 120,
+     "rows": 30
+    },
+    "pty": [
+     [
+      "spawn",
+      120,
+      30,
+      null
+     ]
+    ],
+    "seen": {}
+   },
+   {
+    "exit": [
+     0,
+     null
+    ],
+    "pty": [],
+    "seen": {}
+   },
+   {
+    "call": "terminal.resize",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cols": 80,
+     "rows": 24
+    },
+    "ok": null,
+    "pty": [],
+    "seen": {}
+   }
+  ],
+  "streams": {}
+ }
+]

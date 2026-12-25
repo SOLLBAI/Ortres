@@ -322,37 +322,41 @@ export const make = Effect.gen(function* () {
           );
         });
 
-      const unsubscribe = yield* terminalManager.subscribe((event) => {
-        if (event.threadId !== input.threadId || event.terminalId !== input.terminalId) {
-          return Effect.void;
-        }
-        if (event.type === "output") {
-          lineBuffer += event.data;
-          // Bare CR redraws progress in place; split redraws instead of growing one line.
-          const lines = lineBuffer.split(/\r\n|\r|\n/);
-          lineBuffer = lines.pop() ?? "";
-          // Bound newline-free output; the sentinel has its own line, so retaining the tail is safe.
-          if (lineBuffer.length > PARTIAL_LINE_MAX_LENGTH) {
-            const start = lineBuffer.length - PARTIAL_LINE_MAX_LENGTH;
-            lineBuffer = lineBuffer.slice(
-              splitsSurrogatePair(lineBuffer, start) ? start + 1 : start,
+      const unsubscribe = yield* terminalManager.subscribe(
+        (event) => {
+          if (event.threadId !== input.threadId || event.terminalId !== input.terminalId) {
+            return Effect.void;
+          }
+          if (event.type === "output") {
+            lineBuffer += event.data;
+            // Bare CR redraws progress in place; split redraws instead of growing one line.
+            const lines = lineBuffer.split(/\r\n|\r|\n/);
+            lineBuffer = lines.pop() ?? "";
+            // Bound newline-free output; the sentinel has its own line, so retaining the tail is safe.
+            if (lineBuffer.length > PARTIAL_LINE_MAX_LENGTH) {
+              const start = lineBuffer.length - PARTIAL_LINE_MAX_LENGTH;
+              lineBuffer = lineBuffer.slice(
+                splitsSurrogatePair(lineBuffer, start) ? start + 1 : start,
+              );
+            }
+            return Effect.forEach(lines, handleLine, { discard: true }).pipe(
+              Effect.andThen(
+                Effect.suspend(() =>
+                  settled && lineBuffer.length > 0
+                    ? Deferred.succeed(promptReturned, undefined).pipe(Effect.asVoid)
+                    : Effect.void,
+                ),
+              ),
             );
           }
-          return Effect.forEach(lines, handleLine, { discard: true }).pipe(
-            Effect.andThen(
-              Effect.suspend(() =>
-                settled && lineBuffer.length > 0
-                  ? Deferred.succeed(promptReturned, undefined).pipe(Effect.asVoid)
-                  : Effect.void,
-              ),
-            ),
-          );
-        }
-        if (event.type === "exited" || event.type === "closed") {
-          return settle(null).pipe(Effect.andThen(Deferred.succeed(promptReturned, undefined)));
-        }
-        return Effect.void;
-      });
+          if (event.type === "exited" || event.type === "closed") {
+            return settle(null).pipe(Effect.andThen(Deferred.succeed(promptReturned, undefined)));
+          }
+          return Effect.void;
+        },
+        undefined,
+        input,
+      );
 
       const completion = Deferred.await(done).pipe(
         // A shell with an empty prompt never prints one; do not wait forever.
@@ -385,28 +389,32 @@ export const make = Effect.gen(function* () {
       let carry = "";
       let busy = false;
       let activity = 0;
-      const unsubscribe = yield* terminalManager.subscribe((event) => {
-        if (event.threadId !== input.threadId || event.terminalId !== input.terminalId) {
-          return Effect.void;
-        }
-        activity += 1;
-        // A new shell process starts idle; the manager resets its subprocess state without an event.
-        if (event.type === "started" || event.type === "restarted") {
-          busy = false;
-          reading = false;
-          carry = "";
-        }
-        if (event.type === "activity") busy = event.hasRunningSubprocess;
-        if (event.type === "output") {
-          const text = carry + event.data;
-          carry = text.slice(-(BRACKETED_PASTE_ON.length - 1));
-          reading = lineEditorReading(text, reading);
-        }
-        if (event.type === "exited" || event.type === "closed") {
-          return Deferred.succeed(outcome, "exited").pipe(Effect.asVoid);
-        }
-        return reading ? Deferred.succeed(outcome, "ready").pipe(Effect.asVoid) : Effect.void;
-      });
+      const unsubscribe = yield* terminalManager.subscribe(
+        (event) => {
+          if (event.threadId !== input.threadId || event.terminalId !== input.terminalId) {
+            return Effect.void;
+          }
+          activity += 1;
+          // A new shell process starts idle; the manager resets its subprocess state without an event.
+          if (event.type === "started" || event.type === "restarted") {
+            busy = false;
+            reading = false;
+            carry = "";
+          }
+          if (event.type === "activity") busy = event.hasRunningSubprocess;
+          if (event.type === "output") {
+            const text = carry + event.data;
+            carry = text.slice(-(BRACKETED_PASTE_ON.length - 1));
+            reading = lineEditorReading(text, reading);
+          }
+          if (event.type === "exited" || event.type === "closed") {
+            return Deferred.succeed(outcome, "exited").pipe(Effect.asVoid);
+          }
+          return reading ? Deferred.succeed(outcome, "ready").pipe(Effect.asVoid) : Effect.void;
+        },
+        undefined,
+        input,
+      );
       // A startup prompt runs as a child process, so a busy shell keeps waiting for the user.
       const quiet = Effect.gen(function* () {
         while (true) {

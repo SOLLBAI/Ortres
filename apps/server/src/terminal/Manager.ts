@@ -172,9 +172,12 @@ class TerminalProcessSignalError extends Schema.TaggedError<TerminalProcessSigna
   }
 }
 
+/** The recovery of a launch whose folder nobody can restore. */
+export const noCwdRecovery = (error: TerminalCwdNotFoundError) => Effect.fail(error);
+
 export class TerminalCwdRecovery extends Context.Reference<
   (error: TerminalCwdNotFoundError) => Effect.Effect<void, TerminalCwdNotFoundError>
->("t3/terminal/TerminalCwdRecovery", { defaultValue: () => (error) => Effect.fail(error) }) {}
+>("t3/terminal/TerminalCwdRecovery", { defaultValue: () => noCwdRecovery }) {}
 
 export class TerminalManager extends Context.Service<
   TerminalManager,
@@ -186,18 +189,6 @@ export class TerminalManager extends Context.Service<
     readonly getShell: (input: TerminalObserveInput) => Effect.Effect<string, TerminalError>;
 
     /**
-     * Attached viewers share one PTY sized to the smallest of them, so a narrow client
-     * still sees the whole TUI. Streams and resizes with the same `viewerId` (one client
-     * connection) count as one viewer; streams without one are each their own viewer.
-     */
-    readonly attachStream: (
-      input: TerminalAttachInput,
-      listener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
-      registerCleanup?: (stop: () => void) => void,
-      viewerId?: string,
-    ) => Effect.Effect<() => void, TerminalError>;
-
-    /**
      * The `terminal.attach` RPC stream. Overflow recovery swaps the inner subscription, so
      * `viewerId` and the size it reported stay attached until the whole stream ends.
      */
@@ -206,17 +197,10 @@ export class TerminalManager extends Context.Service<
       viewerId: string,
     ) => Stream.Stream<TerminalAttachStreamEvent, TerminalError>;
 
-    readonly observeStream: (
+    /** The `terminal.observe` RPC stream. */
+    readonly observeOutputStream: (
       input: TerminalObserveInput,
-      listener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
-      registerCleanup?: (stop: () => void) => void,
-    ) => Effect.Effect<() => void, TerminalError>;
-
-    readonly resyncStream: (
-      input: TerminalObserveInput,
-      listener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
-      registerCleanup?: (stop: () => void) => void,
-    ) => Effect.Effect<() => void, TerminalError>;
+    ) => Stream.Stream<TerminalAttachStreamEvent, TerminalError>;
 
     /**
      * Attached viewers share one reply owner per PTY until it detaches. Marked replies
@@ -246,9 +230,11 @@ export class TerminalManager extends Context.Service<
 
     readonly hasActiveSubprocess: (input: { readonly threadId: string }) => Effect.Effect<boolean>;
 
+    /** Events of other terminals than `only` may still come: it saves sending those of a remote one. */
     readonly subscribe: (
       listener: (event: TerminalEvent) => Effect.Effect<void>,
       registerCleanup?: (stop: () => void) => void,
+      only?: { readonly threadId: string; readonly terminalId: string },
     ) => Effect.Effect<() => void>;
 
     readonly subscribeMetadata: (
@@ -256,6 +242,33 @@ export class TerminalManager extends Context.Service<
     ) => Effect.Effect<() => void>;
   }
 >()("ortres/terminal/Manager/TerminalManager") {}
+
+/** The subscriptions `attachOutputStream` and `observeOutputStream` are made of. */
+interface TerminalStreams {
+  /**
+   * Attached viewers share one PTY sized to the smallest of them, so a narrow client
+   * still sees the whole TUI. Streams and resizes with the same `viewerId` (one client
+   * connection) count as one viewer; streams without one are each their own viewer.
+   */
+  readonly attachStream: (
+    input: TerminalAttachInput,
+    listener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
+    registerCleanup?: (stop: () => void) => void,
+    viewerId?: string,
+  ) => Effect.Effect<() => void, TerminalError>;
+
+  readonly observeStream: (
+    input: TerminalObserveInput,
+    listener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
+    registerCleanup?: (stop: () => void) => void,
+  ) => Effect.Effect<() => void, TerminalError>;
+
+  readonly resyncStream: (
+    input: TerminalObserveInput,
+    listener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
+    registerCleanup?: (stop: () => void) => void,
+  ) => Effect.Effect<() => void, TerminalError>;
+}
 
 interface TerminalSubprocessInspectResult {
   readonly hasRunningSubprocess: boolean;
@@ -2789,10 +2802,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (!candidate) {
       return yield* (
         lastError ??
-          new PtyAdapter.PtySpawnError({
-            adapter: "terminal-manager",
-            attemptedShells: [],
-          })
+        new PtyAdapter.PtySpawnError({
+          adapter: "terminal-manager",
+          attemptedShells: [],
+        })
       );
     }
 
@@ -3638,7 +3651,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     };
   };
 
-  const attachStream: TerminalManager["Service"]["attachStream"] = (
+  const attachStream: TerminalStreams["attachStream"] = (
     input,
     listener,
     registerCleanup,
@@ -3675,11 +3688,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     );
   };
 
-  const observeStream: TerminalManager["Service"]["observeStream"] = (
-    input,
-    listener,
-    registerCleanup,
-  ) =>
+  const observeStream: TerminalStreams["observeStream"] = (input, listener, registerCleanup) =>
     streamSession(
       input,
       requireSession(input.threadId, input.terminalId).pipe(Effect.map(snapshot)),
@@ -3687,11 +3696,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       registerCleanup,
     );
 
-  const resyncStream: TerminalManager["Service"]["resyncStream"] = (
-    input,
-    listener,
-    registerCleanup,
-  ) =>
+  const resyncStream: TerminalStreams["resyncStream"] = (input, listener, registerCleanup) =>
     streamSession(
       input,
       getSession(input.threadId, input.terminalId).pipe(
@@ -3736,6 +3741,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       ),
     );
   };
+
+  const observeOutputStream: TerminalManager["Service"]["observeOutputStream"] = (input) =>
+    terminalOutputStream(
+      (listener, registerCleanup) => observeStream(input, listener, registerCleanup),
+      (listener, registerCleanup) => resyncStream(input, listener, registerCleanup),
+    );
 
   const metadataEventFromTerminalEvent = (
     event: TerminalEvent,
@@ -4011,13 +4022,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return Option.isSome(yield* Effect.findFirst(running, isActive));
   });
 
-  return TerminalManager.of({
+  const streams: TerminalStreams = { attachStream, observeStream, resyncStream };
+  const manager = TerminalManager.of({
     open,
     getShell,
-    attachStream,
     attachOutputStream,
-    observeStream,
-    resyncStream,
+    observeOutputStream,
     write,
     resize,
     clear,
@@ -4028,6 +4038,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     subscribe,
     subscribeMetadata,
   });
+  return { ...manager, ...streams };
 });
 
 export const layer = (deriveConfigMap: typeof deriveProviderInstanceConfigMap) =>

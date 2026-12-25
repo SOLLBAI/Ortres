@@ -67,6 +67,7 @@ const makeAgentLeases = (
     resolveRepository: () => Effect.void,
     withFileLock: (_files, effect) => effect,
     withSharedConfigLock: (_agentId, effect) => effect,
+    withWorkspaceLease: (_cwd, effect) => effect,
     withCheckoutLease: hold,
     invalidateRefs: () => Effect.void,
     claimStatusFetch: () => Effect.void,

@@ -1,0 +1,701 @@
+[
+ {
+  "name": "starts, writes, is cleared and ends",
+  "steps": [
+   {
+    "stream": "first",
+    "method": "terminal.attach",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "cols": 80,
+     "rows": 24
+    },
+    "pty": [
+     [
+      "spawn",
+      80,
+      24,
+      null
+     ]
+    ],
+    "seen": {
+     "first": 1
+    }
+   },
+   {
+    "emit": "héllo\r\n",
+    "pty": [],
+    "seen": {
+     "first": 2
+    }
+   },
+   {
+    "stream": "second",
+    "method": "terminal.attach",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1"
+    },
+    "pty": [],
+    "seen": {
+     "first": 2,
+     "second": 1
+    }
+   },
+   {
+    "call": "terminal.clear",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1"
+    },
+    "ok": null,
+    "pty": [],
+    "seen": {
+     "first": 3,
+     "second": 2
+    }
+   },
+   {
+    "emit": "more",
+    "pty": [],
+    "seen": {
+     "first": 4,
+     "second": 3
+    }
+   },
+   {
+    "exit": [
+     3,
+     0
+    ],
+    "pty": [],
+    "seen": {
+     "first": 5,
+     "second": 4
+    }
+   }
+  ],
+  "streams": {
+   "first": [
+    {
+     "type": "snapshot",
+     "snapshot": {
+      "threadId": "thread-1",
+      "terminalId": "term-1",
+      "cwd": "<dir>",
+      "worktreePath": null,
+      "status": "running",
+      "pid": 9000,
+      "history": "",
+      "exitCode": null,
+      "exitSignal": null,
+      "label": "Terminal 1",
+      "updatedAt": "<time>",
+      "sequence": 1,
+      "cols": 80,
+      "rows": 24
+     }
+    },
+    {
+     "type": "output",
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "sequence": 2,
+     "data": "héllo\r\n"
+    },
+    {
+     "type": "cleared",
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "sequence": 3
+    },
+    {
+     "type": "output",
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "sequence": 4,
+     "data": "more"
+    },
+    {
+     "type": "exited",
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "sequence": 5,
+     "exitCode": 3,
+     "exitSignal": 0
+    }
+   ],
+   "second": [
+    {
+     "type": "snapshot",
+     "snapshot": {
+      "threadId": "thread-1",
+      "terminalId": "term-1",
+      "cwd": "<dir>",
+      "worktreePath": null,
+      "status": "running",
+      "pid": 9000,
+      "history": "héllo\r\n",
+      "exitCode": null,
+      "exitSignal": null,
+      "label": "Terminal 1",
+      "updatedAt": "<time>",
+      "sequence": 2,
+      "cols": 80,
+      "rows": 24
+     }
+    },
+    {
+     "type": "cleared",
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "sequence": 3
+    },
+    {
+     "type": "output",
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "sequence": 4,
+     "data": "more"
+    },
+    {
+     "type": "exited",
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "sequence": 5,
+     "exitCode": 3,
+     "exitSignal": 0
+    }
+   ]
+  }
+ },
+ {
+  "name": "with little history",
+  "steps": [
+   {
+    "call": "terminal.open",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>"
+    },
+    "ok": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "worktreePath": null,
+     "status": "running",
+     "pid": 9000,
+     "history": "",
+     "exitCode": null,
+     "exitSignal": null,
+     "label": "Terminal 1",
+     "updatedAt": "<time>",
+     "sequence": 1,
+     "cols": 120,
+     "rows": 30
+    },
+    "pty": [
+     [
+      "spawn",
+      120,
+      30,
+      null
+     ]
+    ],
+    "seen": {}
+   },
+   {
+    "emit": "0123456789",
+    "pty": [],
+    "seen": {}
+   },
+   {
+    "stream": "bounded",
+    "method": "terminal.attach",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "maxHistoryBytes": 4
+    },
+    "pty": [],
+    "seen": {
+     "bounded": 1
+    }
+   }
+  ],
+  "streams": {
+   "bounded": [
+    {
+     "type": "snapshot",
+     "snapshot": {
+      "threadId": "thread-1",
+      "terminalId": "term-1",
+      "cwd": "<dir>",
+      "worktreePath": null,
+      "status": "running",
+      "pid": 9000,
+      "history": "6789",
+      "exitCode": null,
+      "exitSignal": null,
+      "label": "Terminal 1",
+      "updatedAt": "<time>",
+      "sequence": 2,
+      "cols": 120,
+      "rows": 30
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "an unknown terminal",
+  "steps": [
+   {
+    "stream": "unknown",
+    "method": "terminal.attach",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1"
+    },
+    "pty": [],
+    "seen": {
+     "unknown": 1
+    }
+   }
+  ],
+  "streams": {
+   "unknown": [
+    {
+     "error": {
+      "_tag": "TerminalSessionLookupError",
+      "threadId": "thread-1",
+      "terminalId": "term-1"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "a folder that is missing",
+  "steps": [
+   {
+    "stream": "missing",
+    "method": "terminal.attach",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>/missing"
+    },
+    "pty": [],
+    "seen": {
+     "missing": 1
+    }
+   }
+  ],
+  "streams": {
+   "missing": [
+    {
+     "error": {
+      "_tag": "TerminalCwdNotFoundError",
+      "cwd": "<dir>/missing"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "an ended terminal",
+  "steps": [
+   {
+    "call": "terminal.open",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>"
+    },
+    "ok": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "worktreePath": null,
+     "status": "running",
+     "pid": 9000,
+     "history": "",
+     "exitCode": null,
+     "exitSignal": null,
+     "label": "Terminal 1",
+     "updatedAt": "<time>",
+     "sequence": 1,
+     "cols": 120,
+     "rows": 30
+    },
+    "pty": [
+     [
+      "spawn",
+      120,
+      30,
+      null
+     ]
+    ],
+    "seen": {}
+   },
+   {
+    "exit": [
+     0,
+     null
+    ],
+    "pty": [],
+    "seen": {}
+   },
+   {
+    "stream": "ended",
+    "method": "terminal.attach",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "restartIfNotRunning": false
+    },
+    "pty": [],
+    "seen": {
+     "ended": 1
+    }
+   },
+   {
+    "stream": "restarted",
+    "method": "terminal.attach",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "restartIfNotRunning": true
+    },
+    "pty": [
+     [
+      "spawn",
+      120,
+      30,
+      null
+     ]
+    ],
+    "seen": {
+     "ended": 2,
+     "restarted": 1
+    }
+   }
+  ],
+  "streams": {
+   "ended": [
+    {
+     "type": "snapshot",
+     "snapshot": {
+      "threadId": "thread-1",
+      "terminalId": "term-1",
+      "cwd": "<dir>",
+      "worktreePath": null,
+      "status": "exited",
+      "pid": null,
+      "history": "",
+      "exitCode": 0,
+      "exitSignal": null,
+      "label": "Terminal 1",
+      "updatedAt": "<time>",
+      "sequence": 2,
+      "cols": 120,
+      "rows": 30
+     }
+    },
+    {
+     "type": "snapshot",
+     "snapshot": {
+      "threadId": "thread-1",
+      "terminalId": "term-1",
+      "cwd": "<dir>",
+      "worktreePath": null,
+      "status": "running",
+      "pid": 9000,
+      "history": "",
+      "exitCode": null,
+      "exitSignal": null,
+      "label": "Terminal 1",
+      "updatedAt": "<time>",
+      "sequence": 3,
+      "cols": 120,
+      "rows": 30
+     }
+    }
+   ],
+   "restarted": [
+    {
+     "type": "snapshot",
+     "snapshot": {
+      "threadId": "thread-1",
+      "terminalId": "term-1",
+      "cwd": "<dir>",
+      "worktreePath": null,
+      "status": "running",
+      "pid": 9000,
+      "history": "",
+      "exitCode": null,
+      "exitSignal": null,
+      "label": "Terminal 1",
+      "updatedAt": "<time>",
+      "sequence": 3,
+      "cols": 120,
+      "rows": 30
+     }
+    }
+   ]
+  }
+ },
+ {
+  "name": "until it is closed",
+  "steps": [
+   {
+    "call": "terminal.open",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>"
+    },
+    "ok": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "worktreePath": null,
+     "status": "running",
+     "pid": 9000,
+     "history": "",
+     "exitCode": null,
+     "exitSignal": null,
+     "label": "Terminal 1",
+     "updatedAt": "<time>",
+     "sequence": 1,
+     "cols": 120,
+     "rows": 30
+    },
+    "pty": [
+     [
+      "spawn",
+      120,
+      30,
+      null
+     ]
+    ],
+    "seen": {}
+   },
+   {
+    "stream": "closed",
+    "method": "terminal.attach",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1"
+    },
+    "pty": [],
+    "seen": {
+     "closed": 1
+    }
+   },
+   {
+    "call": "terminal.close",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1"
+    },
+    "ok": null,
+    "pty": [],
+    "seen": {
+     "closed": 2
+    }
+   }
+  ],
+  "streams": {
+   "closed": [
+    {
+     "type": "snapshot",
+     "snapshot": {
+      "threadId": "thread-1",
+      "terminalId": "term-1",
+      "cwd": "<dir>",
+      "worktreePath": null,
+      "status": "running",
+      "pid": 9000,
+      "history": "",
+      "exitCode": null,
+      "exitSignal": null,
+      "label": "Terminal 1",
+      "updatedAt": "<time>",
+      "sequence": 1,
+      "cols": 120,
+      "rows": 30
+     }
+    },
+    {
+     "type": "closed",
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "sequence": 2
+    }
+   ]
+  }
+ },
+ {
+  "name": "through a new shell",
+  "steps": [
+   {
+    "call": "terminal.open",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>"
+    },
+    "ok": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "worktreePath": null,
+     "status": "running",
+     "pid": 9000,
+     "history": "",
+     "exitCode": null,
+     "exitSignal": null,
+     "label": "Terminal 1",
+     "updatedAt": "<time>",
+     "sequence": 1,
+     "cols": 120,
+     "rows": 30
+    },
+    "pty": [
+     [
+      "spawn",
+      120,
+      30,
+      null
+     ]
+    ],
+    "seen": {}
+   },
+   {
+    "stream": "same",
+    "method": "terminal.attach",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1"
+    },
+    "pty": [],
+    "seen": {
+     "same": 1
+    }
+   },
+   {
+    "exit": [
+     1,
+     null
+    ],
+    "pty": [],
+    "seen": {
+     "same": 2
+    }
+   },
+   {
+    "call": "terminal.open",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>"
+    },
+    "ok": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "worktreePath": null,
+     "status": "running",
+     "pid": 9000,
+     "history": "",
+     "exitCode": null,
+     "exitSignal": null,
+     "label": "Terminal 1",
+     "updatedAt": "<time>",
+     "sequence": 3,
+     "cols": 120,
+     "rows": 30
+    },
+    "pty": [
+     [
+      "spawn",
+      120,
+      30,
+      null
+     ]
+    ],
+    "seen": {
+     "same": 3
+    }
+   }
+  ],
+  "streams": {
+   "same": [
+    {
+     "type": "snapshot",
+     "snapshot": {
+      "threadId": "thread-1",
+      "terminalId": "term-1",
+      "cwd": "<dir>",
+      "worktreePath": null,
+      "status": "running",
+      "pid": 9000,
+      "history": "",
+      "exitCode": null,
+      "exitSignal": null,
+      "label": "Terminal 1",
+      "updatedAt": "<time>",
+      "sequence": 1,
+      "cols": 120,
+      "rows": 30
+     }
+    },
+    {
+     "type": "exited",
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "sequence": 2,
+     "exitCode": 1,
+     "exitSignal": null
+    },
+    {
+     "type": "snapshot",
+     "snapshot": {
+      "threadId": "thread-1",
+      "terminalId": "term-1",
+      "cwd": "<dir>",
+      "worktreePath": null,
+      "status": "running",
+      "pid": 9000,
+      "history": "",
+      "exitCode": null,
+      "exitSignal": null,
+      "label": "Terminal 1",
+      "updatedAt": "<time>",
+      "sequence": 3,
+      "cols": 120,
+      "rows": 30
+     }
+    }
+   ]
+  }
+ }
+]

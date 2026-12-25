@@ -168,6 +168,9 @@ pub enum WriteLock<'a> {
     Library,
     /// `AgentProfileService.withFolderLock`. No repository.
     AgentProfiles,
+    /// `withWorkspaceLease` on `cwd` itself, which Node holds to restore or remove a worktree.
+    /// No repository.
+    Workspace,
 }
 
 impl WriteLock<'_> {
@@ -180,6 +183,7 @@ impl WriteLock<'_> {
             WriteLock::Checkout => "checkout",
             WriteLock::Library => "library",
             WriteLock::AgentProfiles => "agentProfiles",
+            WriteLock::Workspace => "workspace",
         };
         let mut payload = json!({ "leaseId": id, "cwd": cwd, "lock": tag });
         if let WriteLock::StatusFetch { remote } = self {
@@ -223,10 +227,17 @@ impl WriteLease {
         let id = uuid::Uuid::new_v4().to_string();
         let payload = lock.payload(&id, cwd);
         let held = Arc::new(Held::default());
+        let mut asked = Asked {
+            node,
+            id: &id,
+            answered: false,
+        };
         let given = node
             .call(WRITE_LEASE, payload, ACQUIRE_TIMEOUT)
             .await
             .is_ok();
+        asked.answered = true;
+        drop(asked);
         // Only these ask `is_held`, and the wait may have used up the lease's time, so it counts
         // from a renewal.
         let renewed = match lock {
@@ -296,6 +307,21 @@ impl WriteLease {
             .is_err()
         {
             eprintln!("ortresd: Node did not take back a write lease; it lapses on its own");
+        }
+    }
+}
+
+/// A lease Node was asked for. Dropped before the answer, it gives back what Node may still take.
+struct Asked<'a> {
+    node: &'a Arc<NodeCalls>,
+    id: &'a str,
+    answered: bool,
+}
+
+impl Drop for Asked<'_> {
+    fn drop(&mut self) {
+        if !self.answered {
+            give_back(self.node.clone(), self.id.to_owned());
         }
     }
 }

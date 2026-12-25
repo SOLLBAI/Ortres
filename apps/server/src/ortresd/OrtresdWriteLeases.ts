@@ -22,10 +22,9 @@ export const LEASE_TTL_MILLIS = Duration.toMillis(LEASE_TTL);
 const CANCELLED_CAPACITY = 1024;
 
 /**
- * `none`: no lock; `repository`: no lock, given only for a repository; `config`: the
- * shared-config lock; `pull`: `remote`'s status fetch, claimed as `pullCurrentBranch` does;
- * `checkout`: `withCheckoutLease`, outside any `config` lease, in Node's order. The file locks
- * have no repository, and their `cwd` is not read.
+ * `none` locks nothing, nor does `repository`, which needs one; `pull` claims `remote`'s status
+ * fetch as `pullCurrentBranch` does; `checkout` stays outside any `config` lease, in Node's order;
+ * `workspace` takes a `cwd` that need not exist. The file locks do not read `cwd`.
  */
 const FileLock = Schema.Literals(["library", "agentProfiles"]);
 export type FileLock = typeof FileLock.Type;
@@ -35,6 +34,7 @@ export const WriteLock = Schema.Literals([
   "config",
   "pull",
   "checkout",
+  "workspace",
   ...FileLock.literals,
 ]);
 export type WriteLock = typeof WriteLock.Type;
@@ -64,6 +64,7 @@ export type ReleaseInput = typeof ReleaseInput.Type;
 export type PullOutcome = Omit<ReleaseInput, "leaseId">;
 
 const isFileLock = Schema.is(FileLock);
+const hasNoRepository = (lock: WriteLock) => lock === "workspace" || isFileLock(lock);
 
 export interface WriteLeaseDependencies {
   readonly withFileLock: (files: FileLock, effect: Effect.Effect<void>) => Effect.Effect<void>;
@@ -75,6 +76,8 @@ export interface WriteLeaseDependencies {
   ) => Effect.Effect<A, E>;
   /** `withCheckoutLease`: the workspace lease on the real path of `cwd`'s repository root. */
   readonly withCheckoutLease: (cwd: string, effect: Effect.Effect<void>) => Effect.Effect<void>;
+  /** `withWorkspaceLease` on `cwd`, as a terminal launch holds it. */
+  readonly withWorkspaceLease: (cwd: string, effect: Effect.Effect<void>) => Effect.Effect<void>;
   /** Drops what this server caches of the refs of `cwd`'s repository. */
   readonly invalidateRefs: (cwd: string) => Effect.Effect<void>;
   /**
@@ -151,7 +154,7 @@ export const make = Effect.fn("OrtresdWriteLeases.make")(function* (
     if (input.lock === "pull" && remote === undefined) {
       return yield* Effect.die(`Write lease ${input.leaseId} is a pull lease without a remote`);
     }
-    if (input.lock !== "none" && !isFileLock(input.lock)) {
+    if (input.lock !== "none" && !hasNoRepository(input.lock)) {
       yield* dependencies.resolveRepository(input.cwd);
     }
     if (cancelled.delete(input.leaseId)) {
@@ -180,12 +183,14 @@ export const make = Effect.fn("OrtresdWriteLeases.make")(function* (
         ? dependencies.withSharedConfigLock(input.cwd, holding)
         : input.lock === "checkout"
           ? dependencies.withCheckoutLease(input.cwd, holding)
-          : input.lock === "pull" && remote !== undefined
-            ? // The claim settles when this scope closes: on the give-back, or when the lease lapses.
-              dependencies
-                .claimStatusFetch(input.cwd, remote, () => lease.fetchedAll)
-                .pipe(Effect.andThen(holding), Effect.scoped)
-            : holding;
+          : input.lock === "workspace"
+            ? dependencies.withWorkspaceLease(input.cwd, holding)
+            : input.lock === "pull" && remote !== undefined
+              ? // The claim settles when this scope closes: on the give-back, or when the lease lapses.
+                dependencies
+                  .claimStatusFetch(input.cwd, remote, () => lease.fetchedAll)
+                  .pipe(Effect.andThen(holding), Effect.scoped)
+              : holding;
     leases.set(input.leaseId, lease);
     lease.fiber = yield* locked.pipe(
       Effect.ensuring(drop(input.leaseId, lease)),
@@ -231,7 +236,7 @@ export const make = Effect.fn("OrtresdWriteLeases.make")(function* (
     }
     lease.fetchedAll = outcome.ok === true && outcome.fetchedUpstreamOnly === false;
     // Inside the lock, as the driver drops them before its own writes give it back.
-    if (!isFileLock(lease.lock)) yield* dependencies.invalidateRefs(lease.cwd);
+    if (!hasNoRepository(lease.lock)) yield* dependencies.invalidateRefs(lease.cwd);
     if (lease.fiber !== null) yield* Fiber.interrupt(lease.fiber);
     yield* drop(leaseId, lease);
     return null;

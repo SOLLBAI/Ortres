@@ -295,6 +295,12 @@ fn router(
     let router = acp_registry_routes::routes(Router::new(), agent_process_host);
     let router = background.routes(router);
     let router = crate::resource_monitor::resource_monitor::bridge::RESOURCES.routes(router);
+    let router = crate::terminal_rpc::node_routes(
+        router,
+        &crate::terminal_rpc::TERMINALS,
+        vcs.node(),
+        Some(Arc::new(crate::terminal_native_pty::NativePty)),
+    );
     let router = TABLE_WRITES.iter().fold(router, |router, tag| {
         let (tables, node) = (tables.clone(), vcs.node().clone());
         router.unary(tag, move |payload, _| {

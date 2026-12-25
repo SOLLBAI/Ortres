@@ -11,10 +11,55 @@ pub const PART_RECEIVED_FRAME: &str = r#"{"_tag":"Pong"}"#;
 
 /// effect's `RpcSerialization.json` decode: one frame holds a message or an array of them.
 pub fn decode_frame(frame: &str) -> Result<Vec<Value>, serde_json::Error> {
-    Ok(match serde_json::from_str(frame)? {
+    Ok(match parse_json(frame)? {
         Value::Array(messages) => messages,
         message => vec![message],
     })
+}
+
+fn parse_json(text: &str) -> Result<Value, serde_json::Error> {
+    serde_json::from_str(text).or_else(|error| match replace_lone_surrogates(text) {
+        Some(text) => serde_json::from_str(&text),
+        None => Err(error),
+    })
+}
+
+/// `JSON.parse` reads an escape for half a surrogate pair, which a client writes when it cuts text
+/// inside an emoji. A Rust string cannot hold it, so it becomes U+FFFD, as when JavaScript encodes
+/// it as UTF-8. `None` when there is none.
+fn replace_lone_surrogates(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let unit = |start: usize| {
+        let digits = bytes.get(start..start + 6)?.strip_prefix(b"\\u")?;
+        u16::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()
+    };
+    let mut output = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut position = 0;
+    while position < bytes.len() {
+        if bytes[position] != b'\\' {
+            position += 1;
+            continue;
+        }
+        match unit(position) {
+            Some(0xD800..=0xDBFF) if matches!(unit(position + 6), Some(0xDC00..=0xDFFF)) => {
+                position += 12;
+            }
+            Some(0xD800..=0xDFFF) => {
+                output.push_str(&text[copied..position]);
+                output.push_str("\\ufffd");
+                position += 6;
+                copied = position;
+            }
+            // Past the escaped character, which may be a backslash itself.
+            _ => position += 2,
+        }
+    }
+    if copied == 0 {
+        return None;
+    }
+    output.push_str(&text[copied..]);
+    Some(output)
 }
 
 /// Splits a frame like `splitSocketFrame`: every part but the last starts with
@@ -63,5 +108,33 @@ impl FrameJoiner {
         let mut whole = std::mem::take(&mut self.pending);
         whole.push_str(frame);
         whole
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+
+    #[test]
+    fn half_an_emoji_becomes_a_replacement_character() {
+        let decoded = |text: &str| decode_frame(text).ok();
+        for (text, value) in [
+            (r#""a\ud83d""#, "a\u{fffd}"),
+            (r#""\uDE00b""#, "\u{fffd}b"),
+            (r#""\ude00\ud83d""#, "\u{fffd}\u{fffd}"),
+            (r#""\ud83d\ud83d\ude00 é""#, "\u{fffd}\u{1f600} é"),
+            (r#""\\ud83d \ud83d""#, "\\ud83d \u{fffd}"),
+            (r#""\ud83d\n""#, "\u{fffd}\n"),
+        ] {
+            assert_eq!(decoded(text), Some(vec![json!(value)]), "{text}");
+        }
+        let key = decoded(r#"{"\ud83d":1}"#);
+        assert_eq!(key, Some(vec![json!({ "\u{fffd}": 1 })]));
+        // Still no JSON.
+        for text in [r#""\ud83d"#, r#"{"a":"\ud83d",}"#, r#""\u12""#] {
+            assert_eq!(decoded(text), None, "{text}");
+        }
     }
 }

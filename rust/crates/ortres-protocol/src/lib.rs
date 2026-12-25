@@ -9,5 +9,6 @@ pub mod server;
 pub use client::{CallError, Client, ClientOptions, Subscription};
 pub use message::{CauseReason, Exit, FromClient, FromServer, Request, RequestId};
 pub use server::{
-    Failure, RequestContext, Router, ServerOptions, Session, encode_frames, serve_connection,
+    ChunkStream, Failure, RequestContext, Router, ServerOptions, Session, StreamWindow,
+    encode_frames, serve_connection,
 };

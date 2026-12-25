@@ -1,0 +1,322 @@
+[
+ {
+  "name": "a terminal",
+  "steps": [
+   {
+    "call": "terminal.open",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>"
+    },
+    "ok": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "worktreePath": null,
+     "status": "running",
+     "pid": 9000,
+     "history": "",
+     "exitCode": null,
+     "exitSignal": null,
+     "label": "Terminal 1",
+     "updatedAt": "<time>",
+     "sequence": 1,
+     "cols": 120,
+     "rows": 30
+    },
+    "pty": [
+     [
+      "spawn",
+      120,
+      30,
+      null
+     ]
+    ],
+    "seen": {}
+   },
+   {
+    "emit": "kept",
+    "pty": [],
+    "seen": {}
+   },
+   {
+    "call": "terminal.close",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1"
+    },
+    "ok": null,
+    "pty": [],
+    "seen": {}
+   },
+   {
+    "call": "terminal.write",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "data": "x"
+    },
+    "error": {
+     "_tag": "TerminalSessionLookupError",
+     "threadId": "thread-1",
+     "terminalId": "term-1"
+    },
+    "pty": [],
+    "seen": {}
+   },
+   {
+    "call": "terminal.open",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>"
+    },
+    "ok": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "worktreePath": null,
+     "status": "running",
+     "pid": 9000,
+     "history": "kept",
+     "exitCode": null,
+     "exitSignal": null,
+     "label": "Terminal 1",
+     "updatedAt": "<time>",
+     "sequence": 1,
+     "cols": 120,
+     "rows": 30
+    },
+    "pty": [
+     [
+      "spawn",
+      120,
+      30,
+      null
+     ]
+    ],
+    "seen": {}
+   }
+  ],
+  "streams": {}
+ },
+ {
+  "name": "with its history",
+  "steps": [
+   {
+    "call": "terminal.open",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>"
+    },
+    "ok": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "worktreePath": null,
+     "status": "running",
+     "pid": 9000,
+     "history": "",
+     "exitCode": null,
+     "exitSignal": null,
+     "label": "Terminal 1",
+     "updatedAt": "<time>",
+     "sequence": 1,
+     "cols": 120,
+     "rows": 30
+    },
+    "pty": [
+     [
+      "spawn",
+      120,
+      30,
+      null
+     ]
+    ],
+    "seen": {}
+   },
+   {
+    "emit": "gone",
+    "pty": [],
+    "seen": {}
+   },
+   {
+    "call": "terminal.close",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "deleteHistory": true
+    },
+    "ok": null,
+    "pty": [],
+    "seen": {}
+   },
+   {
+    "call": "terminal.open",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>"
+    },
+    "ok": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "worktreePath": null,
+     "status": "running",
+     "pid": 9000,
+     "history": "",
+     "exitCode": null,
+     "exitSignal": null,
+     "label": "Terminal 1",
+     "updatedAt": "<time>",
+     "sequence": 1,
+     "cols": 120,
+     "rows": 30
+    },
+    "pty": [
+     [
+      "spawn",
+      120,
+      30,
+      null
+     ]
+    ],
+    "seen": {}
+   }
+  ],
+  "streams": {}
+ },
+ {
+  "name": "every terminal of a thread",
+  "steps": [
+   {
+    "call": "terminal.open",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>"
+    },
+    "ok": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "worktreePath": null,
+     "status": "running",
+     "pid": 9000,
+     "history": "",
+     "exitCode": null,
+     "exitSignal": null,
+     "label": "Terminal 1",
+     "updatedAt": "<time>",
+     "sequence": 1,
+     "cols": 120,
+     "rows": 30
+    },
+    "pty": [
+     [
+      "spawn",
+      120,
+      30,
+      null
+     ]
+    ],
+    "seen": {}
+   },
+   {
+    "call": "terminal.open",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-2",
+     "cwd": "<dir>"
+    },
+    "ok": {
+     "threadId": "thread-1",
+     "terminalId": "term-2",
+     "cwd": "<dir>",
+     "worktreePath": null,
+     "status": "running",
+     "pid": 9000,
+     "history": "",
+     "exitCode": null,
+     "exitSignal": null,
+     "label": "Terminal 2",
+     "updatedAt": "<time>",
+     "sequence": 1,
+     "cols": 120,
+     "rows": 30
+    },
+    "pty": [
+     [
+      "spawn",
+      120,
+      30,
+      null
+     ]
+    ],
+    "seen": {}
+   },
+   {
+    "call": "terminal.close",
+    "input": {
+     "threadId": "thread-1"
+    },
+    "ok": null,
+    "pty": [],
+    "seen": {}
+   },
+   {
+    "call": "terminal.clear",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1"
+    },
+    "error": {
+     "_tag": "TerminalSessionLookupError",
+     "threadId": "thread-1",
+     "terminalId": "term-1"
+    },
+    "pty": [],
+    "seen": {}
+   },
+   {
+    "call": "terminal.clear",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-2"
+    },
+    "error": {
+     "_tag": "TerminalSessionLookupError",
+     "threadId": "thread-1",
+     "terminalId": "term-2"
+    },
+    "pty": [],
+    "seen": {}
+   }
+  ],
+  "streams": {}
+ },
+ {
+  "name": "an unknown terminal",
+  "steps": [
+   {
+    "call": "terminal.close",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1"
+    },
+    "ok": null,
+    "pty": [],
+    "seen": {}
+   }
+  ],
+  "streams": {}
+ }
+]

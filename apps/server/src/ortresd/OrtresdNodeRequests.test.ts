@@ -4,6 +4,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { RpcTest } from "effect/rpc";
@@ -29,6 +30,7 @@ import * as OrtresdDevices from "./OrtresdDevices.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
+import * as OrtresdTerminals from "./OrtresdTerminals.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
 import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts";
@@ -217,6 +219,7 @@ it.effect("pullRequestStatus completes ortresd's details through GitManager", ()
     };
     const calls: Array<unknown> = [];
     const handlers = yield* OrtresdNodeRequests.makeHandlers.pipe(
+      Effect.provide(Path.layer),
       Effect.provide(
         layerHandlerServices({
           git: {
@@ -298,6 +301,7 @@ it.effect("statusPolicy and fetchForStatus answer from this server's settings an
   Effect.gen(function* () {
     const fetched: Array<unknown> = [];
     const handlers = yield* OrtresdNodeRequests.makeHandlers.pipe(
+      Effect.provide(Path.layer),
       Effect.provide(
         layerHandlerServices({
           fetchInterval: Duration.seconds(5),
@@ -339,6 +343,7 @@ it.effect(
       let failPull = false;
       let invalidated = 0;
       const handlers = yield* OrtresdNodeRequests.makeHandlers.pipe(
+        Effect.provide(Path.layer),
         Effect.provide(
           layerHandlerServices({
             autoPull: (cwd) => cwd === "/enabled",
@@ -418,6 +423,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             OrtresdLocalEngines.layer,
             OrtresdPortDiscovery.layer,
             OrtresdDevices.layer,
+            OrtresdTerminals.layer,
             Layer.succeed(SourceControlBuiltInDrivers.SourceControlDrivers, []),
             Layer.succeed(OrtresdInternal.OrtresdInternal, fake.client),
           ),
@@ -440,6 +446,7 @@ it.effect("file leases hold the library permit and the agent profile folder", ()
   Effect.gen(function* () {
     const folder: Array<string> = [];
     const handlers = yield* OrtresdNodeRequests.makeHandlers.pipe(
+      Effect.provide(Path.layer),
       Effect.provide(
         layerHandlerServices({
           agentProfiles: {

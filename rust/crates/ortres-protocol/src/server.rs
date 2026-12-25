@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Semaphore, mpsc};
 
 /// What a handler fails with. `Fail` carries an encoded typed error and `Die`
 /// an encoded defect (see [`crate::message::error_defect`]).
@@ -47,7 +47,16 @@ type StreamHandler = Arc<dyn Fn(Value, RequestContext) -> ChunkStream + Send + S
 #[derive(Clone)]
 enum Handler {
     Unary(UnaryHandler),
-    Stream(StreamHandler),
+    Stream(StreamHandler, Option<StreamWindow>),
+}
+
+/// How far a stream may run ahead of its client's `Ack`s, so that one round trip per `Chunk`
+/// does not stall it. Its batches are never joined into one `Chunk`.
+#[derive(Clone, Copy)]
+pub struct StreamWindow {
+    pub size_of: fn(&[Value]) -> usize,
+    /// Whether these sizes, of the chunks not yet acknowledged, leave no room for another.
+    pub is_full: fn(&[usize]) -> bool,
 }
 
 /// Maps request tags to handlers. A handler validates its own payload and
@@ -76,7 +85,18 @@ impl Router {
         F: Fn(Value, RequestContext) -> ChunkStream + Send + Sync + 'static,
     {
         self.handlers
-            .insert(tag.to_string(), Handler::Stream(Arc::new(handler)));
+            .insert(tag.to_string(), Handler::Stream(Arc::new(handler), None));
+        self
+    }
+
+    pub fn windowed_stream<F>(mut self, tag: &str, window: StreamWindow, handler: F) -> Self
+    where
+        F: Fn(Value, RequestContext) -> ChunkStream + Send + Sync + 'static,
+    {
+        self.handlers.insert(
+            tag.to_string(),
+            Handler::Stream(Arc::new(handler), Some(window)),
+        );
         self
     }
 
@@ -104,7 +124,9 @@ enum Event {
 
 struct InFlight {
     abort: AbortHandle,
-    ack: Arc<Notify>,
+    /// One permit per `Ack` not yet used.
+    acks: Arc<Semaphore>,
+    windowed: bool,
 }
 
 /// The requests of one connection. `serve_connection` drives it from a whole
@@ -157,7 +179,10 @@ impl Session {
             FromClient::Ping => out.push(FromServer::Pong),
             FromClient::Ack(id) => {
                 if let Some(request) = self.in_flight.get(&id) {
-                    request.ack.notify_one();
+                    // Without a window at most one chunk is out, so a second `Ack` is not kept.
+                    if request.windowed || request.acks.available_permits() == 0 {
+                        request.acks.add_permits(1);
+                    }
                 }
             }
             FromClient::Interrupt(id) => {
@@ -228,18 +253,26 @@ impl Session {
                 exit: Exit::Success(Value::Null),
             });
         }
-        let ack = Arc::new(Notify::new());
+        let acks = Arc::new(Semaphore::new(0));
+        let windowed = matches!(handler, Handler::Stream(_, Some(_)));
         let task = run_request(
             handler,
             request.payload,
             context,
             silent,
-            ack.clone(),
+            acks.clone(),
             self.events.clone(),
         );
         let (abort, registration) = AbortHandle::new_pair();
         // Silent requests are tracked too, so closing the connection cancels them.
-        self.in_flight.insert(id, InFlight { abort, ack });
+        self.in_flight.insert(
+            id,
+            InFlight {
+                abort,
+                acks,
+                windowed,
+            },
+        );
         tokio::spawn(Abortable::new(task, registration));
     }
 }
@@ -315,12 +348,34 @@ pub fn encode_frames(message: &FromServer, split: bool) -> Vec<String> {
     }
 }
 
+async fn next_ack(acks: &Semaphore) {
+    if let Ok(ack) = acks.acquire().await {
+        ack.forget();
+    }
+}
+
+/// Takes the chunks acknowledged so far out of `sizes`, and waits for more while it is full.
+async fn used_acks(acks: &Semaphore, sizes: &mut Vec<usize>, window: StreamWindow) {
+    loop {
+        if (window.is_full)(sizes) {
+            next_ack(acks).await;
+        } else if let Ok(ack) = acks.try_acquire() {
+            ack.forget();
+        } else {
+            return;
+        }
+        if !sizes.is_empty() {
+            sizes.remove(0);
+        }
+    }
+}
+
 async fn run_request(
     handler: Handler,
     payload: Value,
     context: RequestContext,
     silent: bool,
-    ack: Arc<Notify>,
+    acks: Arc<Semaphore>,
     events: mpsc::UnboundedSender<Event>,
 ) {
     let id = context.id.clone();
@@ -329,8 +384,9 @@ async fn run_request(
             Ok(value) => Exit::Success(value),
             Err(failure) => failure.into_exit(),
         },
-        Handler::Stream(handler) => {
+        Handler::Stream(handler, window) => {
             let mut stream = handler(payload, context);
+            let mut sizes = Vec::new();
             loop {
                 let Some(first) = stream.next().await else {
                     break Exit::Success(Value::Null);
@@ -341,7 +397,9 @@ async fn run_request(
                 };
                 let mut failed = None;
                 // Batches that are already waiting go out in the same Chunk.
-                while let Some(Some(next)) = stream.next().now_or_never() {
+                while window.is_none()
+                    && let Some(Some(next)) = stream.next().now_or_never()
+                {
                     match next {
                         Ok(more) => values.extend(more),
                         Err(failure) => {
@@ -351,6 +409,9 @@ async fn run_request(
                     }
                 }
                 if !values.is_empty() && !silent {
+                    if let Some(window) = window {
+                        sizes.push((window.size_of)(&values));
+                    }
                     let chunk = FromServer::Chunk {
                         request_id: id.clone(),
                         values,
@@ -358,7 +419,10 @@ async fn run_request(
                     if events.send(Event::Frame(id.clone(), chunk)).is_err() {
                         return;
                     }
-                    ack.notified().await;
+                    match window {
+                        Some(window) => used_acks(&acks, &mut sizes, window).await,
+                        None => next_ack(&acks).await,
+                    }
                 }
                 if let Some(failure) = failed {
                     break failure.into_exit();
