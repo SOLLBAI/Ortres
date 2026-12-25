@@ -1078,29 +1078,35 @@ mod tests {
         event
     }
 
+    async fn await_within<T>(future: impl std::future::Future<Output = T>) -> T {
+        tokio::time::timeout(Duration::from_secs(5), future)
+            .await
+            .expect("test timed out")
+    }
+
     #[test]
     fn constants_and_completion_helpers_match_the_typescript_file() {
         assert_eq!(COMPLETION_SENTINEL_PREFIX, "__T3_SETUP_DONE__");
         assert_eq!(OUTPUT_LINE_MAX_LENGTH, 400);
         assert_eq!(PARTIAL_LINE_MAX_LENGTH, 4_096);
-        assert_eq!(completion_sentinel("abc"), "__T3_SETUP_DONE__abc:");
+        assert_eq!(completion_sentinel("abc"), "__T3_SETUP_DONE___abc:");
         assert_eq!(
             completion_sentinel_pattern("abc"),
-            "__T3_SETUP_DONE__abc:(-?\\d+)"
+            "__T3_SETUP_DONE___abc:(-?\\d+)"
         );
         assert_eq!(
-            match_completion_sentinel("__T3_SETUP_DONE__abc:7", "__T3_SETUP_DONE__abc:"),
+            match_completion_sentinel("__T3_SETUP_DONE___abc:7", "__T3_SETUP_DONE___abc:"),
             Some(Some(7))
         );
         assert_eq!(
             match_completion_sentinel(
-                "prefix __T3_SETUP_DONE__abc:-1 tail",
-                "__T3_SETUP_DONE__abc:"
+                "prefix __T3_SETUP_DONE___abc:-1 tail",
+                "__T3_SETUP_DONE___abc:"
             ),
             Some(Some(-1))
         );
         assert_eq!(
-            match_completion_sentinel("nothing", "__T3_SETUP_DONE__abc:"),
+            match_completion_sentinel("nothing", "__T3_SETUP_DONE___abc:"),
             None
         );
     }
@@ -1280,13 +1286,12 @@ mod tests {
                     })
                 })),
             });
-        terminal
-            .emit(event(
-                "output",
-                json!({ "data": "hello\r\nwrapper\r\n__T3_SETUP_DONE__token:7\r\n% " }),
-            ))
-            .await;
-        let completion = observed.completion.clone().await;
+        await_within(terminal.emit(event(
+            "output",
+            json!({ "data": "hello\r\nwrapper\r\n__T3_SETUP_DONE___token:7\r\n% " }),
+        )))
+        .await;
+        let completion = await_within(observed.completion.clone()).await;
         assert_eq!(completion.exit_code, Some(7));
         assert_eq!(lock(&output_lines).clone(), vec!["hello".to_owned()]);
         assert_eq!(terminal.listener_count(), 0);
@@ -1311,12 +1316,10 @@ mod tests {
                     })
                 })),
             });
-        terminal
-            .emit(event("output", json!({ "data": "Missing Node." })))
-            .await;
-        observed.flush_partial_line().await;
-        observed.abandon().await;
-        let completion = observed.completion.clone().await;
+        await_within(terminal.emit(event("output", json!({ "data": "Missing Node." })))).await;
+        await_within(observed.flush_partial_line()).await;
+        await_within(observed.abandon()).await;
+        let completion = await_within(observed.completion.clone()).await;
         assert_eq!(completion.exit_code, None);
         assert_eq!(
             lock(&output_lines).clone(),
@@ -1336,10 +1339,8 @@ mod tests {
                 echoed_wrapper_lines: Arc::new(Mutex::new(Vec::new())),
                 on_output_line: None,
             });
-        terminal
-            .emit(event("exited", json!({ "exitCode": null })))
-            .await;
-        let completion = observed.completion.clone().await;
+        await_within(terminal.emit(event("exited", json!({ "exitCode": null })))).await;
+        let completion = await_within(observed.completion.clone()).await;
         assert_eq!(completion.exit_code, None);
     }
 
@@ -1359,10 +1360,11 @@ mod tests {
                     })
                 }),
             );
-        terminal
-            .emit(event("output", json!({ "data": "> \x1b[?2004h" })))
-            .await;
-        assert_eq!(readiness.wait.clone().await, ShellReadinessOutcome::Ready);
+        await_within(terminal.emit(event("output", json!({ "data": "> \x1b[?2004h" })))).await;
+        assert_eq!(
+            await_within(readiness.wait.clone()).await,
+            ShellReadinessOutcome::Ready
+        );
         assert_eq!(prompts.load(AtomicOrdering::SeqCst), 0);
 
         let terminal = Arc::new(MockTerminalManager::new());
@@ -1372,13 +1374,15 @@ mod tests {
                 "setup-setup".to_owned(),
                 Arc::new(|| Box::pin(async {})),
             );
-        terminal
-            .emit(event(
-                "exited",
-                json!({ "exitCode": 1, "exitSignal": null }),
-            ))
-            .await;
-        assert_eq!(readiness.wait.clone().await, ShellReadinessOutcome::Exited);
+        await_within(terminal.emit(event(
+            "exited",
+            json!({ "exitCode": 1, "exitSignal": null }),
+        )))
+        .await;
+        assert_eq!(
+            await_within(readiness.wait.clone()).await,
+            ShellReadinessOutcome::Exited
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -1400,12 +1404,15 @@ mod tests {
         );
         let wait = tokio::spawn({
             let readiness = Arc::clone(&readiness);
-            async move { readiness.wait.clone().await }
+            async move { await_within(readiness.wait.clone()).await }
         });
-        tokio::task::yield_now().await;
-        tokio::time::advance(SHELL_QUIET_FALLBACK_DURATION).await;
-        tokio::task::yield_now().await;
-        assert_eq!(wait.await.expect("wait"), ShellReadinessOutcome::Quiet);
+        await_within(tokio::task::yield_now()).await;
+        await_within(tokio::time::advance(SHELL_QUIET_FALLBACK_DURATION)).await;
+        await_within(tokio::task::yield_now()).await;
+        assert_eq!(
+            await_within(wait).await.expect("wait"),
+            ShellReadinessOutcome::Quiet
+        );
         assert_eq!(prompts.load(AtomicOrdering::SeqCst), 0);
     }
 
@@ -1418,16 +1425,14 @@ mod tests {
                 "setup-setup".to_owned(),
                 Arc::new(|| Box::pin(async {})),
             );
-        terminal
-            .emit(event("activity", json!({ "hasRunningSubprocess": true })))
+        await_within(terminal.emit(event("activity", json!({ "hasRunningSubprocess": true }))))
             .await;
-        terminal
-            .emit(event("restarted", json!({ "snapshot": {} })))
-            .await;
-        terminal
-            .emit(event("output", json!({ "data": "\x1b[?2004h" })))
-            .await;
-        assert_eq!(readiness.wait.clone().await, ShellReadinessOutcome::Ready);
+        await_within(terminal.emit(event("restarted", json!({ "snapshot": {} })))).await;
+        await_within(terminal.emit(event("output", json!({ "data": "\x1b[?2004h" })))).await;
+        assert_eq!(
+            await_within(readiness.wait.clone()).await,
+            ShellReadinessOutcome::Ready
+        );
     }
 
     #[test]
