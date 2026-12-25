@@ -196,7 +196,7 @@ const TARGET_COUNT_MS: u64 = 250;
 const MAX_TARGET_CHARS: usize = 200;
 
 #[derive(Debug, Clone)]
-struct PageRefState {
+pub struct PageRefState {
     generation: String,
     refs: HashMap<String, String>,
 }

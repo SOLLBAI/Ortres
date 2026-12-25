@@ -60,9 +60,11 @@ fn resolve_root(root: &str) -> Option<String> {
     (!is_filesystem_root).then_some(real)
 }
 
+pub(crate) mod restore_missing_worktree;
 #[cfg(test)]
 mod runtime_policy_task_folder;
 pub(crate) mod workspace_folders;
+pub(crate) mod workspace_lease;
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {

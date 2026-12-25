@@ -225,7 +225,7 @@ fn extract_icon_hrefs(source: &str) -> Vec<String> {
 }
 
 /// `safeDecodeURIComponent`: the input unchanged when any escape is malformed.
-fn safe_decode_uri_component(value: &str) -> String {
+pub(crate) fn safe_decode_uri_component(value: &str) -> String {
     fn decode(value: &str) -> Option<String> {
         let mut bytes = Vec::with_capacity(value.len());
         let mut rest = value.bytes();

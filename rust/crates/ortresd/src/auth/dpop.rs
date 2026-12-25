@@ -1,15 +1,16 @@
 #![allow(dead_code)]
 
 //! DPoP proof verification (RFC 9449), ported from `packages/shared/src/dpop.ts`,
-//! `packages/shared/src/dpopCommon.ts` and the pure parts of `apps/server/src/auth/dpop.ts`
-//! (#1137).
+//! `packages/shared/src/dpopCommon.ts` (#1137) and `apps/server/src/auth/dpop.ts` (#2727).
 //!
 //! The checks run in the same order as Node and fail with the same code and reason, so a
 //! client sees the same error whichever server answers. Proof signatures are ES256: ECDSA
 //! over P-256 with SHA-256, the signature in the 64-byte `r || s` form, checked with the
-//! RustCrypto `p256` crate. Recording the proof's replay marker is left to the caller, as
-//! `ServerSecretStore` is not ported; [`replay_marker_name`] and [`replay_marker_contents`]
-//! give the exact file Node writes.
+//! RustCrypto `p256` crate. [`check_request_dpop_proof`] checks a request's proof, and spending
+//! it records the replay marker Node writes: the same file name and contents, so a proof spent
+//! on one server is spent on the other.
+
+use std::sync::Arc;
 
 use p256::ecdsa::signature::hazmat::PrehashVerifier;
 use p256::ecdsa::{Signature, VerifyingKey};
@@ -18,7 +19,13 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
+use crate::auth::environment_auth::{
+    CredentialCheckError, ServerAuthErrorCause, ServerAuthInternalError,
+    ServerAuthInvalidCredentialError,
+};
+use crate::auth_server_secret_store::{SecretStoreError, ServerSecretStore};
 use crate::auth_utils::{base64_url_decode, base64_url_decode_utf8, base64_url_encode, js_trim};
+use crate::request_url::request_url;
 
 const DPOP_TYP: &str = "dpop+jwt";
 const DPOP_ALG: &str = "ES256";
@@ -389,10 +396,438 @@ pub fn replay_marker_contents(verified: &DpopVerified, consumed_at_millis: i64) 
     ))
 }
 
+/// `mapDpopReplayStoreError`: a marker that already exists is a replay, and anything else is the
+/// store's failure.
+pub fn map_dpop_replay_store_error(error: SecretStoreError) -> CredentialCheckError {
+    if error.is_secret_already_exists() {
+        return ServerAuthInvalidCredentialError {
+            diagnostic: Some(DPOP_REPLAY_DIAGNOSTIC.to_owned()),
+            dpop_failure_reason: Some(DPOP_REPLAY_FAILURE_REASON),
+            cause: Some(error.into()),
+        }
+        .into();
+    }
+    ServerAuthInternalError::ServerAuthDpopReplayStateRecordError {
+        cause: error.into(),
+    }
+    .into()
+}
+
+/// The input of `checkRequestDpopProof`.
+#[derive(Clone, Copy)]
+pub struct RequestDpopProofInput<'a> {
+    pub request: &'a Value,
+    /// Overrides the `DPoP` header for requests that cannot carry one, such as a WebSocket
+    /// upgrade.
+    pub proof: Option<&'a str>,
+    pub expected_thumbprint: Option<&'a str>,
+    pub expected_access_token: Option<&'a str>,
+}
+
+/// A proof that passed every check and is not recorded yet, so it could still be replayed.
+#[derive(Debug)]
+pub struct CheckedDpopProof {
+    verified: DpopVerified,
+    checked_at_ms: i64,
+}
+
+impl CheckedDpopProof {
+    pub fn thumbprint(&self) -> &str {
+        &self.verified.thumbprint
+    }
+
+    /// Records the proof's `jti`, so it cannot be replayed. Exactly one caller succeeds.
+    pub async fn consume(
+        self,
+        secret_store: Arc<ServerSecretStore>,
+    ) -> Result<(), CredentialCheckError> {
+        let not_recorded =
+            |cause: String| ServerAuthInternalError::ServerAuthDpopReplayStateRecordError {
+                cause: ServerAuthErrorCause::Defect(cause),
+            };
+        let contents = replay_marker_contents(&self.verified, self.checked_at_ms)
+            .ok_or_else(|| not_recorded(format!("Invalid time {}", self.checked_at_ms)))?;
+        let name = replay_marker_name(&self.verified.thumbprint, &self.verified.jti);
+        tokio::task::spawn_blocking(move || secret_store.create(&name, contents.as_bytes()))
+            .await
+            .map_err(|error| not_recorded(error.to_string()))?
+            .map_err(map_dpop_replay_store_error)
+    }
+}
+
+/// `checkRequestDpopProof`: checks a proof without recording it.
+pub fn check_request_dpop_proof(
+    input: &RequestDpopProofInput<'_>,
+    now_ms: i64,
+) -> Result<CheckedDpopProof, ServerAuthInvalidCredentialError> {
+    let header = input
+        .request
+        .pointer("/headers/dpop")
+        .and_then(Value::as_str);
+    let Some(url) = request_url(input.request) else {
+        return Err(ServerAuthInvalidCredentialError::diagnostic(
+            "Invalid DPoP request URL.",
+        ));
+    };
+    let verified = verify_dpop_proof(&DpopProofInput {
+        proof: input.proof.or(header),
+        method: input
+            .request
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        url: url.as_str(),
+        now_epoch_seconds: now_ms.div_euclid(1_000),
+        expected_thumbprint: input.expected_thumbprint,
+        expected_access_token: input.expected_access_token,
+        max_age_seconds: None,
+    })
+    .map_err(|failure| ServerAuthInvalidCredentialError {
+        diagnostic: Some(failure.reason.to_owned()),
+        dpop_failure_reason: Some(failure.code.failure_reason()),
+        cause: None,
+    })?;
+    Ok(CheckedDpopProof {
+        verified,
+        checked_at_ms: now_ms,
+    })
+}
+
+/// `verifyRequestDpopProof`: checks a proof and spends it. Returns its key's thumbprint.
+pub async fn verify_request_dpop_proof(
+    input: &RequestDpopProofInput<'_>,
+    secret_store: &Arc<ServerSecretStore>,
+    now_ms: i64,
+) -> Result<String, CredentialCheckError> {
+    let proof = check_request_dpop_proof(input, now_ms)?;
+    let thumbprint = proof.thumbprint().to_owned();
+    proof.consume(Arc::clone(secret_store)).await?;
+    Ok(thumbprint)
+}
+
+/// `dpop.testkit.ts`: a client's DPoP key, signing proofs the way a browser or the mobile app does.
 #[cfg(test)]
-#[allow(clippy::panic)]
-mod tests {
+#[allow(clippy::unwrap_used)]
+pub(crate) mod testkit {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use p256::ecdsa::SigningKey;
+    use p256::ecdsa::signature::hazmat::PrehashSigner;
+    use serde_json::json;
+
     use super::*;
+
+    pub(crate) struct DpopKey {
+        key: SigningKey,
+        jwk: DpopPublicJwk,
+        pub(crate) thumbprint: String,
+        proof_count: AtomicU32,
+    }
+
+    #[derive(Clone, Copy)]
+    pub(crate) struct SignInput<'a> {
+        pub(crate) method: &'a str,
+        pub(crate) url: &'a str,
+        pub(crate) token: &'a str,
+        pub(crate) iat: i64,
+    }
+
+    impl DpopKey {
+        pub(crate) fn make() -> Self {
+            let mut secret = [0_u8; 32];
+            getrandom::fill(&mut secret).unwrap();
+            let key = SigningKey::from_slice(&secret).unwrap();
+            let point = key.verifying_key().to_encoded_point(false);
+            let jwk = DpopPublicJwk {
+                x: base64_url_encode(point.x().unwrap()),
+                y: base64_url_encode(point.y().unwrap()),
+            };
+            Self {
+                key,
+                thumbprint: compute_dpop_jwk_thumbprint(&jwk),
+                jwk,
+                proof_count: AtomicU32::new(0),
+            }
+        }
+
+        pub(crate) fn sign(&self, input: SignInput<'_>) -> String {
+            let header = json!({
+                "typ": DPOP_TYP,
+                "alg": DPOP_ALG,
+                "jwk": { "kty": "EC", "crv": "P-256", "x": self.jwk.x, "y": self.jwk.y },
+            });
+            let payload = json!({
+                "htm": input.method,
+                "htu": input.url,
+                "jti": format!("proof-{}", self.proof_count.fetch_add(1, Ordering::SeqCst) + 1),
+                "iat": input.iat,
+                "ath": compute_dpop_access_token_hash(input.token),
+            });
+            let signed = format!(
+                "{}.{}",
+                base64_url_encode(header.to_string()),
+                base64_url_encode(payload.to_string())
+            );
+            let signature: Signature = self
+                .key
+                .sign_prehash(&Sha256::digest(signed.as_bytes()))
+                .unwrap();
+            format!("{signed}.{}", base64_url_encode(signature.to_bytes()))
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod tests {
+    use serde_json::json;
+
+    use super::testkit::{DpopKey, SignInput};
+    use super::*;
+
+    const NOW_MS: i64 = 1_767_225_600_000;
+    const TOKEN: &str = "session-token";
+
+    fn store_failure(already_exists: bool) -> SecretStoreError {
+        SecretStoreError::Persist {
+            resource: "DPoP proof".to_owned(),
+            cause: "open dpop-proof.bin".to_owned(),
+            already_exists,
+        }
+    }
+
+    #[test]
+    fn reports_replay_conflicts_as_invalid_credentials() {
+        let cause = store_failure(true);
+        let CredentialCheckError::Invalid(error) = map_dpop_replay_store_error(cause.clone())
+        else {
+            panic!("expected an invalid credential");
+        };
+        assert_eq!(error.cause, Some(cause.into()));
+        assert_eq!(error.dpop_failure_reason, Some("replay"));
+        assert_eq!(error.diagnostic.as_deref(), Some("DPoP proof replayed."));
+    }
+
+    #[test]
+    fn reports_a_marker_that_cannot_be_written_as_the_servers_failure() {
+        let cause = store_failure(false);
+        assert_eq!(
+            map_dpop_replay_store_error(cause.clone()),
+            CredentialCheckError::Internal(
+                ServerAuthInternalError::ServerAuthDpopReplayStateRecordError {
+                    cause: cause.into(),
+                }
+            )
+        );
+    }
+
+    fn secrets() -> (Arc<ServerSecretStore>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ServerSecretStore::open(dir.path().join("secrets")).unwrap();
+        (Arc::new(store), dir)
+    }
+
+    fn sign_input() -> SignInput<'static> {
+        SignInput {
+            method: "POST",
+            url: "https://box.example/api/thing",
+            token: TOKEN,
+            iat: NOW_MS / 1_000,
+        }
+    }
+
+    fn request(proof: &str) -> Value {
+        json!({
+            "method": "POST",
+            "url": "/api/thing?page=2",
+            "headers": { "host": "box.example", "x-forwarded-proto": "https", "dpop": proof },
+        })
+    }
+
+    fn bound_to<'a>(request: &'a Value, thumbprint: &'a str) -> RequestDpopProofInput<'a> {
+        RequestDpopProofInput {
+            request,
+            proof: None,
+            expected_thumbprint: Some(thumbprint),
+            expected_access_token: Some(TOKEN),
+        }
+    }
+
+    #[tokio::test]
+    async fn accepts_a_proof_once_and_writes_the_marker_node_writes() {
+        let (store, _dir) = secrets();
+        let key = DpopKey::make();
+        let request = request(&key.sign(sign_input()));
+        let input = bound_to(&request, &key.thumbprint);
+
+        // Checking alone spends nothing.
+        check_request_dpop_proof(&input, NOW_MS).unwrap();
+        check_request_dpop_proof(&input, NOW_MS).unwrap();
+        assert_eq!(
+            verify_request_dpop_proof(&input, &store, NOW_MS)
+                .await
+                .unwrap(),
+            key.thumbprint
+        );
+        let marker = store
+            .get(&replay_marker_name(&key.thumbprint, "proof-1"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(marker).unwrap(),
+            format!(
+                "thumbprint={}\njti=proof-1\niat={}\nconsumedAt=2026-01-01T00:00:00.000Z",
+                key.thumbprint,
+                NOW_MS / 1_000
+            )
+        );
+
+        let replayed = verify_request_dpop_proof(&input, &store, NOW_MS)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            replayed,
+            CredentialCheckError::Invalid(ServerAuthInvalidCredentialError {
+                dpop_failure_reason: Some("replay"),
+                ..
+            })
+        ));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn lets_exactly_one_of_many_callers_spend_a_proof() {
+        let (store, _dir) = secrets();
+        let key = DpopKey::make();
+        let request = request(&key.sign(sign_input()));
+        let attempts = (0..16).map(|_| {
+            let proof =
+                check_request_dpop_proof(&bound_to(&request, &key.thumbprint), NOW_MS).unwrap();
+            tokio::spawn(proof.consume(Arc::clone(&store)))
+        });
+        let results = futures::future::join_all(attempts).await;
+        let accepted = results
+            .into_iter()
+            .filter(|result| result.as_ref().unwrap().is_ok())
+            .count();
+        assert_eq!(accepted, 1);
+    }
+
+    #[test]
+    fn refuses_a_proof_made_for_another_request_key_or_token() {
+        let key = DpopKey::make();
+        let other = DpopKey::make();
+        let good = sign_input();
+        let cases = [
+            (
+                "method",
+                SignInput {
+                    method: "GET",
+                    ..good
+                },
+                "request_mismatch",
+            ),
+            (
+                "path",
+                SignInput {
+                    url: "https://box.example/api/other",
+                    ..good
+                },
+                "request_mismatch",
+            ),
+            (
+                "scheme",
+                SignInput {
+                    url: "http://box.example/api/thing",
+                    ..good
+                },
+                "request_mismatch",
+            ),
+            (
+                "host",
+                SignInput {
+                    url: "https://other.example/api/thing",
+                    ..good
+                },
+                "request_mismatch",
+            ),
+            (
+                "token",
+                SignInput {
+                    token: "other",
+                    ..good
+                },
+                "token_mismatch",
+            ),
+            (
+                "time",
+                SignInput {
+                    iat: good.iat - DPOP_MAX_CLOCK_SKEW_SECONDS - 1,
+                    ..good
+                },
+                "time_window",
+            ),
+        ];
+        for (name, input, reason) in cases {
+            let request = request(&key.sign(input));
+            let error =
+                check_request_dpop_proof(&bound_to(&request, &key.thumbprint), NOW_MS).unwrap_err();
+            assert_eq!(error.dpop_failure_reason, Some(reason), "{name}");
+            assert_eq!(
+                error.to_string(),
+                "Server authentication credential is invalid.",
+                "{name}"
+            );
+        }
+        let wrong_key = request(&other.sign(good));
+        let error =
+            check_request_dpop_proof(&bound_to(&wrong_key, &key.thumbprint), NOW_MS).unwrap_err();
+        assert_eq!(error.dpop_failure_reason, Some("key_mismatch"));
+    }
+
+    #[test]
+    fn a_given_proof_replaces_the_header_and_a_request_without_either_is_refused() {
+        let key = DpopKey::make();
+        let request = request("not-a-proof");
+        let proof = key.sign(sign_input());
+        let input = bound_to(&request, &key.thumbprint);
+        assert!(check_request_dpop_proof(&input, NOW_MS).is_err());
+        assert!(
+            check_request_dpop_proof(
+                &RequestDpopProofInput {
+                    proof: Some(&proof),
+                    ..input
+                },
+                NOW_MS
+            )
+            .is_ok()
+        );
+        // An empty override is the caller's proof, not a reason to read the header.
+        let mut signed = request.clone();
+        signed["headers"]["dpop"] = json!(proof);
+        assert!(
+            check_request_dpop_proof(
+                &RequestDpopProofInput {
+                    proof: Some(""),
+                    ..bound_to(&signed, &key.thumbprint)
+                },
+                NOW_MS
+            )
+            .is_err()
+        );
+
+        let bare = json!({ "method": "POST", "url": "/api/thing", "headers": {} });
+        let error =
+            check_request_dpop_proof(&bound_to(&bare, &key.thumbprint), NOW_MS).unwrap_err();
+        assert_eq!(error.diagnostic.as_deref(), Some("Missing DPoP proof."));
+
+        let no_url = json!({ "method": "POST", "url": "/", "headers": { "host": "a b" } });
+        let error =
+            check_request_dpop_proof(&bound_to(&no_url, &key.thumbprint), NOW_MS).unwrap_err();
+        assert_eq!(
+            error,
+            ServerAuthInvalidCredentialError::diagnostic("Invalid DPoP request URL.")
+        );
+    }
 
     fn fixture() -> Value {
         let raw = include_str!("../../../../fixtures/auth/dpop-proofs.json");
