@@ -19,6 +19,7 @@ use ortres_store::thread_pull_requests::ChangeRequestHosts;
 use rusqlite::Connection;
 use serde_json::Value;
 
+use super::stream::LiveEvents;
 use super::write_effect::{EventSinkContext, EventSinkWrites, Publication, WriteCause};
 use super::{EventSinkWriteError, ProviderBatchPublication};
 use crate::effect_outbox::EffectOutboxV2Shape;
@@ -88,13 +89,20 @@ struct Commits {
     now: Clock,
     effect_outbox: Arc<dyn EffectOutboxV2Shape>,
     event_store: Arc<dyn EventStoreV2Shape>,
+    live: LiveEvents,
 }
 
 impl Commits {
+    /// Runs under the writer's permit, so a stream that subscribes too late for these events finds
+    /// them in its replay.
     async fn deliver(&self, publication: Publication) {
+        let live = (self.live.is_followed()).then(|| publication.stored_events.clone());
         publication
             .deliver(self.effect_outbox.as_ref(), self.event_store.as_ref())
             .await;
+        if let Some(events) = live {
+            self.live.publish(events);
+        }
     }
 
     /// `commitThenPublishNow`.
@@ -233,6 +241,7 @@ pub struct SqlEventSink {
     pub writes: EventSinkWrites<SqlEventSinkContext>,
     pub events: SqlOrchestrationEventStore,
     pub effect_outbox: Arc<SqlEffectOutbox>,
+    pub(super) live: LiveEvents,
 }
 
 /// What `layerBase` reads from its environment.
@@ -253,11 +262,13 @@ pub fn layer(client: SqlClient, options: EventSinkOptions) -> SqlEventSink {
         client.clone(),
         Arc::clone(&options.now),
     ));
+    let live = LiveEvents::default();
     let commits = Commits {
         client: client.clone(),
         now: options.now,
         effect_outbox: Arc::<SqlEffectOutbox>::clone(&effect_outbox),
         event_store: Arc::clone(&event_store),
+        live: live.clone(),
     };
     let (batches, snapshots) = (commits.clone(), commits.clone());
     let coordinator = provider_commit_batch::make(
@@ -291,6 +302,7 @@ pub fn layer(client: SqlClient, options: EventSinkOptions) -> SqlEventSink {
         },
         events,
         effect_outbox,
+        live,
     }
 }
 
@@ -542,7 +554,16 @@ impl EventSinkContext for SqlEventSinkContext {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
+    use futures::{StreamExt, TryStreamExt};
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+
+    use super::super::stream::StreamInput;
+    use super::super::test_fixture::{
+        Gate, OutboxPause, PausingOutbox, created, effect, sequences, sink, writes,
+    };
     use super::super::write_effect::{CommitCommandInput, WriteWithEffectsInput};
     use super::*;
 
@@ -558,5 +579,138 @@ mod tests {
         let context = &sink.writes.context;
         assert_send(&sink.writes.commit_command_effect(command));
         assert_send(&context.with_provider_batch(sink.writes.write_effect(write)));
+    }
+
+    fn pausing_sink(pause: OutboxPause) -> (Arc<SqlEventSink>, Arc<Gate>) {
+        let mut sink = sink();
+        let gate = Arc::new(Gate::default());
+        let outbox: Arc<dyn EffectOutboxV2Shape> = Arc::new(PausingOutbox {
+            inner: sink.effect_outbox.clone(),
+            pause,
+            gate: gate.clone(),
+        });
+        sink.writes.effect_outbox = outbox.clone();
+        sink.writes.context.commits.effect_outbox = outbox;
+        (Arc::new(sink), gate)
+    }
+
+    fn first_write() -> WriteWithEffectsInput {
+        WriteWithEffectsInput {
+            effects: vec![effect("effect:first", "thread:first")],
+            ..writes(vec![created("event:first", "thread:first")])
+        }
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Writer {
+        Direct,
+        ProviderBatch,
+        CancelledProviderBatch,
+    }
+
+    // FoundationPersistence.test.ts:4292, all three modes
+    #[tokio::test]
+    async fn publishes_live_events_in_commit_order_across_concurrent_writers() {
+        for mode in [
+            Writer::Direct,
+            Writer::ProviderBatch,
+            Writer::CancelledProviderBatch,
+        ] {
+            let (sink, gate) = pausing_sink(OutboxPause::Notify);
+            let published = sink.stream(StreamInput::default()).take(2);
+            let mut published = published.try_collect::<Vec<_>>();
+            assert!(futures::poll!(&mut published).is_pending());
+
+            let writer = sink.clone();
+            let first = tokio::spawn(async move {
+                let write = writer.write_with_effects(first_write());
+                if mode == Writer::Direct {
+                    return write.await.map_err(WriteCause::from);
+                }
+                let write = async { write.await.map_err(WriteCause::from) };
+                writer.with_provider_batch(write).await
+            });
+            gate.reached.notified().await;
+            let second = writes(vec![created("event:second", "thread:second")]);
+            let mut second = Box::pin(sink.write(second));
+            assert!(futures::poll!(&mut second).is_pending());
+            assert!(futures::poll!(&mut published).is_pending());
+            if mode == Writer::CancelledProviderBatch {
+                first.abort();
+            }
+            gate.release.notify_one();
+            assert_eq!(first.await.is_err(), mode == Writer::CancelledProviderBatch);
+            second.await.unwrap();
+            assert_eq!(sequences(&published.await.unwrap()), [1.0, 2.0], "{mode:?}");
+        }
+    }
+
+    // FoundationPersistence.test.ts:4577, all three scenarios
+    #[tokio::test]
+    async fn preserves_event_consistency_after_a_cancelled_or_failed_write() {
+        for (pause, cancels) in [
+            (OutboxPause::Enqueue, true),
+            (OutboxPause::EnqueueThenFail, false),
+            (OutboxPause::Notify, true),
+        ] {
+            let committed = pause == OutboxPause::Notify;
+            let (sink, gate) = pausing_sink(pause);
+            let count = if committed { 2 } else { 1 };
+            let published = sink.stream(StreamInput::default()).take(count);
+            let mut published = published.try_collect::<Vec<_>>();
+            assert!(futures::poll!(&mut published).is_pending());
+
+            let writer = sink.clone();
+            let first = tokio::spawn(async move { writer.write_with_effects(first_write()).await });
+            gate.reached.notified().await;
+            if cancels {
+                first.abort();
+            }
+            if pause != OutboxPause::Enqueue {
+                gate.release.notify_one();
+            }
+            assert!(first.await.is_err(), "{pause:?}");
+
+            let marker = writes(vec![created("event:marker", "thread:marker")]);
+            sink.write(marker).await.unwrap();
+            let stored: i64 = lock(&sink.writes.connection)
+                .query_row(
+                    "SELECT COUNT(*) FROM orchestration_v2_projection_threads
+                     WHERE thread_id = 'thread:first'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(stored == 1, committed, "{pause:?}");
+            let queued = sink.effect_outbox.get("effect:first".to_owned()).await;
+            assert_eq!(queued.unwrap().is_some(), committed, "{pause:?}");
+            let expected = if committed {
+                vec![json!("thread:first"), json!("thread:marker")]
+            } else {
+                vec![json!("thread:marker")]
+            };
+            let threads: Vec<_> = (published.await.unwrap().iter())
+                .map(|stored| stored["event"]["threadId"].clone())
+                .collect();
+            assert_eq!(threads, expected, "{pause:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_provider_batch_streams_nothing_before_its_own_commit() {
+        let sink = sink();
+        let mut stream = sink.stream(StreamInput::default());
+        assert!(futures::poll!(stream.next()).is_pending());
+        sink.with_provider_batch(async {
+            for id in ["first", "second"] {
+                sink.write(writes(vec![created(id, id)])).await?;
+                assert!(futures::poll!(stream.next()).is_pending());
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let events: Vec<_> = stream.take(2).try_collect().await.unwrap();
+        assert_eq!(sequences(&events), [1.0, 2.0]);
     }
 }

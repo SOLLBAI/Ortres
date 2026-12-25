@@ -1916,3 +1916,97 @@ async fn a_stopped_async_run_is_interrupted_and_ends_the_background_work() {
     );
     assert!(!runtime.has_background_work().await);
 }
+
+// `piPromptExpiresAt`: a negative timeout has already expired.
+#[tokio::test]
+async fn cancels_a_dialog_whose_timeout_has_passed() {
+    let (fake, mut runtime, _) = started().await;
+    fake.emit(json!({ "type": "agent_start" }));
+    fake.emit(dialog(
+        "ui-late",
+        "confirm",
+        json!({ "title": "Continue?", "timeout": -1 }),
+    ));
+    runtime
+        .take_event(|event| {
+            event["type"] == "runtime_request.updated"
+                && event["runtimeRequest"]["status"] == "cancelled"
+        })
+        .await;
+}
+
+/// The `since` cursor of the newest entry listing Pi was asked for.
+fn last_listing_since(fake: &FakePi) -> Option<String> {
+    let requests = fake.all_requests();
+    let listing = requests
+        .iter()
+        .rev()
+        .find(|request| request["type"] == "get_entries")
+        .unwrap();
+    listing["since"].as_str().map(str::to_owned)
+}
+
+// `captureTurnTreeRefs`: a failed read leaves the cursor stale.
+#[tokio::test]
+async fn lists_the_whole_tree_after_a_failed_entry_read() {
+    let fake = FakePi::start().await;
+    let mut runtime = open_runtime(&fake).await;
+    fake.queue_entries(json!({ "entries": [root()], "leafId": "root" }));
+    let thread = runtime.ensure_thread().await;
+
+    runtime.start_turn(&thread, Turn::text("one")).await;
+    fake.take_request("prompt").await;
+    fake.queue_entries(json!({ "entries": "unreadable" }));
+    accepted(&fake).await;
+    fake.emit(json!({ "type": "agent_start" }));
+    fake.emit(json!({ "type": "agent_settled" }));
+    take_completed_turn(&mut runtime).await;
+    take_idle_thread(&mut runtime).await;
+    runtime.take_type("turn.terminal").await;
+    assert_eq!(last_listing_since(&fake).as_deref(), Some("root"));
+
+    let second = Turn {
+        run_ordinal: 2,
+        ..Turn::text("two")
+    };
+    runtime.start_turn(&thread, second).await;
+    fake.take_request("prompt").await;
+    fake.queue_entries(json!({ "entries": [root(), user("u2", "root")], "leafId": "u2" }));
+    accepted(&fake).await;
+    fake.emit(json!({ "type": "agent_start" }));
+    fake.emit(json!({ "type": "agent_settled" }));
+    let provider_turn = take_completed_turn(&mut runtime).await;
+    assert_eq!(last_listing_since(&fake), None);
+    // The stale cursor spans the earlier turn, so this turn's entry is not its own boundary.
+    assert_ne!(provider_turn["nativeTurnRef"]["nativeId"], "u2");
+}
+
+// `completeStreamItem`: a block that never had text leaves no item.
+#[tokio::test]
+async fn leaves_no_item_for_a_block_that_never_had_text() {
+    let (fake, mut runtime, _) = started().await;
+    fake.emit(json!({ "type": "agent_start" }));
+    fake.emit(json!({ "type": "message_start", "message": { "role": "assistant" } }));
+    let update = |index: u64, event: Value| {
+        fake.emit(json!({
+            "type": "message_update",
+            "assistantMessageEvent": super::patched(json!({ "contentIndex": index }), event),
+        }));
+    };
+    update(0, json!({ "type": "thinking_start" }));
+    update(0, json!({ "type": "thinking_end" }));
+    update(1, json!({ "type": "text_start" }));
+    update(1, json!({ "type": "text_delta", "delta": "Answer" }));
+    update(1, json!({ "type": "text_end", "content": "Answer" }));
+    let item = runtime
+        .take_event(|event| {
+            event["type"] == "turn_item.updated"
+                && matches!(
+                    event["turnItem"]["type"].as_str(),
+                    Some("reasoning" | "assistant_message")
+                )
+        })
+        .await["turnItem"]
+        .clone();
+    assert_eq!(item["type"], "assistant_message");
+}

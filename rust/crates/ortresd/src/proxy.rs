@@ -44,6 +44,8 @@ pub struct AppState {
         Option<Arc<crate::source_control::source_control_services::SourceControlServices>>,
     /// The repository methods over the same services.
     pub source_control_rpc: Option<crate::source_control::source_control_rpc::SourceControlRpc>,
+    pub device_credentials: Arc<crate::device_eas_account::DeviceCredentials>,
+    pub device_test_host: Arc<crate::device_test_host::DeviceTestHost>,
 }
 
 pub async fn handle(

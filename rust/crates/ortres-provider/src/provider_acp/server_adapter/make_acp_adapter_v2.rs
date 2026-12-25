@@ -8,13 +8,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::acp_completed_turn_should_terminalize_tool::{
     AcpMcpContextReader, AcpSharedProcessPoolArgs, acp_shared_process_pool_args, read_capabilities,
 };
 use super::acp_mcp_call_launcher::{AcpMcpContext, write_acp_mcp_call_launcher};
-use super::acp_model_selection_error::AcpCause;
+use super::acp_model_selection_error::{AcpCause, AcpModelSelectionError};
 use super::acp_runtime::AcpSharedProcessPoolRef;
 use super::acp_session::{
     AcpIdAllocator, AcpSession, AcpSessionFlavor, AcpSessionHost, AcpSessionInput,
@@ -23,6 +23,7 @@ use super::acp_session::{
 use super::acp_session_parts::{AcpAdapterParts, AcpSessionConfigureError};
 use super::acp_session_scope::AcpScope;
 use super::can_report_background_work::AcpSessionRuntime;
+use super::prompt_inactivity_paused::acp_error_value;
 use crate::provider_acp::server_client_terminals::AcpClientTerminalsServices;
 use crate::provider_adapter_error::ProviderAdapterV2Error;
 use crate::provider_adapter_input::ProviderAdapterV2OpenSessionInput;
@@ -32,6 +33,7 @@ use crate::provider_core::server_provider_adapter::{
     ProviderSelectionTransitionInput, ProviderSelectionTransitionPlan,
 };
 use crate::provider_core::server_provider_host::ProviderHostPaths;
+use crate::server_acp_session_router::AcpError;
 use crate::server_mcp_provider_sessions::McpProviderSessions;
 use crate::server_native_acp_mcp_bridge::resolve_native_acp_mcp_bridge;
 
@@ -233,6 +235,7 @@ impl AcpAdapterV2 {
                     AcpSessionConfigureError::Acp(error) => error,
                     AcpSessionConfigureError::ModelSelection(error) => error,
                 };
+                let open_cause = open_cause(&error);
                 let requires_sign_in = flavor
                     .requires_sign_in
                     .as_ref()
@@ -241,10 +244,26 @@ impl AcpAdapterV2 {
                     driver: flavor.driver.clone(),
                     provider_session_id,
                     requires_sign_in: requires_sign_in.then_some(true),
-                    cause: None,
+                    cause: Some(Box::new(open_cause)),
                 }
             })
         })
+    }
+}
+
+/// The `cause` of a failed open, which `knownProviderFailureMessage` reads.
+fn open_cause(error: &AcpSessionConfigureError) -> Value {
+    match error {
+        AcpSessionConfigureError::Acp(error) => acp_error_value(error),
+        AcpSessionConfigureError::ModelSelection(error) => json!({
+            "_tag": AcpModelSelectionError::TAG,
+            "message": error.to_string(),
+            "model": error.model,
+            "cause": match error.cause.downcast_ref::<AcpError>() {
+                Some(cause) => acp_error_value(cause),
+                None => json!({ "message": error.cause.to_string() }),
+            },
+        }),
     }
 }
 
@@ -320,7 +339,6 @@ mod tests {
     use futures::stream::BoxStream;
     use futures::{FutureExt, StreamExt};
     use pretty_assertions::assert_eq;
-    use serde_json::json;
 
     use super::super::acp_model_selection_error::{AcpEffect, AcpPromptOutcomeFailure};
     use super::super::acp_negotiated_flag::{
@@ -343,7 +361,6 @@ mod tests {
         ProviderAdapterV2ReadThreadSnapshotInput, ProviderAdapterV2RollbackTarget,
         ProviderAdapterV2RollbackThreadInput,
     };
-    use crate::server_acp_session_router::AcpError;
     use crate::server_acp_session_runtime::AcpProcessGroupTerminationError;
     use crate::server_mcp_provider_sessions::make as make_mcp_sessions;
     use crate::server_mcp_session::McpProviderSessionConfig;
@@ -878,7 +895,7 @@ mod tests {
                     driver: "test".to_owned(),
                     provider_session_id: "provider-session".to_owned(),
                     requires_sign_in: signed_out.then_some(true),
-                    cause: None,
+                    cause: Some(Box::new(acp_error_value(&AcpError::invalid_params("no")))),
                 })
             );
             settle().await;

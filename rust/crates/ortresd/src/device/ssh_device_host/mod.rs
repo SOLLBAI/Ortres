@@ -246,7 +246,7 @@ struct Started {
     helpers: Helpers,
 }
 
-fn target_for(config: &SshDeviceHostConfig) -> DesktopSshEnvironmentTarget {
+pub(crate) fn target_for(config: &SshDeviceHostConfig) -> DesktopSshEnvironmentTarget {
     DesktopSshEnvironmentTarget {
         alias: config.target.clone(),
         hostname: config.target.clone(),
@@ -255,7 +255,7 @@ fn target_for(config: &SshDeviceHostConfig) -> DesktopSshEnvironmentTarget {
     }
 }
 
-fn identity_args(config: &SshDeviceHostConfig) -> Vec<String> {
+pub(crate) fn identity_args(config: &SshDeviceHostConfig) -> Vec<String> {
     match config.identity_file.as_deref() {
         Some(file) if !file.is_empty() => vec!["-i".to_string(), file.to_string()],
         _ => Vec::new(),
@@ -308,7 +308,7 @@ async fn collect(
 }
 
 /// The spawner `runSshCommand` takes, over a `ChildProcessSpawner`.
-fn spawn_command(spawner: &Arc<dyn ChildProcessSpawner>) -> SpawnCommandFn {
+pub(crate) fn spawn_command(spawner: &Arc<dyn ChildProcessSpawner>) -> SpawnCommandFn {
     let spawner = Arc::clone(spawner);
     Arc::new(move |command, args, options| {
         let spawner = Arc::clone(&spawner);

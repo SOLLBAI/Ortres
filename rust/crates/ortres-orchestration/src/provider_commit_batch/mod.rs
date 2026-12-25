@@ -14,12 +14,12 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-type BoxError = Arc<dyn std::error::Error + Send + Sync>;
-type ProcessFn =
+pub type BoxError = Arc<dyn std::error::Error + Send + Sync>;
+pub type ProcessFn =
     Arc<dyn Fn(Value) -> Pin<Box<dyn Future<Output = Result<(), BoxError>> + Send>> + Send + Sync>;
-type AfterFn =
+pub type AfterFn =
     Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<bool, BoxError>> + Send>> + Send + Sync>;
-type CanBatchFn =
+pub type CanBatchFn =
     Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<bool, BoxError>> + Send>> + Send + Sync>;
 type WorkFuture = Pin<Box<dyn Future<Output = Result<(), CommitBatchError>> + Send>>;
 type WorkFn = Arc<dyn Fn() -> WorkFuture + Send + Sync>;
@@ -59,28 +59,16 @@ impl std::fmt::Display for InvalidBooleanConfig {
 
 impl std::error::Error for InvalidBooleanConfig {}
 
-fn parse_bool_env(value: &str) -> Option<bool> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    match trimmed.to_ascii_lowercase().as_str() {
-        "true" | "1" | "yes" | "y" | "t" | "on" => Some(true),
-        "false" | "0" | "no" | "n" | "f" | "off" => Some(false),
-        _ => None,
-    }
-}
-
+/// Reads the variable as Effect's `Config.Boolean` does: exact words, and an empty value is a
+/// missing one.
 fn parse_enabled_env(var: Option<&str>) -> Result<bool, InvalidBooleanConfig> {
     match var {
-        None => Ok(true),
-        Some(value) => match parse_bool_env(value) {
-            Some(b) => Ok(b),
-            None => Err(InvalidBooleanConfig {
-                key: "ORTRES_PROVIDER_COMMIT_BATCHING".to_string(),
-                value: value.to_string(),
-            }),
-        },
+        None | Some("" | "true" | "yes" | "on" | "1" | "y") => Ok(true),
+        Some("false" | "no" | "off" | "0" | "n") => Ok(false),
+        Some(value) => Err(InvalidBooleanConfig {
+            key: "ORTRES_PROVIDER_COMMIT_BATCHING".to_string(),
+            value: value.to_string(),
+        }),
     }
 }
 
@@ -191,6 +179,15 @@ struct StreamState {
     unsettled: AtomicUsize,
     served_at: AtomicU64,
     finishing: AtomicBool,
+}
+
+impl StreamState {
+    /// Puts this stream's queued snapshots first in its tier: what follows waits for them.
+    fn finish_queued(&self) {
+        if self.unsettled.load(Ordering::SeqCst) > 0 {
+            self.finishing.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 struct Job {
@@ -432,9 +429,7 @@ impl ProviderCommitBatch {
         });
         if enabled {
             let worker_inner = inner.clone();
-            tokio::spawn(async move {
-                worker_loop(worker_inner).await;
-            });
+            tokio::spawn(worker_loop(worker_inner));
         }
         ProviderCommitBatch {
             inner,
@@ -489,8 +484,14 @@ impl ProviderCommitBatch {
                 }
                 let next = source.next().await;
                 let record = match next {
-                    None => Record::End,
-                    Some(Err(error)) => Record::Failure { error },
+                    None => {
+                        stream_for_source.finish_queued();
+                        Record::End
+                    }
+                    Some(Err(error)) => {
+                        stream_for_source.finish_queued();
+                        Record::Failure { error }
+                    }
                     Some(Ok(event)) => {
                         let snapshot = if is_snapshot(&event) {
                             match (can_batch_for_source)().await {
@@ -520,9 +521,7 @@ impl ProviderCommitBatch {
                                 }
                             }
                         } else {
-                            if stream_for_source.unsettled.load(Ordering::SeqCst) > 0 {
-                                stream_for_source.finishing.store(true, Ordering::SeqCst);
-                            }
+                            stream_for_source.finish_queued();
                             let (processed_tx, processed_rx) = oneshot::channel();
                             resume = Some(processed_rx);
                             Record::Control {
@@ -532,7 +531,7 @@ impl ProviderCommitBatch {
                         }
                     }
                 };
-                let is_end = matches!(record, Record::End);
+                let is_end = matches!(record, Record::End | Record::Failure { .. });
                 if sender.send(record).await.is_err() {
                     break;
                 }
@@ -546,14 +545,10 @@ impl ProviderCommitBatch {
             stream: stream.clone(),
             stage1: Some(stage1),
         };
-        let mut stage1_sender_alive = true;
         let result = loop {
             let record = match receiver.recv().await {
                 Some(record) => record,
-                None => {
-                    stage1_sender_alive = false;
-                    break Ok(());
-                }
+                None => break Err(interrupt_error()),
             };
             match record {
                 Record::Snapshot { reply } => match reply.await {
@@ -583,7 +578,6 @@ impl ProviderCommitBatch {
                 Record::Failure { error } => break Err(error),
             }
         };
-        let _ = stage1_sender_alive;
         guard.cleanup();
         result
     }
@@ -976,16 +970,12 @@ async fn commit_prefix(inner: Arc<Inner>, units: &[Unit], _reason: &'static str)
             (Err(exit_error), _) => (Some(boxed_error(exit_error)), false),
         };
         if let Some(error) = failure {
-            let final_error = if preserve_own {
-                lock(&unit.job.own_failure)
-                    .take()
-                    .unwrap_or_else(|| error.clone())
-            } else {
-                error
-            };
-            inner.settle_job(&unit.job, Err(final_error.clone()));
+            let own_failure = lock(&unit.job.own_failure).take();
+            let own_failure = own_failure.filter(|_| preserve_own);
+            let final_error = own_failure.unwrap_or_else(|| error.clone());
+            inner.settle_job(&unit.job, Err(final_error));
             for replaced in &unit.superseded {
-                inner.skip_job(replaced, Some(final_error.clone()));
+                inner.skip_job(replaced, Some(error.clone()));
             }
         } else {
             inner.settle_job(&unit.job, Ok(false));
@@ -1218,6 +1208,14 @@ mod tests {
         }
     }
 
+    /// Fails a test that waits for ever: the paused clock jumps to the limit once nothing runs.
+    async fn in_time(test: impl Future<Output = ()>) {
+        let limit = Duration::from_secs(24 * 60 * 60);
+        tokio::time::timeout(limit, test)
+            .await
+            .expect("the test hangs");
+    }
+
     async fn tick() {
         for _ in 0..40 {
             tokio::task::yield_now().await;
@@ -1329,46 +1327,52 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn publishes_preceding_snapshots_before_a_control() {
-        let recorder = record_batches(None, None);
-        let input = TestQueue::<Value>::new();
-        let consumer = spawn_consume(
-            &recorder.coordinator,
-            queue_stream(input.clone()),
-            recorder.process.clone(),
-            after_bool(true),
-            can_batch_true(),
-            None,
-        );
-        input.offer(event(1));
-        assert_eq!(recorder.output.take().await, vec![event(1)]);
-        input.offer(event(2));
-        input.offer(control());
-        assert_eq!(recorder.output.take().await, vec![event(2)]);
-        assert_eq!(recorder.output.take().await, vec![control()]);
-        assert!(consumer.await.unwrap().is_ok());
+        in_time(async {
+            let recorder = record_batches(None, None);
+            let input = TestQueue::<Value>::new();
+            let consumer = spawn_consume(
+                &recorder.coordinator,
+                queue_stream(input.clone()),
+                recorder.process.clone(),
+                after_bool(true),
+                can_batch_true(),
+                None,
+            );
+            input.offer(event(1));
+            assert_eq!(recorder.output.take().await, vec![event(1)]);
+            input.offer(event(2));
+            input.offer(control());
+            assert_eq!(recorder.output.take().await, vec![event(2)]);
+            assert_eq!(recorder.output.take().await, vec![control()]);
+            assert!(consumer.await.unwrap().is_ok());
+        })
+        .await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn publishes_isolated_snapshots_without_advancing_the_clock() {
-        let recorder = record_batches(None, None);
-        let input = TestQueue::<Value>::new();
-        let pulled = TestQueue::<Value>::new();
-        let consumer = spawn_consume(
-            &recorder.coordinator,
-            tapped_queue_stream(input.clone(), pulled.clone()),
-            recorder.process.clone(),
-            after_bool(false),
-            can_batch_true(),
-            None,
-        );
-        for raw in [event(1), event(2)] {
-            input.offer(raw.clone());
-            assert_eq!(pulled.take().await, raw);
-            tick().await;
-            let published = recorder.output.try_take().expect("published");
-            assert_eq!(published, vec![raw]);
-        }
-        consumer.abort();
+        in_time(async {
+            let recorder = record_batches(None, None);
+            let input = TestQueue::<Value>::new();
+            let pulled = TestQueue::<Value>::new();
+            let consumer = spawn_consume(
+                &recorder.coordinator,
+                tapped_queue_stream(input.clone(), pulled.clone()),
+                recorder.process.clone(),
+                after_bool(false),
+                can_batch_true(),
+                None,
+            );
+            for raw in [event(1), event(2)] {
+                input.offer(raw.clone());
+                assert_eq!(pulled.take().await, raw);
+                tick().await;
+                let published = recorder.output.try_take().expect("published");
+                assert_eq!(published, vec![raw]);
+            }
+            consumer.abort();
+        })
+        .await;
     }
 
     async fn run_bounds_workload(events: Vec<Value>) {
@@ -1420,46 +1424,52 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn bounds_transactions_by_count_and_bytes_including_the_final_partial_group() {
-        run_bounds_workload((0..129).map(event).collect()).await;
-        run_bounds_workload(vec![
-            event(0),
-            event_with_text(1, &"x".repeat(1024 * 1024)),
-            event(2),
-        ])
-        .await;
-        run_bounds_workload(vec![
-            event_with_text(0, &"x".repeat(600_000)),
-            event_with_text(1, &"y".repeat(600_000)),
-            event(2),
-        ])
+        in_time(async {
+            run_bounds_workload((0..129).map(event).collect()).await;
+            run_bounds_workload(vec![
+                event(0),
+                event_with_text(1, &"x".repeat(1024 * 1024)),
+                event(2),
+            ])
+            .await;
+            run_bounds_workload(vec![
+                event_with_text(0, &"x".repeat(600_000)),
+                event_with_text(1, &"y".repeat(600_000)),
+                event(2),
+            ])
+            .await;
+        })
         .await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn keeps_updates_immediate_and_ordered_when_batching_is_disabled() {
-        let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
-        let called = Arc::new(AtomicBool::new(false));
-        let commit_called = called.clone();
-        let commit: CommitFn = Arc::new(move |_work| {
-            let called = commit_called.clone();
-            Box::pin(async move {
-                called.store(true, Ordering::SeqCst);
-                Ok(())
-            })
-        });
-        let coordinator = make(commit, false, None, None);
-        coordinator
-            .consume(
-                values_stream(vec![event(1), control(), event(2)]),
-                collect_process(seen.clone()),
-                after_bool(false),
-                can_batch_true(),
-                None,
-            )
-            .await
-            .unwrap();
-        assert_eq!(*seen.lock().unwrap(), vec![event(1), control(), event(2)]);
-        assert!(!called.load(Ordering::SeqCst));
+        in_time(async {
+            let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+            let called = Arc::new(AtomicBool::new(false));
+            let commit_called = called.clone();
+            let commit: CommitFn = Arc::new(move |_work| {
+                let called = commit_called.clone();
+                Box::pin(async move {
+                    called.store(true, Ordering::SeqCst);
+                    Ok(())
+                })
+            });
+            let coordinator = make(commit, false, None, None);
+            coordinator
+                .consume(
+                    values_stream(vec![event(1), control(), event(2)]),
+                    collect_process(seen.clone()),
+                    after_bool(false),
+                    can_batch_true(),
+                    None,
+                )
+                .await
+                .unwrap();
+            assert_eq!(*seen.lock().unwrap(), vec![event(1), control(), event(2)]);
+            assert!(!called.load(Ordering::SeqCst));
+        })
+        .await;
     }
 
     async fn run_shared_bounded(streams: usize, updates: usize) {
@@ -1535,57 +1545,69 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn shares_bounded_transactions_across_1_streams_with_10_updates_each() {
-        run_shared_bounded(1, 10).await;
+        in_time(async {
+            run_shared_bounded(1, 10).await;
+        })
+        .await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn shares_bounded_transactions_across_10_streams_with_1_updates_each() {
-        run_shared_bounded(10, 1).await;
+        in_time(async {
+            run_shared_bounded(10, 1).await;
+        })
+        .await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn shares_bounded_transactions_across_10_streams_with_10_updates_each() {
-        run_shared_bounded(10, 10).await;
+        in_time(async {
+            run_shared_bounded(10, 10).await;
+        })
+        .await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn does_not_hold_the_shared_worker_while_one_consumer_checks_background_work() {
-        let checking = Deferred::<()>::new();
-        let release = Deferred::<()>::new();
-        let commit: CommitFn = Arc::new(|work| work());
-        let coordinator = make(commit, true, None, None);
-        let after_checking = checking.clone();
-        let after_release = release.clone();
-        let after: AfterFn = Arc::new(move || {
-            let checking = after_checking.clone();
-            let release = after_release.clone();
-            Box::pin(async move {
-                checking.succeed(());
-                release.wait().await;
-                Ok(true)
-            })
-        });
-        let consumer = spawn_consume(
-            &coordinator,
-            values_stream(vec![control()]),
-            Arc::new(|_| Box::pin(async { Ok(()) })),
-            after,
-            can_batch_true(),
-            None,
-        );
-        checking.wait().await;
-        assert_eq!(
-            coordinator
-                .barrier(
-                    async { Ok::<_, BoxError>("another run can commit".to_string()) },
-                    None
-                )
-                .await
-                .unwrap(),
-            "another run can commit"
-        );
-        release.succeed(());
-        assert!(consumer.await.unwrap().is_ok());
+        in_time(async {
+            let checking = Deferred::<()>::new();
+            let release = Deferred::<()>::new();
+            let commit: CommitFn = Arc::new(|work| work());
+            let coordinator = make(commit, true, None, None);
+            let after_checking = checking.clone();
+            let after_release = release.clone();
+            let after: AfterFn = Arc::new(move || {
+                let checking = after_checking.clone();
+                let release = after_release.clone();
+                Box::pin(async move {
+                    checking.succeed(());
+                    release.wait().await;
+                    Ok(true)
+                })
+            });
+            let consumer = spawn_consume(
+                &coordinator,
+                values_stream(vec![control()]),
+                Arc::new(|_| Box::pin(async { Ok(()) })),
+                after,
+                can_batch_true(),
+                None,
+            );
+            checking.wait().await;
+            assert_eq!(
+                coordinator
+                    .barrier(
+                        async { Ok::<_, BoxError>("another run can commit".to_string()) },
+                        None
+                    )
+                    .await
+                    .unwrap(),
+                "another run can commit"
+            );
+            release.succeed(());
+            assert!(consumer.await.unwrap().is_ok());
+        })
+        .await;
     }
 
     async fn run_failure_isolation(mode: &str) {
@@ -1660,97 +1682,109 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn isolates_a_job_failure_at_its_transaction_boundary() {
-        run_failure_isolation("job").await;
+        in_time(async {
+            run_failure_isolation("job").await;
+        })
+        .await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn isolates_a_commit_failure_at_its_transaction_boundary() {
-        run_failure_isolation("commit").await;
+        in_time(async {
+            run_failure_isolation("commit").await;
+        })
+        .await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn keeps_a_transaction_failure_when_rolling_back_one_failed_snapshot() {
-        let transaction_error = CommitBatchError {
-            cause: "ROLLBACK failed".to_string(),
-        };
-        let mapped = transaction_error.clone();
-        let commit: CommitFn = Arc::new(move |work| {
-            let mapped = mapped.clone();
-            Box::pin(async move {
-                work().await.map_err(|_| mapped)?;
-                Ok(())
-            })
-        });
-        let coordinator = make(commit, true, None, None);
-        let result = coordinator
-            .consume(
-                concat_streams(values_stream(vec![event(1)]), never_stream()),
-                Arc::new(|_| Box::pin(async { Err(err("invalid snapshot")) })),
-                after_bool(false),
-                can_batch_true(),
-                None,
-            )
-            .await;
-        let error = result.expect_err("must fail");
-        assert!(is_commit_batch_error(error.as_ref()));
-        let commit_error = error.downcast_ref::<CommitBatchError>().unwrap();
-        assert_eq!(commit_error, &transaction_error);
+        in_time(async {
+            let transaction_error = CommitBatchError {
+                cause: "ROLLBACK failed".to_string(),
+            };
+            let mapped = transaction_error.clone();
+            let commit: CommitFn = Arc::new(move |work| {
+                let mapped = mapped.clone();
+                Box::pin(async move {
+                    work().await.map_err(|_| mapped)?;
+                    Ok(())
+                })
+            });
+            let coordinator = make(commit, true, None, None);
+            let result = coordinator
+                .consume(
+                    concat_streams(values_stream(vec![event(1)]), never_stream()),
+                    Arc::new(|_| Box::pin(async { Err(err("invalid snapshot")) })),
+                    after_bool(false),
+                    can_batch_true(),
+                    None,
+                )
+                .await;
+            let error = result.expect_err("must fail");
+            assert!(is_commit_batch_error(error.as_ref()));
+            let commit_error = error.downcast_ref::<CommitBatchError>().unwrap();
+            assert_eq!(commit_error, &transaction_error);
+        })
+        .await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn allows_a_command_holding_the_thread_lock_to_commit_while_a_provider_control_waits_for_it()
      {
-        let coordinator = ProviderCommitBatch::new(Arc::new(|work| work()), true, None, None);
-        let lock = Arc::new(tokio::sync::Mutex::new(()));
-        let held = Deferred::<()>::new();
-        let waiting = Deferred::<()>::new();
-        let committed = Deferred::<()>::new();
-        let command_lock = lock.clone();
-        let command_held = held.clone();
-        let command_waiting = waiting.clone();
-        let command_committed = committed.clone();
-        let command_coordinator = coordinator.clone();
-        let command = tokio::spawn(async move {
-            let guard = command_lock.lock().await;
-            command_held.succeed(());
-            command_waiting.wait().await;
-            command_coordinator
-                .barrier(
-                    async move {
-                        command_committed.succeed(());
-                        Ok::<_, BoxError>(())
-                    },
-                    None,
-                )
-                .await
-                .unwrap();
-            drop(guard);
-        });
-        held.wait().await;
-        let process_lock = lock.clone();
-        let process_waiting = waiting.clone();
-        let process: ProcessFn = Arc::new(move |_raw: Value| {
-            let lock = process_lock.clone();
-            let waiting = process_waiting.clone();
-            Box::pin(async move {
-                waiting.succeed(());
-                let _guard = lock.lock().await;
-                Ok(())
-            })
-        });
-        let consumer = spawn_consume(
-            &coordinator,
-            values_stream(vec![control()]),
-            process,
-            after_bool(true),
-            can_batch_true(),
-            None,
-        );
-        waiting.wait().await;
-        tick().await;
-        assert!(committed.is_done());
-        command.await.unwrap();
-        assert!(consumer.await.unwrap().is_ok());
+        in_time(async {
+            let coordinator = ProviderCommitBatch::new(Arc::new(|work| work()), true, None, None);
+            let lock = Arc::new(tokio::sync::Mutex::new(()));
+            let held = Deferred::<()>::new();
+            let waiting = Deferred::<()>::new();
+            let committed = Deferred::<()>::new();
+            let command_lock = lock.clone();
+            let command_held = held.clone();
+            let command_waiting = waiting.clone();
+            let command_committed = committed.clone();
+            let command_coordinator = coordinator.clone();
+            let command = tokio::spawn(async move {
+                let guard = command_lock.lock().await;
+                command_held.succeed(());
+                command_waiting.wait().await;
+                command_coordinator
+                    .barrier(
+                        async move {
+                            command_committed.succeed(());
+                            Ok::<_, BoxError>(())
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                drop(guard);
+            });
+            held.wait().await;
+            let process_lock = lock.clone();
+            let process_waiting = waiting.clone();
+            let process: ProcessFn = Arc::new(move |_raw: Value| {
+                let lock = process_lock.clone();
+                let waiting = process_waiting.clone();
+                Box::pin(async move {
+                    waiting.succeed(());
+                    let _guard = lock.lock().await;
+                    Ok(())
+                })
+            });
+            let consumer = spawn_consume(
+                &coordinator,
+                values_stream(vec![control()]),
+                process,
+                after_bool(true),
+                can_batch_true(),
+                None,
+            );
+            waiting.wait().await;
+            tick().await;
+            assert!(committed.is_done());
+            command.await.unwrap();
+            assert!(consumer.await.unwrap().is_ok());
+        })
+        .await;
     }
 
     async fn run_busy_writer_cancellation(cancel: bool) {
@@ -1832,12 +1866,18 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn batches_work_accumulated_behind_a_busy_writer_with_cancellation_false() {
-        run_busy_writer_cancellation(false).await;
+        in_time(async {
+            run_busy_writer_cancellation(false).await;
+        })
+        .await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn batches_work_accumulated_behind_a_busy_writer_with_cancellation_true() {
-        run_busy_writer_cancellation(true).await;
+        in_time(async {
+            run_busy_writer_cancellation(true).await;
+        })
+        .await;
     }
 
     async fn run_busy_commit_control(waiting_on: &str) {
@@ -1961,108 +2001,120 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn runs_another_streams_control_during_a_busy_commit_none() {
-        run_busy_commit_control("none").await;
+        in_time(async {
+            run_busy_commit_control("none").await;
+        })
+        .await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn runs_another_streams_control_during_a_busy_commit_writer() {
-        run_busy_commit_control("writer").await;
+        in_time(async {
+            run_busy_commit_control("writer").await;
+        })
+        .await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn runs_another_streams_control_during_a_busy_commit_snapshots() {
-        run_busy_commit_control("snapshots").await;
+        in_time(async {
+            run_busy_commit_control("snapshots").await;
+        })
+        .await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn splits_a_slow_batch_once_a_waiting_writes_own_snapshot_has_run() {
-        let started = Deferred::<()>::new();
-        let release = Deferred::<()>::new();
-        let first = Arc::new(AtomicBool::new(true));
-        let block_started = started.clone();
-        let block_release = release.clone();
-        let before: BeforeCommit = Arc::new(move || {
-            let started = block_started.clone();
-            let release = block_release.clone();
-            let first = first.clone();
-            Box::pin(async move {
-                if !first.swap(false, Ordering::SeqCst) {
-                    return Ok(());
-                }
-                started.succeed(());
-                release.wait().await;
-                Ok(())
-            })
-        });
-        let recorder = record_batches(Some(before), None);
-        let leading = spawn_consume(
-            &recorder.coordinator,
-            values_stream(vec![event(-1)]),
-            recorder.process.clone(),
-            after_bool(false),
-            can_batch_true(),
-            None,
-        );
-        started.wait().await;
-        let own = snapshot("a", "a", "thread-a");
-        let others: Vec<Value> = (0..4)
-            .map(|index| snapshot(&format!("b{index}"), "b", "thread-b"))
-            .collect();
-        let all: Vec<Value> = [vec![own.clone()], others.clone()].concat();
-        let pulled = Deferred::<()>::new();
-        let last_other = others.last().unwrap().clone();
-        let tap_pulled = pulled.clone();
-        let source = Box::pin(
-            futures::stream::iter(all)
-                .inspect(move |raw| {
-                    if raw == &last_other {
-                        tap_pulled.succeed(());
+        in_time(async {
+            let started = Deferred::<()>::new();
+            let release = Deferred::<()>::new();
+            let first = Arc::new(AtomicBool::new(true));
+            let block_started = started.clone();
+            let block_release = release.clone();
+            let before: BeforeCommit = Arc::new(move || {
+                let started = block_started.clone();
+                let release = block_release.clone();
+                let first = first.clone();
+                Box::pin(async move {
+                    if !first.swap(false, Ordering::SeqCst) {
+                        return Ok(());
                     }
+                    started.succeed(());
+                    release.wait().await;
+                    Ok(())
                 })
-                .map(Ok::<Value, BoxError>),
-        );
-        let slow_process_output = recorder.process.clone();
-        let slow_process: ProcessFn = Arc::new(move |raw: Value| {
-            let process = slow_process_output.clone();
-            Box::pin(async move {
-                process(raw).await?;
-                tokio::time::advance(Duration::from_millis(100)).await;
-                Ok(())
-            })
-        });
-        let slow = spawn_consume(
-            &recorder.coordinator,
-            source,
-            slow_process,
-            after_bool(false),
-            can_batch_true(),
-            None,
-        );
-        pulled.wait().await;
-        tick().await;
-        let output_for_control = recorder.output.clone();
-        let coordinator = recorder.coordinator.clone();
-        let write = tokio::spawn(async move {
-            coordinator
-                .barrier(
-                    async move {
-                        output_for_control.offer(vec![control()]);
-                        Ok::<_, BoxError>(())
-                    },
-                    Some(vec!["thread-a".to_string()]),
-                )
-                .await
-                .unwrap();
-        });
-        tick().await;
-        release.succeed(());
-        assert!(leading.await.unwrap().is_ok());
-        write.await.unwrap();
-        assert!(slow.await.unwrap().is_ok());
-        assert_eq!(
-            recorder.output.take_all(),
-            vec![vec![event(-1)], vec![own], vec![control()], others]
-        );
+            });
+            let recorder = record_batches(Some(before), None);
+            let leading = spawn_consume(
+                &recorder.coordinator,
+                values_stream(vec![event(-1)]),
+                recorder.process.clone(),
+                after_bool(false),
+                can_batch_true(),
+                None,
+            );
+            started.wait().await;
+            let own = snapshot("a", "a", "thread-a");
+            let others: Vec<Value> = (0..4)
+                .map(|index| snapshot(&format!("b{index}"), "b", "thread-b"))
+                .collect();
+            let all: Vec<Value> = [vec![own.clone()], others.clone()].concat();
+            let pulled = Deferred::<()>::new();
+            let last_other = others.last().unwrap().clone();
+            let tap_pulled = pulled.clone();
+            let source = Box::pin(
+                futures::stream::iter(all)
+                    .inspect(move |raw| {
+                        if raw == &last_other {
+                            tap_pulled.succeed(());
+                        }
+                    })
+                    .map(Ok::<Value, BoxError>),
+            );
+            let slow_process_output = recorder.process.clone();
+            let slow_process: ProcessFn = Arc::new(move |raw: Value| {
+                let process = slow_process_output.clone();
+                Box::pin(async move {
+                    process(raw).await?;
+                    tokio::time::advance(Duration::from_millis(100)).await;
+                    Ok(())
+                })
+            });
+            let slow = spawn_consume(
+                &recorder.coordinator,
+                source,
+                slow_process,
+                after_bool(false),
+                can_batch_true(),
+                None,
+            );
+            pulled.wait().await;
+            tick().await;
+            let output_for_control = recorder.output.clone();
+            let coordinator = recorder.coordinator.clone();
+            let write = tokio::spawn(async move {
+                coordinator
+                    .barrier(
+                        async move {
+                            output_for_control.offer(vec![control()]);
+                            Ok::<_, BoxError>(())
+                        },
+                        Some(vec!["thread-a".to_string()]),
+                    )
+                    .await
+                    .unwrap();
+            });
+            tick().await;
+            release.succeed(());
+            assert!(leading.await.unwrap().is_ok());
+            write.await.unwrap();
+            assert!(slow.await.unwrap().is_ok());
+            assert_eq!(
+                recorder.output.take_all(),
+                vec![vec![event(-1)], vec![own], vec![control()], others]
+            );
+        })
+        .await;
     }
 
     async fn run_combines_superseded(keys: &[&str], kept: &[usize]) {
@@ -2113,69 +2165,79 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn combines_superseded_snapshots_queued_behind_a_busy_commit_ababa() {
-        run_combines_superseded(&["a", "b", "a", "b", "a", "b"], &[0, 4, 5]).await;
+        in_time(async {
+            run_combines_superseded(&["a", "b", "a", "b", "a", "b"], &[0, 4, 5]).await;
+        })
+        .await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn combines_superseded_snapshots_queued_behind_a_busy_commit_ababca() {
-        run_combines_superseded(&["a", "b", "a", "b", "c", "a", "b"], &[0, 2, 3, 4, 5, 6]).await;
+        in_time(async {
+            run_combines_superseded(&["a", "b", "a", "b", "c", "a", "b"], &[0, 2, 3, 4, 5, 6])
+                .await;
+        })
+        .await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn makes_streams_wait_to_read_more_once_the_shared_backlog_is_full() {
-        let (started, release, block) = block_first_commit();
-        let recorder = record_batches(Some(block), None);
-        let leading = spawn_consume(
-            &recorder.coordinator,
-            values_stream(vec![event(-1)]),
-            recorder.process.clone(),
-            after_bool(false),
-            can_batch_true(),
-            None,
-        );
-        started.wait().await;
-        let arrivals = Arc::new(AtomicUsize::new(0));
-        let streams: Vec<Vec<Value>> = (0..5)
-            .map(|stream| {
-                (0..64)
-                    .map(|n| {
-                        snapshot(
-                            &format!("{stream}:{n}"),
-                            &format!("{stream}:{n}"),
-                            "single-thread",
-                        )
-                    })
-                    .collect()
-            })
-            .collect();
-        let mut consumers = Vec::new();
-        for snapshots in streams {
-            let tap_arrivals = arrivals.clone();
-            let source = Box::pin(
-                futures::stream::iter(snapshots)
-                    .inspect(move |_| {
-                        tap_arrivals.fetch_add(1, Ordering::SeqCst);
-                    })
-                    .map(Ok::<Value, BoxError>),
-            );
-            consumers.push(spawn_consume(
+        in_time(async {
+            let (started, release, block) = block_first_commit();
+            let recorder = record_batches(Some(block), None);
+            let leading = spawn_consume(
                 &recorder.coordinator,
-                source,
+                values_stream(vec![event(-1)]),
                 recorder.process.clone(),
                 after_bool(false),
                 can_batch_true(),
                 None,
-            ));
-        }
-        tick().await;
-        assert!(arrivals.load(Ordering::SeqCst) <= 256 + 5);
-        release.succeed(());
-        assert!(leading.await.unwrap().is_ok());
-        for consumer in consumers {
-            assert!(consumer.await.unwrap().is_ok());
-        }
-        let outputs: Vec<Value> = recorder.output.take_all().into_iter().flatten().collect();
-        assert_eq!(outputs.len(), 1 + 5 * 64);
+            );
+            started.wait().await;
+            let arrivals = Arc::new(AtomicUsize::new(0));
+            let streams: Vec<Vec<Value>> = (0..5)
+                .map(|stream| {
+                    (0..64)
+                        .map(|n| {
+                            snapshot(
+                                &format!("{stream}:{n}"),
+                                &format!("{stream}:{n}"),
+                                "single-thread",
+                            )
+                        })
+                        .collect()
+                })
+                .collect();
+            let mut consumers = Vec::new();
+            for snapshots in streams {
+                let tap_arrivals = arrivals.clone();
+                let source = Box::pin(
+                    futures::stream::iter(snapshots)
+                        .inspect(move |_| {
+                            tap_arrivals.fetch_add(1, Ordering::SeqCst);
+                        })
+                        .map(Ok::<Value, BoxError>),
+                );
+                consumers.push(spawn_consume(
+                    &recorder.coordinator,
+                    source,
+                    recorder.process.clone(),
+                    after_bool(false),
+                    can_batch_true(),
+                    None,
+                ));
+            }
+            tick().await;
+            assert!(arrivals.load(Ordering::SeqCst) <= 256 + 5);
+            release.succeed(());
+            assert!(leading.await.unwrap().is_ok());
+            for consumer in consumers {
+                assert!(consumer.await.unwrap().is_ok());
+            }
+            let outputs: Vec<Value> = recorder.output.take_all().into_iter().flatten().collect();
+            assert_eq!(outputs.len(), 1 + 5 * 64);
+        })
+        .await;
     }
 
     async fn run_orders_backlog(starved: bool) {
@@ -2259,12 +2321,18 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn orders_a_backlog_by_focus_thread_kind_and_a_finishing_control_starved_false() {
-        run_orders_backlog(false).await;
+        in_time(async {
+            run_orders_backlog(false).await;
+        })
+        .await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn orders_a_backlog_by_focus_thread_kind_and_a_finishing_control_starved_true() {
-        run_orders_backlog(true).await;
+        in_time(async {
+            run_orders_backlog(true).await;
+        })
+        .await;
     }
 
     async fn run_flushes_prefix(mode: &str) {
@@ -2310,129 +2378,217 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn flushes_the_prefix_and_respects_a_source_failure_barrier() {
-        run_flushes_prefix("failure").await;
+        in_time(async {
+            run_flushes_prefix("failure").await;
+        })
+        .await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn flushes_the_prefix_and_respects_a_source_stop_barrier() {
-        run_flushes_prefix("stop").await;
+        in_time(async {
+            run_flushes_prefix("stop").await;
+        })
+        .await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn does_not_force_a_separate_commit_for_every_consumer_that_ends() {
-        let pulled = Deferred::<()>::new();
-        let arrivals = Arc::new(AtomicUsize::new(0));
-        let recorder = record_batches(None, None);
-        let mut consumers = Vec::new();
-        for index in 0..10 {
-            let tap_pulled = pulled.clone();
-            let tap_arrivals = arrivals.clone();
-            let source = Box::pin(
-                futures::stream::iter(vec![event(index)])
-                    .inspect(move |_| {
-                        if tap_arrivals.fetch_add(1, Ordering::SeqCst) + 1 == 10 {
-                            tap_pulled.succeed(());
-                        }
-                    })
-                    .map(Ok::<Value, BoxError>),
-            );
-            consumers.push(spawn_consume(
-                &recorder.coordinator,
-                source,
-                recorder.process.clone(),
-                after_bool(false),
-                can_batch_true(),
-                None,
-            ));
-        }
-        pulled.wait().await;
-        tick().await;
-        recorder
-            .coordinator
-            .barrier(async { Ok::<_, BoxError>(()) }, None)
-            .await
-            .unwrap();
-        for consumer in consumers {
-            assert!(consumer.await.unwrap().is_ok());
-        }
-        let lengths: Vec<usize> = recorder
-            .output
-            .take_all()
-            .into_iter()
-            .map(|batch| batch.len())
-            .collect();
-        assert_eq!(lengths, vec![10]);
+        in_time(async {
+            let pulled = Deferred::<()>::new();
+            let arrivals = Arc::new(AtomicUsize::new(0));
+            let recorder = record_batches(None, None);
+            let mut consumers = Vec::new();
+            for index in 0..10 {
+                let tap_pulled = pulled.clone();
+                let tap_arrivals = arrivals.clone();
+                let source = Box::pin(
+                    futures::stream::iter(vec![event(index)])
+                        .inspect(move |_| {
+                            if tap_arrivals.fetch_add(1, Ordering::SeqCst) + 1 == 10 {
+                                tap_pulled.succeed(());
+                            }
+                        })
+                        .map(Ok::<Value, BoxError>),
+                );
+                consumers.push(spawn_consume(
+                    &recorder.coordinator,
+                    source,
+                    recorder.process.clone(),
+                    after_bool(false),
+                    can_batch_true(),
+                    None,
+                ));
+            }
+            pulled.wait().await;
+            tick().await;
+            recorder
+                .coordinator
+                .barrier(async { Ok::<_, BoxError>(()) }, None)
+                .await
+                .unwrap();
+            for consumer in consumers {
+                assert!(consumer.await.unwrap().is_ok());
+            }
+            let lengths: Vec<usize> = recorder
+                .output
+                .take_all()
+                .into_iter()
+                .map(|batch| batch.len())
+                .collect();
+            assert_eq!(lengths, vec![10]);
+        })
+        .await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn settles_calls_made_after_the_coordinators_scope_closes() {
-        let coordinator = ProviderCommitBatch::new(Arc::new(|work| work()), true, None, None);
-        coordinator.inner.shutdown();
-        let result = coordinator
-            .barrier(
-                async { Err::<(), BoxError>(err("must not execute after shutdown")) },
+        in_time(async {
+            let coordinator = ProviderCommitBatch::new(Arc::new(|work| work()), true, None, None);
+            coordinator.inner.shutdown();
+            let result = coordinator
+                .barrier(
+                    async { Err::<(), BoxError>(err("must not execute after shutdown")) },
+                    None,
+                )
+                .await;
+            let error = result.expect_err("expected failure");
+            assert!(error.downcast_ref::<InterruptError>().is_some());
+        })
+        .await;
+    }
+
+    /// Behind a busy commit, a stream that ended or failed goes before one that was there first.
+    #[tokio::test(start_paused = true)]
+    async fn ranks_a_stream_that_ended_or_failed_as_finishing() {
+        in_time(async {
+            for fails in [false, true] {
+                let (started, release, block) = block_first_commit();
+                let recorder = record_batches(Some(block), None);
+                let consume = |source| {
+                    spawn_consume(
+                        &recorder.coordinator,
+                        source,
+                        recorder.process.clone(),
+                        after_bool(false),
+                        can_batch_true(),
+                        None,
+                    )
+                };
+                let leading = consume(values_stream(vec![event(-1)]));
+                started.wait().await;
+                let open = consume(concat_streams(
+                    values_stream(vec![event(1)]),
+                    never_stream(),
+                ));
+                tick().await;
+                let last = futures::stream::iter(fails.then(|| Err(err("provider failed"))));
+                let ending = consume(concat_streams(
+                    values_stream(vec![event(2)]),
+                    Box::pin(last),
+                ));
+                tick().await;
+                release.succeed(());
+                assert!(leading.await.unwrap().is_ok());
+                let outputs = recorder.output.take_n(2).await;
+                assert_eq!(outputs, vec![vec![event(-1)], vec![event(2), event(1)]]);
+                assert_eq!(ending.await.unwrap().is_err(), fails);
+                open.abort();
+            }
+        })
+        .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reads_nothing_after_a_source_failure() {
+        in_time(async {
+            let (started, release, block) = block_first_commit();
+            let recorder = record_batches(Some(block), None);
+            let read_on = Arc::new(AtomicBool::new(false));
+            let reads = read_on.clone();
+            let failure = futures::stream::iter([Err(err("provider failed"))]);
+            let rest = futures::stream::iter([event(2)]).map(move |event| {
+                reads.store(true, Ordering::SeqCst);
+                Ok(event)
+            });
+            let consumer = spawn_consume(
+                &recorder.coordinator,
+                Box::pin(values_stream(vec![event(1)]).chain(failure).chain(rest)),
+                recorder.process.clone(),
+                after_bool(false),
+                can_batch_true(),
                 None,
-            )
-            .await;
-        let error = result.expect_err("expected failure");
-        assert!(error.downcast_ref::<InterruptError>().is_some());
+            );
+            started.wait().await;
+            tick().await;
+            release.succeed(());
+            let error = consumer.await.unwrap().unwrap_err();
+            assert_eq!(error.to_string(), "provider failed");
+            assert!(!read_on.load(Ordering::SeqCst));
+            assert_eq!(recorder.output.take_all(), vec![vec![event(1)]]);
+        })
+        .await;
+    }
+
+    /// The replaced snapshot's reply is read first, so its stream ends with the batch error, not
+    /// with the raw failure of the snapshot that replaced it.
+    #[tokio::test(start_paused = true)]
+    async fn a_replaced_snapshot_fails_with_the_batch_error() {
+        in_time(async {
+            for (snapshots, is_batch_error) in [(1, false), (2, true)] {
+                let (started, release, block) = block_first_commit();
+                let recorder = record_batches(Some(block), None);
+                let consume = |events: Vec<Value>, process: ProcessFn| {
+                    spawn_consume(
+                        &recorder.coordinator,
+                        values_stream(events),
+                        process,
+                        after_bool(false),
+                        can_batch_true(),
+                        None,
+                    )
+                };
+                let leading = consume(vec![event(-1)], recorder.process.clone());
+                started.wait().await;
+                let failing: ProcessFn = Arc::new(|_| {
+                    let raw: BoxError = Arc::new(std::io::Error::other("invalid update"));
+                    Box::pin(async move { Err(raw) })
+                });
+                let consumer = consume(vec![event(1); snapshots], failing);
+                tick().await;
+                release.succeed(());
+                assert!(leading.await.unwrap().is_ok());
+                let error = consumer.await.unwrap().unwrap_err();
+                assert_eq!(is_commit_batch_error(&*error), is_batch_error);
+                assert_eq!(error.to_string(), "invalid update");
+            }
+        })
+        .await;
     }
 
     #[test]
-    fn enabled_returns_true_when_missing_and_parses_valid_and_errors_on_invalid() {
-        // Missing env var -> default true
-        assert!(parse_enabled_env(None).unwrap());
-
-        // Valid true values
-        for valid_true in [
-            "true", "TRUE", "True", "1", "yes", "YES", "y", "Y", "on", "ON", "t", "T",
+    fn reads_the_switch_like_effects_boolean_config() {
+        for (value, expected) in [
+            (None, true),
+            (Some(""), true),
+            (Some("true"), true),
+            (Some("yes"), true),
+            (Some("on"), true),
+            (Some("1"), true),
+            (Some("y"), true),
+            (Some("false"), false),
+            (Some("no"), false),
+            (Some("off"), false),
+            (Some("0"), false),
+            (Some("n"), false),
         ] {
-            assert!(
-                parse_enabled_env(Some(valid_true)).unwrap(),
-                "expected true for '{}'",
-                valid_true
-            );
+            assert_eq!(parse_enabled_env(value), Ok(expected), "{value:?}");
         }
-
-        // Valid false values
-        for valid_false in [
-            "false", "FALSE", "False", "0", "no", "NO", "n", "N", "off", "OFF", "f", "F",
-        ] {
-            assert!(
-                !parse_enabled_env(Some(valid_false)).unwrap(),
-                "expected false for '{}'",
-                valid_false
-            );
+        for value in ["flase", "t", "f", "TRUE", "No", " true", " ", "2"] {
+            let error = parse_enabled_env(Some(value)).unwrap_err();
+            let expected =
+                format!("Invalid boolean value for ORTRES_PROVIDER_COMMIT_BATCHING: '{value}'");
+            assert_eq!(error.to_string(), expected);
         }
-
-        // Invalid values should error, not silently enable
-        for invalid in ["flase", "tru", "2", "maybe", "", " ", "truee"] {
-            let result = parse_enabled_env(Some(invalid));
-            assert!(
-                result.is_err(),
-                "expected error for invalid '{}', got {:?}",
-                invalid,
-                result
-            );
-            let err = result.unwrap_err();
-            assert!(err.to_string().contains("ORTRES_PROVIDER_COMMIT_BATCHING"));
-            assert!(
-                err.to_string().contains(invalid)
-                    || invalid.trim().is_empty()
-                    || err.to_string().contains("Invalid boolean")
-            );
-        }
-
-        // Also test enabled() when env missing – should be Ok(true) without needing unsafe
-        // (We don't set env var here to avoid unsafe, but parse_enabled_env covers logic)
-    }
-
-    #[test]
-    fn parse_enabled_env_errors_on_invalid_value() {
-        // Invalid values should error, not silently enable – matches TS Config.Boolean orDie behavior
-        // (orDie would die, Rust returns Err per safety rules, no panic outside tests)
-        assert!(parse_enabled_env(Some("flase")).is_err());
-        assert!(parse_enabled_env(Some("")).is_err());
-        assert!(parse_enabled_env(Some(" ")).is_err());
     }
 }

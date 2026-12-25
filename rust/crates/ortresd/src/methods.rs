@@ -276,6 +276,15 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(tag) if is_issue_method(tag) || is_repository_method(tag) => {
                         payload.is_some_and(Value::is_object)
                     }
+                    Some(crate::device_eas_account::DEVICE_EAS_ACCOUNT) => {
+                        payload.is_some_and(crate::device_eas_account::is_valid_input)
+                    }
+                    Some(crate::device_simlock_identity::DEVICE_SIMLOCK_IDENTITY) => {
+                        payload.is_some_and(crate::device_simlock_identity::is_valid_input)
+                    }
+                    Some(crate::device_test_host::DEVICE_TEST_HOST) => {
+                        payload.is_some_and(crate::device_test_host::is_valid_input)
+                    }
                     _ => false,
                 }
         }
@@ -533,6 +542,9 @@ pub fn may_hand_back(tag: &str) -> bool {
         tag,
         READ_FILE
             | LIST_ENTRIES
+            | crate::device_eas_account::DEVICE_EAS_ACCOUNT
+            | crate::device_simlock_identity::DEVICE_SIMLOCK_IDENTITY
+            | crate::device_test_host::DEVICE_TEST_HOST
             | SEARCH_ENTRIES
             | SEARCH_CONTENTS
             | GET_DIFF_PREVIEW
@@ -965,6 +977,7 @@ pub fn router(
     let router = with_table_writes(Router::new(), &scopes, state);
     let router = with_issues(router, &scopes, state.source_control.as_ref());
     let router = with_repositories(router, &scopes, state.source_control_rpc.as_ref());
+    let router = with_devices(router, &scopes, state);
     with_environment_tools(router, &scopes, state)
         .stream(SUBSCRIBE_SERVER_LIFECYCLE, move |_, _| {
             if let Err(failure) = require_scope(&lifecycle_scopes, "orchestration:read") {
@@ -1936,6 +1949,42 @@ fn repository_answer(
     .boxed()
 }
 
+/// Asked for `settings:write` as in `RpcAuthorization.ts`; a secret reference, which also needs
+/// `providers:manage`, is not taken by `is_local`.
+fn with_devices(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState) -> Router {
+    use crate::device_eas_account::{DEVICE_EAS_ACCOUNT, eas_account};
+    use crate::device_simlock_identity::{DEVICE_SIMLOCK_IDENTITY, identity};
+    use crate::device_test_host::{DEVICE_TEST_HOST, test_host};
+
+    let (eas_scopes, eas_credentials) = (scopes.clone(), state.device_credentials.clone());
+    router = router.unary(DEVICE_EAS_ACCOUNT, move |payload, _| {
+        let (scopes, credentials) = (eas_scopes.clone(), eas_credentials.clone());
+        async move {
+            require_scope(&scopes, "settings:write")?;
+            eas_account(&credentials, &payload).await
+        }
+        .boxed()
+    });
+    let (simlock_scopes, simlock_credentials) = (scopes.clone(), state.device_credentials.clone());
+    router = router.unary(DEVICE_SIMLOCK_IDENTITY, move |payload, _| {
+        let (scopes, credentials) = (simlock_scopes.clone(), simlock_credentials.clone());
+        async move {
+            require_scope(&scopes, "settings:write")?;
+            identity(&credentials, &payload).await
+        }
+        .boxed()
+    });
+    let (host_scopes, hosts) = (scopes.clone(), state.device_test_host.clone());
+    router.unary(DEVICE_TEST_HOST, move |payload, _| {
+        let (scopes, host) = (host_scopes.clone(), hosts.clone());
+        async move {
+            require_scope(&scopes, "settings:write")?;
+            test_host(&host, &payload).await
+        }
+        .boxed()
+    })
+}
+
 fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState) -> Router {
     for tag in [
         TASKS_CREATE,
@@ -2129,6 +2178,33 @@ fn legacy_parent(scope: &str) -> &str {
 #[allow(clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn takes_device_methods_only_without_a_secret_reference_or_this_machine() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |tag: &str, payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+        let secret = json!({ "secretRef": "a" });
+        for (tag, field) in [
+            (crate::device_eas_account::DEVICE_EAS_ACCOUNT, "accessToken"),
+            (
+                crate::device_simlock_identity::DEVICE_SIMLOCK_IDENTITY,
+                "agentToken",
+            ),
+        ] {
+            assert!(
+                is_local(&request(tag, json!({ field: "fake" })), &session),
+                "{tag}"
+            );
+            let payload = json!({ field: secret.clone() });
+            assert!(!is_local(&request(tag, payload), &session), "{tag}");
+            assert!(may_hand_back(tag), "{tag}");
+        }
+        let tag = crate::device_test_host::DEVICE_TEST_HOST;
+        let host = |id: &str| json!({ "kind": "ssh", "id": id, "label": "Mac", "target": "mac" });
+        assert!(is_local(&request(tag, host("mac")), &session));
+        assert!(!is_local(&request(tag, host("local")), &session));
+        assert!(may_hand_back(tag));
+    }
 
     #[test]
     fn takes_only_canonical_task_and_workspace_writes() {

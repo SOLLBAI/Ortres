@@ -9,6 +9,7 @@ use std::future::{pending, ready};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use ortres_provider::claude_model_catalog::{ClaudeModelCatalog, resolve_claude_catalog_model};
 use ortres_provider::claude_session::{ClaudeExitReport, ClaudeTransport, TransportFuture};
 use ortres_provider::provider_core::server_maintenance_resolver::claude_maintenance::make_claude_maintenance_resolution;
 use ortres_provider::provider_core::server_maintenance_resolver::is_win_get_claude_command_path::HostResolverServices;
@@ -22,6 +23,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::process_runner::{ChildProcessHandle, ChildProcessSpawner};
+use crate::provider::claude_code_model_routes::{SettingsKey, make_claude_code_model_routes};
 use crate::provider::claude_reset_credits::{HttpFuture, HttpRequest, HttpResponse};
 use crate::reset_credit_coordinator::layer_test;
 
@@ -99,7 +101,17 @@ impl FakeClaude {
         } else {
             json!({ "email": "test@example.com", "subscriptionType": "pro", "tokenSource": "oauth" })
         };
-        Ok(json!({ "commands": [], "agents": [], "models": [], "account": account }))
+        let models = if self.env.contains_key("T3_CLAUDE_REPORTS_HAIKU") {
+            json!([{
+                "value": "haiku",
+                "resolvedModel": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+                "displayName": "Haiku",
+                "description": "",
+            }])
+        } else {
+            json!([])
+        };
+        Ok(json!({ "commands": [], "agents": [], "models": models, "account": account }))
     }
 
     fn usage(&self) -> Result<Value, &'static str> {
@@ -733,4 +745,99 @@ async fn retries_claude_usage_on_the_first_refresh_after_a_failed_usage_read() {
         "probeFailed"
     );
     assert_five_hour_usage(&after);
+}
+
+#[tokio::test]
+async fn routes_a_turns_catalog_without_a_cwd_and_leaves_launch_settings_alone() {
+    let fixture = Fixture::new();
+    let mut env = fixture.env();
+    let given = Arc::new(std::sync::Mutex::new(None));
+    let capture = Arc::clone(&given);
+    env.create_claude_adapter_v2 = Arc::new(move |_, options: ClaudeAdapterV2Options| {
+        *capture.lock().unwrap() = Some(options.route_model_catalog);
+        ready(Ok(Box::new(()) as Box<dyn Any + Send + Sync>)).boxed()
+    });
+    let input = ProviderDriverCreateInput {
+        instance_id: "claude_routes".to_owned(),
+        display_name: None,
+        accent_color: None,
+        environment: vec![json!({
+            "name": "T3_CLAUDE_REPORTS_HAIKU", "value": "1", "sensitive": false,
+        })],
+        enabled: true,
+        config: ClaudeDriverSettings {
+            enabled: true,
+            binary_path: text(&fixture.temp.path().join("claude")),
+            home_path: text(&fixture.temp.path().join("claude-home")),
+            ..ClaudeDriverSettings::default()
+        },
+        inference_server_id: None,
+    };
+    let claude = create_claude_provider_instance(input, env)
+        .await
+        .unwrap_or_else(|error| panic!("{}", error.detail));
+    refresh(&claude).await;
+    let route = given.lock().unwrap().take().unwrap();
+    let base = resolve_claude_model_catalog(None);
+    let api_model = |catalog: &ClaudeModelCatalog| {
+        resolve_claude_catalog_model(catalog, Some("claude-haiku-4-5"))
+            .and_then(|entry| entry.api_model.clone())
+    };
+
+    let routed = route(base.clone(), None, None).await;
+    assert_eq!(api_model(&routed).as_deref(), Some("haiku"));
+    let launch = json!({ "env": { "ANTHROPIC_MODEL": "x" } });
+    let kept = route(base.clone(), None, Some(launch)).await;
+    assert_eq!(api_model(&kept), api_model(&base));
+}
+
+#[tokio::test]
+async fn releases_waiting_turns_when_the_probe_is_dropped_midway() {
+    let fixture = Fixture::new();
+    let key: SettingsKey = Arc::new(|_| ready(None).boxed());
+    let routes = Arc::new(make_claude_code_model_routes(key, fixture.state_dir()));
+    let env = fixture.env();
+    let capabilities = Capabilities {
+        host: Arc::clone(&env.probe_host),
+        connect: Arc::new(|_, _| pending().boxed()),
+        settings: ClaudeDriverSettings {
+            enabled: true,
+            binary_path: text(&fixture.temp.path().join("claude")),
+            home_path: text(&fixture.temp.path().join("claude-home")),
+            ..ClaudeDriverSettings::default()
+        }
+        .provider(),
+        environment: Vec::new(),
+        state_dir: fixture.state_dir(),
+        account_config_path: fixture.temp.path().join("claude.json"),
+        routes: Arc::clone(&routes),
+        last_good: Mutex::default(),
+        cached: Mutex::default(),
+    };
+    let base = Arc::new(resolve_claude_model_catalog(None));
+    let mut waiting = Box::pin(routes.route(Arc::clone(&base), None, None));
+    let mut probe = Box::pin(capabilities.probe());
+
+    assert!(futures::poll!(&mut probe).is_pending());
+    assert!(futures::poll!(&mut waiting).is_pending());
+    drop(probe);
+    assert!(waiting.now_or_never().is_some());
+}
+
+#[test]
+fn gives_the_driver_the_claude_usage_reader() {
+    let fixture = Fixture::new();
+    let driver = claude_driver(fixture.env());
+    let reader = driver
+        .usage
+        .as_ref()
+        .and_then(|reader| reader.downcast_ref::<ClaudeUsageReader>())
+        .unwrap();
+    assert_eq!((reader.kind, reader.provider), ("transcripts", "claude"));
+    let home = fixture.home("claude-home");
+    assert_eq!(
+        (reader.directories)(Some(&home), None, &fixture.home("user")),
+        claude_usage_directories(Some(&home), None, &fixture.home("user")),
+    );
+    assert_eq!((reader.directories)(None, None, &home), Some(Vec::new()));
 }

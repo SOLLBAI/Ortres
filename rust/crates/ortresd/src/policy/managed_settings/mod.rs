@@ -1,15 +1,12 @@
-#![allow(dead_code, clippy::type_complexity)]
+#![allow(dead_code)]
 
 //! Port of `apps/server/src/policy/managedSettings.ts` part 1 (shared types and helpers).
 //!
-//! `ServerSettings` has no generated Rust type yet and the full settings schema
-//! encode/decode is not exposed in Rust, so settings objects are handled as
-//! `serde_json::Value` here. The functions blocked on the missing schema are listed in the
-//! issue report.
-
-use std::sync::Arc;
+//! Settings objects are `serde_json::Value`; `crate::server_settings_codec` decodes and encodes them.
 
 use serde_json::{Map, Value};
+
+pub mod make_managed_settings;
 
 /// `PROJECT_OVERRIDE_KEYS`: `Object.keys(ProjectSettingsOverrides.fields)`, in contract order.
 pub const PROJECT_OVERRIDE_KEYS: [&str; 28] = [
@@ -222,17 +219,6 @@ pub fn adds_keys(existing: &Value, value: &Value) -> bool {
             Some(existing_child) => adds_keys(existing_child, child),
             None => true,
         })
-}
-
-/// `ManagedSettings` (over `serde_json::Value`, see the module note).
-pub struct ManagedSettings {
-    pub with_defaults: Arc<dyn Fn(&Value) -> Value + Send + Sync>,
-    pub defaults: Value,
-    pub apply_locks: Arc<dyn Fn(&Value) -> Value + Send + Sync>,
-    pub vet_write: Arc<dyn Fn(&Value, &Value, &Value) -> Value + Send + Sync>,
-    pub locked_paths: Vec<String>,
-    pub keep_stored:
-        Option<Arc<dyn Fn(&Value, &Value, &Value, &dyn Fn(&str) -> bool) -> Value + Send + Sync>>,
 }
 
 /// `Entry`.

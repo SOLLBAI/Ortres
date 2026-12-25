@@ -1,3 +1,8 @@
+mod device_eas_account;
+mod device_simlock_identity;
+mod device_test_host;
+mod server_settings_codec;
+mod settings_secrets;
 mod source_control {
     pub mod built_in_drivers;
     pub mod server_source_control_host;
@@ -272,6 +277,8 @@ mod provider {
     #[path = "harness_discovery/mod.rs"]
     pub mod harness_discovery;
     pub mod drivers {
+        #[path = "antigravity_driver/mod.rs"]
+        pub mod antigravity_driver;
         #[path = "claude_driver/mod.rs"]
         pub mod claude_driver;
         pub mod claude_executable;
@@ -792,6 +799,14 @@ async fn serve(
         }
         _ => None,
     };
+    let device_credentials = Arc::new(device_eas_account::DeviceCredentials::new(
+        std::path::Path::new(&listen.state_dir),
+        listen.managed_policy,
+        listen.secrets_dir.clone().into(),
+    ));
+    let device_test_host = Arc::new(device_test_host::DeviceTestHost::new(std::path::Path::new(
+        &listen.state_dir,
+    )));
     let state = Arc::new(AppState {
         upstream_port: prepared.internal_port,
         secret: prepared.secret.clone(),
@@ -826,6 +841,8 @@ async fn serve(
         tables: prepared.tables.clone(),
         source_control,
         source_control_rpc,
+        device_credentials,
+        device_test_host,
     });
     let app = Router::new()
         .fallback(proxy::handle)

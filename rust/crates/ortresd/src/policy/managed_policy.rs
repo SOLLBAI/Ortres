@@ -1,30 +1,86 @@
 #![allow(dead_code)]
 
-//! `fromDocument` and `summarizeLimits` from `apps/server/src/policy/ManagedPolicy.ts`, for the
-//! summary clients are told. `makeManagedSettings` and `makeManagedProviders` are not in Rust, so
-//! what they lock is passed in; Node still loads and enforces the policy file.
+//! `apps/server/src/policy/ManagedPolicy.ts`: the administrator's machine-wide policy, read once
+//! at startup. A policy this build cannot fully enforce stops the server instead of leaving it
+//! looking managed.
 
+use ortres_shared::js_json::stringify;
+use ortres_shared::managed_policy_file::run::{
+    ManagedPolicyFileError, PlatformPolicyDeps, managed_policy_path, read_managed_policy,
+    read_managed_policy_file,
+};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
+use crate::managed_settings::RuntimeMode;
+use crate::managed_settings::make_managed_settings::{
+    ManagedSettings, make_managed_settings, unmanaged_settings,
+};
 use crate::policy::managed_limits::{PolicyDocument, allows_connect};
+use crate::policy::managed_providers::make_managed_providers::make_managed_providers;
+use crate::policy::managed_providers::{
+    ManagedProviders, known_driver_labels, unmanaged_providers,
+};
 
-/// What the two unported builders say a policy locks.
-#[derive(Debug, Clone, Default)]
-pub struct LockedByPolicy {
-    /// `settings.lockedPaths`.
-    pub settings: Vec<String>,
-    /// `providers.lockedInstanceFields`, by driver.
-    pub instance_fields: Map<String, Value>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
+/// `ManagedPolicy`.
+#[derive(Debug, Clone)]
 pub struct ManagedPolicy {
     /// Where the policy is read from, whether or not a file exists there.
     pub path: String,
     /// The decoded `ManagedPolicyDocument`.
     pub document: Option<Value>,
+    pub settings: ManagedSettings,
+    pub providers: ManagedProviders,
     /// `ManagedPolicySummary`: what clients are told; absent when no policy applies.
     pub summary: Option<Value>,
+}
+
+/// What `loadedPolicy` answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedPolicy {
+    pub source: String,
+    pub organization: String,
+    pub fingerprint: String,
+}
+
+/// `loadedPolicy`: what `t3 policy show` compares to tell whether a running server loaded the
+/// installed policy.
+pub fn loaded_policy(policy: &ManagedPolicy) -> serde_json::Result<Option<LoadedPolicy>> {
+    let Some(document) = &policy.document else {
+        return Ok(None);
+    };
+    let digest = hex::encode(Sha256::digest(stringify(document)?));
+    Ok(Some(LoadedPolicy {
+        source: policy.path.clone(),
+        organization: organization(document),
+        fingerprint: digest[..12].to_owned(),
+    }))
+}
+
+fn organization(document: &Value) -> String {
+    document["organization"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolicyCapability {
+    WebhookTasks,
+    PreviewTunnel,
+    WorktreeLayoutCommands,
+}
+
+/// `deniedBy`: the organization whose policy switches `capability` off, or `None` when it is
+/// allowed. Only an explicit `false` restricts.
+pub fn denied_by(policy: &ManagedPolicy, capability: PolicyCapability) -> Option<String> {
+    let key = match capability {
+        PolicyCapability::WebhookTasks => "webhookTasks",
+        PolicyCapability::PreviewTunnel => "previewTunnel",
+        PolicyCapability::WorktreeLayoutCommands => "worktreeLayoutCommands",
+    };
+    let document = policy.document.as_ref()?;
+    (document["limits"][key] == false).then(|| organization(document))
 }
 
 // Copies only what clients may see; other limits can carry values that stay on the server.
@@ -79,40 +135,137 @@ fn summarize_limits(
     Value::Object(summary)
 }
 
-/// `fromDocument`. Fails when the document's limits do not decode.
+fn runtime_mode(value: &Value) -> Option<RuntimeMode> {
+    [
+        RuntimeMode::ApprovalRequired,
+        RuntimeMode::AutoAcceptEdits,
+        RuntimeMode::Auto,
+        RuntimeMode::FullAccess,
+    ]
+    .into_iter()
+    .find(|mode| value == mode.as_str())
+}
+
+/// `fromDocument`: build the service from a decoded document; fails when the document cannot be
+/// enforced.
 pub fn from_document(
     path: &str,
     document: Option<Value>,
-    locked: LockedByPolicy,
-) -> Result<ManagedPolicy, serde_json::Error> {
+    platform: &str,
+) -> Result<ManagedPolicy, ManagedPolicyFileError> {
     let Some(document) = document else {
         return Ok(ManagedPolicy {
             path: path.to_owned(),
             document: None,
+            settings: unmanaged_settings(),
+            providers: unmanaged_providers(),
             summary: None,
         });
     };
+    let refuse = |reason: String| ManagedPolicyFileError::new(path, reason);
     let read = PolicyDocument {
-        document: Some(serde_json::from_value(document.clone())?),
+        document: Some(
+            serde_json::from_value(document.clone()).map_err(|error| refuse(error.to_string()))?,
+        ),
     };
+    let limits = document.get("limits").and_then(Value::as_object);
+    let max_runtime_mode =
+        match limits.and_then(|limits| limits.get("maxRuntimeMode")) {
+            // Read as no ceiling, an unknown mode would lift the restriction it stands for.
+            Some(mode) => Some(runtime_mode(mode).ok_or_else(|| {
+                refuse(format!("{mode} is not a runtime mode this version knows"))
+            })?),
+            None => None,
+        };
+    let no_settings = Map::new();
+    let settings = document
+        .get("settings")
+        .and_then(Value::as_object)
+        .unwrap_or(&no_settings);
+    let settings = make_managed_settings(settings, max_runtime_mode).map_err(refuse)?;
+    // A ceiling alone also shapes providers: their launch configuration becomes the
+    // administrator's.
+    let providers = match limits.and_then(|limits| limits.get("providers")) {
+        None if max_runtime_mode.is_none() => unmanaged_providers(),
+        provider_limits => make_managed_providers(
+            provider_limits.unwrap_or(&json!({})),
+            max_runtime_mode,
+            platform,
+        )
+        .map_err(refuse)?,
+    };
+
     let mut summary = Map::new();
-    summary.insert(
-        "organization".to_owned(),
-        json!(document.get("organization")),
-    );
+    summary.insert("organization".to_owned(), organization(&document).into());
     if let Some(support_url) = document.get("supportUrl") {
         summary.insert("supportUrl".to_owned(), support_url.clone());
     }
-    summary.insert("lockedSettings".to_owned(), json!(locked.settings));
-    if let Some(limits) = document.get("limits").and_then(Value::as_object) {
+    summary.insert("lockedSettings".to_owned(), json!(settings.locked_paths));
+    if let Some(limits) = limits {
         summary.insert(
             "limits".to_owned(),
-            summarize_limits(limits, allows_connect(&read), &locked.instance_fields),
+            summarize_limits(
+                limits,
+                allows_connect(&read),
+                &providers.locked_instance_fields,
+            ),
         );
     }
     Ok(ManagedPolicy {
         path: path.to_owned(),
         document: Some(document),
+        settings,
+        providers,
         summary: Some(Value::Object(summary)),
     })
 }
+
+/// `load`: read and validate the policy at `path`; a missing file means no policy.
+pub fn load(
+    deps: &PlatformPolicyDeps,
+    path: &str,
+    platform: &str,
+) -> Result<ManagedPolicy, ManagedPolicyFileError> {
+    from_document(path, read_managed_policy_file(deps, path)?, platform)
+}
+
+/// `make`, which `layer` runs at startup. `layerWindowsRegistry`, which reads the registry through
+/// the Win32 API, is not ported: no Rust code can fill `deps.read_machine_key` with a real reader,
+/// so policies set through Group Policy or Intune are not read on Windows.
+pub async fn make(
+    deps: &PlatformPolicyDeps,
+    platform: &str,
+    release_channel: &str,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<ManagedPolicy, ManagedPolicyFileError> {
+    // Source builds may read a policy from elsewhere so it can be tried without root. Release
+    // builds never do: any override a user can set is a way around the policy.
+    let dev_path = if release_channel == "dev" {
+        env("ORTRES_DEV_MANAGED_POLICY_PATH")
+    } else {
+        None
+    };
+    let policy = if let Some(path) = dev_path {
+        load(deps, &path, platform)?
+    } else {
+        let labels = known_driver_labels();
+        let drivers: Vec<&str> = labels.iter().map(|known| known.driver.as_str()).collect();
+        match read_managed_policy(deps, platform, &drivers).await? {
+            Some(found) => from_document(&found.source, Some(found.document), platform)?,
+            None => from_document(&managed_policy_path(platform), None, platform)?,
+        }
+    };
+    if let Some(summary) = &policy.summary {
+        tracing::info!(
+            path = %policy.path,
+            organization = %summary["organization"],
+            locked_settings = %summary["lockedSettings"],
+            "Managed policy applies."
+        );
+    }
+    Ok(policy)
+}
+
+#[cfg(test)]
+#[path = "managed_policy_tests.rs"]
+mod managed_policy_tests;

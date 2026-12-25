@@ -101,6 +101,8 @@ pub trait AcpRuntime: Send + Sync {
         method: &str,
         handler: AcpRequestHandler,
     ) -> BoxFuture<'static, ()>;
+    /// `handleUnknownExtRequest`: answers every request of the agent that no other handler takes.
+    fn handle_unknown_ext_request(&self, handler: AcpRequestHandler) -> BoxFuture<'static, ()>;
     /// See `handle_ext_request`.
     fn handle_ext_notification(
         &self,
@@ -201,6 +203,7 @@ macro_rules! forward_acp_handlers {
             AcpRequestHandler handle_terminal_wait_for_exit,
             AcpRequestHandler handle_terminal_kill,
             AcpRequestHandler handle_terminal_release,
+            AcpRequestHandler handle_unknown_ext_request,
             AcpNotificationHandler handle_session_update,
         );
 

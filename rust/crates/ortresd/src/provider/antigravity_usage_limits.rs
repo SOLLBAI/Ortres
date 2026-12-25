@@ -9,20 +9,12 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde::Deserialize;
-
-#[allow(clippy::duplicate_mod)]
-#[path = "../../../ortres-provider/src/provider_core/server_collect_stream_text.rs"]
-mod server_collect_stream_text;
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-#[path = "../../../ortres-provider/src/provider_core/server_usage_limits.rs"]
-mod server_usage_limits;
-
-use server_collect_stream_text::collect_uint8_stream_text_from_iter;
-use server_usage_limits::{
+use ortres_provider::provider_core::server_collect_stream_text::collect_uint8_stream_text_from_iter;
+use ortres_provider::provider_core::server_usage_limits::{
     MakeUnavailableUsageLimitsInput, MakeUsageLimitsInput, ServerProviderUsageLimits,
     ServerProviderUsageWindow, make_unavailable_usage_limits, make_usage_limits,
 };
+use serde::Deserialize;
 
 pub const SUMMARY_WINDOW_MINS: [(&str, u64); 2] = [("5h", 5 * 60), ("weekly", 7 * 24 * 60)];
 pub const MAX_USAGE_STDOUT_BYTES: usize = 256 * 1024;

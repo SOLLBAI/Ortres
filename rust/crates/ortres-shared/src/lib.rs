@@ -114,6 +114,7 @@ pub mod team_workflow;
 pub mod theme_css;
 pub mod theme_palettes;
 pub mod thread_find_block_tags;
+pub mod thread_find_text;
 pub mod thread_links;
 pub mod thread_search;
 pub mod thread_transcript;

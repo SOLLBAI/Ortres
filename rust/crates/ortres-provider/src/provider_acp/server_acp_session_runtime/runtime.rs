@@ -29,7 +29,9 @@ use crate::provider_acp::server_adapter::acp_session_runtime_options::{
 use crate::provider_acp::server_adapter::acp_session_scope::AcpScope;
 use crate::provider_acp_registry::server_probe::acp_registry_probe_result::AcpSessionRuntimeStartResult;
 use crate::provider_options::OptionValue;
-use crate::server_acp_session_router::{AcpClient, AcpError, AcpRoutedSessionCallbacks};
+use crate::server_acp_session_router::{
+    AcpClient, AcpError, AcpRoutedSessionCallbacks, UnknownExtRequestHandler,
+};
 
 /// The service `AcpSessionRuntime` of one session. [`AcpRuntime`] has the members the adapters
 /// call; the others are on `state`.
@@ -179,6 +181,17 @@ impl AcpRuntime for AcpSessionRuntime {
                 route.handlers.handle_ext_request(method, as_sent, handler);
             }
             None => connection.acp.handle_ext_request(method, handler),
+        }
+        ready(()).boxed()
+    }
+
+    fn handle_unknown_ext_request(&self, handler: AcpRequestHandler) -> BoxFuture<'static, ()> {
+        let connection = &self.0.state.connection;
+        let handler: UnknownExtRequestHandler =
+            Arc::new(move |_method, params, context| handler(params, context));
+        match &connection.route {
+            Some(route) => route.handlers.handle_unknown_ext_request(handler),
+            None => connection.acp.handle_unknown_ext_request(handler),
         }
         ready(()).boxed()
     }

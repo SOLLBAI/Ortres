@@ -1,0 +1,148 @@
+[
+  {
+    "name": "a host that answers",
+    "method": "device.testHost",
+    "payload": {
+      "kind": "ssh",
+      "id": "probe",
+      "label": "Probe test",
+      "target": "probe.test",
+      "port": 2222
+    },
+    "ssh": {
+      "exitCode": 0,
+      "stdout": "{\"nodePath\": \"/usr/bin/node\", \"platforms\": [{\"platform\": \"ios\", \"available\": false, \"reason\": \"Xcode is missing\"}, {\"platform\": \"android\", \"available\": true}], \"tools\": {\"hub\": {\"requiredVersion\": \"1.0.0\", \"installedVersions\": [\"1.0.0\"], \"runningVersion\": null}, \"agent\": {\"requiredVersion\": \"2.0.0\", \"installedVersions\": [\"1.0.0\"], \"runningVersion\": \"1.0.0\"}}}\n",
+      "stderr": "",
+      "windows": false
+    }
+  },
+  {
+    "name": "a host without a kind and with a key",
+    "method": "device.testHost",
+    "payload": {
+      "id": "probe",
+      "label": "Probe test",
+      "target": "probe.test",
+      "port": 2222,
+      "identityFile": "~/.ssh/key"
+    },
+    "ssh": {
+      "exitCode": 0,
+      "stdout": "{\"nodePath\": \"/usr/bin/node\", \"platforms\": [{\"platform\": \"ios\", \"available\": false, \"reason\": \"Xcode is missing\"}, {\"platform\": \"android\", \"available\": true}], \"tools\": {\"hub\": {\"requiredVersion\": \"1.0.0\", \"installedVersions\": [\"1.0.0\"], \"runningVersion\": null}, \"agent\": {\"requiredVersion\": \"2.0.0\", \"installedVersions\": [\"1.0.0\"], \"runningVersion\": \"1.0.0\"}}}",
+      "stderr": "",
+      "windows": false
+    }
+  },
+  {
+    "name": "a Windows host, exit 1",
+    "method": "device.testHost",
+    "payload": {
+      "id": "probe",
+      "label": "Probe test",
+      "target": "probe.test",
+      "port": 2222
+    },
+    "ssh": {
+      "exitCode": 1,
+      "stdout": "",
+      "stderr": "private SSH diagnostics",
+      "windows": true
+    }
+  },
+  {
+    "name": "a Windows host, exit 9009",
+    "method": "device.testHost",
+    "payload": {
+      "id": "probe",
+      "label": "Probe test",
+      "target": "probe.test",
+      "port": 2222
+    },
+    "ssh": {
+      "exitCode": 9009,
+      "stdout": "",
+      "stderr": "private SSH diagnostics",
+      "windows": true
+    }
+  },
+  {
+    "name": "an untrusted host key",
+    "method": "device.testHost",
+    "payload": {
+      "id": "probe",
+      "label": "Probe test",
+      "target": "probe.test",
+      "port": 2222
+    },
+    "ssh": {
+      "exitCode": 255,
+      "stdout": "",
+      "stderr": "Host key verification failed.\r\n",
+      "windows": false
+    }
+  },
+  {
+    "name": "an unrecognized SSH failure",
+    "method": "device.testHost",
+    "payload": {
+      "id": "probe",
+      "label": "Probe test",
+      "target": "probe.test",
+      "port": 2222
+    },
+    "ssh": {
+      "exitCode": 255,
+      "stdout": "",
+      "stderr": "private SSH diagnostics",
+      "windows": false
+    }
+  },
+  {
+    "name": "a host without Node",
+    "method": "device.testHost",
+    "payload": {
+      "id": "probe",
+      "label": "Probe test",
+      "target": "probe.test",
+      "port": 2222
+    },
+    "ssh": {
+      "exitCode": 1,
+      "stdout": "",
+      "stderr": "Node is missing from the non-interactive SSH PATH\n",
+      "windows": false
+    }
+  },
+  {
+    "name": "a failing check",
+    "method": "device.testHost",
+    "payload": {
+      "id": "probe",
+      "label": "Probe test",
+      "target": "probe.test",
+      "port": 2222
+    },
+    "ssh": {
+      "exitCode": 7,
+      "stdout": "",
+      "stderr": "private SSH diagnostics",
+      "windows": false
+    }
+  },
+  {
+    "name": "an unreadable check",
+    "method": "device.testHost",
+    "payload": {
+      "id": "probe",
+      "label": "Probe test",
+      "target": "probe.test",
+      "port": 2222
+    },
+    "ssh": {
+      "exitCode": 0,
+      "stdout": "not json",
+      "stderr": "",
+      "windows": false
+    }
+  }
+]

@@ -22,7 +22,7 @@ pub const REQUEST_TIMEOUT: &str = "30 seconds";
 
 const T3_EXPO_VIEWER_QUERY: &str = "query T3ExpoViewer { meActor { __typename ... on UserActor { username } ... on Robot { firstName } accounts { name appsPaginated(first: 100) { edges { node { id fullName } } } } } }";
 const T3_CREATE_EAS_SIMULATOR_SESSION_MUTATION: &str = "mutation T3CreateEasSimulatorSession($input: CreateDeviceRunSessionInput!) { deviceRunSession { createDeviceRunSession(deviceRunSessionInput: $input) { id } } }";
-const T3_EAS_SIMULATOR_SESSION_QUERY: &str = "query T3EasSimulatorSession($id: ID!) { deviceRunSessions { byId(deviceRunSessionId: $id) { id status remoteConfig { ... on AgentDeviceRunSessionRemoteConfig { agentDeviceRemoteSessionUrl agentDeviceRemoteSessionToken webPreviewToken previewApiUrl } } } } }";
+const T3_EAS_SIMULATOR_SESSION_QUERY: &str = "query T3EasSimulatorSession($id: ID!) { deviceRunSessions { byId(deviceRunSessionId: $id) { id status remoteConfig { __typename ... on AgentDeviceRunSessionRemoteConfig { agentDeviceRemoteSessionUrl agentDeviceRemoteSessionToken webPreviewToken previewApiUrl } } } } }";
 const T3_ACTIVE_EAS_SIMULATOR_SESSIONS_QUERY: &str = "query T3ActiveEasSimulatorSessions($appId: String!, $filter: DeviceRunSessionFilterInput) { app { byId(appId: $appId) { deviceRunSessionsPaginated(first: 50, filter: $filter) { edges { node { id status name } } } } } }";
 const T3_STOP_EAS_SIMULATOR_SESSION_MUTATION: &str = "mutation T3StopEasSimulatorSession($id: ID!) { deviceRunSession { ensureDeviceRunSessionStopped(deviceRunSessionId: $id) { id status } } }";
 
@@ -339,7 +339,8 @@ enum GraphQlReason {
         errors: Vec<GraphQlError>,
         data: Option<Value>,
     },
-    Encode,
+    /// Expo answered, but not with what was asked for: a mutation may have run.
+    Decode,
 }
 
 fn extension_field<'a>(error: &'a GraphQlError, field: &str) -> Option<&'a Value> {
@@ -357,7 +358,7 @@ fn to_expo_api_error(
     let status = match &reason {
         GraphQlReason::Transport { status } => *status,
         GraphQlReason::Response { status, .. } => Some(*status),
-        GraphQlReason::Encode => None,
+        GraphQlReason::Decode => None,
     };
     let errors: &[GraphQlError] = match &reason {
         GraphQlReason::Response { errors, .. } => errors,
@@ -365,9 +366,7 @@ fn to_expo_api_error(
     };
     let fault = errors.iter().any(|error| {
         extension_field(error, "isTransient").and_then(Value::as_bool) == Some(true)
-            || extension_field(error, "errorType")
-                .and_then(Value::as_str)
-                .is_some_and(|error_type| error_type != "USER")
+            || extension_field(error, "errorType").is_some_and(|error_type| error_type != "USER")
             || extension_field(error, "errorCode").and_then(Value::as_str)
                 == Some("INTERNAL_SERVER_ERROR")
     });
@@ -384,12 +383,11 @@ fn to_expo_api_error(
         }
         _ => false,
     };
-    let rejected = matches!(reason, GraphQlReason::Encode)
-        || status.is_some_and(|status| {
-            status < 500
-                && !uncertain
-                && (status >= 400 || matches!(reason, GraphQlReason::Response { .. }))
-        });
+    let rejected = status.is_some_and(|status| {
+        status < 500
+            && !uncertain
+            && (status >= 400 || matches!(reason, GraphQlReason::Response { .. }))
+    });
     let secret = credential.header.value.as_str();
     let token = secret.strip_prefix("Bearer ").unwrap_or(secret);
     let scrub = |text: &str| {
@@ -428,7 +426,7 @@ fn to_expo_api_error(
             None => "Expo's API is unreachable".to_string(),
             Some(status) => format!("unexpected response (HTTP {status})"),
         }),
-        GraphQlReason::Encode => failure("the request could not be encoded".to_string()),
+        GraphQlReason::Decode => failure("unexpected response".to_string()),
     }
 }
 
@@ -485,60 +483,63 @@ fn to_session(session: &Value) -> Option<EasSession> {
     })
 }
 
-fn parse_errors(object: &Map<String, Value>) -> Option<Vec<GraphQlError>> {
-    let Some(errors) = object.get("errors") else {
-        return Some(Vec::new());
+/// Effect's `GraphQLError` schema: `None` for an entry it does not decode.
+fn parse_error(entry: &Value) -> Option<GraphQlError> {
+    let error = entry.as_object()?;
+    let message = error.get("message")?.as_str()?.to_string();
+    let is_position = |value: &Value| value["line"].is_number() && value["column"].is_number();
+    let each = |field: &str, is_valid: &dyn Fn(&Value) -> bool| match error.get(field) {
+        None => true,
+        Some(value) => (value.as_array()).is_some_and(|items| items.iter().all(is_valid)),
     };
-    if errors.is_null() {
-        return Some(Vec::new());
-    }
-    let entries = errors.as_array()?;
-    let mut parsed = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let error = entry.as_object()?;
-        let message = error.get("message")?.as_str()?.to_string();
-        let extensions = error.get("extensions").cloned();
-        parsed.push(GraphQlError {
-            message,
-            extensions,
-        });
-    }
-    Some(parsed)
+    let is_valid = each("locations", &is_position)
+        && each("path", &|step| step.is_string() || step.is_number())
+        && error.get("extensions").is_none_or(Value::is_object);
+    is_valid.then(|| GraphQlError {
+        message,
+        extensions: error.get("extensions").cloned(),
+    })
 }
 
+/// What Effect's GraphQL client makes of a JSON answer: `readResponse`, `decodeResponse` and
+/// `decodeStrict`.
 fn classify_response(status: u16, body: &[u8]) -> Result<Value, GraphQlReason> {
-    let parsed = serde_json::from_slice::<Value>(body).ok();
-    match parsed {
-        Some(Value::Object(object)) => {
-            let Some(errors) = parse_errors(&object) else {
-                return Err(GraphQlReason::Encode);
-            };
-            let has_errors_field = object.contains_key("errors");
-            let data = object.get("data").cloned();
-            if !errors.is_empty() || (has_errors_field && data.is_none()) || status >= 400 {
-                return Err(GraphQlReason::Response {
-                    status: i64::from(status),
-                    errors,
-                    data,
-                });
-            }
-            match data {
-                Some(value) if !value.is_null() => Ok(value),
-                _ => Err(GraphQlReason::Encode),
-            }
-        }
-        _ => {
-            if status >= 400 {
-                Err(GraphQlReason::Response {
-                    status: i64::from(status),
-                    errors: Vec::new(),
-                    data: None,
-                })
-            } else {
-                Err(GraphQlReason::Encode)
-            }
-        }
+    let is_ok = (200..300).contains(&status);
+    let status = i64::from(status);
+    let transport = GraphQlReason::Transport {
+        status: Some(status),
+    };
+    let Ok(body) = serde_json::from_slice::<Value>(body) else {
+        return Err(transport);
+    };
+    let (data, errors) = (body.get("data"), body.get("errors"));
+    let is_graphql = (data.is_some() || errors.is_some())
+        && errors.is_none_or(Value::is_array)
+        && data.is_none_or(|data| data.is_null() || data.is_object());
+    if !is_graphql && !is_ok {
+        return Err(transport);
     }
+    let errors: Option<Vec<GraphQlError>> = match errors {
+        None => Some(Vec::new()),
+        Some(errors) => {
+            (errors.as_array()).and_then(|errors| errors.iter().map(parse_error).collect())
+        }
+    };
+    let has_valid_extensions = body.get("extensions").is_none_or(Value::is_object);
+    let Some(errors) = errors.filter(|_| body.is_object() && has_valid_extensions) else {
+        return Err(GraphQlReason::Decode);
+    };
+    if !errors.is_empty() {
+        return Err(GraphQlReason::Response {
+            status,
+            errors,
+            data: data.cloned(),
+        });
+    }
+    if !is_ok {
+        return Err(transport);
+    }
+    (data.filter(|data| !data.is_null()).cloned()).ok_or(GraphQlReason::Decode)
 }
 
 #[derive(Clone)]
@@ -590,8 +591,8 @@ impl ExpoApi {
         }
     }
 
-    fn encode_error(&self, operation: &str) -> ExpoApiError {
-        to_expo_api_error(operation, &self.credential, GraphQlReason::Encode)
+    fn decode_error(&self, operation: &str) -> ExpoApiError {
+        to_expo_api_error(operation, &self.credential, GraphQlReason::Decode)
     }
 
     pub async fn viewer(&self) -> Result<ExpoViewer, ExpoApiError> {
@@ -600,7 +601,7 @@ impl ExpoApi {
             .call(operation, T3_EXPO_VIEWER_QUERY, json!({}))
             .await?;
         let Some(actor_value) = data.get("meActor") else {
-            return Err(self.encode_error(operation));
+            return Err(self.decode_error(operation));
         };
         if actor_value.is_null() {
             return Err(ExpoApiError {
@@ -611,27 +612,27 @@ impl ExpoApi {
             });
         }
         let Some(actor) = actor_value.as_object() else {
-            return Err(self.encode_error(operation));
+            return Err(self.decode_error(operation));
         };
         let Some(typename) = actor.get("__typename").and_then(Value::as_str) else {
-            return Err(self.encode_error(operation));
+            return Err(self.decode_error(operation));
         };
         let name = if actor.contains_key("username") {
             match actor.get("username").and_then(Value::as_str) {
                 Some(username) => username.to_string(),
-                None => return Err(self.encode_error(operation)),
+                None => return Err(self.decode_error(operation)),
             }
         } else if actor.contains_key("firstName") {
             match actor.get("firstName") {
                 Some(Value::String(first_name)) => first_name.clone(),
                 Some(Value::Null) | None => typename.to_string(),
-                Some(_) => return Err(self.encode_error(operation)),
+                Some(_) => return Err(self.decode_error(operation)),
             }
         } else {
             typename.to_string()
         };
         let Some(accounts) = actor.get("accounts").and_then(Value::as_array) else {
-            return Err(self.encode_error(operation));
+            return Err(self.decode_error(operation));
         };
         let mut apps = Vec::new();
         for account in accounts {
@@ -640,17 +641,17 @@ impl ExpoApi {
                 .and_then(|paginated| paginated.get("edges"))
                 .and_then(Value::as_array)
             else {
-                return Err(self.encode_error(operation));
+                return Err(self.decode_error(operation));
             };
             for edge in edges {
                 let Some(node) = edge.get("node") else {
-                    return Err(self.encode_error(operation));
+                    return Err(self.decode_error(operation));
                 };
                 let (Some(id), Some(full_name)) = (
                     node.get("id").and_then(Value::as_str),
                     node.get("fullName").and_then(Value::as_str),
                 ) else {
-                    return Err(self.encode_error(operation));
+                    return Err(self.decode_error(operation));
                 };
                 apps.push(EasApp {
                     id: id.to_string(),
@@ -689,7 +690,7 @@ impl ExpoApi {
         data.pointer("/deviceRunSession/createDeviceRunSession/id")
             .and_then(Value::as_str)
             .map(str::to_string)
-            .ok_or_else(|| self.encode_error(operation))
+            .ok_or_else(|| self.decode_error(operation))
     }
 
     pub async fn session(&self, id: &str) -> Result<EasSession, ExpoApiError> {
@@ -703,9 +704,9 @@ impl ExpoApi {
             .await?;
         to_session(
             data.pointer("/deviceRunSessions/byId")
-                .ok_or_else(|| self.encode_error(operation))?,
+                .ok_or_else(|| self.decode_error(operation))?,
         )
-        .ok_or_else(|| self.encode_error(operation))
+        .ok_or_else(|| self.decode_error(operation))
     }
 
     pub async fn active_sessions(
@@ -727,23 +728,23 @@ impl ExpoApi {
             .pointer("/app/byId/deviceRunSessionsPaginated/edges")
             .and_then(Value::as_array)
         else {
-            return Err(self.encode_error(operation));
+            return Err(self.decode_error(operation));
         };
         let mut sessions = Vec::with_capacity(edges.len());
         for edge in edges {
             let Some(node) = edge.get("node") else {
-                return Err(self.encode_error(operation));
+                return Err(self.decode_error(operation));
             };
             let Some(id) = node.get("id").and_then(Value::as_str) else {
-                return Err(self.encode_error(operation));
+                return Err(self.decode_error(operation));
             };
             let Some(status) = node.get("status").and_then(Value::as_str) else {
-                return Err(self.encode_error(operation));
+                return Err(self.decode_error(operation));
             };
             let name = match node.get("name") {
                 Some(Value::String(name)) => Some(name.clone()),
                 Some(Value::Null) => None,
-                _ => return Err(self.encode_error(operation)),
+                _ => return Err(self.decode_error(operation)),
             };
             sessions.push(NodeDeviceRunSession {
                 id: id.to_string(),
@@ -766,7 +767,7 @@ impl ExpoApi {
         data.pointer("/deviceRunSession/ensureDeviceRunSessionStopped/status")
             .and_then(Value::as_str)
             .map(str::to_string)
-            .ok_or_else(|| self.encode_error(operation))
+            .ok_or_else(|| self.decode_error(operation))
     }
 }
 
@@ -950,6 +951,8 @@ mod tests {
             requests[0].body.as_ref().unwrap()["variables"]["id"],
             json!("session-1")
         );
+        let query = requests[0].body.as_ref().unwrap()["query"].as_str();
+        assert!(query.unwrap().contains("remoteConfig { __typename "));
         assert_eq!(session.status, "IN_PROGRESS");
         let endpoints = session.endpoints.unwrap();
         assert_eq!(endpoints.agent_device.url, "https://agent.test");
@@ -1066,5 +1069,74 @@ mod tests {
                 Some(false),
             ]
         );
+    }
+
+    // Not in the TypeScript tests: the rows its comment on `rejected` describes. Only a refusal
+    // frees a simulator slot, so an answer that says nothing about the mutation must not be one.
+    #[tokio::test]
+    async fn an_answer_that_cannot_be_read_is_not_a_refusal() {
+        for (status, body, detail, rejected, known_status) in [
+            (
+                200,
+                "not json",
+                "unexpected response (HTTP 200)",
+                false,
+                Some(200),
+            ),
+            (
+                404,
+                "not json",
+                "unexpected response (HTTP 404)",
+                true,
+                Some(404),
+            ),
+            (
+                502,
+                "not json",
+                "unexpected response (HTTP 502)",
+                false,
+                Some(502),
+            ),
+            (200, "[]", "unexpected response", false, None),
+            (200, "{}", "unexpected response", false, None),
+            (200, r#"{"data":null}"#, "unexpected response", false, None),
+            (200, r#"{"data":{}}"#, "unexpected response", false, None),
+            (200, r#"{"errors":[]}"#, "unexpected response", false, None),
+            (
+                200,
+                r#"{"errors":"Throttled"}"#,
+                "unexpected response",
+                false,
+                None,
+            ),
+            (
+                200,
+                r#"{"errors":[{}]}"#,
+                "unexpected response",
+                false,
+                None,
+            ),
+            (
+                429,
+                r#"{"errors":"Throttled"}"#,
+                "unexpected response (HTTP 429)",
+                true,
+                Some(429),
+            ),
+            (
+                200,
+                r#"{"errors":[{"message":"Odd","extensions":{"errorType":null}}]}"#,
+                "Odd",
+                false,
+                Some(200),
+            ),
+        ] {
+            let api = make_expo_api(static_http(status, body), eas_login_credential());
+            let error = api.stop("session-1").await.expect_err("failed stop");
+            let name = format!("{status} {body}");
+            assert_eq!(error.detail.as_deref(), Some(detail), "{name}");
+            assert_eq!(error.rejected, Some(rejected), "{name}");
+            assert_eq!(error.status, known_status, "{name}");
+        }
     }
 }
