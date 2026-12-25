@@ -1,4 +1,4 @@
-#![allow(dead_code, clippy::type_complexity)]
+#![allow(dead_code, clippy::result_large_err, clippy::type_complexity)]
 
 //! Port of `apps/server/src/triage/TriageService.ts` (217 lines).
 //!
