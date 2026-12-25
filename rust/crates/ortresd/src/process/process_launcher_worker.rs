@@ -704,8 +704,8 @@ pub mod linux {
             }
         }
 
-        /// Sees each message with the helper's pid; `None` withholds it from the launcher.
-        type Intercept = Arc<dyn Fn(i64, WorkerMessage) -> Option<WorkerMessage> + Send + Sync>;
+        /// Sees each message with the helper's pid, and answers what the launcher gets now.
+        type Intercept = Arc<dyn Fn(i64, WorkerMessage) -> Vec<WorkerMessage> + Send + Sync>;
 
         /// The real host, running the helper from this test binary.
         struct TestHost {
@@ -728,7 +728,7 @@ pub mod linux {
                     command,
                     Arc::new(move |message| {
                         let pid = helper.get().copied().unwrap_or_default();
-                        if let Some(message) = intercept(pid, message) {
+                        for message in intercept(pid, message) {
                             on(message);
                         }
                     }),
@@ -770,7 +770,7 @@ pub mod linux {
 
         fn launcher() -> ProcessLauncher {
             launcher_with(
-                Some(Arc::new(|_, message| Some(message))),
+                Some(Arc::new(|_, message| vec![message])),
                 SPAWN_REPLY_TIMEOUT,
             )
         }
@@ -1055,10 +1055,14 @@ pub mod linux {
                     if is_pipe && !paused.swap(true, Ordering::SeqCst) {
                         assert!(kill(helper, "SIGSTOP"));
                         reached.notify_one();
-                        return Some(message);
+                        return vec![message];
                     }
                     let is_closed = matches!(&message, WorkerMessage::Closed);
-                    (is_closed || !paused.load(Ordering::SeqCst)).then_some(message)
+                    if is_closed || !paused.load(Ordering::SeqCst) {
+                        vec![message]
+                    } else {
+                        Vec::new()
+                    }
                 });
                 let launcher = launcher_with(Some(intercept), SPAWN_REPLY_TIMEOUT);
                 let script = r#"exec 3>"$0"; echo ready >&3; exec sleep 1000"#;
@@ -1081,12 +1085,12 @@ pub mod linux {
         async fn fails_a_command_whose_output_pipe_never_arrives() {
             within(async {
                 let intercept: Intercept = Arc::new(|_, message| {
-                    Some(match message {
+                    vec![match message {
                         WorkerMessage::Message(event @ LauncherEvent::Stdio { fd: 1, .. }, _) => {
                             WorkerMessage::Message(event, None)
                         }
                         message => message,
-                    })
+                    }]
                 });
                 let launcher = launcher_with(Some(intercept), SPAWN_REPLY_TIMEOUT);
                 let child = run(&launcher, "echo", &["output"]).await;
@@ -1098,10 +1102,44 @@ pub mod linux {
             .await;
         }
 
+        // The server can read all of a short command's messages at once, before the caller runs.
+        #[tokio::test]
+        async fn keeps_the_output_of_a_command_that_exits_before_its_caller_runs() {
+            within(async {
+                let held = Mutex::new(Vec::new());
+                let intercept: Intercept = Arc::new(move |_, message| {
+                    let mut held = lock(&held);
+                    let is_running = matches!(
+                        &message,
+                        WorkerMessage::Message(
+                            LauncherEvent::Pid { .. }
+                                | LauncherEvent::Stdio { .. }
+                                | LauncherEvent::Spawn { .. },
+                            _
+                        )
+                    );
+                    held.push(message);
+                    if is_running {
+                        Vec::new()
+                    } else {
+                        std::mem::take(&mut *held)
+                    }
+                });
+                // The launcher hears nothing until the exit, however long that takes.
+                let launcher = launcher_with(Some(intercept), Duration::from_secs(3600));
+                let first = run(&launcher, "echo", &["first"]).await;
+                assert_eq!(first.exited().await, Ok((Some(0), None)));
+                // Lets everything the first exit started run.
+                assert_eq!(output_of(&launcher, "echo", &["second"]).await, "second");
+                assert_eq!(read_all(&*first.stdio(1).unwrap()).await, "first\n");
+            })
+            .await;
+        }
+
         #[tokio::test]
         async fn replaces_a_helper_that_stops_answering() {
             within(async {
-                let intercept: Intercept = Arc::new(|_, message| Some(message));
+                let intercept: Intercept = Arc::new(|_, message| vec![message]);
                 let launcher = launcher_with(Some(intercept), Duration::from_secs(2));
                 let helper = parent_pid(&launcher).await;
                 assert_eq!(launcher.current_pid(), Some(helper));
@@ -1130,7 +1168,7 @@ pub mod linux {
                         // Holds the test's one thread past the reply deadline, as load does.
                         std::thread::sleep(Duration::from_secs(3));
                     }
-                    Some(message)
+                    vec![message]
                 });
                 let launcher = launcher_with(Some(intercept), Duration::from_secs(2));
                 let first = parent_pid(&launcher).await;
