@@ -14,6 +14,7 @@
 //! It also applies `.ignore` files to watched changes, where this crate asks only git.
 //! `None` from any function here hands the request back to Node.
 
+mod catch_up;
 pub mod contents;
 
 use crate::git;
@@ -33,7 +34,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::time::Instant;
 
 /// `WORKSPACE_INDEX_IDLE_TTL` in WorkspaceSearchIndex.ts.
@@ -840,6 +841,9 @@ struct Index {
     links: Mutex<LinkState>,
     watch: Arc<WatchShared>,
     watch_id: Mutex<Option<WatchId>>,
+    /// True once what changed before the watch is listed; closed if that was given up.
+    #[cfg_attr(not(test), allow(dead_code))]
+    caught_up: tokio::sync::watch::Receiver<bool>,
 }
 
 impl Drop for Index {
@@ -868,34 +872,23 @@ impl Drop for PickerOwner {
 impl Index {
     /// `WorkspaceSearchIndex.make` for the "paths" variant.
     async fn create(git: &str, cwd: &str) -> Option<Arc<Index>> {
-        let picker = SharedFilePicker::default();
-        let base_path = cwd.to_string();
-        let shared = picker.clone();
-        tokio::task::spawn_blocking(move || {
-            FilePicker::new_with_shared_state(
-                shared,
-                SharedFrecency::default(),
-                FilePickerOptions {
-                    base_path,
-                    enable_mmap_cache: false,
-                    enable_content_indexing: false,
-                    watch: true,
-                    mode: FFFMode::Neovim,
-                    cache_budget: None,
-                    follow_symlinks: false,
-                    enable_fs_root_scanning: false,
-                    enable_home_dir_scanning: false,
-                    git_recency: Default::default(),
-                },
-            )
-        })
-        .await
-        .ok()?
-        .ok()?;
+        let walked_since = SystemTime::now();
+        let picker = start_picker(cwd, false, true).await?;
+        Index::adopt(git, cwd, picker, walked_since, true).await
+    }
+
+    /// The index over a picker that has been asked to walk `cwd` since `walked_since`.
+    async fn adopt(
+        git: &str,
+        cwd: &str,
+        picker: SharedFilePicker,
+        walked_since: SystemTime,
+        wait_for_scan: bool,
+    ) -> Option<Arc<Index>> {
         // Dropped on any early return below, which hands the search back to Node.
         let owner = PickerOwner(picker.clone());
         let ignored = Ignored::load(git, cwd).await;
-        let initial_scan_timed_out = !wait_for_index_ready(&picker).await?;
+        let initial_scan_timed_out = wait_for_scan && !wait_for_index_ready(&picker).await?;
         let real_cwd = cwd.to_string();
         let root = tokio::task::spawn_blocking(move || {
             ortres_fs::read_file::node_realpath(&real_cwd).unwrap_or(real_cwd)
@@ -910,6 +903,7 @@ impl Index {
             ignored_changed: tokio::sync::Notify::new(),
             closed: AtomicBool::new(false),
         });
+        let (done, caught_up) = tokio::sync::watch::channel(false);
         let index = Arc::new(Index {
             git: git.to_string(),
             cwd: cwd.to_string(),
@@ -921,8 +915,14 @@ impl Index {
             links: Mutex::new(LinkState::default()),
             watch,
             watch_id: Mutex::new(None),
+            caught_up,
         });
         tokio::spawn(reload_ignored_on_change(Arc::downgrade(&index)));
+        tokio::spawn(catch_up::catch_up(
+            Arc::downgrade(&index),
+            walked_since,
+            done,
+        ));
         index.ensure_watching().await;
         Some(index)
     }
@@ -1424,6 +1424,35 @@ async fn reload_ignored_on_change(index: Weak<Index>) {
     }
 }
 
+/// Asks fff to walk `cwd`; with `watch`, it watches the folder once the walk is over.
+async fn start_picker(cwd: &str, content_index: bool, watch: bool) -> Option<SharedFilePicker> {
+    let picker = SharedFilePicker::default();
+    let base_path = cwd.to_string();
+    let shared = picker.clone();
+    tokio::task::spawn_blocking(move || {
+        FilePicker::new_with_shared_state(
+            shared,
+            SharedFrecency::default(),
+            FilePickerOptions {
+                base_path,
+                enable_mmap_cache: false,
+                enable_content_indexing: content_index,
+                watch,
+                mode: FFFMode::Neovim,
+                cache_budget: None,
+                follow_symlinks: false,
+                enable_fs_root_scanning: false,
+                enable_home_dir_scanning: false,
+                git_recency: Default::default(),
+            },
+        )
+    })
+    .await
+    .ok()?
+    .ok()?;
+    Some(picker)
+}
+
 /// `waitForIndexReady`: `Some(false)` when the scan outlasts `SCAN_TIMEOUT`.
 async fn wait_for_index_ready(picker: &SharedFilePicker) -> Option<bool> {
     let deadline = Instant::now() + SCAN_TIMEOUT;
@@ -1687,13 +1716,14 @@ impl IgnoreFileDecider {
     }
 }
 
-/// `listGitIgnored`: each repository answers for the links it owns.
-async fn list_git_ignored(
+/// `git check-ignore` over entries of one repository: those it ignores, or `None` when git
+/// cannot answer.
+async fn check_ignore(
     git: &str,
     cwd: &str,
     repository: &str,
     entries: &[Entry],
-) -> Vec<String> {
+) -> Option<Vec<String>> {
     let mut stdin = Vec::new();
     for entry in entries {
         let relative = if repository.is_empty() {
@@ -1724,27 +1754,10 @@ async fn list_git_ignored(
     )
     .await;
     if run.as_ref().is_some_and(|run| run.code == Some(1)) {
-        return Vec::new();
+        return Some(Vec::new());
     }
-    let Some(run) = run.filter(|run| run.code == Some(0) && !run.stdout_truncated) else {
-        // Outside git no rules apply; any other failure hides the repository's links.
-        let inside = git::exited(
-            git,
-            &["rev-parse", "--git-dir"],
-            &repository_cwd,
-            None,
-            GIT_TIMEOUT,
-            GIT_MAX_OUTPUT,
-        )
-        .await
-        .is_some_and(|run| run.code == Some(0));
-        return if inside {
-            entries.iter().map(|entry| entry.path.clone()).collect()
-        } else {
-            Vec::new()
-        };
-    };
-    String::from_utf8_lossy(&run.stdout)
+    let run = run.filter(|run| run.code == Some(0) && !run.stdout_truncated)?;
+    let ignored = String::from_utf8_lossy(&run.stdout)
         .split('\0')
         .filter(|path| !path.is_empty())
         .map(|path| {
@@ -1755,7 +1768,37 @@ async fn list_git_ignored(
                 format!("{repository}/{relative}")
             }
         })
-        .collect()
+        .collect();
+    Some(ignored)
+}
+
+/// `listGitIgnored`: each repository answers for the links it owns.
+async fn list_git_ignored(
+    git: &str,
+    cwd: &str,
+    repository: &str,
+    entries: &[Entry],
+) -> Vec<String> {
+    if let Some(ignored) = check_ignore(git, cwd, repository, entries).await {
+        return ignored;
+    }
+    // Outside git no rules apply; any other failure hides the repository's links.
+    let repository_cwd = resolve(&[cwd, repository]);
+    let inside = git::exited(
+        git,
+        &["rev-parse", "--git-dir"],
+        &repository_cwd,
+        None,
+        GIT_TIMEOUT,
+        GIT_MAX_OUTPUT,
+    )
+    .await
+    .is_some_and(|run| run.code == Some(0));
+    if inside {
+        entries.iter().map(|entry| entry.path.clone()).collect()
+    } else {
+        Vec::new()
+    }
 }
 
 /// `findNestedWorktreeFiles`: the index skips gitignored folders where worktrees often live,

@@ -4,22 +4,19 @@
 //! or where git cannot search. `None` hands the request back to Node.
 
 use super::{
-    IgnoreFileDecider, Ignored, Index, Indexes, Kind, LinkState, PickerOwner, Slot, WatchShared,
-    is_ignored_path, js_trim, release_when_idle, reload_ignored_on_change, to_posix,
-    wait_for_index_ready,
+    IgnoreFileDecider, Index, Indexes, Kind, Slot, is_ignored_path, js_trim, release_when_idle,
+    start_picker, to_posix, wait_for_index_ready,
 };
 use crate::git::{Collect, collect};
 use crate::ignore_patterns::IgnoreDecision;
-use fff_search::file_picker::FilePicker;
+use fff_search::SharedFilePicker;
 use fff_search::grep::{GrepMode, GrepSearchOptions, parse_grep_query};
-use fff_search::{FFFMode, FilePickerOptions, SharedFilePicker, SharedFrecency};
 use regex::{Regex, RegexBuilder};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
+use std::time::{Duration, Instant, SystemTime};
 
 const TIME_BUDGET: Duration = Duration::from_millis(250);
 /// How long to look for a visible hit past the limit before leaving the answer to Node.
@@ -70,7 +67,7 @@ pub struct Contents {
 /// The per-workspace content indexes, apart from the path indexes as in Node.
 #[derive(Default)]
 pub struct ContentIndexes {
-    indexes: Arc<Indexes>,
+    pub(super) indexes: Arc<Indexes>,
     /// Indexes whose content was once complete; later rescans do not bring git back.
     ready: Mutex<HashMap<String, Weak<Index>>>,
 }
@@ -152,60 +149,9 @@ impl ContentIndexes {
 /// `WorkspaceSearchIndex.make` for the "content" variant, which does not wait for the
 /// scan: the content index reads every file.
 async fn create_index(git: &str, cwd: &str) -> Option<Arc<Index>> {
-    let picker = SharedFilePicker::default();
-    let base_path = cwd.to_string();
-    let shared = picker.clone();
-    tokio::task::spawn_blocking(move || {
-        FilePicker::new_with_shared_state(
-            shared,
-            SharedFrecency::default(),
-            FilePickerOptions {
-                base_path,
-                enable_mmap_cache: false,
-                enable_content_indexing: true,
-                watch: true,
-                mode: FFFMode::Neovim,
-                cache_budget: None,
-                follow_symlinks: false,
-                enable_fs_root_scanning: false,
-                enable_home_dir_scanning: false,
-                git_recency: Default::default(),
-            },
-        )
-    })
-    .await
-    .ok()?
-    .ok()?;
-    let owner = PickerOwner(picker.clone());
-    let ignored = Ignored::load(git, cwd).await;
-    let real_cwd = cwd.to_string();
-    let root = tokio::task::spawn_blocking(move || {
-        ortres_fs::read_file::node_realpath(&real_cwd).unwrap_or(real_cwd)
-    })
-    .await
-    .ok()?;
-    let index = Arc::new(Index {
-        git: git.to_string(),
-        cwd: cwd.to_string(),
-        root: root.clone(),
-        picker,
-        _owner: owner,
-        initial_scan_timed_out: false,
-        ignored: RwLock::new(Arc::new(ignored)),
-        links: Mutex::new(LinkState::default()),
-        watch: Arc::new(WatchShared {
-            cwd: cwd.to_string(),
-            root,
-            link_scan_stale: AtomicBool::new(false),
-            known_link_paths: Mutex::new(Arc::new(HashSet::new())),
-            ignored_changed: tokio::sync::Notify::new(),
-            closed: AtomicBool::new(false),
-        }),
-        watch_id: Mutex::new(None),
-    });
-    tokio::spawn(reload_ignored_on_change(Arc::downgrade(&index)));
-    index.ensure_watching().await;
-    Some(index)
+    let walked_since = SystemTime::now();
+    let picker = start_picker(cwd, true, true).await?;
+    Index::adopt(git, cwd, picker, walked_since, false).await
 }
 
 /// `ProjectSearchContentsInput` as its schema decodes it; only `cwd` is trimmed.
