@@ -216,7 +216,7 @@ pub fn resolve_bound_endpoints(
             .and_then(|address| {
                 (is_advertisable_address(address)
                     || (address.parse::<Ipv6Addr>().is_ok() && is_tailnet_host(address)))
-                    .then(|| address.to_owned())
+                .then(|| address.to_owned())
             })
             .into_iter()
             .collect()
@@ -341,10 +341,9 @@ pub struct DirectEndpoints {
 impl DirectEndpoints {
     async fn resolve_tailscale_serve_endpoint(&self) -> Option<String> {
         let state = &self.state;
-        let status =
-            read_tailscale_status(Arc::clone(&state.host.spawner), &state.host.platform)
-                .await
-                .ok()?;
+        let status = read_tailscale_status(Arc::clone(&state.host.spawner), &state.host.platform)
+            .await
+            .ok()?;
         let magic_dns_name = status.magic_dns_name?;
         let http_base_url = build_tailscale_https_base_url(
             &magic_dns_name,
@@ -364,14 +363,13 @@ impl DirectEndpoints {
     pub async fn resolve_available(&self) -> Vec<ServerGetConfigSuccessDirectEndpointsItem> {
         let state = &self.state;
         let interfaces = (state.host.network_interfaces)();
-        let isolated_bridges = if state.host.platform == "linux"
-            && is_wildcard_host(state.config.host.as_deref())
-        {
-            let names: Vec<String> = interfaces.keys().cloned().collect();
-            Some(read_isolated_linux_bridges(&names, SYSFS_NET).await)
-        } else {
-            None
-        };
+        let isolated_bridges =
+            if state.host.platform == "linux" && is_wildcard_host(state.config.host.as_deref()) {
+                let names: Vec<String> = interfaces.keys().cloned().collect();
+                Some(read_isolated_linux_bridges(&names, SYSFS_NET).await)
+            } else {
+                None
+            };
         let on_cloud_vm = match &state.on_cloud_vm {
             Some(cell) => *cell.get_or_init(probe_cloud_metadata).await,
             None => false,
@@ -646,7 +644,10 @@ mod tests {
         interfaces.insert("docker0".to_string(), virtual_interface("172.17.0.1"));
         interfaces.insert("br-3f2a1b".to_string(), virtual_interface("172.18.0.1"));
         interfaces.insert("virbr0".to_string(), virtual_interface("192.168.122.1"));
-        interfaces.insert("vEthernet (WSL)".to_string(), virtual_interface("172.24.0.1"));
+        interfaces.insert(
+            "vEthernet (WSL)".to_string(),
+            virtual_interface("172.24.0.1"),
+        );
         interfaces.insert("bridge100".to_string(), virtual_interface("192.168.64.1"));
         interfaces.insert("vmbr0".to_string(), virtual_interface("192.168.1.20"));
         interfaces.insert("fhciowner".to_string(), virtual_interface("10.221.0.1"));
@@ -670,12 +671,18 @@ mod tests {
     #[test]
     fn skips_nixos_container_and_systemd_nspawn_veths_which_only_this_machine_reaches() {
         let mut interfaces = base_interfaces();
-        interfaces.insert("ve-jellyfin".to_string(), virtual_interface("192.168.53.193"));
+        interfaces.insert(
+            "ve-jellyfin".to_string(),
+            virtual_interface("192.168.53.193"),
+        );
         interfaces.insert(
             "ve-qbittorrent".to_string(),
             virtual_interface("192.168.55.225"),
         );
-        interfaces.insert("vb-jellyfin".to_string(), virtual_interface("192.168.100.1"));
+        interfaces.insert(
+            "vb-jellyfin".to_string(),
+            virtual_interface("192.168.100.1"),
+        );
         interfaces.insert("vz-machine".to_string(), virtual_interface("192.168.101.1"));
         assert_eq!(
             resolve_for("linux", "0.0.0.0", &interfaces, None, None),
@@ -847,10 +854,18 @@ mod tests {
         for dir in dirs {
             std::fs::create_dir_all(format!("{root_path}/{dir}")).expect("create dir");
         }
-        let names: Vec<String> = ["eth0", "bond0", "veth1", "br0", "vmbr0", "fhciowner", "virbr0"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
+        let names: Vec<String> = [
+            "eth0",
+            "bond0",
+            "veth1",
+            "br0",
+            "vmbr0",
+            "fhciowner",
+            "virbr0",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
         let mut isolated: Vec<String> = read_isolated_linux_bridges(&names, &root_path)
             .await
             .into_iter()
@@ -1036,10 +1051,7 @@ mod tests {
         finish_revalidation_tx.send_replace(true);
         let revalidated = revalidating.await.expect("revalidating task");
         assert_eq!(summarize(&revalidated), vec![bound.clone()]);
-        assert_eq!(
-            summarize(&service.resolve_available().await),
-            vec![bound]
-        );
+        assert_eq!(summarize(&service.resolve_available().await), vec![bound]);
     }
 
     #[tokio::test]
