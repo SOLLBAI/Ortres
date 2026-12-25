@@ -135,10 +135,10 @@ pub type MakeCodexManagedRuntime = Arc<
 >;
 
 /// `Effect.scoped`: closes the scope however its user ends.
-struct Scoped(ProviderAuthScope);
+pub(crate) struct Scoped(pub(crate) ProviderAuthScope);
 
 impl Scoped {
-    fn make() -> Self {
+    pub(crate) fn make() -> Self {
         Self(ProviderAuthScope::make())
     }
 }

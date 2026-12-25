@@ -6,6 +6,8 @@
 //! `makeCodexChatGptAuth`. The rest of the flow (`authenticate`, `access`, `logout`,
 //! `controller`, `reconnectProfile`, `exportProfile`, `importProfile`) is part 2.
 
+pub mod address;
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -20,8 +22,8 @@ use tokio::sync::Semaphore;
 
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::codex_chat_gpt_session_lock::{WithChatGptSessionLockError, with_chat_gpt_session_lock};
+use crate::environment::server_environment::ServerEnvironmentIdentity;
 use crate::provider::provider_credential_store::{self, ProviderCredentialStore};
-use crate::server_environment::ServerEnvironmentIdentity;
 
 const RESOURCE: &str = "https://api.openai.com/v1";
 const REQUIRED_SCOPE: &str = "chatgpt.tokens.use.direct";
@@ -415,7 +417,7 @@ pub fn profile_method_id(client_id: &str) -> String {
 
 /// `decodeKeySet`.
 pub fn decode_key_set(raw: &Value) -> Result<KeySet, String> {
-    let Some(items) = raw.as_array() else {
+    let Some(items) = raw.get("keys").and_then(Value::as_array) else {
         return Err(invalid());
     };
     let mut keys = Vec::with_capacity(items.len());
@@ -1311,11 +1313,11 @@ mod tests {
         );
         assert!(decode_discovery_effect(&json!({"issuer": 1})).is_err());
 
-        let keys = json!([{"kty": "RSA", "kid": "test", "alg": "RS256", "use": "sig", "n": "abc", "e": "AQAB"}]);
+        let keys = json!({"keys": [{"kty": "RSA", "kid": "test", "alg": "RS256", "use": "sig", "n": "abc", "e": "AQAB"}]});
         let decoded = decode_key_set(&keys).expect("key set");
         assert_eq!(decoded.keys.len(), 1);
         assert_eq!(decoded.keys[0]["kid"], json!("test"));
-        assert!(decode_key_set(&json!([{"kty": "RSA"}])).is_err());
+        assert!(decode_key_set(&json!({"keys": [{"kty": "RSA"}]})).is_err());
         assert!(decode_key_set(&json!({})).is_err());
     }
 

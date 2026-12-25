@@ -8,10 +8,11 @@
 //! fails when the name already exists. Names come from outside the server, so one with a
 //! path separator or NUL is refused.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// `SecretStoreError` union in `apps/server/src/auth/ServerSecretStore.ts`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,6 +182,8 @@ fn join_secret_name(name: &str) -> String {
 /// `ServerSecretStore` service: the secrets directory and its operations.
 pub struct ServerSecretStore {
     directory: PathBuf,
+    /// Set when the secrets live here and never reach the disk.
+    memory: Option<Mutex<HashMap<String, Vec<u8>>>>,
     empty_secret_repair: Mutex<()>,
 }
 
@@ -199,8 +202,24 @@ impl ServerSecretStore {
         })?;
         Ok(Self {
             directory,
+            memory: None,
             empty_secret_repair: Mutex::new(()),
         })
+    }
+
+    /// `ServerSecretStore.of` over a `Map`, as `CodexChatGptHandoff.ts` makes. Its directory is
+    /// empty: no other process can reach these secrets.
+    pub fn in_memory() -> Self {
+        Self {
+            directory: PathBuf::new(),
+            memory: Some(Mutex::default()),
+            empty_secret_repair: Mutex::new(()),
+        }
+    }
+
+    fn memory(&self) -> Option<MutexGuard<'_, HashMap<String, Vec<u8>>>> {
+        let memory = self.memory.as_ref()?;
+        Some(memory.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     pub fn directory(&self) -> &Path {
@@ -220,6 +239,9 @@ impl ServerSecretStore {
 
     pub fn get(&self, name: &str) -> Result<Option<Vec<u8>>, SecretStoreError> {
         let secret_path = self.resolve_secret_path(name)?;
+        if let Some(memory) = self.memory() {
+            return Ok(memory.get(name).cloned());
+        }
         match fs::read(&secret_path) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
@@ -232,6 +254,10 @@ impl ServerSecretStore {
 
     pub fn set(&self, name: &str, value: &[u8]) -> Result<(), SecretStoreError> {
         let secret_path = self.resolve_secret_path(name)?;
+        if let Some(mut memory) = self.memory() {
+            memory.insert(name.to_owned(), value.to_owned());
+            return Ok(());
+        }
         self.set_at(name, &secret_path, value)
     }
 
@@ -257,6 +283,17 @@ impl ServerSecretStore {
     /// synced before the link.
     pub fn create(&self, name: &str, value: &[u8]) -> Result<(), SecretStoreError> {
         let secret_path = self.resolve_secret_path(name)?;
+        if let Some(mut memory) = self.memory() {
+            if memory.contains_key(name) {
+                return Err(SecretStoreError::Persist {
+                    resource: format!("secret {name}"),
+                    cause: "the secret exists".to_owned(),
+                    already_exists: true,
+                });
+            }
+            memory.insert(name.to_owned(), value.to_owned());
+            return Ok(());
+        }
         self.create_at(name, &secret_path, value)
     }
 
@@ -334,6 +371,10 @@ impl ServerSecretStore {
 
     pub fn remove(&self, name: &str) -> Result<(), SecretStoreError> {
         let secret_path = self.resolve_secret_path(name)?;
+        if let Some(mut memory) = self.memory() {
+            memory.remove(name);
+            return Ok(());
+        }
         match fs::remove_file(&secret_path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
@@ -405,6 +446,23 @@ mod tests {
             Some(b"second".to_vec())
         );
         assert!(temp_entries(&store).is_empty());
+    }
+
+    #[test]
+    fn an_in_memory_store_answers_like_a_directory_and_names_none() {
+        let store = ServerSecretStore::in_memory();
+        assert_eq!(store.directory(), Path::new(""));
+        assert_eq!(store.get("token").expect("get missing"), None);
+        store.create("token", b"first").expect("create");
+        let taken = store.create("token", b"second").expect_err("taken");
+        assert!(taken.is_secret_already_exists());
+        store.set("token", b"third").expect("set");
+        assert_eq!(store.get("token").expect("get"), Some(b"third".to_vec()));
+        assert!(!Path::new("token.bin").exists());
+        store.remove("token").expect("remove");
+        store.remove("token").expect("remove again");
+        assert_eq!(store.get("token").expect("get removed"), None);
+        store.set("../token", b"value").expect_err("a separator");
     }
 
     #[cfg(unix)]
