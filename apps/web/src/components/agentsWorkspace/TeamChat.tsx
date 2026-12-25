@@ -54,7 +54,14 @@ import { StopAllButton } from "./StopAllButton";
 import { WorkingMembersBar, type WorkingMember } from "./WorkingMembersBar";
 import type { DeputyDecisionPolicy, WorkspaceAgent, WorkspaceMessage } from "./types";
 import { isGroupVisibleMessage, withoutTaskBlocks, workspaceMessageText } from "./groupChat";
-import { activeMention, insertMentionAt, mentionCandidates, routeMention } from "./workspaceChat";
+import {
+  activeMention,
+  insertMentionAt,
+  mentionCandidates,
+  routeMention,
+  routeUserMessage,
+  userMentionsWork,
+} from "./workspaceChat";
 import { agentHarnessLabel } from "./agentModelLabels";
 import {
   handoffsBeforeAnswer,
@@ -289,7 +296,8 @@ export function TeamChat({
     rememberComposerDraft(draftKey, draft);
   }, [draft, draftKey]);
 
-  const mentionTarget = routeMention(draft, members, leader?.id ?? null, pickedMentionId);
+  const canMention = userMentionsWork(leader?.id ?? null);
+  const mentionTarget = routeUserMessage(draft, members, leader?.id ?? null, pickedMentionId);
   const byId = new Map(members.map((member) => [member.id, member]));
   // Work stays in the agent session: the group only shows the request and its one final answer.
   // An agent's reply that only handed work out shows as its hand-off messages, not as a bubble.
@@ -351,8 +359,10 @@ export function TeamChat({
   });
   // Only messages the chat shows can be quoted: a hidden turn's prompt never surfaces in a reply.
   const messageById = new Map(visibleMessages.map((message) => [message.id, message]));
-  const taggedAgent =
-    mentionTarget.mention === null || mentionTarget.targetAgentId === null
+  // Without @, every message is for the lead, so its commands are the ones to offer.
+  const taggedAgent = !canMention
+    ? (leader ?? null)
+    : mentionTarget.mention === null || mentionTarget.targetAgentId === null
       ? null
       : (byId.get(mentionTarget.targetAgentId) ?? null);
 
@@ -457,8 +467,9 @@ export function TeamChat({
   const activeCommandItem = commandItems.find((item) => item.id === activeCommandItemId) ?? null;
 
   const syncMention = (text: string, nextCaret: number) => {
-    const next = activeMention(text, nextCaret);
     setCaret(nextCaret);
+    if (!canMention) return;
+    const next = activeMention(text, nextCaret);
     setTypedMention(next);
     if (next !== null) setHighlight(0);
     setMentionConflict(null);
@@ -548,9 +559,13 @@ export function TeamChat({
                   <T>No messages yet</T>
                 </p>
                 <p className="mt-1 max-w-64 text-3xs leading-relaxed text-muted-foreground">
-                  <T>
-                    Message the team to assign work. Mention an agent with @ to route it directly.
-                  </T>
+                  {canMention ? (
+                    <T>
+                      Message the team to assign work. Mention an agent with @ to route it directly.
+                    </T>
+                  ) : (
+                    <T>Message the team to assign work. The manager hands it to its members.</T>
+                  )}
                 </p>
               </div>
             </div>
@@ -937,8 +952,14 @@ export function TeamChat({
                 ? composerSuggestionOptionId(commandListId, activeCommandItemId)
                 : undefined
             }
-            aria-label={gt("Message team or @ one agent")}
-            placeholder={readOnly ? gt("Read-only") : gt("Message team or @ one agent")}
+            aria-label={canMention ? gt("Message team or @ one agent") : gt("Message the team")}
+            placeholder={
+              readOnly
+                ? gt("Read-only")
+                : canMention
+                  ? gt("Message team or @ one agent")
+                  : gt("Message the team")
+            }
             className="max-h-28 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-xs outline-none placeholder:text-muted-foreground"
             onChange={(event) => {
               const value = event.target.value;

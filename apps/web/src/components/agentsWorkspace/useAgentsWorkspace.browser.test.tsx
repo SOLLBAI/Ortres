@@ -45,6 +45,11 @@ vi.mock("~/state/server", async (importOriginal) => {
     },
   };
 });
+// The queue's own hand-out is switched off for now (see handOut.test.ts); these tests keep it working.
+vi.mock("@ortres/shared/teamWork", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@ortres/shared/teamWork")>()),
+  TEAM_AUTO_HANDOUT: true,
+}));
 vi.mock("~/state/threads", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/threads")>()),
   threadEnvironment: {

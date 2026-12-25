@@ -214,6 +214,7 @@ import {
   returnTeamCards,
   type TeamReturn,
 } from "./teamReturn";
+import type { TeamTaskMark } from "./teamTaskMark";
 import type { TeamSend } from "./teamSend";
 import { withTaskCards } from "./taskCards";
 import { isTeamHeldSinceStart, startupHoldScope, teamStartupHold } from "./teamStartupHold";
@@ -1899,7 +1900,7 @@ export function useAgentsWorkspace(input: {
         input.continuesTaskId !== undefined ||
         input.supersedesTaskId !== undefined ||
         retried !== undefined;
-      const resumes = automated ? null : resumableTask(current, input.agentId);
+      const resumes = automated ? null : resumableTask(current, input.agentId, input.text);
       const resumesTaskId = retried?.handoffTaskId ?? resumes?.id;
       const resumesTask =
         resumesTaskId === undefined
@@ -2482,6 +2483,7 @@ export function useAgentsWorkspace(input: {
         groupId,
         managerId: group.deputyId,
         ops,
+        byUser: true,
         at: nowIso(),
         newId,
         depth: 1,
@@ -2609,6 +2611,8 @@ export function useAgentsWorkspace(input: {
         turnMessageId?: string;
         /** The run wrote nothing, so its turn stays out of the team chat. */
         silent?: boolean;
+        mark?: TeamTaskMark | undefined;
+        unanswered?: boolean;
         /** The run's team_queue_* calls. */
         queueOps?: ReadonlyArray<QueueOp>;
         /** The run's team_cancel calls. */
@@ -2808,6 +2812,8 @@ export function useAgentsWorkspace(input: {
         stoppedGroup !== undefined &&
         outcome.stopRun !== true &&
         outcome.silent !== true &&
+        // It said itself where the task stands.
+        outcome.mark === undefined &&
         !(outcome.sends ?? []).some((send) => sendHandsOutWork(send)) &&
         (outcome.queueOps ?? []).length === 0
       ) {
@@ -2879,6 +2885,8 @@ export function useAgentsWorkspace(input: {
         ...(outcome.workSoFar === undefined ? {} : { workSoFar: outcome.workSoFar }),
         ...(outcome.status === undefined ? {} : { status: outcome.status }),
         ...(outcome.silent === true ? { silent: true } : {}),
+        ...(outcome.unanswered === true ? { unanswered: true } : {}),
+        ...(outcome.mark === undefined ? {} : { mark: outcome.mark }),
         ...(outcome.sends === undefined ? {} : { sends: outcome.sends }),
         ...(outcome.queueOps === undefined ? {} : { queueOps: outcome.queueOps }),
         ...(outcome.overstepped === true ? { overstepped: true } : {}),

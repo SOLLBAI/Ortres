@@ -3,7 +3,13 @@ import { decodeOptions, msg } from "gt-react";
 import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE } from "@ortres/contracts";
 
 import { membersLinkedInWorkflow } from "@ortres/shared/teamPlanning";
-import { findTeamMessageByRef, teamMessageRef, teamSendTasks } from "@ortres/shared/teamWork";
+import {
+  findTeamMessageByRef,
+  namesOtherWork,
+  teamMessageRef,
+  teamSendLineTasks,
+  teamSendTasks,
+} from "@ortres/shared/teamWork";
 import {
   memberHasWorkOut,
   memberHeldAfterFailure,
@@ -38,6 +44,7 @@ import { retireSession } from "./retiredSessions";
 import { takePoolCards } from "./taskCards";
 import { CANCEL_TOOL, runCancels, type TeamCancel } from "./teamCancel";
 import { RETURN_TOOL, runReturns, type TeamReturn } from "./teamReturn";
+import { runTaskMark, type TeamTaskMark } from "./teamTaskMark";
 import { RULE_ADD_TOOL, runRules, teamUserRulesKey, teamUserRulesText } from "./teamUserRules";
 import { mentionedMemberIds } from "./teamChatMentions";
 import { MENTION_ALL, SEND_TOOL, runSends, type TeamSend } from "./teamSend";
@@ -331,12 +338,15 @@ export function isAgentBusy(
 export function resumableTask(
   state: Pick<AgentsWorkspaceState, "tasks">,
   agentId: string,
+  /** The user's message: one that asks for other work leaves the stopped card alone. */
+  message = "",
 ): WorkspaceTask | null {
   const latest = latestTaskOf(state.tasks, agentId);
   if (latest === undefined || latest.assignedBy === undefined || latest.assignedBy === agentId) {
     return null;
   }
   if (latest.status !== "failed" && latest.status !== "stopped") return null;
+  if (namesOtherWork(message, latest)) return null;
   // A manager's take-over finishing did not do the work; only a member finishing it counts.
   const finishedElsewhere = state.tasks.some(
     (task) =>
@@ -480,6 +490,8 @@ function taskLines(text: string): ReadonlyArray<{ readonly name: string; readonl
     return title.length === 0 ? [] : [{ name: task.name, title }];
   });
 }
+
+const teamMemberKey = (name: string) => name.trim().replace(/^@/, "").trim().toLowerCase();
 
 /** A task an agent handed out: a team_send `@name:` line or board card, or a ```tasks line. */
 export interface TeamHandoff {
@@ -776,9 +788,9 @@ export function inboxTurn(
       groupId,
       agentId,
       text: [
-        "[New replies to you; nobody is working, but the queue is stuck]",
+        "[New replies to you; nobody is working, and cards still wait in To do]",
         queue,
-        "No free member may take what is left. Change those tasks with team_queue_edit (`to`, `after`) or take them out with team_queue_remove, or tell the user what is blocking them.",
+        "Nothing goes out by itself: hand out the next cards now, one per free member, in one team_send with `tasks`. If a card cannot go yet, say what blocks it, or take it out with team_queue_remove if nobody needs it.",
       ].join("\n"),
       depth,
       stillWorking: false,
@@ -803,7 +815,7 @@ export function inboxTurn(
       options.worktrees === true
         ? `Members worked in their own git worktrees, each on its own branch, and named it in its reply. Do not merge those branches unless the user asked you to; tell ${target} in one short message how it went, which branch holds each task, and what is left. If you do merge, never settle a conflict by taking one side's whole file (\`git checkout --theirs\` or \`--ours\`): keep both sides' changes, or leave that branch out and say so.`
         : `Tell ${target} how it went in one short message. The replies are in the chat for everyone, so sum up instead of copying them.`,
-      "If something is still missing, hand it out or queue it instead.",
+      "If something is still missing, hand it out instead.",
     ]
       .filter((line) => line.length > 0)
       .join("\n"),
@@ -1062,13 +1074,13 @@ export function teamStatusLines(
   return [
     free.length === 0
       ? "Free now: nobody."
-      : `Free now: ${free.map((name) => `@${name}`).join(", ")}. If there is work worth handing out, give a free member its next task (team_send, or team_queue_add with \`to\`). A member left free is fine when nothing needs it.`,
+      : `Free now: ${free.map((name) => `@${name}`).join(", ")}. If there is work worth handing out, give a free member its next task (team_send). A member left free is fine when nothing needs it.`,
     failed.length === 0
       ? ""
       : `Their last run stopped on an error (they are free again and can take work): ${failed.join("; ")}.`,
     held.length === 0
       ? ""
-      : `Their last run failed on the model they still run, so the queue gives them nothing until the user changes their model; leave them in the \`to\` lists, since the queue reaches them again by itself after that change. A team_send hand-off still reaches them now, so use it only if the user says the problem is fixed: ${held.join("; ")}.`,
+      : `Their last run failed on the model they still run, so give them no work until the user changes their model; use team_send for them only if the user says the problem is fixed: ${held.join("; ")}.`,
     paused.length === 0 ? "" : `Paused by the user (do not hand them work): ${paused.join(", ")}.`,
   ].filter((line) => line !== "");
 }
@@ -1110,7 +1122,7 @@ export function takeoverTurnText(input: {
     `Its task:\n${input.task}`,
     `What @${input.stoppedName} did so far:\n${input.workSoFar.trim() || "(nothing yet)"}`,
     free,
-    "Hand the rest to a free member with team_send (or a ```tasks block), or queue it with team_queue_add, saying what is already done so they continue from there. Do not edit files, run commands, commit or push yourself on this turn. If no one can take it, tell the user in one short message.",
+    "Hand the rest to a free member with team_send (or a ```tasks block), saying what is already done so they continue from there. Do not edit files, run commands, commit or push yourself on this turn. If no one can take it, tell the user in one short message.",
   ].join("\n\n");
 }
 
@@ -1458,6 +1470,8 @@ export type SessionTurnOutcome =
       readonly cancels: ReadonlyArray<TeamCancel>;
       /** Its team_task_return calls: board cards taken back to To do. */
       readonly returns: ReadonlyArray<TeamReturn>;
+      /** Where it said its task stands (team_task_status). */
+      readonly mark?: TeamTaskMark;
       /** Rules it was asked to remember for the team (team_rule_add). */
       readonly rules: ReadonlyArray<string>;
       readonly sends: ReadonlyArray<TeamSend>;
@@ -1843,6 +1857,8 @@ export function sessionTurnOutcome(
   const queueOps = runQueueOps(view, run.id);
   const cancels = runCancels(view, run.id);
   const returns = runReturns(view, run.id);
+  const taskMark = runTaskMark(view, run.id);
+  const mark = taskMark === null ? {} : { mark: taskMark };
   const rules = runRules(view, run.id);
   const sends = runSends(view, run.id);
   // A take-over turn that hands nothing on and edits or commits is doing the work itself.
@@ -1867,6 +1883,7 @@ export function sessionTurnOutcome(
       queueOps,
       cancels,
       returns,
+      ...mark,
       rules,
       sends,
       stopRun: true,
@@ -1885,6 +1902,7 @@ export function sessionTurnOutcome(
       queueOps,
       cancels,
       returns,
+      ...mark,
       rules,
       sends,
       ...overstepped,
@@ -2060,6 +2078,10 @@ export function settleGroupRequest(
     readonly newId: () => string;
     /** The run wrote nothing: its turn stays in its session and goes to no one. */
     readonly silent?: boolean;
+    /** Where the member said its task stands; absent, an answered task is done. */
+    readonly mark?: TeamTaskMark | undefined;
+    /** It answered nothing and sent nothing: `text` only says so, and the task is not done. */
+    readonly unanswered?: boolean;
     /** The run's team_send messages, posted to the team chat and routed to whom they mention. */
     readonly sends?: ReadonlyArray<TeamSend>;
     /** The manager's team_queue_* calls; anyone else's are refused with a note. */
@@ -2148,23 +2170,27 @@ export function settleGroupRequest(
         );
   // team_send's `@name: what to do` lines hand out work, each with the message's other lines as
   // a shared brief written once.
-  const cardHandouts = (input.sends ?? []).flatMap((send, index) =>
-    (send.tasks ?? []).map((entry, at) => {
+  const cardHandouts = (input.sends ?? []).flatMap((send, index) => {
+    const { tasks: lines, cardLines } = teamSendLineTasks(send.message, send.tasks ?? []);
+    return (send.tasks ?? []).map((entry, at) => {
       const card = queued.renumbered.get(entry.card) ?? entry.card;
-      const alone = at === 0 && teamSendTasks(send.message).tasks.length === 0;
+      const alone = at === 0 && lines.length === 0;
+      const own = cardLines.find(
+        (line) => teamMemberKey(line.to) === teamMemberKey(entry.to),
+      )?.task;
       return {
         card,
         handoff: {
           to: entry.to,
-          task: `card #${card}: ${send.message}`,
+          task: `card #${card}: ${own ?? send.message}`,
           send: index,
           ...(send.worktree === undefined ? {} : { worktree: send.worktree }),
           // oxlint-disable-next-line t3code/no-untranslated-copy -- names the card, matched by cardReference
           ...(alone ? {} : { chatText: `card #${card}` }),
         } satisfies TeamHandoff,
       };
-    }),
-  );
+    });
+  });
   // A new card the queue refused has no text to hand out: say so instead of sending the message.
   const teamIds = new Set([...others.map((member) => member.id), request.agentId]);
   const missingCards = [...new Set(cardHandouts.map(({ card }) => card))].filter(
@@ -2181,7 +2207,7 @@ export function settleGroupRequest(
     // Several lines under one brief are one piece of work: the brief gets a parent card.
     ...(input.sends ?? []).flatMap((send, index) => {
       const where = send.worktree === undefined ? {} : { worktree: send.worktree };
-      const { brief, tasks: lines } = teamSendTasks(send.message);
+      const { brief, tasks: lines } = teamSendLineTasks(send.message, send.tasks ?? []);
       const tasks = lines.map((task, at) => ({
         ...task,
         ...where,
@@ -2207,7 +2233,7 @@ export function settleGroupRequest(
   const asked =
     input.succeeded && group !== undefined ? taskAssignments(input.text, others, handoffs) : [];
   // A direct hand-off is one task per member: it reports back when that one is done. The manager
-  // hands out the rest itself as members report back, or queues them (team_queue_add).
+  // hands out the rest itself as members report back.
   const firstFor = new Set<string>();
   const wanted = asked.filter((assignment) => {
     if (firstFor.has(assignment.agentId)) return false;
@@ -2389,7 +2415,7 @@ export function settleGroupRequest(
       const member = others.find((candidate) => candidate.id === agentId)!;
       return note(
         msg(
-          "Not handed out: @{name} is still working on {task}. Wait for its answer, then hand it out again, or queue the work with team_queue_add.",
+          "Not handed out: @{name} is still working on {task}. Wait for its answer, then hand it out again.",
           { name: member.name, task: currentWorkText(state, agentId) },
         ),
       );
@@ -2532,12 +2558,19 @@ export function settleGroupRequest(
         ];
   // Only a run that wrote nothing stays out of the chat. A guess from the text ("no ?") hid
   // questions and reports the user needed.
-  // Only an answered run can be silent; a stopped one always shows what it did.
-  const silent = input.silent === true && input.succeeded;
+  // Only an answered run can be silent; a stopped one always shows what it did. A message the user
+  // wrote in the chat always gets an answer there, even that nothing was written.
+  const askedInChat = log.some(
+    (message) =>
+      message.id === request.messageId &&
+      message.role === "user" &&
+      message.senderId == null &&
+      message.visibility !== "session",
+  );
+  const silent = input.silent === true && input.succeeded && !askedInChat;
   // A member's team_send messages, each posted as its own chat message and told to whom it
-  // mentions. One answering the hand-off, or naming the member who asked, is the run's report;
-  // then the run's own last message stays in its session, as it does when the run sent messages
-  // and wrote nothing else. Otherwise the last message goes out as before.
+  // mentions. One answering the hand-off, or naming the member who asked, is part of the report.
+  // The run's last message is posted too, unless it is empty or only repeats one of them.
   const sendPosts: ReadonlyArray<WorkspaceMessage> = input.succeeded
     ? (input.sends ?? []).map((send, index) => {
         const answered = send.reply === undefined ? null : findTeamMessageByRef(log, send.reply);
@@ -2560,8 +2593,13 @@ export function settleGroupRequest(
       (asker !== undefined && mentionedMemberIds(post.text, [asker]).length > 0),
   );
   // The answer whoever asked hears, and the task's result.
-  const answer = reports.length > 0 ? reports.map((post) => post.text).join("\n\n") : input.text;
-  const sentInstead = reports.length > 0 || (sendPosts.length > 0 && input.text.trim() === "");
+  const lastText = input.text.trim();
+  const repeated = sendPosts.some((post) => post.text.trim() === lastText);
+  const sentInstead = sendPosts.length > 0 && (lastText === "" || repeated);
+  const answer = [
+    ...reports.map((post) => post.text),
+    ...(reports.length > 0 && (lastText === "" || repeated) ? [] : [input.text]),
+  ].join("\n\n");
   const final: WorkspaceMessage | null = stoppedRun
     ? null
     : {
@@ -2649,6 +2687,18 @@ export function settleGroupRequest(
     : stoppedWithoutFailure
       ? ("idle" as const)
       : ("failed" as const);
+  const markStatus = input.mark?.status;
+  const unfinished: WorkspaceTask["unfinished"] =
+    !input.succeeded || markStatus === "done"
+      ? undefined
+      : markStatus !== undefined
+        ? {
+            kind: markStatus,
+            ...(input.mark?.note === undefined ? {} : { note: input.mark.note }),
+          }
+        : input.unanswered === true
+          ? { kind: "unanswered" }
+          : undefined;
   const settledTasks = [
     ...base.tasks
       .flatMap((task) => (takenFromPool.has(task.id) ? [] : [task]))
@@ -2670,16 +2720,18 @@ export function settleGroupRequest(
             : task.agentId === request.agentId &&
               (task.status === "running" ||
                 (task.status === "queued" && task.assignedBy === undefined));
+        const left = task.id === request.handoffTaskId ? unfinished : undefined;
         return settles
           ? {
               ...task,
+              ...(left === undefined ? {} : { unfinished: left }),
               status:
-                stoppedRun || stoppedWithoutFailure
+                stoppedRun || stoppedWithoutFailure || left !== undefined
                   ? ("stopped" as const)
                   : input.succeeded
                     ? ("completed" as const)
                     : ("failed" as const),
-              progress: input.succeeded ? 100 : task.progress,
+              progress: input.succeeded && left === undefined ? 100 : task.progress,
               finishedAt: input.at,
               // The partial text is work left for a taker, not this task's answer.
               result: stoppedRun ? "" : answer,
@@ -3036,15 +3088,16 @@ function teamRules(input: {
     "Team rules:",
     "- You are one member of a group chat. Work in your own session; only your reply is posted.",
     chain,
+    "- A task handed to you is Working on the board until you say otherwise. Right before your final answer call team_task_status: `done` only when all of it is finished and checked, `blocked` when something keeps you from finishing (say what), `working` when it is not finished yet. Your final answer is always posted to the team chat, so do not also send it with team_send.",
     `- ${reach} Hand off with one team_send call listing everything you hand out now, so the members start at the same time: write what the tasks share once (context, rules, how to report), then one \`@name: what to do\` line per task, with the name as in the roster; each member gets its line with the shared part. One task at a time per member: never two tasks for one member in a call, and nothing for a member still working on one; each reports back when it is done. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
     ...(input.isDeputy
       ? [
-          "- When there are more tasks than one per member, or a task waits for another, choose: keep the rest and hand each out yourself with team_send, one task, only after that member reports back, or queue them with the team_queue_add tool, one task each, never several bundled into one. In the queue, whenever a member is free, the team chat gives it the next task it may take (in To do's order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members, and set `review` on a task whose result you must check before the work goes on. Change the queue with team_queue_edit, team_queue_move (its order), team_queue_remove and team_queue_send; replies come back to you.",
+          "- When there are more tasks than one per member, or a task waits for another, hand out one task per free member now, and keep the rest in your own list. Members get nothing by themselves: each time one reports back you are woken, so give it its next task with team_send then, until nothing is left. Cards already waiting in To do go out the same way, by number (`tasks`). Change those with team_queue_edit, team_queue_move (their order) and team_queue_remove.",
         ]
       : []),
     ...(input.isDeputy
       ? [
-          "- Work that is still needed but went wrong (the wrong member, a wrong text, stuck or failing): take the card back with one team_task_return call, which stops the member and can give the card new text, a next member and a place in To do. Work nobody should do any more, or the same work given to two: end the run with team_cancel and a one-sentence reason.",
+          "- Work that is still needed but went wrong (the wrong member, a wrong text, stuck or failing): take the card back with one team_task_return call, which stops the member and can give the card new text, and a place in To do; then hand it out again with team_send. Work nobody should do any more, or the same work given to two: end the run with team_cancel and a one-sentence reason.",
         ]
       : []),
     ...(input.isDeputy && input.gitProject
@@ -3058,7 +3111,7 @@ function teamRules(input: {
         : "A task you can do yourself, do yourself: hand part of it on only when that part is large and someone you may hand to fits it better. Finished work goes on to the next step your workflow links you to (such as a reviewer) without waiting for the manager to send it there."
     }`,
     `- To tell members something (a question, a blocker, or finished work for the next step in the workflow), call the team_send tool: @name each member who should get it${input.isDeputy ? ", or @all for every member" : "; you may mention only members you may hand work to, and whoever asked you"}. Set \`reply\` to the id shown in front of the message you answer (such as #m4f2a9c) instead of quoting it.`,
-    "- Team work lives on the team's board, never in project tasks or issues: do not use project task or issue tools for it. A manager puts the work in To do first (team_queue_add, one card per piece, with the details; it answers with their numbers), then in the same turn hands cards out with team_send `tasks: [{ card: N, to: name }]` (or team_queue_send by their keys), all the cards it hands out now in one call; each member gets the card's text and your line. A card queued without `to` waits for that.",
+    "- Team work lives on the team's board, never in project tasks or issues: do not use project task or issue tools for it. Work handed out with team_send becomes a card by itself. A card already waiting in To do goes out with team_send `tasks: [{ card: N, to: name }]`, all the cards handed out now in one call; each member gets the card's text and your message.",
     "- Every task is a card on the team's board (card #N in your task list). To hand on, retry or review the work of a card, name it in the task as `card #N`: one member holds a card at a time. Work several members do side by side, such as variants of one thing, is a card each; never name one card for all of them.",
     "- The board follows the chat: finished work you hand with `card #N` to someone who checks it (such as a reviewer) moves the card to Checking. A reviewer approves by answering without handing it on (the card is Done), or sends it back by handing `card #N` to whoever did it, with what to fix (Working again).",
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",

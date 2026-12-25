@@ -899,7 +899,7 @@ export function queueKeyCheck(
     const taken = entries.at(-1)!;
     const taker = doc.agents.find((agent) => agent.id === taken.agentId)?.name;
     return {
-      refusal: `Not changed: "${key}" already left the queue${taker === undefined ? "" : `: ${taker} took it`} and its task is ${taken.status}. Nothing was sent or edited. Read that member's reply instead of sending the work again; to give the same work to another member, queue it under a new key with team_queue_add.`,
+      refusal: `Not changed: "${key}" already left the queue${taker === undefined ? "" : `: ${taker} took it`} and its task is ${taken.status}. Nothing was sent or edited. Read that member's reply instead of sending the work again; to give the same work to another member, hand it out with team_send.`,
       warning: null,
     };
   }
@@ -1036,7 +1036,7 @@ export function missingCardRefusal(
     (card) => !promised.has(card) && cardTasks(doc, group, card).length === 0,
   );
   if (missing.length === 0) return null;
-  return `Nothing was sent: ${missing.map((card) => `card #${card}`).join(", ")} ${missing.length === 1 ? "is" : "are"} not on the team's board. Put the work in To do first (team_queue_add), then ${tool} it by the number that call answers with.`;
+  return `Nothing was sent: ${missing.map((card) => `card #${card}`).join(", ")} ${missing.length === 1 ? "is" : "are"} not on the team's board. Use a number shown in To do, or ${tool} the work itself with a team_send line \`@name: what to do\`.`;
 }
 
 /** Why cards cannot be moved in To do: each must wait there, or have been queued this turn. */
@@ -1142,6 +1142,17 @@ export function cancelRefusal(
   return null;
 }
 
+/** The task handed to a member that its current run is on, or null when it has none. */
+export function runningHandoffTask(doc: TeamDocument, memberId: string): string | null {
+  const requests = Array.isArray(doc.groupRequests)
+    ? (doc.groupRequests as ReadonlyArray<RunningRequest & { readonly handoffTaskId?: unknown }>)
+    : [];
+  const taskId = requests.findLast(
+    (request) => request.status === "running" && request.agentId === memberId,
+  )?.handoffTaskId;
+  return typeof taskId === "string" ? taskId : null;
+}
+
 export function handoffTargetRefusal(
   doc: TeamDocument,
   group: TeamDocumentGroup,
@@ -1158,7 +1169,7 @@ export function handoffTargetRefusal(
       targets.findIndex((other) => handoffName(other) === handoffName(target)) === index,
   );
   if (twice.length > 0) {
-    return `Not sent: one task per member at a time, but this call gives ${twice.join(", ")} more than one. Nothing was handed out. Send again with a single task for each member, and hand out the next one when it reports back (or queue the rest with team_queue_add).`;
+    return `Not sent: one task per member at a time, but this call gives ${twice.join(", ")} more than one. Nothing was handed out. Send again with a single task for each member, and hand out the next one when it reports back.`;
   }
   const paused = targets.filter((target) => {
     const agent = doc.agents.find(
@@ -1172,7 +1183,7 @@ export function handoffTargetRefusal(
     );
   });
   if (paused.length > 0) {
-    return `Not sent: ${paused.join(", ")} ${paused.length === 1 ? "is" : "are"} paused by the user, so nothing was handed out. The user resumes ${paused.length === 1 ? "it" : "them"}; queue work for other members, or with exclude naming ${paused.length === 1 ? "it" : "them"}.`;
+    return `Not sent: ${paused.join(", ")} ${paused.length === 1 ? "is" : "are"} paused by the user, so nothing was handed out. The user resumes ${paused.length === 1 ? "it" : "them"}; give the work to another member.`;
   }
   const requests = Array.isArray(doc.groupRequests)
     ? (doc.groupRequests as ReadonlyArray<RunningRequest>)
@@ -1186,7 +1197,7 @@ export function handoffTargetRefusal(
     return agent !== undefined && agent.id !== memberId && memberHasWorkOut(work, agent.id);
   });
   if (busy.length === 0) return null;
-  return `Not sent: ${busy.join(", ")} still ${busy.length === 1 ? "works" : "work"} on a task, and a member takes one task at a time. Nothing was handed out. If this was new work for ${busy.length === 1 ? "that member" : "those members"}, queue it with team_queue_add and set "to" to ${busy.length === 1 ? "its name" : "their names"} (without "to", any free member takes it), or hand it out when the reply comes back. If you meant to correct work ${busy.length === 1 ? "that member is" : "those members are"} running, you cannot queue a correction behind it: use team_cancel to stop the run first, and on a free member the correction goes out at once.`;
+  return `Not sent: ${busy.join(", ")} still ${busy.length === 1 ? "works" : "work"} on a task, and a member takes one task at a time. Nothing was handed out. If this was new work for ${busy.length === 1 ? "that member" : "those members"}, hand it out when the reply comes back. If you meant to correct work ${busy.length === 1 ? "that member is" : "those members are"} running, you cannot queue a correction behind it: use team_cancel to stop the run first, and on a free member the correction goes out at once.`;
 }
 
 /** The web's limit on a team's rules (teamUserRules.ts), so a refused rule is refused here too. */

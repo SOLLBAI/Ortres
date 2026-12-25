@@ -205,3 +205,56 @@ export function teamSendTasks(message: string): {
     })),
   };
 }
+
+/**
+ * The tasks a team_send's lines hand out. A line for a member the same call gives a board card is
+ * that card's message, not a second task (`@Dev: card #5 ...` next to
+ * `tasks: [{ card: 5, to: "Dev" }]`): those come back as `cardLines`.
+ */
+export function teamSendLineTasks(
+  message: string,
+  cards: ReadonlyArray<{ readonly card: number; readonly to: string }>,
+): ReturnType<typeof teamSendTasks> & {
+  readonly cardLines: ReturnType<typeof teamSendTasks>["tasks"];
+} {
+  const plain = (name: string) => name.trim().replace(/^@/, "").trim().toLowerCase();
+  const { brief, tasks } = teamSendTasks(message);
+  const onCard = (line: (typeof tasks)[number]) => {
+    const given = cards.filter((entry) => plain(entry.to) === plain(line.to));
+    const named = cardReference(line.task.split("\n", 1)[0]!);
+    return given.length > 0 && (named === null || given.some((entry) => entry.card === named));
+  };
+  return {
+    brief,
+    tasks: tasks.filter((line) => !onCard(line)),
+    cardLines: tasks.filter(onCard),
+  };
+}
+
+const issueNumbers = (text: string) =>
+  [...text.matchAll(/(?<!\bPRs?\s*|\bpull requests?\s*)#(\d{1,6})\b/gi)].map((match) => match[1]!);
+
+/**
+ * Whether a message asks for work other than an existing card's: the first issue or card it names
+ * is not the card's own, nor one in the first line of the card that names an issue. "Continue"
+ * names nothing.
+ */
+export function namesOtherWork(
+  message: string,
+  existing: { readonly title: string; readonly card?: number },
+): boolean {
+  const wanted = issueNumbers(message)[0];
+  if (wanted === undefined) return false;
+  if (Number(wanted) === existing.card) return false;
+  const own = existing.title
+    .split("\n")
+    .map((line) => issueNumbers(line).filter((number) => Number(number) !== existing.card))
+    .find((numbers) => numbers.length > 0);
+  return own !== undefined && !own.includes(wanted);
+}
+
+/**
+ * Off for now: nothing in To do goes to a member by itself. Cards go out only by hand, with
+ * team_send or the user's Send now, and the tools that queue work for members are hidden.
+ */
+export const TEAM_AUTO_HANDOUT: boolean = false;

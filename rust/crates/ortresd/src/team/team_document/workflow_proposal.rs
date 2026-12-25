@@ -377,7 +377,7 @@ pub fn queue_key_check(
             .map_or_else(String::new, |agent| format!(": {} took it", agent.name));
         return QueueKeyCheck {
             refusal: Some(format!(
-                "Not changed: \"{key}\" already left the queue{taker} and its task is {}. Nothing was sent or edited. Read that member's reply instead of sending the work again; to give the same work to another member, queue it under a new key with team_queue_add.",
+                "Not changed: \"{key}\" already left the queue{taker} and its task is {}. Nothing was sent or edited. Read that member's reply instead of sending the work again; to give the same work to another member, hand it out with team_send.",
                 taken.status
             )),
             warning: None,
@@ -461,7 +461,7 @@ pub fn missing_card_refusal(
     }
     let verb = if missing.len() == 1 { "is" } else { "are" };
     Some(format!(
-        "Nothing was sent: {} {verb} not on the team's board. Put the work in To do first (team_queue_add), then {tool} it by the number your queue summary shows.",
+        "Nothing was sent: {} {verb} not on the team's board. Use a number shown in To do, or {tool} the work itself with a team_send line `@name: what to do`.",
         card_list(&missing)
     ))
 }
@@ -556,7 +556,7 @@ pub fn handoff_target_refusal(
         .collect();
     if !twice.is_empty() {
         return Some(format!(
-            "Not sent: one task per member at a time, but this call gives {} more than one. Nothing was handed out. Send again with a single task for each member, and hand out the next one when it reports back (or queue the rest with team_queue_add).",
+            "Not sent: one task per member at a time, but this call gives {} more than one. Nothing was handed out. Send again with a single task for each member, and hand out the next one when it reports back.",
             twice.join(", ")
         ));
     }
@@ -574,7 +574,7 @@ pub fn handoff_target_refusal(
         let verb = if single { "is" } else { "are" };
         let them = if single { "it" } else { "them" };
         return Some(format!(
-            "Not sent: {} {verb} paused by the user, so nothing was handed out. The user resumes {them}; queue work for other members, or with exclude naming {them}.",
+            "Not sent: {} {verb} paused by the user, so nothing was handed out. The user resumes {them}; give the work to another member.",
             paused.join(", ")
         ));
     }
@@ -594,14 +594,13 @@ pub fn handoff_target_refusal(
     } else {
         "those members"
     };
-    let to = if single { "its name" } else { "their names" };
     let members_are = if single {
         "that member is"
     } else {
         "those members are"
     };
     Some(format!(
-        "Not sent: {} still {works} on a task, and a member takes one task at a time. Nothing was handed out. If this was new work for {members}, queue it with team_queue_add and set \"to\" to {to} (without \"to\", any free member takes it), or hand it out when the reply comes back. If you meant to correct work {members_are} running, you cannot queue a correction behind it: use team_cancel to stop the run first, and on a free member the correction goes out at once.",
+        "Not sent: {} still {works} on a task, and a member takes one task at a time. Nothing was handed out. If this was new work for {members}, hand it out when the reply comes back. If you meant to correct work {members_are} running, you cannot queue a correction behind it: use team_cancel to stop the run first, and on a free member the correction goes out at once.",
         busy.join(", ")
     ))
 }
@@ -683,7 +682,7 @@ mod tests {
         }
         let refusal = targets_refusal(&doc, &["Worker"]).expect("refusal");
         assert!(refusal.contains("Worker is paused by the user"));
-        assert!(refusal.contains("exclude"));
+        assert!(refusal.contains("give the work to another member"));
         assert_eq!(targets_refusal(&doc, &["Other"]), None);
     }
 
@@ -693,7 +692,7 @@ mod tests {
         let refusal = targets_refusal(&doc, &["Worker"]).expect("refusal");
         assert!(refusal.contains("Worker still works"));
         assert!(refusal.contains("team_cancel"));
-        assert!(refusal.contains("team_queue_add"));
+        assert!(refusal.contains("hand it out when the reply comes back"));
         assert_eq!(targets_refusal(&doc, &["Other"]), None);
         let mut request = running("w", 0);
         request["status"] = json!("done");

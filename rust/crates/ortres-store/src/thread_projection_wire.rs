@@ -393,6 +393,7 @@ fn is_team_coordination_tool(name: &str) -> bool {
         "team_send",
         "team_cancel",
         "team_task_return",
+        "team_task_status",
     ]
     .iter()
     .any(|suffix| {
@@ -1158,6 +1159,7 @@ mod tests {
             "t3-code_team_queue_move",
             "mcp__t3-code__team_send",
             "t3-code_team_task_return",
+            "t3-code_team_task_status",
         ] {
             assert!(is_team_coordination_tool(name), "{name}");
         }

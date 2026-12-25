@@ -1003,6 +1003,22 @@ function terminalStatusForError(
   return turn.interrupted || isMessageAbortedError(event) ? "interrupted" : "failed";
 }
 
+const KILO_QUEUED_PROMPT_START_MS = 5_000;
+
+/** Kilo's own event, absent from OpenCode's SDK: the prompts waiting behind the running one. */
+function kiloQueueChange(event: {
+  readonly type: string;
+  readonly properties?: unknown;
+}): { readonly sessionId: string; readonly promptIds: ReadonlyArray<unknown> } | null {
+  if (event.type !== "session.queue.changed") return null;
+  const properties = event.properties as
+    | { readonly sessionID?: unknown; readonly queued?: unknown }
+    | undefined;
+  return typeof properties?.sessionID === "string" && Array.isArray(properties.queued)
+    ? { sessionId: properties.sessionID, promptIds: properties.queued }
+    : null;
+}
+
 // Events of one session's work; other events update adapter bookkeeping and are never held.
 function sessionWorkEventSessionId(event: OpenCodeEvent): string | undefined {
   switch (event.type) {
@@ -1337,6 +1353,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         }
         // Busy children outlive parent settlement; keep their server open.
         const busySessionIds = new Set<string>();
+        const queuedPromptIds = new Map<string, ReadonlyArray<unknown>>();
         // A background task returns before its new child session reports busy.
         const unstartedSessionIds = new Set<string>();
         // A child can error before any turn of it is projected; its next idle settles the launch.
@@ -3212,6 +3229,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         });
 
         const handleEvent = Effect.fnUntraced(function* (event: OpenCodeEvent) {
+          const queued = kiloQueueChange(event);
+          if (queued !== null) queuedPromptIds.set(queued.sessionId, queued.promptIds);
           yield* logProtocolEvent({
             direction: "incoming",
             messageKind: "notification",
@@ -3220,6 +3239,32 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           });
           // A slow native call only delays events, as on main; Stop goes through lifecyclePermit.
           yield* eventPermit.withPermit(acceptEvent(event));
+        });
+
+        // Kilo ends its loop when a steer arrives, reports idle, then opens a new loop for the steer:
+        // the turn goes on. Settling it there left Kilo working on a turn nobody could see or stop.
+        const holdForQueuedPrompt = Effect.fnUntraced(function* (sessionId: string) {
+          const state = threads.get(sessionId);
+          const turn = state?.activeTurn;
+          if (state === undefined || turn === null || turn === undefined) return false;
+          if (!turnIsLive(state, turn) || (queuedPromptIds.get(sessionId) ?? []).length === 0) {
+            return false;
+          }
+          busySessionIds.delete(sessionId);
+          // Kilo starts it within milliseconds; should it drop the prompt instead, the turn still ends.
+          yield* Effect.sleep(KILO_QUEUED_PROMPT_START_MS).pipe(
+            Effect.andThen(
+              eventPermit.withPermit(
+                Effect.suspend(() =>
+                  turnIsLive(state, turn) && !busySessionIds.has(sessionId)
+                    ? finalizeTurn(state, turn, "completed")
+                    : Effect.void,
+                ),
+              ),
+            ),
+            Effect.forkIn(scope),
+          );
+          return true;
         });
 
         const routeEvent = Effect.fnUntraced(function* (
@@ -3314,6 +3359,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               return;
             case "session.status": {
               const sessionId = event.properties.sessionID;
+              if (
+                event.properties.status.type === "idle" &&
+                (yield* holdForQueuedPrompt(sessionId))
+              )
+                return;
               unstartedSessionIds.delete(sessionId);
               switch (event.properties.status.type) {
                 case "busy":
@@ -3358,6 +3408,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               return;
             }
             case "session.idle": {
+              if (yield* holdForQueuedPrompt(event.properties.sessionID)) return;
               busySessionIds.delete(event.properties.sessionID);
               unstartedSessionIds.delete(event.properties.sessionID);
               const state = threads.get(event.properties.sessionID);

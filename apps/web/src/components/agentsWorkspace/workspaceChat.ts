@@ -179,6 +179,22 @@ export interface MentionRoute {
 }
 
 /**
+ * Off for now: the user's `@Name` no longer sends a message straight to a member; the manager gets
+ * it and hands the work out. Agents still @mention each other with team_send.
+ */
+const USER_MENTIONS: boolean = false;
+
+/** Whether the user's `@Name` picks who gets a message. A team without a lead has no other way. */
+export const userMentionsWork = (leaderId: string | null): boolean =>
+  USER_MENTIONS || leaderId === null;
+
+/** Who the user's message goes to (see routeMention). */
+export const routeUserMessage: typeof routeMention = (text, members, leaderId, preferredAgentId) =>
+  userMentionsWork(leaderId)
+    ? routeMention(text, members, leaderId, preferredAgentId)
+    : { targetAgentId: leaderId, mention: null };
+
+/**
  * The first valid `@Name` mention at a Unicode word boundary wins; at one `@` the longest
  * matching name wins, and identical names use `preferredAgentId` (the picker's member).
  * Plain messages go to the team leader.

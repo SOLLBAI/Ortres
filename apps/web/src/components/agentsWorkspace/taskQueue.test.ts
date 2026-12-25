@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   inboxTurn,
@@ -34,6 +34,13 @@ import type {
   WorkspaceGroup,
   WorkspaceGroupRequest,
 } from "./types";
+
+// The queue's own hand-out is switched off for now; these tests keep it working for when it is
+// back. handOut.test.ts covers the team with it off.
+vi.mock("@ortres/shared/teamWork", async (original) => ({
+  ...(await original<typeof import("@ortres/shared/teamWork")>()),
+  TEAM_AUTO_HANDOUT: true,
+}));
 
 const AT = "2026-01-01T10:00:00.000Z";
 const member = (id: string, name: string) =>
@@ -666,7 +673,7 @@ describe("the team's task queue", () => {
     expect(queueDispatch(marked, { groupId: "team", managerId: "lead" })).toEqual([]);
     const wake = inboxTurn(marked, "lead", "team");
     expect(wake?.stillWorking).toBe(false);
-    expect(wake?.text).toContain("the queue is stuck");
+    expect(wake?.text).toContain("cards still wait in To do");
     expect(wake?.text).toContain("Waiting on tasks that are not done: b.");
   });
 

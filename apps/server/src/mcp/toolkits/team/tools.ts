@@ -17,7 +17,7 @@ const TaskWorktree = Schema.Boolean.annotate({ description: TASK_WORKTREE });
 // it hands out to each member's session.
 const TeamSendTool = Tool.make("team_send", {
   description:
-    "In an agent team chat, post a message to the team chat, like a person in a group chat. Write @name (exactly as in the roster) for each member who should get it; each one mentioned is told, a free one right away and a busy one with its next turn. You may mention only members linked to you in the team's workflow (the manager may mention anyone, or @all for every member). Set `reply` to the id of the message you answer (shown as `#m…` in front of messages you receive) to quote it; leave it out for a new message. Send results, questions and blockers with it; no greetings or acknowledgements. Only what you send with it reaches the team chat, except the answer to a task handed to you: when you send nothing about it, your last message goes to whoever asked. It is also how work is handed out: a line `@name: what to do` gives that member a task, with the rest of the message as the brief they share, and `tasks` hands out board cards by number. One task per member at a time: never name a member twice, or one still working on a task; such a call is refused. Each member's reply comes back to you when its task is done, so you can hand out the next one; or queue the rest with team_queue_add. Give each piece of work to one member; that is the normal case. Give the same work to several members only when the user asks for it, or when independent results really help (a hard problem where you will compare attempts and keep the best, or a second independent review of a risky change), and say why. Never hand the same check to several members to wait for or watch something. Outside a team chat it does nothing.",
+    "In an agent team chat, post a message to the team chat, like a person in a group chat. Write @name (exactly as in the roster) for each member who should get it; each one mentioned is told, a free one right away and a busy one with its next turn. You may mention only members linked to you in the team's workflow (the manager may mention anyone, or @all for every member). Set `reply` to the id of the message you answer (shown as `#m…` in front of messages you receive) to quote it; leave it out for a new message. Send results, questions and blockers with it; no greetings or acknowledgements. Only what you send with it reaches the team chat, except the answer to a task handed to you: when you send nothing about it, your last message goes to whoever asked. It is also how work is handed out: a line `@name: what to do` gives that member a task, with the rest of the message as the brief they share, and `tasks` hands out board cards by number. One task per member at a time: never name a member twice, or one still working on a task; such a call is refused. Each member's reply comes back to you when its task is done, so you can hand out the next one then. Give each piece of work to one member; that is the normal case. Give the same work to several members only when the user asks for it, or when independent results really help (a hard problem where you will compare attempts and keep the best, or a second independent review of a risky change), and say why. Never hand the same check to several members to wait for or watch something. Outside a team chat it does nothing.",
   parameters: Schema.Struct({
     message: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)).annotate({
       description: "The message. @name each member who should get it.",
@@ -41,7 +41,7 @@ const TeamSendTool = Tool.make("team_send", {
         .check(Schema.isMinLength(1), Schema.isMaxLength(20))
         .annotate({
           description:
-            "Board cards to hand out with this message, one member per card, also ones you queued earlier in this turn. Each member gets the card's own text (and the work so far, if someone stopped or returned it) with your message, and the card moves to Working. Refused if a card is not on the board or someone else holds it.",
+            "Board cards to hand out with this message, one member per card. Each member gets the card's own text (and the work so far, if someone stopped or returned it) with your message, and the card moves to Working. Refused if a card is not on the board or someone else holds it.",
         }),
     ),
     worktree: Schema.optional(
@@ -71,7 +71,7 @@ const QueuePosition = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 9
 
 const TeamTaskReturnTool = Tool.make("team_task_return", {
   description:
-    "Team manager only: take board cards back from the members holding them, for work that is still needed: the wrong member has it, it is stuck or keeps failing, or its text was wrong. This one call does every step; do not cancel first. When your turn ends a member still running on the card is stopped; the card stays in Working until that run has really ended, then goes to To do with the work so far and nobody on it. `task`, `to` and `position` say how it waits there. Without `to` it waits for you to hand it out with team_send `tasks` on a later turn. For work nobody should do any more, use team_cancel. The group sees your reason. Outside a team chat it does nothing.",
+    "Team manager only: take board cards back from the members holding them, for work that is still needed: the wrong member has it, it is stuck or keeps failing, or its text was wrong. This one call does every step; do not cancel first. When your turn ends a member still running on the card is stopped; the card stays in Working until that run has really ended, then goes to To do with the work so far and nobody on it. `task`, `to` and `position` say how it waits there. There it waits for you to hand it out with team_send `tasks` on a later turn. For work nobody should do any more, use team_cancel. The group sees your reason. Outside a team chat it does nothing.",
   parameters: Schema.Struct({
     cards: Schema.Array(
       Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999_999 })).annotate({
@@ -90,7 +90,7 @@ const TeamTaskReturnTool = Tool.make("team_task_return", {
     to: Schema.optional(
       Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200))).annotate({
         description:
-          'Who the queue gives it to next by itself, by roster name, or `["any"]` for the first free member.',
+          "Who it is meant for, by roster name, shown on the card. It still waits for you to hand it out.",
       }),
     ),
     position: Schema.optional(QueuePosition).annotate({
@@ -108,6 +108,34 @@ const TeamTaskReturnTool = Tool.make("team_task_return", {
 })
   .annotate(Tool.Title, "Return team cards to To do")
   // It changes nothing on disk itself; the team chat stops the runs and moves the cards.
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
+
+const TeamTaskStatusTool = Tool.make("team_task_status", {
+  description:
+    "Say where the team task handed to you stands, so its card on the board is right. Your card is Working from the moment you get it; call this once, right before your final answer. `done`: everything asked is finished and checked. `blocked`: you cannot go on until someone else does something (say what in `note`); the card goes to Needs you. `working`: it is not finished but this turn ends, such as while you wait for a build or for members you asked; the card stays in Working. Never mark `done` for work that is blocked, partial or unchecked. It does not replace your final answer, which is posted to the team chat.",
+  parameters: Schema.Struct({
+    status: Schema.Literals(["done", "blocked", "working"]),
+    note: Schema.optional(
+      Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).annotate({
+        description: "What blocks it or what is left, in one sentence; shown on the card.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({ message: Schema.String }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    TeamWorkspaceService.TeamWorkspaceService,
+  ],
+})
+  .annotate(Tool.Title, "Mark your team task")
+  // It changes nothing on disk itself; the team chat moves the card when the turn ends.
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
@@ -157,7 +185,7 @@ const QueueTo = Schema.Array(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
 ).annotate({
   description:
-    'Who the queue gives it to by itself, by roster name exactly as in the roster. Left out or empty: nobody; the card waits in To do until you hand it out (team_send `tasks: [{ card: N, to: name }]`, team_queue_send) or the user does. `["any"]`: the first member that is free takes it. One name: only that member takes it, as soon as it is free. Several names: the first of them that is free.',
+    "Who it is meant for, by roster name, shown on the card. It still waits until you hand it out (team_send `tasks: [{ card: N, to: name }]`) or the user does.",
 });
 const QueueExclude = Schema.Array(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
@@ -210,11 +238,11 @@ const TeamQueueAddTool = Tool.make("team_queue_add", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutAutoHandout);
 
 const TeamQueueEditTool = Tool.make("team_queue_edit", {
   description:
-    'Team manager only: change a card still waiting in To do, by its key or `card #N`. Fields left out stay as they are; `to: []` makes it wait for you to hand it out, `to: ["any"]` lets any free member take it. A card a member already took cannot be changed: take it back with team_task_return, which can also give it new text. Its place in To do changes with team_queue_move.',
+    "Team manager only: change a card still waiting in To do, by its key or `card #N`. Fields left out stay as they are. It goes out only when you hand it out with team_send. A card a member already took cannot be changed: take it back with team_task_return, which can also give it new text. Its place in To do changes with team_queue_move.",
   parameters: Schema.Struct({
     key: QueueKey,
     task: Schema.optional(QueueTaskText),
@@ -240,7 +268,7 @@ const TeamQueueEditTool = Tool.make("team_queue_edit", {
 
 const TeamQueueMoveTool = Tool.make("team_queue_move", {
   description:
-    "Team manager only: change the order of To do. Each card there has a number, 1 for the next to go out; this puts cards at a number, or before another card, and the others renumber themselves. A card whose member is busy keeps its number while the next card that can start goes out. Use it whenever the user or you want work done sooner or later.",
+    "Team manager only: change the order of To do. Each card there has a number, 1 for the next to go out; this puts cards at a number, or before another card, and the others renumber themselves. Use it whenever the user or you want work done sooner or later.",
   parameters: Schema.Struct({
     cards: Schema.Array(
       Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999_999 })).annotate({
@@ -311,7 +339,7 @@ const TeamQueueSendTool = Tool.make("team_queue_send", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutAutoHandout);
 
 const teamTarget = {
   projectId: Schema.optional(ProjectId).annotate({
@@ -568,6 +596,7 @@ export const TeamToolkit = Toolkit.make(
   TeamSendTool,
   TeamCancelTool,
   TeamTaskReturnTool,
+  TeamTaskStatusTool,
   TeamQueueAddTool,
   TeamQueueEditTool,
   TeamQueueMoveTool,

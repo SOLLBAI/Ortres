@@ -11,6 +11,7 @@ import {
   isCancelOnlyTask,
   memberHeldAfterFailure,
   sameCardWork,
+  TEAM_AUTO_HANDOUT,
   teamMemberModelKey,
 } from "@ortres/shared/teamWork";
 import { msg } from "gt-react";
@@ -262,6 +263,8 @@ export function applyQueueOps(
     readonly handoffLimit?: number;
     /** Tasks whose runs were stopped (by the user or this turn's cancels): not work in progress. */
     readonly stoppedTaskIds?: ReadonlySet<string>;
+    /** The user made these changes on the board, not the manager with its tools. */
+    readonly byUser?: boolean;
   },
 ): {
   readonly tasks: ReadonlyArray<WorkspaceTask>;
@@ -423,6 +426,7 @@ export function applyQueueOps(
       const pool = idsOf(op.to?.filter((name) => !isAnyMember(name))) ?? [];
       const exclude = idsOf(op.exclude) ?? [];
       const manual = !autoFrom(op.to, op.exclude);
+      const sentByUser = input.byUser === true && pool.length > 0;
       const id = input.newId();
       const card = cardFor(op);
       resolveAfter.add(id);
@@ -445,6 +449,7 @@ export function applyQueueOps(
           groupId: input.groupId,
           key: op.key,
           ...(manual ? { manual: true } : {}),
+          ...(sentByUser ? { sentByUser: true } : {}),
           ...(pool.length === 0 ? {} : { pool }),
           ...(exclude.length === 0 ? {} : { exclude }),
           ...(op.after === undefined || op.after.length === 0 ? {} : { after: op.after }),
@@ -492,7 +497,12 @@ export function applyQueueOps(
       const { manual: _manual, ...sent } = current.queue;
       tasks[index] = {
         ...current,
-        queue: { ...sent, pool: [memberId], next: true },
+        queue: {
+          ...sent,
+          pool: [memberId],
+          next: true,
+          ...(input.byUser === true ? { sentByUser: true } : {}),
+        },
       };
       putOnTop(current.id);
       continue;
@@ -512,6 +522,7 @@ export function applyQueueOps(
       afterIds: _afterIds,
       urgent: _urgent,
       review: _review,
+      sentByUser: _sentByUser,
       ...rest
     } = current.queue;
     if (op.after !== undefined) resolveAfter.add(current.id);
@@ -526,6 +537,10 @@ export function applyQueueOps(
       queue: {
         ...rest,
         ...(nextManual ? { manual: true } : {}),
+        ...((op.to === undefined ? _sentByUser === true : input.byUser === true) &&
+        nextPool.length > 0
+          ? { sentByUser: true }
+          : {}),
         ...(nextPool.length === 0 ? {} : { pool: nextPool }),
         ...(nextExclude.length === 0 ? {} : { exclude: nextExclude }),
         ...(nextAfter.length === 0 ? {} : { after: nextAfter }),
@@ -655,6 +670,12 @@ export function queuedTasks(
   return orderWaiting(tasks).filter((task) => task.queue?.groupId === groupId);
 }
 
+/** Whether a waiting card goes out only when someone hands it out. */
+export function waitsForHand(task: Pick<WorkspaceTask, "queue">): boolean {
+  if (task.queue?.sentByUser === true) return false;
+  return task.queue?.manual === true || !TEAM_AUTO_HANDOUT;
+}
+
 /**
  * Whether a member's latest team task was stopped and still waits for the user (Continue, Done or
  * a new hand-off): the queue never gives such a member new work by itself.
@@ -752,9 +773,7 @@ export function queueDispatch(
       input.starting?.has(agent.id) !== true &&
       agent.id !== input.managerId &&
       agent.pausedByUser !== true &&
-      !busy.has(agent.id) &&
-      !memberHeldAfterFailure(state, agent) &&
-      !stoppedByUser(state, agent.id),
+      !busy.has(agent.id),
   );
   const taken = new Set<string>();
   const out: Array<{ agent: WorkspaceAgent; task: WorkspaceTask }> = [];
@@ -763,7 +782,7 @@ export function queueDispatch(
   );
   const waiting = queuedTasks(state.tasks, input.groupId).filter(
     (task) =>
-      task.queue?.manual !== true &&
+      !waitsForHand(task) &&
       unblocked(task, state.tasks) &&
       (input.handoffLimit === undefined || (task.depth ?? 1) <= input.handoffLimit) &&
       // Work a member already runs waits until it is done, not for a second member.
@@ -775,6 +794,9 @@ export function queueDispatch(
     const agent = free.find(
       (candidate) =>
         !taken.has(candidate.id) &&
+        // The user's Send now reaches a member they stopped, or one whose last run failed.
+        (task.queue?.sentByUser === true ||
+          (!memberHeldAfterFailure(state, candidate) && !stoppedByUser(state, candidate.id))) &&
         !exclude.includes(candidate.id) &&
         (pool.length === 0 || pool.includes(candidate.id)),
     );
@@ -833,9 +855,10 @@ export function queueWaits(
       waits.set(task.id, { kind: "after", tasks: open });
       continue;
     }
+    if (waitsForHand(task)) continue;
     const pool = state.agents.filter((agent) => task.queue?.pool?.includes(agent.id) === true);
     const ready = () => {
-      if (held && task.queue?.manual !== true) waits.set(task.id, { kind: "held" });
+      if (held) waits.set(task.id, { kind: "held" });
     };
     if (pool.length === 0) {
       ready();
@@ -846,7 +869,8 @@ export function queueWaits(
         ? "paused"
         : working.has(agent.id)
           ? "busy"
-          : memberHeldAfterFailure(state, agent) || stoppedByUser(state, agent.id)
+          : task.queue?.sentByUser !== true &&
+              (memberHeldAfterFailure(state, agent) || stoppedByUser(state, agent.id))
             ? "stopped"
             : null;
     const reasons = pool.map(reasonOf);
@@ -945,7 +969,7 @@ function leftIdle(
   if (busy) return false;
   return !queuedTasks(state.tasks, groupId).some((waiting) => {
     // A manual card reaches a member only through the manager, so it leaves the member idle.
-    if (waiting.queue?.manual === true) return false;
+    if (waitsForHand(waiting)) return false;
     const pool = waiting.queue?.pool ?? [];
     const exclude = waiting.queue?.exclude ?? [];
     return (
@@ -981,14 +1005,14 @@ export function queueSummary(
         ? ""
         : ` (@${owner.name} is already doing this work; remove it with team_queue_remove)`,
       task.card === undefined ? "" : ` = card #${task.card}`,
-      task.queue?.manual === true ? ", waits for you" : "",
+      waitsForHand(task) ? ", waits for you" : "",
     ].join("");
   };
-  const manual = waiting.some((task) => task.queue?.manual === true);
+  const manual = waiting.some(waitsForHand);
   return [
     `Queue: ${waiting.length} task(s) waiting, in order (${waiting.map(describe).join("; ")}).`,
     manual
-      ? "A card that waits for you goes out only when you hand it out: team_send `tasks: [{ card: N, to: name }]`, or team_queue_send, every card you hand out now in one call. The others are given out automatically; don't hand those out yourself."
+      ? "A card that waits for you goes out only when you hand it out: one team_send with `tasks: [{ card: N, to: name }]`, one card per free member. The others are already on their way; don't hand those out yourself."
       : "Queued work is given out automatically; don't hand it out yourself.",
     stuck.length === 0
       ? ""

@@ -253,7 +253,7 @@ describe("routing team_send messages by @mention", () => {
     ]);
   });
 
-  it("reports a hand-off through team_send and keeps the run's last message in its session", () => {
+  it("reports a hand-off through team_send and still posts the run's last message", () => {
     const handed = settleGroupRequest(running("lead"), {
       requestId: "req",
       succeeded: true,
@@ -285,15 +285,18 @@ describe("routing team_send messages by @mention", () => {
 
     expect(done.tasks.find((candidate) => candidate.id === task.id)).toMatchObject({
       status: "completed",
-      result: "Export fixed on fix/csv, commit abc123.",
+      result: "Export fixed on fix/csv, commit abc123.\n\nLet me write the summary now.",
     });
     expect(pending(done, "lead")).toEqual([
-      expect.objectContaining({ fromName: "2", text: "Export fixed on fix/csv, commit abc123." }),
+      expect.objectContaining({
+        fromName: "2",
+        text: "Export fixed on fix/csv, commit abc123.\n\nLet me write the summary now.",
+      }),
     ]);
     const final = (done.messages.team ?? []).find(
       (message) => message.requestId === "req-2" && message.final,
     );
-    expect(final?.visibility).toBe("session");
+    expect(final?.visibility).toBe("group");
   });
 
   it("still forwards the last message when no team_send reports to whoever asked", () => {
