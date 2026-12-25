@@ -492,7 +492,7 @@ pub(super) mod tests {
 
     use super::*;
     use crate::provider_opencode::server_open_code2_catalog::{
-        ListProvidersFn, client_list_models, load_open_code2_catalog,
+        ListModelsFn, ListProvidersFn, client_list_models, load_open_code2_catalog,
     };
     use crate::provider_opencode::server_v2_open_code2_client::test_server::{
         ApiServer, model_info,
@@ -716,6 +716,84 @@ pub(super) mod tests {
             }
             assert_eq!(requests, reads, "{service}");
         }
+    }
+
+    /// One model list and one refusal, read from a server through the real client.
+    async fn answers() -> (Vec<Value>, OpenCodeRuntimeError) {
+        let served = Mutex::new(0);
+        let server = ApiServer::start(move |_, _| {
+            let mut served = lock(&served);
+            *served += 1;
+            if *served == 1 {
+                let models = [
+                    model_info("opencode-go", "step-5-preview-free"),
+                    model_info("opencode", "step-5-preview-free"),
+                ];
+                let location = json!({ "directory": "/project" });
+                return (200, json!({ "location": location, "data": models }));
+            }
+            let error = json!({
+                "_tag": "ServiceUnavailableError",
+                "message": "Location plugins did not finish activating",
+                "service": "plugin",
+            });
+            (503, error)
+        })
+        .await;
+        let list = client_list_models(&server.client());
+        let models = list(None).await.unwrap();
+        let refused = list(None).await.unwrap_err();
+        (models, refused)
+    }
+
+    fn catalog_list(list_models: ListModelsFn) -> ListOpenCode2ModelsFn {
+        let list_providers: ListProvidersFn = Arc::new(|_| {
+            Box::pin(async {
+                Ok(vec![
+                    ("opencode-go".into(), "OpenCode Go".into()),
+                    ("opencode".into(), "OpenCode Zen".into()),
+                ])
+            })
+        });
+        Arc::new(move || {
+            let (models, providers) = (Arc::clone(&list_models), Arc::clone(&list_providers));
+            Box::pin(
+                async move { load_open_code2_catalog(&models, &providers, Some("/project")).await },
+            )
+        })
+    }
+
+    // openCode2Catalog.test.ts:112
+    #[tokio::test]
+    async fn lists_models_once_open_code_2_finishes_activating_its_plugins() {
+        let (models, refused) = answers().await;
+        let clock = TestClock::default();
+        let timed = clock.clone();
+        // Timings measured from OpenCode 2.2.7 on a CPU-throttled cold start.
+        let list_models: ListModelsFn = Arc::new(move |_| {
+            let activated = lock(&timed.timers).now >= Duration::from_secs(60);
+            let sleep = timed.sleep()(Duration::from_secs(if activated { 9 } else { 14 }));
+            let reply = if activated {
+                Ok(models.clone())
+            } else {
+                Err(refused.clone())
+            };
+            Box::pin(async move {
+                sleep.await;
+                reply
+            })
+        });
+        let loaded = load(&clock, &loader(&clock, catalog_list(list_models)), 120).await;
+        assert_eq!(loaded.unwrap().len(), 2);
+    }
+
+    // openCode2Catalog.test.ts:133
+    #[tokio::test]
+    async fn lists_no_models_once_a_model_list_that_never_answers_reaches_the_deadline() {
+        let clock = TestClock::default();
+        let list_models: ListModelsFn = Arc::new(|_| Box::pin(std::future::pending()));
+        let loaded = load(&clock, &loader(&clock, catalog_list(list_models)), 120).await;
+        assert_eq!(loaded, Ok(Vec::new()));
     }
 
     #[test]

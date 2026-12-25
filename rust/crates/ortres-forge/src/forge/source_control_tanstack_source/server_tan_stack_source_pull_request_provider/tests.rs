@@ -7,6 +7,7 @@ use pretty_assertions::assert_eq;
 use super::*;
 use crate::forge::source_control_github::server_git_hub_rest::{HttpClient, HttpResponse};
 use crate::forge::source_control_tanstack_source::server_tan_stack_source_api::testing::credentials;
+use crate::server_pull_request_provider::ProviderCheckReference;
 
 const HOST: &str = "source.tanstack.com";
 
@@ -247,4 +248,261 @@ async fn refuses_a_repository_elsewhere() {
         "TanStack Source serves owner/name repositories on source.tanstack.com."
     );
     assert!(seen.lock().unwrap().is_empty());
+}
+
+fn check(name: &str, url: Option<String>) -> ProviderCheckReference {
+    ProviderCheckReference {
+        name: name.to_owned(),
+        url,
+    }
+}
+
+fn ci_url() -> String {
+    format!("https://{HOST}/@acme/web/ci/0123abcd-0000?job=build")
+}
+
+// TanStackSourcePullRequestProvider.test.ts:124
+#[tokio::test]
+async fn reads_the_comments_of_a_timeline_that_also_holds_events() {
+    let mut routes = responses();
+    routes.push((
+        "/repos/acme/web/issues/42".to_owned(),
+        json!({
+            "timeline": [
+                { "id": 1, "comment": "Looks good", "author": "alice", "at": 2_000 },
+                { "event": "head_updated", "actor": "bob", "at": 3_000 },
+            ],
+            "next": null,
+        }),
+    ));
+    // Without its commits the conversation still reads.
+    routes.push(("/repos/acme/web/pulls/42/comments".to_owned(), json!([])));
+    let (provider, _) = provider(routes);
+    let activity = provider
+        .get_change_request_activity(&repository("acme/web"), 42)
+        .await
+        .unwrap();
+    let bodies: Vec<_> = (activity.comments.iter())
+        .map(|comment| comment.body.as_str())
+        .collect();
+    assert_eq!(bodies, ["Looks good"]);
+    assert!(activity.commits.is_empty());
+}
+
+#[tokio::test]
+async fn names_the_files_a_cut_off_patch_leaves_out() {
+    let mut routes = responses();
+    routes.push((
+        "/repos/acme/web/pulls/42/diff".to_owned(),
+        json!({
+            "baseSha": null, "headSha": null, "mergeBaseSha": null, "available": true,
+            "truncated": false,
+            "patch": "diff --git a/a.ts b/a.ts\n+x\n",
+        }),
+    ));
+    let (provider, _) = provider(routes);
+    let input = repository("acme/web");
+    let slice = provider.get_diff(&input, 42, None, None).await.unwrap();
+    assert!(slice.truncated);
+    let omitted = slice.omitted_file_stats.unwrap();
+    assert_eq!(
+        (omitted[0].path.as_str(), omitted[0].additions),
+        ("b.ts", 4)
+    );
+    let one = provider
+        .get_diff(&input, 42, None, Some("b.ts"))
+        .await
+        .unwrap();
+    assert_eq!((one.patch.as_str(), one.truncated), ("", false));
+    let error = provider
+        .get_diff(&input, 42, Some("abc"), None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.detail,
+        "TanStack Source cannot show one commit's diff here yet."
+    );
+    let paths = provider
+        .get_diff_file_paths(&input, 42, None)
+        .await
+        .unwrap();
+    assert_eq!(paths.files[1].old_path, "b.ts");
+    let stats = provider.get_file_stats(&input, 42).await.unwrap();
+    assert_eq!(stats.files.len(), 2);
+}
+
+#[tokio::test]
+async fn reads_a_new_files_contents_from_the_head_repository() {
+    let mut routes = responses();
+    routes.push((
+        format!(
+            "/repos/acme/web.private/contents/dir/a%20b.ts?ref={}",
+            "c".repeat(40)
+        ),
+        json!({ "binary": false, "truncated": false, "content": "new" }),
+    ));
+    routes.push((
+        format!("/repos/acme/web/contents/logo.png?ref={}", "b".repeat(40)),
+        json!({ "binary": true, "truncated": false, "content": null }),
+    ));
+    let (provider, _) = provider(routes);
+    let input = repository("acme/web");
+    let contents = provider
+        .get_diff_file_contents(&input, 42, None, "new", "dir/a b.ts", "dir/a b.ts")
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            contents.old_contents.as_str(),
+            contents.new_contents.as_str()
+        ),
+        ("", "new")
+    );
+    let error = provider
+        .get_diff_file_contents(&input, 42, None, "deleted", "logo.png", "logo.png")
+        .await
+        .unwrap_err();
+    assert_eq!(error.detail, "logo.png is too large or binary to show.");
+}
+
+#[tokio::test]
+async fn reads_the_log_of_a_source_check_and_says_why_others_have_none() {
+    let mut routes = responses();
+    let logs = "/repos/acme/web/ci/runs/0123abcd-0000/jobs/build/logs";
+    routes.push((format!("{logs}?from=1&to=1"), json!("line")));
+    let (provider, _) = provider(routes);
+    let input = repository("acme/web");
+    let read = provider
+        .get_check_logs(
+            &input,
+            &[check("build", Some(ci_url())), check("other", None)],
+            10,
+        )
+        .await
+        .unwrap();
+    assert_eq!(read[0].log.as_deref(), Some("\"line\""));
+    assert_eq!(read[1].log, None);
+    assert!(read[1].detail.as_deref().unwrap().contains("Open its url."));
+    let reruns = provider
+        .rerun_checks(
+            &input,
+            &[
+                check("build", Some(ci_url())),
+                check("again", Some(ci_url())),
+                check("other", None),
+            ],
+        )
+        .await
+        .unwrap();
+    let ran: Vec<bool> = reruns.iter().map(|rerun| rerun.rerun).collect();
+    assert_eq!(ran, [true, true, false]);
+}
+
+#[tokio::test]
+async fn sends_each_action_to_its_own_route() {
+    let (provider, seen) = provider(responses());
+    let input = repository("acme/web");
+    let pulls = "/repos/acme/web/pulls/42";
+    for action in [
+        PullRequestAction::Draft,
+        PullRequestAction::Close,
+        PullRequestAction::UpdateBranch,
+        PullRequestAction::DisableAutoMerge,
+    ] {
+        provider
+            .run_action(&input, 42, action, None, None, None)
+            .await
+            .unwrap();
+    }
+    let error = provider
+        .run_action(&input, 42, PullRequestAction::Revert, None, None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.detail, "TanStack Source cannot revert from Ortres.");
+    provider
+        .set_labels(&input, 42, &["needs design".to_owned()], false)
+        .await
+        .unwrap();
+    provider
+        .reply_to_thread(&input, 42, "7", "ok")
+        .await
+        .unwrap();
+    provider
+        .submit_review(&input, 42, PullRequestReviewVerdict::Approve, "", &[])
+        .await
+        .unwrap();
+    for refused in [
+        provider.reply_to_thread(&input, 42, "x", "ok").await,
+        provider.update_comment(&input, "1a", "ok").await,
+        provider.set_thread_resolution(&input, 42, "", true).await,
+        provider.set_reaction(),
+    ] {
+        assert!(refused.is_err());
+    }
+    let writes: Vec<_> = (seen.lock().unwrap().iter())
+        .filter(|(method, _, _)| method != "GET")
+        .cloned()
+        .collect();
+    let write = |method: &str, path: String, body: Option<Value>| (method.to_owned(), path, body);
+    assert_eq!(
+        writes,
+        [
+            write("DELETE", format!("{pulls}/ready"), None),
+            write(
+                "PATCH",
+                pulls.to_owned(),
+                Some(json!({ "state": "closed" }))
+            ),
+            write(
+                "POST",
+                format!("{pulls}/update-branch"),
+                Some(json!({ "rebase": false, "sha": "c".repeat(40) })),
+            ),
+            write("DELETE", format!("{pulls}/auto-merge"), None),
+            write(
+                "DELETE",
+                "/repos/acme/web/issues/42/labels/needs%20design".to_owned(),
+                None,
+            ),
+            write(
+                "POST",
+                format!("{pulls}/comments"),
+                Some(json!({ "replyTo": 7, "body": "ok" })),
+            ),
+            write(
+                "POST",
+                format!("{pulls}/reviews"),
+                Some(json!({ "verdict": "approved" })),
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn marks_the_labels_a_pull_request_already_has() {
+    let mut routes = responses();
+    routes.retain(|(path, _)| path != "/repos/acme/web/pulls/42");
+    let mut pull = private_pull();
+    pull["labels"] = json!(["bug"]);
+    routes.push(("/repos/acme/web/pulls/42".to_owned(), pull));
+    routes.push((
+        "/repos/acme/web/labels".to_owned(),
+        json!([{ "name": "bug", "color": "f00" }, { "name": "docs", "color": null }]),
+    ));
+    let (provider, _) = provider(routes);
+    let input = repository("acme/web");
+    let candidates = provider.list_label_candidates(&input, 42).await.unwrap();
+    let applied: Vec<bool> = (candidates.candidates.iter())
+        .map(|label| label.is_applied)
+        .collect();
+    assert_eq!(applied, [true, false]);
+    let listed = provider.list_repository_labels(&input).await.unwrap();
+    assert_eq!(listed.items.len(), 2);
+    assert!(
+        provider
+            .get_change_request_stack(&input, 42)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

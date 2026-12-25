@@ -7,6 +7,7 @@ use serde_json::json;
 
 use super::super::test_support::{Call, context, harness, ok, status, text};
 use super::super::*;
+use crate::forge::source_control_github::server_git_hub_request_policy::GitHubApiError;
 
 fn authorizations<'a>(calls: &'a [Call], path: &str) -> Vec<Option<&'a str>> {
     calls
@@ -233,4 +234,31 @@ async fn reuses_verified_credentials_and_refuses_an_unverified_replacement() {
     assert!(!format!("{failure:?}").contains("test-credential-b"));
     assert_eq!(github.calls().len(), 2);
     assert_eq!(read().await.unwrap().account_id, "456");
+}
+
+// GitHubPullRequestApi.ts:1144-1157, gitHubGraphQlClient.ts:298-310
+#[tokio::test]
+async fn reports_a_graphql_refusal_on_the_identity_fallback_as_githubs() {
+    for (kind, not_found) in [("FORBIDDEN", false), ("NOT_FOUND", true)] {
+        let github = harness(move |call| {
+            if !call.is_graphql() {
+                return status(403, "Forbidden");
+            }
+            ok(json!({ "data": null, "errors": [{ "type": kind, "message": "refused" }] }))
+        });
+        let result = github
+            .api
+            .get_routing_identity(&context(), "/w", "github.com")
+            .await;
+        match result {
+            Err(GitHubPullRequestApiError::Api(GitHubApiError::NotFound(_))) => {
+                assert!(not_found, "{kind}");
+            }
+            Err(GitHubPullRequestApiError::Api(GitHubApiError::Response(error))) => {
+                assert!(!not_found, "{kind}");
+                assert_eq!(error.status, 200);
+            }
+            other => panic!("{kind}: {other:?}"),
+        }
+    }
 }

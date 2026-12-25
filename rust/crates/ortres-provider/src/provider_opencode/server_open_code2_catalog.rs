@@ -14,6 +14,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ortres_shared::js_json::number_text;
 use serde_json::Value;
 
 use crate::provider_opencode::server_open_code_runtime::OpenCodeRuntimeError;
@@ -25,7 +26,7 @@ pub const PROVIDER_NAME_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// `openCodePrice` (`status.ts` lines 319–320): `` `${input}/${output}` ``.
 pub fn open_code_price(input: f64, output: f64) -> String {
-    format!("{input}/{output}")
+    format!("{}/{}", number_text(input), number_text(output))
 }
 
 /// `OpenCodeRelease` (`status.ts` lines 309–317), carried locally.
@@ -194,7 +195,9 @@ fn project_model(model: &Value, provider_names: &HashMap<String, String>) -> Ope
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
-        provider_name: provider_names.get(&provider_id).cloned(),
+        provider_name: (provider_names.get(&provider_id))
+            .filter(|name| !name.is_empty())
+            .cloned(),
         variants,
     }
 }
@@ -242,11 +245,11 @@ pub async fn load_open_code2_catalog(
     list_providers_call: &ListProvidersFn,
     directory: Option<&str>,
 ) -> Result<Vec<OpenCode2Model>, OpenCodeRuntimeError> {
-    let providers_future = list_providers(list_providers_call, directory);
-    let (models_result, providers_result) =
-        tokio::join!(list_models(location_of(directory)), providers_future,);
-    let models = models_result.map_err(catalog_error)?;
-    let providers = providers_result.unwrap_or_default();
+    let (models, providers) = futures::try_join!(list_models(location_of(directory)), async {
+        let providers = list_providers(list_providers_call, directory).await;
+        Ok(providers.unwrap_or_default())
+    })
+    .map_err(catalog_error)?;
     Ok(open_code2_models_from_catalog(&models, &providers))
 }
 
@@ -257,11 +260,12 @@ pub async fn load_open_code2_directory_catalog(
     list_providers_call: &ListProvidersFn,
     directory: Option<&str>,
 ) -> Result<Vec<OpenCode2Model>, OpenCodeRuntimeError> {
-    let providers_future = list_providers(list_providers_call, directory);
-    let (models_result, providers_result) =
-        tokio::join!(list_models(location_of(directory)), providers_future,);
-    let models = models_result.map_err(catalog_error)?;
-    let providers = providers_result.map_err(catalog_error)?;
+    // The first failure ends the read: the other call may never answer.
+    let (models, providers) = futures::try_join!(
+        list_models(location_of(directory)),
+        list_providers(list_providers_call, directory)
+    )
+    .map_err(catalog_error)?;
     Ok(open_code2_models_from_catalog(&models, &providers))
 }
 
@@ -496,6 +500,37 @@ mod tests {
             .await
             .expect("ok");
         assert_eq!(ok[0].provider_name.as_deref(), Some("OpenCode Go"));
+    }
+
+    #[tokio::test]
+    async fn the_first_failed_read_ends_the_directory_catalog() {
+        let pending: ListModelsFn = Arc::new(|_dir| Box::pin(std::future::pending()));
+        let failing: ListProvidersFn = Arc::new(|_dir| {
+            Box::pin(async {
+                Err(OpenCodeRuntimeError::new(
+                    "provider.list",
+                    "down".to_string(),
+                ))
+            })
+        });
+        let read = load_open_code2_directory_catalog(&pending, &failing, None);
+        tokio::time::timeout(Duration::from_secs(2), read)
+            .await
+            .expect("ends without the model list")
+            .expect_err("providers required");
+    }
+
+    #[test]
+    fn an_empty_provider_name_is_left_out() {
+        let providers = [("opencode".to_string(), String::new())];
+        let listed = open_code2_models_from_catalog(&models_body(), &providers);
+        assert_eq!(listed[1].provider_name, None);
+    }
+
+    #[test]
+    fn small_and_large_prices_print_as_javascript_prints_them() {
+        assert_eq!(open_code_price(1e-7, 0.000001), "1e-7/0.000001");
+        assert_eq!(open_code_price(1e21, 0.1), "1e+21/0.1");
     }
 
     // TS-adjacent: openCodePrice (status.ts lines 319-320).

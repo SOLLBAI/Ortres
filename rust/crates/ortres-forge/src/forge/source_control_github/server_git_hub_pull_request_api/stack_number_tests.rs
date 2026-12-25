@@ -1,14 +1,17 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
+use tokio::sync::Barrier;
 
 use super::super::check_log_max_bytes::CHECK_LOG_MAX_BYTES;
 use super::super::test_support::{
-    Answer, Call, Harness, context, harness, last_page, list_page, ok, pull_request, route,
-    search_page, status, text,
+    Answer, Call, Harness, context, harness, harness_held, harness_with_stack_actions, last_page,
+    list_page, ok, pull_request, route, search_page, status, text,
 };
 use super::super::*;
 use crate::forge::source_control_github::server_git_hub_conditional_checks::{
@@ -16,7 +19,7 @@ use crate::forge::source_control_github::server_git_hub_conditional_checks::{
 };
 use crate::server_pull_request_provider::ProviderCheckReference;
 use crate::server_pull_request_provider::provider_diff_file_contents::{
-    PullRequestAction, PullRequestInvolvement, PullRequestMergeMethod,
+    PullRequestAction, PullRequestInvolvement, PullRequestMergeMethod, PullRequestStackHead,
 };
 
 fn action(action: PullRequestAction) -> RunPullRequestActionInput {
@@ -705,6 +708,18 @@ async fn refuses_workflow_approval_without_one_complete_head_match() {
             panic!("expected a refusal, got {error:?}");
         };
         assert_eq!(refused.reason, reason);
+        if reason == "head-not-unique" {
+            // GitHubPullRequestApi.test.ts:3251
+            assert_eq!(
+                (refused.number, refused.observed_count, refused.limit),
+                (7, 2, 1_000)
+            );
+            assert!(
+                refused
+                    .message()
+                    .contains("instead of uniquely matching #7")
+            );
+        }
     }
 }
 
@@ -980,4 +995,153 @@ async fn tails_actions_job_logs_and_reruns_a_runs_failed_jobs_together() {
     .map(|path| format!("repos/octo/repo/actions/{path}"));
     expected.sort_unstable();
     assert_eq!(posted, expected);
+}
+
+/// A stack of these open layers, `(number, branch, sha)`, over `main`.
+fn stacked(layers: &[(u64, &str, &str)]) -> Value {
+    let layers: Vec<Value> = layers
+        .iter()
+        .map(|(number, branch, sha)| {
+            json!({
+                "number": number,
+                "head": { "ref": branch, "sha": sha },
+                "state": "open",
+                "draft": false,
+            })
+        })
+        .collect();
+    json!([{
+        "number": 3,
+        "url": "https://api.github.com/repos/acme/web/stacks/3",
+        "base": { "ref": "main" },
+        "pull_requests": layers,
+    }])
+}
+
+fn stack_head(number: i64, head_sha: &str) -> PullRequestStackHead {
+    PullRequestStackHead {
+        number,
+        head_sha: head_sha.to_string(),
+    }
+}
+
+// GitHubPullRequestApi.test.ts:2798
+#[tokio::test]
+async fn arms_and_cancels_auto_merge_for_a_stack_through_the_pinned_layer() {
+    let github = harness_with_stack_actions(route(vec![
+        (
+            "stacks?pull_request=7",
+            stacked(&[(6, "one", "aaa"), (7, "two", "bbb")]),
+        ),
+        (
+            "PullRequestNodeId",
+            json!({ "data": { "repository": { "pullRequest": { "id": "PR_7" } } } }),
+        ),
+    ]));
+    let arm = RunPullRequestActionInput {
+        merge_method: Some(PullRequestMergeMethod::Squash),
+        stack_number: Some(3),
+        expected_stack_heads: Some(vec![stack_head(6, "aaa"), stack_head(7, "bbb")]),
+        ..action(PullRequestAction::EnableAutoMerge)
+    };
+    run(&github, &arm).await.unwrap();
+    let cancel = RunPullRequestActionInput {
+        stack_number: Some(3),
+        ..action(PullRequestAction::DisableAutoMerge)
+    };
+    run(&github, &cancel).await.unwrap();
+    assert_eq!(
+        github.variables_of("enablePullRequestAutoMerge("),
+        vec![json!({ "input": {
+            "pullRequestId": "PR_7",
+            "mergeMethod": "SQUASH",
+            "expectedHeadOid": "bbb",
+            "includeStack": true,
+        } })]
+    );
+    assert_eq!(
+        github.variables_of("DisableStackAutoMerge"),
+        vec![json!({ "pullRequestId": "PR_7" })]
+    );
+    assert!(github.paths_to("merge-async").is_empty());
+}
+
+// GitHubPullRequestApi.test.ts:2845
+#[tokio::test]
+async fn merges_a_stack_that_is_already_mergeable_instead_of_arming_auto_merge() {
+    let github = harness_with_stack_actions(route(vec![
+        ("stacks?pull_request=7", stacked(&[(7, "two", "bbb")])),
+        (
+            "PullRequestNodeId",
+            json!({ "data": { "repository": { "pullRequest": { "id": "PR_7" } } } }),
+        ),
+        (
+            "enablePullRequestAutoMerge(",
+            json!({
+                "data": { "enablePullRequestAutoMerge": null },
+                "errors": [{
+                    "type": "UNPROCESSABLE",
+                    "message": "Auto-merge is not needed because all requested pull requests \
+                                are already mergeable",
+                }],
+            }),
+        ),
+        ("merge-async", json!({ "status": "merged", "details": {} })),
+    ]));
+    let arm = RunPullRequestActionInput {
+        merge_method: Some(PullRequestMergeMethod::Squash),
+        stack_number: Some(3),
+        expected_stack_heads: Some(vec![stack_head(7, "bbb")]),
+        ..action(PullRequestAction::EnableAutoMerge)
+    };
+    run(&github, &arm).await.unwrap();
+    let merges: Vec<Call> = github
+        .calls()
+        .into_iter()
+        .filter(|call| !call.is_graphql() && call.path.contains("merge-async"))
+        .collect();
+    assert_eq!(merges.len(), 1);
+    assert_eq!(merges[0].method, "PUT");
+    assert_eq!(merges[0].body["merge_method"], "squash");
+    assert_eq!(merges[0].body["sha"], "bbb");
+}
+
+// GitHubPullRequestApi.test.ts:3187
+#[tokio::test]
+async fn reads_workflow_runs_and_their_pull_request_scope_concurrently() {
+    let both_asked = Arc::new(Barrier::new(2));
+    let github = harness_held(
+        |call: &Call| {
+            if call.is_graphql() {
+                ok(heads(&[7], false))
+            } else {
+                ok(workflow_runs([10]))
+            }
+        },
+        move |call| {
+            let waits =
+                call.operation_name == "PullRequestHeads" || call.path.contains("actions/runs");
+            let both_asked = Arc::clone(&both_asked);
+            Box::pin(async move {
+                if waits {
+                    both_asked.wait().await;
+                }
+            })
+        },
+    );
+    let input = runs_input();
+    let context = context();
+    let read = github
+        .api
+        .list_workflow_runs_requiring_approval(&context, &input, None);
+    // Read one after the other, neither is ever answered.
+    let runs = tokio::time::timeout(Duration::from_secs(5), read)
+        .await
+        .expect("both reads are asked at once")
+        .unwrap();
+    let runs: Vec<(u64, &str, Option<&str>)> = runs
+        .iter()
+        .map(|run| (run.id, run.name.as_str(), run.url.as_deref()))
+        .collect();
+    assert_eq!(runs, vec![(10, "build", Some("https://example.com/10"))]);
 }
