@@ -299,6 +299,9 @@ pub mod server_usage;
 #[path = "provider_acp_registry/settings.rs"]
 pub mod settings;
 pub mod t3_mcp_tools;
+#[cfg(all(test, unix))]
+#[path = "../../ortres-shared/src/test_program.rs"]
+mod test_program;
 pub mod text_delta_coalescer;
 pub mod tool_activity;
 pub mod tool_activity_presentation;

@@ -848,9 +848,10 @@ mod tests {
                 // The launcher reloads the user manager after commit, so oomd's watch must already be mirrored.
                 let calls = home.path("systemctl-calls");
                 let systemctl = home.path("bin/systemctl");
-                home.write(
+                std::fs::create_dir_all(home.path("bin")).unwrap();
+                crate::test_program::write_program(
                     &systemctl,
-                    &[
+                    [
                         "#!/bin/sh",
                         &format!("echo \"$*\" >>'{}'", text(&calls)),
                         "case \"$*\" in",
@@ -862,7 +863,6 @@ mod tests {
                     ]
                     .join("\n"),
                 );
-                executable(&systemctl);
                 let context = json!({
                     "protocol": protocol,
                     "childVersion": "1.1.0",

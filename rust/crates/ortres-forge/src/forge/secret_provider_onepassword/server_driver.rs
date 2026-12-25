@@ -341,13 +341,7 @@ sed -e 's|{{ op://Private/OpenAI/credential }}|sk-a|' \
     -e 's|{{ op://Private/Anthropic/key }}| sk-b |' "$5"
 "#;
         let program = folder.join("op");
-        std::fs::write(&program, script).unwrap();
-        #[cfg(unix)]
-        std::fs::set_permissions(
-            &program,
-            std::os::unix::fs::PermissionsExt::from_mode(0o700),
-        )
-        .unwrap();
+        crate::test_program::write_program(&program, script);
         program.to_string_lossy().into_owned()
     }
 

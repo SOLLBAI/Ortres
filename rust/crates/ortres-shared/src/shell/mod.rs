@@ -975,7 +975,8 @@ mod tests {
             &["-c".to_owned(), "type -P printenv".to_owned()],
             60_000,
         );
-        std::fs::copy(printenv.unwrap().trim(), tools.join("printenv")).unwrap();
+        let printenv = std::fs::read(printenv.unwrap().trim()).unwrap();
+        crate::test_program::write_program(tools.join("printenv"), printenv);
         let shell_path = home.join("bin").to_string_lossy().into_owned();
         let bash_env = home.join("env.bash");
         std::fs::write(

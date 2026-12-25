@@ -325,8 +325,7 @@ mod tests {
 
     fn executable(file: &Path, body: &str) {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(file, format!("#!/bin/sh\n{body}\n"));
     }
 
     fn complete_sdk(sdk: &Path, adb: &str) {

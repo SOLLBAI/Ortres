@@ -89,14 +89,8 @@ fn command(bin: &Path, name: &str, windows: &str, unix: &str) {
         let script = format!("@echo off\r\n{}\r\n", windows.replace('\n', "\r\n"));
         write(&bin.join(format!("{name}.cmd")), &script);
     } else {
-        let path = bin.join(name);
-        write(&path, &format!("#!/bin/sh\n{unix}\n"));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-                .expect("executable");
-        }
+        std::fs::create_dir_all(bin).expect("folder");
+        crate::test_program::write_program(bin.join(name), format!("#!/bin/sh\n{unix}\n"));
     }
 }
 

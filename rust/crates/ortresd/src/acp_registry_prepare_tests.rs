@@ -520,13 +520,7 @@ impl Toolchain {
         if cfg!(windows) {
             std::fs::write(bin.join(format!("{name}.cmd")), windows).unwrap();
         } else {
-            std::fs::write(bin.join(name), unix).unwrap();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt as _;
-                let mode = std::fs::Permissions::from_mode(0o755);
-                std::fs::set_permissions(bin.join(name), mode).unwrap();
-            }
+            crate::test_program::write_program(bin.join(name), unix);
         }
         let mut environment = environment(&[&bin]);
         let manifest = folder.path().join("manifest.json");

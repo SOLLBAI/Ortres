@@ -81,13 +81,7 @@ case "$*" in
   *ManagedOOMMemoryPressure\ *) echo "$MODE" ;;
 esac
 "#;
-        std::fs::write(&systemctl, fake_systemctl).expect("write systemctl");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&systemctl, std::fs::Permissions::from_mode(0o755))
-                .expect("chmod systemctl");
-        }
+        crate::test_program::write_program(&systemctl, fake_systemctl);
         let path_env = format!("{}:/usr/bin:/bin", shell_path(root.path()));
         let calls_env = shell_path(&calls);
         let output = Command::new(shell_program())

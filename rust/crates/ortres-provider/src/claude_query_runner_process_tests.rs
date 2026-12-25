@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::io::Read as _;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::pin::Pin;
 
@@ -34,8 +33,7 @@ impl FakeClaude {
     fn new(script: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let cli = dir.path().join("claude");
-        std::fs::write(&cli, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_program::write_program(&cli, format!("#!/bin/sh\n{script}\n"));
         Self { dir }
     }
 
