@@ -94,6 +94,8 @@ mod auth_session_tokens;
 mod auth_transport_security;
 #[path = "auth/session_store/replaced_session_ids.rs"]
 mod replaced_session_ids;
+#[path = "auth/session_store/revoke_all_except.rs"]
+mod revoke_all_except;
 #[path = "auth/session_store/mod.rs"]
 mod session_store;
 #[path = "auth/session_store/web_socket_token_issue_error.rs"]
