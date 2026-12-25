@@ -533,8 +533,8 @@ pub fn decode_session_claims(json: &str) -> Result<SessionClaims, String> {
         return Err(invalid_session_claims());
     };
     let v = match required_number(object, "v") {
-        Some(value) if value == 1.0 => 1,
-        Some(value) if value == 2.0 => 2,
+        Some(1.0) => 1,
+        Some(2.0) => 2,
         _ => return Err(invalid_session_claims()),
     };
     if required_string(object, "kind").as_deref() != Some("session") {
