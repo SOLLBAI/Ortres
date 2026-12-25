@@ -45,8 +45,11 @@ export const ATTACH_TIMEOUT = Duration.seconds(5);
 export const READY_TIMEOUT = Duration.seconds(10);
 /** One request through ortresd to the public port must succeed within this. */
 export const PROBE_TIMEOUT = Duration.seconds(5);
-/** ortresd exits on stdin EOF; it is killed if it has not after this. */
-const SHUTDOWN_GRACE = Duration.seconds(2);
+/**
+ * ortresd exits on stdin EOF, once it has stopped its paid device sessions; it is killed if it has
+ * not after this. Node has as long (`DEFAULT_BACKEND_TERMINATE_GRACE`).
+ */
+const SHUTDOWN_GRACE = Duration.seconds(5);
 const KILL_GRACE = Duration.seconds(5);
 
 /** A crash after ready restarts ortresd and Node; a second one within this window falls back. */

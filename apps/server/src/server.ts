@@ -102,7 +102,6 @@ import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
-import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
@@ -171,6 +170,7 @@ import * as OrtresdAcpRegistry from "./ortresd/OrtresdAcpRegistry.ts";
 import * as OrtresdAcpSessions from "./ortresd/OrtresdAcpSessions.ts";
 import * as OrtresdBackgroundPolicy from "./ortresd/OrtresdBackgroundPolicy.ts";
 import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
+import * as OrtresdDevices from "./ortresd/OrtresdDevices.ts";
 import * as OrtresdLocalEngines from "./ortresd/OrtresdLocalEngines.ts";
 import * as OrtresdPortDiscovery from "./ortresd/OrtresdPortDiscovery.ts";
 import * as OrtresdProjectClones from "./ortresd/OrtresdProjectClones.ts";
@@ -642,6 +642,8 @@ const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(OrtresdLocalEngines.layer),
   // Empty until `OrtresdPortDiscovery.layerPortDiscovery` fills it.
   Layer.provideMerge(OrtresdPortDiscovery.layer),
+  // Filled by `OrtresdDevices.layerDevice`, which is built below this.
+  Layer.provideMerge(OrtresdDevices.layer),
   // Empty until `OrtresdProjectClones.layerRegister`, next to the runtime, fills it.
   Layer.provideMerge(OrtresdProjectClones.layer),
   Layer.provideMerge(
@@ -679,7 +681,8 @@ const layerPreview = Layer.empty.pipe(
   Layer.provideMerge(layerPortScanner),
 );
 
-const layerDevice = DeviceService.layer.pipe(
+const layerDevice = OrtresdDevices.layerDevice.pipe(
+  Layer.provide(OrtresdDevices.layer),
   Layer.provide(layerServerSettings),
   Layer.provide(ProcessRunner.layer),
   Layer.provide(NetService.layer),

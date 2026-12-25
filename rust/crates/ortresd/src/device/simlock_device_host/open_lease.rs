@@ -742,10 +742,13 @@ impl SimlockHost {
 
     /// The client speaks serve-sim to every Simlock lease: its AVCC stream and its input socket
     /// map to the lease's own stream and input routes, which take the agent token.
-    fn upstream(&self, hub_path: &str, search: &BTreeMap<String, String>) -> Option<HubUpstream> {
+    fn upstream(&self, hub_path: &str, search: &[(String, String)]) -> Option<HubUpstream> {
         let (device_id, route) = match stream_device(hub_path) {
             Some(id) => (decode_path_segment(id)?, "stream"),
-            None if hub_path == INPUT_PATH => (search.get("device")?.clone(), "input"),
+            None if hub_path == INPUT_PATH => {
+                let (_, id) = search.iter().find(|(name, _)| name == "device")?;
+                (id.clone(), "input")
+            }
             None => return None,
         };
         let lease = self.lease_for(&device_id)?;

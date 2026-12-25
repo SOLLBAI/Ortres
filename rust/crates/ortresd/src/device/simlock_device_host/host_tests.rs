@@ -386,8 +386,8 @@ fn device_error(error: &BoxError) -> &Value {
     &error.downcast_ref::<DeviceError>().unwrap().0
 }
 
-fn searching(device: &str) -> BTreeMap<String, String> {
-    BTreeMap::from([("device".to_owned(), device.to_owned())])
+fn searching(device: &str) -> Vec<(String, String)> {
+    vec![("device".to_owned(), device.to_owned())]
 }
 
 fn machine(base_url: &str) -> HashMap<String, String> {
@@ -488,7 +488,7 @@ async fn leases_a_pool_device_for_agents_and_serves_its_screen_and_input_to_the_
         for (path, search, expected) in [
             (
                 "/vendor/serve-sim/helper/lease-1/stream.avcc",
-                BTreeMap::new(),
+                Vec::new(),
                 routed("stream"),
             ),
             (
@@ -496,17 +496,9 @@ async fn leases_a_pool_device_for_agents_and_serves_its_screen_and_input_to_the_
                 searching("lease-1"),
                 routed("input"),
             ),
-            (
-                "/vendor/serve-sim/helper/lease-1/config",
-                BTreeMap::new(),
-                None,
-            ),
+            ("/vendor/serve-sim/helper/lease-1/config", Vec::new(), None),
             ("/vendor/serve-sim/helper/ws", searching("lease-2"), None),
-            (
-                "/vendor/serve-sim/helper/%zz/stream.avcc",
-                BTreeMap::new(),
-                None,
-            ),
+            ("/vendor/serve-sim/helper/%zz/stream.avcc", Vec::new(), None),
         ] {
             let upstream = ready.upstream(path, search).await.unwrap().unwrap();
             assert_eq!(upstream, expected, "{path}");

@@ -15,9 +15,7 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
 use super::DeviceService;
-use super::make::{
-    ConfiguredHost, DeviceServiceServices, LiveDeviceService, configured_hosts, make, state_stream,
-};
+use super::make::{DeviceServiceServices, LiveDeviceService, configured_hosts, make, state_stream};
 use super::test_hosts::{Command, Commands, in_time, output, ready_host, steady_host, summary};
 use crate::device::agent_device_target::{agent_device_config_path, agent_device_session};
 use crate::device::device_host::{DeviceHost, DeviceOperations};
@@ -89,7 +87,7 @@ fn spawner(
     Arc::new(Spawner(Box::new(answer)))
 }
 
-fn no_devices() -> DeviceOperations {
+pub(super) fn no_devices() -> DeviceOperations {
     DeviceOperations {
         list: Arc::new(|| Box::pin(async { panic!("Unexpected listing") })),
         boot: Arc::new(|_, _| Box::pin(async { panic!("Unexpected boot") })),
@@ -113,7 +111,7 @@ fn host(id: &str, kind: &str) -> DeviceHost {
 }
 
 /// The live service's surroundings: nothing in them starts a program or reaches the network.
-fn services(state_dir: &Path, settings: Value) -> DeviceServiceServices {
+pub(super) fn services(state_dir: &Path, settings: Value) -> DeviceServiceServices {
     let unexpected = || spawner(|command, _| panic!("Unexpected command: {command}"));
     let settings = Arc::new(Mutex::new(settings));
     let state = state_dir.to_string_lossy().into_owned();
@@ -153,7 +151,6 @@ fn services(state_dir: &Path, settings: Value) -> DeviceServiceServices {
         wait_for_http_ready: scope::wait_for_http_ready(),
         release_agent_device_session: scope::release_agent_device_session(),
         clock: Arc::new(scope::SystemClock),
-        make_eas_host: Arc::new(|_| panic!("Unexpected Expo host")),
     }
 }
 
@@ -340,36 +337,94 @@ fn an_id_two_lists_share_stays_the_first_ones_and_simlock_hosts_need_their_switc
     assert_eq!(configured_hosts(&settings), [ssh, eas, simlock]);
 }
 
+/// Expo's API and its sessions' preview host. `stopped` gets the sessions it is asked to stop.
+fn fake_expo(stopped: &Arc<Mutex<Vec<String>>>) -> expo_api::HttpClientFn {
+    let (stopped, created) = (Arc::clone(stopped), AtomicUsize::new(0));
+    Arc::new(move |request| {
+        let query = request.body.as_ref().map(|body| body["query"].to_string());
+        let query = query.unwrap_or_default();
+        let id = request
+            .body
+            .as_ref()
+            .map(|body| body["variables"]["id"].clone());
+        let answer = if request.url.starts_with("https://preview.test") {
+            json!({ "device": "UDID-1" })
+        } else if query.contains("T3CreateEasSimulatorSession") {
+            let created = created.fetch_add(1, Ordering::SeqCst) + 1;
+            let session = json!({ "id": format!("session-{created}") });
+            json!({ "data": { "deviceRunSession": { "createDeviceRunSession": session } } })
+        } else if query.contains("T3StopEasSimulatorSession") {
+            let id = id.unwrap();
+            stopped
+                .lock()
+                .unwrap()
+                .push(id.as_str().unwrap().to_owned());
+            let session = json!({ "id": id, "status": "STOPPED" });
+            json!({ "data": { "deviceRunSession": { "ensureDeviceRunSessionStopped": session } } })
+        } else if query.contains("T3ActiveEasSimulatorSessions") {
+            let sessions = json!({ "edges": [] });
+            json!({ "data": { "app": { "byId": { "deviceRunSessionsPaginated": sessions } } } })
+        } else {
+            let session = json!({
+                "id": id,
+                "status": "IN_PROGRESS",
+                "remoteConfig": {
+                    "__typename": "AgentDeviceRunSessionRemoteConfig",
+                    "agentDeviceRemoteSessionUrl": "https://agent.test",
+                    "agentDeviceRemoteSessionToken": "agent-token",
+                    "webPreviewToken": "preview-token",
+                    "previewApiUrl": "https://preview.test?token=preview-token",
+                },
+            });
+            json!({ "data": { "deviceRunSessions": { "byId": session } } })
+        };
+        let body = answer.to_string().into_bytes();
+        Box::pin(async move { Ok(HttpClientResponse { status: 200, body }) })
+    })
+}
+
 #[tokio::test]
-async fn an_expo_host_closes_when_its_settings_change_and_when_the_service_does() {
+async fn an_expo_host_stops_its_sessions_when_its_settings_change_and_when_the_service_closes() {
     in_time(async {
         let directory = tempfile::tempdir().unwrap();
         let (changes, receiver) = mpsc::unbounded_channel();
-        let expo = |label: &str| json!({ "easDeviceHosts": [{ "id": "expo", "label": label }] });
-        let mut services = services(directory.path(), expo("One"));
+        let settings = |label: &str| {
+            let host = json!({
+                "id": "expo",
+                "label": label,
+                "appId": "app",
+                "accessToken": "expo-token",
+            });
+            json!({ "enableDeviceSupport": true, "easDeviceHosts": [host] })
+        };
+        let stopped = Arc::default();
+        let mut services = services(directory.path(), settings("One"));
         services.settings_changes = acknowledged(receiver);
-        let (made, closed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-        let (makes, closes) = (Arc::clone(&made), Arc::clone(&closed));
-        services.make_eas_host = Arc::new(move |config| {
-            makes.fetch_add(1, Ordering::SeqCst);
-            let closes = Arc::clone(&closes);
-            ConfiguredHost {
-                host: host(config["id"].as_str().unwrap(), "eas"),
-                close: Arc::new(move || {
-                    closes.fetch_add(1, Ordering::SeqCst);
-                    ready(()).boxed()
-                }),
-            }
-        });
+        services.expo_http = fake_expo(&stopped);
         let live = live(services).await;
-        let counts = || (made.load(Ordering::SeqCst), closed.load(Ordering::SeqCst));
-        assert_eq!(host_ids(&live.service().state()), ["local", "expo"]);
-        change(&changes, expo("One")).await;
-        assert_eq!(counts(), (1, 0));
-        change(&changes, expo("Two")).await;
-        assert_eq!(counts(), (2, 1));
+        let service = live.service();
+        assert_eq!(host_ids(&service.state()), ["local", "expo"]);
+        let open = || {
+            let input = json!({
+                "threadId": "thread",
+                "hostId": "expo",
+                "deviceId": "eas-ios",
+                "platform": "ios",
+            });
+            service.open(input, None)
+        };
+        let stops = || stopped.lock().unwrap().clone();
+        assert_eq!(open().await.unwrap()["deviceId"], "session-1");
+        change(&changes, settings("One")).await;
+        assert!(stops().is_empty());
+
+        change(&changes, settings("Two")).await;
+        assert_eq!(stops(), ["session-1"]);
+        assert_eq!(service.state()["sessions"], json!([]));
+
+        assert_eq!(open().await.unwrap()["deviceId"], "session-2");
         live.close().await;
-        assert_eq!(counts(), (2, 2));
+        assert_eq!(stops(), ["session-1", "session-2"]);
     })
     .await;
 }
@@ -467,13 +522,6 @@ fn account_settings() -> Value {
     })
 }
 
-fn inert_eas_host(config: &Value) -> ConfiguredHost {
-    ConfiguredHost {
-        host: host(config["id"].as_str().unwrap(), "eas"),
-        close: Arc::new(|| ready(()).boxed()),
-    }
-}
-
 #[tokio::test]
 async fn account_checks_answer_every_recorded_case_like_node() {
     in_time(async {
@@ -500,7 +548,6 @@ async fn account_checks_answer_every_recorded_case_like_node() {
                     })
                 });
                 let mut services = services(directory.path(), account_settings());
-                services.make_eas_host = Arc::new(inert_eas_host);
                 services.http = gateway_http(Arc::clone(&http));
                 services.expo_http = http;
                 let environment = case["env"].as_object().into_iter().flatten();
@@ -531,18 +578,24 @@ async fn account_checks_answer_every_recorded_case_like_node() {
 #[tokio::test]
 async fn account_checks_name_a_secret_provider_that_cannot_be_read() {
     in_time(async {
-    let directory = tempfile::tempdir().unwrap();
-    let mut services = services(directory.path(), account_settings());
-    services.make_eas_host = Arc::new(inert_eas_host);
-    let live = live(services).await;
-    let reason = "Could not read the credential from the secret provider \"op\". Unlock or fix it in Settings, then try again.";
-    let eas = live.service().eas_account(json!({ "hostId": "vault" })).await;
-    assert_eq!(eas, Err(json!({ "_tag": "DeviceEasAccountError", "reason": reason })));
-    let input = json!({ "hostId": "vault", "gatewayUrl": "https://pool.test:4700" });
-    let simlock = live.service().simlock_identity(input).await;
-    let error = json!({ "_tag": "DeviceSimlockIdentityError", "reason": reason });
-    assert_eq!(simlock, Err(error));
-    live.close().await;
+        let directory = tempfile::tempdir().unwrap();
+        let services = services(directory.path(), account_settings());
+        let live = live(services).await;
+        let reason = "Could not read the credential from the secret provider \"op\". \
+        Unlock or fix it in Settings, then try again.";
+        let eas = live
+            .service()
+            .eas_account(json!({ "hostId": "vault" }))
+            .await;
+        assert_eq!(
+            eas,
+            Err(json!({ "_tag": "DeviceEasAccountError", "reason": reason }))
+        );
+        let input = json!({ "hostId": "vault", "gatewayUrl": "https://pool.test:4700" });
+        let simlock = live.service().simlock_identity(input).await;
+        let error = json!({ "_tag": "DeviceSimlockIdentityError", "reason": reason });
+        assert_eq!(simlock, Err(error));
+        live.close().await;
     })
     .await;
 }

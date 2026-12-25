@@ -64,6 +64,7 @@ ruzstd = { version = "0.9", default-features = false, features = ["hash", "std"]
 [target.'cfg(windows)'.dependencies]
 ortres-winfd = { path = "../ortres-winfd" }
 winapi-util = "0.1.11"
+winreg = "=0.10.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["net", "process"] }

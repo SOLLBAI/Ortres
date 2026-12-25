@@ -39,6 +39,10 @@ use crate::device::device_host::{DeviceHost, DeviceHostError};
 use crate::device::device_toolchain::{
     DeviceToolchainInstallError, ensure_agent_device, ensure_device_hub,
 };
+use crate::device::eas_device_host::reserve_slot::{EasSessionOptions, EasSessions};
+use crate::device::eas_device_host::{
+    EasDeviceHost, EasDeviceHostConfig, resolve_saved_expo_credential,
+};
 use crate::device::expo_api::{self, resolve_expo_credential};
 use crate::device::local_device_host::scope::{
     DeviceClock, HttpClientFn, LOCAL_DEVICE_HOST_ID, LOCAL_DEVICE_HOST_LABEL,
@@ -65,10 +69,10 @@ use crate::settings_secret_value::{
 const CLOSE_CONCURRENCY: usize = 4;
 
 /// A host made from the settings.
-pub struct ConfiguredHost {
-    pub host: DeviceHost,
+struct ConfiguredHost {
+    host: DeviceHost,
     /// Closes the host's scope, which can end more than its `stop` does.
-    pub close: Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>,
+    close: Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>,
 }
 
 impl ConfiguredHost {
@@ -81,9 +85,6 @@ impl ConfiguredHost {
         }
     }
 }
-
-/// `EasDeviceHost.make`, given a decoded `EasDeviceHostConfig`.
-pub type MakeEasHost = Arc<dyn Fn(&Value) -> ConfiguredHost + Send + Sync>;
 
 /// What `make` takes from its environment.
 pub struct DeviceServiceServices {
@@ -107,7 +108,6 @@ pub struct DeviceServiceServices {
     pub wait_for_http_ready: WaitForHttpReady,
     pub release_agent_device_session: ReleaseAgentDeviceSession,
     pub clock: Arc<dyn DeviceClock>,
-    pub make_eas_host: MakeEasHost,
 }
 
 /// The services everything here shares.
@@ -125,7 +125,6 @@ struct Shared {
     wait_for_http_ready: WaitForHttpReady,
     release_agent_device_session: ReleaseAgentDeviceSession,
     clock: Arc<dyn DeviceClock>,
-    make_eas_host: MakeEasHost,
 }
 
 /// `Schema.Defect` over an `Error`.
@@ -481,6 +480,18 @@ fn simlock_config(host: &Value) -> SimlockDeviceHostConfig {
     }
 }
 
+fn eas_config(host: &Value) -> EasDeviceHostConfig {
+    let field = |key: &str| text(host, key).map(str::to_owned);
+    EasDeviceHostConfig {
+        id: field("id").unwrap_or_default(),
+        label: field("label").unwrap_or_default(),
+        app_id: field("appId"),
+        max_session_minutes: host["maxSessionMinutes"].as_i64().unwrap_or(30),
+        idle_minutes: host["idleMinutes"].as_i64().unwrap_or(10),
+        max_concurrent_sessions: host["maxConcurrentSessions"].as_u64().unwrap_or(2),
+    }
+}
+
 /// A random number from 0 to 0xffffff.
 fn random() -> u32 {
     getrandom::u32().unwrap_or_default() & 0x00ff_ffff
@@ -571,6 +582,32 @@ impl Live {
         open_lease::make(config, services)
     }
 
+    fn make_eas_host(&self, host: &Value) -> ConfiguredHost {
+        let shared = &self.shared;
+        let credential = resolve_saved_expo_credential(
+            Arc::clone(&shared.secrets),
+            secret_value(host.get("accessToken")),
+            shared.process.environment.clone(),
+            shared.home.clone(),
+        );
+        let http = Arc::clone(&shared.expo_http);
+        let state = EasDeviceHost::make(eas_config(host), shared.state_dir(), http, credential);
+        let clock = Arc::clone(&shared.clock);
+        let options = EasSessionOptions {
+            now_ms: Arc::new(move || u64::try_from(clock.now_ms()).unwrap_or_default()),
+            random: Arc::new(random),
+            node_path: shared.process.executable_path.clone(),
+        };
+        let sessions = EasSessions::new(Arc::new(state), options);
+        ConfiguredHost {
+            host: sessions.device_host(),
+            close: Arc::new(move || {
+                let sessions = Arc::clone(&sessions);
+                async move { sessions.close().await }.boxed()
+            }),
+        }
+    }
+
     /// Makes `host` and adds it to the hosts. Held under the lifecycle lock.
     async fn add(&self, host: Value) -> Result<(), DeviceError> {
         let id = text(&host, "id").unwrap_or_default().to_owned();
@@ -596,7 +633,7 @@ impl Live {
             }
             // Closing it stops the host's running sessions, so a changed limit or token never
             // leaves a billed session behind.
-            Some("eas") => (self.shared.make_eas_host)(&host),
+            Some("eas") => self.make_eas_host(&host),
             _ => match serde_json::from_value(host.clone()) {
                 Ok(config) => ConfiguredHost::stopping(self.make_ssh_host(config)),
                 Err(error) => {
@@ -729,7 +766,6 @@ pub async fn make(services: DeviceServiceServices) -> Result<LiveDeviceService, 
         wait_for_http_ready: services.wait_for_http_ready,
         release_agent_device_session: services.release_agent_device_session,
         clock: services.clock,
-        make_eas_host: services.make_eas_host,
     });
     let initial = IndexMap::from([(local_host.id.clone(), local_host.clone())]);
     let hosts: Hosts = Arc::new(Mutex::new(initial));

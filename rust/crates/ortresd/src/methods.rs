@@ -349,6 +349,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(crate::device_test_host::DEVICE_TEST_HOST) => {
                         payload.is_some_and(crate::device_test_host::is_valid_input)
                     }
+                    Some(tag) if is_device_service_method(tag) => payload.is_some_and(|payload| {
+                        crate::device::device_service::rpc::is_valid_input(tag, payload)
+                    }),
                     _ => false,
                 }
         }
@@ -597,6 +600,12 @@ fn read_file_json(answer: ReadFile) -> Result<Value, Failure> {
     }
 }
 
+/// Methods of the device service, which ortresd alone runs.
+fn is_device_service_method(tag: &str) -> bool {
+    use crate::device::device_service::rpc::{SUBSCRIBE_DEVICE_STATE, UNARY};
+    tag == SUBSCRIBE_DEVICE_STATE || UNARY.iter().any(|(method, _)| *method == tag)
+}
+
 /// Methods whose handler may hand its request back to Node.
 pub fn may_hand_back(tag: &str) -> bool {
     if crate::resource_monitor::resource_monitor::methods::handles(tag) {
@@ -607,7 +616,7 @@ pub fn may_hand_back(tag: &str) -> bool {
     {
         return true;
     }
-    if is_issue_method(tag) || is_repository_method(tag) {
+    if is_issue_method(tag) || is_repository_method(tag) || is_device_service_method(tag) {
         return true;
     }
     matches!(
@@ -2031,6 +2040,7 @@ fn repository_answer(
 /// Asked for `settings:write` as in `RpcAuthorization.ts`; a secret reference, which also needs
 /// `providers:manage`, is not taken by `is_local`.
 fn with_devices(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState) -> Router {
+    use crate::device::device_service::rpc;
     use crate::device_eas_account::{DEVICE_EAS_ACCOUNT, eas_account};
     use crate::device_simlock_identity::{DEVICE_SIMLOCK_IDENTITY, identity};
     use crate::device_test_host::{DEVICE_TEST_HOST, test_host};
@@ -2054,13 +2064,34 @@ fn with_devices(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState)
         .boxed()
     });
     let (host_scopes, hosts) = (scopes.clone(), state.device_test_host.clone());
-    router.unary(DEVICE_TEST_HOST, move |payload, _| {
+    router = router.unary(DEVICE_TEST_HOST, move |payload, _| {
         let (scopes, host) = (host_scopes.clone(), hosts.clone());
         async move {
             require_scope(&scopes, "settings:write")?;
             test_host(&host, &payload).await
         }
         .boxed()
+    });
+    for (tag, scope) in rpc::UNARY {
+        let (scopes, db) = (scopes.clone(), state.db.clone());
+        router = router.unary(tag, move |payload, _| {
+            let (scopes, db) = (scopes.clone(), db.clone());
+            async move {
+                require_scope(&scopes, scope)?;
+                if tag == rpc::DEVICE_LIST {
+                    require_scope(&scopes, rpc::list_scope(&payload))?;
+                }
+                rpc::answer(tag, payload, db).await
+            }
+            .boxed()
+        });
+    }
+    let state_scopes = scopes.clone();
+    router.stream(rpc::SUBSCRIBE_DEVICE_STATE, move |_, _| {
+        if let Err(failure) = require_scope(&state_scopes, "orchestration:read") {
+            return futures::stream::once(async { Err(failure) }).boxed();
+        }
+        rpc::subscribe()
     })
 }
 
@@ -2484,6 +2515,21 @@ mod tests {
             assert!(!is_local(&request(tag, json!({})), &session), "{tag}");
             assert!(may_hand_back(tag), "{tag}");
         }
+    }
+
+    #[test]
+    fn takes_the_device_service_methods_and_may_hand_them_back() {
+        use crate::device::device_service::rpc;
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |tag: &str, payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+        let valid = json!({ "threadId": "t", "deviceId": "d", "platform": "ios", "type": "shake" });
+        let tags = rpc::UNARY.iter().map(|(tag, _)| *tag);
+        for tag in tags.chain([rpc::SUBSCRIBE_DEVICE_STATE]) {
+            assert!(is_local(&request(tag, valid.clone()), &session), "{tag}");
+            assert!(may_hand_back(tag), "{tag}");
+        }
+        let blank = json!({ "deviceId": "" });
+        assert!(!is_local(&request(rpc::DEVICE_DETAIL, blank), &session));
     }
 
     #[test]

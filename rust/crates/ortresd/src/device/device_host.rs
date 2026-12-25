@@ -144,7 +144,6 @@ pub struct HubUpstream {
     pub protocols: Vec<String>,
 }
 
-use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -225,7 +224,7 @@ pub struct DeviceHostReady {
         Arc<
             dyn Fn(
                     String,
-                    BTreeMap<String, String>,
+                    Vec<(String, String)>,
                 ) -> ActionFuture<Result<Option<HubUpstream>, BoxError>>
                 + Send
                 + Sync,
@@ -255,7 +254,7 @@ impl DeviceHostReady {
     pub async fn upstream(
         &self,
         hub_path: &str,
-        search: BTreeMap<String, String>,
+        search: Vec<(String, String)>,
     ) -> Option<Result<Option<HubUpstream>, BoxError>> {
         let upstream = self.upstream.as_ref()?;
         Some(upstream(hub_path.to_owned(), search).await)
@@ -279,7 +278,7 @@ pub struct DeviceHostAgentReady {
         Arc<
             dyn Fn(
                     String,
-                    BTreeMap<String, String>,
+                    Vec<(String, String)>,
                 ) -> ActionFuture<Result<Option<HubUpstream>, BoxError>>
                 + Send
                 + Sync,
@@ -463,6 +462,7 @@ mod tests {
 
 #[cfg(test)]
 mod device_host_service_tests {
+    use std::collections::BTreeMap;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -632,7 +632,7 @@ mod device_host_service_tests {
         let released = ready.release_agent_session("s", "device-1").await;
         assert!(released.is_some_and(|result| result.is_ok()));
         let upstream = ready
-            .upstream("hub", BTreeMap::from([("a".to_owned(), "b".to_owned())]))
+            .upstream("hub", vec![("a".to_owned(), "b".to_owned())])
             .await;
         let Some(upstream) = upstream else {
             assert_eq!(ready.hub.origin, "");
@@ -651,7 +651,7 @@ mod device_host_service_tests {
         ready.release_agent_session = None;
         ready.upstream = None;
         assert!(ready.release_agent_session("s", "device-1").await.is_none());
-        assert!(ready.upstream("hub", BTreeMap::new()).await.is_none());
+        assert!(ready.upstream("hub", Vec::new()).await.is_none());
     }
 
     #[tokio::test]

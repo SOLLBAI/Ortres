@@ -614,11 +614,20 @@ async fn close_agents_after<T>(serving: impl std::future::Future<Output = T>) ->
 async fn close_agents() {
     let closed = async {
         let engines = inference::local_engine_manager::LOCAL_ENGINES.get();
-        tokio::join!(acp_registry_host::close_all(), async {
-            if let Some(engines) = engines {
-                engines.close().await;
+        let devices = device::device_service::live::DEVICES.get();
+        tokio::join!(
+            acp_registry_host::close_all(),
+            async {
+                if let Some(engines) = engines {
+                    engines.close().await;
+                }
+            },
+            async {
+                if let Some(devices) = devices {
+                    devices.close().await;
+                }
             }
-        })
+        )
     };
     if tokio::time::timeout(std::time::Duration::from_secs(10), closed)
         .await
@@ -870,6 +879,13 @@ async fn serve(
                 ),
             },
         )
+    });
+    device::device_service::live::DEVICES.get_or_init(|| {
+        Arc::new(device::device_service::live::Devices::production(
+            vcs.node().clone(),
+            listen.state_dir.clone().into(),
+            listen.home_dir.clone(),
+        ))
     });
     let device_credentials = Arc::new(device_eas_account::DeviceCredentials::new(
         std::path::Path::new(&listen.state_dir),
