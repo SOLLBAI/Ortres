@@ -5,20 +5,14 @@ keeps answering everything Rust does not. Per-method forwarding is safe for pure
 database reads, but not for services that own live state (PTYs, browser tabs, device sessions,
 child processes, peer link secrets) or that are used by Node code other than the RPC handler.
 
-The split plans live in #1440 (C14 terminal) and #1452 (C26 preview, devices, local engines,
-cloud relay, peer links, resource monitor). This page records the rule that constrains how
-those phases may be cut.
+The split plan lives in #1452 (C26 preview, devices, local engines, cloud relay, peer links,
+resource monitor). This page records the rule that constrains how that phase may be cut.
 
 ## One owner per live service
 
 A service with live state must be owned by exactly one process. Moving a subset of its RPC
 methods to Rust while Node still runs the service creates two independent states:
 
-- Terminal sessions are read and mutated outside RPC by `ThreadSettlementService`,
-  `ThreadLaunchService`, `ResourceCleanupService`, `ProjectSetupScriptRunner`, `storageCleanup`
-  and `restoreMissingWorktree` (`closeOnSettle`, `closeIdle`, `hasActiveSubprocess`, the workspace
-  lease). A Rust `terminal.open` racing a Node worktree restore also bypasses Node's in-process
-  `withWorkspaceLease`, which is not a cross-process lock.
 - `PreviewManager`'s tab registry and `serverEpoch` are shared with MCP preview automation and
   resource cleanup; `ServerBrowser` owns the Playwright/CDP runtime and the on-disk profile
   catalog behind `preview.reportProfiles` and `preview.clearProfile`.
@@ -34,6 +28,16 @@ methods to Rust while Node still runs the service creates two independent states
 - `RelayClient` status/install is part of the same lifecycle as `CloudLink` and
   `RelayClientLedger`; installing or resolving the relay client without the tunnel owner leaves
   the two disagreeing about which process is active.
+
+Terminals moved as a whole. When ortresd started Node and has pseudo terminals, it owns every
+shell and history file, and Node's `TerminalManager` is a proxy over the internal channel
+([OrtresdTerminals.ts](../../apps/server/src/ortresd/OrtresdTerminals.ts)). A call ortresd does
+not answer fails there: a shell started in Node instead would have a second owner. Node keeps
+the workspace lease, the restore of a missing worktree, the provider environments with their
+secrets and the port scanner, and ortresd asks for them. `withWorkspaceLease` is not a
+cross-process lock, so ortresd holds Node's while a shell starts, and gives it back before Node
+restores a worktree. The thread's turn is kept meanwhile, so no other launch or close of the thread
+comes between the restore and the start.
 
 When a service is shared, the first task is the ownership decision, not the RPC handler. Either
 the whole service moves to Rust (and Node consumers are migrated or call Rust over an internal
@@ -92,7 +96,6 @@ freeze state ownership:
 |---|---|
 | Resource monitor | native monitor client and model/history ports; desktop channel design for headless |
 | Local engines | settings write ownership (C16) |
-| Terminal | Rust ownership of orchestration cleanup and workspace lease, or an internal channel |
 | Preview | CDP decision; PortDiscovery needs terminal/agent process registration |
 | Devices | secret resolution (C15), settings (C16), MCP device toolkit (C23) |
 | Peer links | auth/session and secret store (C15), orchestration writes (C3/C18), MCP endpoint (C23) |

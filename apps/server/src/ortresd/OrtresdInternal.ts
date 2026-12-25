@@ -76,6 +76,18 @@ import {
   TaskStatusInput,
   TaskUpdateActionInput,
   TaskUpdateInput,
+  TerminalAttachInput,
+  TerminalAttachStreamEvent,
+  TerminalClearInput,
+  TerminalCloseInput,
+  TerminalError,
+  TerminalEvent,
+  TerminalMetadataStreamEvent,
+  TerminalObserveInput,
+  TerminalOpenInput,
+  TerminalResizeInput,
+  TerminalSessionSnapshot,
+  TerminalWriteInput,
   TeamWorkspaceClaimRequestInput,
   TeamWorkspaceClaimRequestResult,
   TeamWorkspaceError,
@@ -151,6 +163,8 @@ export const ServerLifecycleEventInput = Schema.Union([
 export type ServerLifecycleEventInput = typeof ServerLifecycleEventInput.Type;
 
 const taskWrite = { success: TaskMutationResult, error: TaskError } as const;
+const terminalChange = { success: Schema.Null, error: TerminalError } as const;
+const TerminalViewer = { viewerId: Schema.optionalKey(Schema.String) };
 const ThreadCreatePlanInput = Schema.Struct({
   command: Schema.Unknown,
   occurredAt: Schema.String,
@@ -611,6 +625,74 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     payload: PreviewStopLocalServerInput,
     success: Schema.Null,
     error: PreviewStopLocalServerError,
+  }),
+  // The terminals, which run under ortresd: see OrtresdTerminals.ts. `start` comes first.
+  Rpc.make("internal.terminal.start", {
+    payload: {
+      logsDir: Schema.String,
+      managedBinaryCacheDir: Schema.String,
+      managedBinaryToolsDir: Schema.String,
+    },
+    // `false` when ortresd has no pseudo terminals: the terminals are this server's then.
+    success: Schema.Boolean,
+  }),
+  // `restores`: ortresd may ask for the thread's missing worktree and open again.
+  Rpc.make("internal.terminal.open", {
+    payload: { input: TerminalOpenInput, restores: Schema.Boolean },
+    success: TerminalSessionSnapshot,
+    error: TerminalError,
+  }),
+  Rpc.make("internal.terminal.getShell", {
+    payload: TerminalObserveInput,
+    success: Schema.String,
+    error: TerminalError,
+  }),
+  Rpc.make("internal.terminal.attach", {
+    payload: { input: TerminalAttachInput, viewerId: Schema.String, restores: Schema.Boolean },
+    success: TerminalAttachStreamEvent,
+    error: TerminalError,
+    stream: true,
+  }),
+  Rpc.make("internal.terminal.observe", {
+    payload: TerminalObserveInput,
+    success: TerminalAttachStreamEvent,
+    error: TerminalError,
+    stream: true,
+  }),
+  Rpc.make("internal.terminal.write", {
+    payload: { input: TerminalWriteInput, ...TerminalViewer },
+    ...terminalChange,
+  }),
+  Rpc.make("internal.terminal.resize", {
+    payload: { input: TerminalResizeInput, ...TerminalViewer },
+    ...terminalChange,
+  }),
+  Rpc.make("internal.terminal.clear", { payload: TerminalClearInput, ...terminalChange }),
+  Rpc.make("internal.terminal.close", { payload: TerminalCloseInput, ...terminalChange }),
+  Rpc.make("internal.terminal.closeOnSettle", {
+    payload: { threadId: Schema.String },
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.terminal.closeIdle", {
+    payload: { threadId: Schema.String, terminalId: Schema.optionalKey(Schema.String) },
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.terminal.hasActiveSubprocess", {
+    payload: { threadId: Schema.String },
+    success: Schema.Boolean,
+  }),
+  Rpc.make("internal.terminal.events", {
+    // `null` once subscribed, then the events of every terminal, or of the one named.
+    payload: {
+      threadId: Schema.optionalKey(Schema.String),
+      terminalId: Schema.optionalKey(Schema.String),
+    },
+    success: Schema.NullOr(TerminalEvent),
+    stream: true,
+  }),
+  Rpc.make("internal.terminal.metadata", {
+    success: TerminalMetadataStreamEvent,
+    stream: true,
   }),
   Rpc.make("internal.teamWorkspace.save", {
     payload: { ...TeamWorkspaceSaveInput.fields, checkWorkflow: Schema.Boolean },

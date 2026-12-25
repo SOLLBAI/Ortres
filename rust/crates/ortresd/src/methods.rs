@@ -340,6 +340,15 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(tag) if is_issue_method(tag) || is_repository_method(tag) => {
                         payload.is_some_and(Value::is_object)
                     }
+                    Some(tag) if crate::terminal_rpc::is_client_method(tag) => {
+                        crate::terminal_rpc::TERMINALS.are_here()
+                            && payload.is_some_and(|payload| {
+                                crate::terminal_rpc::is_valid_input(tag, payload)
+                            })
+                    }
+                    Some(crate::shell_open_in_editor::SHELL_OPEN_IN_EDITOR) => {
+                        payload.is_some_and(crate::shell_open_in_editor::is_valid_input)
+                    }
                     Some(crate::device_eas_account::DEVICE_EAS_ACCOUNT) => {
                         payload.is_some_and(crate::device_eas_account::is_valid_input)
                     }
@@ -1066,6 +1075,14 @@ pub fn router(
     let router = with_issues(router, &scopes, state.source_control.as_ref());
     let router = with_repositories(router, &scopes, state.source_control_rpc.as_ref());
     let router = with_devices(router, &scopes, state);
+    let router =
+        crate::shell_open_in_editor::route(router, &scopes, crate::shell_open_in_editor::launcher);
+    let router = crate::terminal_rpc::client_routes(
+        router,
+        &crate::terminal_rpc::TERMINALS,
+        &scopes,
+        state.vcs.node(),
+    );
     with_environment_tools(router, &scopes, state)
         .stream(SUBSCRIBE_SERVER_LIFECYCLE, move |_, _| {
             if let Err(failure) = require_scope(&lifecycle_scopes, "orchestration:read") {
@@ -2400,7 +2417,7 @@ fn with_environment_tools(
 }
 
 /// `rpcAuthorizationError` in apps/server/src/auth/RpcAuthorization.ts.
-fn require_scope(scopes: &[String], scope: &str) -> Result<(), Failure> {
+pub(crate) fn require_scope(scopes: &[String], scope: &str) -> Result<(), Failure> {
     if scopes.iter().any(|granted| granted == scope) {
         return Ok(());
     }
@@ -2557,6 +2574,111 @@ mod tests {
         assert!(is_local(&request(tag, host("mac")), &session));
         assert!(!is_local(&request(tag, host("local")), &session));
         assert!(may_hand_back(tag));
+    }
+
+    #[test]
+    fn takes_only_editor_requests_node_keeps_as_they_are() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": "shell.openInEditor", "payload": payload, "headers": [] });
+        let valid = json!({ "cwd": "/p", "editor": "vscode" });
+        assert!(is_local(&request(valid), &session));
+        let unknown = json!({ "cwd": "/p", "editor": "nano" });
+        assert!(!is_local(&request(unknown), &session));
+    }
+
+    /// The only test that starts the process's own terminals.
+    #[tokio::test]
+    async fn takes_terminal_requests_node_keeps_as_they_are_once_the_terminals_are_here() {
+        use crate::terminal_rpc::{TERMINALS, node_routes};
+
+        struct NoPty;
+        impl crate::terminal_pty::PtyAdapter for NoPty {
+            fn name(&self) -> &'static str {
+                "none"
+            }
+
+            fn spawn(
+                &self,
+                _: &crate::terminal_pty::PtySpawn,
+            ) -> Result<Arc<dyn crate::terminal_pty::PtyProcess>, String> {
+                Err("this test opens no terminal".to_owned())
+            }
+        }
+
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |tag: &str, payload: &Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+        let ids = |fields: Value| {
+            let mut input = json!({ "threadId": "thread-1", "terminalId": "term-1" });
+            if let (Some(input), Value::Object(fields)) = (input.as_object_mut(), fields) {
+                input.extend(fields);
+            }
+            input
+        };
+        let cases = [
+            (
+                "terminal.open",
+                ids(json!({ "cwd": "/p" })),
+                ids(json!({ "cwd": " /p" })),
+            ),
+            (
+                "terminal.attach",
+                ids(json!({})),
+                ids(json!({ "maxHistoryBytes": -1 })),
+            ),
+            (
+                "terminal.observe",
+                ids(json!({})),
+                json!({ "threadId": "thread-1" }),
+            ),
+            (
+                "terminal.write",
+                ids(json!({ "data": "ls\r" })),
+                ids(json!({ "data": "" })),
+            ),
+            (
+                "terminal.resize",
+                ids(json!({ "cols": 80, "rows": 24 })),
+                ids(json!({ "cols": 0, "rows": 24 })),
+            ),
+            (
+                "terminal.clear",
+                ids(json!({})),
+                json!({ "threadId": "thread-1" }),
+            ),
+            (
+                "terminal.close",
+                json!({ "threadId": "thread-1" }),
+                ids(json!({ "deleteHistory": "yes" })),
+            ),
+            ("subscribeTerminalMetadata", json!({}), json!([])),
+        ];
+        for (tag, valid, _) in &cases {
+            assert!(!is_local(&request(tag, valid), &session), "{tag}");
+        }
+
+        let Ok(dir) = tempfile::tempdir() else {
+            panic!("no temporary folder");
+        };
+        let folder = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        let folders = json!({
+            "logsDir": folder("logs"), "managedBinaryCacheDir": folder("cache"),
+            "managedBinaryToolsDir": folder("tools"),
+        });
+        let node = Arc::new(crate::node_calls::NodeCalls::default());
+        let routes = node_routes(Router::new(), &TERMINALS, &node, Some(Arc::new(NoPty)));
+        let mut internal = Session::new(Arc::new(routes), Vec::new());
+        internal.handle_value(&request("internal.terminal.start", &folders));
+        let started = FromServer::Exit {
+            request_id: RequestId::String("1".into()),
+            exit: Exit::Success(json!(true)),
+        };
+        assert_eq!(internal.next().await, started);
+
+        for (tag, valid, refused) in &cases {
+            assert!(is_local(&request(tag, valid), &session), "{tag}");
+            assert!(!is_local(&request(tag, refused), &session), "{tag}");
+        }
+        TERMINALS.shutdown().await;
     }
 
     #[test]

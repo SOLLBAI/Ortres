@@ -1,0 +1,1105 @@
+[
+ {
+  "name": "home folder",
+  "platform": "darwin",
+  "commands": [
+   "open"
+  ],
+  "input": {
+   "editor": "file-manager",
+   "cwd": "~/My App.app"
+  },
+  "env": {
+   "PATH": "/bin"
+  },
+  "spawned": [
+   {
+    "command": "open",
+    "args": [
+     "/Users/server/My App.app"
+    ],
+    "detached": true,
+    "env": {
+     "PATH": "/bin"
+    }
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ },
+ {
+  "name": "position in the path",
+  "platform": "linux",
+  "env": {
+   "DISPLAY": ":0",
+   "PATH": "/bin"
+  },
+  "commands": [
+   "code"
+  ],
+  "input": {
+   "editor": "vscode",
+   "cwd": "/p/file.ts:3:7"
+  },
+  "spawned": [
+   {
+    "command": "code",
+    "args": [
+     "--goto",
+     "/p/file.ts:3:7"
+    ],
+    "detached": true,
+    "env": {
+     "DISPLAY": ":0",
+     "PATH": "/bin"
+    }
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ },
+ {
+  "name": "folder with a position's name",
+  "platform": "linux",
+  "env": {
+   "DISPLAY": ":0",
+   "PATH": "/bin"
+  },
+  "commands": [
+   "code"
+  ],
+  "folders": [
+   "/p/build:2026"
+  ],
+  "input": {
+   "editor": "vscode",
+   "cwd": "/p/build:2026"
+  },
+  "spawned": [
+   {
+    "command": "code",
+    "args": [
+     "--new-window",
+     "/p/build:2026"
+    ],
+    "detached": true,
+    "env": {
+     "DISPLAY": ":0",
+     "PATH": "/bin"
+    }
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ },
+ {
+  "name": "exact path",
+  "platform": "linux",
+  "env": {
+   "DISPLAY": ":0",
+   "PATH": "/bin"
+  },
+  "commands": [
+   "code"
+  ],
+  "input": {
+   "editor": "vscode",
+   "cwd": "/p/a:12",
+   "position": {
+    "line": 5
+   }
+  },
+  "spawned": [
+   {
+    "command": "code",
+    "args": [
+     "/p/a:12"
+    ],
+    "detached": true,
+    "env": {
+     "DISPLAY": ":0",
+     "PATH": "/bin"
+    }
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ },
+ {
+  "name": "position",
+  "platform": "linux",
+  "env": {
+   "DISPLAY": ":0",
+   "PATH": "/bin"
+  },
+  "commands": [
+   "code"
+  ],
+  "input": {
+   "editor": "vscode",
+   "cwd": "/p/file.ts",
+   "position": {
+    "line": 5,
+    "column": 3
+   }
+  },
+  "spawned": [
+   {
+    "command": "code",
+    "args": [
+     "--goto",
+     "/p/file.ts:5:3"
+    ],
+    "detached": true,
+    "env": {
+     "DISPLAY": ":0",
+     "PATH": "/bin"
+    }
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ },
+ {
+  "name": "zed position",
+  "platform": "linux",
+  "env": {
+   "DISPLAY": ":0",
+   "PATH": "/bin"
+  },
+  "commands": [
+   "zeditor"
+  ],
+  "input": {
+   "editor": "zed",
+   "cwd": "/p/file.ts",
+   "position": {
+    "line": 5,
+    "column": 3
+   }
+  },
+  "spawned": [
+   {
+    "command": "zeditor",
+    "args": [
+     "/p/file.ts:5:3"
+    ],
+    "detached": true,
+    "env": {
+     "DISPLAY": ":0",
+     "PATH": "/bin"
+    }
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ },
+ {
+  "name": "zed position that is a file",
+  "platform": "linux",
+  "env": {
+   "DISPLAY": ":0",
+   "PATH": "/bin"
+  },
+  "commands": [
+   "zeditor"
+  ],
+  "files": [
+   "/p/file.ts:7"
+  ],
+  "input": {
+   "editor": "zed",
+   "cwd": "/p/file.ts",
+   "position": {
+    "line": 7
+   }
+  },
+  "spawned": [
+   {
+    "command": "zeditor",
+    "args": [
+     "/p/file.ts"
+    ],
+    "detached": true,
+    "env": {
+     "DISPLAY": ":0",
+     "PATH": "/bin"
+    }
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ },
+ {
+  "name": "JetBrains project",
+  "platform": "linux",
+  "env": {
+   "DISPLAY": ":0",
+   "PATH": "/bin"
+  },
+  "commands": [
+   "idea"
+  ],
+  "input": {
+   "editor": "idea",
+   "cwd": "/p/file.ts",
+   "projectRoot": "/p",
+   "position": {
+    "line": 5,
+    "column": 3
+   }
+  },
+  "spawned": [
+   {
+    "command": "idea",
+    "args": [
+     "/p",
+     "--line",
+     "5",
+     "--column",
+     "2",
+     "/p/file.ts"
+    ],
+    "detached": true,
+    "env": {
+     "DISPLAY": ":0",
+     "PATH": "/bin"
+    }
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ },
+ {
+  "name": "Kiro",
+  "platform": "linux",
+  "env": {
+   "DISPLAY": ":0",
+   "PATH": "/bin"
+  },
+  "commands": [
+   "kiro"
+  ],
+  "folders": [
+   "/p"
+  ],
+  "input": {
+   "editor": "kiro",
+   "cwd": "/p"
+  },
+  "spawned": [
+   {
+    "command": "kiro",
+    "args": [
+     "ide",
+     "--new-window",
+     "/p"
+    ],
+    "detached": true,
+    "env": {
+     "DISPLAY": ":0",
+     "PATH": "/bin"
+    }
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ },
+ {
+  "name": "display of the desktop session",
+  "platform": "linux",
+  "commands": [
+   "codium"
+  ],
+  "answers": {
+   "busctl": {
+    "stdout": "{\"type\":\"as\",\"data\":[\"DISPLAY=:1\",\"XAUTHORITY=/run/a b\",\"HOME=/home/x\"]}"
+   }
+  },
+  "input": {
+   "editor": "vscodium",
+   "cwd": "/p"
+  },
+  "env": {
+   "PATH": "/bin"
+  },
+  "spawned": [
+   {
+    "command": "busctl",
+    "args": [
+     "--user",
+     "--json=short",
+     "get-property",
+     "org.freedesktop.systemd1",
+     "/org/freedesktop/systemd1",
+     "org.freedesktop.systemd1.Manager",
+     "Environment"
+    ],
+    "detached": null,
+    "env": null
+   },
+   {
+    "command": "busctl",
+    "args": [
+     "--user",
+     "--json=short",
+     "get-property",
+     "org.freedesktop.systemd1",
+     "/org/freedesktop/systemd1",
+     "org.freedesktop.systemd1.Manager",
+     "Environment"
+    ],
+    "detached": null,
+    "env": null
+   },
+   {
+    "command": "codium",
+    "args": [
+     "/p"
+    ],
+    "detached": true,
+    "env": {
+     "PATH": "/bin",
+     "DISPLAY": ":1",
+     "XAUTHORITY": "/run/a b"
+    }
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ },
+ {
+  "name": "ELECTRON_RUN_AS_NODE",
+  "platform": "linux",
+  "env": {
+   "DISPLAY": ":0",
+   "ELECTRON_RUN_AS_NODE": "1",
+   "PATH": "/bin"
+  },
+  "commands": [
+   "code"
+  ],
+  "input": {
+   "editor": "vscode",
+   "cwd": "/p"
+  },
+  "spawned": [
+   {
+    "command": "code",
+    "args": [
+     "/p"
+    ],
+    "detached": true,
+    "env": {
+     "DISPLAY": ":0",
+     "PATH": "/bin"
+    }
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ },
+ {
+  "name": "missing editor",
+  "platform": "linux",
+  "env": {
+   "DISPLAY": ":0",
+   "PATH": "/bin"
+  },
+  "commands": [],
+  "input": {
+   "editor": "webstorm",
+   "cwd": "/p"
+  },
+  "spawned": [],
+  "verbatim": [],
+  "error": {
+   "_tag": "ExternalLauncherCommandNotFoundError",
+   "editor": "webstorm",
+   "command": "webstorm"
+  }
+ },
+ {
+  "name": "file manager without a display",
+  "platform": "linux",
+  "commands": [
+   "xdg-open",
+   "xdg-mime"
+  ],
+  "input": {
+   "editor": "file-manager",
+   "cwd": "/p"
+  },
+  "env": {
+   "PATH": "/bin"
+  },
+  "spawned": [
+   {
+    "command": "busctl",
+    "args": [
+     "--user",
+     "--json=short",
+     "get-property",
+     "org.freedesktop.systemd1",
+     "/org/freedesktop/systemd1",
+     "org.freedesktop.systemd1.Manager",
+     "Environment"
+    ],
+    "detached": null,
+    "env": null
+   }
+  ],
+  "verbatim": [],
+  "error": {
+   "_tag": "ExternalLauncherUnsupportedEditorError",
+   "editor": "file-manager"
+  }
+ },
+ {
+  "name": "editor that does not start",
+  "platform": "linux",
+  "env": {
+   "DISPLAY": ":0",
+   "PATH": "/bin"
+  },
+  "commands": [
+   "code"
+  ],
+  "answers": {
+   "code": {
+    "error": "spawn code EACCES"
+   }
+  },
+  "input": {
+   "editor": "vscode",
+   "cwd": "/p"
+  },
+  "spawned": [
+   {
+    "command": "code",
+    "args": [
+     "/p"
+    ],
+    "detached": true,
+    "env": {
+     "DISPLAY": ":0",
+     "PATH": "/bin"
+    }
+   }
+  ],
+  "verbatim": [],
+  "error": {
+   "_tag": "ExternalLauncherEditorSpawnError",
+   "command": "code",
+   "args": [
+    "/p"
+   ],
+   "cause": {
+    "name": "PlatformError",
+    "message": "PermissionDenied: ChildProcess.spawn (code /p)",
+    "cause": {
+     "name": "Error",
+     "message": "spawn code EACCES"
+    }
+   },
+   "editor": "vscode",
+   "target": "/p"
+  }
+ },
+ {
+  "name": "Finder",
+  "platform": "darwin",
+  "commands": [
+   "open"
+  ],
+  "files": [
+   "/p/a b.txt"
+  ],
+  "input": {
+   "editor": "file-manager",
+   "cwd": "/p/a b.txt",
+   "reveal": true
+  },
+  "env": {
+   "PATH": "/bin"
+  },
+  "spawned": [
+   {
+    "command": "open",
+    "args": [
+     "-R",
+     "/p/a b.txt"
+    ],
+    "detached": true,
+    "env": {
+     "PATH": "/bin"
+    }
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ },
+ {
+  "name": "Finder refuses",
+  "platform": "darwin",
+  "commands": [
+   "open"
+  ],
+  "files": [
+   "/p/a.txt"
+  ],
+  "answers": {
+   "open": {
+    "exitCode": 1
+   }
+  },
+  "input": {
+   "editor": "file-manager",
+   "cwd": "/p/a.txt",
+   "reveal": true
+  },
+  "env": {
+   "PATH": "/bin"
+  },
+  "spawned": [
+   {
+    "command": "open",
+    "args": [
+     "-R",
+     "/p/a.txt"
+    ],
+    "detached": true,
+    "env": {
+     "PATH": "/bin"
+    }
+   }
+  ],
+  "verbatim": [],
+  "error": {
+   "_tag": "ExternalLauncherEditorSpawnError",
+   "command": "open",
+   "args": [
+    "-R",
+    "/p/a.txt"
+   ],
+   "cause": {
+    "name": "Error",
+    "message": "open exited with status 1"
+   },
+   "editor": "file-manager",
+   "target": "/p/a.txt"
+  }
+ },
+ {
+  "name": "nothing to reveal",
+  "platform": "darwin",
+  "commands": [
+   "open"
+  ],
+  "input": {
+   "editor": "file-manager",
+   "cwd": "/p/gone",
+   "reveal": true
+  },
+  "env": {
+   "PATH": "/bin"
+  },
+  "spawned": [],
+  "verbatim": [],
+  "error": {
+   "_tag": "ExternalLauncherRevealTargetMissingError",
+   "editor": "file-manager",
+   "target": "/p/gone"
+  }
+ },
+ {
+  "name": "Linux file manager over D-Bus",
+  "platform": "linux",
+  "env": {
+   "DISPLAY": ":0",
+   "PATH": "/bin"
+  },
+  "commands": [
+   "xdg-open",
+   "xdg-mime",
+   "gdbus"
+  ],
+  "files": [
+   "/p/a b.txt"
+  ],
+  "answers": {
+   "xdg-mime": {
+    "stdout": "org.kde.dolphin.desktop\n"
+   }
+  },
+  "input": {
+   "editor": "file-manager",
+   "cwd": "/p/a b.txt",
+   "reveal": true
+  },
+  "spawned": [
+   {
+    "command": "xdg-mime",
+    "args": [
+     "query",
+     "default",
+     "inode/directory"
+    ],
+    "detached": null,
+    "env": null
+   },
+   {
+    "command": "gdbus",
+    "args": [
+     "call",
+     "--session",
+     "--dest",
+     "org.freedesktop.FileManager1",
+     "--object-path",
+     "/org/freedesktop/FileManager1",
+     "--method",
+     "org.freedesktop.FileManager1.ShowItems",
+     "[\"file:///p/a%20b.txt\"]",
+     ""
+    ],
+    "detached": null,
+    "env": null
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ },
+ {
+  "name": "Linux file manager without D-Bus",
+  "platform": "linux",
+  "env": {
+   "DISPLAY": ":0",
+   "PATH": "/bin"
+  },
+  "commands": [
+   "xdg-open",
+   "xdg-mime"
+  ],
+  "files": [
+   "/p/a.txt"
+  ],
+  "answers": {
+   "xdg-mime": {
+    "stdout": "org.kde.dolphin.desktop\n"
+   }
+  },
+  "input": {
+   "editor": "file-manager",
+   "cwd": "/p/a.txt",
+   "reveal": true
+  },
+  "spawned": [
+   {
+    "command": "xdg-mime",
+    "args": [
+     "query",
+     "default",
+     "inode/directory"
+    ],
+    "detached": null,
+    "env": null
+   },
+   {
+    "command": "xdg-open",
+    "args": [
+     "/p"
+    ],
+    "detached": true,
+    "env": {
+     "DISPLAY": ":0",
+     "PATH": "/bin"
+    }
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ },
+ {
+  "name": "Windows folder",
+  "platform": "win32",
+  "commands": [
+   "explorer",
+   "powershell"
+  ],
+  "input": {
+   "editor": "file-manager",
+   "cwd": "C:/work/it's"
+  },
+  "env": {
+   "PATH": "C:\\bin",
+   "PATHEXT": ".COM;.EXE;.BAT;.CMD",
+   "SYSTEMROOT": "C:\\Windows"
+  },
+  "spawned": [
+   {
+    "command": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "args": [
+     "-NoProfile",
+     "-NonInteractive",
+     "-ExecutionPolicy",
+     "Bypass",
+     "-EncodedCommand",
+     "SQBuAHYAbwBrAGUALQBJAHQAZQBtACAALQBMAGkAdABlAHIAYQBsAFAAYQB0AGgAIAAnAEMAOgBcAHcAbwByAGsAXABpAHQAJwAnAHMAJwA="
+    ],
+    "detached": false,
+    "env": {
+     "PATH": "C:\\bin",
+     "PATHEXT": ".COM;.EXE;.BAT;.CMD",
+     "SYSTEMROOT": "C:\\Windows"
+    }
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ },
+ {
+  "name": "Explorer",
+  "platform": "win32",
+  "commands": [
+   "explorer",
+   "powershell"
+  ],
+  "files": [
+   "C:\\work\\a b.txt"
+  ],
+  "answers": {
+   "reg": {
+    "stdout": "\r\nHKEY_CLASSES_ROOT\\Directory\\shell\r\n    (Default)    REG_SZ    none\r\n\r\n"
+   }
+  },
+  "input": {
+   "editor": "file-manager",
+   "cwd": "C:\\work\\a b.txt",
+   "reveal": true
+  },
+  "env": {
+   "PATH": "C:\\bin",
+   "PATHEXT": ".COM;.EXE;.BAT;.CMD",
+   "SYSTEMROOT": "C:\\Windows"
+  },
+  "spawned": [
+   {
+    "command": "C:\\Windows\\System32\\reg.exe",
+    "args": [
+     "query",
+     "HKCR\\Directory\\shell",
+     "/ve"
+    ],
+    "detached": null,
+    "env": null
+   }
+  ],
+  "verbatim": [
+   {
+    "command": "C:\\Windows\\explorer.exe",
+    "args": [
+     "/select,\"C:\\work\\a b.txt\""
+    ]
+   }
+  ],
+  "ok": null
+ },
+ {
+  "name": "another Windows file manager",
+  "platform": "win32",
+  "commands": [
+   "explorer",
+   "powershell"
+  ],
+  "files": [
+   "C:\\a.txt"
+  ],
+  "answers": {
+   "reg": {
+    "stdout": "    (Default)    REG_SZ    opendirectory\r\n"
+   }
+  },
+  "input": {
+   "editor": "file-manager",
+   "cwd": "C:\\a.txt",
+   "reveal": true
+  },
+  "env": {
+   "PATH": "C:\\bin",
+   "PATHEXT": ".COM;.EXE;.BAT;.CMD",
+   "SYSTEMROOT": "C:\\Windows"
+  },
+  "spawned": [
+   {
+    "command": "C:\\Windows\\System32\\reg.exe",
+    "args": [
+     "query",
+     "HKCR\\Directory\\shell",
+     "/ve"
+    ],
+    "detached": null,
+    "env": null
+   },
+   {
+    "command": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "args": [
+     "-NoProfile",
+     "-NonInteractive",
+     "-ExecutionPolicy",
+     "Bypass",
+     "-EncodedCommand",
+     "JABQAHIAbwBnAHIAZQBzAHMAUAByAGUAZgBlAHIAZQBuAGMAZQAgAD0AIAAnAFMAaQBsAGUAbgB0AGwAeQBDAG8AbgB0AGkAbgB1AGUAJwA7ACAAJABmAG8AbABkAGUAcgBWAGUAcgBiACAAPQAgACcARAByAGkAdgBlACcALAAgACcARgBvAGwAZABlAHIAJwAgAHwAIABGAG8AcgBFAGEAYwBoAC0ATwBiAGoAZQBjAHQAIAB7ACAAJABrAGUAeQAgAD0AIAAiAFIAZQBnAGkAcwB0AHIAeQA6ADoASABLAEUAWQBfAEMATABBAFMAUwBFAFMAXwBSAE8ATwBUAFwAJABfAFwAcwBoAGUAbABsACIAOwAgACQAdgBlAHIAYgAgAD0AIAAoAEcAZQB0AC0ASQB0AGUAbQBQAHIAbwBwAGUAcgB0AHkAIAAtAEwAaQB0AGUAcgBhAGwAUABhAHQAaAAgACQAawBlAHkAIAAtAEUAcgByAG8AcgBBAGMAdABpAG8AbgAgAFMAaQBsAGUAbgB0AGwAeQBDAG8AbgB0AGkAbgB1AGUAKQAuACcAKABkAGUAZgBhAHUAbAB0ACkAJwA7ACAAaQBmACAAKAAkAHYAZQByAGIAIAAtAGEAbgBkACAAJAB2AGUAcgBiACAALQBuAGUAIAAnAG4AbwBuAGUAJwApACAAewAgACQAaABhAG4AZABsAGUAcgAgAD0AIABHAGUAdAAtAEkAdABlAG0AUAByAG8AcABlAHIAdAB5ACAALQBMAGkAdABlAHIAYQBsAFAAYQB0AGgAIAAiACQAawBlAHkAXAAkAHYAZQByAGIAXABjAG8AbQBtAGEAbgBkACIAIAAtAEUAcgByAG8AcgBBAGMAdABpAG8AbgAgAFMAaQBsAGUAbgB0AGwAeQBDAG8AbgB0AGkAbgB1AGUAOwAgAGkAZgAgACgAJABoAGEAbgBkAGwAZQByAC4ARABlAGwAZQBnAGEAdABlAEUAeABlAGMAdQB0AGUAIAAtAG4AZQAgACcAewAxADEAZABiAGIANAA3AGMALQBhADUAMgA1AC0ANAAwADAAYgAtADkAZQA4ADAALQBhADUANAA2ADEANQBhADAAOQAwAGMAMAB9ACcAIAAtAGEAbgBkACAAJABoAGEAbgBkAGwAZQByAC4AJwAoAGQAZQBmAGEAdQBsAHQAKQAnACAALQBuAG8AdABtAGEAdABjAGgAIAAnAF4AXABzACoAIgA/ACgAPwA6AFsAXgAiAF0AKgBbAFwAXAAvAF0AKQA/AGUAeABwAGwAbwByAGUAcgBcAC4AZQB4AGUAKAA/ADoAWwAiAFwAcwBdAHwAJAApACcAKQAgAHsAIAAkAHYAZQByAGIAIAB9ACAAfQAgAH0AOwAgAGkAZgAgACgAJABmAG8AbABkAGUAcgBWAGUAcgBiACkAIAB7ACAASQBuAHYAbwBrAGUALQBJAHQAZQBtACAALQBMAGkAdABlAHIAYQBsAFAAYQB0AGgAIAAnAEMAOgBcACcAIAB9ACAAZQBsAHMAZQAgAHsAIABTAHQAYQByAHQALQBQAHIAbwBjAGUAcwBzACAAJwBlAHgAcABsAG8AcgBlAHIALgBlAHgAZQAnACAALQBBAHIAZwB1AG0AZQBuAHQATABpAHMAdAAgACgAJwAvAHMAZQBsAGUAYwB0ACwAIgAnACAAKwAgACcAQwA6AFwAYQAuAHQAeAB0ACcAIAArACAAJwAiACcAKQAgAH0A"
+    ],
+    "detached": false,
+    "env": {
+     "PATH": "C:\\bin",
+     "PATHEXT": ".COM;.EXE;.BAT;.CMD",
+     "SYSTEMROOT": "C:\\Windows"
+    }
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ },
+ {
+  "name": "WSL folder",
+  "platform": "linux",
+  "env": {
+   "WSL_DISTRO_NAME": "Ubuntu-24.04",
+   "WSL_INTEROP": "/run/WSL/1_interop",
+   "PATH": "/bin"
+  },
+  "commands": [
+   "explorer.exe"
+  ],
+  "answers": {
+   "wslpath": {
+    "stdout": "E:\\project\n"
+   }
+  },
+  "input": {
+   "editor": "file-manager",
+   "cwd": "/mnt/d/project"
+  },
+  "spawned": [
+   {
+    "command": "busctl",
+    "args": [
+     "--user",
+     "--json=short",
+     "get-property",
+     "org.freedesktop.systemd1",
+     "/org/freedesktop/systemd1",
+     "org.freedesktop.systemd1.Manager",
+     "Environment"
+    ],
+    "detached": null,
+    "env": null
+   },
+   {
+    "command": "wslpath",
+    "args": [
+     "-w",
+     "/mnt/d/project"
+    ],
+    "detached": null,
+    "env": null
+   },
+   {
+    "command": "busctl",
+    "args": [
+     "--user",
+     "--json=short",
+     "get-property",
+     "org.freedesktop.systemd1",
+     "/org/freedesktop/systemd1",
+     "org.freedesktop.systemd1.Manager",
+     "Environment"
+    ],
+    "detached": null,
+    "env": null
+   },
+   {
+    "command": "explorer.exe",
+    "args": [
+     "E:\\project"
+    ],
+    "detached": true,
+    "env": {
+     "WSL_DISTRO_NAME": "Ubuntu-24.04",
+     "WSL_INTEROP": "/run/WSL/1_interop",
+     "PATH": "/bin"
+    }
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ },
+ {
+  "name": "WSL without wslpath",
+  "platform": "linux",
+  "env": {
+   "WSL_DISTRO_NAME": "Ubuntu-24.04",
+   "WSL_INTEROP": "/run/WSL/1_interop",
+   "PATH": "/bin"
+  },
+  "commands": [
+   "explorer.exe"
+  ],
+  "answers": {
+   "wslpath": {
+    "exitCode": 1
+   }
+  },
+  "input": {
+   "editor": "file-manager",
+   "cwd": "/home/user/repo"
+  },
+  "spawned": [
+   {
+    "command": "busctl",
+    "args": [
+     "--user",
+     "--json=short",
+     "get-property",
+     "org.freedesktop.systemd1",
+     "/org/freedesktop/systemd1",
+     "org.freedesktop.systemd1.Manager",
+     "Environment"
+    ],
+    "detached": null,
+    "env": null
+   },
+   {
+    "command": "wslpath",
+    "args": [
+     "-w",
+     "/home/user/repo"
+    ],
+    "detached": null,
+    "env": null
+   },
+   {
+    "command": "busctl",
+    "args": [
+     "--user",
+     "--json=short",
+     "get-property",
+     "org.freedesktop.systemd1",
+     "/org/freedesktop/systemd1",
+     "org.freedesktop.systemd1.Manager",
+     "Environment"
+    ],
+    "detached": null,
+    "env": null
+   },
+   {
+    "command": "explorer.exe",
+    "args": [
+     "\\\\wsl.localhost\\Ubuntu-24.04\\home\\user\\repo"
+    ],
+    "detached": true,
+    "env": {
+     "WSL_DISTRO_NAME": "Ubuntu-24.04",
+     "WSL_INTEROP": "/run/WSL/1_interop",
+     "PATH": "/bin"
+    }
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ },
+ {
+  "name": "WSL reveal",
+  "platform": "linux",
+  "env": {
+   "WSL_DISTRO_NAME": "Ubuntu-24.04",
+   "WSL_INTEROP": "/run/WSL/1_interop",
+   "PATH": "/bin"
+  },
+  "commands": [
+   "explorer.exe",
+   "powershell.exe"
+  ],
+  "files": [
+   "/home/user/a.txt"
+  ],
+  "answers": {
+   "wslpath": {
+    "exitCode": 1
+   }
+  },
+  "input": {
+   "editor": "file-manager",
+   "cwd": "/home/user/a.txt",
+   "reveal": true
+  },
+  "spawned": [
+   {
+    "command": "busctl",
+    "args": [
+     "--user",
+     "--json=short",
+     "get-property",
+     "org.freedesktop.systemd1",
+     "/org/freedesktop/systemd1",
+     "org.freedesktop.systemd1.Manager",
+     "Environment"
+    ],
+    "detached": null,
+    "env": null
+   },
+   {
+    "command": "wslpath",
+    "args": [
+     "-w",
+     "/home/user/a.txt"
+    ],
+    "detached": null,
+    "env": null
+   },
+   {
+    "command": "wslpath",
+    "args": [
+     "-w",
+     "/home/user"
+    ],
+    "detached": null,
+    "env": null
+   },
+   {
+    "command": "busctl",
+    "args": [
+     "--user",
+     "--json=short",
+     "get-property",
+     "org.freedesktop.systemd1",
+     "/org/freedesktop/systemd1",
+     "org.freedesktop.systemd1.Manager",
+     "Environment"
+    ],
+    "detached": null,
+    "env": null
+   },
+   {
+    "command": "powershell.exe",
+    "args": [
+     "-NoProfile",
+     "-NonInteractive",
+     "-ExecutionPolicy",
+     "Bypass",
+     "-EncodedCommand",
+     "JABQAHIAbwBnAHIAZQBzAHMAUAByAGUAZgBlAHIAZQBuAGMAZQAgAD0AIAAnAFMAaQBsAGUAbgB0AGwAeQBDAG8AbgB0AGkAbgB1AGUAJwA7ACAAJABmAG8AbABkAGUAcgBWAGUAcgBiACAAPQAgACcARABpAHIAZQBjAHQAbwByAHkAJwAsACAAJwBGAG8AbABkAGUAcgAnACAAfAAgAEYAbwByAEUAYQBjAGgALQBPAGIAagBlAGMAdAAgAHsAIAAkAGsAZQB5ACAAPQAgACIAUgBlAGcAaQBzAHQAcgB5ADoAOgBIAEsARQBZAF8AQwBMAEEAUwBTAEUAUwBfAFIATwBPAFQAXAAkAF8AXABzAGgAZQBsAGwAIgA7ACAAJAB2AGUAcgBiACAAPQAgACgARwBlAHQALQBJAHQAZQBtAFAAcgBvAHAAZQByAHQAeQAgAC0ATABpAHQAZQByAGEAbABQAGEAdABoACAAJABrAGUAeQAgAC0ARQByAHIAbwByAEEAYwB0AGkAbwBuACAAUwBpAGwAZQBuAHQAbAB5AEMAbwBuAHQAaQBuAHUAZQApAC4AJwAoAGQAZQBmAGEAdQBsAHQAKQAnADsAIABpAGYAIAAoACQAdgBlAHIAYgAgAC0AYQBuAGQAIAAkAHYAZQByAGIAIAAtAG4AZQAgACcAbgBvAG4AZQAnACkAIAB7ACAAJABoAGEAbgBkAGwAZQByACAAPQAgAEcAZQB0AC0ASQB0AGUAbQBQAHIAbwBwAGUAcgB0AHkAIAAtAEwAaQB0AGUAcgBhAGwAUABhAHQAaAAgACIAJABrAGUAeQBcACQAdgBlAHIAYgBcAGMAbwBtAG0AYQBuAGQAIgAgAC0ARQByAHIAbwByAEEAYwB0AGkAbwBuACAAUwBpAGwAZQBuAHQAbAB5AEMAbwBuAHQAaQBuAHUAZQA7ACAAaQBmACAAKAAkAGgAYQBuAGQAbABlAHIALgBEAGUAbABlAGcAYQB0AGUARQB4AGUAYwB1AHQAZQAgAC0AbgBlACAAJwB7ADEAMQBkAGIAYgA0ADcAYwAtAGEANQAyADUALQA0ADAAMABiAC0AOQBlADgAMAAtAGEANQA0ADYAMQA1AGEAMAA5ADAAYwAwAH0AJwAgAC0AYQBuAGQAIAAkAGgAYQBuAGQAbABlAHIALgAnACgAZABlAGYAYQB1AGwAdAApACcAIAAtAG4AbwB0AG0AYQB0AGMAaAAgACcAXgBcAHMAKgAiAD8AKAA/ADoAWwBeACIAXQAqAFsAXABcAC8AXQApAD8AZQB4AHAAbABvAHIAZQByAFwALgBlAHgAZQAoAD8AOgBbACIAXABzAF0AfAAkACkAJwApACAAewAgACQAdgBlAHIAYgAgAH0AIAB9ACAAfQA7ACAAaQBmACAAKAAkAGYAbwBsAGQAZQByAFYAZQByAGIAKQAgAHsAIABJAG4AdgBvAGsAZQAtAEkAdABlAG0AIAAtAEwAaQB0AGUAcgBhAGwAUABhAHQAaAAgACcAXABcAHcAcwBsAC4AbABvAGMAYQBsAGgAbwBzAHQAXABVAGIAdQBuAHQAdQAtADIANAAuADAANABcAGgAbwBtAGUAXAB1AHMAZQByACcAIAB9ACAAZQBsAHMAZQAgAHsAIABTAHQAYQByAHQALQBQAHIAbwBjAGUAcwBzACAAJwBlAHgAcABsAG8AcgBlAHIALgBlAHgAZQAnACAALQBBAHIAZwB1AG0AZQBuAHQATABpAHMAdAAgACgAJwAvAHMAZQBsAGUAYwB0ACwAIgAnACAAKwAgACcAXABcAHcAcwBsAC4AbABvAGMAYQBsAGgAbwBzAHQAXABVAGIAdQBuAHQAdQAtADIANAAuADAANABcAGgAbwBtAGUAXAB1AHMAZQByAFwAYQAuAHQAeAB0ACcAIAArACAAJwAiACcAKQAgAH0A"
+    ],
+    "detached": true,
+    "env": {
+     "WSL_DISTRO_NAME": "Ubuntu-24.04",
+     "WSL_INTEROP": "/run/WSL/1_interop",
+     "PATH": "/bin"
+    }
+   }
+  ],
+  "verbatim": [],
+  "ok": null
+ }
+]

@@ -520,6 +520,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn half_an_emoji_ends_no_other_request() {
+        let mut session = {
+            let router = Router::new()
+                .unary("server.getSettings", |payload, _| {
+                    async { Ok(payload) }.boxed()
+                })
+                .stream("test.ticks", |_, _| one_by_one(vec![Ok(vec![json!(0)])]));
+            Session::new(Arc::new(router), Vec::new())
+        };
+        let mut handed_back = HashMap::new();
+        start(&mut session, &mut handed_back, "1", "test.ticks");
+
+        let cut = r#"{"_tag":"Request","id":"2","tag":"server.getSettings","payload":{"cut":"a\ud83d"},"headers":[]}"#;
+        assert_eq!(
+            route(cut, &mut session, &mut handed_back, &mut Calls::default()),
+            (None, Vec::new())
+        );
+        let mut answers = [session.next().await, session.next().await];
+        answers.sort_by_key(|answer| matches!(answer, FromServer::Chunk { .. }));
+        let echoed = exit("2", Exit::Success(json!({ "cut": "a\u{fffd}" })));
+        assert_eq!(answers, [echoed, chunk("1", vec![json!(0)])]);
+    }
+
+    #[tokio::test]
     async fn interrupting_a_local_stream_ends_it_here() {
         let mut session = session();
         let mut handed_back = HashMap::new();

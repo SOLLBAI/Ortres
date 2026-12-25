@@ -13,10 +13,11 @@ use ortres_shared::shell::resolve_command_path::{
     SpawnCommandHost, SpawnCommandOptions, resolve_spawn_command_on,
 };
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 use super::is_usable_file_manager_command::{
     BoxFuture, ChildProcessSpawner, EDITOR_DISCOVERY_CACHE_TTL, Env, ExternalLauncherError,
-    LaunchEditorInput, Services, StandardCommand, is_usable_file_manager_command,
+    LaunchEditorInput, Services, StandardCommand, command_line, is_usable_file_manager_command,
     resolve_available_editors, resolve_browser_launch, resolve_editor_launch,
     resolve_file_manager_reveal_kind, resolve_wsl_file_manager_path,
 };
@@ -27,6 +28,7 @@ use super::{
     read_browser_launch_env, read_command_lookup_env, resolve_power_shell_path,
     resolve_windows_root, should_use_windows_host_from_wsl,
 };
+use crate::process::node_child_process_spawner::to_platform_error;
 use crate::stale_while_revalidate::{Clock, TokioClock, make_stale_while_revalidate_on};
 
 const HELPER_TIMEOUT: Duration = Duration::from_secs(2);
@@ -284,7 +286,7 @@ fn reveal_windows_item(services: &Services, target: &str) -> Result<(), External
             target: target.to_string(),
             command,
             args,
-            cause: cause.to_string(),
+            cause: Box::new(error_cause(&cause.to_string())),
         }
     })
 }
@@ -362,12 +364,31 @@ pub(super) async fn read_graphical_session_env(services: &Services) -> Env {
         .collect()
 }
 
+/// A JavaScript `Error`, as `Schema.Defect()` writes it.
+fn error_cause(message: &str) -> Value {
+    json!({ "name": "Error", "message": message })
+}
+
+/// The `PlatformError` of a command that did not start, as `Schema.Defect()` writes it.
+fn spawn_cause(error: &std::io::Error, command: &str, args: &[String]) -> Value {
+    let platform_error = to_platform_error("spawn", error, command, args);
+    let tag = platform_error["reason"]["_tag"]
+        .as_str()
+        .unwrap_or("Unknown");
+    let line = command_line(command, args);
+    json!({
+        "name": "PlatformError",
+        "message": format!("{tag}: ChildProcess.spawn ({line})"),
+        "cause": error_cause(&error.to_string()),
+    })
+}
+
 /// `session_env` is the TS `launch.options.env`, added over the server's environment.
 async fn launch_process(
     services: &Services,
     launch: &ProcessLaunch,
     session_env: Env,
-    on_error: impl Fn(String) -> ExternalLauncherError,
+    on_error: impl Fn(Value) -> ExternalLauncherError,
 ) -> Result<(), ExternalLauncherError> {
     // Inherited ELECTRON_RUN_AS_NODE would make Electron apps opened by this launcher run as Node and exit.
     let mut env = services.host_environment.clone();
@@ -379,13 +400,17 @@ async fn launch_process(
         options: launch.options.clone(),
         env: Some(env),
     };
+    let not_spawned =
+        |error: std::io::Error| on_error(spawn_cause(&error, &launch.command, &launch.args));
     if launch.wait_for_exit == Some(true) {
-        let (_, exit_code) = services.spawner.output(command).await.map_err(&on_error)?;
+        let (_, exit_code) = services
+            .spawner
+            .output(command)
+            .await
+            .map_err(not_spawned)?;
         if exit_code != 0 {
-            return Err(on_error(format!(
-                "{} exited with status {exit_code}",
-                launch.command
-            )));
+            let status = format!("{} exited with status {exit_code}", launch.command);
+            return Err(on_error(error_cause(&status)));
         }
         return Ok(());
     }
@@ -393,7 +418,7 @@ async fn launch_process(
         .spawner
         .spawn_unref(command)
         .await
-        .map_err(on_error)
+        .map_err(not_spawned)
 }
 
 async fn launch_browser(services: &Services, target: &str) -> Result<(), ExternalLauncherError> {
@@ -403,7 +428,7 @@ async fn launch_browser(services: &Services, target: &str) -> Result<(), Externa
             target: target.to_string(),
             command: launch.command.clone(),
             args: launch.args.clone(),
-            cause,
+            cause: Box::new(cause),
         }
     })
     .await
@@ -468,7 +493,7 @@ async fn launch_editor_process(
             target: launch.target.clone(),
             command: process.command.clone(),
             args: process.args.clone(),
-            cause,
+            cause: Box::new(cause),
         }
     })
     .await
@@ -481,6 +506,7 @@ fn tokio_command(command: &StandardCommand) -> tokio::process::Command {
     #[cfg(windows)]
     let mut process = {
         const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut process = if command.options.shell == Some(true) {
             // Node's `shell: true` on Windows.
             let mut process = tokio::process::Command::new(
@@ -493,9 +519,12 @@ fn tokio_command(command: &StandardCommand) -> tokio::process::Command {
         } else {
             tokio::process::Command::new(&command.command)
         };
-        if command.options.detached == Some(true) {
-            process.creation_flags(DETACHED_PROCESS);
-        }
+        // ortresd has no console under the desktop app, so a helper would open one of its own.
+        process.creation_flags(if command.options.detached == Some(true) {
+            DETACHED_PROCESS
+        } else {
+            CREATE_NO_WINDOW
+        });
         process
     };
     #[cfg(not(windows))]
@@ -514,18 +543,17 @@ fn tokio_command(command: &StandardCommand) -> tokio::process::Command {
 }
 
 impl ChildProcessSpawner for NodeChildProcessSpawner {
-    fn output(&self, command: StandardCommand) -> BoxFuture<'_, Result<(String, i64), String>> {
+    fn output(&self, command: StandardCommand) -> BoxFuture<'_, std::io::Result<(String, i64)>> {
         Box::pin(async move {
             let output = tokio_command(&command)
                 .stderr(Stdio::null())
                 .kill_on_drop(true)
                 .output()
-                .await
-                .map_err(|error| error.to_string())?;
+                .await?;
             let code = output
                 .status
                 .code()
-                .ok_or_else(|| output.status.to_string())?;
+                .ok_or_else(|| std::io::Error::other(output.status.to_string()))?;
             Ok((
                 String::from_utf8_lossy(&output.stdout).into_owned(),
                 i64::from(code),
@@ -533,7 +561,7 @@ impl ChildProcessSpawner for NodeChildProcessSpawner {
         })
     }
 
-    fn spawn_unref(&self, command: StandardCommand) -> BoxFuture<'_, Result<(), String>> {
+    fn spawn_unref(&self, command: StandardCommand) -> BoxFuture<'_, std::io::Result<()>> {
         Box::pin(async move {
             // Dropping the handle leaves the child running; tokio still reaps it.
             tokio_command(&command)
@@ -541,7 +569,6 @@ impl ChildProcessSpawner for NodeChildProcessSpawner {
                 .stderr(Stdio::null())
                 .spawn()
                 .map(drop)
-                .map_err(|error| error.to_string())
         })
     }
 }
@@ -629,6 +656,10 @@ impl ExternalLauncher {
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #[path = "external_launcher_tests.rs"]
 mod file_tests;
+
+#[cfg(test)]
+#[path = "golden_tests.rs"]
+mod golden_tests;
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
@@ -745,7 +776,7 @@ mod tests {
         assert_eq!(commands(&spawner)[0].args, ["-R", "/tmp/linked-file.txt"]);
         assert!(
             matches!(&error, ExternalLauncherError::EditorSpawn { cause, .. }
-            if cause == "open exited with status 1")
+            if cause["message"] == "open exited with status 1")
         );
         assert!(error.to_string().contains("/tmp/linked-file.txt"));
     }

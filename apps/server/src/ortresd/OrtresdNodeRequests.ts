@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -19,6 +20,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { VcsAutomaticFetchInterval } from "../vcs/VcsAutomaticFetchInterval.ts";
 import { VcsAutoPullPolicy } from "../vcs/VcsStatusBroadcaster.ts";
+import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as OrtresdAcpRegistry from "./OrtresdAcpRegistry.ts";
 import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
@@ -27,6 +29,7 @@ import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
+import * as OrtresdTerminals from "./OrtresdTerminals.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
 import * as OrtresdWorkspaceEntries from "./OrtresdWorkspaceEntries.ts";
@@ -41,8 +44,8 @@ export type NodeRequestHandlers = Readonly<
 const CONCURRENCY = 8;
 /** Past ortresd's own 35 s wait, so a stuck request cannot hold a slot for good. */
 const HANDLER_TIMEOUT = Duration.seconds(40);
-/** A pull has no deadline: killing git mid-checkout would strand a half-updated tree. */
-const UNBOUNDED_TAGS: ReadonlySet<string> = new Set(["autoPull"]);
+/** No deadline: killing git mid-checkout would strand a half-updated tree. */
+const UNBOUNDED_TAGS: ReadonlySet<string> = new Set(["autoPull", "terminalRestoreWorktree"]);
 /**
  * Answered beside the slots. Requests that wait for a lock may fill all of them, and the holder
  * of that lock must still be able to renew it and give it back.
@@ -161,6 +164,7 @@ export const makeHandlers = Effect.gen(function* () {
   const autoPullPolicy = yield* VcsAutoPullPolicy;
   const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
   const agentProfiles = yield* AgentProfiles.AgentProfileService;
+  const path = yield* Path.Path;
   const writeLeases = yield* OrtresdWriteLeases.make({
     withFileLock: (files, effect) =>
       files === "library"
@@ -169,6 +173,7 @@ export const makeHandlers = Effect.gen(function* () {
     resolveRepository: (cwd) => registry.resolve({ cwd }).pipe(Effect.orDie, Effect.asVoid),
     withSharedConfigLock: (cwd, effect) => driver.withSharedConfigLock(cwd, effect),
     withCheckoutLease: (cwd, effect) => workflow.withCheckoutLease(cwd, effect).pipe(Effect.orDie),
+    withWorkspaceLease: (cwd, effect) => withWorkspaceLease(path.resolve(cwd), effect),
     invalidateRefs: (cwd) => driver.invalidateRefs(cwd),
     claimStatusFetch: (cwd, remote, fetchedAll) =>
       driver.claimStatusFetch(cwd, remote, () => fetchedAll()).pipe(Effect.orDie),
@@ -283,6 +288,7 @@ export const layer = Layer.effectDiscard(
     OrtresdLocalEngines.makeHandlers,
     OrtresdPortDiscovery.makeHandlers,
     OrtresdDevices.makeHandlers,
+    OrtresdTerminals.makeHandlers,
   ]).pipe(
     Effect.flatMap((groups) =>
       Effect.forkScoped(serve(Object.assign({}, ...groups) as NodeRequestHandlers)),

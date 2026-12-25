@@ -272,7 +272,7 @@ interface ManagerFixture {
   readonly baseDir: string;
   readonly logsDir: string;
   readonly ptyAdapter: FakePtyAdapter;
-  readonly manager: TerminalManager.TerminalManager["Service"];
+  readonly manager: Effect.Success<ReturnType<typeof TerminalManager.makeWithOptions>>;
   readonly getEvents: Effect.Effect<ReadonlyArray<TerminalEvent>>;
 }
 

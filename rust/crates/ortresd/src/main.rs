@@ -411,6 +411,7 @@ mod settings_nested;
 mod settings_plain;
 pub(crate) use ortres_forge::settings_secret_value;
 mod shared_file_turn;
+mod shell_open_in_editor;
 mod shell_snapshot_rpcs;
 mod shutdown;
 mod sidecar;
@@ -456,9 +457,19 @@ mod team_workspace;
 #[path = "team/team_workspace_service.rs"]
 mod team_workspace_service;
 mod terminal_history;
+#[path = "terminal/host.rs"]
+mod terminal_host;
 mod terminal_process;
+#[path = "terminal/processes.rs"]
+mod terminal_processes;
+#[path = "terminal/pty.rs"]
+mod terminal_pty;
 mod terminal_sanitize;
 mod terminal_sequence;
+#[path = "terminal/session.rs"]
+mod terminal_session;
+#[path = "terminal/shell.rs"]
+mod terminal_shell;
 mod terminal_wire;
 mod thread_projection_rpcs;
 mod thread_search_rpcs;
@@ -617,6 +628,7 @@ async fn close_agents() {
         let devices = device::device_service::live::DEVICES.get();
         tokio::join!(
             acp_registry_host::close_all(),
+            terminal_rpc::TERMINALS.shutdown(),
             async {
                 if let Some(engines) = engines {
                     engines.close().await;
@@ -711,14 +723,15 @@ async fn run(args: Args) -> anyhow::Result<()> {
         () = stop.next() => Ok(None),
     };
     if let Ok(Some(status)) = &ended {
-        stop.exit_when_asked_again();
+        stop.exit_when_asked_again(terminal_rpc::TERMINALS.stop_now());
         close_agents().await;
         std::process::exit(status.code().unwrap_or(1));
     }
     if shutdown::stop_node(&mut node, shutdown::NODE_GRACE, stop.next()).await {
+        terminal_rpc::TERMINALS.stop_now().await;
         std::process::exit(shutdown::STOPPED_CODE);
     }
-    stop.exit_when_asked_again();
+    stop.exit_when_asked_again(terminal_rpc::TERMINALS.stop_now());
     ended.map(|_| ())
 }
 
@@ -749,7 +762,7 @@ async fn run_attach() -> anyhow::Result<()> {
         ended = Box::pin(attach_to_node()) => ended,
         () = stop.next() => Ok(()),
     };
-    stop.exit_when_asked_again();
+    stop.exit_when_asked_again(terminal_rpc::TERMINALS.stop_now());
     ended
 }
 
@@ -1098,6 +1111,14 @@ mod os_jank;
 mod output_protocol;
 mod process;
 mod projects_write_file;
+#[path = "terminal/launch.rs"]
+mod terminal_launch;
+#[path = "terminal/native_pty.rs"]
+mod terminal_native_pty;
+#[path = "terminal/output_stream.rs"]
+mod terminal_output_stream;
+#[path = "terminal/rpc.rs"]
+mod terminal_rpc;
 pub(crate) use ortres_forge::server_diff_file_revisions;
 pub(crate) use ortres_forge::server_issue_tracker;
 pub(crate) use ortres_forge::server_pull_request_provider;

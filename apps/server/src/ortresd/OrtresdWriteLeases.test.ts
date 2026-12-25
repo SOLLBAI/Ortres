@@ -6,6 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as Semaphore from "effect/Semaphore";
 import * as TestClock from "effect/testing/TestClock";
 
+import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as OrtresdWriteLeases from "./OrtresdWriteLeases.ts";
 
 /** One shared-config lock for every repository, as one repository's writes see it. */
@@ -26,6 +27,7 @@ const makeLeases = Effect.gen(function* () {
     resolveRepository: (cwd) =>
       cwd === "/not-a-repo" ? Effect.die("No supported VCS repository") : Effect.void,
     withSharedConfigLock: (_cwd, effect) => lock.withPermit(effect),
+    withWorkspaceLease: (cwd, effect) => withWorkspaceLease(`terminal:${cwd}`, effect),
     withCheckoutLease: (cwd, effect) =>
       cwd === "/not-a-repo"
         ? Effect.die("No supported VCS repository")
@@ -291,6 +293,23 @@ it.effect("a file lease holds only its own files, needs no repository and drops 
     }
     assert.deepStrictEqual(invalidated, []);
     assert.strictEqual(yield* leases.size, 0);
+  }),
+);
+
+it.effect("a workspace lease excludes Node's own on the folder and needs no repository", () =>
+  Effect.gen(function* () {
+    const { leases, invalidated } = yield* makeLeases;
+    yield* leases.acquire({ leaseId: "a", cwd: "/not-a-repository", lock: "workspace" });
+    const other = withWorkspaceLease("terminal:/other", Effect.succeed("ran"));
+    assert.strictEqual(yield* other, "ran");
+    const restore = yield* Effect.forkChild(
+      withWorkspaceLease("terminal:/not-a-repository", Effect.succeed("restored")),
+    );
+    yield* Effect.yieldNow;
+    assert.isUndefined(restore.pollUnsafe());
+    yield* leases.release("a");
+    assert.strictEqual(yield* Fiber.join(restore), "restored");
+    assert.deepStrictEqual(invalidated, []);
   }),
 );
 

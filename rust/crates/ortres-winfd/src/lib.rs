@@ -5,6 +5,10 @@
 //! only crate in the workspace that may hold `unsafe`; on other systems it is empty.
 #![cfg(windows)]
 
+mod dll_search;
+
+pub use dll_search::restrict_dll_search;
+
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::io;

@@ -15,6 +15,7 @@ use std::time::Duration;
 use ortres_shared::editor::{Editor, EditorResolutionSeams, VersionProbe, resolve_editor_command};
 use ortres_shared::host_process;
 use ortres_shared::shell::{CommandResolutionCache, resolve_spawn_executable_with_node};
+use serde_json::{Value, json};
 
 use super::build_file_manager_reveal_power_shell_source::{
     NodeChildProcessSpawner, normalize_windows_file_manager_path, power_shell_file_manager_launch,
@@ -62,9 +63,9 @@ impl StandardCommand {
 /// `ChildProcessSpawner`. Dropping an `output` future must end its child.
 pub trait ChildProcessSpawner: Send + Sync {
     /// The child's stdout and exit code.
-    fn output(&self, command: StandardCommand) -> BoxFuture<'_, Result<(String, i64), String>>;
+    fn output(&self, command: StandardCommand) -> BoxFuture<'_, std::io::Result<(String, i64)>>;
     /// Starts the child and lets go of it (`handle.unref`).
-    fn spawn_unref(&self, command: StandardCommand) -> BoxFuture<'_, Result<(), String>>;
+    fn spawn_unref(&self, command: StandardCommand) -> BoxFuture<'_, std::io::Result<()>>;
 }
 
 /// `SpawnExecutableResolution`: command, platform, env.
@@ -112,12 +113,18 @@ impl Services {
             .filter_map(|(key, value)| Some((key, value?)))
             .collect();
         let platform = host_process::platform();
+        // On POSIX Node repairs a missing HOME, which only its environment carries.
+        let home_directory = environment
+            .get("HOME")
+            .filter(|home| platform != "win32" && !home.is_empty())
+            .cloned()
+            .unwrap_or_else(host_process::home_directory);
         let spawner: Arc<dyn ChildProcessSpawner> = Arc::new(NodeChildProcessSpawner);
         Self {
             platform: platform.to_string(),
             config_env: environment.clone(),
             host_environment: environment,
-            home_directory: host_process::home_directory(),
+            home_directory,
             commands: EditorResolutionSeams::for_platform(platform, version_probe(&spawner)),
             resolve_executable: Box::new(resolve_spawn_executable_with_node),
             command_cache: Mutex::default(),
@@ -157,18 +164,20 @@ pub enum ExternalLauncherError {
         target: String,
         command: String,
         args: Vec<String>,
-        cause: String,
+        /// As `Schema.Defect()` writes it.
+        cause: Box<Value>,
     },
     EditorSpawn {
         editor: String,
         target: String,
         command: String,
         args: Vec<String>,
-        cause: String,
+        /// As `Schema.Defect()` writes it.
+        cause: Box<Value>,
     },
 }
 
-fn command_line(command: &str, args: &[String]) -> String {
+pub(super) fn command_line(command: &str, args: &[String]) -> String {
     std::iter::once(command)
         .chain(args.iter().map(String::as_str))
         .collect::<Vec<_>>()
@@ -216,6 +225,59 @@ impl fmt::Display for ExternalLauncherError {
 }
 
 impl std::error::Error for ExternalLauncherError {}
+
+impl ExternalLauncherError {
+    /// The error as its `Schema.TaggedError` encodes it.
+    pub fn to_wire(&self) -> Value {
+        match self {
+            Self::UnknownEditor { editor } => {
+                json!({ "_tag": "ExternalLauncherUnknownEditorError", "editor": editor })
+            }
+            Self::UnsupportedEditor { editor } => {
+                json!({ "_tag": "ExternalLauncherUnsupportedEditorError", "editor": editor })
+            }
+            Self::CommandNotFound { editor, command } => json!({
+                "_tag": "ExternalLauncherCommandNotFoundError",
+                "editor": editor,
+                "command": command,
+            }),
+            Self::UnsupportedTarget { editor } => {
+                json!({ "_tag": "ExternalLauncherUnsupportedTargetError", "editor": editor })
+            }
+            Self::RevealTargetMissing { editor, target } => json!({
+                "_tag": "ExternalLauncherRevealTargetMissingError",
+                "editor": editor,
+                "target": target,
+            }),
+            Self::BrowserSpawn {
+                target,
+                command,
+                args,
+                cause,
+            } => json!({
+                "_tag": "ExternalLauncherBrowserSpawnError",
+                "command": command,
+                "args": args,
+                "cause": cause,
+                "target": target,
+            }),
+            Self::EditorSpawn {
+                editor,
+                target,
+                command,
+                args,
+                cause,
+            } => json!({
+                "_tag": "ExternalLauncherEditorSpawnError",
+                "command": command,
+                "args": args,
+                "cause": cause,
+                "editor": editor,
+                "target": target,
+            }),
+        }
+    }
+}
 
 /// `LaunchEditorInput` from `packages/contracts/src/editor.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -297,6 +359,11 @@ const EDITORS: &[EditorEntry] = &[
         launch_style: DirectPath,
     },
 ];
+
+/// `EditorId`.
+pub fn is_editor_id(id: &str) -> bool {
+    EDITORS.iter().any(|editor| editor.id == id)
+}
 
 impl EditorEntry {
     fn to_shared(&self) -> Editor {
@@ -621,13 +688,18 @@ pub(super) mod tests {
         result: SpawnResult,
     }
     impl ChildProcessSpawner for FakeSpawner {
-        fn output(&self, command: StandardCommand) -> BoxFuture<'_, Result<(String, i64), String>> {
-            let result = (self.result)(&command);
+        fn output(
+            &self,
+            command: StandardCommand,
+        ) -> BoxFuture<'_, std::io::Result<(String, i64)>> {
+            let result = (self.result)(&command).map_err(std::io::Error::other);
             self.spawned.lock().unwrap().push(command);
             Box::pin(std::future::ready(result))
         }
-        fn spawn_unref(&self, command: StandardCommand) -> BoxFuture<'_, Result<(), String>> {
-            let result = (self.result)(&command).map(|_| ());
+        fn spawn_unref(&self, command: StandardCommand) -> BoxFuture<'_, std::io::Result<()>> {
+            let result = (self.result)(&command)
+                .map(|_| ())
+                .map_err(std::io::Error::other);
             self.spawned.lock().unwrap().push(command);
             Box::pin(std::future::ready(result))
         }

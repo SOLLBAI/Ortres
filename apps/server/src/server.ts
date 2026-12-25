@@ -90,7 +90,6 @@ import * as SecretResolver from "./secrets/SecretResolver.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
-import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
@@ -178,6 +177,7 @@ import * as OrtresdResourceMonitor from "./ortresd/OrtresdResourceMonitor.ts";
 import * as OrtresdUsagePlan from "./ortresd/OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./ortresd/OrtresdWorkflowCheck.ts";
 import * as OrtresdNodeRequests from "./ortresd/OrtresdNodeRequests.ts";
+import * as OrtresdTerminals from "./ortresd/OrtresdTerminals.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ReviewService from "./review/ReviewService.ts";
@@ -644,6 +644,8 @@ const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(OrtresdPortDiscovery.layer),
   // Filled by `OrtresdDevices.layerDevice`, which is built below this.
   Layer.provideMerge(OrtresdDevices.layer),
+  // Empty until the terminals below and `OrtresdTerminals.layerRegister`, next to the runtime, fill it.
+  Layer.provideMerge(OrtresdTerminals.layer),
   // Empty until `OrtresdProjectClones.layerRegister`, next to the runtime, fills it.
   Layer.provideMerge(OrtresdProjectClones.layer),
   Layer.provideMerge(
@@ -667,7 +669,7 @@ const layerPortScanner = OrtresdPortDiscovery.layerPortDiscovery.pipe(
   Layer.provide(layerBackground),
 );
 
-const layerTerminal = TerminalManager.layer(
+const layerTerminal = OrtresdTerminals.layerManager(
   ProviderInstanceRegistryHydration.deriveProviderInstanceConfigMap,
 ).pipe(
   Layer.provide(layerPtyAdapter),
@@ -898,6 +900,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   OrtresdProjectClones.layerRegister,
   // Gives ortresd the settings and the live inference server registry.
   OrtresdLocalEngines.layerRegister,
+  // Gives ortresd the restore of a thread's missing worktree, for the terminals it opens.
+  OrtresdTerminals.layerRegister,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
 )

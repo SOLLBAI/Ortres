@@ -490,6 +490,22 @@ pub fn history_file_names(thread_id: &str, terminal_id: &str) -> Vec<String> {
     names
 }
 
+/// Whether `name` is a history file of `thread_id`, under any name it may have been saved as.
+pub fn is_history_of_thread(name: &str, thread_id: &str) -> bool {
+    let legacy = legacy_safe_thread_id(thread_id);
+    if !legacy.to_lowercase().starts_with("terminal_") && name == format!("{legacy}.log") {
+        return true;
+    }
+    let parts = [
+        encoded_history_thread_part(thread_id),
+        hashed_history_thread_part(thread_id),
+    ];
+    parts.iter().any(|part| {
+        (name.strip_prefix(part.as_str()))
+            .is_some_and(|rest| rest == ".log" || rest.starts_with('_'))
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {

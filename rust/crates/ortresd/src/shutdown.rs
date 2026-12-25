@@ -54,10 +54,12 @@ impl StopRequests {
         self.interrupt.recv().await;
     }
 
-    /// For the rest of the shutdown: whoever asks again does not want to wait for it.
-    pub fn exit_when_asked_again(mut self) {
+    /// For the rest of the shutdown: whoever asks again does not want to wait for it. `last` is
+    /// what must happen even then, and has to be quick.
+    pub fn exit_when_asked_again(mut self, last: impl Future<Output = ()> + Send + 'static) {
         tokio::spawn(async move {
             self.next().await;
+            last.await;
             std::process::exit(STOPPED_CODE);
         });
     }

@@ -1,0 +1,307 @@
+[
+ {
+  "name": "text",
+  "steps": [
+   {
+    "call": "terminal.open",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>"
+    },
+    "ok": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "worktreePath": null,
+     "status": "running",
+     "pid": 9000,
+     "history": "",
+     "exitCode": null,
+     "exitSignal": null,
+     "label": "Terminal 1",
+     "updatedAt": "<time>",
+     "sequence": 1,
+     "cols": 120,
+     "rows": 30
+    },
+    "pty": [
+     [
+      "spawn",
+      120,
+      30,
+      null
+     ]
+    ],
+    "seen": {}
+   },
+   {
+    "call": "terminal.write",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "data": "écho 😀\r"
+    },
+    "ok": null,
+    "pty": [
+     [
+      "write",
+      195,
+      169,
+      99,
+      104,
+      111,
+      32,
+      240,
+      159,
+      152,
+      128,
+      13
+     ]
+    ],
+    "seen": {}
+   },
+   {
+    "call": "terminal.write",
+    "client": "b",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "data": "a"
+    },
+    "ok": null,
+    "pty": [
+     [
+      "write",
+      97
+     ]
+    ],
+    "seen": {}
+   }
+  ],
+  "streams": {}
+ },
+ {
+  "name": "bytes",
+  "steps": [
+   {
+    "call": "terminal.open",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>"
+    },
+    "ok": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "worktreePath": null,
+     "status": "running",
+     "pid": 9000,
+     "history": "",
+     "exitCode": null,
+     "exitSignal": null,
+     "label": "Terminal 1",
+     "updatedAt": "<time>",
+     "sequence": 1,
+     "cols": 120,
+     "rows": 30
+    },
+    "pty": [
+     [
+      "spawn",
+      120,
+      30,
+      null
+     ]
+    ],
+    "seen": {}
+   },
+   {
+    "call": "terminal.write",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "data": "\u001b[M ÿ",
+     "binary": true
+    },
+    "ok": null,
+    "pty": [
+     [
+      "write",
+      27,
+      91,
+      77,
+      32,
+      255,
+      128
+     ]
+    ],
+    "seen": {}
+   }
+  ],
+  "streams": {}
+ },
+ {
+  "name": "the halves of an emoji",
+  "steps": [
+   {
+    "call": "terminal.open",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>"
+    },
+    "ok": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "worktreePath": null,
+     "status": "running",
+     "pid": 9000,
+     "history": "",
+     "exitCode": null,
+     "exitSignal": null,
+     "label": "Terminal 1",
+     "updatedAt": "<time>",
+     "sequence": 1,
+     "cols": 120,
+     "rows": 30
+    },
+    "pty": [
+     [
+      "spawn",
+      120,
+      30,
+      null
+     ]
+    ],
+    "seen": {}
+   },
+   {
+    "call": "terminal.write",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "data": "a\ud83d"
+    },
+    "ok": null,
+    "pty": [
+     [
+      "write",
+      97,
+      239,
+      191,
+      189
+     ]
+    ],
+    "seen": {}
+   },
+   {
+    "call": "terminal.write",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "data": "\ude00b"
+    },
+    "ok": null,
+    "pty": [
+     [
+      "write",
+      239,
+      191,
+      189,
+      98
+     ]
+    ],
+    "seen": {}
+   }
+  ],
+  "streams": {}
+ },
+ {
+  "name": "an unknown terminal",
+  "steps": [
+   {
+    "call": "terminal.write",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "data": "x"
+    },
+    "error": {
+     "_tag": "TerminalSessionLookupError",
+     "threadId": "thread-1",
+     "terminalId": "term-1"
+    },
+    "pty": [],
+    "seen": {}
+   }
+  ],
+  "streams": {}
+ },
+ {
+  "name": "an ended terminal",
+  "steps": [
+   {
+    "call": "terminal.open",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>"
+    },
+    "ok": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "cwd": "<dir>",
+     "worktreePath": null,
+     "status": "running",
+     "pid": 9000,
+     "history": "",
+     "exitCode": null,
+     "exitSignal": null,
+     "label": "Terminal 1",
+     "updatedAt": "<time>",
+     "sequence": 1,
+     "cols": 120,
+     "rows": 30
+    },
+    "pty": [
+     [
+      "spawn",
+      120,
+      30,
+      null
+     ]
+    ],
+    "seen": {}
+   },
+   {
+    "exit": [
+     0,
+     null
+    ],
+    "pty": [],
+    "seen": {}
+   },
+   {
+    "call": "terminal.write",
+    "client": "a",
+    "input": {
+     "threadId": "thread-1",
+     "terminalId": "term-1",
+     "data": "x"
+    },
+    "ok": null,
+    "pty": [],
+    "seen": {}
+   }
+  ],
+  "streams": {}
+ }
+]
