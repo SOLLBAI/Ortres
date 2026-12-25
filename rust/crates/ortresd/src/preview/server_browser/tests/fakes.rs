@@ -1001,7 +1001,10 @@ impl BrowserPage for FakePage {
                 let payload = payload.clone();
                 let world = Arc::clone(&save_world);
                 async move {
-                    world.state().recording_download_save_paths.push(path.clone());
+                    world
+                        .state()
+                        .recording_download_save_paths
+                        .push(path.clone());
                     std::fs::write(path, payload)
                 }
                 .boxed()
