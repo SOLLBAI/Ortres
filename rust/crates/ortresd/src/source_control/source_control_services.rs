@@ -237,7 +237,7 @@ fn github_registration(
 pub async fn make(inputs: SourceControlInputs) -> Result<SourceControlServices, String> {
     let definitions = Arc::new(built_in_source_control_definitions()?);
     let host = server_host(&inputs, Arc::clone(&definitions));
-    let client = reqwest::Client::builder()
+    let client = ortres_provider::outbound_client::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|error| error.to_string())?;

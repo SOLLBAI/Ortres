@@ -424,7 +424,7 @@ async fn read_usage_limits_inner(
             },
         ));
     };
-    let client = reqwest::Client::new();
+    let client = crate::outbound_client::client();
     let mut response = request_usage(&client, usage_url, &api_key).await?;
     for key in keys.iter().skip(1) {
         let status = response.status().as_u16();

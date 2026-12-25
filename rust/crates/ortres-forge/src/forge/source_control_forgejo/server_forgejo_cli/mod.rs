@@ -551,7 +551,7 @@ impl ForgejoCli {
             platform: ortres_shared::host_process::platform().to_owned(),
             home: ortres_shared::host_process::home_directory(),
             keys_config,
-            http: reqwest::Client::new(),
+            http: ortres_provider::outbound_client::client(),
             authenticated: Arc::new(Mutex::new(HashMap::new())),
         }
     }

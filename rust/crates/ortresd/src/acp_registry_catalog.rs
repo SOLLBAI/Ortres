@@ -135,7 +135,7 @@ impl AcpRegistryCatalog {
     /// For the server whose `stateDir` is given: `deriveServerPaths` (apps/server/src/config.ts)
     /// puts it, `caches` and `tools` side by side in the base directory.
     pub fn new(state_dir: &Path) -> Self {
-        let client = reqwest::Client::builder()
+        let client = ortres_provider::outbound_client::client_builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .user_agent("ortres")
             .build()

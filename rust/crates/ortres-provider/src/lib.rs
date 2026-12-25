@@ -90,6 +90,7 @@ pub mod node_child_process;
 pub mod opencode_usage;
 pub mod opencode_usage_db;
 pub mod opencode_usage_walk;
+pub mod outbound_client;
 pub mod pi_rpc;
 pub mod provider_adapter_error;
 pub mod provider_acp_registry {

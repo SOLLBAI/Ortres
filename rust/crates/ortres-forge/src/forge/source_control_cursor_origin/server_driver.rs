@@ -37,11 +37,20 @@ fn process_run(host: &Arc<dyn SourceControlHost>) -> ProcessRun {
     })
 }
 
+/// Node's Origin client has an agent of its own, which never uses the environment's proxy.
+fn direct_client() -> reqwest::Client {
+    // Fails only where `Client::new` panics.
+    reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
 /// `OriginCli.layer`: the one signed-in session behind everything in an instance.
 fn services(host: &Arc<dyn SourceControlHost>) -> Arc<OriginCli> {
     OriginCli::make(
         process_run(host),
-        reqwest_http_client(reqwest::Client::new()),
+        reqwest_http_client(direct_client()),
         Arc::new(now_ms),
     )
 }

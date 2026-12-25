@@ -178,6 +178,14 @@ If cloning or pushing asks for a username, run `origin auth setup-git` to point 
 credentials again. Origin repositories use HTTPS and are published privately. Repositories mirrored
 from GitHub keep their pull requests on GitHub; open those from the GitHub remote.
 
+### Behind a proxy
+
+Ortres connects to source control hosts and issue trackers directly. If your network only lets a
+proxy out, set `NODE_USE_ENV_PROXY=1` and `HTTPS_PROXY` in the environment that starts Ortres. Cursor
+Origin always connects directly, and command line tools such as `gh` and `glab` follow their own
+proxy settings. With that setting on, a forge on this machine or your network needs
+`NO_PROXY=localhost,127.0.0.1` (add its host name) so that it is not sent through the proxy.
+
 ## Start, clone, or publish a project
 
 To start from nothing, choose **New project** in the command palette (`Cmd/Ctrl+K`), or

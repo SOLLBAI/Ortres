@@ -186,7 +186,7 @@ pub async fn release_agent_device_session(
     session: &str,
 ) -> Result<(), DeviceOperationError> {
     // Client timeout covers connect + response body read, plus outer tokio timeout for whole operation
-    let client = reqwest::Client::builder()
+    let client = ortres_provider::outbound_client::client_builder_direct_to_this_machine()
         .timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|e| DeviceOperationError {

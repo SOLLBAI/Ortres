@@ -515,7 +515,7 @@ pub fn reqwest_http() -> VikunjaHttp {
 async fn send(request: VikunjaHttpRequest) -> Result<VikunjaHttpResponse, String> {
     let method = reqwest::Method::from_bytes(request.method.as_bytes())
         .map_err(|error| error.to_string())?;
-    let mut builder = reqwest::Client::new().request(method, &request.url);
+    let mut builder = ortres_provider::outbound_client::client().request(method, &request.url);
     for (name, value) in request.headers {
         builder = builder.header(name, value);
     }
