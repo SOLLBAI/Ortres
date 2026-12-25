@@ -21,6 +21,7 @@ import { VcsAutomaticFetchInterval } from "../vcs/VcsAutomaticFetchInterval.ts";
 import { VcsAutoPullPolicy } from "../vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdAcpRegistry from "./OrtresdAcpRegistry.ts";
 import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
+import * as OrtresdDevices from "./OrtresdDevices.ts";
 import * as OrtresdGitHubAppTokens from "./OrtresdGitHubAppTokens.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
@@ -281,6 +282,7 @@ export const layer = Layer.effectDiscard(
     OrtresdWorkspaceEntries.makeHandlers,
     OrtresdLocalEngines.makeHandlers,
     OrtresdPortDiscovery.makeHandlers,
+    OrtresdDevices.makeHandlers,
   ]).pipe(
     Effect.flatMap((groups) =>
       Effect.forkScoped(serve(Object.assign({}, ...groups) as NodeRequestHandlers)),

@@ -4,6 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { DesktopHostControlMessage } from "@ortres/contracts";
 import * as HostProcess from "@ortres/shared/HostProcess";
 import type * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -1082,10 +1083,41 @@ describe("runBackendProcess with ortresd", () => {
       yield* Deferred.await(fakes.ortresdStdinClosed);
       yield* yieldMany;
       assert.isFalse(yield* Deferred.isDone(fakes.ortresdExit));
-      yield* TestClock.adjust("3 seconds");
+      yield* TestClock.adjust("5 seconds");
       const exit = yield* Fiber.join(run);
       assert.deepEqual(exit, { code: Option.some(0), reason: "code=0" });
       assert.equal(yield* Deferred.await(fakes.ortresdExit), 143);
+    }),
+  );
+
+  it.effect("waits for an ortresd that is slow to stop, and no longer than it takes", () =>
+    Effect.gen(function* () {
+      const fakes = yield* makeFakes;
+      yield* Queue.offer(fakes.ortresdOut, ATTACH);
+      const run = yield* runWithFakes(fakes, { behavior: { _tag: "Runs", ignoresEof: true } });
+      yield* yieldMany;
+      yield* Deferred.succeed(fakes.nodeExit, ChildProcessSpawner.ExitCode(0));
+      yield* Deferred.await(fakes.ortresdStdinClosed);
+      yield* TestClock.adjust("4 seconds");
+      assert.isFalse(yield* Deferred.isDone(fakes.ortresdExit));
+      yield* Deferred.succeed(fakes.ortresdExit, ChildProcessSpawner.ExitCode(0));
+      // The clock stands still from here, so nothing waits out the rest of the grace period.
+      yield* Fiber.join(run);
+      assert.equal(yield* Deferred.await(fakes.ortresdExit), 0);
+    }),
+  );
+
+  it.effect("ends at once with an ortresd that has nothing to stop", () =>
+    Effect.gen(function* () {
+      const fakes = yield* makeFakes;
+      yield* Queue.offer(fakes.ortresdOut, ATTACH);
+      const run = yield* runWithFakes(fakes);
+      yield* yieldMany;
+      const before = yield* Clock.currentTimeMillis;
+      yield* Deferred.succeed(fakes.nodeExit, ChildProcessSpawner.ExitCode(0));
+      yield* Fiber.join(run);
+      assert.isTrue(yield* Deferred.isDone(fakes.ortresdStdinClosed));
+      assert.strictEqual(yield* Clock.currentTimeMillis, before);
     }),
   );
 

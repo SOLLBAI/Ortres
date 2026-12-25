@@ -4,6 +4,7 @@
 
 use crate::acp_registry_host::agent_process_host;
 use crate::acp_registry_routes;
+use crate::device::device_service::rpc as devices;
 use crate::inference::local_engine_manager::rpc as local_engines;
 use crate::net::{SIDECAR_HEADER, secret_matches};
 use crate::node_calls::NodeCalls;
@@ -308,6 +309,12 @@ fn router(
                 async move { local_engines::answer_here(tag, &payload).await }.boxed()
             })
         });
+    let router = devices::INTERNAL_UNARY.iter().fold(router, |router, tag| {
+        router.unary(tag, move |payload, _| {
+            async move { devices::answer_internal(tag, payload).await }.boxed()
+        })
+    });
+    let router = router.stream(devices::INTERNAL_STREAM, |_, _| devices::internal_stream());
     let router = crate::preview::port_scanner::rpc::routes(router);
     router
         .stream(SCHEDULE_EFFECT_WORK, move |_, _| attempts.start())

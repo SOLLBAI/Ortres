@@ -1,7 +1,6 @@
 //! `fixture` of `apps/server/src/device/DeviceService.test.ts`: a host over a fake hub, and the
 //! service on it.
 
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -33,6 +32,41 @@ pub type Hook = Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>;
 
 pub const AVD: &str = "Pixel_API_35";
 pub const EMULATOR: &str = "emulator-5554";
+
+/// Keeps everything is logged.
+#[derive(Clone, Default)]
+pub struct Logged(pub Arc<Mutex<String>>);
+
+impl tracing::field::Visit for Logged {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        super::ready::locked(&self.0).push_str(&format!("{field}={value:?}\n"));
+    }
+}
+
+impl tracing::Subscriber for Logged {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        span.record(&mut self.clone());
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, values: &tracing::span::Record<'_>) {
+        values.record(&mut self.clone());
+    }
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        event.record(&mut self.clone());
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
 
 /// Fails a test that waits for ever, instead of holding up the whole run.
 pub async fn in_time(test: impl Future<Output = ()>) {
@@ -393,9 +427,7 @@ impl Fake {
         });
         let mut ready = ready_host(devices, self.commands());
         if self.options.routes_streams {
-            ready.upstream = Some(Arc::new(|_, _: BTreeMap<String, String>| {
-                Box::pin(async { Ok(None) })
-            }));
+            ready.upstream = Some(Arc::new(|_, _| Box::pin(async { Ok(None) })));
         }
         ready
     }
@@ -508,57 +540,67 @@ impl Fake {
         host
     }
 
-    /// agent-device's daemon, which only answers closes.
-    async fn serve_agent(self: Arc<Self>, listener: tokio::net::TcpListener) {
-        while let Ok((mut socket, _)) = listener.accept().await {
-            let fake = Arc::clone(&self);
-            tokio::spawn(async move {
-                let mut request = Vec::new();
-                let body = loop {
-                    let mut chunk = [0; 4096];
-                    let read = socket.read(&mut chunk).await.unwrap();
-                    assert_ne!(read, 0, "the close request ended early");
-                    request.extend(&chunk[..read]);
-                    let text = String::from_utf8_lossy(&request).into_owned();
-                    let Some((head, body)) = text.split_once("\r\n\r\n") else {
-                        continue;
-                    };
-                    let head = head.to_lowercase();
-                    let length = head
-                        .lines()
-                        .find_map(|line| line.strip_prefix("content-length: "));
-                    if body.len() == length.unwrap().parse::<usize>().unwrap() {
-                        assert!(head.contains("authorization: bearer test"), "{head}");
-                        break serde_json::from_str(body).unwrap();
-                    }
-                };
-                fake.closed_sessions.lock().unwrap().push(body);
-                let outcome = match &fake.options.on_close {
-                    Some(on_close) => on_close().await,
-                    None => "ok",
-                };
-                let (status, body) = match outcome {
-                    "ok" => (200, json!({ "result": { "ok": true } }).to_string()),
-                    "missing" => {
-                        let data = json!({ "code": "SESSION_NOT_FOUND" });
-                        let error =
-                            json!({ "code": -32000, "message": "No active session", "data": data });
-                        (404, json!({ "error": error }).to_string())
-                    }
-                    "http_error" => (503, "Offline".to_owned()),
-                    "malformed" => (200, "not JSON".to_owned()),
-                    _ => {
-                        let error = json!({ "code": -32000, "message": "offline" });
-                        (200, json!({ "error": error }).to_string())
-                    }
-                };
-                let length = body.len();
-                let response = format!(
-                    "HTTP/1.1 {status} Test\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{body}"
-                );
-                socket.write_all(response.as_bytes()).await.unwrap();
-            });
+    /// How agent-device's daemon answers a close.
+    async fn close_agent(self: Arc<Self>, request: Value) -> (u16, String) {
+        self.closed_sessions.lock().unwrap().push(request);
+        let outcome = match &self.options.on_close {
+            Some(on_close) => on_close().await,
+            None => "ok",
+        };
+        match outcome {
+            "ok" => (200, json!({ "result": { "ok": true } }).to_string()),
+            "missing" => {
+                let data = json!({ "code": "SESSION_NOT_FOUND" });
+                let error = json!({ "code": -32000, "message": "No active session", "data": data });
+                (404, json!({ "error": error }).to_string())
+            }
+            "http_error" => (503, "Offline".to_owned()),
+            "malformed" => (200, "not JSON".to_owned()),
+            _ => {
+                let error = json!({ "code": -32000, "message": "offline" });
+                (200, json!({ "error": error }).to_string())
+            }
         }
+    }
+}
+
+/// agent-device's daemon, which only answers closes: `answer` gets each request.
+pub async fn serve_agent(
+    listener: tokio::net::TcpListener,
+    token: &'static str,
+    answer: impl Fn(Value) -> BoxFuture<'static, (u16, String)> + Send + Sync + 'static,
+) {
+    let answer = Arc::new(answer);
+    while let Ok((mut socket, _)) = listener.accept().await {
+        let answer = Arc::clone(&answer);
+        tokio::spawn(async move {
+            let mut request = Vec::new();
+            let body = loop {
+                let mut chunk = [0; 4096];
+                let read = socket.read(&mut chunk).await.unwrap();
+                assert_ne!(read, 0, "the close request ended early");
+                request.extend(&chunk[..read]);
+                let text = String::from_utf8_lossy(&request).into_owned();
+                let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                    continue;
+                };
+                let head = head.to_lowercase();
+                let length = head
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "));
+                if body.len() == length.unwrap().parse::<usize>().unwrap() {
+                    let authorization = format!("authorization: bearer {token}");
+                    assert!(head.contains(&authorization), "{head}");
+                    break serde_json::from_str(body).unwrap();
+                }
+            };
+            let (status, body) = answer(body).await;
+            let length = body.len();
+            let response = format!(
+                "HTTP/1.1 {status} Test\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{body}"
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        });
     }
 }
 
@@ -595,7 +637,10 @@ pub async fn fixture(mut options: Options) -> (DeviceServiceWithHosts, Arc<Fake>
         agent_url,
         options,
     });
-    tokio::spawn(Arc::clone(&fake).serve_agent(listener));
+    let agent = Arc::clone(&fake);
+    tokio::spawn(serve_agent(listener, "test", move |request| {
+        Arc::clone(&agent).close_agent(request).boxed()
+    }));
     let configure_agent: ConfigureAgent =
         Arc::new(|_, _, _| ready(Ok("/host.json".to_owned())).boxed());
     let input = MakeWithHostsInput {

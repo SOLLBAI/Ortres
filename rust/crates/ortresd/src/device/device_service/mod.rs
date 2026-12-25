@@ -25,9 +25,11 @@ use super::ssh_device_host::{
 
 mod closing;
 mod errors;
+pub mod live;
 pub mod make;
 pub mod probe_errors;
 mod ready;
+pub mod rpc;
 
 pub const DEVICE_HUB_ROUTE_PREFIX: &str = "/api/device-hub";
 
@@ -495,4 +497,4 @@ mod service_tests;
 mod start_tests;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-mod test_hosts;
+pub(crate) mod test_hosts;

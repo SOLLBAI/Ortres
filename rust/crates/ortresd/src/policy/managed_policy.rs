@@ -229,9 +229,8 @@ pub fn load(
     from_document(path, read_managed_policy_file(deps, path)?, platform)
 }
 
-/// `make`, which `layer` runs at startup. `layerWindowsRegistry`, which reads the registry through
-/// the Win32 API, is not ported: no Rust code can fill `deps.read_machine_key` with a real reader,
-/// so policies set through Group Policy or Intune are not read on Windows.
+/// `make`, which `layer` runs at startup. Nothing in ortresd calls it yet: Node enforces the
+/// policy. On Windows `deps.read_machine_key` is to be [`windows_registry::read_machine_key`].
 pub async fn make(
     deps: &PlatformPolicyDeps,
     platform: &str,
@@ -265,6 +264,10 @@ pub async fn make(
     }
     Ok(policy)
 }
+
+#[cfg(windows)]
+#[path = "windows_registry.rs"]
+pub mod windows_registry;
 
 #[cfg(test)]
 #[path = "managed_policy_tests.rs"]

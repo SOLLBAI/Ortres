@@ -9,12 +9,13 @@ use super::{
 use crate::device::device_host::DeviceHostError;
 use crate::device::ssh_device_host::SshDeviceHostConfig;
 
-/// `Schema.Defect` for an error kept as JSON: its name, message and cause.
+/// `Schema.Defect` for an error kept as JSON, encoded already or not: its name, message and cause.
 pub(super) fn defect(error: &Value) -> Value {
     let Some(message) = text(error, "message") else {
         return error.clone();
     };
-    let name = text(error, "_tag").unwrap_or("Error");
+    let name = text(error, "_tag").or_else(|| text(error, "name"));
+    let name = name.unwrap_or("Error");
     let mut encoded = json!({ "name": name, "message": message });
     if let Some(cause) = error.get("cause") {
         encoded["cause"] = defect(cause);

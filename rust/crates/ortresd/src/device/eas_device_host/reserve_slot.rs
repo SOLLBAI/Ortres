@@ -4,7 +4,7 @@
 // The callbacks mirror the TS services one to one.
 #![allow(clippy::type_complexity)]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,10 +16,10 @@ use tokio::sync::{RwLock, watch};
 use tokio::task::JoinHandle;
 
 use super::{
-    DeviceBootError, DeviceHostUnavailableError, DevicePlatform, EasDeviceHost, LedgerEntry,
-    PLATFORMS, PREVIEW_TIMEOUT, REAP_INTERVAL_MS, RunningSession, STATUS_TTL_MS, STOP_CONCURRENCY,
-    TRANSIENT_RETRY_SPACING, TRANSIENT_RETRY_TIMES, UNCERTAIN_CREATE_MS, catalog_devices,
-    decode_path_segment, platform_spec, remote_device_id, resolve_saved_expo_credential_in,
+    Defect, DeviceBootError, DeviceHostUnavailableError, DevicePlatform, EasDeviceHost,
+    LedgerEntry, PLATFORMS, PREVIEW_TIMEOUT, REAP_INTERVAL_MS, RunningSession, STATUS_TTL_MS,
+    STOP_CONCURRENCY, TRANSIENT_RETRY_SPACING, TRANSIENT_RETRY_TIMES, UNCERTAIN_CREATE_MS,
+    catalog_devices, decode_path_segment, platform_spec, remote_device_id,
 };
 use crate::device::agent_device_target::{
     AgentDaemonEndpoint as TargetEndpoint, release_agent_device_session,
@@ -30,70 +30,17 @@ use crate::device::device_host::{
 };
 use crate::device::device_hub_operations::DeviceOperationError;
 use crate::device::eas_project_id::find_eas_project_id;
-use crate::device::expo_api::{CreateEasSessionInput, ExpoApi};
+use crate::device::expo_api::{
+    CreateEasSessionInput, ExpoApi, ExpoApiError, HttpClientRequest, HttpClientResponse,
+};
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 type Action<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 const HUB_ORIGIN: &str = "https://api.expo.dev";
 
-/// `previewDevice` over `client`: asks the preview host for its own id of its device.
-pub fn preview_device(client: reqwest::Client) -> PreviewDevice {
-    Arc::new(move |origin, token, platform| {
-        let client = client.clone();
-        Box::pin(async move {
-            let url = format!("{origin}{}/api", platform_spec(platform).preview_prefix);
-            let mut attempts = 0;
-            loop {
-                let request = async {
-                    let response = client
-                        .get(&url)
-                        .bearer_auth(&token)
-                        .send()
-                        .await
-                        .and_then(reqwest::Response::error_for_status)
-                        .map_err(|error| error.to_string())?;
-                    let api: Value = response.json().await.map_err(|error| error.to_string())?;
-                    remote_device_id(platform, &api)
-                        .ok_or_else(|| "The preview host named no device.".to_string())
-                };
-                let result = tokio::time::timeout(PREVIEW_TIMEOUT, request)
-                    .await
-                    .unwrap_or_else(
-                        |_| Err("The preview host did not answer in time.".to_string()),
-                    );
-                match result {
-                    Err(_) if attempts < TRANSIENT_RETRY_TIMES => {
-                        attempts += 1;
-                        tokio::time::sleep(TRANSIENT_RETRY_SPACING).await;
-                    }
-                    result => return result,
-                }
-            }
-        })
-    })
-}
-
-/// `previewDevice`: (origin, token, platform).
-pub type PreviewDevice =
-    Arc<dyn Fn(String, String, DevicePlatform) -> Action<Result<String, String>> + Send + Sync>;
-
-pub type HostEnvironment = Arc<dyn Fn() -> (HashMap<String, String>, String) + Send + Sync>;
-
 /// What `make` takes from its environment besides what part 1 holds.
 pub struct EasSessionOptions {
-    pub max_concurrent_sessions: u64,
-    pub max_session_minutes: i64,
-    pub idle_minutes: i64,
-    pub app_id: Option<String>,
-    pub resolve_secret: Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>,
-    /// `previewDevice`: the preview host's own id for its device (origin, token, platform).
-    pub preview_device: PreviewDevice,
-    /// `HostProcess.Environment` and `HostProcess.HomeDirectory`, which name a server's own
-    /// Expo login.
-    pub host_environment: HostEnvironment,
-    /// POSTs to the URL with the bearer token and returns the body of a successful response.
-    pub screenshot: Arc<dyn Fn(String, String) -> Action<Result<Vec<u8>, String>> + Send + Sync>,
     pub now_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
     /// A random number from 0 to 0xffffff.
     pub random: Arc<dyn Fn() -> u32 + Send + Sync>,
@@ -108,6 +55,8 @@ pub struct EasSessions {
     /// Session ids in the order they started, as the TS `Map` lists them.
     order: Mutex<Vec<String>>,
     epoch: watch::Sender<u64>,
+    /// Set before the last `stop_all`: a start it does not see must not begin.
+    closing: AtomicBool,
     /// Held for reading by every start, so stopping can wait for their cleanup.
     starts: Arc<RwLock<()>>,
     background: Mutex<Vec<JoinHandle<()>>>,
@@ -118,13 +67,28 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn request_failed(operation: &str, cause: String) -> BoxError {
+fn request_failed(operation: &str, cause: Defect) -> BoxError {
     Box::new(DeviceOperationError {
         operation: operation.to_string(),
         reason: "request_failed".to_string(),
         exit_code: None,
-        cause: Value::String(cause),
+        cause: json!(cause),
     })
+}
+
+/// Why `api`, a preview host's answer, names no device, in the words of its schema.
+fn names_no_device(platform: DevicePlatform, api: &Value) -> Defect {
+    let key = match platform {
+        DevicePlatform::Ios => "device",
+        DevicePlatform::Android => "serial",
+    };
+    let problem = match api.as_object().map(|api| api.get(key)) {
+        None => return Defect::new("SchemaError", "Expected object"),
+        Some(None) => "Missing key",
+        Some(Some(Value::String(_))) => "Expected a value with a length of at least 1",
+        Some(Some(_)) => "Expected string",
+    };
+    Defect::new("SchemaError", format!("{problem}\n  at [\"{key}\"]"))
 }
 
 /// `encodeURIComponent`.
@@ -148,6 +112,7 @@ impl EasSessions {
             options,
             order: Mutex::new(Vec::new()),
             epoch: watch::channel(0).0,
+            closing: AtomicBool::new(false),
             starts: Arc::new(RwLock::new(())),
             background: Mutex::new(Vec::new()),
             ready: AtomicBool::new(false),
@@ -156,17 +121,6 @@ impl EasSessions {
 
     fn now(&self) -> u64 {
         (self.options.now_ms)()
-    }
-
-    fn api(&self) -> Result<ExpoApi, DeviceHostUnavailableError> {
-        self.host.api(
-            Some(&self.host.config.access_token),
-            &*self.options.resolve_secret,
-        )
-    }
-
-    fn api_for_stop(&self) -> Result<ExpoApi, DeviceHostUnavailableError> {
-        self.api().or_else(|error| self.host.api_for_stop(&error))
     }
 
     fn unavailable(&self, reason: String) -> DeviceHostUnavailableError {
@@ -180,11 +134,18 @@ impl EasSessions {
         ))
     }
 
+    /// Waits until the host stops the starts of epoch `started_in`.
+    async fn stopped_since(&self, started_in: u64) {
+        let mut epoch = self.epoch.subscribe();
+        // The sender is `self`'s, so the wait ends only with a new epoch.
+        let _ = epoch.wait_for(|epoch| *epoch != started_in).await;
+    }
+
     fn reserve_slot(&self, name: &str) -> Result<(), DeviceHostUnavailableError> {
         let mut state = lock(&self.host.state);
         let pending = state.unresolved.len() + state.uncertain.len();
         let taken = state.sessions.len() + state.starting.len() + pending;
-        let max = self.options.max_concurrent_sessions;
+        let max = self.host.config.max_concurrent_sessions;
         if u64::try_from(taken).unwrap_or(u64::MAX) >= max {
             let limit = format!(
                 "{} is limited to {max} running {}.",
@@ -223,7 +184,14 @@ impl EasSessions {
         );
         // The credential comes first: without one, the answer is how to sign in, not that the
         // limit is reached.
-        let expo = self.api()?;
+        // Stopping does not wait for a credential that is slow to come.
+        let expo = tokio::select! {
+            biased;
+            () = self.stopped_since(started_in) => {
+                return Err(Box::new(self.stopped_while_starting()));
+            }
+            expo = self.host.api() => expo?,
+        };
         self.reserve_slot(&name)?;
         let result = self
             .create_session(&expo, &name, device, context, started_in)
@@ -240,7 +208,7 @@ impl EasSessions {
         context: Option<DeviceOpenContext>,
         started_in: u64,
     ) -> Result<String, BoxError> {
-        let app_id = self.options.app_id.clone().or_else(|| {
+        let app_id = self.host.config.app_id.clone().or_else(|| {
             let root = context.and_then(|context| context.workspace_root)?;
             find_eas_project_id(std::path::Path::new(&root))
         });
@@ -278,8 +246,8 @@ impl EasSessions {
                 app_id,
                 platform: device.platform.clone(),
                 name: name.to_string(),
-                max_run_time_minutes: self.options.max_session_minutes,
-                max_idle_time_minutes: self.options.idle_minutes,
+                max_run_time_minutes: self.host.config.max_session_minutes,
+                max_idle_time_minutes: self.host.config.idle_minutes,
             })
             .await;
         let session_id = match created {
@@ -302,16 +270,13 @@ impl EasSessions {
                             .insert(name.to_string(), (entry, until));
                     }
                 }
-                let message = error.message();
-                return Err(Box::new(
-                    self.host.unavailable(message.clone(), Some(message)),
-                ));
+                let cause = Some(Defect::from(&error));
+                return Err(Box::new(self.host.unavailable(error.message(), cause)));
             }
         };
-        let mut epoch = self.epoch.subscribe();
         let tracked = tokio::select! {
             biased;
-            _ = epoch.wait_for(|epoch| *epoch != started_in) => {
+            () = self.stopped_since(started_in) => {
                 Err(Box::new(self.stopped_while_starting()) as BoxError)
             }
             tracked = self.track_session(expo, &session_id, name, platform, started_in) => tracked,
@@ -340,7 +305,7 @@ impl EasSessions {
         platform: DevicePlatform,
         started_in: u64,
     ) -> Result<String, BoxError> {
-        let failed = |cause: String| DeviceBootError {
+        let failed = |cause: Defect| DeviceBootError {
             host_id: self.host.config.id.clone(),
             device_id: session_id.to_string(),
             reason: "launch_failed".to_string(),
@@ -348,18 +313,17 @@ impl EasSessions {
         };
         let endpoints = self.host.await_running(expo, session_id).await?;
         let Some(preview) = endpoints.preview else {
-            return Err(Box::new(failed(
-                "Expo Simulators returned no preview endpoint".to_string(),
-            )));
+            return Err(Box::new(failed(Defect::new(
+                "Error",
+                "Expo Simulators returned no preview endpoint",
+            ))));
         };
         let origin = reqwest::Url::parse(&preview.url)
-            .map_err(|error| failed(error.to_string()))?
+            .map_err(|error| failed(Defect::new("TypeError", error.to_string())))?
             .origin()
             .ascii_serialization();
-        let remote_device_id =
-            (self.options.preview_device)(origin.clone(), preview.token.clone(), platform)
-                .await
-                .map_err(failed)?;
+        let remote_device_id = self.preview_device(&origin, &preview.token, platform).await;
+        let remote_device_id = remote_device_id.map_err(failed)?;
         if *self.epoch.borrow() != started_in {
             return Err(Box::new(self.stopped_while_starting()));
         }
@@ -381,6 +345,66 @@ impl EasSessions {
             },
         );
         Ok(session_id.to_string())
+    }
+
+    /// Asks a preview server for a successful answer. Fails as Effect's `HttpClient` does.
+    async fn ask_preview(
+        &self,
+        method: &str,
+        url: &str,
+        token: &str,
+    ) -> Result<HttpClientResponse, Defect> {
+        let request = (self.host.http)(HttpClientRequest {
+            method: method.to_string(),
+            url: url.to_string(),
+            headers: BTreeMap::from([("authorization".to_string(), format!("Bearer {token}"))]),
+            body: None,
+        });
+        let answer = tokio::time::timeout(PREVIEW_TIMEOUT, request).await;
+        let answer = answer.map_err(|_| {
+            let limit = PREVIEW_TIMEOUT.as_secs();
+            let message = format!("Operation timed out after '{limit}s'");
+            Defect::new("TimeoutError", message)
+        })?;
+        let answer = answer.map_err(|error| {
+            let message = format!("Transport error ({method} {url})");
+            Defect::new("HttpClientError", message)
+                .caused_by(Defect::new("Error", error.to_string()))
+        })?;
+        if (200..300).contains(&answer.status) {
+            Ok(answer)
+        } else {
+            let status = answer.status;
+            let message = format!("StatusCode: non 2xx status code ({status} {method} {url})");
+            Err(Defect::new("HttpClientError", message))
+        }
+    }
+
+    /// `previewDevice`: the preview host's own id of its device.
+    async fn preview_device(
+        &self,
+        origin: &str,
+        token: &str,
+        platform: DevicePlatform,
+    ) -> Result<String, Defect> {
+        let url = format!("{origin}{}/api", platform_spec(platform).preview_prefix);
+        let mut attempts = 0;
+        loop {
+            let answer = self.ask_preview("GET", &url, token).await;
+            let device = answer.and_then(|answer| {
+                let api: Value = serde_json::from_slice(&answer.body).map_err(|error| {
+                    let message = format!("Decode error ({} GET {url})", answer.status);
+                    Defect::new("HttpClientError", message)
+                        .caused_by(Defect::new("SyntaxError", error.to_string()))
+                })?;
+                remote_device_id(platform, &api).ok_or_else(|| names_no_device(platform, &api))
+            });
+            if device.is_ok() || attempts == TRANSIENT_RETRY_TIMES {
+                return device;
+            }
+            attempts += 1;
+            tokio::time::sleep(TRANSIENT_RETRY_SPACING).await;
+        }
     }
 
     fn session_for(&self, device_id: &str) -> Option<RunningSession> {
@@ -440,7 +464,7 @@ impl EasSessions {
                 .collect();
             (stale, unresolved, reap)
         };
-        let Ok(expo) = self.api_for_stop() else {
+        let Ok(expo) = self.host.api_for_stop().await else {
             // Without a credential no sweep can look; a record Expo would have listed by now
             // still stops counting, so the limit is not held forever.
             lock(&self.host.state)
@@ -509,7 +533,11 @@ impl EasSessions {
 
     /// Stops a tracked session. Until Expo confirms, it stays tracked: listed, counted against
     /// the limit, and retried by the next listing.
-    async fn stop_tracked(&self, expo: &ExpoApi, session: &RunningSession) -> Result<(), BoxError> {
+    async fn stop_tracked(
+        &self,
+        expo: &ExpoApi,
+        session: &RunningSession,
+    ) -> Result<(), ExpoApiError> {
         if let Some(tracked) = lock(&self.host.state).sessions.get_mut(&session.session_id) {
             tracked.stopping = true;
         }
@@ -560,6 +588,10 @@ impl EasSessions {
         // files is seen.
         let started_in = *self.epoch.borrow();
         let guard = Arc::clone(&self.starts).read_owned().await;
+        // `close` has waited for the starts it stops, and nothing would stop this one.
+        if self.closing.load(Ordering::SeqCst) {
+            return Err(Box::new(self.stopped_while_starting()));
+        }
         // A task of its own: a caller that goes away does not abandon a billed session.
         let start = tokio::spawn(async move {
             let _guard = guard;
@@ -573,18 +605,21 @@ impl EasSessions {
         let Some(session) = self.session_for(id) else {
             return Ok(());
         };
-        let stopped = match self.api_for_stop() {
-            Ok(expo) => self.stop_tracked(&expo, &session).await,
-            Err(error) => Err(Box::new(error) as BoxError),
+        let stopped = match self.host.api_for_stop().await {
+            Ok(expo) => {
+                let stopped = self.stop_tracked(&expo, &session).await;
+                stopped.map_err(|error| Defect::from(&error))
+            }
+            Err(error) => Err(Defect::from(error)),
         };
-        stopped.map_err(|error| request_failed("shutdown", error.to_string()))
+        stopped.map_err(|cause| request_failed("shutdown", cause))
     }
 
     async fn screenshot(&self, device: HostDevice) -> Result<Vec<u8>, BoxError> {
         let Some(session) = self.session_for(&device.id) else {
             return Err(request_failed(
                 "screenshot",
-                "The Expo Simulator is not running".to_string(),
+                Defect::new("Error", "The Expo Simulator is not running"),
             ));
         };
         let url = format!(
@@ -593,11 +628,11 @@ impl EasSessions {
             platform_spec(session.platform).preview_prefix,
             encode_uri_component(&session.remote_device_id)
         );
-        let request = (self.options.screenshot)(url, session.preview_token);
-        match tokio::time::timeout(PREVIEW_TIMEOUT, request).await {
-            Ok(result) => result.map_err(|cause| request_failed("screenshot", cause)),
-            Err(elapsed) => Err(request_failed("screenshot", elapsed.to_string())),
-        }
+        let answer = self.ask_preview("POST", &url, &session.preview_token);
+        let answer = answer.await;
+        answer
+            .map(|answer| answer.body)
+            .map_err(|cause| request_failed("screenshot", cause))
     }
 
     fn agent_endpoint(&self, device_id: &str) -> Result<AgentDeviceBinding, BoxError> {
@@ -619,7 +654,7 @@ impl EasSessions {
     /// Clients name the device by its session id; the preview host knows it by its own id, so
     /// the session id is swapped for that in the path and in the `device` parameter. A session
     /// answers only on its own platform's server.
-    fn upstream(&self, hub_path: &str, search: &BTreeMap<String, String>) -> Option<HubUpstream> {
+    fn upstream(&self, hub_path: &str, search: &[(String, String)]) -> Option<HubUpstream> {
         let platform = PLATFORMS.into_iter().find(|platform| {
             hub_path
                 .strip_prefix(platform_spec(*platform).hub_prefix)
@@ -632,7 +667,10 @@ impl EasSessions {
             .filter(|(segment, _)| !segment.is_empty());
         let device_id = match helper {
             Some((segment, _)) => Some(decode_path_segment(segment)?),
-            None => search.get("device").cloned(),
+            None => {
+                let device = search.iter().find(|(name, _)| name == "device");
+                device.map(|(_, id)| id.clone())
+            }
         };
         let session = match device_id {
             Some(device_id) => self.session_for(&device_id),
@@ -658,15 +696,21 @@ impl EasSessions {
                 &hub_path[spec.hub_prefix.len()..]
             ),
         };
-        let mut params = search.clone();
-        if let Some(device) = params.get_mut("device") {
-            device.clone_from(&session.remote_device_id);
-        }
+        // As `URLSearchParams.set`: the first `device` takes the value, the others go.
+        let mut is_set = false;
+        let params: Vec<(&String, &String)> = search
+            .iter()
+            .filter_map(|(name, value)| match name.as_str() {
+                "device" if std::mem::replace(&mut is_set, true) => None,
+                "device" => Some((name, &session.remote_device_id)),
+                _ => Some((name, value)),
+            })
+            .collect();
         let mut url = reqwest::Url::parse(&session.preview_origin).ok()?;
         let query = if params.is_empty() {
             String::new()
         } else {
-            url.query_pairs_mut().extend_pairs(&params);
+            url.query_pairs_mut().extend_pairs(params);
             format!("?{}", url.query().unwrap_or(""))
         };
         let token = &session.preview_token;
@@ -759,7 +803,7 @@ impl EasSessions {
             // sign in, and listing reaps once one is there.
             let this = Arc::clone(self);
             let reap = tokio::spawn(async move {
-                if let Ok(expo) = this.api() {
+                if let Ok(expo) = this.host.api().await {
                     this.host.reap_leftovers(&expo, this.now()).await;
                 }
             });
@@ -782,7 +826,7 @@ impl EasSessions {
             // An aborted task only reports that it was aborted.
             let _ = task.await;
         }
-        let Ok(expo) = self.api_for_stop() else {
+        let Ok(expo) = self.host.api_for_stop().await else {
             return;
         };
         let sessions = self.sessions();
@@ -807,6 +851,7 @@ impl EasSessions {
 
     /// The scope's finalizer.
     pub async fn close(&self) {
+        self.closing.store(true, Ordering::SeqCst);
         self.stop_all().await;
         // Under the ledger lock, so a write still in flight lands before a replacement writes
         // its own, which that write would overwrite.
@@ -817,29 +862,23 @@ impl EasSessions {
     /// Each server signs in on its own, so one with no Expo credential answers for itself.
     /// Reading the credential is local; whether Expo accepts it is only known once a session
     /// starts.
-    fn platform_availability(&self, platform: &str) -> Value {
-        let (environment, home) = (self.options.host_environment)();
-        match resolve_saved_expo_credential_in(
-            Some(&self.host.config.access_token),
-            &*self.options.resolve_secret,
-            &environment,
-            &home,
-        ) {
+    async fn platform_availability(&self, platform: &str) -> Value {
+        match (self.host.resolve_credential)().await {
             Ok(_) => json!({ "platform": platform, "available": true }),
-            Err(reason) => {
-                json!({ "platform": platform, "available": false, "reason": reason })
+            Err(error) => {
+                json!({ "platform": platform, "available": false, "reason": error.message })
             }
         }
     }
 
-    fn summary(&self) -> Value {
+    async fn summary(&self) -> Value {
         json!({
             "id": self.host.config.id,
             "label": self.host.config.label,
             "kind": "eas",
             "platforms": [
-                self.platform_availability("ios"),
-                self.platform_availability("android"),
+                self.platform_availability("ios").await,
+                self.platform_availability("android").await,
             ],
             // Nothing to install: the hub and agent-device daemon run in each session.
             "hubInstalled": true,
@@ -859,12 +898,12 @@ impl EasSessions {
             label: self.host.config.label.clone(),
             summary: Arc::new(move || {
                 let this = Arc::clone(&summary);
-                Box::pin(async move { Ok(this.summary()) })
+                Box::pin(async move { Ok(this.summary().await) })
             }),
             inspect: None,
             platform_availability: Arc::new(move |platform: String| {
                 let this = Arc::clone(&availability);
-                Box::pin(async move { this.platform_availability(&platform) })
+                Box::pin(async move { this.platform_availability(&platform).await })
             }),
             ensure_ready: Arc::new(move |_| {
                 let this = Arc::clone(&ready);
@@ -906,8 +945,15 @@ impl EasSessions {
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::device::eas_device_host::{EasDeviceHostConfig, HttpClientFn};
-    use crate::device::expo_api::HttpClientResponse;
+    use crate::device::device_service::DeviceService as _;
+    use crate::device::device_service::test_hosts::{Logged, in_time, serve_agent, service_on};
+    use crate::device::eas_device_host::{
+        EasDeviceHostConfig, HttpClientFn, ResolveCredential, resolve_saved_expo_credential,
+    };
+    use crate::device::expo_api::resolve_expo_credential;
+    use crate::server_secret_resolver::{self, SecretProviderDriver, SecretProviderSettings};
+    use crate::settings_secret_value::{SecretReference, SettingsSecretValue};
+    use std::collections::HashMap;
     use std::sync::atomic::{AtomicU64, AtomicUsize};
     use tokio::sync::Notify;
 
@@ -937,8 +983,13 @@ mod tests {
         fail_stop: AtomicBool,
         fail_list: bool,
         preview_gate: Option<Gate>,
+        /// What the preview host answers instead of its device.
+        preview_answer: Option<(u16, &'static str)>,
+        stop_gate: Option<Gate>,
         session_gate: Option<Gate>,
         session_gate_armed: AtomicBool,
+        /// Where its sessions' agent daemons answer.
+        agent_url: Option<String>,
         created: AtomicUsize,
         created_name: Mutex<String>,
     }
@@ -957,6 +1008,33 @@ mod tests {
                 .iter()
                 .map(|variables| variables["id"].as_str().unwrap().to_string())
                 .collect()
+        }
+
+        async fn respond(&self, request: HttpClientRequest) -> HttpClientResponse {
+            let authorization = &request.headers["authorization"];
+            let Some(path) = request.url.strip_prefix("https://preview.test") else {
+                assert_eq!(authorization, "Bearer expo-token");
+                return self.answer(request.body.unwrap()).await;
+            };
+            assert_eq!(authorization, "Bearer preview-token");
+            lock(&self.previews).push(format!("{} {path}", request.method));
+            if let Some(gate) = &self.preview_gate {
+                gate.pass().await;
+            }
+            if let Some((status, body)) = self.preview_answer {
+                let body = body.as_bytes().to_vec();
+                return HttpClientResponse { status, body };
+            }
+            let body = if path.contains("/api/screenshot") {
+                vec![137, 80, 78, 71]
+            } else if path == "/vendor/serve-emu/api" {
+                json!({ "serial": "emulator-5554" })
+                    .to_string()
+                    .into_bytes()
+            } else {
+                json!({ "device": "UDID-1" }).to_string().into_bytes()
+            };
+            HttpClientResponse { status: 200, body }
         }
 
         async fn answer(&self, body: Value) -> HttpClientResponse {
@@ -1026,6 +1104,7 @@ mod tests {
                         gate.pass().await;
                     }
                     let status = lock(&self.status).unwrap_or("IN_PROGRESS");
+                    let agent_url = self.agent_url.as_deref().unwrap_or("https://agent.test");
                     respond(
                         200,
                         json!({ "data": { "deviceRunSessions": { "byId": {
@@ -1033,7 +1112,7 @@ mod tests {
                             "status": status,
                             "remoteConfig": {
                                 "__typename": "AgentDeviceRunSessionRemoteConfig",
-                                "agentDeviceRemoteSessionUrl": "https://agent.test",
+                                "agentDeviceRemoteSessionUrl": agent_url,
                                 "agentDeviceRemoteSessionToken": "agent-token",
                                 "webPreviewToken": "preview-token",
                                 "previewApiUrl": "https://preview.test?token=preview-token",
@@ -1042,6 +1121,9 @@ mod tests {
                     )
                 }
                 _ => {
+                    if let Some(gate) = &self.stop_gate {
+                        gate.pass().await;
+                    }
                     if self.fail_stop.load(Ordering::SeqCst) {
                         return bad_gateway();
                     }
@@ -1060,20 +1142,22 @@ mod tests {
     }
 
     struct Setup {
-        access_token: &'static str,
         app_id: Option<&'static str>,
         max_concurrent_sessions: u64,
-        secret: Arc<Mutex<Result<String, String>>>,
+        /// Used instead of `token`.
+        credential: Option<ResolveCredential>,
+        /// The token the credential holds, or why it cannot be read.
+        token: Arc<Mutex<Result<String, String>>>,
         clock: Arc<AtomicU64>,
     }
 
     impl Default for Setup {
         fn default() -> Self {
             Self {
-                access_token: "expo-token",
                 app_id: Some(APP_ID),
                 max_concurrent_sessions: 2,
-                secret: Arc::new(Mutex::new(Ok("expo-token".to_string()))),
+                credential: None,
+                token: Arc::new(Mutex::new(Ok("expo-token".to_string()))),
                 clock: Arc::new(AtomicU64::new(1_000_000_000)),
             }
         }
@@ -1083,60 +1167,33 @@ mod tests {
         let fake = Arc::clone(expo);
         let http: HttpClientFn = Arc::new(move |request| {
             let fake = Arc::clone(&fake);
-            Box::pin(async move {
-                assert_eq!(request.headers["authorization"], "Bearer expo-token");
-                Ok(fake.answer(request.body.unwrap()).await)
-            })
+            Box::pin(async move { Ok(fake.respond(request).await) })
         });
         let config = EasDeviceHostConfig {
             id: "eas".to_string(),
             label: "Expo Simulators".to_string(),
-            access_token: setup.access_token.to_string(),
-            max_sessions: None,
+            app_id: setup.app_id.map(str::to_string),
+            max_session_minutes: 25,
+            idle_minutes: 5,
+            max_concurrent_sessions: setup.max_concurrent_sessions,
         };
-        let host = Arc::new(EasDeviceHost::make(config, state_dir.to_string(), http));
-        let secret = Arc::clone(&setup.secret);
-        let preview = Arc::clone(expo);
-        let screenshot = Arc::clone(expo);
+        let token = Arc::clone(&setup.token);
+        let home = state_dir.to_string();
+        let from_token: ResolveCredential = Arc::new(move || {
+            let credential = lock(&token).clone().and_then(|token| {
+                let credential = resolve_expo_credential(&token, &HashMap::new(), &home);
+                credential.map_err(|error| error.to_string())
+            });
+            let credential = credential.map_err(|message| Defect::new("Error", message));
+            Box::pin(async move { credential })
+        });
+        let credential = setup.credential.clone().unwrap_or(from_token);
+        let host = EasDeviceHost::make(config, state_dir.to_string(), http, credential);
         let clock = Arc::clone(&setup.clock);
         let random = AtomicUsize::new(0);
         EasSessions::new(
-            host,
+            Arc::new(host),
             EasSessionOptions {
-                max_concurrent_sessions: setup.max_concurrent_sessions,
-                max_session_minutes: 25,
-                idle_minutes: 5,
-                app_id: setup.app_id.map(str::to_string),
-                resolve_secret: Arc::new(move |_| lock(&secret).clone()),
-                preview_device: Arc::new(move |origin, token, platform| {
-                    let preview = Arc::clone(&preview);
-                    Box::pin(async move {
-                        assert_eq!(origin, "https://preview.test");
-                        assert_eq!(token, "preview-token");
-                        let (path, device) = match platform {
-                            DevicePlatform::Ios => ("/api", "UDID-1"),
-                            DevicePlatform::Android => ("/vendor/serve-emu/api", "emulator-5554"),
-                        };
-                        lock(&preview.previews).push(path.to_string());
-                        if let Some(gate) = &preview.preview_gate {
-                            gate.pass().await;
-                        }
-                        Ok(device.to_string())
-                    })
-                }),
-                screenshot: Arc::new(move |url, token| {
-                    let screenshot = Arc::clone(&screenshot);
-                    Box::pin(async move {
-                        assert_eq!(token, "preview-token");
-                        let path = url.strip_prefix("https://preview.test").unwrap();
-                        lock(&screenshot.previews).push(path.to_string());
-                        Ok(vec![137, 80, 78, 71])
-                    })
-                }),
-                host_environment: {
-                    let home = state_dir.to_string();
-                    Arc::new(move || (HashMap::new(), home.clone()))
-                },
                 now_ms: Arc::new(move || clock.load(Ordering::SeqCst)),
                 random: Arc::new(move || random.fetch_add(1, Ordering::SeqCst) as u32 + 1),
                 node_path: "node".to_string(),
@@ -1245,12 +1302,57 @@ mod tests {
         assert_eq!(expo.stopped(), ["session-1"]);
     }
 
+    /// A secret provider that holds `value` under "expo#token".
+    struct Homelab(Option<&'static str>);
+
+    impl SecretProviderDriver for Homelab {
+        fn kind(&self) -> &str {
+            "homelab"
+        }
+
+        fn decode_config(&self, config: &Value) -> Option<Value> {
+            Some(config.clone())
+        }
+
+        fn is_reference(&self, reference: &str) -> bool {
+            reference == "expo#token"
+        }
+
+        fn read<'a>(
+            &'a self,
+            _config: &'a Value,
+            references: &'a [String],
+        ) -> Pin<Box<dyn Future<Output = Vec<Option<String>>> + Send + 'a>> {
+            let value = self.0.map(str::to_string);
+            Box::pin(async move { vec![value; references.len()] })
+        }
+    }
+
+    fn named_secret(value: Option<&'static str>, home: &str) -> ResolveCredential {
+        let driver: Arc<dyn SecretProviderDriver> = Arc::new(Homelab(value));
+        let secrets = server_secret_resolver::make(vec![driver], || {
+            let provider = SecretProviderSettings {
+                kind: "homelab".to_string(),
+                label: "Homelab".to_string(),
+                config: Value::Null,
+            };
+            HashMap::from([("homelab".to_string(), provider)])
+        });
+        let saved = SettingsSecretValue::Reference(SecretReference {
+            provider: "homelab".to_string(),
+            reference: "expo#token".to_string(),
+        });
+        // Another login on this machine, which a named secret must never fall back to.
+        let environment = HashMap::from([("EXPO_TOKEN".to_string(), "expo-token".to_string())]);
+        resolve_saved_expo_credential(Arc::new(secrets), saved, environment, home.to_string())
+    }
+
     #[tokio::test]
     async fn reads_its_token_from_the_secret_the_setting_names() {
         let (_dir, path) = state_dir();
         let expo = Arc::new(FakeExpo::default());
         let setup = Setup {
-            access_token: "secret:expo#token",
+            credential: Some(named_secret(Some("expo-token"), &path)),
             ..Setup::default()
         };
         let host = make_host(&expo, &path, &setup);
@@ -1264,17 +1366,14 @@ mod tests {
         let (_dir, path) = state_dir();
         let expo = Arc::new(FakeExpo::default());
         let setup = Setup {
-            access_token: "secret:expo#token",
-            secret: Arc::new(Mutex::new(Err(
-                "secret provider \"homelab\" could not be read".to_string(),
-            ))),
+            credential: Some(named_secret(None, &path)),
             ..Setup::default()
         };
         let host = make_host(&expo, &path, &setup);
         let ready = host.ensure_ready().await;
         let device = catalog_device(&ready, 0).await;
         let failure = boot(&ready, &device).await.unwrap_err();
-        assert!(failure.contains("secret provider \"homelab\""));
+        assert!(failure.contains("secret provider \"Homelab\""), "{failure}");
         assert!(expo.named("T3CreateEasSimulatorSession").is_empty());
     }
 
@@ -1282,16 +1381,13 @@ mod tests {
     async fn still_stops_its_sessions_when_the_secret_becomes_unreadable() {
         let (_dir, path) = state_dir();
         let expo = Arc::new(FakeExpo::default());
-        let setup = Setup {
-            access_token: "secret:expo#token",
-            ..Setup::default()
-        };
+        let setup = Setup::default();
         let host = make_host(&expo, &path, &setup);
         let ready = host.ensure_ready().await;
         let device = catalog_device(&ready, 0).await;
         assert_eq!(boot(&ready, &device).await.unwrap(), "session-1");
 
-        *lock(&setup.secret) = Err("unreadable".to_string());
+        *lock(&setup.token) = Err("unreadable".to_string());
         ready
             .devices
             .shutdown(json!({ "id": "session-1" }))
@@ -1337,8 +1433,8 @@ mod tests {
         assert_eq!(
             lock(&expo.previews)[1..],
             [
-                "/vendor/serve-emu/api",
-                "/vendor/serve-emu/api/screenshot?device=emulator-5554",
+                "GET /vendor/serve-emu/api",
+                "POST /vendor/serve-emu/api/screenshot?device=emulator-5554",
             ]
         );
         let routed = upstream(
@@ -1597,11 +1693,11 @@ mod tests {
         let (_dir, path) = state_dir();
         let expo = Arc::new(FakeExpo::default());
         let setup = Setup {
-            access_token: "",
+            token: Arc::new(Mutex::new(Ok(String::new()))),
             ..Setup::default()
         };
         let host = make_host(&expo, &path, &setup);
-        let summary = host.summary();
+        let summary = host.summary().await;
         let ios = &summary["platforms"][0];
         assert_eq!(ios["platform"], "ios");
         assert_eq!(ios["available"], false);
@@ -1614,37 +1710,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn asks_the_preview_host_for_its_device() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let origin = format!("http://{}", listener.local_addr().unwrap());
-        let served = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let mut chunk = [0; 1024];
-            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
-                let read = socket.read(&mut chunk).await.unwrap();
-                assert_ne!(read, 0);
-                request.extend_from_slice(&chunk[..read]);
-            }
-            let body = r#"{"serial":"emulator-5554"}"#;
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            socket.write_all(response.as_bytes()).await.unwrap();
-            String::from_utf8(request).unwrap()
-        });
-        let ask = preview_device(reqwest::Client::builder().no_proxy().build().unwrap());
-        let device = ask(origin, "preview-token".to_string(), DevicePlatform::Android).await;
-        assert_eq!(device.unwrap(), "emulator-5554");
-        let request = served.await.unwrap();
-        assert!(request.starts_with("GET /vendor/serve-emu/api HTTP/1.1"));
-        assert!(request.contains("authorization: Bearer preview-token"));
-    }
-
-    #[tokio::test]
     async fn keeps_an_unresolved_session_until_its_stop_succeeds() {
         let (_dir, path) = state_dir();
         let expo = Arc::new(FakeExpo::default());
@@ -1653,7 +1718,7 @@ mod tests {
         lock(&host.host.state)
             .unresolved
             .insert("orphan".to_string(), "session-9".to_string());
-        let api = host.api_for_stop().ok().unwrap();
+        let api = host.host.api_for_stop().await.ok().unwrap();
         host.host
             .retry_unresolved(&api, "orphan", "session-9")
             .await;
@@ -1707,5 +1772,279 @@ mod tests {
         let failure = booting.await.unwrap().unwrap_err();
         assert!(failure.contains("was stopped while the session started"));
         assert_eq!(ids(&ready).await, ["eas-ios", "eas-android"]);
+    }
+
+    #[tokio::test]
+    async fn starts_nothing_while_it_closes() {
+        in_time(async {
+            let (_dir, path) = state_dir();
+            let expo = Arc::new(FakeExpo {
+                stop_gate: Some(Gate::default()),
+                ..FakeExpo::default()
+            });
+            let host = make_host(&expo, &path, &Setup::default());
+            let ready = host.ensure_ready().await;
+            let device = catalog_device(&ready, 0).await;
+            assert_eq!(boot(&ready, &device).await.unwrap(), "session-1");
+            let closing = tokio::spawn({
+                let host = Arc::clone(&host);
+                async move { host.close().await }
+            });
+            let gate = expo.stop_gate.as_ref().unwrap();
+            gate.requested.notified().await;
+            // The starts were waited for already, so nothing would stop this session.
+            let failure = boot(&ready, &device).await.unwrap_err();
+            assert_eq!(
+                failure,
+                "Expo Simulators was stopped while the session started."
+            );
+            gate.release.notify_one();
+            closing.await.unwrap();
+            assert_eq!(expo.named("T3CreateEasSimulatorSession").len(), 1);
+            assert_eq!(expo.stopped(), ["session-1"]);
+            assert!(boot(&ready, &device).await.is_err());
+            assert_eq!(expo.named("T3CreateEasSimulatorSession").len(), 1);
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn stops_without_waiting_for_the_credential_of_a_start() {
+        in_time(async {
+            let (_dir, path) = state_dir();
+            let expo = Arc::new(FakeExpo::default());
+            let asked = Arc::new(Notify::new());
+            let (asks, is_first) = (Arc::clone(&asked), AtomicBool::new(true));
+            let credential: ResolveCredential = Arc::new(move || {
+                let hangs = is_first.swap(false, Ordering::SeqCst);
+                asks.notify_one();
+                Box::pin(async move {
+                    if hangs {
+                        std::future::pending::<()>().await;
+                    }
+                    Err(Defect::new("Error", "locked"))
+                })
+            });
+            let setup = Setup {
+                credential: Some(credential),
+                ..Setup::default()
+            };
+            let host = make_host(&expo, &path, &setup);
+            let device = catalog_devices().remove(0);
+            let booting = tokio::spawn(Arc::clone(&host).boot(device, None));
+            asked.notified().await;
+            host.stop_all().await;
+            assert_eq!(
+                booting.await.unwrap().unwrap_err().to_string(),
+                "Expo Simulators was stopped while the session started."
+            );
+            assert!(lock(&expo.calls).is_empty());
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn logs_that_it_cannot_read_the_record_of_leftovers() {
+        let logged = Logged::default();
+        let _subscriber = tracing::subscriber::set_default(logged.clone());
+        let (_dir, path) = state_dir();
+        let expo = Arc::new(FakeExpo::default());
+        let host = make_host(&expo, &path, &Setup::default());
+        let ledger = std::path::PathBuf::from(host.host.ledger_path());
+        std::fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+        std::fs::write(&ledger, "oops").unwrap();
+        let api = host.host.api().await.unwrap();
+        host.host.reap_leftovers(&api, host.now()).await;
+        let logged = lock(&logged.0).clone();
+        assert!(
+            logged.contains("Could not stop recorded Expo Simulators sessions"),
+            "{logged}"
+        );
+        assert!(logged.contains("could not be read"), "{logged}");
+        assert!(expo.stopped().is_empty());
+    }
+
+    #[tokio::test]
+    async fn keeps_the_order_and_the_repeats_of_a_routed_query() {
+        let (_dir, path) = state_dir();
+        let expo = Arc::new(FakeExpo::default());
+        let host = make_host(&expo, &path, &Setup::default());
+        let ready = host.ensure_ready().await;
+        let device = catalog_device(&ready, 0).await;
+        boot(&ready, &device).await.unwrap();
+        // `URLSearchParams.set` drops every `device` but the first.
+        let query = "x=2&device=session-1&x=1&device=other&a=b*~";
+        let routed = upstream(&ready, "/vendor/serve-sim/api", query).await;
+        assert_eq!(
+            routed.unwrap().url,
+            "https://preview.test/api?x=2&device=UDID-1&x=1&a=b*%7E"
+        );
+    }
+
+    /// What a client is told when a session of `expo` does not start.
+    async fn failed_start(expo: FakeExpo) -> Value {
+        let (_dir, path) = state_dir();
+        let host = make_host(&Arc::new(expo), &path, &Setup::default());
+        let settings = json!({ "enableDeviceSupport": true });
+        let service = service_on(settings, [host.device_host()], None, None).await;
+        let input = json!({
+            "threadId": "t1",
+            "hostId": "eas",
+            "deviceId": "eas-ios",
+            "platform": "ios",
+        });
+        service.open(input, None).await.unwrap_err().0
+    }
+
+    // The causes are what `Schema.Defect` makes of the same failures in Node.
+    #[tokio::test(start_paused = true)]
+    async fn says_why_a_session_did_not_start_as_node_does() {
+        let refused = failed_start(FakeExpo {
+            reject_create: true,
+            ..FakeExpo::default()
+        });
+        let refused = refused.await;
+        assert_eq!(refused["_tag"], "DeviceHostUnavailableError");
+        assert_eq!(
+            refused["cause"],
+            json!({
+                "name": "ExpoApiError",
+                "message": "Expo could not start a simulator session: Device run sessions are not enabled for this account.",
+            })
+        );
+
+        let ended = failed_start(FakeExpo {
+            status: Mutex::new(Some("ERRORED")),
+            ..FakeExpo::default()
+        });
+        let ended = ended.await;
+        assert_eq!(ended["_tag"], "DeviceBootError");
+        assert_eq!(ended["reason"], "launch_failed");
+        assert_eq!(
+            ended["cause"],
+            json!({
+                "name": "Error",
+                "message": "Expo Simulators session ended (ERRORED) before it was ready",
+            })
+        );
+
+        for (status, body, name, message) in [
+            (
+                502,
+                "bad",
+                "HttpClientError",
+                "StatusCode: non 2xx status code (502 GET https://preview.test/api)",
+            ),
+            (
+                200,
+                "nojson",
+                "HttpClientError",
+                "Decode error (200 GET https://preview.test/api)",
+            ),
+            (200, "{}", "SchemaError", "Missing key\n  at [\"device\"]"),
+            (
+                200,
+                r#"{"device":""}"#,
+                "SchemaError",
+                "Expected a value with a length of at least 1\n  at [\"device\"]",
+            ),
+            (
+                200,
+                r#"{"device":3}"#,
+                "SchemaError",
+                "Expected string\n  at [\"device\"]",
+            ),
+            (200, "null", "SchemaError", "Expected object"),
+        ] {
+            let failed = failed_start(FakeExpo {
+                preview_answer: Some((status, body)),
+                ..FakeExpo::default()
+            });
+            let failed = failed.await;
+            assert_eq!(failed["_tag"], "DeviceBootError", "{body}");
+            assert_eq!(failed["cause"]["name"], name, "{body}");
+            assert_eq!(failed["cause"]["message"], message, "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn releases_each_threads_agent_session_on_close_and_keeps_the_session_running() {
+        in_time(async {
+            let (_dir, path) = state_dir();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let expo = Arc::new(FakeExpo {
+                agent_url: Some(format!("http://{}", listener.local_addr().unwrap())),
+                ..FakeExpo::default()
+            });
+            let releases: Arc<Mutex<Vec<Value>>> = Arc::default();
+            let agent_fails = Arc::new(AtomicBool::new(false));
+            let (seen, fails) = (Arc::clone(&releases), Arc::clone(&agent_fails));
+            tokio::spawn(serve_agent(listener, "agent-token", move |request| {
+                assert_eq!(request["params"]["command"], "close");
+                lock(&seen).push(request["params"]["session"].clone());
+                let answer = if fails.load(Ordering::SeqCst) {
+                    (502, "bad gateway".to_string())
+                } else {
+                    (200, json!({ "result": { "ok": true } }).to_string())
+                };
+                Box::pin(async move { answer })
+            }));
+            let host = make_host(&expo, &path, &Setup::default());
+            let settings = json!({ "enableDeviceSupport": true, "enableAgentDeviceAccess": true });
+            let service = service_on(
+                settings,
+                [host.device_host()],
+                Some(Arc::new(|_, _, _| {
+                    Box::pin(async { Ok("/eas-agent.json".to_string()) })
+                })),
+                None,
+            )
+            .await;
+            let open = |thread: &str, device: &str| {
+                let input = json!({
+                    "threadId": thread,
+                    "hostId": "eas",
+                    "deviceId": device,
+                    "platform": "ios",
+                });
+                service.open(input, None)
+            };
+            let threads = || -> Vec<Value> {
+                let state = service.state();
+                let sessions = state["sessions"].as_array().unwrap().iter();
+                sessions
+                    .map(|session| session["threadId"].clone())
+                    .collect()
+            };
+            assert_eq!(
+                open("first", "eas-ios").await.unwrap()["deviceId"],
+                "session-1"
+            );
+            open("second", "session-1").await.unwrap();
+            let first = service.agent_target("first", "eas", "session-1").await;
+            let first = first.unwrap().args[3].clone();
+            let second = service.agent_target("second", "eas", "session-1").await;
+            let second = second.unwrap().args[3].clone();
+
+            service.close(json!({ "threadId": "first" })).await.unwrap();
+            assert_eq!(*lock(&releases), [first.as_str()]);
+            assert_eq!(threads(), ["second"]);
+
+            agent_fails.store(true, Ordering::SeqCst);
+            let close = json!({ "threadId": "second", "shutdown": false });
+            assert!(service.close(close.clone()).await.is_err());
+            assert_eq!(threads(), ["second"]);
+
+            agent_fails.store(false, Ordering::SeqCst);
+            service.close(close).await.unwrap();
+            assert_eq!(*lock(&releases), [first, second.clone(), second]);
+            assert!(threads().is_empty());
+            assert!(!expo.stopped().contains(&"session-1".to_string()));
+            let state = service.state();
+            let mut devices = state["devices"].as_array().unwrap().iter();
+            let running = devices.find(|device| device["id"] == "session-1");
+            assert_eq!(running.unwrap()["booted"], true);
+        })
+        .await;
     }
 }

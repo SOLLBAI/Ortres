@@ -21,7 +21,9 @@ pub mod reserve_slot;
 
 use futures::StreamExt;
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -30,7 +32,14 @@ use serde_json::Value;
 
 use crate::device::device_host::AgentDaemonEndpoint;
 use crate::device::device_hub_operations::HostDevice;
-use crate::device::expo_api::{ExpoApi, ExpoApiError, make_expo_api, resolve_expo_credential};
+use crate::device::expo_api::{
+    EasSessionEndpoints, ExpoApi, ExpoApiError, ExpoCredential, ExpoInvalidCredentialError,
+    make_expo_api, resolve_expo_credential,
+};
+use crate::server_secret_resolver::SecretResolver;
+use crate::settings_secret_value::{SettingsSecretValue, require_settings_secret};
+
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// `HttpClient.execute` equivalent used by `ExpoApi` (see `expo_api.rs`).
 pub type HttpClientFn = crate::device::expo_api::HttpClientFn;
@@ -212,15 +221,47 @@ fn percent_decode(segment: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// `EasDeviceHostConfig` (fields this part reads).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `EasDeviceHostConfig` without its access token, which [`ResolveCredential`] holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EasDeviceHostConfig {
     pub id: String,
     pub label: String,
-    #[serde(rename = "accessToken")]
-    pub access_token: String,
-    #[serde(rename = "maxSessions", default)]
-    pub max_sessions: Option<u64>,
+    pub app_id: Option<String>,
+    pub max_session_minutes: i64,
+    pub idle_minutes: i64,
+    pub max_concurrent_sessions: u64,
+}
+
+/// An error as the contracts carry it (`Schema.Defect`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Defect {
+    pub name: &'static str,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Box<Defect>>,
+}
+
+impl Defect {
+    pub fn new(name: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            name,
+            message: message.into(),
+            cause: None,
+        }
+    }
+
+    fn caused_by(self, cause: Defect) -> Self {
+        Self {
+            cause: Some(Box::new(cause)),
+            ..self
+        }
+    }
+}
+
+impl From<&ExpoApiError> for Defect {
+    fn from(error: &ExpoApiError) -> Self {
+        Self::new(error.tag(), error.message())
+    }
 }
 
 /// `DeviceHostUnavailableError` (host-labelled unavailability).
@@ -229,7 +270,7 @@ pub struct DeviceHostUnavailableError {
     pub host_id: String,
     pub host_label: String,
     pub reason: String,
-    pub cause: Option<String>,
+    pub cause: Option<Defect>,
 }
 
 impl std::fmt::Display for DeviceHostUnavailableError {
@@ -240,55 +281,67 @@ impl std::fmt::Display for DeviceHostUnavailableError {
 
 impl std::error::Error for DeviceHostUnavailableError {}
 
+impl From<DeviceHostUnavailableError> for Defect {
+    fn from(error: DeviceHostUnavailableError) -> Self {
+        let message = format!("{} is unavailable: {}", error.host_label, error.reason);
+        let defect = Self::new("DeviceHostUnavailableError", message);
+        match error.cause {
+            Some(cause) => defect.caused_by(cause),
+            None => defect,
+        }
+    }
+}
+
 /// `DeviceBootError`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceBootError {
     pub host_id: String,
     pub device_id: String,
     pub reason: String,
-    pub cause: String,
+    pub cause: Defect,
 }
 
 impl std::fmt::Display for DeviceBootError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.cause)
+        formatter.write_str(&self.cause.message)
     }
 }
 
 impl std::error::Error for DeviceBootError {}
 
+/// `resolveSavedExpoCredential` with what it reads bound.
+pub type ResolveCredential = Arc<
+    dyn Fn() -> Pin<Box<dyn Future<Output = Result<ExpoCredential, Defect>> + Send>> + Send + Sync,
+>;
+
 /// The Expo credential a host's setting holds or names. Every session bills the account behind
 /// it, so a named secret that cannot be read fails rather than falling back to another login.
+/// Read on each use, so a rotated or unlocked secret applies without rebuilding the host.
 pub fn resolve_saved_expo_credential(
-    saved_secret: Option<&str>,
-    resolve_secret: &dyn Fn(&str) -> Result<String, String>,
-) -> Result<crate::device::expo_api::ExpoCredential, String> {
-    let environment: HashMap<String, String> = ortres_shared::host_process::environment()
-        .into_iter()
-        .filter_map(|(key, value)| value.map(|value| (key, value)))
-        .collect();
-    resolve_saved_expo_credential_in(
-        saved_secret,
-        resolve_secret,
-        &environment,
-        &ortres_shared::host_process::home_directory(),
-    )
-}
-
-/// `resolve_saved_expo_credential` with the server's environment and home passed in.
-pub fn resolve_saved_expo_credential_in(
-    saved_secret: Option<&str>,
-    resolve_secret: &dyn Fn(&str) -> Result<String, String>,
-    environment: &HashMap<String, String>,
-    home: &str,
-) -> Result<crate::device::expo_api::ExpoCredential, String> {
-    let saved = saved_secret.unwrap_or("");
-    let token = if let Some(reference) = saved.strip_prefix("secret:") {
-        resolve_secret(reference)?
-    } else {
-        saved.to_string()
-    };
-    resolve_expo_credential(&token, environment, home).map_err(|error| error.to_string())
+    secrets: Arc<SecretResolver>,
+    saved: SettingsSecretValue,
+    environment: HashMap<String, String>,
+    home: String,
+) -> ResolveCredential {
+    let login = Arc::new((environment, home));
+    Arc::new(move || {
+        let (secrets, saved, login) = (Arc::clone(&secrets), saved.clone(), Arc::clone(&login));
+        Box::pin(async move {
+            let token = require_settings_secret(&*secrets, saved).await;
+            let token = token
+                .map_err(|error| Defect::new("SettingsSecretUnresolvedError", error.message()))?;
+            let (environment, home) = &*login;
+            resolve_expo_credential(&token, environment, home).map_err(|error| {
+                let is_invalid = error.downcast_ref::<ExpoInvalidCredentialError>().is_some();
+                let name = if is_invalid {
+                    "ExpoInvalidCredentialError"
+                } else {
+                    "ExpoNotSignedInError"
+                };
+                Defect::new(name, error.to_string())
+            })
+        })
+    })
 }
 
 #[derive(Default)]
@@ -308,6 +361,7 @@ pub struct EasDeviceHost {
     config: EasDeviceHostConfig,
     state_dir: String,
     http: HttpClientFn,
+    resolve_credential: ResolveCredential,
     state: Arc<Mutex<HostState>>,
     ledger_lock: Arc<tokio::sync::Mutex<()>>,
     reap_lock: Arc<tokio::sync::Mutex<()>>,
@@ -316,11 +370,17 @@ pub struct EasDeviceHost {
 }
 
 impl EasDeviceHost {
-    pub fn make(config: EasDeviceHostConfig, state_dir: String, http: HttpClientFn) -> Self {
+    pub fn make(
+        config: EasDeviceHostConfig,
+        state_dir: String,
+        http: HttpClientFn,
+        resolve_credential: ResolveCredential,
+    ) -> Self {
         Self {
             config,
             state_dir,
             http,
+            resolve_credential,
             state: Arc::new(Mutex::new(HostState::default())),
             ledger_lock: Arc::new(tokio::sync::Mutex::new(())),
             reap_lock: Arc::new(tokio::sync::Mutex::new(())),
@@ -342,7 +402,7 @@ impl EasDeviceHost {
             .into_owned()
     }
 
-    fn unavailable(&self, reason: String, cause: Option<String>) -> DeviceHostUnavailableError {
+    fn unavailable(&self, reason: String, cause: Option<Defect>) -> DeviceHostUnavailableError {
         DeviceHostUnavailableError {
             host_id: self.config.id.clone(),
             host_label: self.config.label.clone(),
@@ -353,13 +413,10 @@ impl EasDeviceHost {
 
     /// Resolves the Expo API from the saved credential; stopping must not depend on the secret
     /// still being readable, so `api_for_stop` falls back to the last built API.
-    pub fn api(
-        &self,
-        saved_secret: Option<&str>,
-        resolve_secret: &dyn Fn(&str) -> Result<String, String>,
-    ) -> Result<ExpoApi, DeviceHostUnavailableError> {
-        let credential = resolve_saved_expo_credential(saved_secret, resolve_secret)
-            .map_err(|message| self.unavailable(message.clone(), Some(message)))?;
+    pub async fn api(&self) -> Result<ExpoApi, DeviceHostUnavailableError> {
+        let credential = (self.resolve_credential)().await;
+        let credential =
+            credential.map_err(|error| self.unavailable(error.message.clone(), Some(error)))?;
         let api = make_expo_api(self.http.clone(), credential);
         if let Ok(mut last) = self.last_api.lock() {
             *last = Some(api.clone());
@@ -367,17 +424,13 @@ impl EasDeviceHost {
         Ok(api)
     }
 
-    pub fn api_for_stop(
-        &self,
-        last_error: &DeviceHostUnavailableError,
-    ) -> Result<ExpoApi, DeviceHostUnavailableError> {
-        match self.last_api.lock() {
-            Ok(guard) => match guard.as_ref() {
-                Some(api) => Ok(api.clone()),
-                None => Err(last_error.clone()),
-            },
-            Err(_) => Err(last_error.clone()),
-        }
+    pub async fn api_for_stop(&self) -> Result<ExpoApi, DeviceHostUnavailableError> {
+        let error = match self.api().await {
+            Ok(api) => return Ok(api),
+            Err(error) => error,
+        };
+        let last = self.last_api.lock().ok().and_then(|last| last.clone());
+        last.ok_or(error)
     }
 
     /// A missing ledger is empty; an unreadable one is an error, never an empty list.
@@ -391,7 +444,7 @@ impl EasDeviceHost {
                     format!(
                         "The record of running Expo Simulators sessions at {path} could not be read. Fix or remove it."
                     ),
-                    Some(error.to_string()),
+                    Some(Defect::new("PlatformError", error.to_string())),
                 ));
             }
         };
@@ -400,7 +453,7 @@ impl EasDeviceHost {
                 format!(
                     "The record of running Expo Simulators sessions at {path} could not be read. Fix or remove it."
                 ),
-                Some(cause),
+                Some(Defect::new("SchemaError", cause)),
             )
         })
     }
@@ -427,7 +480,7 @@ impl EasDeviceHost {
                 format!(
                     "The record of running Expo Simulators sessions at {path} could not be written."
                 ),
-                Some(cause.to_string()),
+                Some(Defect::new("PlatformError", cause.to_string())),
             )
         })?;
         Ok(())
@@ -537,8 +590,12 @@ impl EasDeviceHost {
         if let Ok(mut state) = self.state.lock() {
             state.reaped_at = now_ms;
         }
-        let Ok(entries) = self.read_ledger() else {
-            return;
+        let entries = match self.read_ledger() {
+            Ok(entries) => entries,
+            Err(cause) => {
+                tracing::warn!(%cause, "Could not stop recorded Expo Simulators sessions");
+                return;
+            }
         };
         let owned = self.owned_names();
         let leftovers: Vec<LedgerEntry> = entries
@@ -661,45 +718,39 @@ impl EasDeviceHost {
         &self,
         expo: &ExpoApi,
         session_id: &str,
-    ) -> Result<crate::device::expo_api::EasSessionEndpoints, DeviceBootError> {
-        let deadline = std::time::Instant::now() + START_TIMEOUT;
-        loop {
-            let session = retry_transient(|| expo.session(session_id)).await;
-            let session = session.map_err(|error| {
-                let message = error.message();
-                DeviceBootError {
-                    host_id: self.config.id.clone(),
-                    device_id: session_id.to_string(),
-                    reason: message.clone(),
-                    cause: message,
+    ) -> Result<EasSessionEndpoints, BoxError> {
+        let failed = |reason: &str, cause: String| DeviceBootError {
+            host_id: self.config.id.clone(),
+            device_id: session_id.to_string(),
+            reason: reason.to_string(),
+            cause: Defect::new("Error", cause),
+        };
+        let poll = async {
+            loop {
+                let session = retry_transient(|| expo.session(session_id)).await;
+                let session = session.map_err(|error| {
+                    self.unavailable(error.message(), Some(Defect::from(&error)))
+                })?;
+                if session.status == "STOPPED" || session.status == "ERRORED" {
+                    let status = session.status;
+                    let cause =
+                        format!("Expo Simulators session ended ({status}) before it was ready");
+                    return Err(Box::new(failed("launch_failed", cause)) as BoxError);
                 }
-            })?;
-            if session.status == "STOPPED" || session.status == "ERRORED" {
-                return Err(DeviceBootError {
-                    host_id: self.config.id.clone(),
-                    device_id: session_id.to_string(),
-                    reason: "launch_failed".to_string(),
-                    cause: format!(
-                        "Expo Simulators session ended ({}) before it was ready",
-                        session.status
-                    ),
-                });
+                if session.status == "IN_PROGRESS"
+                    && let Some(endpoints) = session.endpoints
+                {
+                    return Ok(endpoints);
+                }
+                tokio::time::sleep(POLL_INTERVAL).await;
             }
-            if session.status == "IN_PROGRESS"
-                && let Some(endpoints) = session.endpoints
-            {
-                return Ok(endpoints);
-            }
-            if std::time::Instant::now() >= deadline {
-                return Err(DeviceBootError {
-                    host_id: self.config.id.clone(),
-                    device_id: session_id.to_string(),
-                    reason: "timeout".to_string(),
-                    cause: "Expo Simulators session did not start in time".to_string(),
-                });
-            }
-            tokio::time::sleep(POLL_INTERVAL).await;
-        }
+        };
+        tokio::time::timeout(START_TIMEOUT, poll)
+            .await
+            .unwrap_or_else(|_| {
+                let cause = "Expo Simulators session did not start in time".to_string();
+                Err(Box::new(failed("timeout", cause)))
+            })
     }
 
     pub fn catalog(&self) -> Vec<HostDevice> {
@@ -826,8 +877,10 @@ mod tests {
             EasDeviceHostConfig {
                 id: "eas-1".to_string(),
                 label: "Expo Simulators".to_string(),
-                access_token: "tok".to_string(),
-                max_sessions: None,
+                app_id: None,
+                max_session_minutes: 30,
+                idle_minutes: 10,
+                max_concurrent_sessions: 2,
             },
             directory.path().to_string_lossy().into_owned(),
             std::sync::Arc::new(|_| {
@@ -836,6 +889,7 @@ mod tests {
                         as crate::device::expo_api::BoxError)
                 })
             }),
+            std::sync::Arc::new(|| Box::pin(async { Err(Defect::new("Error", "no credential")) })),
         );
         assert_eq!(host.read_ledger().expect("empty"), Vec::new());
         assert!(host.ledger_path().contains("eas-1.json"));

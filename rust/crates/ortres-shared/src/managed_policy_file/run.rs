@@ -6,8 +6,8 @@
 //! `dwordBoolean`, `windowsPolicyDocument`, `decodeForcedExit`,
 //! `withoutProfileKeys`, `unwrapForced`, `readPlatformPolicy`, `readManagedPolicy`.
 //! The registry values, the policy tables and the paths of lines 1–336 are here too; the strict
-//! document schema is in `document.rs`. The Win32 registry reader (`layerWindowsRegistry`) is not
-//! ported: `ReadMachineKeyFn` stands for it.
+//! document schema is in `document.rs`. `ReadMachineKeyFn` stands for `WindowsRegistry`; the reader
+//! is in `ortresd`'s `policy/windows_registry.rs`.
 
 use std::collections::HashMap;
 use std::future::Future;

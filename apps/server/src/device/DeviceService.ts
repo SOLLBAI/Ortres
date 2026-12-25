@@ -137,6 +137,21 @@ export interface DeviceAgentReadiness extends DeviceReadiness {
   readonly agentDevice: DeviceHost.AgentDeviceEndpoint | null;
 }
 
+/** Where the hub proxy reaches a ready host. */
+export type DeviceHubAccess = Pick<DeviceReadiness, "hostId" | "hub" | "upstream">;
+
+/** The service's own view of its hosts, from which `DeviceService` gives out `DeviceHubAccess`. */
+interface HostReadiness {
+  readonly readiness: (hostId?: DeviceHostId) => Effect.Effect<DeviceReadiness, DeviceError>;
+  readonly readinessIfSupported: (
+    hostId?: DeviceHostId,
+  ) => Effect.Effect<DeviceReadiness | null, DeviceError>;
+  readonly agentReadinessIfSupported: (
+    hostId?: DeviceHostId,
+  ) => Effect.Effect<DeviceAgentReadiness | null, DeviceError>;
+  readonly currentReadiness: (hostId?: DeviceHostId) => Effect.Effect<DeviceReadiness | null>;
+}
+
 const DeviceHostName = Schema.Struct({ id: DeviceHostId, label: Schema.optional(Schema.String) });
 const hostName = (host: typeof DeviceHostName.Type) => host.label ?? `host ${host.id}`;
 
@@ -241,14 +256,14 @@ export class DeviceService extends Context.Service<
       Option.Option<DeviceSession>,
       DeviceHostAmbiguousError | DeviceOnOtherHostError
     >;
-    readonly readiness: (hostId?: DeviceHostId) => Effect.Effect<DeviceReadiness, DeviceError>;
+    readonly readiness: (hostId?: DeviceHostId) => Effect.Effect<DeviceHubAccess, DeviceError>;
     readonly readinessIfSupported: (
       hostId?: DeviceHostId,
-    ) => Effect.Effect<DeviceReadiness | null, DeviceError>;
+    ) => Effect.Effect<DeviceHubAccess | null, DeviceError>;
     readonly agentReadinessIfSupported: (
       hostId?: DeviceHostId,
-    ) => Effect.Effect<DeviceAgentReadiness | null, DeviceError>;
-    readonly currentReadiness: (hostId?: DeviceHostId) => Effect.Effect<DeviceReadiness | null>;
+    ) => Effect.Effect<DeviceHubAccess | null, DeviceError>;
+    readonly currentReadiness: (hostId?: DeviceHostId) => Effect.Effect<DeviceHubAccess | null>;
     readonly sessionsForThread: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<DeviceSession>>;
   }
 >()("ortres/device/DeviceService") {}
@@ -445,59 +460,57 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           }),
     );
 
-  const readiness: DeviceService["Service"]["readiness"] = Effect.fn("DeviceService.readiness")(
-    function* (hostId) {
-      const host = yield* resolveHost(hostId);
-      if (!(yield* readDeviceSettings).enabled) {
-        return yield* new DeviceHostUnavailableError({
-          hostId: host.id,
-          hostLabel: host.label,
-          reason:
-            "Device support is off. Enable it in the Device panel before installing or starting device tools.",
-        });
-      }
-      const ready = yield* host
-        .ensureReady((status, detail) =>
-          setHostStatus(host.id, { status, detail }).pipe(Effect.asVoid),
-        )
-        .pipe(
-          Effect.tapError((error) =>
-            setHostStatus(host.id, {
-              status: "failed",
-              detail:
-                (error._tag === "DeviceHostError" && actionableHostFailure(error)) || error.message,
+  const readiness: HostReadiness["readiness"] = Effect.fn("DeviceService.readiness")(function* (
+    hostId,
+  ) {
+    const host = yield* resolveHost(hostId);
+    if (!(yield* readDeviceSettings).enabled) {
+      return yield* new DeviceHostUnavailableError({
+        hostId: host.id,
+        hostLabel: host.label,
+        reason:
+          "Device support is off. Enable it in the Device panel before installing or starting device tools.",
+      });
+    }
+    const ready = yield* host
+      .ensureReady((status, detail) =>
+        setHostStatus(host.id, { status, detail }).pipe(Effect.asVoid),
+      )
+      .pipe(
+        Effect.tapError((error) =>
+          setHostStatus(host.id, {
+            status: "failed",
+            detail:
+              (error._tag === "DeviceHostError" && actionableHostFailure(error)) || error.message,
+          }),
+        ),
+        Effect.mapError(
+          (error) =>
+            new DeviceHostUnavailableError({
+              hostId: host.id,
+              hostLabel: host.label,
+              reason:
+                error._tag === "NodeRuntimeUnavailableError"
+                  ? nodeRuntimeUnavailableMessage("Local device support")
+                  : (actionableHostFailure(error) ?? `Device support failed during ${error.step}.`),
+              cause: error,
             }),
-          ),
-          Effect.mapError(
-            (error) =>
-              new DeviceHostUnavailableError({
-                hostId: host.id,
-                hostLabel: host.label,
-                reason:
-                  error._tag === "NodeRuntimeUnavailableError"
-                    ? nodeRuntimeUnavailableMessage("Local device support")
-                    : (actionableHostFailure(error) ??
-                      `Device support failed during ${error.step}.`),
-                cause: error,
-              }),
-          ),
-        );
-      if (hosts.get(host.id) !== host)
-        return yield* new DeviceHostUnavailableError({
-          hostId: host.id,
-          hostLabel: host.label,
-          reason: "Host configuration changed. Retry the operation.",
-        });
-      const { state } = yield* SynchronizedRef.get(stateRef);
-      if (state.hostStatuses[host.id]?.status !== "ready") {
-        yield* setHostStatus(host.id, { status: "ready" });
-      }
-      return { hostId: host.id, ...ready };
-    },
-    lifecycleLock.withPermit,
-  );
+        ),
+      );
+    if (hosts.get(host.id) !== host)
+      return yield* new DeviceHostUnavailableError({
+        hostId: host.id,
+        hostLabel: host.label,
+        reason: "Host configuration changed. Retry the operation.",
+      });
+    const { state } = yield* SynchronizedRef.get(stateRef);
+    if (state.hostStatuses[host.id]?.status !== "ready") {
+      yield* setHostStatus(host.id, { status: "ready" });
+    }
+    return { hostId: host.id, ...ready };
+  }, lifecycleLock.withPermit);
 
-  const readinessIfSupported: DeviceService["Service"]["readinessIfSupported"] = Effect.fn(
+  const readinessIfSupported: HostReadiness["readinessIfSupported"] = Effect.fn(
     "DeviceService.readinessIfSupported",
   )(function* (hostId) {
     if (!(yield* readDeviceSettings).enabled) return null;
@@ -508,51 +521,52 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     return yield* readiness(host.id);
   });
 
-  const agentReadinessIfSupported: DeviceService["Service"]["agentReadinessIfSupported"] =
-    Effect.fn("DeviceService.agentReadinessIfSupported")(function* (hostId) {
-      const deviceSettings = yield* readDeviceSettings;
-      if (!deviceSettings.enabled || !deviceSettings.agentAccessEnabled) return null;
-      const host = yield* resolveHost(hostId);
-      const summary = yield* host.summary;
-      if (summary.kind === "local" && !summary.platforms.some((platform) => platform.available))
-        return null;
-      const ready = yield* host
-        .ensureAgentReady((phase, detail) =>
-          setHostStatus(host.id, { status: phase, detail }).pipe(Effect.asVoid),
-        )
-        .pipe(
-          Effect.tapError((error) =>
-            setHostStatus(host.id, {
-              status: "failed",
-              detail:
-                (error._tag === "DeviceHostError" && actionableHostFailure(error)) || error.message,
+  const agentReadinessIfSupported: HostReadiness["agentReadinessIfSupported"] = Effect.fn(
+    "DeviceService.agentReadinessIfSupported",
+  )(function* (hostId) {
+    const deviceSettings = yield* readDeviceSettings;
+    if (!deviceSettings.enabled || !deviceSettings.agentAccessEnabled) return null;
+    const host = yield* resolveHost(hostId);
+    const summary = yield* host.summary;
+    if (summary.kind === "local" && !summary.platforms.some((platform) => platform.available))
+      return null;
+    const ready = yield* host
+      .ensureAgentReady((phase, detail) =>
+        setHostStatus(host.id, { status: phase, detail }).pipe(Effect.asVoid),
+      )
+      .pipe(
+        Effect.tapError((error) =>
+          setHostStatus(host.id, {
+            status: "failed",
+            detail:
+              (error._tag === "DeviceHostError" && actionableHostFailure(error)) || error.message,
+          }),
+        ),
+        Effect.mapError(
+          (error) =>
+            new DeviceHostUnavailableError({
+              hostId: host.id,
+              hostLabel: host.label,
+              reason:
+                error._tag === "NodeRuntimeUnavailableError"
+                  ? nodeRuntimeUnavailableMessage("Local device support")
+                  : error._tag === "DeviceHostTimeoutError"
+                    ? `Agent tools did not start within ${error.timeoutMs} ms.`
+                    : error._tag === "AgentDeviceStartError"
+                      ? error.message
+                      : (actionableHostFailure(error) ??
+                        `Device support failed during ${error.step}.`),
+              cause: error,
             }),
-          ),
-          Effect.mapError(
-            (error) =>
-              new DeviceHostUnavailableError({
-                hostId: host.id,
-                hostLabel: host.label,
-                reason:
-                  error._tag === "NodeRuntimeUnavailableError"
-                    ? nodeRuntimeUnavailableMessage("Local device support")
-                    : error._tag === "DeviceHostTimeoutError"
-                      ? `Agent tools did not start within ${error.timeoutMs} ms.`
-                      : error._tag === "AgentDeviceStartError"
-                        ? error.message
-                        : (actionableHostFailure(error) ??
-                          `Device support failed during ${error.step}.`),
-                cause: error,
-              }),
-          ),
-        );
-      const hostSummaries = yield* Effect.forEach(hosts.values(), (candidate) => candidate.summary);
-      yield* publish((state) => ({ ...state, hosts: hostSummaries }));
-      yield* setHostStatus(host.id, { status: "ready" });
-      return { hostId: host.id, ...ready };
-    }, lifecycleLock.withPermit);
+        ),
+      );
+    const hostSummaries = yield* Effect.forEach(hosts.values(), (candidate) => candidate.summary);
+    yield* publish((state) => ({ ...state, hosts: hostSummaries }));
+    yield* setHostStatus(host.id, { status: "ready" });
+    return { hostId: host.id, ...ready };
+  }, lifecycleLock.withPermit);
 
-  const currentReadiness: DeviceService["Service"]["currentReadiness"] = (hostId) =>
+  const currentReadiness: HostReadiness["currentReadiness"] = (hostId) =>
     resolveHost(hostId).pipe(
       Effect.flatMap((host) =>
         host.current.pipe(Effect.map((ready) => (ready ? { hostId: host.id, ...ready } : null))),
