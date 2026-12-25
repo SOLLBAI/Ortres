@@ -7,6 +7,8 @@ use std::sync::OnceLock;
 use ortres_paths::{is_windows_absolute_path, strip_slash_prefixed_windows_drive};
 use regex::Regex;
 
+use crate::file_links::{FileUrl, parse_file_url_href};
+
 /// `CodexFileCitationLink`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexFileCitationLink {
@@ -344,7 +346,7 @@ pub(crate) fn safe_decode_uri_component(value: &str) -> String {
     decode_uri_component(value).unwrap_or_else(|| value.to_string())
 }
 
-fn normalize_markdown_link_destination(value: &str) -> &str {
+pub(crate) fn normalize_markdown_link_destination(value: &str) -> &str {
     let trimmed = js_trim(value);
     if trimmed.len() >= 2 && trimmed.starts_with('<') && trimmed.ends_with('>') {
         return &trimmed[1..trimmed.len() - 1];
@@ -352,7 +354,7 @@ fn normalize_markdown_link_destination(value: &str) -> &str {
     trimmed
 }
 
-fn split_markdown_link_search_and_hash(value: &str) -> (&str, &str) {
+pub(crate) fn split_markdown_link_search_and_hash(value: &str) -> (&str, &str) {
     let (path_with_search, hash) = match value.find('#') {
         Some(index) => (&value[..index], &value[index..]),
         None => (value, ""),
@@ -362,42 +364,6 @@ fn split_markdown_link_search_and_hash(value: &str) -> (&str, &str) {
         None => path_with_search,
     };
     (path, hash)
-}
-
-fn parse_file_url_href(href: &str) -> Option<(String, String)> {
-    let trimmed = js_trim(href);
-    if !trimmed.to_ascii_lowercase().starts_with("file:") {
-        return None;
-    }
-    let rest = &trimmed[5..];
-    let (path_part, hash) = match rest.find('#') {
-        Some(index) => (&rest[..index], &rest[index..]),
-        None => (rest, ""),
-    };
-    if let Some(after_slashes) = path_part.strip_prefix("//") {
-        let (authority, pathname) = match after_slashes.find('/') {
-            Some(index) => (&after_slashes[..index], &after_slashes[index..]),
-            None => (after_slashes, ""),
-        };
-        let host = safe_decode_uri_component(authority);
-        if host.is_empty() || host.eq_ignore_ascii_case("localhost") {
-            if pathname.is_empty() {
-                return None;
-            }
-            return Some((pathname.to_string(), hash.to_string()));
-        }
-        if pathname.is_empty() {
-            return None;
-        }
-        return Some((
-            format!("\\\\{host}{}", pathname.replace('/', "\\")),
-            hash.to_string(),
-        ));
-    }
-    if path_part.is_empty() {
-        return None;
-    }
-    Some((path_part.to_string(), hash.to_string()))
 }
 
 pub(crate) fn parse_markdown_file_link(href: &str) -> bool {
@@ -410,13 +376,14 @@ pub(crate) fn markdown_file_link_parts(href: &str) -> Option<(String, String)> {
     if normalized.is_empty() || normalized.starts_with('#') || normalized.starts_with("//") {
         return None;
     }
-    let source = if normalized.to_ascii_lowercase().starts_with("file:") {
-        parse_file_url_href(normalized)?
-    } else {
+    let source = parse_file_url_href(normalized, None).unwrap_or_else(|| {
         let (path, hash) = split_markdown_link_search_and_hash(normalized);
-        (path.to_string(), hash.to_string())
-    };
-    let decoded_path = safe_decode_uri_component(js_trim(&source.0));
+        FileUrl {
+            path: path.to_string(),
+            hash: hash.to_string(),
+        }
+    });
+    let decoded_path = safe_decode_uri_component(js_trim(&source.path));
     let path = strip_slash_prefixed_windows_drive(&decoded_path).to_string();
     if path.is_empty() || has_external_scheme(&path) {
         return None;
@@ -425,7 +392,7 @@ pub(crate) fn markdown_file_link_parts(href: &str) -> Option<(String, String)> {
         let position_path = strip_position_suffix(path);
         !is_elided_path_segment(position_path) && looks_like_file_path(position_path, path)
     };
-    let hash = safe_decode_uri_component(js_trim(&source.1));
+    let hash = safe_decode_uri_component(js_trim(&source.hash));
     if names_a_file(&path) {
         return Some((path, hash));
     }
@@ -741,5 +708,20 @@ mod tests {
             "a%5Cb%26c%3Cd%3Ee%0Df%0Ag"
         );
         assert_eq!(markdown_destination("plain"), "plain");
+    }
+
+    /// Node's answers for `file:` links, whose URL parser resolves them.
+    #[test]
+    fn file_urls_are_read_as_urls() {
+        let parts = |href: &str| markdown_file_link_parts(href);
+        let found = |path: &str, hash: &str| Some((path.to_string(), hash.to_string()));
+        assert_eq!(parts("file:///w/a.ts?x#L3"), found("/w/a.ts", "#L3"));
+        assert_eq!(parts("file:///w/b/../a.ts#L3"), found("/w/a.ts", "#L3"));
+        assert_eq!(parts("file:src/a.ts"), found("/src/a.ts", ""));
+        assert_eq!(
+            parts("file://SERVER/share/a.ts"),
+            found("\\\\server\\share\\a.ts", "")
+        );
+        assert_eq!(parts("file://[bad/a.ts"), None);
     }
 }

@@ -331,6 +331,98 @@ async fn clones_a_local_repository_named_like_an_option_as_a_working_tree() {
     }
 }
 
+fn owned(args: &[&str]) -> Vec<String> {
+    args.iter().map(|arg| (*arg).to_owned()).collect()
+}
+
+/// The names `vcs.listRefs` answers for `cwd`.
+async fn ref_names(cwd: &str) -> Vec<String> {
+    let listed = crate::list_refs::answer("git", &json!({ "cwd": cwd }))
+        .await
+        .expect("ortresd lists it")
+        .expect("sortable");
+    listed["refs"]
+        .as_array()
+        .expect("refs")
+        .iter()
+        .map(|item| item["name"].as_str().expect("name").to_owned())
+        .collect()
+}
+
+// SourceControlRepositoryService.test.ts:241
+#[tokio::test]
+async fn lists_the_cloned_branches_after_a_ref_list_was_read_during_the_clone() {
+    for read_before_init in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = text_of(temp.path());
+        let source = text_of(&temp.path().join("source"));
+        let destination = text_of(&temp.path().join("checkout"));
+        run_git(
+            &parent,
+            owned(&["init", "--initial-branch=staging", &source]),
+        )
+        .await
+        .unwrap();
+        run_git(
+            &source,
+            owned(&[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "init",
+            ]),
+        )
+        .await
+        .unwrap();
+
+        // Stands in for git clone so the read lands at a chosen point inside it.
+        let during = Arc::new(std::sync::Mutex::new(None));
+        let seen = Arc::clone(&during);
+        let (from, into) = (source.clone(), destination.clone());
+        let git = Arc::new(Git::deferred(move |command| {
+            if command.args.first().map(String::as_str) != Some("clone") {
+                return run_git(&command.cwd, command.args);
+            }
+            let (from, into, seen) = (from.clone(), into.clone(), Arc::clone(&seen));
+            Box::pin(async move {
+                std::fs::create_dir(&into).unwrap();
+                if read_before_init {
+                    let names = ref_names(&into).await;
+                    *seen.lock().unwrap() = Some(names);
+                }
+                let init = owned(&["init", "--initial-branch=staging", &into]);
+                run_git(&command.cwd, init).await?;
+                if !read_before_init {
+                    let names = ref_names(&into).await;
+                    *seen.lock().unwrap() = Some(names);
+                }
+                run_git(&into, owned(&["pull", &from, "staging"])).await
+            })
+        }));
+        service(Arc::clone(&git))
+            .clone_repository(
+                &remote(&source, Path::new(&destination)),
+                &CloneOptions::default(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(*during.lock().unwrap(), Some(Vec::new()));
+        assert_eq!(ref_names(&destination).await, ["staging"]);
+        // What drops the ref list Node cached while the clone was running.
+        assert_eq!(
+            git.calls().last(),
+            Some(&format!("invalidateRefs {destination}"))
+        );
+    }
+}
+
 #[tokio::test]
 async fn reports_progress_from_stderr_and_keeps_the_error_text() {
     let temp = tempfile::tempdir().unwrap();

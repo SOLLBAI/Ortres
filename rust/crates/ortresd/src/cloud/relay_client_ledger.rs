@@ -338,7 +338,7 @@ impl RelayClientLedger {
     }
 
     /// Records a started relay client; the returned closure forgets it once it has stopped.
-    pub fn track(&self, pid: i32) -> Box<dyn FnOnce()> {
+    pub fn track(&self, pid: i32) -> Box<dyn FnOnce() + Send> {
         if !self.enabled || !self.recordable {
             return Box::new(|| {});
         }

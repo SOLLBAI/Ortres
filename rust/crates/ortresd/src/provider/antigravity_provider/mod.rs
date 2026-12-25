@@ -939,5 +939,6 @@ pub async fn make_antigravity_provider(
     Ok(AntigravityProvider { shared, snapshot })
 }
 
+mod on_config_options_updated;
 #[cfg(test)]
 mod provider_tests;

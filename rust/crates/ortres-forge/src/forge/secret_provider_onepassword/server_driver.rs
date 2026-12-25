@@ -9,25 +9,26 @@
 //! over injected spawner/filesystem/secure-random slices.
 
 use std::future::Future;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::forge::secret_provider_onepassword::shared_definition::definition as one_password_definition;
+use crate::process_runner::{ProcessRunError, ProcessRunInput, ProcessRunner};
 use crate::server_driver::{SecretProviderDriver, define_secret_provider_driver};
 
 pub const ONE_PASSWORD_BINARY: &str = "op";
 // Bounds a read long enough to reach for a fingerprint reader, short enough not to wedge a rebuild.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(45);
 
-/// `ChildProcessSpawner.spawnAndCollect` equivalent: stdout + exit code.
+/// `spawnAndCollect` of the 1Password CLI: its arguments in, stdout and exit code out. Stdout holds
+/// the secrets, and nothing else the spawn reports may.
 pub type SpawnFn = Arc<
-    dyn Fn(
-            String,
-            Vec<String>,
-        ) -> Pin<Box<dyn Future<Output = Result<SpawnOutput, SpawnError>> + Send>>
+    dyn Fn(Vec<String>) -> Pin<Box<dyn Future<Output = Result<SpawnOutput, SpawnError>> + Send>>
         + Send
         + Sync,
 >;
@@ -38,32 +39,69 @@ type DriverRead = Arc<
         + Sync,
 >;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct SpawnOutput {
     pub stdout: String,
     pub code: i64,
 }
 
+/// Only the failure's tag: its cause can name the arguments.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpawnError {
     pub tag: String,
-    pub message: String,
 }
 
 impl SpawnError {
-    pub fn new(tag: &str, message: impl Into<String>) -> Self {
+    pub fn new(tag: &str) -> Self {
         Self {
             tag: tag.to_string(),
-            message: message.into(),
         }
     }
+}
+
+/// Runs `binary`, found on `PATH`, over the server's process runner.
+pub fn process_spawn(runner: Arc<ProcessRunner>, binary: String) -> SpawnFn {
+    Arc::new(move |args| {
+        let runner = Arc::clone(&runner);
+        let command = binary.clone();
+        Box::pin(async move {
+            let input = ProcessRunInput {
+                command,
+                args,
+                cwd: None,
+                spawn_cwd: None,
+                timeout: None,
+                env: None,
+                stdin: None,
+                on_stdout_chunk: None,
+                on_spawn: None,
+                max_output_bytes: None,
+                output_mode: None,
+                truncated_marker: None,
+                timeout_behavior: None,
+            };
+            let output = runner.run(input).await.map_err(|error| {
+                SpawnError::new(match error {
+                    ProcessRunError::ProcessSpawnError(_) => "ProcessSpawnError",
+                    ProcessRunError::ProcessStdinError(_) => "ProcessStdinError",
+                    ProcessRunError::ProcessOutputLimitError(_) => "ProcessOutputLimitError",
+                    ProcessRunError::ProcessReadError(_) => "ProcessReadError",
+                    ProcessRunError::ProcessTimeoutError(_) => "ProcessTimeoutError",
+                })
+            })?;
+            Ok(SpawnOutput {
+                stdout: output.stdout,
+                code: output.code.map_or(-1, i64::from),
+            })
+        })
+    })
 }
 
 /// `--cache=false` skips the `op daemon`, which hangs on prompts a background server cannot show.
 pub async fn run_one_password(spawn: &SpawnFn, args: &[&str]) -> Result<SpawnOutput, SpawnError> {
     let mut full_args = vec!["--cache=false".to_string()];
     full_args.extend(args.iter().map(|arg| (*arg).to_string()));
-    spawn("op".to_string(), full_args).await
+    spawn(full_args).await
 }
 
 // A secret is passed on verbatim; surrounding whitespace can be part of it.
@@ -75,8 +113,12 @@ pub fn non_empty(value: &str) -> Option<String> {
     }
 }
 
-pub async fn read_one(spawn: &SpawnFn, account: &str, reference: &str) -> Option<String> {
-    match run_one_password(
+pub async fn read_one(
+    spawn: &SpawnFn,
+    account: &str,
+    reference: &str,
+) -> Result<Option<String>, SpawnError> {
+    let result = run_one_password(
         spawn,
         &[
             "read",
@@ -85,23 +127,25 @@ pub async fn read_one(spawn: &SpawnFn, account: &str, reference: &str) -> Option
             reference,
         ],
     )
-    .await
-    {
-        Ok(result) if result.code == 0 => non_empty(&result.stdout),
-        Ok(result) => {
-            eprintln!(
-                "Could not read secret from 1Password (stage=read, exit_code={})",
-                result.code
-            );
-            None
-        }
-        Err(_) => None,
+    .await?;
+    if result.code != 0 {
+        eprintln!(
+            "Could not read secret from 1Password (stage=read, exit_code={})",
+            result.code
+        );
+        return Ok(None);
     }
+    Ok(non_empty(&result.stdout))
 }
 
-/// Filesystem slice for the inject template file.
-pub type TempFileFn =
-    Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync>;
+/// `makeTempFileScoped`: a file of this batch's own, removed when the path is dropped.
+fn write_template(directory: &Path, contents: &str) -> std::io::Result<tempfile::TempPath> {
+    let mut file = tempfile::Builder::new()
+        .prefix("ortres-op-inject-")
+        .tempfile_in(directory)?;
+    file.write_all(contents.as_bytes())?;
+    Ok(file.into_temp_path())
+}
 
 /// One `op inject` costs one unlock for every reference in the template. `op` ignores piped stdin
 /// from Node, so the template goes through a temp file. A random separator after every reference
@@ -110,27 +154,25 @@ pub async fn read_together(
     spawn: &SpawnFn,
     account: &str,
     references: &[String],
-    write_template: &TempFileFn,
-    separator_uuid: &str,
-    template_path: &str,
-) -> Option<Vec<Option<String>>> {
-    let separator = format!("__t3-secret-{separator_uuid}__");
+    temp_directory: &Path,
+) -> Result<Option<Vec<Option<String>>>, SpawnError> {
+    let separator = format!("__t3-secret-{}__", uuid::Uuid::new_v4());
     let template: String = references
         .iter()
         .map(|reference| format!("{{{{ {reference} }}}}{separator}"))
         .collect();
-    write_template(template).await.ok()?;
+    let template_path =
+        write_template(temp_directory, &template).map_err(|_| SpawnError::new("PlatformError"))?;
     let result = run_one_password(
         spawn,
         &[
             "inject",
             &format!("--account={account}"),
             "-i",
-            template_path,
+            &template_path.to_string_lossy(),
         ],
     )
-    .await
-    .ok()?;
+    .await?;
     let mut values: Vec<&str> = result.stdout.split(&separator).collect();
     let trailing = values.pop();
     if result.code != 0
@@ -142,14 +184,14 @@ pub async fn read_together(
             result.code,
             references.len()
         );
-        return None;
+        return Ok(None);
     }
-    Some(
+    Ok(Some(
         values
             .iter()
             .map(|value| non_empty(value))
             .collect::<Vec<_>>(),
-    )
+    ))
 }
 
 /// `recover`: logs the failure tag and yields `None`.
@@ -166,62 +208,59 @@ where
     }
 }
 
-/// `driver.read` body (lines 94–119): one deadline covers batch and fallback.
+/// `driver.read` body: one deadline covers the batch and the fallback; a reference not read by
+/// then is unreadable.
 pub async fn read_with_driver(
     spawn: &SpawnFn,
     account: &str,
     references: &[String],
-    write_template: TempFileFn,
-    separator_uuid: String,
-    template_path: String,
+    temp_directory: &Path,
     timeout: Duration,
 ) -> Vec<Option<String>> {
     let mut values: Vec<Option<String>> = references.iter().map(|_| None).collect();
     let work = async {
         if references.len() > 1
-            && let Some(together) = read_together(
-                spawn,
-                account,
-                references,
-                &write_template,
-                &separator_uuid,
-                &template_path,
+            && let Some(Some(together)) = recover(
+                "inject",
+                read_together(spawn, account, references, temp_directory),
             )
             .await
         {
-            return together;
+            return Some(together);
         }
         for (index, reference) in references.iter().enumerate() {
-            values[index] = read_one(spawn, account, reference).await;
+            values[index] = recover("read", read_one(spawn, account, reference))
+                .await
+                .flatten();
         }
-        values
+        None
     };
-    match tokio::time::timeout(timeout, work).await {
-        Ok(values) => values,
+    let outcome = tokio::time::timeout(timeout, work).await;
+    match outcome {
+        Ok(Some(together)) => together,
+        Ok(None) => values,
         Err(_) => {
             eprintln!(
                 "1Password did not answer in time (references={})",
                 references.len()
             );
-            references.iter().map(|_| None).collect()
+            values
         }
     }
 }
 
-/// Builds the 1Password driver over injected spawner/filesystem/secure-random slices.
-pub fn driver(
-    spawn: SpawnFn,
-    write_template: TempFileFn,
-    next_uuid: Arc<dyn Fn() -> String + Send + Sync>,
-    template_path: String,
-) -> SecretProviderDriver {
+/// Builds the 1Password driver; batch templates are written to `temp_directory`.
+pub fn driver(spawn: SpawnFn, temp_directory: PathBuf) -> SecretProviderDriver {
     let shared_definition = &*one_password_definition;
     let definition = crate::server_driver::SecretProviderDefinition {
         kind: shared_definition.kind.clone(),
         label: shared_definition.label.clone(),
         config_schema: {
             let validate = Arc::clone(&shared_definition.config_schema);
-            Arc::new(move |value: &Value| (validate)(value).map(|_| value.clone()))
+            // The decoded struct, which drops other keys, is what the cache compares.
+            Arc::new(move |value: &Value| {
+                (validate)(value).map(|config| json!({ "account": config.account.as_str() }))
+            })
         },
         is_reference: Arc::clone(&shared_definition.is_reference),
         reference_placeholder: shared_definition.reference_placeholder.clone(),
@@ -230,9 +269,7 @@ pub fn driver(
     let kind = definition.kind.clone();
     let read: DriverRead = Arc::new(move |config: &Value, references: &[String]| {
         let spawn = Arc::clone(&spawn);
-        let write_template = Arc::clone(&write_template);
-        let next_uuid = Arc::clone(&next_uuid);
-        let template_path = template_path.clone();
+        let temp_directory = temp_directory.clone();
         let account = config
             .get("account")
             .and_then(Value::as_str)
@@ -240,16 +277,7 @@ pub fn driver(
             .to_string();
         let references: Vec<String> = references.to_vec();
         Box::pin(async move {
-            read_with_driver(
-                &spawn,
-                &account,
-                &references,
-                write_template,
-                next_uuid(),
-                template_path,
-                READ_TIMEOUT,
-            )
-            .await
+            read_with_driver(&spawn, &account, &references, &temp_directory, READ_TIMEOUT).await
         })
     });
     define_secret_provider_driver(kind, definition, read)
@@ -258,191 +286,200 @@ pub fn driver(
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
-    use super::*;
+    use std::collections::HashMap;
     use std::sync::Mutex;
 
-    type Invocations = Arc<Mutex<Vec<Vec<String>>>>;
+    use pretty_assertions::assert_eq;
 
-    fn recording_spawn<F>(answer: F) -> (SpawnFn, Invocations)
-    where
-        F: Fn(&[String]) -> Result<SpawnOutput, SpawnError> + Send + Sync + 'static,
-    {
-        let invocations: Invocations = Arc::new(Mutex::new(Vec::new()));
-        let recorded = Arc::clone(&invocations);
-        let answer = Arc::new(answer);
-        let spawn: SpawnFn = Arc::new(move |_command, args| {
-            let recorded = Arc::clone(&recorded);
-            let answer = Arc::clone(&answer);
-            Box::pin(async move {
-                recorded.lock().expect("lock").push(args.clone());
-                answer(&args)
-            })
-        });
-        (spawn, invocations)
-    }
+    use super::*;
+    use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
 
-    fn template_writer() -> (TempFileFn, Arc<Mutex<String>>) {
-        let written = Arc::new(Mutex::new(String::new()));
-        let clone = Arc::clone(&written);
-        (
-            Arc::new(move |contents| {
-                let clone = Arc::clone(&clone);
-                Box::pin(async move {
-                    *clone.lock().expect("lock") = contents;
-                    Ok(())
-                })
-            }),
-            written,
-        )
-    }
-
-    fn build_driver(spawn: SpawnFn, write_template: TempFileFn) -> SecretProviderDriver {
-        super::driver(
-            spawn,
-            write_template,
-            Arc::new(|| "uuid-1".to_string()),
-            "/tmp/template".to_string(),
-        )
-    }
+    const OPENAI: &str = "op://Private/OpenAI/credential";
+    const ANTHROPIC: &str = "op://Private/Anthropic/key";
+    const GONE: &str = "op://Private/Gone/key";
 
     fn config() -> Value {
-        serde_json::json!({ "account": "my.1password.com" })
+        json!({ "account": "my.1password.com" })
     }
 
-    // TS: "reads one reference from the account"
+    /// A program that logs its arguments and the template it was handed, and answers as `op` would.
+    fn fake_op(folder: &Path) -> String {
+        if cfg!(windows) {
+            let script = r#"
+Add-Content -LiteralPath (Join-Path $PSScriptRoot 'calls.log') -Value ($args -join '|')
+if ($args[1] -eq 'read') {
+    if ($args[4] -like '*Gone*') { [Console]::Error.Write('sk-on-stderr'); exit 1 }
+    [Console]::Out.Write('sk-single'); exit 0
+}
+$template = [IO.File]::ReadAllText($args[4])
+Set-Content -LiteralPath (Join-Path $PSScriptRoot 'template.txt') -Value $template
+if ($template -like '*Gone*') { [Console]::Error.Write('sk-on-stderr'); exit 1 }
+$template = $template.Replace('{{ op://Private/OpenAI/credential }}', 'sk-a')
+[Console]::Out.Write($template.Replace('{{ op://Private/Anthropic/key }}', ' sk-b '))
+"#;
+            std::fs::write(folder.join("op.ps1"), script).unwrap();
+            let program = folder.join("op.cmd");
+            std::fs::write(
+                &program,
+                "@powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass \
+                 -File \"%~dp0op.ps1\" %*\r\n",
+            )
+            .unwrap();
+            return program.to_string_lossy().into_owned();
+        }
+        let script = r#"#!/bin/sh
+dir=$(dirname "$0")
+(IFS='|'; printf '%s\n' "$*" >> "$dir/calls.log")
+if [ "$2" = read ]; then
+    case "$5" in *Gone*) printf sk-on-stderr >&2; exit 1 ;; esac
+    printf sk-single
+    exit 0
+fi
+cp "$5" "$dir/template.txt"
+if grep -q Gone "$5"; then printf sk-on-stderr >&2; exit 1; fi
+sed -e 's|{{ op://Private/OpenAI/credential }}|sk-a|' \
+    -e 's|{{ op://Private/Anthropic/key }}| sk-b |' "$5"
+"#;
+        let program = folder.join("op");
+        std::fs::write(&program, script).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(
+            &program,
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
+        program.to_string_lossy().into_owned()
+    }
+
+    fn program_driver(folder: &Path) -> SecretProviderDriver {
+        let environment = ortres_shared::host_process::environment()
+            .into_iter()
+            .filter_map(|(name, value)| value.map(|value| (name, value)))
+            .collect::<HashMap<_, _>>();
+        let runner = crate::process_runner::make(
+            Arc::new(NodeChildProcessSpawner::default()),
+            ortres_shared::host_process::platform(),
+            environment,
+            None,
+        );
+        driver(
+            process_spawn(Arc::new(runner), fake_op(folder)),
+            folder.to_path_buf(),
+        )
+    }
+
+    fn calls(folder: &Path) -> Vec<Vec<String>> {
+        std::fs::read_to_string(folder.join("calls.log"))
+            .unwrap()
+            .lines()
+            .map(|line| line.split('|').map(str::to_owned).collect())
+            .collect()
+    }
+
     #[tokio::test]
     async fn reads_one_reference_from_the_account() {
-        let (spawn, invocations) = recording_spawn(|_| {
-            Ok(SpawnOutput {
-                stdout: "sk-live".to_string(),
-                code: 0,
-            })
-        });
-        let (write_template, _written) = template_writer();
-        let driver = build_driver(spawn, write_template);
-        let values =
-            (driver.read)(&config(), &["op://Private/OpenAI/credential".to_string()]).await;
-        assert_eq!(values, [Some("sk-live".to_string())]);
+        let folder = tempfile::tempdir().unwrap();
+        let driver = program_driver(folder.path());
+        let values = (driver.read)(&config(), &[OPENAI.to_string()]).await;
+        assert_eq!(values, [Some("sk-single".to_string())]);
         assert_eq!(
-            invocations.lock().expect("lock").as_slice(),
+            calls(folder.path()),
             [[
                 "--cache=false",
                 "read",
                 "--account=my.1password.com",
                 "--no-newline",
-                "op://Private/OpenAI/credential",
+                OPENAI,
             ]]
         );
     }
 
-    // TS: "reads a failed reference as undefined"
     #[tokio::test]
-    async fn failed_reference_reads_as_undefined() {
-        let (spawn, _invocations) = recording_spawn(|_| {
-            Ok(SpawnOutput {
-                stdout: String::new(),
-                code: 1,
-            })
-        });
-        let (write_template, _written) = template_writer();
-        let driver = build_driver(spawn, write_template);
-        let values =
-            (driver.read)(&config(), &["op://Private/OpenAI/credential".to_string()]).await;
+    async fn reads_every_reference_in_one_call_over_a_template_that_is_then_removed() {
+        let folder = tempfile::tempdir().unwrap();
+        let driver = program_driver(folder.path());
+        let references = [OPENAI.to_string(), ANTHROPIC.to_string()];
+        let values = (driver.read)(&config(), &references).await;
+        assert_eq!(
+            values,
+            [Some("sk-a".to_string()), Some(" sk-b ".to_string())]
+        );
+        let calls = calls(folder.path());
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0][..4],
+            [
+                "--cache=false",
+                "inject",
+                "--account=my.1password.com",
+                "-i"
+            ]
+        );
+        assert!(!Path::new(&calls[0][4]).exists());
+        let template = std::fs::read_to_string(folder.path().join("template.txt")).unwrap();
+        assert!(template.starts_with(&format!("{{{{ {OPENAI} }}}}__t3-secret-")));
+        assert!(!calls[0].iter().any(|argument| argument.contains("sk-")));
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_single_reads_when_the_batch_fails() {
+        let folder = tempfile::tempdir().unwrap();
+        let driver = program_driver(folder.path());
+        let values = (driver.read)(&config(), &[OPENAI.to_string(), GONE.to_string()]).await;
+        assert_eq!(values, [Some("sk-single".to_string()), None]);
+        assert_eq!(calls(folder.path()).len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_missing_program_reads_as_unreadable() {
+        let folder = tempfile::tempdir().unwrap();
+        let runner = crate::process_runner::make(
+            Arc::new(NodeChildProcessSpawner::default()),
+            ortres_shared::host_process::platform(),
+            HashMap::new(),
+            None,
+        );
+        let missing = folder.path().join("no-op").to_string_lossy().into_owned();
+        let driver = driver(
+            process_spawn(Arc::new(runner), missing),
+            folder.path().to_path_buf(),
+        );
+        let values = (driver.read)(&config(), &[OPENAI.to_string()]).await;
         assert_eq!(values, [None]);
     }
 
-    // TS: "reads every reference in a single call"
     #[tokio::test]
-    async fn reads_every_reference_in_a_single_call() {
-        let secrets: std::collections::HashMap<&str, &str> = [
-            ("op://Private/OpenAI/credential", "sk-a"),
-            ("op://Private/Anthropic/key", " sk-b\n"),
-        ]
-        .into_iter()
-        .collect();
-        let written = Arc::new(Mutex::new(String::new()));
-        let written_for_template = Arc::clone(&written);
-        let write_template: TempFileFn = Arc::new(move |contents| {
-            let written_for_template = Arc::clone(&written_for_template);
+    async fn a_passed_deadline_keeps_what_was_already_read() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&asked);
+        let spawn: SpawnFn = Arc::new(move |args| {
+            let reference = args.last().cloned().unwrap_or_default();
+            let batch = args.contains(&"inject".to_string());
+            recorded.lock().unwrap().push(reference.clone());
             Box::pin(async move {
-                *written_for_template.lock().expect("lock") = contents;
-                Ok(())
-            })
-        });
-        let (spawn, invocations) = recording_spawn(move |args| {
-            assert!(args.contains(&"inject".to_string()));
-            let template = written.lock().expect("lock").clone();
-            let mut output = String::new();
-            let mut rest = template.as_str();
-            while let Some(start) = rest.find("{{ ") {
-                let end = rest[start..].find(" }}").expect("end") + start;
-                let reference = &rest[start + 3..end];
-                output.push_str(&rest[..start]);
-                output.push_str(secrets.get(reference).copied().unwrap_or(""));
-                rest = &rest[end + 3..];
-            }
-            output.push_str(rest);
-            Ok(SpawnOutput {
-                stdout: output,
-                code: 0,
-            })
-        });
-        let driver = super::driver(
-            spawn,
-            write_template,
-            Arc::new(|| "uuid-1".to_string()),
-            "/tmp/template".to_string(),
-        );
-        let values = (driver.read)(
-            &config(),
-            &[
-                "op://Private/OpenAI/credential".to_string(),
-                "op://Private/Anthropic/key".to_string(),
-            ],
-        )
-        .await;
-        assert_eq!(
-            values,
-            [Some("sk-a".to_string()), Some(" sk-b\n".to_string())]
-        );
-        let invocations = invocations.lock().expect("lock");
-        assert_eq!(invocations.len(), 1);
-        assert_eq!(
-            invocations[0][..3],
-            ["--cache=false", "inject", "--account=my.1password.com"]
-        );
-    }
-
-    // TS: "falls back to one read at a time when the batch fails"
-    #[tokio::test]
-    async fn falls_back_to_single_reads_when_batch_fails() {
-        let (spawn, invocations) = recording_spawn(|args| {
-            if args.contains(&"inject".to_string())
-                || args.last().map(String::as_str) == Some("op://Private/Gone/key")
-            {
-                Ok(SpawnOutput {
-                    stdout: String::new(),
-                    code: 1,
-                })
-            } else {
+                if batch {
+                    return Err(SpawnError::new("ProcessSpawnError"));
+                }
+                if reference == ANTHROPIC {
+                    std::future::pending::<()>().await;
+                }
                 Ok(SpawnOutput {
                     stdout: "sk-a".to_string(),
                     code: 0,
                 })
-            }
+            })
         });
-        let (write_template, _written) = template_writer();
-        let driver = build_driver(spawn, write_template);
-        let values = (driver.read)(
-            &config(),
-            &[
-                "op://Private/OpenAI/credential".to_string(),
-                "op://Private/Gone/key".to_string(),
-            ],
+        let folder = tempfile::tempdir().unwrap();
+        let values = read_with_driver(
+            &spawn,
+            "my.1password.com",
+            &[OPENAI.to_string(), ANTHROPIC.to_string()],
+            folder.path(),
+            Duration::from_millis(200),
         )
         .await;
         assert_eq!(values, [Some("sk-a".to_string()), None]);
-        assert_eq!(invocations.lock().expect("lock").len(), 3);
+        assert_eq!(asked.lock().unwrap().len(), 3);
     }
 
     #[test]
@@ -452,33 +489,5 @@ mod tests {
         assert_eq!(non_empty(""), None);
         assert_eq!(ONE_PASSWORD_BINARY, "op");
         assert_eq!(READ_TIMEOUT, Duration::from_secs(45));
-    }
-
-    #[tokio::test]
-    async fn batch_timeout_returns_undefined_values() {
-        let spawn: SpawnFn = Arc::new(|_command, _args| {
-            Box::pin(async {
-                tokio::time::sleep(Duration::from_secs(60)).await;
-                Ok(SpawnOutput {
-                    stdout: "late".to_string(),
-                    code: 0,
-                })
-            })
-        });
-        let (write_template, _written) = template_writer();
-        let values = read_with_driver(
-            &spawn,
-            "my.1password.com",
-            &[
-                "op://Private/OpenAI/credential".to_string(),
-                "op://Private/Anthropic/key".to_string(),
-            ],
-            write_template,
-            "uuid-1".to_string(),
-            "/tmp/template".to_string(),
-            Duration::from_millis(50),
-        )
-        .await;
-        assert_eq!(values, [None, None]);
     }
 }

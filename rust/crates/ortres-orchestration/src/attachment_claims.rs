@@ -113,7 +113,7 @@ fn parse_attachment_uuid(attachment_id: &str) -> Option<String> {
     }
 }
 
-fn parse_attachment_file_extension(attachment_id: &str) -> Option<String> {
+pub(crate) fn parse_attachment_file_extension(attachment_id: &str) -> Option<String> {
     let extension = attachment_id.rsplit('-').next()?;
     if (1..=10).contains(&extension.len())
         && !extension.is_empty()
@@ -260,7 +260,7 @@ fn attachment_file_extension_local(file_name: &str) -> String {
     extension
 }
 
-fn resolve_attachment_path_by_id_local(
+pub(crate) fn resolve_attachment_path_by_id_local(
     attachments_dir: &str,
     attachment_id: &str,
     _uuid: &str,
@@ -332,7 +332,10 @@ fn normalize_posix_path(path: &str) -> String {
     }
 }
 
-fn resolve_attachment_relative_path(attachments_dir: &str, relative_path: &str) -> Option<String> {
+pub(crate) fn resolve_attachment_relative_path(
+    attachments_dir: &str,
+    relative_path: &str,
+) -> Option<String> {
     let normalized_relative_path = normalize_attachment_relative_path_local(relative_path)?;
     let attachments_root = resolve_node_path(attachments_dir);
     let file_path = normalize_components(&attachments_root.join(&normalized_relative_path));

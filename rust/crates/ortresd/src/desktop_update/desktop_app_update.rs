@@ -40,6 +40,8 @@ pub struct ServerSelfUpdateResult {
     pub target_version: String,
     pub method: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub desktop_update_token: Option<String>,
 }
 
@@ -260,6 +262,7 @@ where
         return Ok(ServerSelfUpdateResult {
             target_version,
             method: "desktop-app",
+            update_id: None,
             desktop_update_token: Some(
                 report
                     .prepared_request_id
@@ -273,6 +276,7 @@ where
             return Ok(ServerSelfUpdateResult {
                 target_version: report.state.current_version,
                 method: "desktop-app",
+                update_id: None,
                 desktop_update_token: None,
             });
         }
@@ -704,6 +708,7 @@ mod tests {
             ServerSelfUpdateResult {
                 target_version: "1.2.3".to_string(),
                 method: "desktop-app",
+                update_id: None,
                 desktop_update_token: None,
             }
         );

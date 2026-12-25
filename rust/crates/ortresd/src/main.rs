@@ -90,12 +90,15 @@ mod cloud {
     pub mod config;
     #[path = "environment_keys.rs"]
     pub mod environment_keys;
+    #[path = "managed_endpoint_runtime/mod.rs"]
+    pub mod managed_endpoint_runtime;
     pub mod npm_release;
     pub mod pinned_runtime;
     #[path = "pinned_runtime/published_archive.rs"]
     pub mod published_archive;
     #[path = "relay_client_ledger.rs"]
     pub mod relay_client_ledger;
+    pub mod self_update;
     pub mod service_launcher_client;
     pub mod service_preflight;
     #[path = "service_protocol.rs"]
@@ -142,6 +145,8 @@ mod git_switch_ref_run;
 mod git_worktree_add;
 mod git_worktree_remove;
 mod git_worktree_run;
+#[path = "guest/guest_attachments.rs"]
+mod guest_attachments;
 #[path = "guest/guest_view.rs"]
 mod guest_view;
 mod http_cors;
@@ -228,6 +233,7 @@ mod preview {
     pub mod desktop_browser_channel;
     #[path = "manager/mod.rs"]
     pub mod manager;
+    pub mod port_scanner;
     #[path = "preview_browser/mod.rs"]
     pub mod preview_browser;
     #[path = "preview_browser_host.rs"]
@@ -309,6 +315,7 @@ mod provider {
     pub mod provider_instance_registry_mutator;
     #[path = "provider_maintenance_command_coordinator.rs"]
     pub mod provider_maintenance_command_coordinator;
+    pub mod provider_maintenance_runner;
     pub mod provider_orchestration_adapter_infrastructure;
     pub mod provider_registry;
     #[path = "provider_status_cache.rs"]
@@ -882,6 +889,11 @@ mod usage;
 #[path = "scheduled_tasks/webhook_filter.rs"]
 mod webhook_filter;
 mod zip_archive;
+mod secrets {
+    pub mod secret_check;
+    pub mod secret_provider_definitions;
+    pub mod secret_resolver;
+}
 mod text_generation {
     pub mod antigravity_text_generation;
     pub mod claude_text_generation;
@@ -890,6 +902,7 @@ mod text_generation {
     pub mod text_generation_presets;
     #[path = "text_generator_drivers.rs"]
     pub mod text_generator_drivers;
+    pub mod text_generators;
 }
 
 #[cfg(test)]

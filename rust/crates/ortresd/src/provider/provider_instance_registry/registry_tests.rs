@@ -10,6 +10,7 @@ use tokio::sync::{Notify, watch};
 use super::super::super::errors::ProviderDriverError;
 use super::super::{ManagedServerProvider, ProviderDriverCreateInput, SnapshotEffect};
 use super::*;
+use crate::provider::provider_registry::make_manual_provider_maintenance_capabilities;
 use crate::settings_secret_value::SecretReferenceField;
 
 const SECRET: &str = "op://Private/OpenAI/credential";
@@ -102,8 +103,17 @@ fn instance(kind: &str, input: ProviderDriverCreateInput) -> ProviderInstance {
             get_snapshot: effect.clone(),
             refresh: effect,
             stream_changes: Arc::new(move || stream::iter([snapshot.clone()]).boxed()),
+            is_awaiting_first_check: None,
+            resolve_maintenance: Arc::new(|_| {
+                futures::future::ready(make_manual_provider_maintenance_capabilities("fake"))
+                    .boxed()
+            }),
         },
         snapshot_for_cwd: None,
+        workspace_rescans: None,
+        refresh_models: None,
+        invalidate_caches: None,
+        after_update: None,
         driver_members: Arc::new(()),
     }
 }

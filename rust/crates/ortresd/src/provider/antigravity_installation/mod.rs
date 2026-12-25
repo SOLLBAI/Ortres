@@ -1,8 +1,14 @@
 #![allow(dead_code)]
 
-//! Port of `apps/server/src/provider/AntigravityInstallation.ts` lines 1–454 (part 1): the
-//! shared types and the managed-directory helpers the installation is built from. Resolving,
-//! installing and removing (lines 455–1529) belong to the other parts.
+//! Port of `apps/server/src/provider/AntigravityInstallation.ts`. Lines 1–454 are here: the
+//! shared types and the managed-directory helpers. `invalid_record` resolves and validates,
+//! `existing` installs and `cancel` cancels, removes and starts the service up.
+
+pub mod cancel;
+mod cleanup;
+mod existing;
+pub mod free_space;
+mod invalid_record;
 
 use std::collections::HashMap;
 use std::io::{self, ErrorKind};
@@ -10,20 +16,31 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
+use ortres_provider::provider_acp::server_adapter::acp_session_runtime_options::AcpSessionRuntimeLayer;
+use ortres_provider::server_acp_session_runtime::acp_session_runtime_layer;
+use ortres_shared::host_process;
+use ortres_shared::node_runtime::HostProcess;
 use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use tokio::sync::watch;
 
+use self::cleanup::Cleanups;
+pub use self::cleanup::ValidationAgents;
+use self::free_space::FreeBytes;
 use super::antigravity_auth::AntigravityAuthFailure;
 use super::codex_installation::{
-    CodexInstallationServices, ProviderInstallPhase, ProviderInstallState,
+    CodexInstallationServices, InstallTimeouts, ProviderInstallPhase, ProviderInstallState,
 };
 use super::model_manifest::provider_compatibility;
 use super::provider_compatibility::CompatibilityAdvisory;
 use super::provider_maintenance_command_coordinator::lock_folder;
+use crate::antigravity_auth_support::rule_copies_json::{
+    AntigravityProfileServices, RunBrowserPreflightFn,
+};
 use crate::antigravity_cli_release::{AntigravityCliReleaseAsset, antigravity_cli_target};
 
 const DRIVER: &str = "antigravity";
@@ -37,19 +54,26 @@ pub const RECORD_MAX_BYTES: u64 = 8 * 1024;
 pub const RELEASE_RECORD: &str = ".install-complete.json";
 pub const LARGE_PAGE_KERNEL_MESSAGE: &str = "Google's linux-arm64 Antigravity runtime needs a kernel with 4 KiB memory pages, and this kernel uses larger pages (as on Asahi Linux or Raspberry Pi 5). Use a remote environment or a custom Antigravity executable.";
 
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 const LOCK_STALE_MS: i64 = 30_000;
 const LOCK_RETRIES: u32 = 60;
 const LOCK_MIN_DELAY_MS: u64 = 25;
 const LOCK_MAX_DELAY_MS: u64 = 150;
+const WINDOWS_HANDLE_RETRIES: u32 = 40;
+const WINDOWS_HANDLE_RETRY_DELAY: Duration = Duration::from_millis(250);
+
+/// `/^[a-f0-9]{64}$/u`.
+pub(crate) fn is_release_id(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'a'..=b'f' | b'0'..=b'9'))
+}
 
 /// `ReleaseId`: 64 lowercase hex digits.
 fn release_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     let value = String::deserialize(deserializer)?;
-    let valid = value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| matches!(byte, b'a'..=b'f' | b'0'..=b'9'));
-    if valid {
+    if is_release_id(&value) {
         Ok(value)
     } else {
         Err(D::Error::custom("releaseId does not match ^[a-f0-9]{64}$"))
@@ -67,7 +91,16 @@ pub struct ActiveRelease {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstalledExecutable {
     pub name: String,
+    /// 0 when the record holds a number that is no safe positive integer.
+    #[serde(deserialize_with = "installed_bytes")]
     pub bytes: u64,
+}
+
+/// `Schema.Number`, of which `inspectRelease` accepts only safe positive integers.
+fn installed_bytes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    let bytes = f64::deserialize(deserializer)?;
+    let is_size = bytes.fract() == 0.0 && (1.0..=MAX_SAFE_INTEGER as f64).contains(&bytes);
+    Ok(if is_size { bytes as u64 } else { 0 })
 }
 
 /// `InstalledRelease`.
@@ -224,6 +257,73 @@ pub type ValidateAntigravity = Arc<
         + Sync,
 >;
 
+/// The steps of `FileSystem` that tests hold up or fail.
+pub trait InstallationFiles: Send + Sync {
+    fn exists(&self, path: &Path) -> io::Result<bool> {
+        path.try_exists()
+    }
+    fn rename(&self, from: PathBuf, to: PathBuf) -> BoxFuture<'static, io::Result<()>> {
+        std::future::ready(std::fs::rename(from, to)).boxed()
+    }
+    /// Runs before each chunk that is added to the new file at `path`.
+    fn before_write<'a>(&'a self, _path: &'a Path) -> BoxFuture<'a, io::Result<()>> {
+        std::future::ready(Ok(())).boxed()
+    }
+    /// Runs before a temporary directory is removed; an error leaves it behind.
+    fn before_remove(&self, _directory: PathBuf) -> BoxFuture<'static, io::Result<()>> {
+        std::future::ready(Ok(())).boxed()
+    }
+}
+
+struct NodeFiles;
+
+impl InstallationFiles for NodeFiles {}
+
+/// What the installation takes from the computer besides [`AntigravityInstallationServices`].
+#[derive(Clone)]
+pub struct AntigravityInstallationHost {
+    /// `HostProcess.HomeDirectory`.
+    pub home_directory: String,
+    /// The process Node is looked up from.
+    pub process: HostProcess,
+    pub files: Arc<dyn InstallationFiles>,
+    pub free_bytes: FreeBytes,
+    /// `AcpSessionRuntime.layer`, which the default `validate` starts the runtime with.
+    pub session_runtime: AcpSessionRuntimeLayer,
+    /// The agents that `session_runtime` started and that still run.
+    pub validation_agents: ValidationAgents,
+    /// How the default `validate` checks that a sign-in opens no browser.
+    pub run_browser_preflight: RunBrowserPreflightFn,
+    pub timeouts: InstallTimeouts,
+    pub windows_handle_retry_delay: Duration,
+}
+
+impl Default for AntigravityInstallationHost {
+    fn default() -> Self {
+        let validation_agents = ValidationAgents::default();
+        Self {
+            home_directory: host_process::home_directory(),
+            // `ortresd` is no Node, so Node comes from PATH, as it does for the packaged server.
+            process: HostProcess {
+                is_executable: true,
+                ..HostProcess::current()
+            },
+            files: Arc::new(NodeFiles),
+            free_bytes: free_space::free_bytes(),
+            session_runtime: acp_session_runtime_layer(
+                validation_agents.watched(crate::acp_registry_host::agent_process_host()),
+            ),
+            validation_agents,
+            run_browser_preflight: AntigravityProfileServices::current().run_browser_preflight,
+            timeouts: InstallTimeouts {
+                download: DOWNLOAD_TIMEOUT,
+                validation: VALIDATION_TIMEOUT,
+            },
+            windows_handle_retry_delay: WINDOWS_HANDLE_RETRY_DELAY,
+        }
+    }
+}
+
 /// `AntigravityInstallationOptions`. `release_asset`: the outer `None` reads Google's channel
 /// for this host.
 #[derive(Clone, Default)]
@@ -232,6 +332,7 @@ pub struct AntigravityInstallationOptions {
     pub release_asset: Option<Option<AntigravityCliReleaseAsset>>,
     pub update_checks_enabled: Option<UpdateChecksEnabled>,
     pub validate: Option<ValidateAntigravity>,
+    pub host: AntigravityInstallationHost,
 }
 
 /// The options `AntigravityInstallation.layer` builds: update checks follow the server
@@ -290,6 +391,8 @@ pub enum ManagedFileState {
 pub(crate) struct RunningInstall {
     pub(crate) operation_id: String,
     pub(crate) fiber: tokio::task::JoinHandle<()>,
+    /// Notified to interrupt the installation.
+    pub(crate) cancelled: Arc<tokio::sync::Notify>,
 }
 
 /// What the closures of `makeAntigravityInstallation` share.
@@ -306,6 +409,9 @@ pub struct AntigravityInstallation {
     pub(crate) leases: Leases,
     pub(crate) running: Mutex<Option<RunningInstall>>,
     pub(crate) state: watch::Sender<ProviderInstallState>,
+    /// When `refreshRelease` last asked Google, by the clock of the services.
+    pub(crate) last_update_check: Mutex<Option<i64>>,
+    pub(crate) cleanups: Arc<Cleanups>,
 }
 
 #[cfg(unix)]
@@ -356,6 +462,26 @@ fn is_held_by_windows(error: &io::Error) -> bool {
         error.raw_os_error(),
         Some(SHARING_VIOLATION | LOCK_VIOLATION)
     )
+}
+
+/// `fs.remove(path, { recursive: true, force: true })`; a link goes, its target stays.
+fn remove_all(path: &Path) -> io::Result<()> {
+    let removed = match std::fs::symlink_metadata(path) {
+        Ok(info) if info.is_dir() => std::fs::remove_dir_all(path),
+        // Windows removes a link to a directory as a directory.
+        Ok(_) => std::fs::remove_file(path).or_else(|error| {
+            if cfg!(windows) && is_symlink(path) {
+                std::fs::remove_dir(path)
+            } else {
+                Err(error)
+            }
+        }),
+        Err(error) => Err(error),
+    };
+    match removed {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
 }
 
 fn lock_delays() -> Vec<Duration> {
@@ -413,6 +539,8 @@ impl AntigravityInstallation {
             leases: Arc::default(),
             running: Mutex::new(None),
             state: watch::Sender::new(state),
+            last_update_check: Mutex::new(None),
+            cleanups: Arc::default(),
         }
     }
 
@@ -547,31 +675,48 @@ impl AntigravityInstallation {
         }
     }
 
-    /// `removeReleaseDirectory`. Windows briefly keeps handles on fresh runtime files after
+    /// `retryWhileWindowsHoldsHandles`: Windows briefly keeps handles on fresh runtime files after
     /// taskkill or an antivirus scan, so it retries for up to 10 seconds there.
-    pub(crate) async fn remove_release_directory(&self, directory: &Path) -> io::Result<()> {
-        self.unlock_directory_tree(directory);
-        let mut retries = if self.windows() { 40 } else { 0 };
+    pub(crate) async fn retry_while_windows_holds_handles<Attempt>(
+        &self,
+        mut attempt: impl FnMut() -> Attempt,
+    ) -> io::Result<()>
+    where
+        Attempt: Future<Output = io::Result<()>>,
+    {
+        let mut retries = if self.windows() {
+            WINDOWS_HANDLE_RETRIES
+        } else {
+            0
+        };
         loop {
-            let path = directory.to_owned();
-            let removed =
-                tokio::task::spawn_blocking(move || match std::fs::symlink_metadata(&path) {
-                    Ok(info) if info.is_dir() => std::fs::remove_dir_all(&path),
-                    Ok(_) => std::fs::remove_file(&path),
-                    Err(error) => Err(error),
-                })
-                .await
-                .map_err(io::Error::other)?;
-            match removed {
-                Ok(()) => return Ok(()),
-                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            match attempt().await {
                 Err(error) if retries > 0 && is_held_by_windows(&error) => {
                     retries -= 1;
-                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    tokio::time::sleep(self.options.host.windows_handle_retry_delay).await;
                 }
-                Err(error) => return Err(error),
+                result => return result,
             }
         }
+    }
+
+    /// `fs.rename` with `retryWhileWindowsHoldsHandles`.
+    pub(crate) async fn rename_when_released(&self, from: &Path, to: &Path) -> io::Result<()> {
+        let files = &self.options.host.files;
+        self.retry_while_windows_holds_handles(|| files.rename(from.to_owned(), to.to_owned()))
+            .await
+    }
+
+    /// `removeReleaseDirectory`.
+    pub(crate) async fn remove_release_directory(&self, directory: &Path) -> io::Result<()> {
+        self.unlock_directory_tree(directory);
+        self.retry_while_windows_holds_handles(|| async {
+            let path = directory.to_owned();
+            tokio::task::spawn_blocking(move || remove_all(&path))
+                .await
+                .map_err(io::Error::other)?
+        })
+        .await
     }
 
     /// `withManagedLock`: serializes resolve, publish, activation, pruning and removal across
@@ -642,3 +787,6 @@ impl AntigravityInstallation {
 
 #[cfg(test)]
 mod installation_tests;
+
+#[cfg(test)]
+mod install_flow_tests;

@@ -3,6 +3,11 @@
 //! request to Node: a row Node's schema would reject or rewrite, a value whose
 //! JSON or date text this port does not reproduce, or a database error.
 
+pub mod inference_admission;
+pub mod inference_discovery;
+pub mod inference_image_checks;
+pub mod inference_server_registry;
+
 use crate::methods::is_untrimmed;
 use ortres_fs::collation::{Unsortable, check_sortable};
 use rusqlite::Connection;
