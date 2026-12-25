@@ -41,26 +41,24 @@ fn ends_the_match(character: char) -> bool {
     is_js_space(character) || matches!(character, '<' | '>' | '"' | '\'' | ')' | ']' | '`')
 }
 
-fn summarize(
+async fn summarize(
     url: String,
     lookup: BoxFuture<'static, Result<SourceControlLinkSubject, SourceControlProviderError>>,
-) -> impl std::future::Future<Output = String> {
-    async move {
-        match tokio::time::timeout(Duration::from_secs(3), lookup).await {
-            Ok(Ok(subject)) => {
-                let title = slice_utf16(&subject.title, 300);
-                let body = subject
-                    .body
-                    .as_deref()
-                    .map(|body| slice_utf16(body, 1_200))
-                    .unwrap_or_default();
-                match encode_subject(&title, &body) {
-                    Ok(summary) => format!("{url}\n{summary}"),
-                    Err(_) => format!("{url}: unavailable"),
-                }
+) -> String {
+    match tokio::time::timeout(Duration::from_secs(3), lookup).await {
+        Ok(Ok(subject)) => {
+            let title = slice_utf16(&subject.title, 300);
+            let body = subject
+                .body
+                .as_deref()
+                .map(|body| slice_utf16(body, 1_200))
+                .unwrap_or_default();
+            match encode_subject(&title, &body) {
+                Ok(summary) => format!("{url}\n{summary}"),
+                Err(_) => format!("{url}: unavailable"),
             }
-            _ => format!("{url}: unavailable"),
         }
+        _ => format!("{url}: unavailable"),
     }
 }
 
