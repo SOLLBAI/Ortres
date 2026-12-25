@@ -1001,9 +1001,7 @@ impl BrowserPage for FakePage {
                 let payload = payload.clone();
                 let world = Arc::clone(&save_world);
                 async move {
-                    lock(&world.state())
-                        .recording_download_save_paths
-                        .push(path.clone());
+                    world.state().recording_download_save_paths.push(path.clone());
                     std::fs::write(path, payload)
                 }
                 .boxed()
@@ -1547,7 +1545,7 @@ impl FakeOperations {
         {
             return async move { Err(Arc::new(stale) as SharedError) }.boxed();
         }
-        if let Some(message) = lock(&self.world.state()).locator_error.clone() {
+        if let Some(message) = self.world.state().locator_error.clone() {
             let error = js_failure("Error", message);
             return async move { Err(Arc::new(error) as SharedError) }.boxed();
         }
@@ -1683,7 +1681,7 @@ impl ServerBrowserPageOperations for FakeOperations {
                     ) as SharedError);
                 }
                 typed += piece.len();
-                lock(&world.state()).typed.push(piece);
+                world.state().typed.push(piece);
                 if delay > 0.0 {
                     world.clock.advance(delay);
                 }
