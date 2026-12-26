@@ -36,6 +36,19 @@ export function cardWork<T extends CardTask>(onCard: ReadonlyArray<T>): Readonly
   return work.length > 0 ? work : onCard;
 }
 
+/**
+ * The tasks that say who has a card, for taking it back or off the board. The user naming a card to
+ * the manager puts its number on the manager's own turn, which has it only when nothing else does.
+ */
+export function cardHolders<T extends CardTask & { readonly agentId: string }>(
+  onCard: ReadonlyArray<T>,
+  managerId: string | null | undefined,
+): ReadonlyArray<T> {
+  const work = cardWork(onCard);
+  const others = work.filter((task) => task.assignedBy !== undefined || task.agentId !== managerId);
+  return others.length > 0 ? others : work;
+}
+
 /** The card a task is on: its number on the board, or the card its text names. */
 function taskCardNumber(task: { readonly title: string; readonly card?: number }): number | null {
   return task.card ?? cardReference(task.title);

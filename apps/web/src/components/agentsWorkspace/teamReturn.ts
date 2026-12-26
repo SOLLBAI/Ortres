@@ -1,4 +1,4 @@
-import { cardWork } from "@ortres/shared/teamWork";
+import { cardHolders } from "@ortres/shared/teamWork";
 import { msg } from "gt-react";
 
 import type { SessionTurnView } from "./groupChat";
@@ -69,17 +69,18 @@ const plainName = (name: string) => name.trim().replace(/^@/, "").trim().toLower
  * (boardTasks). A member's later answer about the card, handed out by nobody, does not hold it.
  */
 function holderOf(
-  state: Pick<AgentsWorkspaceState, "agents" | "tasks">,
+  state: Pick<AgentsWorkspaceState, "agents" | "groups" | "tasks">,
   groupId: string,
   card: number,
 ): WorkspaceTask | undefined {
   const memberIds = new Set(
     state.agents.filter((agent) => agent.groupId === groupId).map((agent) => agent.id),
   );
-  const onCard = cardWork(
+  const onCard = cardHolders(
     state.tasks.filter(
       (task) => task.card === card && !isWaitingInQueue(task) && memberIds.has(task.agentId),
     ),
+    state.groups.find((group) => group.id === groupId)?.deputyId,
   );
   return (
     onCard.findLast((task) => task.status === "running") ??

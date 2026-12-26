@@ -598,6 +598,23 @@ describe("board cards handed out and returned by number", () => {
     expect(remove(held)).toContain("still working on: card #3");
   });
 
+  it("does not take the manager's own turn about a card for work on it", () => {
+    const asked = onCard("asked", "m", 3, { title: "@m remove card #3" });
+    const about = (card: Partial<TeamDocument["tasks"][number]>) =>
+      baseDoc({ tasks: [onCard("t1", "w", 3, { assignedBy: "m", ...card }), asked] });
+    const remove = (doc: TeamDocument) => removeRefusal(doc, group, ["card #3"], new Map());
+    const giveBack = (doc: TeamDocument) => returnRefusal(doc, group, "m", [3]);
+    const waiting = about({ status: "queued", queue: { groupId: group.id, key: "k" } as never });
+    expect(remove(about({ status: "failed" }))).toBe(null);
+    expect(remove(waiting)).toBe(null);
+    expect(remove(about({}))).toContain("still working on: card #3");
+    expect(giveBack(about({}))).toBe(null);
+    expect(giveBack(waiting)).toContain("already in To do");
+    expect(giveBack(about({ status: "completed" }))).toContain("card #3 is Done");
+    // Nobody else is on this card: the manager's turn is all there is to it.
+    expect(remove(baseDoc({ tasks: [asked] }))).toContain("still working on: card #3");
+  });
+
   it("lets only the manager return a card a member holds, not one already in To do", () => {
     const doc = baseDoc({
       tasks: [

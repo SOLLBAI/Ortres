@@ -1387,6 +1387,44 @@ it("keeps the cards off the board that the user removed while the manager works"
   expect(cardsSaved()).toEqual([]);
 });
 
+/** The manager's running turn on a message of the user's that names card #1. */
+const asked = (title: string): WorkspaceTask => {
+  const { assignedBy: _nobody, ...turn } = handed("lead", 1, title);
+  return turn;
+};
+
+it("lets the user remove a failed card while the manager answers about it", async () => {
+  const team = await openTeam({
+    projectId: "stall-asked-remove",
+    tasks: [ended(1, "failed"), asked("@Manager why did card #1 fail?")],
+    requests: [running("lead")],
+  });
+  await using _screen = team.screen;
+  expect(team.api().editTaskQueue("team", REMOVE)).toEqual([]);
+  await vi.waitFor(() => expect(cardsOnBoard(team)).toEqual([]));
+  team.answer("lead", { text: "Its provider failed." });
+  await saveEdits(team);
+  expect(cardsSaved()).toEqual([]);
+});
+
+it("stops the member, not the manager, when the user has the manager take a card back", async () => {
+  const team = await openTeam({
+    projectId: "stall-asked-return",
+    tasks: [handed("dev", 1, "Fix login"), asked("@Manager take card #1 back from Dev")],
+    requests: [running("lead"), running("dev", { handoffTaskId: "task-dev", depth: 1 })],
+  });
+  await using _screen = team.screen;
+  team.answer("lead", { text: "Done.", returns: [{ cards: [1], reason: "wrong member" }] });
+  const request = (agentId: string) =>
+    team.api().state.groupRequests!.find((entry) => entry.agentId === agentId);
+  await vi.waitFor(() => expect(request("dev")?.stopRequested).toBe(true));
+  expect(request("lead")?.stopRequested).toBeUndefined();
+  team.answer("dev", { succeeded: false, status: "interrupted", workSoFar: "half" });
+  await vi.waitFor(() =>
+    expect(queuedTasks(team.api().state.tasks, "team").map((task) => task.card)).toEqual([1]),
+  );
+});
+
 it("shows a removed card again when another tab had it tried again", async () => {
   const input = {
     projectId: "stall-removed-retried",

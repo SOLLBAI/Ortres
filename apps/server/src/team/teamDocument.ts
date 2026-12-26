@@ -16,6 +16,7 @@ import {
   memberHeldAfterFailure,
   cardOfKey,
   cardReference,
+  cardHolders,
   cardWork,
   sameCardWork,
   sameTeamWork,
@@ -1076,8 +1077,9 @@ export function returnRefusal(
   if (managerIdOf(group) !== memberId) return "Only the team manager can return a card.";
   const missing = missingCardRefusal(doc, group, "hand", cards);
   if (missing !== null) return missing;
+  const latestOn = (card: number) => cardHolders(cardTasks(doc, group, card), memberId).at(-1);
   const inTodo = [...new Set(cards)].filter((card) => {
-    const latest = cardTasks(doc, group, card).at(-1);
+    const latest = latestOn(card);
     return (
       latest === undefined ||
       (latest.queue !== undefined && latest.status === "queued") ||
@@ -1087,9 +1089,7 @@ export function returnRefusal(
   if (inTodo.length > 0) {
     return `Nothing was returned: ${inTodo.map((card) => `card #${card}`).join(", ")} ${inTodo.length === 1 ? "is" : "are"} already in To do with nobody on it. Change it with team_queue_edit, or hand it out with team_send \`tasks\`.`;
   }
-  const finished = [...new Set(cards)].filter(
-    (card) => cardTasks(doc, group, card).at(-1)?.status === "completed",
-  );
+  const finished = [...new Set(cards)].filter((card) => latestOn(card)?.status === "completed");
   if (finished.length > 0) {
     return `Nothing was returned: ${finished.map((card) => `card #${card}`).join(", ")} ${finished.length === 1 ? "is" : "are"} Done. To have more done on that work, hand it out by naming the card, or queue new work.`;
   }
@@ -1234,7 +1234,11 @@ export function removeRefusal(
     );
     const card = cardOfKey(key) ?? keyed?.card ?? null;
     const tasks =
-      card === null ? (keyed === undefined ? [] : [keyed]) : cardTasks(doc, group, card);
+      card === null
+        ? keyed === undefined
+          ? []
+          : [keyed]
+        : cardHolders(cardTasks(doc, group, card), managerIdOf(group));
     if (tasks.length === 0) {
       if (!promisedKeys.has(plain(key)) && (card === null || !promised.has(card))) {
         unknown.push(key);
