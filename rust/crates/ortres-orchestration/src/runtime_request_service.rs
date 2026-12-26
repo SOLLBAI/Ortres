@@ -1,4 +1,6 @@
 #![allow(dead_code)]
+// `ProviderAdapterV2Error` is part of the adapter contract and is over the limit.
+#![allow(clippy::result_large_err)]
 
 //! Port of `apps/server/src/orchestration-v2/RuntimeRequestService.ts`: delivers the answer of a
 //! resolved runtime request to the live session that asked.

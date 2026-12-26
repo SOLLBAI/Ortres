@@ -34,6 +34,7 @@ pub mod provider_event_ingestor;
 pub mod provider_session_manager;
 pub mod provider_session_transition_policy;
 pub mod provider_switch_service;
+pub mod provider_turn_control_service;
 pub mod pull_request_watch;
 pub mod queued_run_order;
 pub mod resource_cleanup_service;
