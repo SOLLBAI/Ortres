@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::orchestrator::helpers::{spread, without_checks_answer};
+use crate::orchestrator::helpers::{find, list, spread, without_checks_answer};
 use crate::orchestrator::world::{PROJECT, World, create, on};
 
 const URL: &str = "https://github.com/pingdotgg/t3code/pull/7";
@@ -469,31 +469,239 @@ async fn watching_again_keeps_what_the_ended_watch_saw() {
     assert_eq!(again["remarksThrough"], again["startedAt"]);
 }
 
-/// The `merged` and `closed` cases of "revalidates a pull-request wake before idle dispatch: %s";
-/// the others dispatch a notice, which is not ported yet.
+/// `createWatchedThread`, and when the link's snapshot below was read: after the watch started,
+/// or, for `reopened`, before the watch that now stands.
+async fn watched(reopened: bool) -> (World, Value, String) {
+    let world = world().await;
+    world
+        .dispatch(&agent_watch("start", json!({})))
+        .await
+        .unwrap();
+    let mut started = watch_of(&world).await;
+    let mut synced_at = "2099-10-02T12:00:00.000Z".to_owned();
+    if reopened {
+        synced_at = world.iso();
+        let end = record("end-watch", &started, Value::Null);
+        world.dispatch(&end).await.unwrap();
+        world.advance(1);
+        world.dispatch(&watch("rewatch", json!({}))).await.unwrap();
+        started = watch_of(&world).await;
+    }
+    (world, started, synced_at)
+}
+
+fn wake(summary: &str) -> Value {
+    spread(
+        &late_wake(),
+        json!({
+            "messageId": "message:wake",
+            "notification": {
+                "source": {"kind": "monitor"},
+                "outcome": "updated",
+                "summary": summary,
+            },
+        }),
+    )
+}
+
+/// "revalidates a pull-request wake before idle dispatch: %s".
 #[tokio::test]
-async fn an_outdated_wake_of_an_idle_thread_dispatches_nothing() {
-    for state in ["merged", "closed"] {
-        let world = world().await;
-        world
-            .dispatch(&agent_watch("start", json!({})))
-            .await
-            .unwrap();
-        let started = watch_of(&world).await;
-        let read = snapshot(state, "2099-10-02T12:00:00.000Z");
+async fn revalidates_a_wake_before_idle_dispatch() {
+    for (mode, state, deliverable) in [
+        ("open", "open", true),
+        ("merged", "merged", false),
+        ("closed", "closed", false),
+        ("closed notice", "closed", true),
+        ("reopened", "closed", true),
+    ] {
+        let (world, started, synced_at) = watched(mode == "reopened").await;
+        let read = snapshot(state, &synced_at);
         world.dispatch(&link_sync("snapshot", read)).await.unwrap();
-        let next = spread(&started, json!({"headSha": "abc123", "wakes": 1}));
-        let sync = spread(
-            &record("wake", &started, next),
-            json!({"wake": late_wake()}),
-        );
+        let notice = mode == "closed notice";
+        let next = match notice {
+            true => Value::Null,
+            false => spread(&started, json!({"headSha": "abc123", "wakes": 1})),
+        };
+        let sync = record("wake", &started, next);
+        let sync = spread(&sync, json!({"wake": wake("#7: checks failed")}));
 
         world.dispatch(&sync).await.unwrap();
 
-        assert_eq!(watch_of(&world).await["headSha"], "abc123", "{state}");
         let projection = world.projection("a").await;
-        assert_eq!(projection["runs"], json!([]), "{state}");
-        assert_eq!(projection["messages"], json!([]), "{state}");
+        let runs: Vec<_> = list(&projection, "runs")
+            .iter()
+            .map(|run| (run["userMessageId"].clone(), run["status"].clone()))
+            .collect();
+        let messages: Vec<_> = list(&projection, "messages")
+            .iter()
+            .map(|message| message["id"].clone())
+            .collect();
+        if deliverable {
+            assert_eq!(runs, [(json!("message:wake"), json!("starting"))], "{mode}");
+            assert_eq!(messages, [json!("message:wake")], "{mode}");
+        } else {
+            assert!(runs.is_empty() && messages.is_empty(), "{mode}");
+        }
+    }
+}
+
+/// "revalidates a queued pull-request wake before promotion: %s".
+#[tokio::test]
+async fn revalidates_a_queued_wake_before_promotion() {
+    for mode in [
+        "unwatch",
+        "unlink",
+        "new watch",
+        "merged",
+        "closed",
+        "newer head",
+        "comments then newer head",
+        "comment limit",
+        "still watching",
+        "closed notice",
+        "closed notice unlinked and relinked",
+        "reopened",
+    ] {
+        let (world, started, synced_at) = watched(mode == "reopened").await;
+        let final_notice = mode.starts_with("closed notice");
+        let deliverable = [
+            "still watching",
+            "closed notice",
+            "reopened",
+            "comments then newer head",
+            "comment limit",
+        ]
+        .contains(&mode);
+        let send = |id: &str, dispatch_mode: &str| {
+            json!({
+                "type": "message.dispatch",
+                "commandId": id,
+                "threadId": "a",
+                "messageId": id,
+                "text": "Work",
+                "attachments": [],
+                "dispatchMode": {"type": dispatch_mode},
+                "createdBy": "user",
+                "creationSource": "web",
+            })
+        };
+        world
+            .dispatch(&send("active", "start_immediately"))
+            .await
+            .unwrap();
+        let recorded = spread(&started, json!({"headSha": "abc123", "wakes": 1}));
+        let next = match final_notice {
+            true => Value::Null,
+            false => recorded.clone(),
+        };
+        let summary = match final_notice {
+            true => "#7: closed, stopped watching",
+            false => "#7: checks failed",
+        };
+        let mut queued_wake = wake(summary);
+        if mode == "comments then newer head" || mode == "comment limit" {
+            queued_wake["includesRemarks"] = json!(true);
+        }
+        let sync = record("wake", &started, next);
+        let sync = spread(&sync, json!({"wake": queued_wake}));
+        world.dispatch(&sync).await.unwrap();
+        world
+            .dispatch(&send("user", "queue_after_active"))
+            .await
+            .unwrap();
+        let active = world.run("a", 1).await;
+        let waking = world.run("a", 2).await;
+        assert_eq!(waking["userMessageId"], "message:wake", "{mode}");
+        assert_eq!(waking["status"], "queued", "{mode}");
+        assert_eq!(world.run("a", 3).await["status"], "queued", "{mode}");
+
+        let number = key(7);
+        let unwatch = watch("unwatch", json!({"watching": false}));
+        match mode {
+            "unwatch" => {
+                world.dispatch(&unwatch).await.unwrap();
+            }
+            "new watch" => {
+                world.dispatch(&unwatch).await.unwrap();
+                world.advance(1);
+                world.dispatch(&watch("rewatch", json!({}))).await.unwrap();
+                let restarted = watch_of(&world).await;
+                assert_ne!(restarted["startedAt"], started["startedAt"]);
+                let head = spread(&restarted, json!({"headSha": "abc123"}));
+                let same = record("same-head", &restarted, head);
+                world.dispatch(&same).await.unwrap();
+            }
+            "unlink" | "closed notice unlinked and relinked" => {
+                let unlink = command("thread.pull-request.unlink", "unlink", number.clone());
+                world.dispatch(&unlink).await.unwrap();
+                if mode != "unlink" {
+                    let fields = json!({"url": URL, "source": "manual"});
+                    let relink = command("thread.pull-request.link", "relink", fields);
+                    world.dispatch(&relink).await.unwrap();
+                }
+            }
+            "merged" | "closed" | "closed notice" | "reopened" => {
+                let state = match mode {
+                    "merged" => "merged",
+                    _ => "closed",
+                };
+                let read = snapshot(state, &synced_at);
+                world.dispatch(&link_sync("snapshot", read)).await.unwrap();
+            }
+            "comment limit" => {
+                let exhausted = spread(
+                    &wake("#7: new comments, stopped watching"),
+                    json!({"messageId": "message:exhausted", "includesRemarks": true}),
+                );
+                let end = record("exhausted", &started, Value::Null);
+                let end = spread(&end, json!({"endedWatch": recorded, "wake": exhausted}));
+                world.dispatch(&end).await.unwrap();
+            }
+            "newer head" | "comments then newer head" => {
+                let head = spread(&recorded, json!({"headSha": "def456"}));
+                let advance = record("advance", &started, head);
+                world.dispatch(&advance).await.unwrap();
+            }
+            _ => {}
+        }
+
+        let now = world.iso();
+        let changes = json!({"status": "completed", "completedAt": now});
+        let event = json!({
+            "type": "run.updated",
+            "threadId": "a",
+            "runId": active["id"],
+            "payload": spread(&active, changes),
+        });
+        world.write(vec![event]).await;
+
+        let after = world.projection("a").await;
+        let status = |records: &str, id: &Value| {
+            find(list(&after, records), id.as_str()).unwrap()["status"].clone()
+        };
+        let user = list(&after, "runs")
+            .iter()
+            .find(|run| run["userMessageId"] == "user")
+            .unwrap();
+        let (woke, followed) = match deliverable {
+            true => ("starting", "queued"),
+            false => ("cancelled", "starting"),
+        };
+        assert_eq!(status("runs", &waking["id"]), woke, "{mode}");
+        assert_eq!(user["status"], followed, "{mode}");
+        if !deliverable {
+            let attempt = status("attempts", &waking["activeAttemptId"]);
+            assert_eq!(attempt, "cancelled", "{mode}");
+            assert_eq!(status("nodes", &waking["rootNodeId"]), "cancelled");
+            assert!(
+                !list(&after, "turnItems")
+                    .iter()
+                    .any(|item| item["runId"] == waking["id"]),
+                "{mode}"
+            );
+        }
+        let message = find(list(&after, "messages"), Some("message:wake")).unwrap();
+        assert_eq!(message["notification"]["summary"], summary, "{mode}");
     }
 }
 

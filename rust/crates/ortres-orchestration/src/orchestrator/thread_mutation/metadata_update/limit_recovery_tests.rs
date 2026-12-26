@@ -1,19 +1,34 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-//! "guards a scheduled usage-limit continuation against %s", up to the continuation message, which
-//! is not ported yet.
+//! "guards a scheduled usage-limit continuation against %s". The commands that
+//! `limitRecoveryCommand` of the recovery worker builds are written out.
 
 use ortres_store::payload_scalars::format_iso_millis;
 use serde_json::{Value, json};
 
 use crate::orchestrator::AutoArmLimitRecovery;
-use crate::orchestrator::helpers::spread;
+use crate::orchestrator::helpers::{list, spread};
 use crate::orchestrator::world::{World, create, on};
 
 struct Limited {
     world: World,
     run: Value,
     reset_at: String,
+}
+
+fn message(id: &str, mode: &str, fields: Value) -> Value {
+    let command = json!({
+        "type": "message.dispatch",
+        "commandId": id,
+        "threadId": "a",
+        "messageId": id,
+        "text": "Continue where you left off.",
+        "attachments": [],
+        "dispatchMode": {"type": mode},
+        "createdBy": "user",
+        "creationSource": "web",
+    });
+    spread(&command, fields)
 }
 
 fn update(id: &str, recovery: Value) -> Value {
@@ -107,9 +122,124 @@ impl Limited {
             .unwrap();
     }
 
+    /// The sweep's second step: the continuation, as the armed thread asks for it now.
+    async fn resume(&self) -> Value {
+        let request = self.world.thread("a").await["limitRecovery"]["requestId"].clone();
+        let id = format!("limit-resume:{}", request.as_str().unwrap_or("legacy"));
+        let fields = json!({
+            "usageLimitContinuationOfRunId": self.run["id"],
+            "usageLimitRecoveryRequestId": request,
+            "createdBy": "agent",
+            "creationSource": "server",
+        });
+        message(&id, "start_immediately", fields)
+    }
+
+    async fn runs(&self) -> usize {
+        list(&self.world.projection("a").await, "runs").len()
+    }
+
+    /// Dispatches the continuation twice and answers how many runs it added.
+    async fn resumed_by(&self, resume: &Value) -> usize {
+        let before = self.runs().await;
+        for _ in 0..2 {
+            self.world.dispatch(resume).await.unwrap();
+        }
+        self.runs().await - before
+    }
+
+    /// Before the reset: the sweep's command adds no run.
+    async fn too_early(&self) {
+        let fields = json!({
+            "usageLimitContinuationOfRunId": self.run["id"],
+            "creationSource": "server",
+        });
+        let early = message("early", "start_immediately", fields);
+        self.world.dispatch(&early).await.unwrap();
+        assert_eq!(self.runs().await, 1);
+    }
+
     async fn snoozed_until(&self) -> Value {
         self.world.thread("a").await["snoozedUntil"].clone()
     }
+}
+
+/// An armed thread whose reset has passed.
+async fn armed() -> Limited {
+    let limited = Limited::new(None).await;
+    limited.arm(true, false).await;
+    limited.too_early().await;
+    limited.world.advance(60_000);
+    limited
+}
+
+#[tokio::test]
+async fn resume() {
+    let limited = armed().await;
+    let resume = limited.resume().await;
+    assert_eq!(limited.resumed_by(&resume).await, 1);
+    let projection = limited.world.projection("a").await;
+    let sent = list(&projection, "messages").last().unwrap();
+    assert_eq!(sent["createdBy"], "agent");
+    assert_eq!(sent["creationSource"], "server");
+    assert_eq!(list(&projection, "runs")[1]["status"], "starting");
+}
+
+#[tokio::test]
+async fn rearm() {
+    let limited = armed().await;
+    limited.update("cancel", json!({"autoResume": false})).await;
+    let cancelled = limited.resume().await;
+    limited
+        .update("cancel-again", json!({"autoResume": false}))
+        .await;
+    assert_eq!(limited.resumed_by(&cancelled).await, 0);
+    limited.update("rearm", json!({"autoResume": true})).await;
+    assert_eq!(limited.resumed_by(&cancelled).await, 0);
+    let fresh = limited.resume().await;
+    assert_ne!(fresh["commandId"], cancelled["commandId"]);
+    assert_eq!(limited.resumed_by(&fresh).await, 1);
+}
+
+#[tokio::test]
+async fn snooze_race() {
+    let limited = armed().await;
+    let stale = limited.resume().await;
+    let wake = format_iso_millis(limited.world.clock_millis() + 60_000);
+    let snooze = on("a", "thread.snooze", json!({"snoozedUntil": wake}));
+    limited.world.dispatch(&snooze).await.unwrap();
+    assert_eq!(limited.resumed_by(&stale).await, 0);
+    limited.world.advance(60_000);
+    // The refusal asked for the recovery again, so the worker's next command has another identity.
+    let fresh = limited.resume().await;
+    assert_ne!(fresh["commandId"], stale["commandId"]);
+    assert_eq!(limited.resumed_by(&fresh).await, 1);
+}
+
+#[tokio::test]
+async fn archive() {
+    let limited = armed().await;
+    let resume = limited.resume().await;
+    let archive = on("a", "thread.archive", json!({}));
+    limited.world.dispatch(&archive).await.unwrap();
+    assert_eq!(limited.resumed_by(&resume).await, 0);
+}
+
+#[tokio::test]
+async fn replacement() {
+    let limited = armed().await;
+    let resume = limited.resume().await;
+    let projection = limited.world.projection("a").await;
+    let error = list(&projection, "turnItems")
+        .iter()
+        .find(|item| item["type"] == "error")
+        .unwrap();
+    let failure = json!({"class": "provider_error", "message": "A replacement failure."});
+    let failure = spread(&error["failure"], failure);
+    let payload = spread(error, json!({"failure": failure}));
+    let event = json!({"type": "turn-item.updated", "threadId": "a", "payload": payload});
+    limited.world.write(vec![event]).await;
+    assert_eq!(limited.resumed_by(&resume).await, 0);
 }
 
 #[tokio::test]
@@ -163,6 +293,7 @@ async fn cancel_resume_keep_snooze() {
     assert_eq!(thread["snoozedUntil"], limited.reset_at);
     assert_eq!(thread["snoozedAt"], thread["updatedAt"]);
     assert_eq!(thread["limitRecovery"]["autoResume"], false);
+    limited.too_early().await;
 }
 
 #[tokio::test]
@@ -186,6 +317,9 @@ async fn independent_patches() {
         assert_eq!(thread["limitRecovery"]["snooze"], snooze, "{id}");
         assert_eq!(thread["snoozedUntil"], limited.reset_at, "{id}");
     }
+    limited.world.advance(60_000);
+    let resume = limited.resume().await;
+    assert_eq!(limited.resumed_by(&resume).await, 1);
 }
 
 #[tokio::test]
@@ -203,6 +337,8 @@ async fn expired_snooze() {
     assert_eq!(thread["snoozedUntil"], Value::Null);
     assert_eq!(thread["limitRecovery"]["snooze"], false);
     assert_eq!(thread["limitRecovery"]["autoResume"], true);
+    let resume = limited.resume().await;
+    assert_eq!(limited.resumed_by(&resume).await, 1);
 }
 
 #[tokio::test]
