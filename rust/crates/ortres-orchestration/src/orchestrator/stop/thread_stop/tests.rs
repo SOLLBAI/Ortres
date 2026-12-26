@@ -258,6 +258,29 @@ async fn a_repeated_stop_that_changes_nothing_still_stops_the_delegated_tasks() 
     assert!(requests(&world, "third").await.is_empty());
 }
 
+/// With a provider turn to reach, each Stop asks that turn again. It writes its one request and the
+/// run whose results it dropped anew, as Node does.
+#[tokio::test]
+async fn a_repeated_stop_of_work_in_the_background_asks_its_provider_again() {
+    let world = World::new().await;
+    let run = finished(&world, "a").await;
+    delegated(&world, "a", "x").await;
+    let stop = |id: &str| on("a", "thread.stop", json!({"commandId": id}));
+    world.dispatch(&stop("first")).await.unwrap();
+    let second = world.dispatch(&stop("second")).await.unwrap();
+    let events = serde_json::to_value(&second.stored_events).unwrap();
+    let events = events.as_array().unwrap().iter();
+    let types: Vec<&Value> = events.map(|stored| &stored["event"]["type"]).collect();
+    assert_eq!(types, ["turn-item.updated", "run.updated"]);
+    let after = world.projection("a").await;
+    let requested = items(&after, "run_interrupt_request");
+    assert_eq!(requested.len(), 1);
+    assert_eq!(requested[0]["runId"], run["id"]);
+    let asked = requests(&world, "second").await;
+    let types: Vec<&Value> = asked.iter().map(|request| &request["type"]).collect();
+    assert_eq!(types, ["delegated-tasks.stop", "provider-turn.interrupt"]);
+}
+
 #[tokio::test]
 async fn ends_an_idle_threads_watches_and_accepts_a_thread_with_nothing_to_stop() {
     let world = World::new().await;
