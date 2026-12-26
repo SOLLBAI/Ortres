@@ -218,10 +218,11 @@ impl Orchestrator {
             self.refuse_stale_limit_recovery(command, thread, &now)
                 .await?;
         }
-        if command.get("linkedPullRequest").is_some() {
-            return Err(unported(command, "canonicalizeGitCafePullRequestUrl"));
+        let mut updated = updated_metadata(command, thread, &now);
+        if let Some(linked) = command.get("linkedPullRequest") {
+            let changes = self.replaced_linked_pull_request(thread, linked, &now);
+            updated = spread(&updated, changes);
         }
-        let updated = updated_metadata(command, thread, &now);
         self.emit_updated_thread(
             command,
             &UpdatedThread {

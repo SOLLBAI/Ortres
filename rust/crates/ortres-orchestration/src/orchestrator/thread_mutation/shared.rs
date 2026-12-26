@@ -3,6 +3,11 @@
 use ortres_shared::date_parse::date_parse;
 use ortres_store::payload_scalars::format_iso_millis;
 
+use ortres_store::thread_pull_requests::{
+    ThreadPullRequestKeySource, normalize_thread_pull_request_key, thread_pull_request_keys_equal,
+    thread_pull_requests_of, visible_thread_pull_requests,
+};
+
 use crate::orchestrator::prelude::*;
 
 /// Why a command detaches the live sessions of its thread.
@@ -211,5 +216,121 @@ impl Orchestrator {
                 available_at: None,
             });
         }
+    }
+}
+
+/// The pull request `command` names, the thread's links, and where among them it is.
+pub(super) struct NamedLink {
+    pub key: Value,
+    pub links: Vec<Value>,
+    pub existing: Option<usize>,
+}
+
+impl Orchestrator {
+    pub(super) fn named_pull_request_link(&self, command: &Value, thread: &Value) -> NamedLink {
+        let hosts = self.services.change_request_hosts.as_ref();
+        let key =
+            normalize_thread_pull_request_key(hosts, &ThreadPullRequestKeySource::from(command));
+        let key = json!({"host": key.host, "repository": key.repository, "number": key.number});
+        let links = thread_pull_requests_of(hosts, thread);
+        let existing = links
+            .iter()
+            .position(|link| thread_pull_request_keys_equal(hosts, link, &key));
+        NamedLink {
+            key,
+            links,
+            existing,
+        }
+    }
+
+    /// `legacyThreadPullRequestKey`: a thread with only the legacy field reads as one link under it.
+    pub(super) fn legacy_pull_request_key(&self, linked: &Value) -> Value {
+        let hosts = self.services.change_request_hosts.as_ref();
+        thread_pull_requests_of(hosts, &json!({ "linkedPullRequest": linked }))
+            .into_iter()
+            .next()
+            .unwrap_or_default()
+    }
+
+    /// Where among `links` the pull request of `key` is shown.
+    pub(super) fn watched_link(&self, links: &[Value], key: &Value) -> Option<usize> {
+        let hosts = self.services.change_request_hosts.as_ref();
+        links.iter().position(|link| {
+            text(link, "source") != Some("stack-dismissed")
+                && thread_pull_request_keys_equal(hosts, link, key)
+        })
+    }
+
+    /// `thread` with `pull_requests`, keeping its `linkedPullRequest` while one of them shows it.
+    pub(super) fn with_pull_requests(&self, thread: &Value, pull_requests: Vec<Value>) -> Value {
+        let hosts = self.services.change_request_hosts.as_ref();
+        let linked = &thread["linkedPullRequest"];
+        let shown = !linked.is_null() && {
+            let key = self.legacy_pull_request_key(linked);
+            visible_thread_pull_requests(&pull_requests)
+                .iter()
+                .any(|link| thread_pull_request_keys_equal(hosts, link, &key))
+        };
+        let linked = if shown { linked.clone() } else { Value::Null };
+        spread(
+            thread,
+            json!({"pullRequests": pull_requests, "linkedPullRequest": linked}),
+        )
+    }
+
+    /// The `linkedPullRequest` of a metadata update or a branch sync, which replaces the link the
+    /// thread's old one stood for.
+    pub(super) fn replaced_linked_pull_request(
+        &self,
+        thread: &Value,
+        linked: &Value,
+        now: &str,
+    ) -> Value {
+        let hosts = self.services.change_request_hosts.as_ref();
+        let old = &thread["linkedPullRequest"];
+        let replaced: Vec<Value> = [old, linked]
+            .into_iter()
+            .filter(|linked| !linked.is_null())
+            .map(|linked| self.legacy_pull_request_key(linked))
+            .collect();
+        let mut pull_requests = thread_pull_requests_of(hosts, thread);
+        pull_requests.retain(|link| {
+            !replaced
+                .iter()
+                .any(|key| thread_pull_request_keys_equal(hosts, link, key))
+        });
+        if !linked.is_null() {
+            let canonical = &self.services.canonicalize_git_cafe_pull_request_url;
+            pull_requests.push(legacy_pull_request_link(
+                hosts,
+                |url| canonical(url),
+                thread,
+                linked,
+                now,
+            ));
+        }
+        json!({"linkedPullRequest": linked, "pullRequests": pull_requests})
+    }
+
+    /// Emits the one link a sync changed, rather than the thread.
+    pub(super) fn emit_pull_request_link_updated(
+        &self,
+        command: &Value,
+        thread: &Value,
+        link: &Value,
+        now: &str,
+        events: &mut Events,
+    ) {
+        self.emit(
+            events,
+            command,
+            json!({
+                "type": "thread.pull-request-link-updated",
+                "threadId": command["threadId"],
+                "providerInstanceId": thread["providerInstanceId"],
+                "occurredAt": now,
+                "payload": link,
+            }),
+        );
     }
 }
