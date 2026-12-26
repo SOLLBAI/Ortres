@@ -109,6 +109,12 @@ pub struct RepositoryFailure {
     pub cause: Option<Value>,
 }
 
+impl From<SourceControlRepositoryError> for RepositoryFailure {
+    fn from(error: SourceControlRepositoryError) -> Self {
+        Self { error, cause: None }
+    }
+}
+
 impl fmt::Display for RepositoryFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.error.fmt(formatter)
@@ -182,7 +188,7 @@ pub(super) fn to_repository_info(
 }
 
 /// Redact credentials from client clone snapshots; git still receives them.
-pub(super) fn redact_remote_url(remote_url: &str) -> String {
+pub(crate) fn redact_remote_url(remote_url: &str) -> String {
     let Ok(mut url) = Url::parse(remote_url) else {
         return remote_url.to_owned();
     };
@@ -206,14 +212,14 @@ fn pattern(source: &str) -> Option<Regex> {
 
 /// Userinfo can contain `@`; remove through the last one before the host boundary.
 static URL_WITH_USERINFO: LazyLock<Option<Regex>> =
-    LazyLock::new(|| pattern(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/?#]+@"));
+    LazyLock::new(|| pattern(r"(?i)(?-u:\b)([a-z][a-z0-9+.-]*://)[^\s/?#]+@"));
 // Git leaves quotes inside query tokens unescaped; consume through the closing quote.
 static SINGLE_QUOTED_URL_QUERY: LazyLock<Option<Regex>> =
     LazyLock::new(|| pattern(r"(?i)'([a-z][a-z0-9+.-]*://[^\s?]*)\?.*'([\s:]|$)"));
 static DOUBLE_QUOTED_URL_QUERY: LazyLock<Option<Regex>> =
     LazyLock::new(|| pattern(r#"(?i)"([a-z][a-z0-9+.-]*://[^\s?]*)\?.*"([\s:]|$)"#));
 static URL_QUERY: LazyLock<Option<Regex>> =
-    LazyLock::new(|| pattern(r"(?i)\b([a-z][a-z0-9+.-]*://[^\s?]*)\?[^\s]*"));
+    LazyLock::new(|| pattern(r"(?i)(?-u:\b)([a-z][a-z0-9+.-]*://[^\s?]*)\?[^\s]*"));
 static PATHLESS_QUERY: LazyLock<Option<Regex>> =
     LazyLock::new(|| pattern(r"(?i)^([a-z][a-z0-9+.-]*://[^/?#]+)\?"));
 
@@ -301,7 +307,7 @@ pub struct LookupInput {
     pub cwd: Option<String>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct CloneInput {
     pub provider: Option<String>,
     pub repository: Option<String>,

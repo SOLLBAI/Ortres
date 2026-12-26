@@ -1,14 +1,95 @@
 #![allow(dead_code)]
 
 //! Port of what the server reads from `packages/shared/src/usageLimits.ts`: which hub accounts
-//! serve a model, and which Antigravity quota meters it.
+//! serve a model, which Antigravity quota meters it, and which used-up window blocks it.
 
 use std::collections::HashSet;
 
 use serde_json::Value;
 
+use crate::date_parse::date_parse;
+
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
+}
+
+/// The first of `prefixes` that `text` starts with, before a dash.
+fn dashed_prefix<'a>(text: &str, prefixes: &[&'a str]) -> Option<&'a str> {
+    let starts = |prefix: &&str| {
+        text.strip_prefix(*prefix)
+            .is_some_and(|rest| rest.starts_with('-'))
+    };
+    prefixes.iter().copied().find(|prefix| starts(prefix))
+}
+
+/// `exhaustedUsageWindow`: the used-up usage window of a `ServerProvider` that blocks `model`, or
+/// any used-up window without a model. `now` is in milliseconds since the epoch.
+pub fn exhausted_usage_window<'a>(
+    provider: Option<&'a Value>,
+    now: i64,
+    model: Option<&str>,
+) -> Option<&'a Value> {
+    let provider = provider?;
+    let windows = provider.get("usageLimits")?.get("windows")?.as_array()?;
+    let id = |window: &'a Value| text(window, "id").unwrap_or_default();
+    // A window without the list meters every model.
+    let meters = |window: &Value, key: &str, value: &str| {
+        let listed = window.get(key).and_then(Value::as_array);
+        listed.is_none_or(|listed| listed.iter().any(|entry| entry == value))
+    };
+    let mut exhausted = windows.iter().filter(|window| {
+        let used = window.get("usedPercent").and_then(Value::as_f64);
+        let resets_at = text(window, "resetsAt").and_then(date_parse);
+        used.unwrap_or(0.0) >= 100.0
+            && model.is_none_or(|model| {
+                let provider_id = model.split('/').next().unwrap_or_default();
+                meters(window, "modelIds", model) && meters(window, "providerIds", provider_id)
+            })
+            && resets_at.is_none_or(|resets_at| resets_at > now)
+    });
+    let Some(model) = model else {
+        return exhausted.next();
+    };
+    match text(provider, "driver") {
+        Some("cursor") => {
+            let exhausted: Vec<&Value> = exhausted.collect();
+            let find = |wanted: &str| {
+                exhausted
+                    .iter()
+                    .copied()
+                    .find(|window| id(window) == wanted)
+            };
+            let on_cursor_models = ["auto", "default", "grok", "composer"]
+                .iter()
+                .any(|prefix| model.starts_with(prefix));
+            if on_cursor_models {
+                find("autoPercentUsed")?;
+            }
+            find("apiPercentUsed")
+        }
+        Some("antigravity") => {
+            let family = dashed_prefix(model, &["gemini", "claude", "gpt"]);
+            exhausted.find(|window| {
+                let pool = dashed_prefix(id(window), &["gemini", "claude", "gpt", "3p"]);
+                match (pool, family) {
+                    (None, _) | (_, None) => true,
+                    (Some("3p"), Some(family)) => family == "claude" || family == "gpt",
+                    (Some(pool), Some(family)) => pool == family,
+                }
+            })
+        }
+        Some("codex") => {
+            // Seat-based plans spend credits only past their plan windows, so the credit cap
+            // blocks only plans without them.
+            let has_plan_windows = windows
+                .iter()
+                .any(|window| matches!(id(window), "primary" | "secondary"));
+            exhausted.find(|window| id(window) != "individual" || !has_plan_windows)
+        }
+        Some("opencode") => exhausted
+            .find(|window| !id(window).starts_with("go_") || model.starts_with("opencode-go/")),
+        _ => exhausted.next(),
+    }
 }
 
 /// `antigravityQuotaFamily`. Antigravity meters Gemini Argon, Gemini Carbon, other Gemini, and
@@ -138,6 +219,196 @@ mod tests {
                 expected,
                 "{window} {model:?}"
             );
+        }
+    }
+
+    /// `Date.parse("2026-09-03T12:00:00.000Z")`.
+    const NOW: i64 = 1_788_436_800_000;
+
+    /// A provider whose windows with these ids are used up until two hours after `NOW`.
+    fn exhausted(driver: &str, ids: &[&str], extra: &Value) -> Value {
+        let windows: Vec<Value> = ids
+            .iter()
+            .map(|id| {
+                let mut window = json!({
+                    "id": id,
+                    "kind": "session",
+                    "label": "Session",
+                    "usedPercent": 100,
+                    "windowDurationMins": 300,
+                    "resetsAt": "2026-09-03T14:00:00.000Z",
+                });
+                for (key, value) in extra.as_object().into_iter().flatten() {
+                    window[key] = value.clone();
+                }
+                window
+            })
+            .collect();
+        json!({ "driver": driver, "usageLimits": { "windows": windows } })
+    }
+
+    // packages/shared/src/usageLimits.test.ts:118
+    #[test]
+    fn treats_an_unknown_reset_as_exhausted() {
+        let invalid = exhausted("codex", &["five_hour"], &json!({ "resetsAt": "invalid" }));
+        let missing = json!({
+            "driver": "codex",
+            "usageLimits": { "windows": [{ "id": "five_hour", "usedPercent": 100 }] },
+        });
+        for provider in [invalid, missing] {
+            assert!(exhausted_usage_window(Some(&provider), NOW, None).is_some());
+        }
+    }
+
+    #[test]
+    fn a_window_blocks_only_while_it_is_used_up() {
+        let provider = exhausted("codex", &["five_hour"], &json!({}));
+        fn blocks(provider: &Value, now: i64) -> Option<&Value> {
+            exhausted_usage_window(Some(provider), now, None)
+        }
+        let resets_at = NOW + 2 * 3_600_000;
+        assert_eq!(
+            blocks(&provider, NOW),
+            Some(&provider["usageLimits"]["windows"][0])
+        );
+        assert!(blocks(&provider, resets_at - 1).is_some());
+        assert!(blocks(&provider, resets_at).is_none());
+        let part = exhausted("codex", &["five_hour"], &json!({ "usedPercent": 99.9 }));
+        assert!(blocks(&part, NOW).is_none());
+        assert!(blocks(&json!({ "driver": "codex" }), NOW).is_none());
+        assert!(exhausted_usage_window(None, NOW, None).is_none());
+    }
+
+    // packages/shared/src/usageLimits.test.ts:131, without `resolveNewThreadModelSelection`,
+    // which only the clients call.
+    #[test]
+    fn matches_pools_to_models() {
+        let every = json!({});
+        let limited = json!({ "modelIds": ["opencode/limited"] });
+        let second = json!({ "modelIds": ["opencode/limited", "opencode/second"] });
+        let none = json!({ "modelIds": [] });
+        let custom = json!({ "providerIds": ["opencode", "console-custom"] });
+        let no_provider = json!({ "providerIds": [] });
+        for (driver, ids, model, expected, extra) in [
+            (
+                "cursor",
+                &["autoPercentUsed"][..],
+                "claude-opus-5-5",
+                false,
+                &every,
+            ),
+            (
+                "cursor",
+                &["autoPercentUsed"],
+                "composer-2.5",
+                false,
+                &every,
+            ),
+            (
+                "cursor",
+                &["autoPercentUsed", "apiPercentUsed"],
+                "composer-2.5",
+                true,
+                &every,
+            ),
+            (
+                "antigravity",
+                &["gemini-weekly"],
+                "claude-opus-5-5",
+                false,
+                &every,
+            ),
+            (
+                "antigravity",
+                &["3p-weekly"],
+                "claude-opus-5-5",
+                true,
+                &every,
+            ),
+            (
+                "antigravity",
+                &["gemini-weekly"],
+                "antigravity-default",
+                true,
+                &every,
+            ),
+            ("codex", &["individual"], "gpt-5.5", true, &every),
+            (
+                "opencode",
+                &["go_weekly"],
+                "opencode/big-pickle",
+                false,
+                &every,
+            ),
+            (
+                "opencode",
+                &["go_weekly"],
+                "opencode-go/big-pickle",
+                true,
+                &every,
+            ),
+            (
+                "opencode",
+                &["budget_model"],
+                "opencode/other",
+                false,
+                &limited,
+            ),
+            (
+                "opencode",
+                &["budget_model"],
+                "opencode/limited",
+                true,
+                &limited,
+            ),
+            ("opencode", &["budget_set"], "other/model", false, &second),
+            (
+                "opencode",
+                &["budget_set"],
+                "opencode/second",
+                true,
+                &second,
+            ),
+            (
+                "opencode",
+                &["budget_empty"],
+                "opencode/other",
+                false,
+                &none,
+            ),
+            (
+                "opencode",
+                &["budget_all"],
+                "anthropic/claude",
+                false,
+                &custom,
+            ),
+            (
+                "opencode",
+                &["budget_all"],
+                "opencode-go/model",
+                false,
+                &custom,
+            ),
+            ("opencode", &["budget_all"], "opencode/model", true, &custom),
+            (
+                "opencode",
+                &["budget_all"],
+                "console-custom/model",
+                true,
+                &custom,
+            ),
+            (
+                "opencode",
+                &["budget_all"],
+                "opencode/model",
+                false,
+                &no_provider,
+            ),
+        ] {
+            let provider = exhausted(driver, ids, extra);
+            let window = exhausted_usage_window(Some(&provider), NOW, Some(model));
+            assert_eq!(window.is_some(), expected, "{driver} {ids:?} {model}");
         }
     }
 

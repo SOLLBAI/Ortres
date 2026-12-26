@@ -259,7 +259,11 @@ fn public_key_bytes_from_jwk(jwk: &DpopPublicJwk) -> Option<[u8; 65]> {
 /// @noble/curves 1.9: any signature or key that does not parse, a point off the curve, or
 /// an `r`/`s` outside `[1, n)` is `false`. High-S signatures are accepted, as `lowS` is
 /// not set there.
-fn verify_es256(signature: &[u8], signature_input_hash: &[u8; 32], public_key: &[u8]) -> bool {
+pub(crate) fn verify_es256(
+    signature: &[u8],
+    signature_input_hash: &[u8; 32],
+    public_key: &[u8],
+) -> bool {
     let Ok(signature) = Signature::from_slice(signature) else {
         return false;
     };

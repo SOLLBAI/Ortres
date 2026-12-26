@@ -226,6 +226,8 @@ pub fn codex_usage_limit_reset_at(snapshot: Option<&Value>) -> Option<String> {
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use ortres_provider::codex_app_server::errors::CodexAppServerRequestError;
+    use ortres_shared::date_parse::date_parse;
+    use ortres_shared::usage_limits::exhausted_usage_window;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -302,10 +304,10 @@ mod tests {
         assert_eq!(update_windows(&snapshot, None), windows);
     }
 
-    // apps/server/src/provider/codexUsageLimits.test.ts:47. `exhaustedUsageWindow` is not ported,
-    // so this checks the windows it decides from.
+    // apps/server/src/provider/codexUsageLimits.test.ts:47
     #[test]
-    fn a_zero_credit_cap_keeps_the_plan_windows_beside_it() {
+    fn keeps_a_seat_based_workspace_with_a_zero_credit_cap_usable_while_its_plan_windows_have_room()
+    {
         let snapshot = json!({
             "limitId": "codex",
             "planType": "team",
@@ -314,7 +316,14 @@ mod tests {
             "secondary": { "usedPercent": 14, "resetsAt": 1_784_500_000, "windowDurationMins": 10080 },
             "individualLimit": { "remainingPercent": 0, "resetsAt": 1_796_083_200 },
         });
-        let used: Vec<_> = limits(&snapshot, &Value::Null)
+        let usage_limits = limits(&snapshot, &Value::Null);
+        let provider = json!({ "driver": "codex", "usageLimits": usage_limits });
+        let now = date_parse(CHECKED_AT).unwrap();
+        assert_eq!(
+            exhausted_usage_window(Some(&provider), now, Some("gpt-6.1-sol")),
+            None
+        );
+        let used: Vec<_> = usage_limits
             .windows
             .into_iter()
             .map(|window| (window.id, window.used_percent))
