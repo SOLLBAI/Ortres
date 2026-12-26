@@ -13,10 +13,10 @@
     "apps/server/src/serverSettings.ts": ["exports"],
     "packages/shared/src/socketE2ee.ts": ["exports"],
     "packages/source-control-github/src/server/GitHubAppSignIn.ts": ["exports"],
+    // Ours: `composerLabel` is used in its own file only. That file's browser test fails on main, so the push hook refuses a change to it.
+    "apps/web/src/components/agentsWorkspace/ModelPicker.tsx": ["exports"],
     // Ours, and changed by an open pull request: `openTakeover` and `providerAccessBlocked` are used
     // in their own file only. Drop the exports and these lines once it has merged.
-    // `composerLabel`: its file's browser test fails on main, so the push hook refuses a change to it.
-    "apps/web/src/components/agentsWorkspace/ModelPicker.tsx": ["exports"],
     "apps/web/src/components/agentsWorkspace/groupChat.ts": ["exports"],
     "apps/web/src/components/agentsWorkspace/stoppedRecovery.ts": ["exports"],
   },
