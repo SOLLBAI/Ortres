@@ -3289,7 +3289,15 @@ export const layerWsRpc = (
                 });
               }
               // Clone projects precede their files; clients retry asset URLs after clone completion.
-              const clone = yield* projectCloneTracker.get(project.value.projectId);
+              const clone = yield* projectCloneTracker.get(project.value.projectId).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new AssetWorkspaceContextResolutionError({
+                      resource: input.resource,
+                      cause,
+                    }),
+                ),
+              );
               return yield* issueAssetUrl({
                 resource: input.resource,
                 ...(project.value.faviconPath

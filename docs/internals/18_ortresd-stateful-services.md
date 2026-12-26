@@ -39,6 +39,14 @@ cross-process lock, so ortresd holds Node's while a shell starts, and gives it b
 restores a worktree. The thread's turn is kept meanwhile, so no other launch or close of the thread
 comes between the restore and the start.
 
+Project clones moved as a whole too, but ortresd can only hold them when it has git and may read the
+hosts' settings. It settles that once per run, before the first client, and Node's
+`ProjectCloneTracker` asks it on every call
+([OrtresdProjectClones.ts](../../apps/server/src/ortresd/OrtresdProjectClones.ts)), so the list of
+clones is never split. A clone from a host whose secrets only Node can read is prepared in Node and
+then run in ortresd. A missing answer never counts as "no clone", since a thread would start in half
+a checkout, and Node keeps asking until a deleted project's clone has stopped.
+
 When a service is shared, the first task is the ownership decision, not the RPC handler. Either
 the whole service moves to Rust (and Node consumers are migrated or call Rust over an internal
 channel, as `VcsStatusBroadcaster` does), or the RPCs stay forwarded until the service moves.
@@ -92,14 +100,14 @@ helpers, preview session/page helpers, device action/hub helpers, local engine a
 monitor model/binary/native monitor client. Service migrations follow dependencies that already
 freeze state ownership:
 
-| Service | Must follow |
-|---|---|
-| Resource monitor | native monitor client and model/history ports; desktop channel design for headless |
-| Local engines | settings write ownership (C16) |
-| Preview | CDP decision; PortDiscovery needs terminal/agent process registration |
-| Devices | secret resolution (C15), settings (C16), MCP device toolkit (C23) |
-| Peer links | auth/session and secret store (C15), orchestration writes (C3/C18), MCP endpoint (C23) |
-| Cloud relay | relay client, ledger and `CloudLink` lifecycle moved together |
+| Service          | Must follow                                                                            |
+| ---------------- | -------------------------------------------------------------------------------------- |
+| Resource monitor | native monitor client and model/history ports; desktop channel design for headless     |
+| Local engines    | settings write ownership (C16)                                                         |
+| Preview          | CDP decision; PortDiscovery needs terminal/agent process registration                  |
+| Devices          | secret resolution (C15), settings (C16), MCP device toolkit (C23)                      |
+| Peer links       | auth/session and secret store (C15), orchestration writes (C3/C18), MCP endpoint (C23) |
+| Cloud relay      | relay client, ledger and `CloudLink` lifecycle moved together                          |
 
 The per-method R issues are the implementation checklist once a service's owner is settled; they
 are not safe to hand out before that decision.

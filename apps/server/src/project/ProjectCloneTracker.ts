@@ -49,7 +49,10 @@ export class ProjectCloneTracker extends Context.Service<
     readonly retry: (projectId: ProjectId) => Effect.Effect<boolean, SourceControlRepositoryError>;
     /** Stops tracking, interrupts any running clone and removes unfinished checkouts. */
     readonly discard: (projectId: ProjectId) => Effect.Effect<void>;
-    readonly get: (projectId: ProjectId) => Effect.Effect<ProjectCloneSnapshot | null>;
+    /** `null` only when there is no clone; it fails when that cannot be known. */
+    readonly get: (
+      projectId: ProjectId,
+    ) => Effect.Effect<ProjectCloneSnapshot | null, OrchestrationDispatchCommandError>;
     readonly stream: Stream.Stream<ReadonlyArray<ProjectCloneSnapshot>>;
   }
 >()("ortres/project/ProjectCloneTracker") {}
@@ -373,7 +376,7 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const get: ProjectCloneTracker["Service"]["get"] = (projectId) =>
+  const get = (projectId: ProjectId) =>
     Ref.get(clones).pipe(Effect.map((current) => current.get(projectId)?.snapshot ?? null));
 
   const cancel: ProjectCloneTracker["Service"]["cancel"] = Effect.fn("ProjectCloneTracker.cancel")(

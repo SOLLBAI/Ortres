@@ -1,13 +1,22 @@
-import { CommandId, ProjectId } from "@ortres/contracts";
+import { CommandId, OrchestrationDispatchCommandError, ProjectId } from "@ortres/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
+import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import * as OrtresdInternal from "./OrtresdInternal.ts";
+import { wireInput } from "./OrtresdTables.ts";
 
 const Create = Schema.Struct({
   projectId: ProjectId,
@@ -83,12 +92,13 @@ export const layerRegister = Layer.effectDiscard(
           })
           .pipe(
             Effect.as<CloneProjectCreated>({ status: "created" }),
-            Effect.catchTag("ProjectConflictError", (error) =>
-              Effect.succeed<CloneProjectCreated>({
-                status: "conflict",
-                conflictingProjectId: error.conflictingProjectId,
-              }),
-            ),
+            Effect.catchTags({
+              ProjectConflictError: (error) =>
+                Effect.succeed<CloneProjectCreated>({
+                  status: "conflict",
+                  conflictingProjectId: error.conflictingProjectId,
+                }),
+            }),
             Effect.orDie,
           ),
       done: (input) =>
@@ -137,3 +147,119 @@ export const makeHandlers = Effect.gen(function* () {
     sourceControlPublished: handler(Published, (projects, input) => projects.published(input)),
   };
 });
+
+const DISCARD_AGAIN_AFTER = "1 second";
+
+/**
+ * `ProjectCloneTracker` over ortresd's, or this server's own when ortresd leaves the clones to it.
+ * ortresd settles that once per run, before it takes the first client, so all clones of a run are
+ * in one list. A missing answer is never "no clone": a thread would start in half a checkout.
+ */
+const makeTracker = Effect.gen(function* () {
+  const ortresd = yield* OrtresdInternal.OrtresdInternal;
+  const own = yield* ProjectCloneTracker.make;
+  const repositories = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+  const scope = yield* Effect.scope;
+
+  /** `None` when the clones are this server's. */
+  const ask = <A, E>(there: Effect.Effect<A, E>) =>
+    there.pipe(
+      Effect.asSome,
+      Effect.catchCauseIf(
+        (cause) => OrtresdInternal.isDeferral(cause),
+        () => Effect.succeedNone,
+      ),
+    );
+  const get = (projectId: ProjectId) =>
+    ask(ortresd["internal.projectClones.get"]({ projectId })).pipe(
+      Effect.mapError(
+        (cause) =>
+          new OrchestrationDispatchCommandError({
+            message: "Could not check whether the repository is still being cloned. Try again.",
+            cause,
+          }),
+      ),
+    );
+
+  return ProjectCloneTracker.ProjectCloneTracker.of({
+    // Prepared here: ortresd passes on the start whose hosts keep their secrets in this server.
+    start: Effect.fn("OrtresdProjectClones.start")(function* (input, hooks) {
+      if (Option.isNone(yield* get(input.projectId))) return yield* own.start(input, hooks);
+      const prepared = yield* repositories.prepareClone(input);
+      const { remoteUrl: _, ...request } = input;
+      return yield* ortresd["internal.projectClones.start"]({
+        input: wireInput(request),
+        prepared: { ...prepared, cloneUrl: Redacted.make(prepared.cloneUrl) },
+      }).pipe(
+        Effect.catchTags({
+          RpcClientError: (cause) =>
+            new OrchestrationDispatchCommandError({
+              message:
+                "Could not confirm that the clone started. Check the project before trying again.",
+              cause,
+            }),
+        }),
+      );
+    }),
+    cancel: Effect.fn("OrtresdProjectClones.cancel")(function* (projectId) {
+      const cancelled = yield* ask(ortresd["internal.projectClones.cancel"]({ projectId })).pipe(
+        Effect.orDie,
+      );
+      return Option.isSome(cancelled) ? cancelled.value : yield* own.cancel(projectId);
+    }),
+    retry: Effect.fn("OrtresdProjectClones.retry")(function* (projectId) {
+      const retried = yield* ask(ortresd["internal.projectClones.retry"]({ projectId })).pipe(
+        Effect.catchTags({ RpcClientError: (error) => Effect.die(error) }),
+      );
+      return Option.isSome(retried) ? retried.value : yield* own.retry(projectId);
+    }),
+    // The project is already deleted: its clone must stop however long the connection is lost.
+    discard: Effect.fn("OrtresdProjectClones.discard")(function* (projectId) {
+      const discard = ask(ortresd["internal.projectClones.discard"]({ projectId }));
+      const discarded = yield* discard.pipe(
+        Effect.catchTags({
+          RpcClientError: (cause) =>
+            Effect.logWarning(
+              "ortresd did not answer for a deleted project's clone; asking again",
+              {
+                cause,
+              },
+            ).pipe(
+              Effect.andThen(
+                discard.pipe(
+                  Effect.retry(Schedule.spaced(DISCARD_AGAIN_AFTER)),
+                  Effect.ignoreCause({ log: true }),
+                  Effect.forkIn(scope),
+                ),
+              ),
+              Effect.as(Option.some(null)),
+            ),
+        }),
+      );
+      if (Option.isNone(discarded)) yield* own.discard(projectId);
+    }),
+    get: Effect.fn("OrtresdProjectClones.get")(function* (projectId) {
+      const clone = yield* get(projectId);
+      return Option.isSome(clone) ? clone.value : yield* own.get(projectId);
+    }),
+    stream: ortresd["internal.projectClones.subscribe"]().pipe(
+      Stream.catchCause((cause) =>
+        OrtresdInternal.isDeferral(cause) ? own.stream : Stream.die(Cause.squash(cause)),
+      ),
+    ),
+  });
+});
+
+/** @public */
+export const layerTrackerProxy = Layer.effect(ProjectCloneTracker.ProjectCloneTracker, makeTracker);
+
+/** The clones in ortresd when it started this server, and here otherwise. */
+export const layerTracker = Layer.unwrap(
+  Effect.map(
+    OrtresdInternal.OrtresdInternalConfig,
+    Option.match({
+      onNone: () => ProjectCloneTracker.layer,
+      onSome: () => layerTrackerProxy.pipe(Layer.provide(OrtresdInternal.layerFromConfig)),
+    }),
+  ),
+);
