@@ -1,9 +1,7 @@
 #![allow(dead_code)]
 
-//! Port of `apps/server/src/inference/LocalEngineManager.ts`: local inference engines that outlive
-//! a request, with their logs. The running engines live here in memory, so ortresd answers all
-//! `localEngines.*` methods or none. Statuses, models and launch configurations are the JSON of
-//! their contracts.
+//! Local inference engines that outlive a request, with their logs. Node has no implementation of
+//! its own. Statuses, models and launch configurations are the JSON of their contracts.
 
 mod command;
 mod control;

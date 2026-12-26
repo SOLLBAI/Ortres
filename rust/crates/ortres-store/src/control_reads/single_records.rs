@@ -22,7 +22,7 @@ use crate::turn_item_payload::{Fail, decode_turn_item_payload};
 type Read<T> = Result<T, ControlReadError>;
 
 /// The decoded `payload_json` rows of a statement about one thread.
-fn rows<P: Into<ProjectionPayload>>(
+pub(super) fn rows<P: Into<ProjectionPayload>>(
     connection: &Connection,
     thread_id: &str,
     sql: &str,
@@ -41,7 +41,7 @@ fn rows<P: Into<ProjectionPayload>>(
 }
 
 /// The one row a key names, or `None`.
-fn one<P: Into<ProjectionPayload>>(
+pub(super) fn one<P: Into<ProjectionPayload>>(
     connection: &Connection,
     thread_id: &str,
     sql: &str,

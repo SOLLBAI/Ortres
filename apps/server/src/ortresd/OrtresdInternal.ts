@@ -272,7 +272,7 @@ const sessionCall = <const Name extends string, Success extends Schema.Top>(
  * The ACP Registry adapters in ortresd (rust/crates/ortresd/src/acp_registry_routes.rs). `connect`
  * comes first; the end of its stream stops every session.
  */
-export class OrtresdAcpRegistryRpcs extends RpcGroup.make(
+class OrtresdAcpRegistryRpcs extends RpcGroup.make(
   Rpc.make("internal.acpRegistry.connect", {
     payload: {
       paths: Schema.Struct({

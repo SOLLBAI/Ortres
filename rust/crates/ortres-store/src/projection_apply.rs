@@ -318,7 +318,7 @@ fn upsert_stored_thread(connection: &Connection, stored: &StoredThread<'_>) -> A
 }
 
 /// `isQueuedProviderThreadPlaceholder`.
-fn is_queued_provider_thread_placeholder(provider_thread: &Value) -> bool {
+pub fn is_queued_provider_thread_placeholder(provider_thread: &Value) -> bool {
     text(provider_thread, "status") == "not_loaded"
         && ["firstRunOrdinal", "nativeThreadRef", "providerSessionId"]
             .iter()
@@ -334,7 +334,7 @@ fn background_tasks(provider_thread: &Value) -> &[Value] {
 
 /// `attributePendingBackgroundTasks`: adapters resend whole rosters without runs, so a task
 /// keeps the run it first appeared under.
-fn attribute_pending_background_tasks(
+pub fn attribute_pending_background_tasks(
     mut next: Value,
     previous: Option<&Value>,
     run_id: Option<&Value>,

@@ -49,7 +49,7 @@ pub fn is_runtime_policy_above_ceiling_error(error: &RuntimePolicyV2Error) -> bo
 }
 
 /// `managedRuntimeModeCeilingMessage`.
-fn ceiling_message(organization: &str, ceiling: RuntimeMode) -> String {
+pub(crate) fn ceiling_message(organization: &str, ceiling: RuntimeMode) -> String {
     let label = match ceiling {
         RuntimeMode::ApprovalRequired => "Supervised",
         RuntimeMode::AutoAcceptEdits => "Auto-accept edits",

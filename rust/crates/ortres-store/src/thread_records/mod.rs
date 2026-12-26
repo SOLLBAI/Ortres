@@ -9,6 +9,7 @@
 //!
 //! Nothing calls this in production: Node still owns the tables.
 
+mod command_reads;
 pub mod deletion;
 pub mod providers;
 pub mod records;
@@ -25,6 +26,7 @@ use crate::projection_run_payloads::{
     ProjectionPayload, decode_message_payload, decode_node_payload, decode_plan_payload,
     decode_run_attempt_payload, decode_run_payload, decode_subagent_payload,
 };
+pub use command_reads::{is_shown_user_message_item, run_ran_after};
 
 /// `ProjectionRecordField`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
