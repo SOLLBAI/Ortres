@@ -47,6 +47,7 @@ mod policy {
 }
 mod mcp {
     pub mod mcp_invocation_context;
+    pub mod mcp_session_registry;
     pub mod preview_automation_broker;
 }
 mod environment {
@@ -151,6 +152,8 @@ mod git_pull_run;
 mod git_ref_run;
 mod git_switch_ref;
 mod git_switch_ref_run;
+#[path = "git/git_workflow_service.rs"]
+mod git_workflow_service;
 mod git_worktree_add;
 mod git_worktree_remove;
 mod git_worktree_run;
@@ -224,6 +227,7 @@ mod spawn_worker;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
+    pub mod managed_project_folders;
     pub mod project_clone_git;
     pub mod project_clone_node;
     pub mod project_clone_rpc;
@@ -232,7 +236,9 @@ mod project {
     pub mod project_enrichment_service;
     pub mod project_favicon_resolver;
     pub mod project_publish_git;
+    pub mod project_service;
     pub mod repository_identity;
+    pub mod run_finalization_projects;
     #[path = "t3_project_file_loader.rs"]
     pub mod t3_project_file_loader;
     pub mod worktree_container;
@@ -272,6 +278,8 @@ mod provider {
     pub mod claude_usage_limits;
     #[path = "codex_auth_callback_page.rs"]
     pub mod codex_auth_callback_page;
+    #[path = "codex_chat_gpt_auth/mod.rs"]
+    pub mod codex_chat_gpt_auth;
     #[path = "codex_managed_token_protocol.rs"]
     pub mod codex_managed_token_protocol;
     #[path = "codex_model_catalog.rs"]
@@ -426,6 +434,8 @@ mod speech {
 mod checkout_cloner;
 #[path = "usage/codex_usage_history.rs"]
 mod codex_usage_history;
+#[path = "environment/direct_endpoints.rs"]
+mod direct_endpoints;
 #[path = "vcs/remove_empty_directory.rs"]
 mod remove_empty_directory;
 #[path = "environment/server_environment_label.rs"]
@@ -473,6 +483,9 @@ mod terminal_session;
 #[path = "terminal/shell.rs"]
 mod terminal_shell;
 mod terminal_wire;
+#[cfg(test)]
+#[path = "git/test_git_workflow.rs"]
+mod test_git_workflow;
 #[cfg(test)]
 #[path = "../../ortres-shared/src/test_program.rs"]
 mod test_program;
@@ -1136,6 +1149,10 @@ pub(crate) use ortres_forge::server_secret_resolver;
 mod service_launcher;
 #[path = "triage/triage_prompt.rs"]
 mod triage_prompt;
+#[path = "triage/triage_service.rs"]
+mod triage_service;
+#[path = "triage/triage_session.rs"]
+mod triage_session;
 mod usage;
 #[path = "scheduled_tasks/webhook_filter.rs"]
 mod webhook_filter;
@@ -1155,6 +1172,7 @@ mod text_generation {
     #[path = "text_generator_drivers.rs"]
     pub mod text_generator_drivers;
     pub mod text_generators;
+    pub mod thread_title_links;
 }
 
 #[cfg(test)]
