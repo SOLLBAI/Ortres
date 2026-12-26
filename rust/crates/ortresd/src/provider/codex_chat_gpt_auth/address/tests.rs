@@ -1,16 +1,27 @@
 //! `CodexChatGptAuth.test.ts`, without its handoff cases, then what those cases leave open.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::StreamExt as _;
+use ortres_orchestration::provider_session_manager::{
+    ProviderSessionManagerV2Result, ReleaseProviderSessionInput,
+};
+use ortres_provider::provider_core::server_provider_auth_flow::ProviderAuthStartOptions;
+use ortres_store::recovery_thread_ids::RecoveryKind;
 use pretty_assertions::{assert_eq, assert_ne};
 use tokio::io::AsyncWriteExt as _;
+use tokio::sync::{Notify, broadcast};
 
 use super::super::{as_object, decode_credentials_object};
 use super::test_harness::*;
 use super::*;
 use crate::provider::codex_managed_token_broker::CodexManagedTokenBroker;
 use crate::provider::codex_managed_token_broker::tests::{ask, connect};
+use crate::provider::provider_auth_service::{
+    ProviderAuthController, ProviderAuthInstance, ProviderAuthInstances, ProviderAuthProjections,
+    ProviderAuthService, ProviderAuthSessions, ProviderAuthStartInput, make_provider_auth_service,
+};
 use crate::provider::provider_credential_store;
 
 const OTHER_ACCOUNT: &str = "oaiapp_other_account";
@@ -987,7 +998,7 @@ async fn transferred_profiles_reject_mismatched_identities_without_overwriting_c
             ..profile.clone()
         };
         let stop_sessions = std::future::ready(Ok(())).boxed();
-        destination.import_profile(profile, stop_sessions).await
+        destination.import_profile(profile, stop_sessions, ()).await
     };
     import(profile.credentials.clone()).await.unwrap();
     let original = destination.read().await.unwrap();
@@ -1432,4 +1443,145 @@ async fn keys_that_do_not_arrive_end_the_sign_in_after_five_seconds() {
     assert!(page.body.contains("Sign-in couldn&#39;t finish"));
     assert!(message(&h.phase("failed").await).contains("could not be verified"));
     assert!(h.stored_records().is_empty());
+}
+
+/// The sign-in service over one ChatGPT instance with no sessions.
+struct OneInstance {
+    auth: Arc<ChatGptAuth>,
+    changes: broadcast::Sender<()>,
+    /// Where the first stop of the sessions waits.
+    stopping: AtomicBool,
+    entered: Notify,
+    proceed: Notify,
+}
+
+impl ProviderAuthInstances for OneInstance {
+    fn get_instance(&self, instance_id: &str) -> Option<ProviderAuthInstance> {
+        Some(ProviderAuthInstance {
+            instance_id: instance_id.to_owned(),
+            auth: Some(Arc::clone(&self.auth) as Arc<dyn ProviderAuthController>),
+        })
+    }
+
+    fn list_instances(&self) -> Vec<ProviderAuthInstance> {
+        self.get_instance(INSTANCE).into_iter().collect()
+    }
+
+    fn subscribe_changes(&self) -> broadcast::Receiver<()> {
+        self.changes.subscribe()
+    }
+}
+
+struct Stops(Arc<OneInstance>);
+
+impl ProviderAuthProjections for Stops {
+    fn get_recovery_thread_ids(
+        &self,
+        _kind: RecoveryKind,
+    ) -> BoxFuture<'static, Option<Vec<String>>> {
+        let world = Arc::clone(&self.0);
+        async move {
+            if !world.stopping.swap(true, Ordering::SeqCst) {
+                world.entered.notify_one();
+                world.proceed.notified().await;
+            }
+            Some(Vec::new())
+        }
+        .boxed()
+    }
+
+    fn get_thread_records(&self, _thread_id: &str) -> BoxFuture<'static, Option<Vec<Value>>> {
+        std::future::ready(None).boxed()
+    }
+}
+
+impl ProviderAuthSessions for Stops {
+    fn release(
+        &self,
+        _input: ReleaseProviderSessionInput,
+    ) -> BoxFuture<'static, ProviderSessionManagerV2Result<()>> {
+        std::future::ready(Ok(())).boxed()
+    }
+}
+
+fn service_over(auth: ChatGptAuth) -> (ProviderAuthService, Arc<OneInstance>) {
+    let world = Arc::new(OneInstance {
+        auth: Arc::new(auth),
+        changes: broadcast::channel(1).0,
+        stopping: AtomicBool::new(false),
+        entered: Notify::new(),
+        proceed: Notify::new(),
+    });
+    let service = make_provider_auth_service(
+        Arc::clone(&world) as Arc<dyn ProviderAuthInstances>,
+        Arc::new(Stops(Arc::clone(&world))),
+        Arc::new(Stops(Arc::clone(&world))),
+    );
+    (service, world)
+}
+
+#[tokio::test]
+async fn an_import_dropped_while_another_sign_in_holds_the_connection_changes_nothing() {
+    let mut h = Harness::make().await;
+    h.signed_in().await;
+    let profile = h.auth.export_profile().await.ok().unwrap();
+    let (destination, _storage) = h.destination().await;
+    let (service, _world) = service_over(destination.clone());
+    let options = ProviderAuthStartOptions {
+        callback_mode: Some("client".to_owned()),
+        return_url: Some(h.return_url.clone()),
+        ..Default::default()
+    };
+    let started = destination.controller.start("client-b", options).await;
+    let flow_id = started.unwrap().flow_id.unwrap();
+    within(
+        destination
+            .controller
+            .subscribe("client-b")
+            .filter(|state| std::future::ready(state.phase == "waiting"))
+            .boxed()
+            .next(),
+    )
+    .await
+    .unwrap();
+
+    let mut abandoned = service.import_profile(INSTANCE, profile).boxed();
+    assert!(futures::poll!(&mut abandoned).is_pending());
+    tokio::task::yield_now().await;
+    drop(abandoned);
+    within(destination.controller.cancel("client-b", &flow_id))
+        .await
+        .unwrap();
+    // Behind whoever still waits for the connection.
+    drop(within(destination.connection.permit()).await.unwrap());
+
+    assert!(destination.read().await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn an_import_dropped_after_it_began_still_finishes_before_the_next_change() {
+    let mut h = Harness::make().await;
+    h.signed_in().await;
+    let profile = h.auth.export_profile().await.ok().unwrap();
+    let (destination, _storage) = h.destination().await;
+    let (service, world) = service_over(destination.clone());
+    let importing = service.clone();
+    let import = tokio::spawn(async move { importing.import_profile(INSTANCE, profile).await });
+    within(world.entered.notified()).await;
+    import.abort();
+    assert!(within(import).await.is_err());
+
+    let input = ProviderAuthStartInput {
+        instance_id: INSTANCE.to_owned(),
+        method_id: None,
+        return_url: None,
+        callback_mode: None,
+    };
+    let mut next = service.start(input, "client-b").boxed();
+    assert!(futures::poll!(&mut next).is_pending());
+    drop(next);
+    world.proceed.notify_one();
+    drop(within(destination.connection.permit()).await.unwrap());
+
+    assert!(destination.read().await.unwrap().is_some());
 }

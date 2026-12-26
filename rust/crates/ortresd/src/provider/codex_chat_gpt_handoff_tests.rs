@@ -86,7 +86,7 @@ async fn primary_completes_oauth_and_destination_imports_and_owns_the_refresh_se
         Ok(())
     };
     let imported = destination
-        .import_profile(profile.clone(), stop_sessions.boxed())
+        .import_profile(profile.clone(), stop_sessions.boxed(), ())
         .await
         .unwrap();
     assert!(stopped.load(Ordering::SeqCst));

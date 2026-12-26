@@ -14,6 +14,7 @@ use serde_json::json;
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 
+use super::super::codex_chat_gpt_auth::CodexChatGptCredentials;
 use super::*;
 
 const INSTANCE_ID: &str = "antigravity-personal";
@@ -98,6 +99,8 @@ struct World {
     before_list_sessions: Option<Arc<Gate>>,
     lookup: Notify,
     observe_lookup: AtomicBool,
+    /// Where `start` waits before it changes anything, as for the controller's lock.
+    before_start: Option<Arc<Gate>>,
 }
 
 impl World {
@@ -221,6 +224,9 @@ impl ProviderAuthController for FakeAuth {
                 mutations.fetch_add(1, Ordering::SeqCst);
                 return Ok(waiting_auth_state());
             }
+            if let Some(gate) = &world.before_start {
+                gate.pass().await;
+            }
             lock(&world.harness).gate_closed = true;
             world.action("close-gate");
             if let Some(stop_sessions) = options.stop_sessions {
@@ -277,6 +283,7 @@ impl ProviderAuthController for FakeAuth {
         let mutations = self.mutations.clone();
         async move {
             if let Some(mutations) = mutations {
+                stop_sessions.await?;
                 mutations.fetch_add(1, Ordering::SeqCst);
                 return Ok(idle_auth_state());
             }
@@ -1111,6 +1118,13 @@ async fn queued_logout_prompts_resolve_the_current_controller_after_provider_rep
         .filter(|action| action == "native-logout")
         .count();
     assert_eq!(logouts, 1);
+    let listed = made
+        .world
+        .actions()
+        .into_iter()
+        .filter(|action| action == "list-threads")
+        .count();
+    assert_eq!(listed, 2);
 }
 
 async fn uses_the_same_credential_controller(action: &str) {
@@ -1309,4 +1323,143 @@ async fn releases_a_session_once_while_the_projection_still_lists_it() {
         lock(&made.world.harness).released,
         ["shared-native-session"]
     );
+}
+
+#[tokio::test]
+async fn a_start_dropped_while_it_waits_for_the_controller_does_not_begin() {
+    let gate = Arc::new(Gate::default());
+    let made = make_harness(HarnessInput {
+        world: World {
+            before_start: Some(Arc::clone(&gate)),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let mut abandoned = made.start(INSTANCE_ID);
+    assert!(futures::poll!(&mut abandoned).is_pending());
+    drop(abandoned);
+    tokio::task::yield_now().await;
+    gate.proceed.notify_one();
+    within(made.logout()).await.unwrap().unwrap();
+    assert!(
+        !made
+            .world
+            .actions()
+            .iter()
+            .any(|action| action == "start-sign-in")
+    );
+}
+
+#[tokio::test]
+async fn rejects_what_a_controller_does_not_support() {
+    let made = make_harness(HarnessInput::default());
+    let exported = made
+        .service
+        .reconnect_profile(INSTANCE_ID, "method")
+        .await
+        .map(drop)
+        .unwrap_err();
+    assert_eq!(
+        (exported.operation.as_str(), exported.detail.as_str()),
+        (
+            "export",
+            "This provider does not support ChatGPT profile transfer."
+        )
+    );
+    let imported = made
+        .service
+        .import_profile(INSTANCE_ID, transferred_profile())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (imported.operation.as_str(), imported.detail.as_str()),
+        (
+            "import",
+            "This provider does not support ChatGPT profile transfer."
+        )
+    );
+    let removed = made
+        .service
+        .remove_method(INSTANCE_ID, "method")
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (removed.operation.as_str(), removed.detail.as_str()),
+        (
+            "removeMethod",
+            "This provider does not support removing saved sign-in methods."
+        )
+    );
+}
+
+#[tokio::test]
+async fn its_own_credential_change_does_not_count_as_a_peers() {
+    let made = make_harness(HarnessInput {
+        shared_credentials: true,
+        ..Default::default()
+    });
+    made.replace_instance(instance(
+        INSTANCE_ID,
+        Some(FakeAuth {
+            changing: Changing::Answers(true),
+            ..made.auth.clone()
+        }),
+    ));
+    within(made.logout()).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_binding_of_another_owner_is_not_shared() {
+    let made = make_harness(HarnessInput {
+        shared_credentials: true,
+        ..Default::default()
+    });
+    made.replace_instance(instance(
+        OTHER_INSTANCE_ID,
+        Some(FakeAuth {
+            binding: Some(CredentialBinding {
+                owner: "t3".to_owned(),
+                key: "shared".to_owned(),
+            }),
+            changing: Changing::Answers(true),
+            invalidates: Some("invalidate-shared"),
+            ..made.auth.clone()
+        }),
+    ));
+    session_threads(&made.world, &[("other", "ready", OTHER_INSTANCE_ID)]);
+    within(made.logout()).await.unwrap().unwrap();
+    assert!(made.world.has_sessions("other"));
+    assert!(
+        !made
+            .world
+            .actions()
+            .iter()
+            .any(|action| action == "invalidate-shared")
+    );
+}
+
+fn transferred_profile() -> ChatGptTransferredProfile {
+    ChatGptTransferredProfile {
+        registration: ChatGptReconnectProfile {
+            client_id: "client".to_owned(),
+            subject: None,
+            email: None,
+            redirect_uri: None,
+            connection_label: None,
+            sharing_enabled: None,
+            id_token_hint: None,
+        },
+        credentials: CodexChatGptCredentials {
+            client_id: "client".to_owned(),
+            subject: "subject".to_owned(),
+            access_token: "access".to_owned(),
+            refresh_token: None,
+            id_token: None,
+            expires_at: 0.0,
+            earliest_refresh_at: None,
+            scopes: Vec::new(),
+            issuer: None,
+            email: None,
+        },
+    }
 }

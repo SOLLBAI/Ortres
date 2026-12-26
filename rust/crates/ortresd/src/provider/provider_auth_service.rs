@@ -3,6 +3,9 @@
 //!
 //! What the service asks of the provider instance registry, the projection store and the provider
 //! session manager comes in as the narrow traits below.
+//!
+//! Open: Cursor's `start` takes a synchronous `stop_sessions`, which must become async before this
+//! service can be wired to it.
 
 use std::collections::HashSet;
 use std::future::Future;
@@ -24,6 +27,7 @@ use ortres_store::recovery_thread_ids::RecoveryKind;
 use serde_json::Value;
 use tokio::sync::{OwnedMutexGuard, broadcast};
 
+use super::codex_chat_gpt_auth::address::ChatGptAuth;
 use super::codex_chat_gpt_auth::{ChatGptReconnectProfile, ChatGptTransferredProfile};
 
 type SetupResult<T = ProviderAuthState> = Result<T, ProviderSetupError>;
@@ -43,10 +47,14 @@ pub trait ProviderAuthController: Send + Sync {
         None
     }
 
+    /// `held` keeps the next change of credentials out: drop it only once a change that cannot be
+    /// taken back has ended. Dropping the returned future before that change begins must leave
+    /// everything as it was.
     fn import_profile(
         &self,
         _profile: ChatGptTransferredProfile,
         _stop_sessions: SetupFuture<()>,
+        _held: OwnedMutexGuard<()>,
     ) -> Option<SetupFuture> {
         None
     }
@@ -165,6 +173,78 @@ impl ProviderAuthController for Controller {
     }
 }
 
+impl ProviderAuthController for ChatGptAuth {
+    fn credential_binding(&self) -> Option<CredentialBinding> {
+        ProviderAuthController::credential_binding(&self.controller)
+    }
+
+    fn reconnect_profile(
+        &self,
+        method_id: String,
+    ) -> Option<SetupFuture<Option<ChatGptReconnectProfile>>> {
+        let auth = self.clone();
+        Some(async move { ChatGptAuth::reconnect_profile(&auth, &method_id).await }.boxed())
+    }
+
+    fn import_profile(
+        &self,
+        profile: ChatGptTransferredProfile,
+        stop_sessions: SetupFuture<()>,
+        held: OwnedMutexGuard<()>,
+    ) -> Option<SetupFuture> {
+        let auth = self.clone();
+        Some(
+            async move { ChatGptAuth::import_profile(&auth, profile, stop_sessions, held).await }
+                .boxed(),
+        )
+    }
+
+    fn is_changing_credentials(&self) -> Option<BoxFuture<'static, bool>> {
+        ProviderAuthController::is_changing_credentials(&self.controller)
+    }
+
+    fn invalidate(&self) -> Option<BoxFuture<'static, ()>> {
+        ProviderAuthController::invalidate(&self.controller)
+    }
+
+    fn remove_method(&self, method_id: String) -> SetupFuture<Option<ProviderAuthState>> {
+        ProviderAuthController::remove_method(&self.controller, method_id)
+    }
+
+    fn respond(
+        &self,
+        owner_session_id: String,
+        input: ProviderAuthRespondInput,
+    ) -> SetupFuture<Option<ProviderAuthState>> {
+        ProviderAuthController::respond(&self.controller, owner_session_id, input)
+    }
+
+    fn start(&self, owner_session_id: String, options: ProviderAuthStartOptions) -> SetupFuture {
+        ProviderAuthController::start(&self.controller, owner_session_id, options)
+    }
+
+    fn complete(
+        &self,
+        owner_session_id: String,
+        flow_id: String,
+        callback_url: String,
+    ) -> SetupFuture {
+        ProviderAuthController::complete(&self.controller, owner_session_id, flow_id, callback_url)
+    }
+
+    fn cancel(&self, owner_session_id: String, flow_id: String) -> SetupFuture {
+        ProviderAuthController::cancel(&self.controller, owner_session_id, flow_id)
+    }
+
+    fn logout(&self, stop_sessions: SetupFuture<()>) -> SetupFuture {
+        ProviderAuthController::logout(&self.controller, stop_sessions)
+    }
+
+    fn subscribe(&self, owner_session_id: &str) -> BoxStream<'static, ProviderAuthState> {
+        ProviderAuthController::subscribe(&self.controller, owner_session_id)
+    }
+}
+
 /// The members of a `ProviderInstance` the service reads.
 #[derive(Clone)]
 pub struct ProviderAuthInstance {
@@ -249,14 +329,14 @@ fn same_binding(
         .is_some_and(|peer| peer.key == binding.key && peer.owner == binding.owner)
 }
 
-/// Runs a change of credentials to its end, holding the permit, even when its caller goes away: the
-/// controller does not give up a change that began, so the next one must wait for it.
-async fn holding<T: Send + 'static>(
-    permit: OwnedMutexGuard<()>,
+/// Runs a change of credentials to its end, keeping `held`, even when its caller goes away: for
+/// what a controller does not give up once it is called, so the next change must wait for it.
+pub(crate) async fn holding<T: Send + 'static>(
+    held: impl Send + 'static,
     work: impl Future<Output = T> + Send + 'static,
 ) -> T {
     let task = tokio::spawn(async move {
-        let _permit = permit;
+        let _held = held;
         work.await
     });
     match task.await {
@@ -463,14 +543,14 @@ impl ProviderAuthService {
         self.check_shared_binding(instance_id, "start", &auth)
             .await?;
         let stop_sessions = self.stop_sessions(instance_id, auth.credential_binding());
-        let Some(imported) = auth.import_profile(profile, stop_sessions) else {
+        let Some(imported) = auth.import_profile(profile, stop_sessions, permit) else {
             return Err(setup_error(
                 instance_id,
                 "import",
                 "This provider does not support ChatGPT profile transfer.",
             ));
         };
-        holding(permit, imported).await
+        imported.await
     }
 
     pub async fn start(
@@ -478,7 +558,8 @@ impl ProviderAuthService {
         input: ProviderAuthStartInput,
         owner_session_id: &str,
     ) -> SetupResult {
-        let permit = Arc::clone(&self.credential_changes).lock_owned().await;
+        // A caller that goes away while `start` waits for the controller begins no sign-in.
+        let _permit = Arc::clone(&self.credential_changes).lock_owned().await;
         let auth = self.get_controller(&input.instance_id, "start")?;
         self.check_shared_binding(&input.instance_id, "start", &auth)
             .await?;
@@ -488,7 +569,7 @@ impl ProviderAuthService {
             return_url: input.return_url,
             callback_mode: input.callback_mode,
         };
-        holding(permit, auth.start(owner_session_id.to_owned(), options)).await
+        auth.start(owner_session_id.to_owned(), options).await
     }
 
     pub async fn respond(
