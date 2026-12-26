@@ -14,9 +14,9 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 
 pub use crate::projection_apply::ProjectionStoreApplyEventError;
-use crate::projection_run_payloads::ProjectionPayload;
-use crate::thread_payload::decode_thread_payload;
-use crate::turn_item_payload::TurnItemPayload;
+use crate::projection_run_payloads::{ProjectionPayload, decode_half_emoji};
+use crate::thread_payload::app_thread;
+use crate::turn_item_payload::{Fail, TurnItemPayload};
 
 const SAVEPOINT: &str = "ortres_control_read";
 
@@ -55,7 +55,7 @@ pub enum ReadCause {
     Sql(rusqlite::Error),
     /// A stored row Node's decode refuses.
     Rejected,
-    /// A stored row this port cannot decode, though Node may.
+    /// A stored row, or an order of rows, that this port cannot read, though Node may.
     HandBack,
 }
 
@@ -159,23 +159,27 @@ impl From<TurnItemPayload> for ProjectionPayload {
     fn from(payload: TurnItemPayload) -> Self {
         match payload {
             TurnItemPayload::Item(item) => Self::Row(item),
+            TurnItemPayload::ByValue(item) => Self::ByValue(item),
             TurnItemPayload::Rejected => Self::Rejected,
             TurnItemPayload::HandBack => Self::HandBack,
         }
     }
 }
 
-/// `decodeThreadPayload` for [`decode_rows`]. Text serde_json cannot parse may still be JSON to
-/// Node.
+/// `decodeThreadPayload`, as the other rows of a thread decode.
 pub fn decode_thread_row(payload_json: &str) -> ProjectionPayload {
-    match decode_thread_payload(payload_json) {
-        Some(thread) => ProjectionPayload::Row(thread),
-        None if serde_json::from_str::<Value>(payload_json).is_err() => ProjectionPayload::HandBack,
-        None => ProjectionPayload::Rejected,
+    match serde_json::from_str(payload_json) {
+        Ok(parsed) => {
+            app_thread(&parsed).map_or(ProjectionPayload::Rejected, ProjectionPayload::Row)
+        }
+        Err(_) => decode_half_emoji(payload_json, |parsed| {
+            app_thread(parsed).ok_or(Fail::Reject)
+        }),
     }
 }
 
-/// `decodeRows`. A rejected row wins over one to hand back, since Node fails on it either way.
+/// `decodeRows`. A caller of a control read decides by the values, so it takes rows by value. A
+/// rejected row wins over one to hand back, since Node fails on it either way.
 pub fn decode_rows<P: Into<ProjectionPayload>>(
     thread_id: &str,
     rows: &[impl AsRef<str>],
@@ -185,7 +189,9 @@ pub fn decode_rows<P: Into<ProjectionPayload>>(
     let mut handed_back = false;
     for row in rows {
         match decode(row.as_ref()).into() {
-            ProjectionPayload::Row(value) => decoded.push(value),
+            ProjectionPayload::Row(value) | ProjectionPayload::ByValue(value) => {
+                decoded.push(value);
+            }
             ProjectionPayload::Rejected => {
                 return Err(ControlReadError::read(thread_id, ReadCause::Rejected));
             }
@@ -349,6 +355,17 @@ mod tests {
         assert!(matches!(
             cause(decode_rows("t", &["{"], decode_thread_row)),
             ReadCause::HandBack
+        ));
+    }
+
+    #[test]
+    fn takes_what_serde_json_cannot_write_as_node_does() {
+        let cut = PLAN.replace("Do it", r"Do \ud83d");
+        let rows = decode_rows("t", &[&cut], decode_plan_payload).unwrap();
+        assert_eq!(rows[0]["markdown"], "Do \u{fffd}");
+        assert!(matches!(
+            decode_plan_payload(&cut),
+            ProjectionPayload::ByValue(_)
         ));
     }
 

@@ -11,11 +11,12 @@
 //! window only reads fewer rows for the same page. Every record the index reads goes through the
 //! O49a-c codecs first.
 //!
-//! The read is handed back to Node (`HandBack`) when this port is unsure of Node's answer: a row
-//! the codecs reject or hand back anywhere in the threads the index reads, a cursor that is not
-//! plain base64url JSON, a page whose rows could reach the byte budget, a command whose failure
-//! Node reads from its output text, a dynamic tool row with output or a large input, and a
-//! checkpoint whose file list Node caps.
+//! Only the orchestrator makes this read, so it takes rows by value. It is handed back to Node
+//! (`HandBack`) when this port is unsure of Node's answer: a row the codecs reject or hand back
+//! anywhere in the threads the index reads, a cursor that is not plain base64url JSON, a page
+//! whose rows could reach the byte budget, a command whose failure Node reads from its output
+//! text, a dynamic tool row with output or a large input, and a checkpoint whose
+//! file list Node caps.
 
 use std::collections::{HashMap, HashSet};
 
@@ -1289,7 +1290,9 @@ fn history_page(
             .collect::<rusqlite::Result<_>>()?;
         for payload in payloads {
             match decode_subagent_payload(&payload) {
-                ProjectionPayload::Row(subagent) => subagents.push(subagent),
+                ProjectionPayload::Row(subagent) | ProjectionPayload::ByValue(subagent) => {
+                    subagents.push(subagent);
+                }
                 ProjectionPayload::Rejected => return Ok(Err(Stop::ReadError)),
                 ProjectionPayload::HandBack => return Ok(Err(Stop::HandBack)),
             }
@@ -1349,7 +1352,7 @@ fn materialize(
                     }
                     let projected = project_turn_item_for_wire(item)?;
                     // Encoding puts every key where the schema has it.
-                    let TurnItemPayload::Item(item) =
+                    let (TurnItemPayload::Item(item) | TurnItemPayload::ByValue(item)) =
                         decode_turn_item_payload(&projected.to_string())
                     else {
                         return None;

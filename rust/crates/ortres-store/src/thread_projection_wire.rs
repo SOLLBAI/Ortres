@@ -5,12 +5,13 @@
 //! Both take and return the encoded `OrchestrationV2ThreadProjection`, whose keys are in schema
 //! order, so a key Node adds goes where its schema puts it. The byte budgets count
 //! `JSON.stringify` of Node's decoded values: the same as the encoded JSON except for keys whose
-//! value is `undefined`, which the encoding writes as `null` and the count skips. A value whose
-//! `JSON.stringify` this port cannot reproduce (a fractional or unsafe number) hands back.
+//! value is `undefined`, which the encoding writes as `null` and the count skips. A fractional or
+//! unsafe number in what the budgets count hands back.
 
 use std::collections::{HashMap, HashSet};
 
 use ortres_provider::tool_output::command_indicates_failure;
+use ortres_shared::js_json;
 use serde_json::{Map, Value};
 
 use crate::payload_scalars::js_trim;
@@ -120,6 +121,19 @@ pub fn project_thread_projection_for_wire(projection: &Value) -> Option<Value> {
 /// sends it. The snapshot sequence only feeds the history cursor, which the handler drops.
 /// `None` hands back.
 pub fn bounded_thread_projection_for_wire(projection: &Value) -> Option<Value> {
+    let items = projection.get("turnItems")?.as_array()?.iter();
+    let rows = projection.get("visibleTurnItems")?.as_array()?.iter();
+    // Also the inputs of rows that the budgets leave out.
+    let has_js_input = |item: &Value| {
+        str_of(item, "type") != Some("dynamic_tool")
+            || item.get("input").is_none_or(has_only_js_numbers)
+    };
+    if !items
+        .chain(rows.filter_map(|row| row.get("item")))
+        .all(has_js_input)
+    {
+        return None;
+    }
     build_bounded_thread_projection(project_wire(projection)?)
 }
 
@@ -487,7 +501,7 @@ fn summarize_dynamic_value(value: &Value) -> Option<Value> {
     let serialized = match value {
         Value::String(text) if utf16_len(text) > MAX_DYNAMIC_VALUE_BYTES => text.clone(),
         _ => {
-            let json = js_json(value)?;
+            let json = js_json::stringify(value).ok()?;
             if json.len() <= MAX_DYNAMIC_VALUE_BYTES {
                 return Some(value.clone());
             }
@@ -547,7 +561,7 @@ fn bound_dynamic_value(value: &Value) -> Option<Value> {
     if let Value::String(text) = value {
         return Some(Value::String(truncate_detail(text, MAX_ON_DEMAND_BYTES)));
     }
-    let json = js_json(value)?;
+    let json = js_json::stringify(value).ok()?;
     Some(if json.len() <= MAX_ON_DEMAND_BYTES {
         value.clone()
     } else {
@@ -572,17 +586,13 @@ fn has_only_js_numbers(value: &Value) -> bool {
     }
 }
 
-/// `JSON.stringify(value)`, for values whose numbers it writes as serde does: safe integers.
-fn js_json(value: &Value) -> Option<String> {
+/// `Buffer.byteLength(JSON.stringify(value))`, for values whose numbers it writes as serde does:
+/// safe integers.
+fn js_bytes(value: &Value) -> Option<usize> {
     if !has_only_js_numbers(value) {
         return None;
     }
-    serde_json::to_string(value).ok()
-}
-
-/// `Buffer.byteLength(JSON.stringify(value))`.
-fn js_bytes(value: &Value) -> Option<usize> {
-    js_json(value).map(|json| json.len())
+    serde_json::to_string(value).ok().map(|json| json.len())
 }
 
 struct PagePolicy {
@@ -1145,8 +1155,26 @@ mod tests {
             summarize_dynamic_value(&spaced),
             Some(json!({"summary": "a b", "truncated": true}))
         );
-        let fractional = json!({"rows": vec![1.5; 4_000]});
-        assert_eq!(summarize_dynamic_value(&fractional), None);
+        let huge = json!([1e21, "x".repeat(20_000)]);
+        let summary = summarize_dynamic_value(&huge).unwrap();
+        assert!(summary["summary"].as_str().unwrap().starts_with("[1e+21,"));
+    }
+
+    #[test]
+    fn thread_projection_wire_hands_back_an_answer_with_a_number_it_does_not_count() {
+        let mut projection = json!({
+            "checkpoints": [],
+            "contextHandoffs": [],
+            "turnItems": [{"id": "item", "threadId": "t", "type": "dynamic_tool",
+                "toolName": null, "input": {"id": 1e21}}],
+            "visibleTurnItems": [],
+        });
+        assert!(project_thread_projection_for_wire(&projection).is_some());
+        assert_eq!(bounded_thread_projection_for_wire(&projection), None);
+        let items = projection["turnItems"].take();
+        projection["turnItems"] = json!([]);
+        projection["visibleTurnItems"] = json!([{"item": items[0]}]);
+        assert_eq!(bounded_thread_projection_for_wire(&projection), None);
     }
 
     #[test]

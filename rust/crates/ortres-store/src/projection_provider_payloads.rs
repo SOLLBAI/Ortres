@@ -3,8 +3,8 @@
 //! `decodeRuntimeRequestPayload`, `decodeCheckpointScopePayload`, `decodeCheckpointPayload`,
 //! `decodeContextHandoffPayload` and `decodeContextTransferPayload`), each followed by the
 //! encode Node does before it sends the row: keys come in schema field order, undeclared keys
-//! are dropped, decoding defaults are filled in and dates are canonical. Numbers JSON can not
-//! spell like JavaScript hand the row back to Node, like `turn_item_payload` does.
+//! are dropped, decoding defaults are filled in and dates are canonical. A row with a number
+//! serde_json spells unlike JavaScript is right by value, not as text.
 //!
 //! The shell's `provider_thread_payload` and `runtime_request_payload` read only the fields the
 //! shell needs and stay as they are.
@@ -835,6 +835,7 @@ pub(crate) fn context_transfer(value: &Value) -> D {
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+    use ortres_shared::js_json;
 
     const CASES: &str =
         include_str!("../../../fixtures/golden/projection_provider_payloads/cases.json");
@@ -853,14 +854,11 @@ mod tests {
         ("checkpoint_not_json", NOT_JSON),
         ("context_handoff_not_json", NOT_JSON),
         ("context_transfer_not_json", NOT_JSON),
-        (
-            "provider_thread_cost_raw_tiny",
-            "serde_json spells 1e-7 differently",
-        ),
-        (
-            "runtime_request_answers_raw_bigint",
-            "JavaScript rounds integers past 2^53",
-        ),
+    ];
+    /// serde_json spells the numbers of these unlike JavaScript.
+    const BY_VALUE: &[&str] = &[
+        "provider_thread_cost_raw_tiny",
+        "runtime_request_answers_raw_bigint",
     ];
 
     fn decoder(schema: &str) -> fn(&str) -> ProjectionPayload {
@@ -898,6 +896,10 @@ mod tests {
                 (Value::String(text), ProjectionPayload::Row(row)) => {
                     assert_eq!(&serde_json::to_string(&row).unwrap(), text, "case {name}");
                     rows += 1;
+                }
+                (Value::String(text), ProjectionPayload::ByValue(row)) => {
+                    assert!(BY_VALUE.contains(&name), "case {name}");
+                    assert_eq!(&js_json::stringify(&row).unwrap(), text, "case {name}");
                 }
                 (want, got) => panic!("case {name}: want {want}, got {got:?}"),
             }

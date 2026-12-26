@@ -10,7 +10,8 @@
 //! once the fork's own rows fill a page of user turns, the source's rows are only counted.
 //!
 //! Like the unwindowed read, a stored row Node's decode rejects fails the read with
-//! `ProjectionStoreReadError`, and a row the O49a-c codecs hand back hands the read back.
+//! `ProjectionStoreReadError`, and a row the O49a-c codecs hand back hands the read back. So does
+//! a row they hold only by value, unless the options take those.
 
 use std::cmp::Ordering;
 
@@ -18,6 +19,7 @@ use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, Row};
 use serde_json::{Map, Value};
 
+use crate::control_reads::decode_thread_row;
 use crate::projection_provider_payloads::{
     decode_checkpoint_payload, decode_checkpoint_scope_payload, decode_context_handoff_payload,
     decode_context_transfer_payload, decode_provider_session_payload,
@@ -28,7 +30,6 @@ use crate::projection_run_payloads::{
     decode_run_payload, decode_subagent_payload,
 };
 use crate::shell_provider_fields::locale_compare;
-use crate::thread_payload::decode_thread_payload;
 use crate::thread_projection::{
     Canonical, CanonicalProjection, Outcome, Projected, ReadProjection, THREAD_SQL,
     active_local_turn_items, decode_all, inherited_run_fork, is_null_or_missing,
@@ -169,6 +170,9 @@ pub struct SnapshotWindowOptions {
     pub anchor_item_id: Option<String>,
     pub anchor_thread_id: Option<String>,
     pub required_run_id: Option<String>,
+    /// Takes [`ProjectionPayload::ByValue`](crate::projection_run_payloads::ProjectionPayload)
+    /// rows. Not for an answer that must have Node's bytes.
+    pub by_value: bool,
 }
 
 /// What `getThreadSnapshotWindow` gives.
@@ -221,6 +225,7 @@ struct ProjectionWindow {
     suppress_local: bool,
     fork_created_at: Option<String>,
     history_anchor: Option<HistoryAnchor>,
+    by_value: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -404,8 +409,11 @@ fn read_canonical_projection_window(
     for row in rows {
         let item = match decode_turn_item_payload(&row.payload_json) {
             TurnItemPayload::Item(item) => item,
+            TurnItemPayload::ByValue(item) if window.by_value => item,
             TurnItemPayload::Rejected => return Ok(Canonical::ReadError),
-            TurnItemPayload::HandBack => return Ok(Canonical::HandBack),
+            TurnItemPayload::ByValue(_) | TurnItemPayload::HandBack => {
+                return Ok(Canonical::HandBack);
+            }
         };
         let item = match (row.work_last_id, row.work_item_count, row.work_last_ordinal) {
             (Some(last_id), Some(item_count), Some(last_ordinal)) => {
@@ -491,18 +499,8 @@ fn read_canonical_projection_window(
     let read = |sql: &str| -> rusqlite::Result<Vec<String>> {
         query(connection, sql, &params, |row| row.get(0))
     };
-    let mut outcome = Outcome::default();
-    // `decodeThreadPayload`; text serde_json can not parse may still be JSON to Node.
-    let thread = if serde_json::from_str::<Value>(&thread_row).is_err() {
-        outcome.handed_back = true;
-        None
-    } else {
-        let decoded = decode_thread_payload(&thread_row);
-        if decoded.is_none() {
-            outcome.rejected = true;
-        }
-        decoded
-    };
+    let mut outcome = Outcome::new(window.by_value);
+    let thread = decode_all(&mut outcome, vec![thread_row], decode_thread_row).pop();
 
     let presented_shell_run = if window.anchor_item_id.is_none() && window.required_run_id.is_none()
     {
@@ -727,6 +725,7 @@ fn read_projection_window(
         history_anchor: history_anchor
             .filter(|anchor| anchor.thread_id != thread_id)
             .cloned(),
+        by_value: window.by_value,
     };
 
     // Filled local pages need only the inherited count for cursor positions.
@@ -832,6 +831,7 @@ pub fn get_thread_snapshot_window(
         suppress_local: false,
         fork_created_at: None,
         history_anchor,
+        by_value: options.by_value,
     };
     let read = match read_projection_window(connection, thread_id, &[], &window)? {
         Projected::Found(read) => *read,
@@ -857,10 +857,13 @@ pub fn get_thread_snapshot_window(
     )? {
         match decode_turn_item_payload(&payload) {
             TurnItemPayload::Item(item) => pending_cards.push(item),
+            TurnItemPayload::ByValue(item) if options.by_value => pending_cards.push(item),
             TurnItemPayload::Rejected => {
                 return Ok(ThreadSnapshotWindowRead::ReadError(thread_id.into()));
             }
-            TurnItemPayload::HandBack => return Ok(ThreadSnapshotWindowRead::HandBack),
+            TurnItemPayload::ByValue(_) | TurnItemPayload::HandBack => {
+                return Ok(ThreadSnapshotWindowRead::HandBack);
+            }
         }
     }
     let retained_ids: Vec<&str> = projection
@@ -2068,5 +2071,11 @@ mod tests {
             get_thread_snapshot_window(&connection, "f2", &rows(5)).unwrap(),
             ThreadSnapshotWindowRead::HandBack
         );
+        let by_value = SnapshotWindowOptions {
+            by_value: true,
+            ..rows(5)
+        };
+        let read = get_thread_snapshot_window(&connection, "f2", &by_value).unwrap();
+        assert!(node_output(read).contains('\u{fffd}'));
     }
 }

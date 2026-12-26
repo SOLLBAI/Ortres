@@ -406,10 +406,14 @@ impl OrchestratorV2 {
         thread_id: &str,
         options: &SnapshotWindowOptions,
     ) -> Result<ThreadSnapshotWindow, OrchestratorError> {
+        let options = SnapshotWindowOptions {
+            by_value: true,
+            ..options.clone()
+        };
         let snapshot = self
             .orchestrator
             .projection_store
-            .read(|connection| get_thread_snapshot_window(connection, thread_id, options))
+            .read(|connection| get_thread_snapshot_window(connection, thread_id, &options))
             .await
             .map_err(control_read_error(thread_id))
             .and_then(|snapshot| match snapshot {

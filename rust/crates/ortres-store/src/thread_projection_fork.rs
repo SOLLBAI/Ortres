@@ -360,11 +360,11 @@ mod tests {
     #[test]
     fn thread_projection_fork_hands_back_what_the_source_hands_back() {
         let connection = open();
-        // Lone surrogates: JSON.parse takes them, serde_json does not.
+        // Text serde_json cannot parse, which is no proof that Node cannot.
         connection
             .execute_batch(
                 "UPDATE orchestration_v2_projection_turn_items
-                 SET payload_json = replace(payload_json, '\"hello\"', '\"\\ud800\"')
+                 SET payload_json = replace(payload_json, '\"hello\"', '')
                  WHERE turn_item_id = 'item-src-1'",
             )
             .unwrap();
