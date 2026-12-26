@@ -1161,6 +1161,10 @@ mod real_terminal {
     }
 
     fn terminal_host_of(home: &str, launch: Arc<dyn LaunchHooks>) -> Arc<TerminalHost> {
+        // Bash 5.1 and later turns bracketed paste on in one write and prints its prompt in the
+        // next. A prompt that comes in two parts can look like use, which keeps the terminal open.
+        let inputrc = Path::new(home).join(".inputrc");
+        std::fs::write(inputrc, "set enable-bracketed-paste off\n").unwrap();
         let mut options = HostOptions::new(
             Path::new(home).join("logs"),
             Arc::new(NativePty),
