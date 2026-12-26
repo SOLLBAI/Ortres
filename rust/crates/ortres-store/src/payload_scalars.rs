@@ -20,6 +20,13 @@ fn ascii_trim(text: &str) -> &str {
     text.trim_matches(is_ascii_ws)
 }
 
+/// A string `TrimmedNonEmptyString` would keep as is. Rust and JavaScript trim
+/// different characters, so any edge whitespace by either rule goes to Node.
+pub fn is_untrimmed(text: &str) -> bool {
+    let edge = |c: char| c.is_whitespace() || c == '\u{feff}';
+    !text.starts_with(edge) && !text.ends_with(edge)
+}
+
 pub fn trimmed_non_empty(value: &Value) -> Option<String> {
     let s = value.as_str()?;
     let t = js_trim(s);
