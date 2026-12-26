@@ -54,6 +54,13 @@ pub struct ListTextGeneratorModelsResult {
     pub tested_model: Option<String>,
 }
 
+/// Whether ortresd orders these models as Node's locale does.
+pub fn sorts_like_node(models: &[Value]) -> bool {
+    models
+        .iter()
+        .all(|model| ortres_fs::collation::ascii_sortable(text(model, "id")))
+}
+
 /// `TextGeneratorError` (`packages/contracts`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "_tag")]
@@ -185,6 +192,8 @@ impl TextGenerators {
         Some(without_investigation(&label, run))
     }
 
+    /// Models that do not `sorts_like_node` come back untested: Node answers for them, and would
+    /// send the test again.
     pub async fn list_models(
         &self,
         input: ListTextGeneratorModelsInput,
@@ -238,7 +247,7 @@ impl TextGenerators {
         let connection = connect(&self.secrets, &config).await?;
         let driver = driver_of(&config)?;
         let models = (driver.list_models)(&connection).await?;
-        if test {
+        if test && sorts_like_node(&models) {
             // An explicit test sends one tiny request: some APIs list models without checking the
             // key.
             let is_cheap = |model: &&Value| {

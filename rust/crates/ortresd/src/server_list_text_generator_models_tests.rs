@@ -295,4 +295,9 @@ async fn hands_back_what_only_node_can_answer() {
     let mut accented = draft("golden-key");
     accented["config"]["baseUrl"] = json!(format!("http://{address}/accented"));
     handed_back(service.handle(&accented).await, HandBack::Locale);
+    // Node sends the paid test, so it must not have gone out from here as well.
+    accented["test"] = json!(true);
+    seen.lock().expect("log").clear();
+    handed_back(service.handle(&accented).await, HandBack::Locale);
+    assert_eq!(*seen.lock().expect("log"), ["GET /accented/models node"]);
 }

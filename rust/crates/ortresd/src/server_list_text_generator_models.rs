@@ -16,7 +16,7 @@ use crate::auth_utils::base64_url_encode;
 use crate::methods::{HandBack, hand_back_because};
 use crate::server_settings::{SECRET_REDACTED, SettingsClient, answer_from_file, get_settings};
 use crate::text_generation::text_generators::{
-    GetSettings, ListTextGeneratorModelsInput, TextGenerators, make,
+    GetSettings, ListTextGeneratorModelsInput, TextGenerators, make, sorts_like_node,
 };
 
 pub const LIST_TEXT_GENERATOR_MODELS: &str = "server.listTextGeneratorModels";
@@ -183,11 +183,7 @@ impl ServerListTextGeneratorModels {
         }
         match self.text_generators.list_models(input).await {
             Ok(listed) => {
-                let ascii = |model: &Value| {
-                    let id = model.get("id").and_then(Value::as_str);
-                    id.is_some_and(ortres_fs::collation::ascii_sortable)
-                };
-                if !listed.models.iter().all(ascii) {
+                if !sorts_like_node(&listed.models) {
                     return Err(hand_back_because(HandBack::Locale));
                 }
                 serde_json::to_value(listed).map_err(|_| unsupported())
