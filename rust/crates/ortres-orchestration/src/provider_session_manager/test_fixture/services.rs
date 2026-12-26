@@ -14,7 +14,7 @@ use super::super::{
     ProviderSessionHostResources, ProviderSessionInstallationGate, ProviderSessionMcpRegistry,
     ProviderSessionProjects, ResolvedMcpCredential,
 };
-use super::Pause;
+use super::{Latch, Pause};
 use crate::provider_commit_batch::BoxError;
 use crate::run_execution_service::RunExecutionServerSettings;
 use crate::session_admission::HostMemory;
@@ -95,22 +95,42 @@ impl ProviderSessionProjects for FakeProjects {
 }
 
 /// `HostResources` with the memory the case sets.
-pub(in super::super) struct FakeHostResources(Mutex<HostMemory>);
+pub(in super::super) struct FakeHostResources {
+    memory: Mutex<HostMemory>,
+    /// `(started, finish)` of the next reading.
+    held_read: Mutex<Option<(Latch, Latch)>>,
+}
 
 impl FakeHostResources {
     pub(in super::super) fn new(memory: HostMemory) -> Arc<Self> {
-        Arc::new(Self(Mutex::new(memory)))
+        Arc::new(Self {
+            memory: Mutex::new(memory),
+            held_read: Mutex::default(),
+        })
     }
 
     pub(in super::super) fn set(&self, memory: HostMemory) {
-        *self.0.lock().unwrap() = memory;
+        *self.memory.lock().unwrap() = memory;
+    }
+
+    /// Makes the next reading wait: `(started, finish)`.
+    pub(in super::super) fn hold_next_read(&self) -> (Latch, Latch) {
+        let held = (Latch::default(), Latch::default());
+        *self.held_read.lock().unwrap() = Some(held.clone());
+        held
     }
 }
 
 impl ProviderSessionHostResources for FakeHostResources {
     fn read(&self) -> BoxFuture<'_, Result<HostMemory, BoxError>> {
-        let memory = *self.0.lock().unwrap();
-        Box::pin(async move { Ok(memory) })
+        let held = self.held_read.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some((started, finish)) = held {
+                started.open();
+                finish.wait().await;
+            }
+            Ok(*self.memory.lock().unwrap())
+        })
     }
 }
 

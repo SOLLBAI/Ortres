@@ -1,0 +1,69 @@
+//! What Effect does for the manager and the TypeScript suite does not check, where it crosses the
+//! parts the other files are about.
+
+use super::super::admission::{AdmitInput, Admitted};
+use super::super::test_fixture::*;
+use super::*;
+use crate::session_admission::HostMemory;
+
+/// An open whose handshake waits once the latch `hold` is open: `(before_open, started, finish)`.
+fn held_handshake(hold: &Latch) -> (BeforeOpen, Latch, Latch) {
+    let (started, finish) = (Latch::default(), Latch::default());
+    let before_open = before_open({
+        let (hold, started, finish) = (hold.clone(), started.clone(), finish.clone());
+        move |_| {
+            let holds = hold.is_open();
+            let (started, finish) = (started.clone(), finish.clone());
+            async move {
+                if holds {
+                    started.open();
+                    finish.wait().await;
+                }
+            }
+        }
+    });
+    (before_open, started, finish)
+}
+
+#[tokio::test]
+async fn a_process_that_becomes_live_during_the_memory_reading_still_counts() {
+    let hold = Latch::default();
+    hold.open();
+    let (before_open, started, finish) = held_handshake(&hold);
+    let host_memory = FakeHostResources::new(HostMemory {
+        available_memory_bytes: 1 << 40,
+        total_memory_bytes: 1 << 40,
+    });
+    let world = LayerTest {
+        idle_timeout_ms: Some(60_000),
+        max_live_sessions: Some(1),
+        before_open: Some(before_open),
+        host_memory: Some(Arc::clone(&host_memory)),
+        ..LayerTest::default()
+    }
+    .build();
+    let session = world.create_thread("thread-1").await;
+    let opening = tokio::spawn(world.opening("thread-1", &session));
+    started.wait().await;
+    let (reading, finish_reading) = host_memory.hold_next_read();
+    let manager = Arc::clone(&world.manager.manager);
+    let second = tokio::spawn(async move {
+        let input = AdmitInput {
+            instance_id: INSTANCE.to_owned(),
+            driver: DRIVER.to_owned(),
+            provider_session_id: "provider-session:2".to_owned(),
+            cwd: cwd(),
+            supports_shared_processes: false,
+            on_waiting: None,
+        };
+        manager.try_admit(&input, false, 0).await
+    });
+    reading.wait().await;
+    finish.open();
+    opening.await.unwrap().unwrap();
+    finish_reading.open();
+    let Admitted::No { live_processes, .. } = second.await.unwrap() else {
+        panic!("the cap is one process");
+    };
+    assert_eq!(live_processes, 1);
+}

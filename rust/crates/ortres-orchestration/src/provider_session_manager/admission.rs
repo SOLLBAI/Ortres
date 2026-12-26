@@ -162,8 +162,23 @@ impl Manager {
         live.sort_unstable();
         live.dedup();
         let live_count = i64::try_from(live.len()).unwrap_or(i64::MAX);
+        // Counted together with `entries`: an open that settles during the reading below would be in
+        // neither.
+        let (joins_pending_process, pending_processes) = {
+            let admission = lock(&self.admission.state);
+            let joins = admission.pending_shared.iter().any(|pending| {
+                pending.instance_id == input.instance_id && pending.cwd != input.cwd
+            });
+            (joins, admission.pending_processes)
+        };
+        let joins_shared_process = joins_live_process || joins_pending_process;
+        let candidate_bytes = if joins_shared_process {
+            0
+        } else {
+            estimated_process_bytes(&input.driver)
+        };
+        let live_processes = live_count + pending_processes;
         let mut host = (self.admission.host_memory().latest).filter(|_| !ignore_memory);
-        let pending_processes = lock(&self.admission.state).pending_processes;
         // With another open pending or live, the background sampler may not have run yet. Take a
         // reading instead of admitting the whole cold burst for free.
         if host.is_none() && !ignore_memory && (!entries.is_empty() || pending_processes > 0) {
@@ -173,16 +188,6 @@ impl Manager {
             }
         }
         let mut admission = lock(&self.admission.state);
-        let joins_shared_process = joins_live_process
-            || (admission.pending_shared.iter()).any(|pending| {
-                pending.instance_id == input.instance_id && pending.cwd != input.cwd
-            });
-        let candidate_bytes = if joins_shared_process {
-            0
-        } else {
-            estimated_process_bytes(&input.driver)
-        };
-        let live_processes = live_count + admission.pending_processes;
         let admitted = admits(&AdmissionInput {
             host,
             live_processes,

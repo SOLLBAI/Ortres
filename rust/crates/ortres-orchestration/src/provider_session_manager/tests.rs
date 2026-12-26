@@ -8,6 +8,7 @@ mod background_work;
 mod detaching;
 mod events;
 mod fibers;
+mod frame;
 mod idle;
 mod mcp;
 mod opening;
