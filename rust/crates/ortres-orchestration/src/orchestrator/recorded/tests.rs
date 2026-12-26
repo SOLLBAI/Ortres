@@ -266,6 +266,27 @@ async fn a_difference_names_the_operation_and_the_path() {
 }
 
 #[tokio::test]
+async fn an_answer_that_differs_is_found_although_the_rows_agree() {
+    for (field, node, path) in [
+        ("result", json!({ "sequence": 9 }), "result.events"),
+        ("error", json!({ "_tag": "X" }), "error"),
+        (
+            "continuations",
+            json!([{ "threadId": "a" }]),
+            "continuations[0]",
+        ),
+    ] {
+        let mut sequence = named("creates a thread");
+        let service = Stored::new(&sequence);
+        sequence.operations[1].line[field] = node;
+        let Outcome::Differs(found) = replay(&sequence, &service).await else {
+            panic!("a different {field} was not found");
+        };
+        assert_eq!(found.lines().nth(1), Some(format!("  {path}").as_str()));
+    }
+}
+
+#[tokio::test]
 async fn a_command_without_a_port_makes_its_sequence_wait() {
     let sequence = named("creates a thread");
     let mut service = Stored::new(&sequence);

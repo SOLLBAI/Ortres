@@ -113,9 +113,9 @@ pub fn read(text: &str) -> Recording {
     }
 }
 
-/// `value` with each `"#7"` replaced by the name with that number, in the keys as well.
+/// `value` with each `"$7"` replaced by the name with that number, in the keys as well.
 fn with_names(value: Value, names: &[String]) -> Value {
-    let name = |text: String| match text.strip_prefix('#').and_then(|n| n.parse::<usize>().ok()) {
+    let name = |text: String| match text.strip_prefix('$').and_then(|n| n.parse::<usize>().ok()) {
         Some(number) => names[number].clone(),
         None => text,
     };
@@ -233,11 +233,11 @@ fn restores_shared_cells_and_payloads() {
     let text = [
         r#"{"providers":[{"instanceId":"codex","capabilities":{"x":1}}],"names":["w","b"]}"#,
         r#"{"sequence":"one","lot":"frame","from":"","uses":["thread.create"]}"#,
-        r##"{"op":"dispatch","at":1,"changes":{"orchestration_events":{"*":{"aggregate_kind":"project"},
+        r#"{"op":"dispatch","at":1,"changes":{"orchestration_events":{"*":{"aggregate_kind":"project"},
             "9":{"sequence":9,"payload_json":{"id":"a","x":1,"y":2}},
             "10":{"sequence":10,"payload_json":{"$event":9,"set":{"x":3},"unset":["y"]}},
             "11":{"sequence":11,"payload_json":{"providerInstanceId":"codex","capabilities":{"$provider":true}}}},
-            "threads":{"a":{"payload_json":{"$event":10,"set":{"z":null}}},"#1":null}}}"##,
+            "threads":{"a":{"payload_json":{"$event":10,"set":{"z":null}}},"$1":null}}}"#,
         r#"{"$line":3}"#,
     ]
     .map(|line| line.replace('\n', ""))

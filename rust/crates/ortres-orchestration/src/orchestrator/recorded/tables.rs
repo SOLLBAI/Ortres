@@ -219,6 +219,21 @@ mod tests {
     }
 
     #[test]
+    fn finds_what_only_rust_wrote() {
+        let node = tables(json!({ "t": { "a": { "id": "a" } } }));
+        let row = tables(json!({ "t": { "a": { "id": "a" }, "b": { "id": "b" } } }));
+        let cell = tables(json!({ "t": { "a": { "id": "a", "x": 1 } } }));
+        assert_eq!(
+            first_difference(&node, &row).unwrap(),
+            "t[b]\n  Node: absent\n  Rust: {\"id\":\"b\"}"
+        );
+        assert_eq!(
+            first_difference(&node, &cell).unwrap(),
+            "t[a].x\n  Node: null\n  Rust: 1"
+        );
+    }
+
+    #[test]
     fn applies_new_changed_and_deleted_rows() {
         let mut held = tables(json!({ "t": { "a": { "id": "a", "x": 1, "y": 2 }, "b": {} } }));
         let changes: Changes = serde_json::from_value(
