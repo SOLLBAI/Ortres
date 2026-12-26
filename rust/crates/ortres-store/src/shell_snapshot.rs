@@ -22,7 +22,9 @@ use crate::shell_count_rows::{
 use crate::shell_latest_run::{LatestRunFields, latest_run_fields};
 use crate::shell_pending_request::pending_runtime_request;
 use crate::shell_provider_fields::{active_provider_goal, provider_instance_history};
-use crate::shell_thread_rows::{ShellRowOptions, ShellThreadRow, select_shell_thread_rows};
+use crate::shell_thread_rows::{
+    ShellLocation, ShellRowOptions, ShellThreadRow, select_shell_thread_rows,
+};
 use crate::shell_turn_item::{ShellTurnItem, decode_shell_turn_item};
 use crate::shell_work_rows::{
     ShellPendingTurnItemRow, ShellProviderThreadRow, select_shell_pending_turn_item_rows,
@@ -565,40 +567,143 @@ fn count_states(states: &[ShellThreadState]) -> HashMap<String, VisibleCountStat
         .collect()
 }
 
-/// `getShellSnapshot`: the `OrchestrationV2ThreadShellSnapshot` JSON, or `None` when SQLite fails
-/// or a stored payload does not decode (Node fails the read then). Rows are read in one
-/// transaction; `options.thread_id`, `listed_only` and `include_deleted` pass through to the
-/// thread row read.
-pub fn get_shell_snapshot(connection: &Connection, options: &ShellRowOptions) -> Option<Value> {
+/// The rows of one snapshot, read and not yet decoded.
+pub struct ShellSnapshotRead {
+    target_ids: HashSet<String>,
+    rows: ShellRows,
+    snapshot_sequence: i64,
+}
+
+impl ShellSnapshotRead {
+    /// `decodeShellSnapshot`: the `OrchestrationV2ThreadShellSnapshot` JSON, or `None` when a
+    /// stored payload does not decode (Node fails the read then).
+    pub fn decode(self) -> Option<Value> {
+        let states = decode_states(&self.rows)?;
+        let counts = count_states(&states);
+        let mut threads = Vec::new();
+        let mut archived_threads = Vec::new();
+        for state in states
+            .iter()
+            .filter(|state| self.target_ids.contains(&state.thread_id))
+        {
+            let shell = shell_from_state(state, visible_item_count(&state.thread_id, &counts))?;
+            if shell.get("archivedAt").is_none_or(Value::is_null) {
+                threads.push(shell);
+            } else {
+                archived_threads.push(shell);
+            }
+        }
+        let mut snapshot = Map::new();
+        snapshot.insert(
+            "schemaVersion".to_owned(),
+            Value::from(ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION),
+        );
+        snapshot.insert(
+            "snapshotSequence".to_owned(),
+            Value::from(self.snapshot_sequence),
+        );
+        snapshot.insert("threads".to_owned(), Value::Array(threads));
+        snapshot.insert("archivedThreads".to_owned(), Value::Array(archived_threads));
+        Some(Value::Object(snapshot))
+    }
+}
+
+/// `readShellSnapshot`: reads the rows in one transaction. The caller decodes them after it has
+/// released the connection. `options.thread_id`, `listed_only` and `include_deleted` pass through
+/// to the thread row read. `None` when SQLite fails.
+pub fn read_shell_snapshot(
+    connection: &Connection,
+    options: &ShellRowOptions,
+) -> Option<ShellSnapshotRead> {
     let (target_ids, rows, snapshot_sequence) =
         in_read_transaction(connection, || read_shell_snapshot_rows(connection, options))?;
+    Some(ShellSnapshotRead {
+        target_ids,
+        rows,
+        snapshot_sequence,
+    })
+}
+
+/// `getShellSnapshot`: [`read_shell_snapshot`], decoded.
+pub fn get_shell_snapshot(connection: &Connection, options: &ShellRowOptions) -> Option<Value> {
+    read_shell_snapshot(connection, options)?.decode()
+}
+
+/// `AgentAwarenessThread`. Awareness reads no timeline counts and no inherited fork history.
+fn awareness_thread(state: &ShellThreadState) -> Value {
+    let field = |key: &str| state.thread.get(key).cloned().unwrap_or(Value::Null);
+    let latest = &state.latest;
+    serde_json::json!({
+        "id": field("id"),
+        "projectId": field("projectId"),
+        "creationSource": field("creationSource"),
+        "archivedAt": field("archivedAt"),
+        "snoozedUntil": field("snoozedUntil"),
+        "snoozedAt": field("snoozedAt"),
+        "pendingGuestMessageCount": pending_guest_message_count(state.thread.get("guestShare")),
+        "activeRunId": nullable(&latest.active_run_id),
+        "latestRunId": nullable(&latest.latest_run_id),
+        "hasActionableProposedPlan": latest.has_actionable_proposed_plan,
+        "title": field("title"),
+        "lineage": field("lineage"),
+        "modelSelection": field("modelSelection"),
+        "settledOverride": field("settledOverride"),
+        "updatedAt": field("updatedAt"),
+        "status": latest.status,
+        "activityRunStatus": nullable(&latest.activity_run_status),
+        "latestRunCompletedAt": nullable(&latest.latest_run_completed_at),
+        "latestRunStopRequested": latest.latest_run_stop_requested,
+        "latestRunBackgroundWake": latest.latest_run_background_wake,
+        "pendingRuntimeRequest": state.pending_runtime_request,
+        "pendingBackgroundTasks": state.pending_background_tasks,
+    })
+}
+
+/// `getAgentAwarenessSnapshot`: `{ snapshotSequence, threads }` of the listed active threads, or of
+/// `thread_id` alone. `None` as [`get_shell_snapshot`].
+pub fn get_agent_awareness_snapshot(
+    connection: &Connection,
+    thread_id: Option<&str>,
+) -> Option<Value> {
+    let options = match thread_id {
+        Some(thread_id) => ShellRowOptions {
+            thread_id: Some(thread_id.to_owned()),
+            ..ShellRowOptions::default()
+        },
+        None => ShellRowOptions {
+            location: Some(ShellLocation::Active),
+            listed_only: true,
+            ..ShellRowOptions::default()
+        },
+    };
+    let (rows, snapshot_sequence) = in_read_transaction(connection, || {
+        let thread_rows = select_shell_thread_rows(connection, &options)?;
+        let ids: Vec<String> = thread_rows
+            .iter()
+            .map(|row| row.thread_id.clone())
+            .collect();
+        let provider_thread_rows = select_shell_provider_thread_rows(connection, &ids)?;
+        let pending_turn_item_rows = select_shell_pending_turn_item_rows(
+            connection,
+            &ids,
+            &active_running_run_ids(&thread_rows),
+        )?;
+        let rows = ShellRows {
+            thread_rows,
+            run_rows: Vec::new(),
+            item_count_rows: Vec::new(),
+            shell_item_count_rows: Vec::new(),
+            provider_thread_rows,
+            pending_turn_item_rows,
+        };
+        Some((rows, select_shell_snapshot_sequence(connection)?))
+    })?;
     let states = decode_states(&rows)?;
-    let counts = count_states(&states);
-    let mut threads = Vec::new();
-    let mut archived_threads = Vec::new();
-    for state in states
-        .iter()
-        .filter(|state| target_ids.contains(&state.thread_id))
-    {
-        let shell = shell_from_state(state, visible_item_count(&state.thread_id, &counts))?;
-        if shell.get("archivedAt").is_none_or(Value::is_null) {
-            threads.push(shell);
-        } else {
-            archived_threads.push(shell);
-        }
-    }
-    let mut snapshot = Map::new();
-    snapshot.insert(
-        "schemaVersion".to_owned(),
-        Value::from(ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION),
-    );
-    snapshot.insert(
-        "snapshotSequence".to_owned(),
-        Value::from(snapshot_sequence),
-    );
-    snapshot.insert("threads".to_owned(), Value::Array(threads));
-    snapshot.insert("archivedThreads".to_owned(), Value::Array(archived_threads));
-    Some(Value::Object(snapshot))
+    let threads: Vec<Value> = states.iter().map(awareness_thread).collect();
+    Some(serde_json::json!({
+        "snapshotSequence": snapshot_sequence,
+        "threads": threads,
+    }))
 }
 
 /// `getThreadShell`: `Some(Some(shell))`, `Some(None)` when the thread is not stored or is deleted,

@@ -35,6 +35,7 @@ pub mod pull_request_files_viewed;
 pub mod pull_request_links;
 pub mod pull_request_review_guides;
 pub mod pull_request_snapshot;
+pub mod pull_request_thread_snapshot;
 pub mod pull_request_watch;
 pub mod reconcile_v2_preview_migration;
 pub mod recovery_thread_ids;
