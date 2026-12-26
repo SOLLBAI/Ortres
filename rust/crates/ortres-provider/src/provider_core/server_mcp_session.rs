@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -24,11 +25,21 @@ pub struct McpProviderSessionConfig {
     pub has_pending_wake: Option<PendingWakeFn>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct InferenceGatewayCredential {
     pub server_id: String,
     pub base_url: String,
     pub token: String,
+}
+
+impl fmt::Debug for InferenceGatewayCredential {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("InferenceGatewayCredential")
+            .field("server_id", &self.server_id)
+            .field("base_url", &self.base_url)
+            .finish_non_exhaustive()
+    }
 }
 
 pub fn with_agent_device_environment(
@@ -93,6 +104,18 @@ mod tests {
             .iter()
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn a_gateway_credential_keeps_its_token_out_of_debug_output() {
+        let credential = InferenceGatewayCredential {
+            server_id: "server-1".to_owned(),
+            base_url: "http://127.0.0.1:9000/inference/server-1/v1".to_owned(),
+            token: "fixture-gateway".to_owned(),
+        };
+        let text = format!("{credential:?}");
+        assert!(text.contains("server-1"));
+        assert!(!text.contains("fixture-gateway"));
     }
 
     #[test]

@@ -153,6 +153,9 @@ pub enum ProviderAdapterV2Error {
         detached_thread_id: Option<String>,
         #[serde(skip_serializing_if = "skip_none")]
         raised_by_t3: Option<bool>,
+        /// What ended the stream: a text of Ortres, or an error as `to_cause` gives it.
+        #[serde(skip_serializing_if = "skip_none")]
+        cause: Option<Box<Value>>,
     },
 
     #[serde(rename = "ProviderAdapterProtocolError")]
@@ -167,6 +170,11 @@ pub enum ProviderAdapterV2Error {
 
     #[serde(rename = "ProviderAdapterSessionStoppedError")]
     SessionStopped { driver: String },
+
+    /// Not a failure: a cause that holds only interrupts. The server is shutting down, and restart
+    /// recovery settles the run.
+    #[serde(rename = "InterruptError")]
+    Interrupted,
 }
 
 impl ProviderAdapterV2Error {
@@ -202,6 +210,7 @@ impl ProviderAdapterV2Error {
             Self::EventStream { .. } => "ProviderAdapterEventStreamError",
             Self::Protocol { .. } => "ProviderAdapterProtocolError",
             Self::SessionStopped { .. } => "ProviderAdapterSessionStoppedError",
+            Self::Interrupted => "InterruptError",
         }
     }
 }
@@ -329,6 +338,7 @@ impl fmt::Display for ProviderAdapterV2Error {
             Self::SessionStopped { driver } => {
                 write!(f, "No running {driver} session owns this thread.")
             }
+            Self::Interrupted => f.write_str("All fibers interrupted without error."),
         }
     }
 }
@@ -529,6 +539,7 @@ mod tests {
                     provider_session_id: "s-1".into(),
                     detached_thread_id: None,
                     raised_by_t3: None,
+                    cause: None,
                 },
                 "Failed while streaming claude provider session s-1 events.",
             ),
@@ -546,6 +557,10 @@ mod tests {
                     driver: "claude".into(),
                 },
                 "No running claude session owns this thread.",
+            ),
+            (
+                ProviderAdapterV2Error::Interrupted,
+                "All fibers interrupted without error.",
             ),
         ];
         for (error, expected) in cases {

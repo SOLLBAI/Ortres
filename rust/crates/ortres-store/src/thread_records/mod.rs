@@ -11,6 +11,7 @@
 
 pub mod deletion;
 pub mod providers;
+pub mod records;
 pub mod rewind;
 #[cfg(test)]
 pub(crate) mod test_fixture;
