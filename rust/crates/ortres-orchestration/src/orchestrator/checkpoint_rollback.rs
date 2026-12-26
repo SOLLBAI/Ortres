@@ -303,3 +303,6 @@ fn ensure_provider_thread_ran(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

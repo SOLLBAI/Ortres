@@ -11,4 +11,4 @@ mod subagent_followup;
 mod task_records;
 mod task_request;
 #[cfg(test)]
-mod tasks;
+pub(crate) mod tasks;
