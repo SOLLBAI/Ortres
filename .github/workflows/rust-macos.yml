@@ -1,0 +1,65 @@
+name: Rust macOS
+
+# Builds ortresd on macOS. Its own workflow, because GitHub often has no macOS machine and cancels
+# the job after 15 minutes: only a finished run can be started again, and this one does not have to
+# wait for Windows. macOS minutes cost ten Linux minutes on this plan, so macOS only builds.
+
+on:
+  pull_request:
+    paths:
+      - "rust/**"
+      - ".cargo/config.toml"
+      - ".github/workflows/rust-macos.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "rust/**"
+      - ".cargo/config.toml"
+      - ".github/workflows/rust-macos.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-macos-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rust-workspace:
+    name: Rust workspace (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      # Only main saves, as in rust-workspace.yml.
+      - name: Cache rust/target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build ortresd (release)
+        working-directory: rust
+        run: cargo build --locked --release -p ortresd
+
+      - name: Upload ortresd
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ortresd-${{ runner.os }}
+          path: rust/target/release/ortresd
+          if-no-files-found: error
+          retention-days: 7
