@@ -167,12 +167,12 @@ struct ProviderThreadOwnerGuard {
     expected_last_run_ordinal: i64,
 }
 
-fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
 /// `{ ...value, ...fields }`.
-fn with<const N: usize>(mut value: Value, fields: [(&str, Value); N]) -> Value {
+pub(crate) fn with<const N: usize>(mut value: Value, fields: [(&str, Value); N]) -> Value {
     if let Some(object) = value.as_object_mut() {
         for (key, field) in fields {
             object.insert(key.to_owned(), field);
@@ -193,7 +193,7 @@ fn required<'a>(value: &'a Value, key: &str) -> Caused<&'a str> {
     text(value, key).ok_or_else(|| schema_error(format!("Missing key at [\"{key}\"]")))
 }
 
-fn read_error(error: ControlReadError) -> Value {
+pub(crate) fn read_error(error: ControlReadError) -> Value {
     let (tag, thread_id) = match &error {
         ControlReadError::ThreadNotFound(error) => {
             ("ProjectionStoreThreadNotFoundError", &error.thread_id)
@@ -205,7 +205,7 @@ fn read_error(error: ControlReadError) -> Value {
 
 /// The sink reports SQLite's own code; `retryLockTimeout` reads the reason Effect's
 /// `classifySqliteError` gives it.
-fn write_error(error: EventSinkWriteError) -> Value {
+pub(crate) fn write_error(error: EventSinkWriteError) -> Value {
     const SQLITE_BUSY: i64 = 5;
     const SQLITE_LOCKED: i64 = 6;
     let message = error.message();
