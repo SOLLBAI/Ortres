@@ -41,7 +41,7 @@ function round(value: number): string {
 }
 
 /** S-curve between two neurons, flat where it meets each one. */
-export function ortresEdgePath(from: OrtresPoint, to: OrtresPoint): string {
+function ortresEdgePath(from: OrtresPoint, to: OrtresPoint): string {
   const mid = (from[0] + to[0]) / 2;
   return `M${round(from[0])} ${round(from[1])}C${round(mid)} ${round(from[1])} ${round(mid)} ${round(to[1])} ${round(to[0])} ${round(to[1])}`;
 }

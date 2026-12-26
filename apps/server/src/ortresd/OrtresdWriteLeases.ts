@@ -14,7 +14,7 @@ import * as Scope from "effect/Scope";
  */
 
 /** How long an acquisition waits for the lock; ortresd then hands its request back. */
-export const ACQUIRE_TIMEOUT = Duration.seconds(30);
+const ACQUIRE_TIMEOUT = Duration.seconds(30);
 /** How long a held lease lasts without a renewal; ortresd renews it every few seconds. */
 export const LEASE_TTL = Duration.seconds(20);
 export const LEASE_TTL_MILLIS = Duration.toMillis(LEASE_TTL);
