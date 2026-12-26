@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! There is no TypeScript test: the values come from LocalEngineManager.ts.
+//! The values come from the TypeScript manager this one replaced.
 
 use pretty_assertions::assert_eq;
 
