@@ -9,8 +9,37 @@ impl Orchestrator {
         events: &Events,
         projection: &ThreadRecords,
     ) -> Dispatched<Value> {
-        let _ = (events, projection);
-        Err(unported(command, "dispatchMessage: sourcePlanRef"))
+        let source_plan_ref = &command["sourcePlanRef"];
+        let thread_id = required(source_plan_ref, "threadId");
+        let plan_id = required(source_plan_ref, "planId");
+        let source_plan_projection = self
+            .get_projection_with_pending_events(thread_id, events, None)
+            .await?;
+        let source_plan = self
+            .projection_store
+            .get_plan(thread_id, plan_id)
+            .await
+            .map_err(map_dispatch_error(command))?
+            .filter(|plan| text(plan, "kind") == Some("proposed_plan"));
+        let Some(source_plan) = source_plan else {
+            return Err(dispatch_error(
+                command,
+                format!("Proposed plan {plan_id} does not exist on thread {thread_id}."),
+            ));
+        };
+        if source_plan_projection.thread["projectId"] != projection.thread["projectId"] {
+            return Err(dispatch_error(
+                command,
+                format!("Proposed plan {plan_id} belongs to a different project."),
+            ));
+        }
+        if text(&source_plan, "status") != Some("active") {
+            return Err(dispatch_error(
+                command,
+                format!("Proposed plan {plan_id} is not active."),
+            ));
+        }
+        Ok(source_plan)
     }
 
     /// `completeSourcePlan`.
@@ -41,3 +70,6 @@ impl Orchestrator {
         );
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use serde_json::json;
@@ -92,8 +93,17 @@ async fn replay_all(reader: bool) {
 }
 
 /// `waiting.txt` has a line for each sequence that waits, so that none waits earlier unnoticed.
+/// `UPDATE_WAITING=1` writes it, but only further progress; `UPDATE_WAITING=worse` writes anything,
+/// for a new recorded sequence.
 fn compare_with_list(waiting: &[String]) {
-    if std::env::var_os("UPDATE_WAITING").is_some() {
+    let listed: Vec<&str> = include_str!("waiting.txt").lines().collect();
+    if let Some(mode) = std::env::var_os("UPDATE_WAITING") {
+        let worse = setbacks(&listed, waiting);
+        assert!(
+            worse.is_empty() || mode == "worse",
+            "waiting.txt stays as it is, because these did more of what Node did before:\n{}",
+            worse.join("\n")
+        );
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/src/orchestrator/world/waiting.txt"
@@ -102,7 +112,6 @@ fn compare_with_list(waiting: &[String]) {
         std::fs::write(path, lines).unwrap();
         return;
     }
-    let listed: Vec<&str> = include_str!("waiting.txt").lines().collect();
     let gone = listed
         .iter()
         .filter(|line| !waiting.iter().any(|now| now == *line));
@@ -119,6 +128,46 @@ fn compare_with_list(waiting: &[String]) {
          UPDATE_WAITING=1 and commit the file.\n{}",
         changes.join("\n")
     );
+}
+
+/// The sequence of a line of `waiting.txt`, and how many of its operations are the same.
+fn progress(line: &str) -> (&str, usize) {
+    let (sequence, _) = line.split_once(" the same, then ").unwrap();
+    let (sequence, compared) = sequence.rsplit_once(": ").unwrap();
+    (sequence, compared.parse().unwrap())
+}
+
+/// What `waiting` has that `listed` was already past: a smaller number, and a sequence that did not
+/// wait.
+fn setbacks(listed: &[&str], waiting: &[String]) -> Vec<String> {
+    let before: HashMap<&str, usize> = listed.iter().map(|line| progress(line)).collect();
+    let worse = waiting.iter().filter_map(|line| {
+        let (sequence, compared) = progress(line);
+        match before.get(sequence) {
+            None => Some(format!("{line}, and did not wait before")),
+            Some(before) if compared < *before => Some(format!("{line}, and was at {before}")),
+            Some(_) => None,
+        }
+    });
+    worse.collect()
+}
+
+#[test]
+fn a_list_that_lost_progress_is_not_written() {
+    let listed = [
+        "[a] x: 5 the same, then f (op)",
+        "[a] y: 2 the same, then f (op)",
+    ];
+    let now = |lines: &[&str]| -> Vec<String> {
+        let lines: Vec<String> = lines.iter().map(|line| (*line).to_owned()).collect();
+        setbacks(&listed, &lines)
+    };
+    assert!(now(&listed).is_empty());
+    assert!(now(&["[a] x: 10 the same, then g (other)"]).is_empty());
+    let fewer = "[a] x: 4 the same, then f (op)";
+    assert_eq!(now(&[fewer]), [format!("{fewer}, and was at 5")]);
+    let new = "[a] z: 9 the same, then f (op)";
+    assert_eq!(now(&[new]), [format!("{new}, and did not wait before")]);
 }
 
 fn options(sequence: &Sequence) -> WorldOptions {

@@ -178,7 +178,7 @@ impl World {
         let thread_dispatch = Arc::new(thread_command_executor::layer());
         let sessions = Arc::new(WorldSessions::default());
         let settings = Arc::new(WorldSettings::default());
-        *settings.0.lock().unwrap() = options.settings.as_object().unwrap().clone();
+        *settings.values.lock().unwrap() = options.settings.as_object().unwrap().clone();
         let task_folders = Arc::new(WorldTaskFolders::default());
         let restore_safety = Arc::new(WorldRestoreSafety::default());
         let continuations = server_provider_continuation_requests::layer();

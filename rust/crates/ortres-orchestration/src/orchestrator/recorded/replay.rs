@@ -4,7 +4,7 @@ use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
 use super::fixture::{Operation, Recording, Sequence, read};
-use super::tables::{self, Tables, difference, event_difference, first_difference};
+use super::tables::{self, Tables, difference, first_difference, own_rows_difference};
 use crate::effect_outbox::{EffectOutboxError, EffectOutboxV2Shape};
 use crate::event_sink::sql_context::SqlEventSink;
 use crate::event_sink::write_effect::{CommitProjectCommandInput, WriteWithEffectsInput};
@@ -168,6 +168,14 @@ fn describe(operation: &Operation) -> String {
     }
 }
 
+/// The id of the command that the operation sends, also through another method of the service.
+fn sent_command_id(line: &Value) -> Option<&str> {
+    let argument = &line["args"][0];
+    [&line["command"], line, &argument["command"], argument]
+        .into_iter()
+        .find_map(|command| command["commandId"].as_str())
+}
+
 /// The first difference in what the operation itself answered and stored, whatever the reactions to
 /// it did.
 fn own_difference(
@@ -181,7 +189,7 @@ fn own_difference(
     let events = own.as_array().map_or(&[][..], Vec::as_slice);
     difference("error", line.get("error"), outcome.as_ref().err())
         .or_else(|| difference("result", line.get("result"), outcome.as_ref().ok()))
-        .or_else(|| event_difference(node, rust, events))
+        .or_else(|| own_rows_difference(node, rust, events, sent_command_id(line)))
 }
 
 /// Replays `sequence` on `service`, whose database is new. The first operation that reaches a
