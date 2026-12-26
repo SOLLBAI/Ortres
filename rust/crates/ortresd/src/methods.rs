@@ -87,6 +87,7 @@ const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
 const ATTACHMENTS_CREATE_UPLOAD_URL: &str = "attachments.createUploadUrl";
 const ATTACHMENTS_DELETE: &str = "attachments.delete";
 const GET_SETTINGS: &str = "server.getSettings";
+use crate::server_list_text_generator_models::LIST_TEXT_GENERATOR_MODELS;
 const SERVER_PROBE: &str = "server.probe";
 const SUBSCRIBE_VCS_BRANCH: &str = "subscribeVcsBranch";
 const SUBSCRIBE_VCS_STATUS: &str = "subscribeVcsStatus";
@@ -137,6 +138,8 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(crate::acp_registry_catalog::is_valid_prepare)
                     }
                     Some(REPORT_CLIENT_ACTIVITY) => payload.is_some(),
+                    Some(LIST_TEXT_GENERATOR_MODELS) => payload
+                        .is_some_and(crate::server_list_text_generator_models::is_valid_input),
                     Some(UNINSTALL_ACP_BINARY) => {
                         payload.is_some_and(crate::acp_registry_catalog::is_valid_uninstall)
                     }
@@ -714,6 +717,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | ATTACHMENTS_CREATE_UPLOAD_URL
             | ATTACHMENTS_DELETE
             | GET_SETTINGS
+            | LIST_TEXT_GENERATOR_MODELS
             | SUBSCRIBE_VCS_BRANCH
             | SUBSCRIBE_VCS_STATUS
             | VCS_REFRESH_STATUS
@@ -2026,15 +2030,10 @@ fn issue_answer(
     .boxed()
 }
 
-/// Publish stays with Node, which is not yet told to refresh after a publish ortresd made.
-pub(crate) fn repository_methods() -> impl Iterator<Item = (&'static str, &'static str)> {
-    source_control_rpc::METHODS
-        .into_iter()
-        .filter(|(method, _)| *method != "sourceControl.publishRepository")
-}
-
 fn is_repository_method(tag: &str) -> bool {
-    repository_methods().any(|(method, _)| method == tag)
+    source_control_rpc::METHODS
+        .iter()
+        .any(|(method, _)| *method == tag)
 }
 
 pub(crate) fn with_repositories(
@@ -2042,7 +2041,7 @@ pub(crate) fn with_repositories(
     scopes: &Arc<Vec<String>>,
     rpc: Option<&SourceControlRpc>,
 ) -> Router {
-    for (tag, scope) in repository_methods() {
+    for (tag, scope) in source_control_rpc::METHODS {
         let scopes = scopes.clone();
         let rpc = rpc.cloned();
         router = router.unary(tag, move |payload, _| match require_scope(&scopes, scope) {
@@ -2326,6 +2325,22 @@ fn with_environment_tools(
         async move {
             require_scope(&scopes, "orchestration:read")?;
             registry.search(vcs.node(), &payload).await
+        }
+        .boxed()
+    });
+    let generator_scopes = scopes.clone();
+    let (settings, files) = (state.settings.clone(), state.files.clone());
+    router = router.unary(LIST_TEXT_GENERATOR_MODELS, move |payload, _| {
+        let scopes = generator_scopes.clone();
+        let (settings, files) = (settings.clone(), files.clone());
+        async move {
+            require_scope(&scopes, "settings:write")?;
+            let service = crate::server_list_text_generator_models::service(
+                &settings.path,
+                &files.server.secrets_dir,
+                settings.managed_policy,
+            );
+            service.handle(&payload).await
         }
         .boxed()
     });
@@ -2774,6 +2789,18 @@ mod tests {
                 payload[key] = bad;
                 assert!(!is_local(&request(&payload), &session), "{tag} {payload}");
             }
+        }
+    }
+
+    #[test]
+    fn takes_every_repository_method_with_an_object_and_may_hand_it_back() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        for (tag, _) in source_control_rpc::METHODS {
+            let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+            assert!(is_local(&request(json!({})), &session), "{tag}");
+            assert!(!is_local(&request(json!(null)), &session), "{tag}");
+            assert!(!is_local(&request(json!([])), &session), "{tag}");
+            assert!(may_hand_back(tag), "{tag}");
         }
     }
 

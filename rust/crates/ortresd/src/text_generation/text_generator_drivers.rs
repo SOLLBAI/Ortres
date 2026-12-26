@@ -17,7 +17,8 @@ pub const LIST_MODELS_TIMEOUT: &str = "25 seconds";
 pub const MAX_MODEL_PAGES: usize = 10;
 pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Without `Debug`, which would print the key.
+#[derive(Clone, PartialEq, Eq)]
 pub struct TextGeneratorConnection {
     pub base_url: String,
     pub api_key: String,
@@ -107,6 +108,8 @@ pub fn endpoint(connection: &TextGeneratorConnection, path: &str) -> String {
 fn http_client() -> reqwest::Client {
     ortres_provider::outbound_client::client_builder()
         .redirect(reqwest::redirect::Policy::none())
+        // `fetch` names itself, and some APIs refuse a request that does not.
+        .user_agent("node")
         .build()
         .unwrap_or_else(|_| ortres_provider::outbound_client::client())
 }
@@ -134,10 +137,15 @@ pub async fn send_json<T: DeserializeOwned>(
         Err(cause) => return Err(reach_error(label, Some(Value::String(cause.to_string())))),
     };
     let status = response.status().as_u16();
-    if (300..400).contains(&status) {
+    // The statuses `fetch` takes for a redirect.
+    if matches!(status, 301 | 302 | 303 | 307 | 308) {
         return Err(reach_error(label, None));
     }
-    let body = response.json::<Value>().await.ok();
+    let body = response.bytes().await.ok().and_then(|bytes| {
+        // `TextDecoder` replaces invalid UTF-8 and drops a leading byte order mark.
+        let text = String::from_utf8_lossy(&bytes);
+        serde_json::from_str::<Value>(text.strip_prefix('\u{feff}').unwrap_or(&text)).ok()
+    });
     if !(200..300).contains(&status) {
         let message = body
             .as_ref()
@@ -794,6 +802,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reads_a_reply_with_a_byte_order_mark_or_invalid_utf_8_as_fetch_does() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("address");
+        let app = axum::Router::new().fallback(|| async {
+            b"\xef\xbb\xbf{\"data\":[{\"id\":\"a\",\"name\":\"\xff\"}]}".to_vec()
+        });
+        tokio::spawn(axum::serve(listener, app).into_future());
+        let models = (open_ai_compatible.list_models)(&connection(&format!("http://{address}")))
+            .await
+            .expect("models");
+        assert_eq!(models, vec![json!({ "id": "a", "name": "\u{fffd}" })]);
+    }
+
+    #[tokio::test]
     async fn anthropic_generate_and_models_cover_branches() {
         let (base, requests) = start_server(|request, index| match index {
             0 => {
@@ -920,6 +942,23 @@ mod tests {
             "Couldn't reach Lab. Check the base URL and your connection."
         );
         assert!(error.cause.is_some());
+
+        // `fetch` follows none of these five, and hands every other status to its caller.
+        for status in [301, 303, 307, 308] {
+            let (base, _) = start_server(move |_, _| (status, String::new())).await;
+            let error = (open_ai_compatible.list_models)(&connection(&base))
+                .await
+                .expect_err("redirect");
+            assert_eq!(
+                error.detail,
+                "Couldn't reach Lab. Check the base URL and your connection."
+            );
+        }
+        let (base, _) = start_server(|_, _| (300, r#"{"error":{"message":"pick"}}"#.into())).await;
+        let error = (open_ai_compatible.list_models)(&connection(&base))
+            .await
+            .expect_err("choices");
+        assert_eq!(error.detail, "Lab returned HTTP 300: pick");
 
         let pending = std::future::pending::<Result<(), TextGeneratorRequestError>>();
         let error = with_timeout("Lab", Duration::from_millis(1), pending)

@@ -384,6 +384,8 @@ mod pull_request {
 }
 #[path = "pull_request/pull_request_viewed_files.rs"]
 mod pull_request_viewed_files;
+#[path = "git/refresh_pushed_pull_requests.rs"]
+mod refresh_pushed_pull_requests;
 mod request_url;
 #[path = "provider/reset_credit_coordinator.rs"]
 mod reset_credit_coordinator;
@@ -415,6 +417,7 @@ mod server_activation;
 pub(crate) use ortres_forge::server_azure_cli_launcher;
 mod server_get_thread_inference_stop;
 mod server_lifecycle_events;
+mod server_list_text_generator_models;
 mod server_refresh_usage_rates;
 mod server_settings;
 pub(crate) use ortres_forge::server_source_control_host;

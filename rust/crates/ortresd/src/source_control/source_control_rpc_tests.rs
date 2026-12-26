@@ -6,17 +6,19 @@ use std::sync::Mutex;
 
 use ortres_protocol::Exit;
 use pretty_assertions::assert_eq;
+use tokio::sync::Notify;
 
 use super::*;
 use crate::forge::source_control_core::server_driver::SourceControlSignIn;
 use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
-use crate::project::project_clone_node::test_node::{FakeNode, start};
+use crate::project::project_clone_node::test_node::{FakeNode, died, start};
 use crate::server_source_control_provider::{
     ChangeRequest, CheckoutChangeRequestInput, CreateChangeRequestInput, CreateRepositoryInput,
     GetChangeRequestInput, GetDefaultBranchInput, GetRepositoryCloneUrlsInput,
     ListChangeRequestsInput, SourceControlProvider, SourceControlProviderError,
     SourceControlRepositoryCloneUrls,
 };
+use crate::source_control::source_control_repository_service::{GitCommand, RepositoryGit};
 use crate::source_control::test_drivers;
 
 fn git(cwd: &Path, args: &[&str]) -> String {
@@ -44,6 +46,7 @@ fn text(path: &Path) -> String {
 /// A forge whose every repository is one bare folder.
 struct Forge {
     url: String,
+    created: Arc<Mutex<Vec<String>>>,
 }
 
 type Answer<T> = BoxFuture<'static, Result<T, SourceControlProviderError>>;
@@ -85,8 +88,9 @@ impl SourceControlProvider for Forge {
 
     fn create_repository(
         &self,
-        _: CreateRepositoryInput,
+        input: CreateRepositoryInput,
     ) -> Answer<SourceControlRepositoryCloneUrls> {
+        self.created.lock().unwrap().push(input.repository);
         self.urls()
     }
 
@@ -96,6 +100,44 @@ impl SourceControlProvider for Forge {
 
     fn checkout_change_request(&self, _: CheckoutChangeRequestInput) -> Answer<()> {
         Box::pin(std::future::pending())
+    }
+}
+
+/// Every command works at once but the push, which tells it started and never ends.
+struct StuckPush(Arc<Notify>);
+
+impl RepositoryGit for StuckPush {
+    fn execute(&self, _: GitCommand) -> BoxFuture<'static, Result<(), Value>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn invalidate_refs(&self, _: String) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+
+    fn ensure_remote(
+        &self,
+        _: String,
+        preferred_name: String,
+        _: String,
+    ) -> BoxFuture<'static, Result<String, Value>> {
+        Box::pin(async { Ok(preferred_name) })
+    }
+
+    fn push_current_branch(
+        &self,
+        _: String,
+        _: String,
+    ) -> BoxFuture<'static, Result<String, Value>> {
+        let started = Arc::clone(&self.0);
+        Box::pin(async move {
+            started.notify_one();
+            std::future::pending().await
+        })
+    }
+
+    fn status_branch(&self, _: String) -> BoxFuture<'static, Result<Option<String>, Value>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -126,6 +168,7 @@ struct Fixture {
     folder: tempfile::TempDir,
     node: FakeNode,
     rpc: SourceControlRpc,
+    created: Arc<Mutex<Vec<String>>>,
     published: Arc<Mutex<Vec<String>>>,
 }
 
@@ -137,10 +180,35 @@ impl Fixture {
     async fn call(&self, method: &str, payload: Value) -> Result<Value, Failure> {
         call(method, payload, &self.rpc).await
     }
+
+    fn publish_input(&self, checkout: &str) -> Value {
+        json!({
+            "cwd": text(&self.path(checkout)), "provider": "github", "repository": "o/n",
+            "visibility": "private",
+        })
+    }
 }
 
 /// A bare remote, an empty forge in front of it and a checkout of `main` with one commit.
 fn fixture() -> Fixture {
+    fixture_with(start(|_, _| Exit::Success(Value::Null)))
+}
+
+fn repository_git(git: &str, node: &FakeNode) -> Arc<dyn RepositoryGit> {
+    let definitions = Arc::new(built_in_source_control_definitions().expect("definitions"));
+    let publish = Arc::new(HostPublishGit::new(
+        git.to_owned(),
+        Arc::new(HostGit::new(git.to_owned(), definitions)),
+        Arc::clone(&node.node),
+    ));
+    Arc::new(ProcessRepositoryGit::new(
+        git.to_owned(),
+        publish,
+        invalidate_refs(Arc::clone(&node.node), Arc::new(|_| {})),
+    ))
+}
+
+fn fixture_with(node: FakeNode) -> Fixture {
     let folder = tempfile::tempdir().expect("tempdir");
     let bare = folder.path().join("bare.git");
     git(folder.path(), &["init", "--quiet", "--bare", "bare.git"]);
@@ -151,28 +219,24 @@ fn fixture() -> Fixture {
         &["commit", "--quiet", "--allow-empty", "-m", "first"],
     );
 
-    let node = start(|_, _| Exit::Success(Value::Null));
-    let definitions = Arc::new(built_in_source_control_definitions().expect("definitions"));
-    let publish = Arc::new(HostPublishGit::new(
-        "git".to_owned(),
-        Arc::new(HostGit::new("git".to_owned(), definitions)),
-        Arc::clone(&node.node),
-    ));
-    let process = Arc::new(ProcessRepositoryGit::new(
-        "git".to_owned(),
-        publish,
-        invalidate_refs(Arc::clone(&node.node), Arc::new(|_| {})),
-    ));
     let url = text(&bare);
-    let providers: Providers = Arc::new(move |_: &str| Arc::new(Forge { url: url.clone() }) as _);
+    let created = Arc::new(Mutex::new(Vec::new()));
+    let forge = Arc::clone(&created);
+    let providers: Providers = Arc::new(move |_: &str| {
+        Arc::new(Forge {
+            url: url.clone(),
+            created: Arc::clone(&forge),
+        }) as _
+    });
     let published = Arc::new(Mutex::new(Vec::new()));
     let log = Arc::clone(&published);
     let rpc = SourceControlRpc {
+        node: Arc::clone(&node.node),
         require_settings: Arc::new(|| Ok(())),
         repositories: SourceControlRepositoryService {
             cwd: text(folder.path()),
             home: text(folder.path()),
-            git: process,
+            git: repository_git("git", &node),
             providers,
             lfs_poll_interval: Duration::from_secs(2),
         },
@@ -186,6 +250,7 @@ fn fixture() -> Fixture {
         folder,
         node,
         rpc,
+        created,
         published,
     }
 }
@@ -239,12 +304,12 @@ async fn publishes_the_checkout_and_refreshes_it() {
 #[tokio::test]
 async fn a_failed_publish_is_still_refreshed() {
     let fixture = fixture();
-    let missing = text(&fixture.path("nowhere"));
+    let no_repository = text(fixture.folder.path());
     let failure = fixture
         .call(
             "sourceControl.publishRepository",
             json!({
-                "cwd": missing, "provider": "github", "repository": "o/n",
+                "cwd": no_repository, "provider": "github", "repository": "o/n",
                 "visibility": "private",
             }),
         )
@@ -265,7 +330,131 @@ async fn a_failed_publish_is_still_refreshed() {
             .as_str()
             .is_some_and(|message| message.starts_with("Git command failed in "))
     );
-    assert_eq!(*fixture.published.lock().unwrap(), [missing]);
+    assert_eq!(*fixture.published.lock().unwrap(), [no_repository]);
+}
+
+#[tokio::test]
+async fn a_publish_ortresd_has_no_git_for_creates_nothing_and_goes_back_to_node() {
+    let mut fixture = fixture();
+    fixture.rpc.repositories.git = repository_git("ortres-no-such-git", &fixture.node);
+    let answer = fixture
+        .call(
+            "sourceControl.publishRepository",
+            fixture.publish_input("work"),
+        )
+        .await;
+    assert_eq!(answer, Err(hand_back_because(HandBack::NoGit)));
+    assert!(fixture.created.lock().unwrap().is_empty());
+    assert!(fixture.published.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_publish_node_lends_no_lock_for_creates_nothing_and_goes_back_to_node() {
+    let refused = fixture_with(start(|_, _| died()));
+    let mut gone = fixture();
+    gone.rpc.node = Arc::default();
+    for fixture in [refused, gone] {
+        let answer = fixture
+            .call(
+                "sourceControl.publishRepository",
+                fixture.publish_input("work"),
+            )
+            .await;
+        assert_eq!(answer, Err(hand_back_because(HandBack::Lease)));
+        assert!(fixture.created.lock().unwrap().is_empty());
+        assert_eq!(git(&fixture.path("work"), &["remote"]), "");
+        assert!(fixture.published.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn node_drops_its_refs_after_the_push_and_before_the_refresh() {
+    let mut fixture = fixture();
+    let hooks = NodeProjectCloneHooks::new(
+        Arc::clone(&fixture.node.node),
+        Arc::new(|_| Box::pin(async {})),
+    );
+    fixture.rpc.published = Arc::new(move |cwd| {
+        let hooks = hooks.clone();
+        Box::pin(async move { hooks.published(cwd).await })
+    });
+    fixture
+        .call(
+            "sourceControl.publishRepository",
+            fixture.publish_input("work"),
+        )
+        .await
+        .expect("published");
+    let asked = fixture.node.asked();
+    let (first, lease) = &asked[0];
+    assert_eq!(
+        (first.as_str(), &lease["lock"]),
+        ("vcsWriteLease", &json!("repository"))
+    );
+    let [.., (released, given_back), (refreshed, cwd)] = asked.as_slice() else {
+        panic!("{asked:?}");
+    };
+    assert_eq!(released, "vcsWriteRelease");
+    assert_eq!(given_back["leaseId"], lease["leaseId"]);
+    assert_eq!(refreshed, "sourceControlPublished");
+    assert_eq!(*cwd, json!({ "cwd": text(&fixture.path("work")) }));
+}
+
+#[tokio::test]
+async fn a_refresh_the_caller_leaves_still_ends() {
+    let mut fixture = fixture();
+    let (started, go_on, ended) = (
+        Arc::new(Notify::new()),
+        Arc::new(Notify::new()),
+        Arc::new(Notify::new()),
+    );
+    let gates = (Arc::clone(&started), Arc::clone(&go_on), Arc::clone(&ended));
+    fixture.rpc.published = Arc::new(move |_| {
+        let (started, go_on, ended) = gates.clone();
+        Box::pin(async move {
+            started.notify_one();
+            go_on.notified().await;
+            ended.notify_one();
+        })
+    });
+    {
+        let publish = fixture.call(
+            "sourceControl.publishRepository",
+            fixture.publish_input("work"),
+        );
+        tokio::select! {
+            _ = publish => panic!("the publish waits for its refresh"),
+            () = started.notified() => {}
+        }
+    }
+    go_on.notify_one();
+    let waited = tokio::time::timeout(Duration::from_secs(20), ended.notified()).await;
+    assert!(waited.is_ok());
+}
+
+#[tokio::test]
+async fn an_interrupted_publish_is_still_refreshed() {
+    let mut fixture = fixture();
+    let refreshed = Arc::new(Notify::new());
+    let told = Arc::clone(&refreshed);
+    fixture.rpc.published = Arc::new(move |_| {
+        let told = Arc::clone(&told);
+        Box::pin(async move { told.notify_one() })
+    });
+    let pushing = Arc::new(Notify::new());
+    fixture.rpc.repositories.git = Arc::new(StuckPush(Arc::clone(&pushing)));
+    {
+        let publish = fixture.call(
+            "sourceControl.publishRepository",
+            fixture.publish_input("work"),
+        );
+        tokio::select! {
+            _ = publish => panic!("the push never ends"),
+            () = pushing.notified() => {}
+        }
+    }
+    let waited = tokio::time::timeout(Duration::from_secs(20), refreshed.notified()).await;
+    assert!(waited.is_ok());
 }
 
 #[test]
