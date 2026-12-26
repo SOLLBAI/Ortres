@@ -194,6 +194,20 @@ fn fixture() -> Fixture {
     fixture_with(start(|_, _| Exit::Success(Value::Null)))
 }
 
+fn repository_git(git: &str, node: &FakeNode) -> Arc<dyn RepositoryGit> {
+    let definitions = Arc::new(built_in_source_control_definitions().expect("definitions"));
+    let publish = Arc::new(HostPublishGit::new(
+        git.to_owned(),
+        Arc::new(HostGit::new(git.to_owned(), definitions)),
+        Arc::clone(&node.node),
+    ));
+    Arc::new(ProcessRepositoryGit::new(
+        git.to_owned(),
+        publish,
+        invalidate_refs(Arc::clone(&node.node), Arc::new(|_| {})),
+    ))
+}
+
 fn fixture_with(node: FakeNode) -> Fixture {
     let folder = tempfile::tempdir().expect("tempdir");
     let bare = folder.path().join("bare.git");
@@ -205,17 +219,6 @@ fn fixture_with(node: FakeNode) -> Fixture {
         &["commit", "--quiet", "--allow-empty", "-m", "first"],
     );
 
-    let definitions = Arc::new(built_in_source_control_definitions().expect("definitions"));
-    let publish = Arc::new(HostPublishGit::new(
-        "git".to_owned(),
-        Arc::new(HostGit::new("git".to_owned(), definitions)),
-        Arc::clone(&node.node),
-    ));
-    let process = Arc::new(ProcessRepositoryGit::new(
-        "git".to_owned(),
-        publish,
-        invalidate_refs(Arc::clone(&node.node), Arc::new(|_| {})),
-    ));
     let url = text(&bare);
     let created = Arc::new(Mutex::new(Vec::new()));
     let forge = Arc::clone(&created);
@@ -233,7 +236,7 @@ fn fixture_with(node: FakeNode) -> Fixture {
         repositories: SourceControlRepositoryService {
             cwd: text(folder.path()),
             home: text(folder.path()),
-            git: process,
+            git: repository_git("git", &node),
             providers,
             lfs_poll_interval: Duration::from_secs(2),
         },
@@ -301,12 +304,12 @@ async fn publishes_the_checkout_and_refreshes_it() {
 #[tokio::test]
 async fn a_failed_publish_is_still_refreshed() {
     let fixture = fixture();
-    let missing = text(&fixture.path("nowhere"));
+    let no_repository = text(fixture.folder.path());
     let failure = fixture
         .call(
             "sourceControl.publishRepository",
             json!({
-                "cwd": missing, "provider": "github", "repository": "o/n",
+                "cwd": no_repository, "provider": "github", "repository": "o/n",
                 "visibility": "private",
             }),
         )
@@ -327,7 +330,22 @@ async fn a_failed_publish_is_still_refreshed() {
             .as_str()
             .is_some_and(|message| message.starts_with("Git command failed in "))
     );
-    assert_eq!(*fixture.published.lock().unwrap(), [missing]);
+    assert_eq!(*fixture.published.lock().unwrap(), [no_repository]);
+}
+
+#[tokio::test]
+async fn a_publish_ortresd_has_no_git_for_creates_nothing_and_goes_back_to_node() {
+    let mut fixture = fixture();
+    fixture.rpc.repositories.git = repository_git("ortres-no-such-git", &fixture.node);
+    let answer = fixture
+        .call(
+            "sourceControl.publishRepository",
+            fixture.publish_input("work"),
+        )
+        .await;
+    assert_eq!(answer, Err(hand_back_because(HandBack::NoGit)));
+    assert!(fixture.created.lock().unwrap().is_empty());
+    assert!(fixture.published.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

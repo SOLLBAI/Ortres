@@ -272,6 +272,12 @@ fn publish(payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
             remote_name: input.remote_name,
             protocol: input.protocol,
         };
+        // The forge has the repository before git first runs, so a git ortresd cannot start (or
+        // will not, where `GIT_CONFIG_COUNT` is inherited) has to show now.
+        let branch = rpc.repositories.git.status_branch(input.cwd.clone());
+        if branch.await.is_err() {
+            return Err(hand_back_because(HandBack::NoGit));
+        }
         // Adding the remote needs Node's lock, and the forge has the repository by then: without
         // Node, or outside a repository, Node answers before anything is created.
         let lease = WriteLease::acquire(&rpc.node, &input.cwd, WriteLock::Repository)
