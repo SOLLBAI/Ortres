@@ -102,6 +102,14 @@ async fn retains_spawn_causes_without_exposing_process_arguments_in_the_error() 
     assert!(!error.to_string().contains("super-secret-token"));
 }
 
+/// ortresd boxes and spawns what runs in here.
+#[test]
+fn a_run_can_move_to_another_thread() {
+    fn is_send(_: impl Send) {}
+    is_send(checkpoints().execute(Run::new(TEST_OPERATION, "/repo", &[])));
+    is_send(checkpoints().capture_repository("/repo"));
+}
+
 #[tokio::test]
 async fn a_folder_that_is_gone_is_git_s_to_report() {
     let folder = tempfile::tempdir().unwrap();

@@ -137,15 +137,15 @@ impl<'a> Run<'a> {
         error["cause"] = cause;
         error
     }
+}
 
-    /// `false`: the deadline passed first.
-    async fn wait(&self, wait: impl Future<Output = ()>) -> bool {
-        match self.deadline {
-            Some(deadline) => tokio::time::timeout_at(deadline, wait).await.is_ok(),
-            None => {
-                wait.await;
-                true
-            }
+/// `false`: the deadline passed before `wait` was over.
+async fn is_over_before(deadline: Option<Instant>, wait: impl Future<Output = ()>) -> bool {
+    match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, wait).await.is_ok(),
+        None => {
+            wait.await;
+            true
         }
     }
 }
@@ -194,7 +194,8 @@ impl GitCheckpoints {
                 return Err(error);
             }
             retries -= 1;
-            if !run.wait(tokio::time::sleep(CAPTURE_RETRY_DELAY)).await {
+            let pause = tokio::time::sleep(CAPTURE_RETRY_DELAY);
+            if !is_over_before(run.deadline, pause).await {
                 return Err(run.timed_out());
             }
         }
@@ -203,7 +204,7 @@ impl GitCheckpoints {
     /// `runUnbounded` with one of the permits.
     async fn execute_once(&self, run: &mut Run<'_>) -> Result<Output, Value> {
         let mut permit = None;
-        let acquired = run.wait(async {
+        let acquired = is_over_before(run.deadline, async {
             // It fails only once the semaphore is closed, which this one never is.
             permit = self.processes.acquire().await.ok();
         });
