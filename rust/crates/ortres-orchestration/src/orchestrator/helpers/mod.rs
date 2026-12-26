@@ -2,6 +2,7 @@
 
 mod context;
 mod contracts;
+mod delegated;
 mod dispatch;
 mod queue;
 mod root_run_scope;
@@ -11,6 +12,7 @@ mod values;
 
 pub use context::*;
 pub use contracts::*;
+pub use delegated::*;
 pub use dispatch::*;
 pub use queue::*;
 pub use root_run_scope::*;
