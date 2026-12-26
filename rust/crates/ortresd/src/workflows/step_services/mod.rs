@@ -22,7 +22,10 @@ use super::run_references::step_references;
 use super::workflow::Cause;
 use super::workflow_forge::WorkflowForge;
 use super::workflow_store::{WorkflowStore, format_iso};
-use super::workflows::{SignalAddress, SignalOptions, SignalOutcome, StartOptions, StartResult};
+use super::workflows::{
+    SignalAddress, SignalOptions, SignalOutcome, StartOptions, StartResult, WorkflowInputError,
+    WrittenText,
+};
 
 pub use super::workflow_store::RunsWhere as RunFilter;
 
@@ -111,9 +114,9 @@ impl KeyValues {
 }
 
 /// Everyone who waits on a key, in one workflow or in all of them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct EveryoneAt {
-    pub channel: String,
+    pub channel: WrittenText,
     pub workflow: Option<String>,
 }
 
@@ -137,8 +140,11 @@ pub type SendSignal =
     Arc<dyn Fn(SignalAddress, Value, SignalOptions) -> Reply<SignalOutcome> + Send + Sync>;
 /// Answers how many waits it woke.
 pub type SendSignalToAll = Arc<dyn Fn(EveryoneAt, Value) -> Reply<usize> + Send + Sync>;
-/// The input is the payload encoded as its workflow's schema writes it.
-pub type StartRun = Arc<dyn Fn(String, Value, StartOptions) -> Reply<StartResult> + Send + Sync>;
+/// The payload encoded as its workflow's schema writes it, or why it does not fit. That fails a start
+/// only once the engine knows the version and finds no earlier run to answer with under the key.
+pub type StartInput = Result<Value, WorkflowInputError>;
+pub type StartRun =
+    Arc<dyn Fn(String, StartInput, StartOptions) -> Reply<StartResult> + Send + Sync>;
 /// Takes the run and the reason.
 pub type CancelRun = Arc<dyn Fn(String, String) -> Reply<()> + Send + Sync>;
 pub type ListRuns = Arc<dyn Fn(RunFilter) -> Reply<Vec<RunSummary>> + Send + Sync>;
@@ -273,10 +279,11 @@ impl Signals {
     ) -> Result<SignalOutcome, Cause> {
         let engine = self.link.engine()?;
         let to = match &address {
-            SignalAddress::Run { run_id, wait } => ["run", run_id, wait],
-            SignalAddress::Workflow { workflow, channel } => ["key", workflow, channel],
+            SignalAddress::Run { run_id, wait } => ["run", run_id, wait].map(encode_uri_component),
+            SignalAddress::Workflow { workflow, channel } => {
+                ["key", workflow, &channel.to_string()].map(encode_uri_component)
+            }
         }
-        .map(encode_uri_component)
         .join("/");
         let before = {
             let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
@@ -305,7 +312,7 @@ impl Runs {
     pub async fn start(
         &self,
         workflow: &str,
-        input: Value,
+        input: StartInput,
         options: StartOptions,
     ) -> Result<StartResult, Cause> {
         (self.link.engine()?.start)(workflow.to_owned(), input, options).await

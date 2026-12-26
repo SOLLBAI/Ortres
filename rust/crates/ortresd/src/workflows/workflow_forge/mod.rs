@@ -10,6 +10,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use ortres_shared::date_parse::date_parse;
+use ortres_shared::js_text::js_trim;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -358,6 +359,11 @@ pub fn layer(
 impl Services {
     async fn project_id_of(&self, project: &str) -> Answer<String> {
         if !is_project_path(project) {
+            if js_trim(project).is_empty() {
+                return Err(WorkflowForgeError {
+                    reason: "Schema validation failed: Unknown error".to_owned(),
+                });
+            }
             return Ok(project.to_owned());
         }
         let found = self

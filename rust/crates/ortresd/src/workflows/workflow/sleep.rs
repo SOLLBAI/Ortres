@@ -16,7 +16,7 @@ use crate::workflows::options::duration_of;
 use crate::workflows::workflow_store::{
     MailDeliverOutcome, WaitOpened, detail_cut, format_iso, json_text, json_value,
 };
-use crate::workflows::workflows::SignalAddress;
+use crate::workflows::workflows::{SignalAddress, WrittenText};
 
 /// Runs a step's bookkeeping once, as an activity of its own.
 async fn once(
@@ -86,7 +86,7 @@ pub struct WaitOptions<A> {
     /// `jsonSchemaOf(returns)`: what a value must look like, for whoever sends it.
     pub schema: Value,
     pub timeout: Option<Duration>,
-    pub channel: Option<String>,
+    pub channel: Option<WrittenText>,
     /// What an inbox shows a person who answers this wait.
     pub request: Option<Value>,
     /// What the engine looks at to end the wait by itself.

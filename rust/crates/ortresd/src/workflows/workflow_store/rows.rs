@@ -15,12 +15,13 @@ pub(super) const WAIT_COLUMNS: &str =
 pub(super) const SUMMARY_COLUMNS: &str = "run_id, workflow, idempotency_key, version, engine_tag, title, status, detail, result_json, parent_run_id, parent_wait, pauses, held, tags_json, started_at, updated_at, ended_at";
 
 /// A run as lists show it: everything but what it was started with, which can be a whole payload.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 pub struct RunSummaryRow {
     pub run_id: String,
     pub workflow: String,
     pub idempotency_key: String,
-    pub version: i64,
+    /// The TypeScript server also ran versions such as 1.5.
+    pub version: f64,
     pub engine_tag: String,
     pub title: String,
     /// The run's tags, as a JSON list of text.
@@ -63,7 +64,7 @@ impl RunSummaryRow {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 pub struct RunRow {
     pub summary: RunSummaryRow,
     pub input_json: Option<String>,
@@ -87,7 +88,7 @@ impl Deref for RunRow {
 }
 
 /// A cancelled run whose cleanup step may still be tried, with that step's tries.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 pub struct RunToEnd {
     pub run: RunRow,
     pub end_attempts: Option<i64>,

@@ -7,7 +7,9 @@
 //! This is the server's half. The TypeScript server evaluates a workflow file in its own process,
 //! where a schema, a body and a step's code are JavaScript values. Whoever runs a file for this
 //! server hands each of them over as a [`Codec`] or a closure, and the engine that journals the run
-//! as a [`WorkflowInstance`].
+//! as a [`WorkflowInstance`]. The options of `wait` and `workflow` come typed, so it is also what
+//! refuses an option they do not take, an extra argument of `title` or `tags`, and a version that is
+//! not whole.
 
 pub mod ask_kinds;
 pub mod sleep;

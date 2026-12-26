@@ -38,6 +38,10 @@ fn engine(link: &EngineLink) -> Calls {
         }),
         start: Arc::new(move |workflow, input, options| {
             assert_eq!(options.parent, None);
+            let input = match input {
+                Ok(input) => input,
+                Err(misfit) => return std::future::ready(Err(misfit.into())).boxed(),
+            };
             let (key, version) = (options.idempotency_key, options.version);
             let call = json!({ "start": workflow, "input": input, "key": key, "version": version });
             kept(&started, call);
@@ -109,7 +113,7 @@ async fn a_step_cannot_reach_other_runs_before_the_engine_is_up() {
     assert!(matches!(sent, Err(Cause::Die(_))));
     assert_eq!(message(sent), down);
     let everyone = EveryoneAt {
-        channel: "ready".to_owned(),
+        channel: "ready".into(),
         workflow: None,
     };
     assert_eq!(
@@ -241,6 +245,53 @@ async fn a_run_cannot_cancel_itself_and_can_cancel_and_find_others() {
     );
 }
 
+/// Each beside what the TypeScript engine does with the same filter or address.
+#[tokio::test]
+async fn a_null_finds_nothing_and_names_no_workflow_where_one_left_out_means_all() {
+    let (step, _, link, _fixture) = services_of_a_step().await;
+    let calls = engine(&link);
+    for given in [json!(null), json!(5), json!(true)] {
+        for key in ["status", "kind", "tag"] {
+            let found = runs(&step.runs, Some(&json!({ "workflow": "fix", key: given }))).await;
+            assert_eq!(found.unwrap(), []);
+        }
+    }
+    let nobody = json!({ "channel": "ready", "workflow": null });
+    let one = signal(&step.signals, &nobody, json!(1), None).await;
+    let all = signal_all(&step.signals, &nobody, json!(1)).await;
+    let listed = runs(&step.runs, Some(&json!({ "workflow": null, "tag": null }))).await;
+    let said = "Cannot read properties of null (reading 'name')";
+    assert_eq!([message(one), message(all), message(listed)], [said; 3]);
+    assert!(calls.lock().unwrap().is_empty());
+
+    let any_key = json!({ "keyPrefix": null });
+    runs(&step.runs, Some(&any_key)).await.unwrap();
+    let all = json!([null, null, null, null, null]);
+    assert_eq!(*calls.lock().unwrap(), [all]);
+}
+
+#[tokio::test]
+async fn a_channel_or_an_id_may_be_a_number() {
+    let (step, _, link, _fixture) = services_of_a_step().await;
+    let calls = engine(&link);
+    let address = json!({ "workflow": "fix", "channel": 5 });
+    for options in [None, Some(json!({ "id": 77 }))] {
+        let sent = signal(&step.signals, &address, json!(1), options.as_ref()).await;
+        assert_eq!(sent.unwrap(), SignalOutcome::Delivered);
+    }
+    let woken = signal_all(&step.signals, &json!({ "channel": 5 }), json!(1)).await;
+    assert_eq!(woken.unwrap(), 2);
+    let call = |id: &str| json!({ "signal": { "fix": 5.0 }, "value": 1, "id": id, "ttl": null });
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            call("run-1/tell/signal/key/fix/5/0"),
+            call("77.0"),
+            json!({ "channel": 5.0, "workflow": null, "value": 1 }),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_step_starts_a_run_with_its_payload_as_the_schema_writes_it() {
     let (step, _, link, _fixture) = services_of_a_step().await;
@@ -279,6 +330,16 @@ async fn a_step_starts_a_run_with_its_payload_as_the_schema_writes_it() {
     );
     let once = json!({ "start": "child", "input": "day 7", "key": "pr-7", "version": 3 });
     assert_eq!(*calls.lock().unwrap(), [once]);
+
+    // An earlier run under the key is the answer, whatever this payload is.
+    let mut current = link.current().unwrap();
+    current.start = Arc::new(|_, _, _| {
+        let run_id = "earlier".to_owned();
+        std::future::ready(Ok(StartResult { run_id })).boxed()
+    });
+    link.set_current(Some(current));
+    let again = start(&step.runs, &child, &40, &json!({ "key": "pr-7" })).await;
+    assert_eq!(again.unwrap().run_id, "earlier");
 }
 
 #[tokio::test]

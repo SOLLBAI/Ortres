@@ -8,7 +8,7 @@ use super::{
     WAKE_REDONE_AFTER, WaitRow, WorkflowCounts, WorkflowRunReference, WorkflowStore, json_value,
     rows,
 };
-use crate::workflows::workflows::{SignalAddress, UnfinishedRun};
+use crate::workflows::workflows::{SignalAddress, UnfinishedRun, WrittenText};
 
 /// `runsWhere`'s filter.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -260,7 +260,7 @@ impl WorkflowStore {
     /// Every open wait on `key`, in one workflow or in all of them.
     pub async fn waits_on(
         &self,
-        key: &str,
+        key: &WrittenText,
         workflow: Option<&str>,
     ) -> rusqlite::Result<Vec<WaitRow>> {
         self.select(

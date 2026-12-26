@@ -800,6 +800,40 @@ async fn an_unregistered_folder_and_a_wrong_address_are_refused_before_the_host_
 }
 
 #[tokio::test]
+async fn a_blank_project_is_refused_before_anything_is_asked() {
+    let services = Arc::<Services>::default();
+    let forge = forge(&services);
+    for blank in ["", "  ", "\u{feff}"] {
+        let project = blank.to_owned();
+        let issues = IssueQuery {
+            project: project.clone(),
+            ..IssueQuery::default()
+        };
+        let filed = IssueCreate {
+            project: project.clone(),
+            ..IssueCreate::default()
+        };
+        let pull_requests = PullRequestQuery {
+            project: project.clone(),
+            ..PullRequestQuery::default()
+        };
+        let by_url = IssueAddress::Url {
+            project,
+            url: "https://github.com/me/app/issues/3".to_owned(),
+        };
+        let refused = [
+            reason(forge.issues_list(&issues).await),
+            reason(forge.issues_create(&filed).await),
+            reason(forge.issues_read(&by_url).await),
+            reason(forge.pull_requests_list(&pull_requests).await),
+            reason(forge.pull_requests_read(&pull_request_at(blank)).await),
+        ];
+        assert_eq!(refused, ["Schema validation failed: Unknown error"; 5]);
+    }
+    assert!(services.calls().is_empty());
+}
+
+#[tokio::test]
 async fn a_server_without_trackers_says_so_to_every_call() {
     let forge = unavailable();
     let issues = "Issues are not available to workflows on this server.";

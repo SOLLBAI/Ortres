@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::{
     SIGNAL_IDS_KEPT, Undone, WorkflowStore, execute, format_iso, json_text, json_value, rows,
 };
-use crate::workflows::workflows::SignalAddress;
+use crate::workflows::workflows::{SignalAddress, WrittenText};
 
 /// `waitOpened`'s argument.
 #[derive(Clone)]
@@ -17,7 +17,7 @@ pub struct WaitOpened {
     pub run_id: String,
     pub name: String,
     pub workflow: String,
-    pub key: Option<String>,
+    pub key: Option<WrittenText>,
     pub token: String,
     pub schema_json: String,
     /// What a person is asked, when this wait is a question.

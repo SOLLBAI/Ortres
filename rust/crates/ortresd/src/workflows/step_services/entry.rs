@@ -12,7 +12,9 @@ use crate::workflows::options::check_options;
 use crate::workflows::workflow::ask_kinds::WorkflowDefinition;
 use crate::workflows::workflow::{Cause, Codec, SchemaError};
 use crate::workflows::workflow_store::json_text;
-use crate::workflows::workflows::{SignalAddress, SignalOutcome, StartOptions, StartResult};
+use crate::workflows::workflows::{
+    SignalAddress, SignalOutcome, StartOptions, StartResult, WrittenText,
+};
 
 fn invalid(key: &str, error: &SchemaError) -> StoreValueError {
     StoreValueError {
@@ -105,16 +107,26 @@ pub async fn transaction<T>(
 
 /// A workflow by its name or its definition, wherever one is named.
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "Expected a workflow or its name")]
 enum WorkflowName {
     Name(String),
     Definition { name: String },
 }
 
-fn name_of(workflow: WorkflowName) -> String {
-    match workflow {
+/// `nameOf` the `workflow` of an address or a filter. Only one left out means every workflow: a null
+/// names none.
+fn name_of(given: &Value) -> Result<Option<String>, Cause> {
+    let workflow = match given.get("workflow") {
+        Some(Value::Null) => {
+            return Err(Cause::die(
+                "Cannot read properties of null (reading 'name')",
+            ));
+        }
+        given => given.map(read).transpose()?,
+    };
+    Ok(workflow.map(|workflow| match workflow {
         WorkflowName::Name(name) | WorkflowName::Definition { name } => name,
-    }
+    }))
 }
 
 /// What a file passed, as the type its call takes. TypeScript checks only the names there, and a
@@ -136,13 +148,12 @@ struct AtRun {
 
 #[derive(Deserialize)]
 struct AtChannel {
-    workflow: Option<WorkflowName>,
-    channel: String,
+    channel: WrittenText,
 }
 
 #[derive(Default, Deserialize)]
 struct SignalSent {
-    id: Option<String>,
+    id: Option<WrittenText>,
     ttl: Option<Value>,
 }
 
@@ -166,17 +177,15 @@ pub async fn signal(
         let AtRun { run_id, wait } = read(address)?;
         SignalAddress::Run { run_id, wait }
     } else {
-        let at: AtChannel = read(address)?;
+        let AtChannel { channel } = read(address)?;
         SignalAddress::Workflow {
-            workflow: at
-                .workflow
-                .map(name_of)
-                .ok_or_else(|| Cause::die("missing field `workflow`"))?,
-            channel: at.channel,
+            workflow: name_of(address)?.ok_or_else(|| Cause::die("missing field `workflow`"))?,
+            channel,
         }
     };
-    let sent: SignalSent = options.map(read).transpose()?.unwrap_or_default();
-    signals.send(address, value, sent.id, sent.ttl).await
+    let SignalSent { id, ttl } = options.map(read).transpose()?.unwrap_or_default();
+    let id = id.map(|id| id.kept());
+    signals.send(address, value, id, ttl).await
 }
 
 /// Start a run of another workflow and go on without it. The same `key` is the same run. To wait
@@ -198,7 +207,7 @@ pub async fn start<P, A>(
         parent: None,
         version: Some(workflow.version),
     };
-    let input = workflow.input_of(payload)?;
+    let input = workflow.input_of(payload);
     runs.start(&workflow.name, input, options).await
 }
 
@@ -208,10 +217,10 @@ pub async fn start<P, A>(
 pub async fn signal_all(signals: &Signals, address: &Value, value: Value) -> Result<usize, Cause> {
     let takes = ["channel", "workflow"];
     checked("signalAll's address", Some(address), &takes)?;
-    let AtChannel { workflow, channel } = read(address)?;
+    let AtChannel { channel } = read(address)?;
     let everyone = EveryoneAt {
         channel,
-        workflow: workflow.map(name_of),
+        workflow: name_of(address)?,
     };
     signals.send_all(everyone, value).await
 }
@@ -227,7 +236,6 @@ pub async fn cancel(runs: &Runs, run_id: &str, reason: &str) -> Result<(), Cause
 pub async fn runs(all: &Runs, filter: Option<&Value>) -> Result<Vec<RunSummary>, Cause> {
     #[derive(Default, Deserialize)]
     struct Filter {
-        workflow: Option<WorkflowName>,
         status: Option<String>,
         #[serde(rename = "keyPrefix")]
         key_prefix: Option<String>,
@@ -236,9 +244,18 @@ pub async fn runs(all: &Runs, filter: Option<&Value>) -> Result<Vec<RunSummary>,
     }
     let takes = ["workflow", "status", "keyPrefix", "kind", "tag"];
     checked("runs", filter, &takes)?;
+    let workflow = filter.map(name_of).transpose()?.flatten();
+    // SQL finds no text equal to one of these, and a null is not a filter left out.
+    let equals_nothing = |key| {
+        let given = filter.and_then(|filter| filter.get(key));
+        matches!(given, Some(Value::Null | Value::Bool(_) | Value::Number(_)))
+    };
+    if ["status", "kind", "tag"].into_iter().any(equals_nothing) {
+        return Ok(Vec::new());
+    }
     let filter: Filter = filter.map(read).transpose()?.unwrap_or_default();
     all.list(RunFilter {
-        workflow: filter.workflow.map(name_of),
+        workflow,
         status: filter.status,
         key_prefix: filter.key_prefix,
         kind: filter.kind,

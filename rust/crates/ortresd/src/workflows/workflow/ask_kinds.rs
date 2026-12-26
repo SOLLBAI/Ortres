@@ -2,6 +2,7 @@
 //! one run of it, from the row that lists it to telling whoever invoked it.
 
 use std::collections::HashSet;
+use std::fmt::Display;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,8 +15,8 @@ use serde_json::{Map, Value, json};
 
 use super::sleep::{WaitOptions, wait_claimed};
 use super::{
-    Cause, ChildEnd, Codec, EndOutcome, RunContext, StepFailed, StepOptions, StepRetry,
-    WorkflowInstance, claim, codec_of, step, step_as, text,
+    Cause, ChildEnd, Codec, EndOutcome, RunContext, SchemaError, StepFailed, StepOptions,
+    StepRetry, WorkflowInstance, claim, codec_of, step, step_as, text,
 };
 use crate::pull_request::pull_request_service::pull_request_merge_event::Sleep;
 use crate::workflows::options::{check_options, duration_of};
@@ -139,15 +140,18 @@ pub async fn invoke<P, A>(
     check_options(&format!("invoke(\"{name}\")"), options, &["key"]).map_err(Cause::die)?;
     // Taken before the child starts: a name already used would refuse the wait after the start.
     claim(run, name, false)?;
-    let key = options.and_then(|options| options["key"].as_str());
-    let start = StartOptions {
+    let key = match options.and_then(|options| options.get("key")) {
+        None | Some(Value::Null) => Ok(format!("{}/{name}", run.run_id)),
+        Some(key) => String::deserialize(key).map_err(SchemaError::from),
+    };
+    let start = key.map(|idempotency_key| StartOptions {
         version: Some(workflow.version),
-        idempotency_key: key.map_or_else(|| format!("{}/{name}", run.run_id), str::to_owned),
+        idempotency_key,
         parent: Some(RunParent {
             run_id: run.run_id.clone(),
             wait: name.to_owned(),
         }),
-    };
+    });
     let child = workflow.name.clone();
     let input = workflow.input_of(payload);
     let started = StepOptions {
@@ -157,7 +161,7 @@ pub async fn invoke<P, A>(
     let start = Arc::new(move |services: InStep| {
         let (child, input, start) = (child.clone(), input.clone(), start.clone());
         async move {
-            let started = services.runs.start(&child, input?, start).await?;
+            let started = services.runs.start(&child, input, start?).await?;
             Ok(started.run_id)
         }
         .boxed()
@@ -262,7 +266,8 @@ pub fn workflow<P, A>(
     })
 }
 
-pub fn engine_tag(name: &str, version: i64) -> String {
+/// `version` is a definition's, or a stored run's, which may be one such as 1.5.
+pub fn engine_tag(name: &str, version: impl Display) -> String {
     format!("{name}@{version}")
 }
 

@@ -20,7 +20,7 @@ use crate::workflows::workflow_store::tests::Fixture;
 use crate::workflows::workflow_store::waits::MailPut;
 use crate::workflows::workflow_store::{RunRow, RunStarted, StepRow};
 use crate::workflows::workflows::{
-    SignalAddress, SignalOptions, SignalOutcome, StartOptions, StartResult,
+    SignalAddress, SignalOptions, SignalOutcome, StartOptions, StartResult, WrittenText,
 };
 
 #[derive(Default)]
@@ -579,7 +579,7 @@ async fn a_retried_step_sends_the_signals_it_sent_before_under_the_same_ids() {
         async move {
             let address = SignalAddress::Workflow {
                 workflow: "fix".to_owned(),
-                channel: "ready".to_owned(),
+                channel: "ready".into(),
             };
             for _ in 0..2 {
                 let signals = &services.signals;
@@ -697,7 +697,7 @@ async fn put(bench: &Bench, signal_id: &str, address: SignalAddress, value: &str
 async fn the_first_of_two_signals_ends_a_wait_and_a_replay_reads_that_one() {
     let bench = Bench::listed().await;
     let options = WaitOptions {
-        channel: Some("ready".to_owned()),
+        channel: Some("ready".into()),
         request: Some(json!({ "title": "Go?" })),
         watch: Some(json!({ "kind": "turn" })),
         timeout: Some(Duration::from_secs(60)),
@@ -711,7 +711,7 @@ async fn the_first_of_two_signals_ends_a_wait_and_a_replay_reads_that_one() {
     let store = &bench.fixture.store;
     let at_channel = SignalAddress::Workflow {
         workflow: "fix".to_owned(),
-        channel: "ready".to_owned(),
+        channel: "ready".into(),
     };
     let open = store.wait_at(&at_channel).await.unwrap().unwrap();
     assert_eq!(open.token, "token of wait/go");
@@ -768,12 +768,12 @@ async fn early_mail_a_wait_cannot_read_is_dropped_from_it_and_kept_on_a_channel(
     let bench = Bench::listed().await;
     let channel = SignalAddress::Workflow {
         workflow: "fix".to_owned(),
-        channel: "ready".to_owned(),
+        channel: "ready".into(),
     };
     put(&bench, "s1", at_wait(), "\"soon\"").await;
     put(&bench, "s2", channel.clone(), "\"later\"").await;
     let options = WaitOptions {
-        channel: Some("ready".to_owned()),
+        channel: Some("ready".into()),
         ..waiting()
     };
     assert_eq!(wait_on_go(&bench, &options).await, None);
@@ -788,6 +788,26 @@ async fn early_mail_a_wait_cannot_read_is_dropped_from_it_and_kept_on_a_channel(
     );
     let kept = store.mail_next(&[channel], &none).await.unwrap().unwrap();
     assert_eq!(kept.signal_id, "s2");
+}
+
+#[tokio::test]
+async fn a_wait_on_a_channel_that_is_a_number_takes_what_was_sent_to_that_number() {
+    let bench = Bench::listed().await;
+    let at_channel = |channel: WrittenText| SignalAddress::Workflow {
+        workflow: "fix".to_owned(),
+        channel,
+    };
+    put(&bench, "s1", at_channel("5".into()), "1").await;
+    let options = WaitOptions {
+        channel: Some(serde_json::from_value(json!(5)).unwrap()),
+        ..waiting()
+    };
+    assert_eq!(wait_on_go(&bench, &options).await, None);
+    let store = &bench.fixture.store;
+    let text = store.wait_at(&at_channel("5".into())).await.unwrap();
+    assert!(text.is_none());
+    let number = store.wait_at(&at_channel(WrittenText::Number(5.0))).await;
+    assert_eq!(number.unwrap().unwrap().name, "go");
 }
 
 #[tokio::test]
@@ -965,6 +985,9 @@ fn a_workflow_keeps_its_options_and_rests_longer_after_each_pause() {
     assert_eq!(Value::Object(own.asks.clone()), kinds);
     assert_eq!(own.asks.keys().collect::<Vec<_>>(), ["review", "feature"]);
     assert_eq!(engine_tag(&own.name, own.version), "fix@2");
+    // As a stored run has it.
+    assert_eq!(engine_tag("fix", 2.0), "fix@2");
+    assert_eq!(engine_tag("fix", 1.5), "fix@1.5");
 }
 
 fn told(bench: &Bench) -> Arc<Mutex<Vec<String>>> {
@@ -1007,7 +1030,7 @@ async fn a_run_is_listed_runs_its_body_and_tells_once_how_it_ended() {
     );
     assert_eq!(*told.lock().unwrap(), [RUN]);
     let row = bench.row().await;
-    assert_eq!((row.status.as_str(), row.version), ("completed", 2));
+    assert_eq!((row.status.as_str(), row.version), ("completed", 2.0));
     assert_eq!(row.engine_tag, "fix@2");
     assert_eq!(row.idempotency_key, "k");
     assert_eq!(row.input_json.as_deref(), Some("4"));
@@ -1140,7 +1163,10 @@ fn starting(bench: &Bench) -> Started {
     let heard = Arc::clone(&started);
     link(bench, move |engine| {
         engine.start = Arc::new(move |workflow, input, options| {
-            heard.lock().unwrap().push((workflow, input, options));
+            heard
+                .lock()
+                .unwrap()
+                .push((workflow, input.unwrap(), options));
             let child = StartResult {
                 run_id: "child-1".to_owned(),
             };
@@ -1207,6 +1233,66 @@ async fn invoke_starts_a_run_of_its_own_once_and_waits_for_how_it_ends() {
     };
     let once = ("child".to_owned(), json!("main"), options);
     assert_eq!(*started.lock().unwrap(), [once]);
+}
+
+#[tokio::test]
+async fn invoke_pauses_on_a_key_that_is_not_text_instead_of_starting_under_another() {
+    let bench = Bench::listed().await;
+    let started = starting(&bench);
+    let number = json!({ "key": 12 });
+    assert!(invoke_child(&bench, Some(&number)).await.is_none());
+    assert_eq!(
+        bench.status().await,
+        some("paused", "review/start: Expected a string")
+    );
+    assert!(started.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn invoke_leaves_a_payload_that_does_not_fit_to_the_engine() {
+    let bench = Bench::listed().await;
+    let earlier = Arc::new(Mutex::new(true));
+    let found = Arc::clone(&earlier);
+    link(&bench, move |engine| {
+        engine.start = Arc::new(move |_, input, _| {
+            let run_id = "earlier".to_owned();
+            let started = match input {
+                Err(misfit) if !*found.lock().unwrap() => Err(misfit.into()),
+                _ => Ok(StartResult { run_id }),
+            };
+            std::future::ready(started).boxed()
+        });
+    });
+    let misfit = Codec::new(
+        |_: &u32| {
+            Err(SchemaError {
+                message: "Expected a day".to_owned(),
+            })
+        },
+        |_| Ok(1),
+    );
+    let refusing = WorkflowOptions {
+        payload: misfit,
+        ..options()
+    };
+    let child = define(refusing, ending(Ok(json!(1))));
+    let null = json!({ "key": null });
+    for name in ["first", "second"] {
+        let run = bench.context();
+        let invoked = bench
+            .engine
+            .pass(invoke(&run, name, &child, &1, Some(&null)));
+        assert!(invoked.await.is_none());
+        *earlier.lock().unwrap() = false;
+        let status = match name {
+            "first" => some("waiting", "first"),
+            _ => some(
+                "paused",
+                "second/start: The payload does not fit workflow fix: Expected a day",
+            ),
+        };
+        assert_eq!(bench.status().await, status);
+    }
 }
 
 #[tokio::test]

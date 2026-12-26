@@ -11,7 +11,7 @@ use super::waits::MailPut;
 use super::*;
 use crate::milestones::milestone_hub;
 use crate::workflows::run_references::step_references;
-use crate::workflows::workflows::SignalAddress;
+use crate::workflows::workflows::{SignalAddress, WrittenText};
 
 thread_local! {
     static PLANS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
@@ -112,7 +112,7 @@ fn at_run(run_id: &str, wait: &str) -> SignalAddress {
 fn at_channel(workflow: &str, channel: &str) -> SignalAddress {
     SignalAddress::Workflow {
         workflow: workflow.to_owned(),
-        channel: channel.to_owned(),
+        channel: channel.into(),
     }
 }
 
@@ -239,6 +239,33 @@ async fn a_key_is_taken_by_the_first_run_started_under_it_whatever_its_version()
     assert!(store.run("r2").await.unwrap().is_none());
     let taken = store.run_by_key("fix", "k").await.unwrap().unwrap();
     assert_eq!(taken.run_id, "r1");
+}
+
+#[tokio::test]
+async fn a_run_of_a_version_that_is_not_whole_is_read_like_any_other() {
+    let Fixture { store, sql, .. } = Fixture::new();
+    store.run_started(&run("r1", "fix", "k1")).await.unwrap();
+    store.run_started(&run("r2", "fix", "k2")).await.unwrap();
+    sql.run(|connection| {
+        let half =
+            "UPDATE workflow_runs SET version = 1.5, engine_tag = 'fix@1.5' WHERE run_id = ?";
+        connection.execute(half, ["r2"]).unwrap();
+    })
+    .await;
+    let versions = |runs: &[RunSummaryRow]| -> Vec<f64> {
+        let mut versions: Vec<f64> = runs.iter().map(|run| run.version).collect();
+        versions.sort_by(f64::total_cmp);
+        versions
+    };
+    assert_eq!(versions(&store.runs(None).await.unwrap()), [1.0, 1.5]);
+    let running = store.runs(Some("running")).await.unwrap();
+    assert_eq!(versions(&running), [1.0, 1.5]);
+    let found = store.runs_where(&RunsWhere::default()).await.unwrap();
+    assert_eq!(versions(&found), [1.0, 1.5]);
+    assert_eq!(store.every_run("running").await.unwrap().len(), 2);
+    assert_eq!(store.run("r2").await.unwrap().unwrap().version, 1.5);
+    let unfinished = store.unfinished().await.unwrap();
+    assert!(unfinished.iter().any(|run| run.version == 1.5));
 }
 
 /// The rows of a list are `RunSummaryRow`s, which have no input: that part of the TypeScript case
@@ -484,7 +511,7 @@ async fn one_buffered_signal_goes_to_one_wait_and_a_claimed_wait_keeps_what_woke
             .unwrap();
         store
             .wait_opened(&WaitOpened {
-                key: Some("ready".to_owned()),
+                key: Some("ready".into()),
                 token: format!("token-{run_id}"),
                 ..wait(run_id, "go", "gate")
             })
@@ -1091,7 +1118,7 @@ async fn finds_waits_by_channel_deadline_question_and_watch() {
     let fixture = Fixture::new();
     let store = &fixture.store;
     let on = |run_id: &str, workflow: &str, name: &str| WaitOpened {
-        key: Some("ready".to_owned()),
+        key: Some("ready".into()),
         ..wait(run_id, name, workflow)
     };
     store.wait_opened(&on("r1", "gate", "a")).await.unwrap();
@@ -1117,11 +1144,11 @@ async fn finds_waits_by_channel_deadline_question_and_watch() {
     let first = store.wait_at(&at_channel("gate", "ready")).await.unwrap();
     assert_eq!(first.unwrap().name, "a");
     assert_eq!(
-        names(store.waits_on("ready", None).await.unwrap()),
+        names(store.waits_on(&"ready".into(), None).await.unwrap()),
         ["a", "b", "c"]
     );
     assert_eq!(
-        names(store.waits_on("ready", Some("gate")).await.unwrap()),
+        names(store.waits_on(&"ready".into(), Some("gate")).await.unwrap()),
         ["a", "b"]
     );
     assert!(store.waits_past_deadline().await.unwrap().is_empty());
@@ -1129,6 +1156,55 @@ async fn finds_waits_by_channel_deadline_question_and_watch() {
     assert_eq!(names(store.waits_past_deadline().await.unwrap()), ["b"]);
     assert_eq!(names(store.requests().await.unwrap()), ["c"]);
     assert_eq!(names(store.watches().await.unwrap()), ["c"]);
+}
+
+#[tokio::test]
+async fn a_channel_that_is_a_number_is_kept_as_typescript_kept_it() {
+    let fixture = Fixture::new();
+    let store = &fixture.store;
+    // Beside what the TypeScript server left in `workflow_waits.key`.
+    for (number, kept) in [
+        (5.0, "5.0"),
+        (5.5, "5.5"),
+        (0.0, "0.0"),
+        (-3.0, "-3.0"),
+        (123_456_789_012_345.0, "123456789012345.0"),
+    ] {
+        let channel = WrittenText::Number(number);
+        assert_eq!(channel.kept(), kept);
+        let opened = WaitOpened {
+            key: Some(channel.clone()),
+            ..wait("r1", kept, "gate")
+        };
+        store.wait_opened(&opened).await.unwrap();
+        assert_eq!(store.waits_on(&channel, None).await.unwrap().len(), 1);
+        assert_eq!(store.waits_on(&kept.into(), None).await.unwrap().len(), 1);
+    }
+    let five = SignalAddress::Workflow {
+        workflow: "gate".to_owned(),
+        channel: WrittenText::Number(5.0),
+    };
+    let waits = store.wait_at(&five).await.unwrap().unwrap();
+    assert_eq!(waits.name, "5.0");
+    assert!(store.waits_on(&"5".into(), None).await.unwrap().is_empty());
+
+    store
+        .mail_put(&mail("one", five.clone(), "1", NEVER))
+        .await
+        .unwrap();
+    let address: String = fixture
+        .sql
+        .run(|connection| {
+            let read = "SELECT address FROM workflow_mail";
+            connection.query_row(read, [], |row| row.get(0)).unwrap()
+        })
+        .await;
+    assert_eq!(address, r#"["key","gate",5]"#);
+    let none = HashSet::new();
+    let text = store.mail_next(&[at_channel("gate", "5")], &none).await;
+    assert!(text.unwrap().is_none());
+    let kept = store.mail_next(&[five], &none).await.unwrap();
+    assert_eq!(kept.unwrap().signal_id, "one");
 }
 
 #[tokio::test]
@@ -1340,6 +1416,7 @@ async fn every_call_can_move_between_threads() {
     fn movable<T: Send>(_: &T) {}
     let Fixture { store, .. } = Fixture::new();
     let (address, none) = (at_run("r1", "go"), HashSet::new());
+    let ready = "ready".into();
     movable(&store.waits_to_wake());
     movable(&store.waits_claimed("r1"));
     movable(&store.orphans());
@@ -1353,7 +1430,7 @@ async fn every_call_can_move_between_threads() {
     movable(&store.untold());
     movable(&store.running_threads("r1"));
     movable(&store.wait_at(&address));
-    movable(&store.waits_on("ready", Some("fix")));
+    movable(&store.waits_on(&ready, Some("fix")));
     movable(&store.waits_past_deadline());
     movable(&store.requests());
     movable(&store.watches());
