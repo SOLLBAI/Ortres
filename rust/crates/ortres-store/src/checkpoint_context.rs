@@ -220,7 +220,7 @@ fn text(row: &Row, column: &str) -> Option<String> {
 fn nullable_text(row: &Row, column: &str) -> Option<Option<String>> {
     match row.get_ref(column).ok()? {
         ValueRef::Null => Some(None),
-        ValueRef::Text(bytes) => Some(Some(std::str::from_utf8(bytes).ok()?.to_string())),
+        ValueRef::Text(bytes) => Some(Some(String::from_utf8_lossy(bytes).into_owned())),
         _ => None,
     }
 }
@@ -447,5 +447,20 @@ INSERT INTO orchestration_v2_projection_checkpoints VALUES ('c4','t1','s-repo','
     fn database_without_tables_is_none() {
         let connection = Connection::open_in_memory().expect("open in-memory database");
         assert_eq!(read_checkpoint_context(&connection, "t1"), None);
+    }
+
+    #[test]
+    fn a_label_with_half_an_emoji_is_read() {
+        let connection = fixture();
+        connection
+            .execute_batch(
+                r#"UPDATE orchestration_v2_projection_checkpoint_scopes
+                   SET payload_json='{"cwd":"/w/app/api","label":"cut \ud83d"}'
+                   WHERE scope_id='s-repo'"#,
+            )
+            .unwrap();
+        let context = get_checkpoint_context(&connection, "t1").unwrap();
+        let label = context.checkpoint_scopes[1].label.as_deref();
+        assert_eq!(label, Some("cut \u{fffd}\u{fffd}\u{fffd}"));
     }
 }

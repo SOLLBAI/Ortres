@@ -215,10 +215,10 @@ pub fn require_thread(connection: &Connection, thread_id: &str) -> Result<(), Co
 }
 
 /// Ends the savepoint when the read unwinds too, so the connection stays usable.
-struct ReadSavepoint<'a>(&'a Connection);
+pub(crate) struct ReadSavepoint<'a>(&'a Connection);
 
 impl<'a> ReadSavepoint<'a> {
-    fn open(connection: &'a Connection) -> rusqlite::Result<Self> {
+    pub(crate) fn open(connection: &'a Connection) -> rusqlite::Result<Self> {
         connection.execute_batch(&format!("SAVEPOINT {SAVEPOINT}"))?;
         Ok(Self(connection))
     }
