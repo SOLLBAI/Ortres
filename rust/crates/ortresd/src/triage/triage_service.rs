@@ -356,7 +356,9 @@ impl TriageService {
             let state = Arc::clone(&self.state);
             let commit = source.commit.clone();
             tokio::spawn(async move {
-                let _ = clone_source(&state, &commit).await;
+                if let Err(error) = clone_source(&state, &commit).await {
+                    tracing::warn!(commit, error, "could not clone the source for triage");
+                }
                 lock(&state.cloning).remove(&commit);
             });
         }
