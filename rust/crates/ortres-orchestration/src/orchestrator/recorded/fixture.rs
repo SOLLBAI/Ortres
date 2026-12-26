@@ -1,8 +1,7 @@
 //! Reads `sequences.jsonl` and undoes what `shorten.mts` did to it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use ortres_store::domain_event::normalize_domain_event;
 use serde_json::{Map, Value, json};
 
 pub type Cells = Map<String, Value>;
@@ -181,15 +180,25 @@ fn domain_event(row: &Cells) -> Value {
     event
 }
 
-/// Rust's event store writes the contract's decoding defaults into a payload, such as a provider
-/// thread's `contextUsage: null`. Node's leaves them out, and fills them in when it reads.
+/// The fields that the contract fills in when it decodes a payload without them.
+fn decoding_defaults(event_type: &Value) -> Vec<(&'static str, Value)> {
+    if event_type != "provider-thread.updated" {
+        return Vec::new();
+    }
+    vec![
+        ("pendingBackgroundTasks", json!([])),
+        ("contextUsage", Value::Null),
+        ("nativeMetadata", Value::Null),
+        ("goal", Value::Null),
+    ]
+}
+
+/// Rust's event store writes the contract's decoding defaults into a payload. Node's leaves them
+/// out, and fills them in when it reads. Everything else stays what Node stored.
 fn fill_defaults(row: &mut Cells) {
-    if row["aggregate_kind"] == "thread" {
-        let mut event = normalize_domain_event(&domain_event(row)).unwrap();
-        let payload = std::mem::replace(&mut row["payload_json"], event["payload"].take());
-        if let Some(sequence) = payload.get("promptSequence") {
-            row["payload_json"]["promptSequence"] = sequence.clone();
-        }
+    for (field, default) in decoding_defaults(&row["event_type"]) {
+        let payload = row["payload_json"].as_object_mut().unwrap();
+        payload.entry(field).or_insert(default);
     }
 }
 
@@ -233,7 +242,7 @@ fn restores_shared_cells_and_payloads() {
     let text = [
         r#"{"providers":[{"instanceId":"codex","capabilities":{"x":1}}],"names":["w","b"]}"#,
         r#"{"sequence":"one","lot":"frame","from":"","uses":["thread.create"]}"#,
-        r#"{"op":"dispatch","at":1,"changes":{"orchestration_events":{"*":{"aggregate_kind":"project"},
+        r#"{"op":"dispatch","at":1,"changes":{"orchestration_events":{"*":{"event_type":"thread.created"},
             "9":{"sequence":9,"payload_json":{"id":"a","x":1,"y":2}},
             "10":{"sequence":10,"payload_json":{"$event":9,"set":{"x":3},"unset":["y"]}},
             "11":{"sequence":11,"payload_json":{"providerInstanceId":"codex","capabilities":{"$provider":true}}}},
@@ -249,7 +258,7 @@ fn restores_shared_cells_and_payloads() {
     assert_eq!(
         Value::Object(events["10"].clone().unwrap()),
         json!({
-            "aggregate_kind": "project", "sequence": 10, "payload_json": { "id": "a", "x": 3 },
+            "event_type": "thread.created", "sequence": 10, "payload_json": { "id": "a", "x": 3 },
         })
     );
     assert_eq!(
@@ -264,4 +273,36 @@ fn restores_shared_cells_and_payloads() {
     assert!(threads["b"].is_none());
     let again = &recording.sequences[0].operations[1];
     assert_eq!(again.changes["threads"], operation.changes["threads"]);
+}
+
+/// The replay may expect a default only because this holds: a field that Rust's event store drops,
+/// changes or adds without the contract is found here, by event type.
+#[test]
+fn the_event_store_only_adds_the_contracts_defaults() {
+    use ortres_store::domain_event::normalize_domain_event;
+
+    use super::tables::difference;
+
+    let mut found = BTreeSet::new();
+    for sequence in super::sequences().sequences {
+        for operation in sequence.operations {
+            let rows = operation.changes.get("orchestration_events");
+            let rows = rows.into_iter().flat_map(BTreeMap::values).flatten();
+            for row in rows.filter(|row| row["aggregate_kind"] == "thread") {
+                let node = operation.domain_event(row);
+                let mut event = node.clone();
+                let payload = event["payload"].as_object_mut().unwrap();
+                for (field, default) in decoding_defaults(&row["event_type"]) {
+                    if payload.get(field) == Some(&default) {
+                        payload.shift_remove(field);
+                    }
+                }
+                let path = row["event_type"].as_str().unwrap();
+                let rust = normalize_domain_event(&event).unwrap();
+                found.extend(difference(path, Some(&node), Some(&rust)));
+            }
+        }
+    }
+    let found: Vec<String> = found.into_iter().collect();
+    assert!(found.is_empty(), "{}", found.join("\n"));
 }
