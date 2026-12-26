@@ -952,6 +952,23 @@ async fn puts_a_leftover_folder_back_when_the_rollback_is_interrupted() {
     assert_eq!(siblings(&world), 1);
 }
 
+#[test]
+fn keeps_the_new_checkout_when_the_server_stops_before_the_old_folder_is_removed() {
+    let folder = Folder::new();
+    let worktree = folder.0.join("worktree");
+    std::fs::create_dir(&worktree).unwrap();
+    std::fs::write(worktree.join("old.txt"), "old").unwrap();
+    let mut aside = SetAside::open(&path_text(&worktree)).unwrap();
+    std::fs::create_dir(&worktree).unwrap();
+    std::fs::write(worktree.join("new.txt"), "new").unwrap();
+    aside.recreated = true;
+    // What a runtime that shuts down does with the closure it never ran.
+    drop(aside);
+    assert!(worktree.join("new.txt").exists());
+    assert!(!worktree.join("old.txt").exists());
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
+}
+
 #[tokio::test]
 async fn refuses_to_replace_a_leftover_folder_another_thread_shares() {
     let world = world();
