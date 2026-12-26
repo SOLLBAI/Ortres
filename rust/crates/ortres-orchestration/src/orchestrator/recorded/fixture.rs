@@ -27,6 +27,8 @@ pub struct Operation {
     /// The recorded line without its changes.
     pub line: Value,
     pub changes: Changes,
+    /// The whole prompt of each event whose row only names an earlier event with the same one.
+    prompts: BTreeMap<u64, Value>,
 }
 
 impl Operation {
@@ -37,16 +39,33 @@ impl Operation {
         sequences
             .map(|sequence| {
                 let row = rows.and_then(|rows| rows[&sequence.to_string()].as_ref());
-                domain_event(row.unwrap())
+                self.domain_event(row.unwrap())
             })
             .collect()
+    }
+
+    /// The domain event that was stored as this row of `orchestration_events`.
+    pub fn domain_event(&self, row: &Cells) -> Value {
+        let mut event = domain_event(row);
+        if let Some(prompt) = self.prompts.get(&row["sequence"].as_u64().unwrap()) {
+            let payload = event["payload"].as_object_mut().unwrap();
+            payload.shift_remove("promptSequence");
+            payload["prompt"] = prompt.clone();
+        }
+        event
     }
 }
 
 pub fn read(text: &str) -> Recording {
-    let mut lines = text
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap());
+    let all: Vec<&str> = text.lines().collect();
+    let parse = |line: &str| serde_json::from_str::<Value>(line).unwrap();
+    let mut lines = all.iter().map(|line| {
+        let line = parse(line);
+        match line["$line"].as_u64() {
+            Some(first) => parse(all[usize::try_from(first).unwrap() - 1]),
+            None => line,
+        }
+    });
     let providers = lines.next().unwrap()["providers"]
         .as_array()
         .unwrap()
@@ -70,9 +89,22 @@ pub fn read(text: &str) -> Recording {
             .unwrap()
             .shift_remove("changes")
             .unwrap_or_default();
+        let changes = expand(changes, &mut payloads, &providers);
+        let events = changes.get("orchestration_events").into_iter();
+        let prompts = events
+            .flat_map(BTreeMap::values)
+            .flatten()
+            .filter_map(|row| {
+                let first = row["payload_json"]["promptSequence"].as_u64()?;
+                Some((
+                    row["sequence"].as_u64()?,
+                    payloads[&first]["prompt"].clone(),
+                ))
+            });
         sequences.last_mut().unwrap().operations.push(Operation {
+            prompts: prompts.collect(),
             line,
-            changes: expand(changes, &mut payloads, &providers),
+            changes,
         });
     }
     Recording {
@@ -115,8 +147,7 @@ fn expand(changes: Value, payloads: &mut BTreeMap<u64, Cells>, providers: &[Valu
     expanded
 }
 
-/// The domain event a row of `orchestration_events` holds.
-pub fn domain_event(row: &Cells) -> Value {
+fn domain_event(row: &Cells) -> Value {
     let mut event = json!({
         "id": row["event_id"],
         "type": row["event_type"],
@@ -134,7 +165,10 @@ pub fn domain_event(row: &Cells) -> Value {
 fn fill_defaults(row: &mut Cells) {
     if row["aggregate_kind"] == "thread" {
         let mut event = normalize_domain_event(&domain_event(row)).unwrap();
-        row["payload_json"] = event["payload"].take();
+        let payload = std::mem::replace(&mut row["payload_json"], event["payload"].take());
+        if let Some(sequence) = payload.get("promptSequence") {
+            row["payload_json"]["promptSequence"] = sequence.clone();
+        }
     }
 }
 
@@ -183,6 +217,7 @@ fn restores_shared_cells_and_payloads() {
             "10":{"sequence":10,"payload_json":{"$event":9,"set":{"x":3},"unset":["y"]}},
             "11":{"sequence":11,"payload_json":{"providerInstanceId":"codex","capabilities":{"$provider":true}}}},
             "threads":{"a":{"payload_json":{"$event":10,"set":{"z":null}}},"b":null}}}"#,
+        r#"{"$line":3}"#,
     ]
     .map(|line| line.replace('\n', ""))
     .join("\n");
@@ -206,4 +241,6 @@ fn restores_shared_cells_and_payloads() {
         json!({ "id": "a", "x": 3, "z": null })
     );
     assert!(threads["b"].is_none());
+    let again = &recording.sequences[0].operations[1];
+    assert_eq!(again.changes["threads"], operation.changes["threads"]);
 }
