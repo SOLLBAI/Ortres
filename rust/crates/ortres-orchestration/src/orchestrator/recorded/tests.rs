@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use ortres_provider::provider_core::server_id_allocator::derive;
 use serde_json::{Value, json};
 
 use super::fixture::{Cells, Operation};
@@ -65,8 +66,6 @@ impl Stored {
         let operation = self.operation();
         let line = &operation.line;
         self.commit(operation).await;
-        let offered = line["continuations"].as_array().cloned();
-        *self.continuations.lock().unwrap() = offered.unwrap_or_default();
         match line.get("error") {
             Some(error) => Err(error.clone()),
             None => Ok(line["result"].clone()),
@@ -76,6 +75,8 @@ impl Stored {
     /// Commits the operation's rows, except the events that a `write` stored itself.
     async fn commit(&self, operation: &Operation) {
         let Operation { line, changes, .. } = operation;
+        let offered = line["continuations"].as_array().cloned();
+        *self.continuations.lock().unwrap() = offered.unwrap_or_default();
         let written = line["result"].as_array();
         let rows = |table: &str| -> Vec<&Cells> {
             let rows = changes.get(table).map(BTreeMap::values);
@@ -93,8 +94,16 @@ impl Stored {
         let (new_effects, old_effects): (Vec<_>, Vec<_>) = rows("orchestration_v2_effect_outbox")
             .into_iter()
             .partition(|row| row.contains_key("command_id"));
-        let mut cancelled = old_effects.iter();
-        let cancelled = cancelled.find(|row| row.get("status") == Some(&json!("cancelled")));
+        // The reason names a run, whose id says which thread's starts were cancelled.
+        let cancelled = |thread_id: &str| {
+            let runs = derive::run(thread_id, 0);
+            let mut reasons = old_effects.iter().filter_map(|row| row.get("last_error"));
+            let reason = reasons.find(|reason| text(reason).contains(runs.trim_end_matches('0')));
+            reason.map(|reason| CancelUnsettledEffects {
+                effect_types: STARTS.map(str::to_owned).to_vec(),
+                reason: text(reason),
+            })
+        };
         let has_reaction = named(&None);
         for group in events.chunk_by(|left, right| command_of(left) == command_of(right)) {
             let command_id = command_of(group[0]);
@@ -133,10 +142,7 @@ impl Stored {
                 accepted_at: text(&receipt["accepted_at"]),
                 events,
                 effects,
-                cancel_unsettled_effects: cancelled.map(|row| CancelUnsettledEffects {
-                    effect_types: STARTS.map(str::to_owned).to_vec(),
-                    reason: text(&row["last_error"]),
-                }),
+                cancel_unsettled_effects: cancelled(&text(&receipt["aggregate_id"])),
                 ..Default::default()
             };
             writes.commit_command_effect(input).await.unwrap();

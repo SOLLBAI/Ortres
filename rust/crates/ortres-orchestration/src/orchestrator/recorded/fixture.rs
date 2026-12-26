@@ -59,17 +59,17 @@ impl Operation {
 pub fn read(text: &str) -> Recording {
     let all: Vec<&str> = text.lines().collect();
     let parse = |line: &str| serde_json::from_str::<Value>(line).unwrap();
-    let mut lines = all.iter().map(|line| {
+    let mut header = parse(all[0]);
+    let names: Vec<String> = serde_json::from_value(header["names"].take()).unwrap();
+    let providers: Vec<Value> = serde_json::from_value(header["providers"].take()).unwrap();
+    let lines = all[1..].iter().map(|line| {
         let line = parse(line);
-        match line["$line"].as_u64() {
+        let line = match line["$line"].as_u64() {
             Some(first) => parse(all[usize::try_from(first).unwrap() - 1]),
             None => line,
-        }
+        };
+        with_names(line, &names)
     });
-    let providers = lines.next().unwrap()["providers"]
-        .as_array()
-        .unwrap()
-        .clone();
     let mut sequences: Vec<Sequence> = Vec::new();
     let mut payloads = BTreeMap::new();
     for mut line in lines {
@@ -110,6 +110,27 @@ pub fn read(text: &str) -> Recording {
     Recording {
         providers,
         sequences,
+    }
+}
+
+/// `value` with each `"#7"` replaced by the name with that number, in the keys as well.
+fn with_names(value: Value, names: &[String]) -> Value {
+    let name = |text: String| match text.strip_prefix('#').and_then(|n| n.parse::<usize>().ok()) {
+        Some(number) => names[number].clone(),
+        None => text,
+    };
+    match value {
+        Value::String(text) => name(text).into(),
+        Value::Array(items) => {
+            let items = items.into_iter().map(|item| with_names(item, names));
+            items.collect()
+        }
+        Value::Object(fields) => {
+            let fields = fields.into_iter();
+            let fields = fields.map(|(key, value)| (name(key), with_names(value, names)));
+            Value::Object(fields.collect())
+        }
+        other => other,
     }
 }
 
@@ -210,13 +231,13 @@ fn restore(cell: &mut Value, payloads: &BTreeMap<u64, Cells>) {
 #[test]
 fn restores_shared_cells_and_payloads() {
     let text = [
-        r#"{"providers":[{"instanceId":"codex","capabilities":{"x":1}}]}"#,
+        r#"{"providers":[{"instanceId":"codex","capabilities":{"x":1}}],"names":["w","b"]}"#,
         r#"{"sequence":"one","lot":"frame","from":"","uses":["thread.create"]}"#,
-        r#"{"op":"dispatch","at":1,"changes":{"orchestration_events":{"*":{"aggregate_kind":"project"},
+        r##"{"op":"dispatch","at":1,"changes":{"orchestration_events":{"*":{"aggregate_kind":"project"},
             "9":{"sequence":9,"payload_json":{"id":"a","x":1,"y":2}},
             "10":{"sequence":10,"payload_json":{"$event":9,"set":{"x":3},"unset":["y"]}},
             "11":{"sequence":11,"payload_json":{"providerInstanceId":"codex","capabilities":{"$provider":true}}}},
-            "threads":{"a":{"payload_json":{"$event":10,"set":{"z":null}}},"b":null}}}"#,
+            "threads":{"a":{"payload_json":{"$event":10,"set":{"z":null}}},"#1":null}}}"##,
         r#"{"$line":3}"#,
     ]
     .map(|line| line.replace('\n', ""))
