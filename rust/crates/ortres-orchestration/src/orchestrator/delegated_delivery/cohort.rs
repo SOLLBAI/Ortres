@@ -1,4 +1,4 @@
-use crate::orchestrator::delegated_delivery::records::completion_delivery_run;
+use crate::orchestrator::delegated_delivery::records::{completion_delivery_run, is_handed_over};
 use crate::orchestrator::prelude::*;
 
 /// The input of `disposeDelegatedCompletionCohort`.
@@ -27,13 +27,6 @@ pub(crate) struct DisposeAllDelegatedCompletionCohorts<'a> {
     pub projection: &'a ThreadRecords,
     pub now: &'a str,
     pub cancel_queued_delivery: bool,
-}
-
-fn is_handed_over(task: &Value) -> bool {
-    matches!(
-        text(&task["completionDelivery"], "state"),
-        Some("acknowledged" | "delivered" | "disposed")
-    )
 }
 
 impl Orchestrator {
