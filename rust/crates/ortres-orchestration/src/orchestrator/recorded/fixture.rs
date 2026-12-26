@@ -22,10 +22,25 @@ pub struct Sequence {
     pub operations: Vec<Operation>,
 }
 
+#[derive(Clone)]
 pub struct Operation {
     /// The recorded line without its changes.
     pub line: Value,
     pub changes: Changes,
+}
+
+impl Operation {
+    /// The events a `write` stored: `result` names their rows.
+    pub fn written(&self) -> Vec<Value> {
+        let rows = self.changes.get("orchestration_events");
+        let sequences = self.line["result"].as_array().unwrap().iter();
+        sequences
+            .map(|sequence| {
+                let row = rows.and_then(|rows| rows[&sequence.to_string()].as_ref());
+                domain_event(row.unwrap())
+            })
+            .collect()
+    }
 }
 
 pub fn read(text: &str) -> Recording {
@@ -57,7 +72,7 @@ pub fn read(text: &str) -> Recording {
             .unwrap_or_default();
         sequences.last_mut().unwrap().operations.push(Operation {
             line,
-            changes: expand(changes, &mut payloads),
+            changes: expand(changes, &mut payloads, &providers),
         });
     }
     Recording {
@@ -66,7 +81,7 @@ pub fn read(text: &str) -> Recording {
     }
 }
 
-fn expand(changes: Value, payloads: &mut BTreeMap<u64, Cells>) -> Changes {
+fn expand(changes: Value, payloads: &mut BTreeMap<u64, Cells>, providers: &[Value]) -> Changes {
     let Value::Object(tables) = changes else {
         return Changes::new();
     };
@@ -79,6 +94,12 @@ fn expand(changes: Value, payloads: &mut BTreeMap<u64, Cells>) -> Changes {
         events.sort_by_key(|row| row["sequence"].as_u64());
         for row in events {
             restore(&mut row["payload_json"], payloads);
+            if row["payload_json"]["capabilities"] == json!({ "$provider": true }) {
+                let instance = &row["payload_json"]["providerInstanceId"];
+                let mut providers = providers.iter();
+                let provider = providers.find(|provider| provider["instanceId"] == *instance);
+                row["payload_json"]["capabilities"] = provider.unwrap()["capabilities"].clone();
+            }
             let payload = row["payload_json"].as_object().unwrap().clone();
             payloads.insert(row["sequence"].as_u64().unwrap(), payload);
         }
@@ -155,11 +176,12 @@ fn restore(cell: &mut Value, payloads: &BTreeMap<u64, Cells>) {
 #[test]
 fn restores_shared_cells_and_payloads() {
     let text = [
-        r#"{"providers":[]}"#,
+        r#"{"providers":[{"instanceId":"codex","capabilities":{"x":1}}]}"#,
         r#"{"sequence":"one","lot":"frame","from":"","uses":["thread.create"]}"#,
         r#"{"op":"dispatch","at":1,"changes":{"orchestration_events":{"*":{"aggregate_kind":"project"},
             "9":{"sequence":9,"payload_json":{"id":"a","x":1,"y":2}},
-            "10":{"sequence":10,"payload_json":{"$event":9,"set":{"x":3},"unset":["y"]}}},
+            "10":{"sequence":10,"payload_json":{"$event":9,"set":{"x":3},"unset":["y"]}},
+            "11":{"sequence":11,"payload_json":{"providerInstanceId":"codex","capabilities":{"$provider":true}}}},
             "threads":{"a":{"payload_json":{"$event":10,"set":{"z":null}}},"b":null}}}"#,
     ]
     .map(|line| line.replace('\n', ""))
@@ -173,6 +195,10 @@ fn restores_shared_cells_and_payloads() {
         json!({
             "aggregate_kind": "project", "sequence": 10, "payload_json": { "id": "a", "x": 3 },
         })
+    );
+    assert_eq!(
+        events["11"].as_ref().unwrap()["payload_json"]["capabilities"],
+        json!({ "x": 1 })
     );
     let threads = &operation.changes["threads"];
     assert_eq!(

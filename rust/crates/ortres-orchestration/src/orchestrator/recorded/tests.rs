@@ -1,12 +1,12 @@
-use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::fixture::{Cells, Changes, domain_event};
+use super::fixture::{Cells, Operation, domain_event};
 use super::replay::START;
 use super::{Outcome, Sequence, Service, replay, sequences};
 use crate::effect_outbox::PendingOrchestrationEffectV2;
@@ -17,12 +17,13 @@ use crate::event_sink::write_effect::{
 };
 use crate::sql_client::SqlClient;
 
-/// Commits what Node's orchestrator committed for each command, so that a replay of it proves the
-/// reader, the comparison and the store below the orchestrator.
+/// Commits what Node's orchestrator committed for each command and in reaction to each write, so
+/// that a replay of it proves the reader, the comparison and the store below the orchestrator.
 struct Stored {
     sink: SqlEventSink,
     now: Arc<AtomicI64>,
-    answers: Mutex<VecDeque<(Value, Changes)>>,
+    operations: Vec<Operation>,
+    done: AtomicUsize,
     continuations: Mutex<Vec<Value>>,
 }
 
@@ -39,21 +40,26 @@ impl Stored {
                 is_viewed: Arc::new(|_| false),
             },
         );
-        let answers = sequence.operations.iter();
+        let operations = sequence.operations.iter();
         Self {
             sink,
             now,
-            answers: Mutex::new(
-                answers
-                    .filter(|operation| operation.line["op"] == "dispatch")
-                    .map(|operation| (operation.line.clone(), operation.changes.clone()))
-                    .collect(),
-            ),
+            operations: operations
+                .filter(|operation| operation.line["op"] != "session")
+                .cloned()
+                .collect(),
+            done: AtomicUsize::new(0),
             continuations: Mutex::default(),
         }
     }
 
-    async fn commit(&self, changes: &Changes) {
+    fn operation(&self) -> &Operation {
+        &self.operations[self.done.load(Ordering::SeqCst)]
+    }
+
+    /// Commits the operation's rows, except the events that a `write` stored itself.
+    async fn commit(&self, Operation { line, changes }: &Operation) {
+        let written = line["result"].as_array();
         let rows = |table: &str| -> Vec<&Cells> {
             let rows = changes.get(table).map(BTreeMap::values);
             let mut rows: Vec<_> = rows.into_iter().flatten().flatten().collect();
@@ -62,16 +68,18 @@ impl Stored {
         };
         let text = |cell: &Value| cell.as_str().unwrap().to_owned();
         let receipts = rows("orchestration_command_receipts");
-        let events = rows("orchestration_events");
+        let mut events = rows("orchestration_events");
+        events.retain(|row| written.is_none_or(|written| !written.contains(&row["sequence"])));
         let command_of = |row: &Cells| row.get("command_id").map(text);
+        // Effects of a side chat or of a queued run's start have a command id that no event has.
+        let named = |id: &Option<String>| events.iter().any(|row| command_of(row) == *id);
+        let has_reaction = named(&None);
         for group in events.chunk_by(|left, right| command_of(left) == command_of(right)) {
             let command_id = command_of(group[0]);
-            // The start of a queued run names a command of its own, which no event names.
-            let named = |id: &Option<String>| events.iter().any(|row| command_of(row) == *id);
             let effects = rows("orchestration_v2_effect_outbox").into_iter();
             let effects = effects.filter(|row| {
                 let id = command_of(row);
-                id == command_id || (command_id.is_none() && !named(&id))
+                id == command_id || (!named(&id) && command_id.is_none() == has_reaction)
             });
             let effects = effects.map(|row| PendingOrchestrationEffectV2 {
                 id: text(&row["effect_id"]),
@@ -158,9 +166,10 @@ impl Service for Stored {
         _limit: Option<&'a Value>,
     ) -> BoxFuture<'a, Result<Value, Value>> {
         async move {
-            let (line, changes) = self.answers.lock().unwrap().pop_front().unwrap();
+            let operation = self.operation();
+            let line = &operation.line;
             assert_eq!(&line["command"], command);
-            self.commit(&changes).await;
+            self.commit(operation).await;
             let offered = line["continuations"].as_array().cloned();
             *self.continuations.lock().unwrap() = offered.unwrap_or_default();
             match line.get("error") {
@@ -180,7 +189,14 @@ impl Service for Stored {
     }
 
     fn settled(&self) -> BoxFuture<'_, ()> {
-        async {}.boxed()
+        async {
+            let operation = self.operation();
+            if operation.line["op"] == "write" {
+                self.commit(operation).await;
+            }
+            self.done.fetch_add(1, Ordering::SeqCst);
+        }
+        .boxed()
     }
 }
 
@@ -188,8 +204,7 @@ impl Service for Stored {
 async fn the_store_keeps_what_the_orchestrator_commits_as_node_does() {
     let recording = sequences();
     let mut different = Vec::new();
-    let frame = recording.sequences.iter();
-    for sequence in frame.filter(|sequence| sequence.lot == "frame") {
+    for sequence in &recording.sequences {
         match replay(sequence, &Stored::new(sequence)).await {
             Outcome::Same => {}
             outcome => different.push(format!("{outcome:?}")),
@@ -226,12 +241,9 @@ async fn a_difference_names_the_operation_and_the_path() {
 #[tokio::test]
 async fn a_command_without_a_port_makes_its_sequence_wait() {
     let sequence = named("creates a thread");
-    let service = Stored::new(&sequence);
-    let unsupported = serde_json::json!({
-        "command": sequence.operations[1].line["command"],
-        "error": { "_tag": "OrchestratorDispatchError", "message": "", "commandType": "x" },
-    });
-    service.answers.lock().unwrap()[0].0 = unsupported;
+    let mut service = Stored::new(&sequence);
+    service.operations[1].line["error"] =
+        json!({ "_tag": "OrchestratorDispatchError", "message": "", "commandType": "x" });
     let waits = Outcome::Waits(2, "thread.create create:a".to_owned());
     assert_eq!(replay(&sequence, &service).await, waits);
 }

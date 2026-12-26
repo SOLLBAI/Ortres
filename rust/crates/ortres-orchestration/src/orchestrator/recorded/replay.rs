@@ -65,7 +65,8 @@ fn text(value: &Value) -> String {
     value.as_str().unwrap().to_owned()
 }
 
-async fn perform(service: &dyn Service, line: &Value) -> Result<Value, Value> {
+async fn perform(service: &dyn Service, operation: &Operation) -> Result<Value, Value> {
+    let line = &operation.line;
     let sink = service.sink();
     let outbox = &sink.effect_outbox;
     let (effect_id, worker_id) = (|| text(&line["effectId"]), || text(&line["workerId"]));
@@ -82,7 +83,7 @@ async fn perform(service: &dyn Service, line: &Value) -> Result<Value, Value> {
         "write" => {
             let input = WriteWithEffectsInput {
                 command_id: line["commandId"].as_str().map(str::to_owned),
-                events: line["events"].as_array().unwrap().clone(),
+                events: operation.written(),
                 ..Default::default()
             };
             let stored = sink.writes.write_effect(input).await;
@@ -165,7 +166,7 @@ pub async fn replay(sequence: &Sequence, service: &dyn Service) -> Outcome {
             continue;
         }
         service.set_now(START + line["at"].as_i64().unwrap());
-        let outcome = perform(service, line).await;
+        let outcome = perform(service, operation).await;
         service.settled().await;
         if is_unsupported(&outcome) {
             return Outcome::Waits(number, describe(operation));
