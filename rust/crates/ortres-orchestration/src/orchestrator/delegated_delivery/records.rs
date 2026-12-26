@@ -31,6 +31,52 @@ pub(crate) fn is_unobserved_acknowledgement(command: &Value) -> bool {
         && command["observedByRunId"].is_null()
 }
 
+/// Whether the parent has the result of `task`, or never gets it.
+pub(crate) fn is_handed_over(task: &Value) -> bool {
+    matches!(
+        text(&task["completionDelivery"], "state"),
+        Some("acknowledged" | "delivered" | "disposed")
+    )
+}
+
+/// A `completionDelivery` in `state` that no run observed.
+pub(crate) fn unobserved(state: &str) -> Value {
+    json!({"state": state, "observedByRunId": null})
+}
+
+/// A `subagent.updated` event of the parent thread, without its `id`.
+pub(crate) fn task_updated_event(thread_id: &str, task: &Value, occurred_at: &str) -> Value {
+    let mut event = json!({
+        "type": "subagent.updated",
+        "threadId": thread_id,
+        "nodeId": task["id"],
+        "driver": task["driver"],
+        "providerInstanceId": task["providerInstanceId"],
+        "occurredAt": occurred_at,
+        "payload": task,
+    });
+    if !task["runId"].is_null() {
+        event["runId"] = task["runId"].clone();
+    }
+    event
+}
+
+/// A `run.updated` event, without its `id`.
+pub(crate) fn run_updated_event(thread_id: &str, run: &Value, occurred_at: &str) -> Value {
+    let mut event = json!({
+        "type": "run.updated",
+        "threadId": thread_id,
+        "runId": run["id"],
+        "providerInstanceId": run["providerInstanceId"],
+        "occurredAt": occurred_at,
+        "payload": run,
+    });
+    if !run["rootNodeId"].is_null() {
+        event["nodeId"] = run["rootNodeId"].clone();
+    }
+    event
+}
+
 /// `delegatedCompletionPlanEvents`: the parent run and wake message of a
 /// `planDelegatedCompletionDelivery` result, as events without an `id`.
 pub(crate) fn delegated_completion_plan_events(
@@ -41,22 +87,7 @@ pub(crate) fn delegated_completion_plan_events(
 ) -> Vec<Value> {
     let mut events = Vec::new();
     if let Some(run) = &plan.parent_run {
-        let mut event = json!({
-            "type": "run.updated",
-            "threadId": thread_id,
-            "runId": run["id"],
-        });
-        if !run["rootNodeId"].is_null() {
-            event["nodeId"] = run["rootNodeId"].clone();
-        }
-        events.push(spread(
-            &event,
-            json!({
-                "providerInstanceId": run["providerInstanceId"],
-                "occurredAt": occurred_at,
-                "payload": run,
-            }),
-        ));
+        events.push(run_updated_event(thread_id, run, occurred_at));
     }
     if let Some(message) = &plan.message {
         let mut event = json!({"type": "message.updated", "threadId": thread_id});

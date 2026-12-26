@@ -1,30 +1,13 @@
 use crate::orchestrator::delegated_delivery::plan::PlanDelegatedCompletionDelivery;
 use crate::orchestrator::delegated_delivery::records::{
     completion_delivery_message, completion_delivery_run, delegated_completion_plan_events,
-    is_unobserved_acknowledgement,
+    is_unobserved_acknowledgement, task_updated_event,
 };
 use crate::orchestrator::prelude::*;
 
 /// The ids of a [`ProjectionRecordFilter`]: none when `id` is null, which reads no row.
 fn only(id: Option<&str>) -> Option<Vec<String>> {
     Some(id.map(str::to_owned).into_iter().collect())
-}
-
-/// A `subagent.updated` event of the parent thread, without its `id`.
-fn task_event(command: &Value, task: &Value, payload: &Value, now: &str) -> Value {
-    let mut event = json!({
-        "type": "subagent.updated",
-        "threadId": command["parentThreadId"],
-        "nodeId": task["id"],
-        "driver": task["driver"],
-        "providerInstanceId": task["providerInstanceId"],
-        "occurredAt": now,
-        "payload": payload,
-    });
-    if !task["runId"].is_null() {
-        event["runId"] = task["runId"].clone();
-    }
-    event
 }
 
 /// An event about a run of the parent thread, without its `id`.
@@ -52,6 +35,7 @@ impl Orchestrator {
         events: &mut Events,
     ) -> Dispatched<Option<String>> {
         use ProjectionRecordField as Field;
+        let thread_id = required(command, "parentThreadId");
         let task_id = required(command, "taskId");
         let projection = self
             .load_projection_for_command(
@@ -68,10 +52,7 @@ impl Orchestrator {
         let Some(task) = task else {
             return Err(dispatch_error(
                 command,
-                format!(
-                    "Delegated task {task_id} is not an app-owned task of thread {}.",
-                    required(command, "parentThreadId")
-                ),
+                format!("Delegated task {task_id} is not an app-owned task of thread {thread_id}."),
             ));
         };
         let acknowledges =
@@ -113,7 +94,7 @@ impl Orchestrator {
         // empty-events.
         let stored_state = text(&task["completionDelivery"], "state");
         if stored_state == Some(state) || (acknowledges && stored_state == Some("disposed")) {
-            self.emit(events, command, task_event(command, task, task, now));
+            self.emit(events, command, task_updated_event(thread_id, task, now));
             return Ok(None);
         }
         let observed_by_run_id = if acknowledges {
@@ -131,7 +112,7 @@ impl Orchestrator {
         self.emit(
             events,
             command,
-            task_event(command, task, &updated_task, now),
+            task_updated_event(thread_id, &updated_task, now),
         );
         let Some(parent_run) = parent_run else {
             return Ok(None);
@@ -184,13 +165,15 @@ impl Orchestrator {
         if text(&plan.task["completionDelivery"], "state") == Some("pending") {
             return Ok(None);
         }
-        self.emit(events, command, task_event(command, task, &plan.task, now));
-        for event in delegated_completion_plan_events(
-            required(command, "parentThreadId"),
-            &plan,
-            thread_provider_instance_id,
-            now,
-        ) {
+        let thread_id = required(command, "parentThreadId");
+        self.emit(
+            events,
+            command,
+            task_updated_event(thread_id, &plan.task, now),
+        );
+        for event in
+            delegated_completion_plan_events(thread_id, &plan, thread_provider_instance_id, now)
+        {
             self.emit(events, command, event);
         }
         Ok(plan

@@ -66,14 +66,9 @@ impl Orchestrator {
         let next_delivery = if pending_task_ids.is_empty() {
             Value::Null
         } else {
-            let messages = self
-                .projection_store
-                .get_message_count(thread_id)
-                .await
-                .map_err(map_delegated_completion_error)?;
             json!({
                 "generation": generation,
-                "messageId": self.services.id_allocator.message(thread_id, messages + 1),
+                "messageId": self.next_wake_message_id(thread_id).await?,
                 "taskIds": pending_task_ids,
             })
         };

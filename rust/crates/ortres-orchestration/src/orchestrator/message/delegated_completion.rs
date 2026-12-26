@@ -3,7 +3,7 @@ use crate::orchestrator::message::DispatchMode;
 use crate::orchestrator::prelude::*;
 
 /// The records that `isUndeliveredMailboxSteer` reads about one message.
-fn mailbox_of(
+pub(crate) fn mailbox_of(
     projection: &ThreadRecords,
     message: &Value,
 ) -> Dispatched<notification_mailbox::OrchestrationV2ThreadProjection> {
