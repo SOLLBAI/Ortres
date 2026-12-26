@@ -151,7 +151,7 @@ async fn hash_objects<'a>(
     cwd: &'a str,
     max_output: usize,
     truncate: bool,
-    on_stdout_chunk: Option<&'a mut (dyn FnMut(&[u8]) + Send)>,
+    on_stdout_chunk: Option<OnChunk<'a>>,
 ) -> Result<Output, Value> {
     std::fs::write(std::path::Path::new(cwd).join("file.txt"), "file\n").unwrap();
     let output = execute(Run {

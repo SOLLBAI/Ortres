@@ -17,6 +17,7 @@ use futures::future::BoxFuture;
 use indexmap::IndexMap;
 use ortres_shared::host_process;
 use ortres_shared::js_text::js_trim;
+use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 use tokio::process::Command;
 use tokio::sync::OnceCell;
@@ -47,11 +48,36 @@ pub struct VcsProcessErrorContext {
     pub argument_count: Option<usize>,
 }
 
+impl VcsProcessErrorContext {
+    fn encode(&self, tag: &str) -> Value {
+        let mut error = json!({
+            "_tag": tag,
+            "operation": self.operation,
+            "command": self.command,
+            "cwd": self.cwd,
+        });
+        if let Some(argument_count) = self.argument_count {
+            error["argumentCount"] = json!(argument_count);
+        }
+        error
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VcsProcessExitFailureKind {
     Authentication,
     RateLimited,
     CommandFailed,
+}
+
+impl VcsProcessExitFailureKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Authentication => "authentication",
+            Self::RateLimited => "rate-limited",
+            Self::CommandFailed => "command-failed",
+        }
+    }
 }
 
 /// The `VcsError` members detection can raise.
@@ -142,6 +168,74 @@ impl VcsError {
                 kind,
                 detail,
             } => format!("VCS operation is unsupported for {kind} in {operation}: {detail}"),
+        }
+    }
+}
+
+impl VcsError {
+    /// The error as its schema encodes it.
+    pub fn encode(&self) -> Value {
+        match self {
+            Self::ProcessSpawn { context, cause, .. } => {
+                let mut error = context.encode(self.tag());
+                error["cause"] = vcs_process::defect(cause);
+                error
+            }
+            Self::ProcessExit {
+                context,
+                exit_code,
+                detail,
+                failure_kind,
+                retryable,
+                stderr_length,
+                stderr_truncated,
+            } => {
+                let mut error = context.encode(self.tag());
+                error["exitCode"] = json!(exit_code);
+                error["detail"] = json!(detail);
+                if let Some(failure_kind) = failure_kind {
+                    error["failureKind"] = json!(failure_kind.as_str());
+                }
+                if *retryable {
+                    error["retryable"] = json!(true);
+                }
+                if let Some(stderr_length) = stderr_length {
+                    error["stderrLength"] = json!(stderr_length);
+                }
+                if let Some(stderr_truncated) = stderr_truncated {
+                    error["stderrTruncated"] = json!(stderr_truncated);
+                }
+                error
+            }
+            Self::ProcessTimeout {
+                context,
+                timeout_ms,
+            } => {
+                let mut error = context.encode(self.tag());
+                error["timeoutMs"] = json!(u64::try_from(*timeout_ms).unwrap_or(u64::MAX));
+                error
+            }
+            Self::ProcessOutputRead {
+                context,
+                stream,
+                cause,
+            } => {
+                let mut error = context.encode(self.tag());
+                error["stream"] = json!(stream);
+                error["cause"] = vcs_process::defect(cause);
+                error
+            }
+            Self::ProcessMissingExitCode { context } => context.encode(self.tag()),
+            Self::UnsupportedOperation {
+                operation,
+                kind,
+                detail,
+            } => json!({
+                "_tag": self.tag(),
+                "operation": operation,
+                "kind": kind,
+                "detail": detail,
+            }),
         }
     }
 }
