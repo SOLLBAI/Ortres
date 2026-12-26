@@ -4,6 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::StreamExt;
+use futures::future::BoxFuture;
 use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
 
 use super::super::admission::{AdmitInput, Admitted};
@@ -159,4 +160,36 @@ async fn a_panic_in_the_close_of_an_adapter_still_ends_its_session() {
     settle().await;
     assert_eq!(world.provider.state().close_count, 1);
     assert_eq!(world.provider.event_streams_ended.poll(), Some(session));
+}
+
+/// A session with a one-second idle timeout whose turns start as `start_turn` says.
+async fn session_that_starts_turns(
+    start_turn: Hook<AdapterResult<()>>,
+) -> (World, String, BoxFuture<'static, AdapterResult<()>>) {
+    let world = LayerTest {
+        idle_timeout_ms: Some(1000),
+        start_turn: Some(start_turn),
+        ..LayerTest::default()
+    }
+    .build();
+    let session = world.create_thread("thread-1").await;
+    let runtime = world.open("thread-1", &session).await;
+    let provider_thread = world.provider_thread("thread-1", &session, "native-thread");
+    let turn = runtime.start_turn(world.turn_input("thread-1", &provider_thread, 1));
+    (world, session, turn)
+}
+
+fn busy_turns(world: &World, session: &str) -> usize {
+    let live = world.manager.manager.sessions.get(session).unwrap();
+    live.busy_turns.len()
+}
+
+#[tokio::test]
+async fn a_turn_whose_start_panics_no_longer_keeps_the_session() {
+    let start_turn = hook(|| async { panic!("the adapter broke") });
+    let (world, session, turn) = session_that_starts_turns(start_turn).await;
+    assert!(tokio::spawn(turn).await.unwrap_err().is_panic());
+    assert_eq!(busy_turns(&world, &session), 0);
+    world.clock.adjust(1000).await;
+    assert!(!world.manager.is_live(&session));
 }

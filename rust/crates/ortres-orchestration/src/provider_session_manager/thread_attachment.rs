@@ -291,14 +291,37 @@ impl Manager {
                 refused_before_prompt: None,
             }));
         }
+        let mark = BusyMark {
+            manager: self,
+            runtime,
+            input,
+        };
         let started = interrupt.attempt(run(runtime)).await;
-        if started.is_err() {
-            self.mark_idle(provider_session_id, provider_thread_id, input.run_ordinal);
-            // A failed start can leave its native thread gone (Claude rejecting a resume), so the
-            // next start must ask the adapter to resume it again.
-            self.forget_provider_thread_loaded(runtime, &input.thread_id);
+        if started.is_ok() {
+            // The turn's `turn.terminal` clears it.
+            std::mem::forget(mark);
         }
         started
+    }
+}
+
+/// The release of `busyTurn`, for a start that failed, stopped or panicked.
+struct BusyMark<'a> {
+    manager: &'a Arc<Manager>,
+    runtime: &'a Arc<SessionRuntime>,
+    input: &'a BusyTurnInput,
+}
+
+impl Drop for BusyMark<'_> {
+    fn drop(&mut self) {
+        self.manager.mark_idle(
+            &self.runtime.provider_session_id,
+            self.input.provider_thread_id(),
+            self.input.run_ordinal,
+        );
+        // A failed start can leave its native thread gone (Claude rejecting a resume), so the next
+        // start must ask the adapter to resume it again.
+        (self.manager).forget_provider_thread_loaded(self.runtime, &self.input.thread_id);
     }
 }
 
