@@ -202,11 +202,14 @@ async fn refuses_a_fork_without_a_run_to_continue() {
     world.dispatch(&message("a", "1", json!({}))).await.unwrap();
     world.running("a", 1).await;
     let run_id = world.run("a", 1).await["id"].take();
-    let running = json!({"sourcePoint": {"type": "run", "runId": run_id}});
-    let cause = refusal(&world, &fork("a", "b", running)).await;
-    assert!(cause.contains("running"), "{cause}");
+    for side_chat in [false, true] {
+        let point = json!({"type": "run", "runId": run_id});
+        let running = json!({"sourcePoint": point, "sideChat": side_chat});
+        let cause = refusal(&world, &fork("a", "b", running)).await;
+        assert!(cause.contains("running"), "{cause}");
+    }
     assert_eq!(world.shell("b").await, None);
-    // A side chat needs none.
+    // A side chat that names no run needs none.
     world.dispatch(&side_chat("a", "b")).await.unwrap();
     assert!(world.thread("b").await["forkedFrom"].is_null());
 }
@@ -523,4 +526,70 @@ async fn refuses_to_fork_a_source_thread_its_user_raised() {
         matches!(retried, Err(OrchestratorError::Dispatch { .. })),
         "{retried:?}"
     );
+}
+
+#[tokio::test]
+async fn a_persisted_fork_leaves_pr_watching_with_its_parent_until_explicitly_opted_in() {
+    let world = world_with_a_finished_run().await;
+    let key = json!({"host": "github.com", "repository": "example/repo", "number": 1});
+    let link = json!({"url": "https://github.com/example/repo/pull/1", "source": "agent"});
+    let watch = |thread: &str, id: &str, fields: Value| {
+        let command = on(thread, "thread.pull-request.watch", key.clone());
+        spread(&spread(&command, json!({"commandId": id})), fields)
+    };
+    let starts = json!({"watching": true, "link": link});
+    let start = watch("a", "parent-start", starts.clone());
+    world.dispatch(&start).await.unwrap();
+    let parent = world.shell("a").await.unwrap();
+    let parent_watch = &parent["pullRequests"][0]["watch"];
+    assert!(parent_watch.is_object());
+    assert_eq!(list(&parent, "pendingBackgroundTasks").len(), 1);
+
+    world
+        .dispatch(&fork("a", "b", json!({"creationSource": "mcp"})))
+        .await
+        .unwrap();
+    let forked = world.shell("b").await.unwrap();
+    let mut fork_link = spread(&key, link);
+    let rest = json!({"linkedAt": parent_watch["startedAt"], "snapshot": null, "stack": null});
+    fork_link = spread(&fork_link, rest);
+    assert_eq!(forked["pullRequests"], json!([fork_link]));
+    assert_eq!(forked["pendingBackgroundTasks"], json!([]));
+    assert_eq!(world.shell("a").await.unwrap(), parent);
+
+    let wake = json!({
+        "messageId": "unwanted-wake",
+        "text": "A check failed",
+        "notification": {
+            "source": {"kind": "monitor"},
+            "outcome": "updated",
+            "summary": "A check failed",
+        },
+    });
+    let stale = json!({
+        "startedAt": parent_watch["startedAt"],
+        "watch": parent_watch,
+        "wake": wake,
+    });
+    let sync = on("b", "thread.pull-request-watch.sync", spread(&key, stale));
+    refusal(&world, &sync).await;
+    assert_eq!(world.projection("b").await["runs"], json!([]));
+
+    world.advance(1_000);
+    let opt_in = watch("b", "opt-in", starts);
+    world.dispatch(&opt_in).await.unwrap();
+    let watching = world.shell("b").await.unwrap();
+    let own_watch = &watching["pullRequests"][0]["watch"];
+    assert!(own_watch.is_object());
+    assert_ne!(own_watch["startedAt"], parent_watch["startedAt"]);
+    assert_eq!(list(&watching, "pendingBackgroundTasks").len(), 1);
+    assert_eq!(world.shell("a").await.unwrap(), parent);
+
+    let opt_out = watch("b", "opt-out", json!({"watching": false}));
+    world.dispatch(&opt_out).await.unwrap();
+    let stopped = world.shell("b").await.unwrap();
+    let ended = spread(&fork_link, json!({"endedWatch": own_watch}));
+    assert_eq!(stopped["pullRequests"], json!([ended]));
+    assert_eq!(stopped["pendingBackgroundTasks"], json!([]));
+    assert_eq!(world.shell("a").await.unwrap(), parent);
 }
