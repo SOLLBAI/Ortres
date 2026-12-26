@@ -2,6 +2,8 @@
 
 //! Ported from `apps/server/src/workflows/runReferences.ts`.
 
+use futures::FutureExt;
+use futures::future::BoxFuture;
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
@@ -56,45 +58,45 @@ pub struct PullRequestSeen {
 /// The store surface `noteFor` needs: `WorkflowStore.referenceNoted`.
 /// Ported as a trait so tests can supply a fake; production passes the real store.
 pub trait WorkflowStoreReferenceNoted: Send + Sync {
-    fn reference_noted(
-        &self,
-        run_id: &str,
-        step: Option<&str>,
-        reference: &ReferenceInput,
-    ) -> Result<(), String>;
+    fn reference_noted<'a>(
+        &'a self,
+        run_id: &'a str,
+        step: Option<&'a str>,
+        reference: &'a ReferenceInput,
+    ) -> BoxFuture<'a, Result<(), String>>;
 }
 
 /// What the step whose code is running touches, with a `note` sink.
 /// The TS `Context.Service` becomes an explicit handle passed by the caller.
 #[derive(Clone)]
 pub struct StepReferences {
-    inner: Arc<dyn Fn(ReferenceInput) + Send + Sync>,
+    inner: Arc<dyn Fn(ReferenceInput) -> BoxFuture<'static, ()> + Send + Sync>,
 }
 
 impl StepReferences {
     pub fn new<F>(note: F) -> Self
     where
-        F: Fn(ReferenceInput) + Send + Sync + 'static,
+        F: Fn(ReferenceInput) -> BoxFuture<'static, ()> + Send + Sync + 'static,
     {
         Self {
             inner: Arc::new(note),
         }
     }
 
-    pub fn note(&self, reference: ReferenceInput) {
-        (self.inner)(reference);
+    pub async fn note(&self, reference: ReferenceInput) {
+        (self.inner)(reference).await;
     }
 }
 
 /// Keep that `runId` touched `reference`, from `step` or, with none, from what started it.
 /// Errors are swallowed with a warning, matching `Effect.catchCause`.
-pub fn note_for<S: WorkflowStoreReferenceNoted + ?Sized>(
+pub async fn note_for<S: WorkflowStoreReferenceNoted + ?Sized>(
     store: &S,
     run_id: &str,
     step: Option<&str>,
     reference: ReferenceInput,
 ) {
-    if let Err(cause) = store.reference_noted(run_id, step, &reference) {
+    if let Err(cause) = store.reference_noted(run_id, step, &reference).await {
         eprintln!(
             "Could not keep what a workflow run touched runId={} step={} kind={} cause={}",
             run_id,
@@ -106,9 +108,9 @@ pub fn note_for<S: WorkflowStoreReferenceNoted + ?Sized>(
 }
 
 /// Keep that the running step touched `reference`. Outside a step it does nothing.
-pub fn note_reference(current: Option<&StepReferences>, reference: ReferenceInput) {
+pub async fn note_reference(current: Option<&StepReferences>, reference: ReferenceInput) {
     if let Some(current) = current {
-        current.note(reference);
+        current.note(reference).await;
     }
 }
 
@@ -118,7 +120,8 @@ pub fn step_references<S: WorkflowStoreReferenceNoted + Send + Sync + 'static>(
     step: String,
 ) -> StepReferences {
     StepReferences::new(move |reference| {
-        note_for(store.as_ref(), &run_id, Some(&step), reference);
+        let (store, run_id, step) = (Arc::clone(&store), run_id.clone(), step.clone());
+        async move { note_for(store.as_ref(), &run_id, Some(&step), reference).await }.boxed()
     })
 }
 
@@ -201,21 +204,24 @@ mod tests {
     }
 
     impl WorkflowStoreReferenceNoted for RecordingStore {
-        fn reference_noted(
-            &self,
-            run_id: &str,
-            step: Option<&str>,
-            reference: &ReferenceInput,
-        ) -> Result<(), String> {
-            if self.fail {
-                return Err("db down".to_string());
+        fn reference_noted<'a>(
+            &'a self,
+            run_id: &'a str,
+            step: Option<&'a str>,
+            reference: &'a ReferenceInput,
+        ) -> BoxFuture<'a, Result<(), String>> {
+            async move {
+                if self.fail {
+                    return Err("db down".to_string());
+                }
+                self.calls.lock().unwrap().push((
+                    run_id.to_string(),
+                    step.map(|s| s.to_string()),
+                    reference.clone(),
+                ));
+                Ok(())
             }
-            self.calls.lock().unwrap().push((
-                run_id.to_string(),
-                step.map(|s| s.to_string()),
-                reference.clone(),
-            ));
-            Ok(())
+            .boxed()
         }
     }
 
@@ -230,10 +236,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn note_for_records_with_step() {
+    #[tokio::test]
+    async fn note_for_records_with_step() {
         let store = RecordingStore::default();
-        note_for(&store, "run-1", Some("step-a"), sample_reference());
+        note_for(&store, "run-1", Some("step-a"), sample_reference()).await;
         let calls = store.calls.lock().unwrap();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].0, "run-1");
@@ -241,48 +247,49 @@ mod tests {
         assert_eq!(calls[0].2.kind, "issue");
     }
 
-    #[test]
-    fn note_for_records_with_none_step() {
+    #[tokio::test]
+    async fn note_for_records_with_none_step() {
         let store = RecordingStore::default();
-        note_for(&store, "run-2", None, sample_reference());
+        note_for(&store, "run-2", None, sample_reference()).await;
         let calls = store.calls.lock().unwrap();
         assert_eq!(calls[0].1, None);
     }
 
-    #[test]
-    fn note_for_swallows_store_error() {
+    #[tokio::test]
+    async fn note_for_swallows_store_error() {
         let store = RecordingStore {
             calls: Mutex::new(vec![]),
             fail: true,
         };
         // Must not panic.
-        note_for(&store, "run-3", Some("step"), sample_reference());
+        note_for(&store, "run-3", Some("step"), sample_reference()).await;
         assert!(store.calls.lock().unwrap().is_empty());
     }
 
-    #[test]
-    fn note_reference_does_nothing_without_current() {
-        note_reference(None, sample_reference());
+    #[tokio::test]
+    async fn note_reference_does_nothing_without_current() {
+        note_reference(None, sample_reference()).await;
     }
 
-    #[test]
-    fn note_reference_delegates_when_current_present() {
+    #[tokio::test]
+    async fn note_reference_delegates_when_current_present() {
         let seen: Arc<Mutex<Vec<ReferenceInput>>> = Arc::new(Mutex::new(vec![]));
         let seen2 = seen.clone();
         let current = StepReferences::new(move |reference| {
             seen2.lock().unwrap().push(reference);
+            std::future::ready(()).boxed()
         });
-        note_reference(Some(&current), sample_reference());
+        note_reference(Some(&current), sample_reference()).await;
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].key, "k");
     }
 
-    #[test]
-    fn step_references_binds_run_and_step() {
+    #[tokio::test]
+    async fn step_references_binds_run_and_step() {
         let store = Arc::new(RecordingStore::default());
         let bound = step_references(store.clone(), "run-9".to_string(), "inner".to_string());
-        bound.note(sample_reference());
+        bound.note(sample_reference()).await;
         let calls = store.calls.lock().unwrap();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].0, "run-9");

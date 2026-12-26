@@ -551,9 +551,13 @@ mod workflows {
     #[path = "options.rs"]
     pub mod options;
     pub mod run_references;
+    pub mod step_services;
     #[path = "triggers.rs"]
     pub mod triggers;
+    pub mod workflow;
     pub mod workflow_agents;
+    pub mod workflow_forge;
+    pub mod workflow_store;
     #[allow(clippy::module_inception)]
     pub mod workflows;
 }

@@ -10,6 +10,10 @@
 use std::fmt;
 
 use futures::StreamExt;
+use ortres_shared::js_json::number_text;
+use rusqlite::ToSql;
+use rusqlite::types::Assign;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// `HOOK_PREFIX`: hook ids of workflows start with this; scheduled tasks never do.
@@ -179,11 +183,61 @@ pub struct RunParent {
     pub wait: String,
 }
 
+/// Text a file may write as a number, such as a channel named by a pull request's. The two are told
+/// apart, as in TypeScript: a text column keeps 5 as `5.0`, which is not the channel `"5"`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, expecting = "Expected a string")]
+pub enum WrittenText {
+    Text(String),
+    Number(f64),
+}
+
+impl WrittenText {
+    /// What a text column keeps of it.
+    pub fn kept(&self) -> String {
+        match self {
+            Self::Text(text) => text.clone(),
+            Self::Number(number) => format!("{number:?}"),
+        }
+    }
+}
+
+/// `String(value)`.
+impl fmt::Display for WrittenText {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Text(text) => formatter.write_str(text),
+            Self::Number(number) => formatter.write_str(&number_text(*number)),
+        }
+    }
+}
+
+impl From<&str> for WrittenText {
+    fn from(text: &str) -> Self {
+        Self::Text(text.to_owned())
+    }
+}
+
+impl ToSql for WrittenText {
+    fn to_sql(&self, assign: Assign<'_>) -> rusqlite::Result<()> {
+        match self {
+            Self::Text(text) => text.to_sql(assign),
+            Self::Number(number) => number.to_sql(assign),
+        }
+    }
+}
+
 /// `WorkflowStore.SignalAddress`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum SignalAddress {
-    Run { run_id: String, wait: String },
-    Workflow { workflow: String, channel: String },
+    Run {
+        run_id: String,
+        wait: String,
+    },
+    Workflow {
+        workflow: String,
+        channel: WrittenText,
+    },
 }
 
 /// `start`'s options argument.
@@ -198,7 +252,8 @@ pub struct StartOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignalOptions {
     pub id: String,
-    pub ttl: Option<String>,
+    /// A `Duration.Input`, as the sender wrote it.
+    pub ttl: Option<Value>,
 }
 
 /// `signal` result: a wake or mail kept for a later wait.
@@ -230,11 +285,12 @@ pub struct StartResult {
     pub run_id: String,
 }
 
-/// Inline `{ workflow, version }` from `unfinished`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Inline `{ workflow, version }` from `unfinished`. The TypeScript server also ran versions such as
+/// 1.5.
+#[derive(Debug, Clone, PartialEq)]
 pub struct UnfinishedRun {
     pub workflow: String,
-    pub version: i64,
+    pub version: f64,
 }
 
 /// Inline `{ key, value }` from `stored`.
