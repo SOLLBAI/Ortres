@@ -5,7 +5,7 @@ use super::prelude::*;
 
 mod awaken;
 mod choose_mode;
-mod delegated_completion;
+pub(crate) mod delegated_completion;
 pub(crate) mod goal_mode;
 pub(crate) mod handoff;
 mod idle_compaction;

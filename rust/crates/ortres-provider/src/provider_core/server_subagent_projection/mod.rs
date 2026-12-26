@@ -11,6 +11,7 @@
 
 use std::collections::HashSet;
 
+use ortres_shared::js_text::js_trim;
 use serde_json::{Map, Value, json};
 
 use self::result_of_run::RunRecordSlices;
@@ -19,7 +20,7 @@ pub mod result_of_run;
 
 /// `trimmed`: trimmed non-empty text, else `None`.
 pub fn trimmed(value: Option<&str>) -> Option<&str> {
-    let result = value?.trim();
+    let result = js_trim(value?);
     (!result.is_empty()).then_some(result)
 }
 
@@ -526,6 +527,13 @@ mod tests {
             prompt: prompt.to_string(),
             ordinal: 1,
         })
+    }
+
+    #[test]
+    fn trims_what_javascript_trims() {
+        assert_eq!(trimmed(Some("\u{feff} title\n")), Some("title"));
+        assert_eq!(trimmed(Some("\u{85}title")), Some("\u{85}title"));
+        assert_eq!(trimmed(Some("\u{feff}")), None);
     }
 
     #[test]
