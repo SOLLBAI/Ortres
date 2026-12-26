@@ -2,18 +2,7 @@ use ortres_store::payload_scalars::format_iso_millis;
 
 use crate::effect_outbox::EffectOutboxV2Shape;
 use crate::orchestrator::prelude::*;
-use crate::restart_background_note::{
-    ErrorTurnItemRef, ProviderTurnState, continuation_start_retry_delay_ms,
-};
-
-fn provider_turn_state(turn: &Value) -> ProviderTurnState {
-    ProviderTurnState {
-        run_attempt_id: required(turn, "runAttemptId").to_owned(),
-        provider_thread_id: text(turn, "providerThreadId").map(str::to_owned),
-        status: required(turn, "status").to_owned(),
-        prompt_dropped: !is_delivered_provider_turn(turn),
-    }
-}
+use crate::restart_background_note::{ErrorTurnItemRef, continuation_start_retry_delay_ms};
 
 fn error_turn_item(item: &Value) -> ErrorTurnItemRef {
     ErrorTurnItemRef {

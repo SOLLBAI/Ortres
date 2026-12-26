@@ -1,23 +1,8 @@
 use crate::orchestrator::prelude::*;
 use crate::restart_background_note::{
-    ProviderTurnState, RestartNoteSource, RunStartState, cancelled_before_start,
-    continuation_failed_before_prompt, is_restart_continuation_source,
+    RestartNoteSource, RunStartState, cancelled_before_start, continuation_failed_before_prompt,
+    is_restart_continuation_source,
 };
-
-/// The turns that some attempt has, which are the ones the restart checks look for.
-fn provider_turn_states(provider_turns: &[Value]) -> Vec<ProviderTurnState> {
-    provider_turns
-        .iter()
-        .filter_map(|turn| {
-            Some(ProviderTurnState {
-                run_attempt_id: text(turn, "runAttemptId")?.to_owned(),
-                provider_thread_id: text(turn, "providerThreadId").map(str::to_owned),
-                status: required(turn, "status").to_owned(),
-                prompt_dropped: !is_delivered_provider_turn(turn),
-            })
-        })
-        .collect()
-}
 
 /// Whether work of the thread ran after `source`.
 fn moved_on(runs: &[Value], source: &Value) -> bool {
@@ -51,7 +36,11 @@ impl Orchestrator {
             return Ok(false);
         };
         let source_run = restart_background_note_run(source)?;
-        let provider_turns = provider_turn_states(&projection.provider_turns);
+        let provider_turns: Vec<_> = projection
+            .provider_turns
+            .iter()
+            .map(provider_turn_state)
+            .collect();
         let continues = is_restart_continuation_source(
             &RestartNoteSource::from_run(&source_run),
             &provider_turns,

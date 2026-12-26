@@ -127,6 +127,16 @@ pub fn restart_background_note_run(
     serde_json::from_value(run.clone()).map_err(|error| undecodable(run, Box::new(error)))
 }
 
+/// A turn without an attempt is one of a run without one: `null === null`.
+pub fn provider_turn_state(turn: &Value) -> restart_background_note::ProviderTurnState {
+    restart_background_note::ProviderTurnState {
+        run_attempt_id: optional(turn, "runAttemptId"),
+        provider_thread_id: optional(turn, "providerThreadId"),
+        status: optional(turn, "status").unwrap_or_default(),
+        prompt_dropped: !super::is_delivered_provider_turn(turn),
+    }
+}
+
 pub fn checkpoint_capture_run(
     run: &Value,
 ) -> Result<checkpoint_capture_service::Run, OrchestratorError> {

@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::effect_outbox::EffectOutboxV2Shape;
-use crate::orchestrator::helpers::text;
+use crate::orchestrator::helpers::{spread, text};
 use crate::orchestrator::world::{World, create, message};
 
 /// Runs `message:<id>` as the continuation of `source`, and answers its run.
@@ -111,4 +111,29 @@ async fn a_run_that_continues_nothing_is_not_retried() {
     let plain = world.run_of("a", "plain").await;
     fails(&world, &plain, "provider_error").await;
     assert_eq!(retry(&world, &plain).await, None);
+}
+
+/// A turn without an attempt took the prompt of a continuation without one.
+#[tokio::test]
+async fn a_turn_without_an_attempt_belongs_to_a_continuation_without_one() {
+    for (attempt_id, retried) in [(Value::Null, false), (json!("attempt:other"), true)] {
+        let (world, cut) = cut().await;
+        let first = continues(&world, "first", &cut).await;
+        world.running("a", 2).await;
+        let turn = world.row("a", "providerTurns", &json!("turn:a:2")).await;
+        let turn = json!({
+            "type": "provider-turn.updated",
+            "threadId": "a",
+            "payload": spread(&turn, json!({"runAttemptId": attempt_id})),
+        });
+        world.write(vec![turn]).await;
+        let failed = json!({
+            "status": "failed",
+            "activeAttemptId": null,
+            "completedAt": world.iso(),
+        });
+        world.set_run(&first, failed).await;
+        let retry = retry(&world, &first).await;
+        assert_eq!(retry.is_some(), retried, "{attempt_id}");
+    }
 }
