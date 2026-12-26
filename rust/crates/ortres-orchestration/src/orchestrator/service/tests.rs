@@ -1,6 +1,8 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use futures::StreamExt;
+use ortres_store::older_settled;
+use ortres_store::shell_thread_rows::ShellRowOptions;
 use serde_json::json;
 
 use crate::orchestrator::errors::OrchestratorError;
@@ -71,4 +73,83 @@ async fn streams_only_what_a_later_command_stores() {
     let event = event.unwrap().unwrap();
     assert_ne!(event["type"], "thread.created");
     assert_eq!(event["threadId"], "a");
+}
+
+#[tokio::test]
+async fn lists_threads_and_names_them() {
+    let world = World::new().await;
+    for id in ["a", "b"] {
+        world.dispatch(&create(id, json!({}))).await.unwrap();
+    }
+    let orchestrator = &world.orchestrator;
+    let title = world.thread("a").await["title"].clone();
+    let ids = ["a".to_owned(), "missing".to_owned()];
+    let titles = orchestrator.get_thread_titles(&ids).await.unwrap();
+    assert_eq!(titles, json!({"a": title}));
+    let links = orchestrator.get_thread_link_metadata(&ids).await.unwrap();
+    assert_eq!(links, json!({"a": {"title": title, "projectId": PROJECT}}));
+
+    let index = orchestrator.list_active_shell_index().await.unwrap();
+    let mut listed: Vec<_> = index.into_iter().map(|entry| entry.id).collect();
+    listed.sort();
+    assert_eq!(listed, ["a", "b"]);
+    let active = orchestrator.list_active_threads(Some(PROJECT)).await;
+    assert_eq!(active.unwrap().len(), 2);
+    let elsewhere = orchestrator.list_active_threads(Some("elsewhere")).await;
+    assert!(elsewhere.unwrap().is_empty());
+    let settled = older_settled::Query {
+        settled_at: world.iso(),
+        thread_id: None,
+        project_ids: None,
+        limit: 10,
+    };
+    let settled = orchestrator.list_older_settled_threads(&settled).await;
+    assert!(settled.unwrap().thread_ids.is_empty());
+}
+
+#[tokio::test]
+async fn reads_the_snapshots_of_other_services() {
+    let world = World::new().await;
+    for id in ["a", "b"] {
+        world.dispatch(&create(id, json!({}))).await.unwrap();
+    }
+    let orchestrator = &world.orchestrator;
+    let options = ShellRowOptions::default();
+    let decode = orchestrator.read_shell_snapshot(&options).await.unwrap();
+    let whole = orchestrator.get_shell_snapshot(&options).await.unwrap();
+    assert_eq!(whole["threads"].as_array().unwrap().len(), 2);
+    assert_eq!(decode().unwrap(), whole);
+
+    let ids = |snapshot: &serde_json::Value| -> Vec<serde_json::Value> {
+        let threads = snapshot["threads"].as_array().unwrap();
+        threads.iter().map(|thread| thread["id"].clone()).collect()
+    };
+    let aware = orchestrator.get_agent_awareness_snapshot(Some("b")).await;
+    assert_eq!(ids(&aware.unwrap()), ["b"]);
+    let requests = orchestrator.get_pull_request_snapshot(Some("a"), false);
+    assert_eq!(ids(&requests.await.unwrap()), ["a"]);
+
+    let context = orchestrator.get_checkpoint_context("a").await.unwrap();
+    assert!(context.runs.is_empty());
+    let missing = orchestrator.get_checkpoint_context("missing").await;
+    assert!(matches!(
+        missing.err().unwrap(),
+        OrchestratorError::Projection { thread_id, .. } if thread_id == "missing"
+    ));
+}
+
+#[tokio::test]
+async fn a_shell_that_does_not_decode_fails_when_it_is_decoded() {
+    let world = World::new().await;
+    world.dispatch(&create("a", json!({}))).await.unwrap();
+    world
+        .sql("UPDATE orchestration_v2_projection_threads SET payload_json = '{}'")
+        .await;
+    let options = ShellRowOptions::default();
+    let decode = world.orchestrator.read_shell_snapshot(&options).await;
+    let failed = decode.unwrap()().unwrap_err();
+    assert!(matches!(
+        failed,
+        OrchestratorError::Projection { thread_id, .. } if thread_id == "thread:shell"
+    ));
 }
