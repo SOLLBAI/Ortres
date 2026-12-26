@@ -174,8 +174,7 @@ fn end(child: &mut Child, leader: u32, grace: Duration) -> bool {
 }
 
 /// Runs `command` for at most `limit`, and answers whether it succeeded.
-#[cfg(any(test, not(unix)))]
-fn succeeds_within(mut command: std::process::Command, limit: Duration) -> bool {
+pub(crate) fn succeeds_within(mut command: std::process::Command, limit: Duration) -> bool {
     let command = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
