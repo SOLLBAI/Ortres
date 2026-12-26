@@ -9,7 +9,9 @@ use ortres_store::control_reads::contexts::{
 use ortres_store::control_reads::{ControlReadError, ReadCause, single_records};
 use ortres_store::project_store::{self, ProjectRow, ProjectStoreV2Error};
 use ortres_store::recovery_thread_ids::{RecoveryKind, get_recovery_thread_ids};
-use ortres_store::thread_records::records::{self, ThreadRecords};
+use ortres_store::thread_records::records::{
+    self, ProjectionProviderControlContext, ProjectionProviderControlTarget, ThreadRecords,
+};
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use ortres_store::{
     run_checks, shell_snapshot, thread_attachment_ids, thread_counts, thread_lookups,
@@ -193,6 +195,15 @@ impl ProjectionStore {
             )
         })
         .await
+    }
+
+    pub(crate) async fn get_provider_control_context(
+        &self,
+        thread_id: &str,
+        target: &ProjectionProviderControlTarget,
+    ) -> Read<ProjectionProviderControlContext> {
+        self.read(|connection| records::get_provider_control_context(connection, thread_id, target))
+            .await
     }
 
     pub(crate) async fn has_run_interrupt_request(
