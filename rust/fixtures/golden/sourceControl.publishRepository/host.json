@@ -1,0 +1,142 @@
+[
+  {
+    "case": "source/ok/publish",
+    "client": "gt",
+    "method": "GET",
+    "path": "/api/v1/user",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "type": "application/json",
+      "body": "{\"login\": \"fake-user\", \"full_name\": \"Fake User\", \"avatar_url\": \"\"}"
+    }
+  },
+  {
+    "case": "source/ok/publish",
+    "client": "gt",
+    "method": "POST",
+    "path": "/api/v1/user/repos",
+    "body": {
+      "name": "published",
+      "private": true,
+      "auto_init": false
+    },
+    "answer": {
+      "status": 201,
+      "type": "application/json",
+      "body": "{\"full_name\": \"fake-user/published\", \"clone_url\": \"<ROOT>/files/fake-user/published.git\", \"ssh_url\": \"<ROOT>/files/fake-user/published.git\", \"default_branch\": \"main\", \"private\": true}"
+    }
+  },
+  {
+    "case": "source/ok/publish-organization",
+    "client": "gt",
+    "method": "GET",
+    "path": "/api/v1/user",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "type": "application/json",
+      "body": "{\"login\": \"fake-user\", \"full_name\": \"Fake User\", \"avatar_url\": \"\"}"
+    }
+  },
+  {
+    "case": "source/ok/publish-organization",
+    "client": "gt",
+    "method": "POST",
+    "path": "/api/v1/orgs/owner/repos",
+    "body": {
+      "name": "shared",
+      "private": false,
+      "auto_init": false
+    },
+    "answer": {
+      "status": 201,
+      "type": "application/json",
+      "body": "{\"full_name\": \"owner/shared\", \"clone_url\": \"<ROOT>/files/owner/shared.git\", \"ssh_url\": \"<ROOT>/files/owner/shared.git\", \"default_branch\": \"main\", \"private\": true}"
+    }
+  },
+  {
+    "case": "source/ok/publish-no-commit",
+    "client": "gt",
+    "method": "GET",
+    "path": "/api/v1/user",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "type": "application/json",
+      "body": "{\"login\": \"fake-user\", \"full_name\": \"Fake User\", \"avatar_url\": \"\"}"
+    }
+  },
+  {
+    "case": "source/ok/publish-no-commit",
+    "client": "gt",
+    "method": "POST",
+    "path": "/api/v1/user/repos",
+    "body": {
+      "name": "empty",
+      "private": true,
+      "auto_init": false
+    },
+    "answer": {
+      "status": 201,
+      "type": "application/json",
+      "body": "{\"full_name\": \"fake-user/empty\", \"clone_url\": \"<ROOT>/files/fake-user/empty.git\", \"ssh_url\": \"<ROOT>/files/fake-user/empty.git\", \"default_branch\": \"main\", \"private\": true}"
+    }
+  },
+  {
+    "case": "source/bad/publish-name-taken",
+    "client": "gt",
+    "method": "GET",
+    "path": "/api/v1/user",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "type": "application/json",
+      "body": "{\"login\": \"fake-user\", \"full_name\": \"Fake User\", \"avatar_url\": \"\"}"
+    }
+  },
+  {
+    "case": "source/bad/publish-name-taken",
+    "client": "gt",
+    "method": "POST",
+    "path": "/api/v1/user/repos",
+    "body": {
+      "name": "taken",
+      "private": true,
+      "auto_init": false
+    },
+    "answer": {
+      "status": 409,
+      "type": "application/json",
+      "body": "{\"message\": \"The repository with the same name already exists.\"}"
+    }
+  },
+  {
+    "case": "source/bad/publish-push-fails",
+    "client": "gt",
+    "method": "GET",
+    "path": "/api/v1/user",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "type": "application/json",
+      "body": "{\"login\": \"fake-user\", \"full_name\": \"Fake User\", \"avatar_url\": \"\"}"
+    }
+  },
+  {
+    "case": "source/bad/publish-push-fails",
+    "client": "gt",
+    "method": "POST",
+    "path": "/api/v1/user/repos",
+    "body": {
+      "name": "unreachable",
+      "private": true,
+      "auto_init": false
+    },
+    "answer": {
+      "status": 201,
+      "type": "application/json",
+      "body": "{\"full_name\": \"fake-user/unreachable\", \"clone_url\": \"<ROOT>/files/nowhere.git\", \"ssh_url\": \"<ROOT>/files/nowhere.git\", \"default_branch\": \"main\", \"private\": true}"
+    }
+  }
+]

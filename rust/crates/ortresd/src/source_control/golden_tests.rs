@@ -8,7 +8,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
-use ortres_protocol::Failure;
+use ortres_protocol::{Exit, Failure};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -19,11 +19,12 @@ use crate::auth_server_secret_store::ServerSecretStore;
 use crate::issue::issue_rpc;
 use crate::issue::issue_service::{IssueProject, IssueProjects};
 use crate::issue::issue_tracker_connections::SqliteIssueTrackerBindings;
+use crate::project::project_clone_node::test_node;
 use crate::source_control::server_source_control_host::process::VcsProcess;
 use crate::source_control::source_control_services::{SourceControlInputs, make};
 use crate::vcs_branch::VcsState;
 
-const METHODS: [&str; 19] = [
+const METHODS: [&str; 20] = [
     "issueTrackers.bindProject",
     "issueTrackers.connect",
     "issueTrackers.list",
@@ -41,6 +42,7 @@ const METHODS: [&str; 19] = [
     "sourceControl.appRepositories",
     "sourceControl.cloneRepository",
     "sourceControl.lookupRepository",
+    "sourceControl.publishRepository",
     "sourceControl.star",
     "sourceControl.starred",
 ];
@@ -277,11 +279,8 @@ async fn ask(home: &Path, method: &str, name: &str, payload: &Value, host: &[Val
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
     let port = listener.local_addr().expect("address").port();
     let exchanges: Vec<Value> = host.to_vec();
-    let exchanges = Arc::new(replaced(
-        Value::Array(exchanges),
-        "<PORT>",
-        &port.to_string(),
-    ));
+    let exchanges = replaced(Value::Array(exchanges), "<PORT>", &port.to_string());
+    let exchanges = replaced(exchanges, "<ROOT>", &text(root).replace('\\', "/"));
     let exchanges = Arc::new(exchanges.as_array().cloned().unwrap_or_default());
     let served = Arc::clone(&exchanges);
     let server = tokio::spawn(async move {
@@ -311,6 +310,11 @@ async fn ask(home: &Path, method: &str, name: &str, payload: &Value, host: &[Val
         root,
         &["clone", "-q", "--bare", "repo-ok", "files/owner/ok.git"],
     );
+    git(root, &["init", "-q", "-b", "main", "repo-empty"]);
+    for made in ["fake-user/published", "fake-user/empty", "owner/shared"] {
+        let made = format!("files/{made}.git");
+        git(root, &["init", "-q", "--bare", "-b", "main", &made]);
+    }
 
     let keys = json!({ "hosts": {
         format!("127.0.0.1:{port}"): { "type": "Application", "token": "fixed-test-token" }
@@ -332,10 +336,15 @@ async fn ask(home: &Path, method: &str, name: &str, payload: &Value, host: &[Val
         "[ \"$1\" = version ] && echo 'fj v0.6.0'\nexit 0",
     );
     // `gt` is how a lookup reaches the host under its `gitea.localhost` name.
-    let through_gt = exchanges
-        .iter()
-        .find(|exchange| exchange["client"] == "gt" && exchange["case"] == name);
-    if let Some(exchange) = through_gt {
+    let through_gt = |post: bool| {
+        exchanges.iter().find(|exchange| {
+            exchange["client"] == "gt"
+                && exchange["case"] == name
+                && (exchange["method"] == "POST") == post
+        })
+    };
+    let created = through_gt(true);
+    if let Some(exchange) = through_gt(false) {
         let status = exchange["answer"]["status"].as_u64().unwrap_or(500);
         let code = u8::from(status >= 400);
         write(
@@ -348,14 +357,29 @@ async fn ask(home: &Path, method: &str, name: &str, payload: &Value, host: &[Val
                       "active": true, "credential_available": true }])
             .to_string(),
         );
+        let (mut windows_post, mut unix_post) = (String::new(), String::new());
+        if let Some(created) = created {
+            let status = created["answer"]["status"].as_u64().unwrap_or(500);
+            let code = u8::from(status >= 400);
+            write(
+                &bin.join("created.json"),
+                created["answer"]["body"].as_str().unwrap_or_default(),
+            );
+            windows_post = format!(
+                "echo %*| findstr /l /c:\"POST\" >nul || goto read\n>\"%~dp0asked.txt\" echo %*\nfindstr \"^\" >\"%~dp0posted.json\"\ntype \"%~dp0created.json\"\necho HTTP/1.1 {status} 1>&2\nexit /b {code}\n:read\n"
+            );
+            unix_post = format!(
+                "case \"$*\" in *POST*) echo \"$*\" >\"$here/asked.txt\"; cat >\"$here/posted.json\"; cat \"$here/created.json\"; echo 'HTTP/1.1 {status}' >&2; exit {code};; esac\n"
+            );
+        }
         command(
             &bin,
             "gt",
             &format!(
-                "if \"%~1\"==\"auth\" (type \"%~dp0auth.json\" & exit /b 0)\ntype \"%~dp0answer.json\"\necho HTTP/1.1 {status} 1>&2\nexit /b {code}"
+                "if \"%~1\"==\"auth\" (type \"%~dp0auth.json\" & exit /b 0)\n{windows_post}type \"%~dp0answer.json\"\necho HTTP/1.1 {status} 1>&2\nexit /b {code}"
             ),
             &format!(
-                "here=$(dirname \"$0\")\nif [ \"$1\" = auth ]; then cat \"$here/auth.json\"; exit 0; fi\ncat \"$here/answer.json\"\necho 'HTTP/1.1 {status}' >&2\nexit {code}"
+                "here=$(dirname \"$0\")\nif [ \"$1\" = auth ]; then cat \"$here/auth.json\"; exit 0; fi\n{unix_post}cat \"$here/answer.json\"\necho 'HTTP/1.1 {status}' >&2\nexit {code}"
             ),
         );
     }
@@ -423,8 +447,9 @@ async fn ask(home: &Path, method: &str, name: &str, payload: &Value, host: &[Val
     let result = if issue_rpc::METHODS.iter().any(|(known, _)| *known == method) {
         Box::pin(services.issue_call(method, payload)).await
     } else {
+        let node = test_node::start(|_, _| Exit::Success(Value::Null));
         let inputs = SourceControlStateInputs {
-            node: Arc::default(),
+            node: Arc::clone(&node.node),
             vcs: Arc::new(VcsState::default()),
             git: "git".to_owned(),
             cwd: text(root),
@@ -436,6 +461,16 @@ async fn ask(home: &Path, method: &str, name: &str, payload: &Value, host: &[Val
         call(method, payload, &state.rpc).await
     };
     server.abort();
+    if let Some(created) = created {
+        let asked = std::fs::read_to_string(bin.join("asked.txt")).expect("asked");
+        assert!(
+            asked.contains(created["path"].as_str().expect("path")),
+            "{name}: {asked}"
+        );
+        let posted = std::fs::read_to_string(bin.join("posted.json")).expect("posted");
+        let posted: Value = serde_json::from_str(&posted).expect("json");
+        assert_eq!(posted, created["body"], "{name}");
+    }
     let exit = match result {
         Ok(value) => json!({ "ok": value }),
         Err(Failure::Fail(error)) => json!({ "err": [{ "_tag": "Fail", "error": error }] }),
@@ -466,7 +501,12 @@ async fn answers_like_node_in_the_recorded_cases() {
             assert_eq!(line["name"], case["name"]);
             let actual = Box::pin(ask(&home, method, name, &case["payload"], &host)).await;
             compared += 1;
-            let (actual, expected) = (settled(actual, ""), settled(line["exit"].clone(), ""));
+            // `rust-rpc-golden.ts` wraps the reasons of a failure in a `Cause`.
+            let expected = match line["exit"]["err"].get("reasons") {
+                Some(reasons) => json!({ "err": reasons }),
+                None => line["exit"].clone(),
+            };
+            let (actual, expected) = (settled(actual, ""), settled(expected, ""));
             if actual != expected {
                 differences.push(format!(
                     "{method} {name}\n  node    {expected}\n  ortresd {actual}"

@@ -1,0 +1,64 @@
+[
+  {
+    "name": "source/ok/publish",
+    "method": "sourceControl.publishRepository",
+    "payload": {
+      "cwd": "<ROOT>/repo-ok",
+      "provider": "forgejo",
+      "repository": "http://gitea.localhost:<PORT>/fake-user/published",
+      "visibility": "private"
+    }
+  },
+  {
+    "name": "source/ok/publish-organization",
+    "method": "sourceControl.publishRepository",
+    "payload": {
+      "cwd": "<ROOT>/repo-ok",
+      "provider": "forgejo",
+      "repository": "http://gitea.localhost:<PORT>/owner/shared",
+      "visibility": "public",
+      "remoteName": "mirror",
+      "protocol": "https"
+    }
+  },
+  {
+    "name": "source/ok/publish-no-commit",
+    "method": "sourceControl.publishRepository",
+    "payload": {
+      "cwd": "<ROOT>/repo-empty",
+      "provider": "forgejo",
+      "repository": "http://gitea.localhost:<PORT>/fake-user/empty",
+      "visibility": "private"
+    }
+  },
+  {
+    "name": "source/bad/publish-name-taken",
+    "method": "sourceControl.publishRepository",
+    "payload": {
+      "cwd": "<ROOT>/repo-ok",
+      "provider": "forgejo",
+      "repository": "http://gitea.localhost:<PORT>/fake-user/taken",
+      "visibility": "private"
+    }
+  },
+  {
+    "name": "source/bad/publish-push-fails",
+    "method": "sourceControl.publishRepository",
+    "payload": {
+      "cwd": "<ROOT>/repo-ok",
+      "provider": "forgejo",
+      "repository": "http://gitea.localhost:<PORT>/fake-user/unreachable",
+      "visibility": "private"
+    }
+  },
+  {
+    "name": "source/bad/publish-unknown-provider",
+    "method": "sourceControl.publishRepository",
+    "payload": {
+      "cwd": "<ROOT>/repo-ok",
+      "provider": "nope",
+      "repository": "owner/ok",
+      "visibility": "private"
+    }
+  }
+]

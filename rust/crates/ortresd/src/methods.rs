@@ -2015,15 +2015,10 @@ fn issue_answer(
     .boxed()
 }
 
-/// Publish stays with Node, which is not yet told to refresh after a publish ortresd made.
-pub(crate) fn repository_methods() -> impl Iterator<Item = (&'static str, &'static str)> {
-    source_control_rpc::METHODS
-        .into_iter()
-        .filter(|(method, _)| *method != "sourceControl.publishRepository")
-}
-
 fn is_repository_method(tag: &str) -> bool {
-    repository_methods().any(|(method, _)| method == tag)
+    source_control_rpc::METHODS
+        .iter()
+        .any(|(method, _)| *method == tag)
 }
 
 pub(crate) fn with_repositories(
@@ -2031,7 +2026,7 @@ pub(crate) fn with_repositories(
     scopes: &Arc<Vec<String>>,
     rpc: Option<&SourceControlRpc>,
 ) -> Router {
-    for (tag, scope) in repository_methods() {
+    for (tag, scope) in source_control_rpc::METHODS {
         let scopes = scopes.clone();
         let rpc = rpc.cloned();
         router = router.unary(tag, move |payload, _| match require_scope(&scopes, scope) {
@@ -2717,6 +2712,18 @@ mod tests {
                 payload[key] = bad;
                 assert!(!is_local(&request(&payload), &session), "{tag} {payload}");
             }
+        }
+    }
+
+    #[test]
+    fn takes_every_repository_method_with_an_object_and_may_hand_it_back() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        for (tag, _) in source_control_rpc::METHODS {
+            let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+            assert!(is_local(&request(json!({})), &session), "{tag}");
+            assert!(!is_local(&request(json!(null)), &session), "{tag}");
+            assert!(!is_local(&request(json!([])), &session), "{tag}");
+            assert!(may_hand_back(tag), "{tag}");
         }
     }
 
