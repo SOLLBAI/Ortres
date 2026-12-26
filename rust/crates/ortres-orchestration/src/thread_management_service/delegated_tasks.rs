@@ -15,9 +15,9 @@ use crate::orchestrator::stop::has_pending_background_work;
 
 /// The input of `stopDelegatedTasks`.
 #[derive(Clone, Copy)]
-pub struct StopDelegatedTasksInput<'a> {
+pub struct StopDelegatedTasksInput<'a, 'd> {
     /// Sends the commands for tasks in a linked environment, in place of `dispatch`.
-    pub remote_dispatch: Option<&'a DispatchDescendant<'a>>,
+    pub remote_dispatch: Option<&'a DispatchDescendant<'d>>,
     pub thread_id: &'a str,
     pub command_id: &'a str,
     pub reason: Option<&'a str>,
@@ -87,9 +87,9 @@ fn child_needs_stop(child: &ThreadRecords) -> bool {
 impl<O: ThreadManagementOrchestrator> ThreadManagement<O> {
     /// `stopDelegatedTasks`. A task that cannot be stopped does not keep the others running: its
     /// failure is answered once all were tried.
-    pub fn stop_delegated_tasks<'a>(
+    pub fn stop_delegated_tasks<'a, 'd: 'a>(
         &'a self,
-        input: StopDelegatedTasksInput<'a>,
+        input: StopDelegatedTasksInput<'a, 'd>,
     ) -> BoxFuture<'a, Result<(), ThreadManagementFailure>> {
         Box::pin(async move {
             let subagents = self
@@ -141,7 +141,7 @@ impl<O: ThreadManagementOrchestrator> ThreadManagement<O> {
 
     async fn stop_remote_task(
         &self,
-        input: &StopDelegatedTasksInput<'_>,
+        input: &StopDelegatedTasksInput<'_, '_>,
         task: &Value,
     ) -> Result<(), ThreadManagementFailure> {
         let command_id = format!("{}:stop:{}", input.command_id, required(task, "id"));
@@ -175,7 +175,7 @@ impl<O: ThreadManagementOrchestrator> ThreadManagement<O> {
     /// Stops a child thread when it works, and then what it delegated.
     async fn stop_child_thread(
         &self,
-        input: &StopDelegatedTasksInput<'_>,
+        input: &StopDelegatedTasksInput<'_, '_>,
         thread_id: &str,
         is_active: bool,
     ) -> Result<(), ThreadManagementFailure> {

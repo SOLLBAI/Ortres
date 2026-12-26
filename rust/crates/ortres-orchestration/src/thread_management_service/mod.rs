@@ -38,6 +38,9 @@ mod send;
 mod settle;
 mod wait;
 
+#[cfg(test)]
+mod tests;
+
 pub use background_work::{AwaitBackgroundTasksInput, AwaitedBackgroundTasks, StopWorkflowInput};
 pub use delegated_tasks::StopDelegatedTasksInput;
 pub use errors::{
