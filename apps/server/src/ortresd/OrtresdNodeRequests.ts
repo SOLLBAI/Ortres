@@ -74,7 +74,7 @@ const retryDelay = (failures: number) =>
 
 const answerOf = (exit: Exit.Exit<unknown>): OrtresdInternal.NodeAnswerExit =>
   Exit.isSuccess(exit)
-    ? { _tag: "Success", value: exit.value }
+    ? { _tag: "Success", value: exit.value ?? null }
     : { _tag: "Failure", cause: [{ _tag: "Die", defect: Cause.pretty(exit.cause) }] };
 
 /**

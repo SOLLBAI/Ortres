@@ -437,7 +437,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
       payload: { cwd: "/work/repo" },
     });
     const answer = yield* Queue.take(fake.answers);
-    assert.strictEqual(answer.exit._tag, "Success");
+    assert.deepStrictEqual(answer.exit, { _tag: "Success", value: null });
     assert.deepStrictEqual(published, ["/work/repo"]);
   }).pipe(Effect.scoped),
 );
