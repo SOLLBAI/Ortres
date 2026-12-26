@@ -1,6 +1,6 @@
 /**
- * Behind ortresd its sampler is the only one (bridge.rs in rust/crates/ortresd). While it cannot be
- * reached the monitor is unavailable: sampling here would put a second sampler beside ortresd's.
+ * ortresd samples this server's processes (bridge.rs in rust/crates/ortresd). While it cannot be
+ * reached the monitor is unavailable.
  */
 import type {
   DesktopHostSnapshot,
@@ -23,7 +23,6 @@ import type { RpcClient, RpcGroup } from "effect/rpc";
 import type { RpcClientError } from "effect/rpc/RpcClientError";
 
 import * as DesktopHostChannel from "../resourceMonitor/DesktopHostChannel.ts";
-import * as NativeMonitorClient from "../resourceMonitor/NativeMonitorClient.ts";
 import * as ResourceAttribution from "../resourceMonitor/ResourceAttribution.ts";
 import * as ResourceMonitor from "../resourceMonitor/ResourceMonitor.ts";
 import * as ResourceMonitorBinary from "../resourceMonitor/ResourceMonitorBinary.ts";
@@ -67,92 +66,31 @@ function attributionDeltas(
 /** How long ortresd has to answer before a call counts as not answered. */
 const CALL_TIMEOUT = "10 seconds";
 
-const unreachable = Effect.fail(
-  new NativeMonitorClient.NativeMonitorUnavailable({ reason: "ortresd is not reachable" }),
-);
-
-/** The sidecar as it reads while a sampling ortresd cannot be reached. Starts nothing. */
-const layerUnreachableNative = Layer.succeed(
-  NativeMonitorClient.NativeMonitorClient,
-  NativeMonitorClient.NativeMonitorClient.of({
-    capabilities: unreachable,
-    snapshots: Stream.empty,
-    readHistory: Effect.fn("OrtresdResourceMonitor.unreachable.readHistory")(() => unreachable),
-    setExternalProcesses: Effect.fn("OrtresdResourceMonitor.unreachable.setExternalProcesses")(
-      () => Effect.void,
-    ),
-    setHostPowerState: Effect.fn("OrtresdResourceMonitor.unreachable.setHostPowerState")(
-      () => Effect.void,
-    ),
-    sampleNow: unreachable,
-    processTable: unreachable,
-    retry: Effect.succeed(false),
-    health: Effect.succeed({
-      status: "unavailable",
-      hello: Option.none(),
-      lastSampleAt: Option.none(),
-      lastError: Option.some("ortresd is not reachable"),
-      restartCount: 0,
-      sampleIntervalMs: 1_000,
-    }),
-    subscribeHealth: Effect.succeed({
-      latest: {
-        status: "unavailable",
-        hello: Option.none(),
-        lastSampleAt: Option.none(),
-        lastError: Option.some("ortresd is not reachable"),
-        restartCount: 0,
-        sampleIntervalMs: 1_000,
-      },
-      changes: Stream.empty,
-    }),
-  }),
-);
-
 const interruptOr = <A, E, R>(cause: Cause.Cause<unknown>, other: Effect.Effect<A, E, R>) =>
   Cause.hasInterruptsOnly(cause) ? Effect.interrupt : other;
 
-const make = Effect.fnUntraced(function* <E, R>(
-  localLayer: Layer.Layer<
-    ResourceMonitor.ResourceMonitor | NativeMonitorClient.NativeMonitorClient,
-    E,
-    R
-  >,
-) {
+const UNREACHABLE = "ortresd is not reachable";
+
+const make = Effect.gen(function* () {
   const client = yield* OrtresdResourceClient;
   const binary = yield* ResourceMonitorBinary.ResourceMonitorBinary;
   const desktop = yield* DesktopHostChannel.DesktopHostChannel;
   const attribution = yield* ResourceAttribution.ResourceAttribution;
-  const scope = yield* Effect.scope;
-  const context = yield* Effect.context<R>();
 
-  // Its sidecar starts when it is built: only once ortresd is known not to sample.
-  const local = yield* Effect.cached(
-    Layer.buildWithScope(localLayer, scope).pipe(Effect.provide(context), Effect.orDie),
-  );
-  const unavailable = yield* Effect.cached(
-    Layer.buildWithScope(
-      ResourceMonitor.layer.pipe(
-        Layer.provideMerge(layerUnreachableNative),
-        Layer.provide(Layer.succeed(DesktopHostChannel.DesktopHostChannel, desktop)),
-        Layer.provide(Layer.succeed(ResourceAttribution.ResourceAttribution, attribution)),
-      ),
-      scope,
-    ),
-  );
-
-  /** `local` for good once chosen; otherwise the number of the `run` that is up, or `down`. */
-  const connection = yield* SubscriptionRef.make<number | "down" | "local">("down");
+  /** The number of the `run` that is up; `refused` for good, `down` while it is asked for. */
+  const connection = yield* SubscriptionRef.make<number | "down" | "refused">("down");
   const current = () => SubscriptionRef.getUnsafe(connection);
-  const fallbackServices = Effect.suspend(() => (current() === "local" ? local : unavailable));
-  const fallbackMonitor = Effect.map(
-    fallbackServices,
-    Context.get(ResourceMonitor.ResourceMonitor),
-  );
-  const fallbackNative = Effect.map(
-    fallbackServices,
-    Context.get(NativeMonitorClient.NativeMonitorClient),
-  );
+  let reason = UNREACHABLE;
+  const refuse = (message: string) =>
+    Effect.suspend(() => {
+      reason = message;
+      return SubscriptionRef.set(connection, "refused");
+    });
+  const unavailable = ResourceMonitor.makeUnavailable({
+    desktop,
+    attribution,
+    reason: Effect.sync(() => reason),
+  });
 
   let runs = 0;
   const started = yield* Deferred.make<void>();
@@ -199,26 +137,26 @@ const make = Effect.fnUntraced(function* <E, R>(
     }),
   );
 
-  const binaryPath = yield* Effect.option(binary.resolve);
-  if (Option.isSome(binaryPath)) {
+  const binaryPath = yield* Effect.result(binary.resolve);
+  if (Result.isSuccess(binaryPath)) {
     yield* Effect.gen(function* () {
       const health = desktopHealthWire(yield* desktop.health);
       const runScope = yield* Effect.scope;
       yield* client["internal.resources.run"]({
         rootPid: process.pid,
-        binaryPath: binaryPath.value,
+        binaryPath: binaryPath.success,
         desktopHealth: health,
       }).pipe(Stream.runForEach(() => Effect.forkIn(feed, runScope)));
     }).pipe(
       Effect.scoped,
-      Effect.ensuring(Effect.suspend(() => SubscriptionRef.set(connection, "down"))),
+      Effect.ensuring(SubscriptionRef.set(connection, "down")),
       Effect.catchCause((cause) => {
         // An RpcClientError is the connection; anything else is ortresd saying no.
         const refused = runs === 0 && Result.isFailure(Cause.findError(cause));
         return interruptOr(
           cause,
           Effect.andThen(
-            refused ? SubscriptionRef.set(connection, "local") : Effect.void,
+            refused ? refuse("ortresd cannot sample resources") : Effect.void,
             Effect.logWarning("ortresd is not sampling resources", { cause }),
           ),
         );
@@ -227,13 +165,12 @@ const make = Effect.fnUntraced(function* <E, R>(
       // A dropped connection ends ortresd's monitor; ask for it again.
       Effect.repeat({
         schedule: Schedule.spaced("5 seconds"),
-        while: () => current() !== "local",
+        while: () => current() !== "refused",
       }),
       Effect.forkScoped,
     );
   } else {
-    // The local monitor reports why the binary is unusable.
-    yield* SubscriptionRef.set(connection, "local");
+    yield* refuse(binaryPath.failure.message);
     yield* Deferred.succeed(started, undefined);
   }
   yield* Deferred.await(started).pipe(Effect.timeoutOption(CALL_TIMEOUT));
@@ -266,30 +203,15 @@ const make = Effect.fnUntraced(function* <E, R>(
   /** ortresd's snapshots, resumed on every new `run`: a subscription outlives a dropped one. */
   const snapshots = SubscriptionRef.changes(connection).pipe(
     Stream.switchMap((state) =>
-      state === "down"
-        ? Stream.empty
-        : state === "local"
-          ? Stream.unwrap(
-              Effect.map(
-                Effect.flatMap(
-                  local,
-                  (services) => Context.get(services, ResourceMonitor.ResourceMonitor).subscribe,
-                ),
-                ({ latest, changes }) => Stream.concat(Stream.make(latest), changes),
-              ),
-            )
-          : client["internal.resources.subscribe"]().pipe(
-              Stream.catchCause(() => Stream.empty),
-              Stream.repeat(Schedule.spaced("5 seconds")),
-            ),
+      typeof state === "number"
+        ? client["internal.resources.subscribe"]().pipe(
+            Stream.catchCause(() => Stream.empty),
+            Stream.repeat(Schedule.spaced("5 seconds")),
+          )
+        : Stream.empty,
     ),
   );
-  const unavailableLatest = Effect.flatMap(
-    unavailable,
-    (services) => Context.get(services, ResourceMonitor.ResourceMonitor).latest,
-  );
-
-  const remoteSubscribe = Effect.gen(function* () {
+  const subscribe = Effect.gen(function* () {
     yield* demand;
     const queue = yield* Queue.sliding<ResourceMonitorSnapshot>(8);
     const up = typeof current() === "number";
@@ -300,23 +222,11 @@ const make = Effect.fnUntraced(function* <E, R>(
     const first = up
       ? yield* Queue.take(queue).pipe(Effect.timeoutOption(CALL_TIMEOUT))
       : Option.none<ResourceMonitorSnapshot>();
-    const latest = Option.isSome(first) ? first.value : yield* unavailableLatest;
+    const latest = Option.isSome(first) ? first.value : yield* unavailable.latest;
     return { latest, changes: Stream.fromQueue(queue) };
   });
-  const subscribe: ResourceMonitor.ResourceMonitor["Service"]["subscribe"] = Effect.suspend(() =>
-    current() === "local"
-      ? Effect.flatMap(
-          local,
-          (services) => Context.get(services, ResourceMonitor.ResourceMonitor).subscribe,
-        )
-      : remoteSubscribe,
-  );
-
-  const monitor = ResourceMonitor.ResourceMonitor.of({
-    latest: orFallback(
-      client["internal.resources.latest"](),
-      Effect.flatMap(fallbackMonitor, (monitor) => monitor.latest),
-    ),
+  return ResourceMonitor.ResourceMonitor.of({
+    latest: orFallback(client["internal.resources.latest"](), unavailable.latest),
     changes: Stream.unwrap(Effect.map(subscribe, ({ changes }) => changes)),
     subscribe,
     readHistory: Effect.fn("OrtresdResourceMonitor.readHistory")((input) =>
@@ -327,14 +237,12 @@ const make = Effect.fnUntraced(function* <E, R>(
             legacyBackendBuckets,
           })),
         ),
-        Effect.flatMap(fallbackMonitor, (monitor) => monitor.readHistory(input)),
+        unavailable.readHistory(input),
       ),
     ),
     refresh: orFallback(
       client["internal.resources.refresh"](),
-      Effect.flatMap(fallbackMonitor, (monitor) =>
-        Effect.map(monitor.refresh, (snapshot) => ({ snapshot })),
-      ),
+      Effect.map(unavailable.refresh, (snapshot) => ({ snapshot })),
     ).pipe(
       Effect.flatMap((result) =>
         "snapshot" in result
@@ -347,73 +255,43 @@ const make = Effect.fnUntraced(function* <E, R>(
             ),
       ),
     ),
-    retry: orFallback(
-      client["internal.resources.retry"](),
-      Effect.flatMap(fallbackMonitor, (monitor) => monitor.retry),
-    ),
+    retry: orFallback(client["internal.resources.retry"](), unavailable.retry),
   });
-
-  const native = <A, E, R>(
-    use: (client: NativeMonitorClient.NativeMonitorClient["Service"]) => Effect.Effect<A, E, R>,
-  ) => Effect.flatMap(fallbackNative, use);
-
-  // Only `processTable` is read outside the monitor, by the terminals.
-  const nativeClient = NativeMonitorClient.NativeMonitorClient.of({
-    capabilities: native((client) => client.capabilities),
-    snapshots: Stream.unwrap(Effect.map(fallbackNative, (client) => client.snapshots)),
-    readHistory: Effect.fn("OrtresdResourceMonitor.readHistory")((windowMs) =>
-      native((client) => client.readHistory(windowMs)),
-    ),
-    setExternalProcesses: Effect.fn("OrtresdResourceMonitor.setExternalProcesses")((processes) =>
-      native((client) => client.setExternalProcesses(processes)),
-    ),
-    setHostPowerState: Effect.fn("OrtresdResourceMonitor.setHostPowerState")((snapshot) =>
-      native((client) => client.setHostPowerState(snapshot)),
-    ),
-    sampleNow: native((client) => client.sampleNow),
-    processTable: orFallback(
-      client["internal.resources.processTable"](),
-      native((client) => Effect.map(client.processTable, (processes) => ({ processes }))),
-    ).pipe(
-      Effect.flatMap((result) =>
-        "processes" in result
-          ? Effect.succeed(result.processes)
-          : Effect.fail(new NativeMonitorClient.NativeMonitorUnavailable({ reason: result.error })),
-      ),
-    ),
-    retry: native((client) => client.retry),
-    health: native((client) => client.health),
-    subscribeHealth: native((client) => client.subscribeHealth),
-  });
-
-  return Context.make(ResourceMonitor.ResourceMonitor, monitor).pipe(
-    Context.add(NativeMonitorClient.NativeMonitorClient, nativeClient),
-  );
 });
 
-/** `ResourceMonitor` and `NativeMonitorClient` over ortresd's sampler, or else over `local`. */
-export const layerRemote = <E, R>(
-  local: Layer.Layer<
-    ResourceMonitor.ResourceMonitor | NativeMonitorClient.NativeMonitorClient,
-    E,
-    R
-  >,
-) => Layer.effectContext(make(local));
+/** The monitor over the `OrtresdResourceClient` it is given. */
+export const layerRemote = Layer.effect(ResourceMonitor.ResourceMonitor, make);
 
-const layerLocal = ResourceMonitor.layer.pipe(Layer.provideMerge(NativeMonitorClient.layer));
+export const layerUnavailable = Layer.effect(
+  ResourceMonitor.ResourceMonitor,
+  Effect.gen(function* () {
+    const unavailable = ResourceMonitor.makeUnavailable({
+      desktop: yield* DesktopHostChannel.DesktopHostChannel,
+      attribution: yield* ResourceAttribution.ResourceAttribution,
+      reason: Effect.succeed(
+        "Resource monitoring needs Ortres's Rust server, which is not running here.",
+      ),
+    });
+    return {
+      ...unavailable,
+      changes: Stream.fromEffect(unavailable.latest),
+      subscribe: Effect.map(unavailable.latest, (latest) => ({ latest, changes: Stream.empty })),
+    };
+  }),
+);
 
 const layerClient = Layer.effect(
   OrtresdResourceClient,
   Effect.map(OrtresdInternal.OrtresdInternal, (client) => client),
 ).pipe(Layer.provide(OrtresdInternal.layerFromConfig));
 
-/** The one sampler of this server: ortresd's when ortresd started it, else its own. */
+/** The sampler of ortresd, when it started this server. */
 export const layer = Layer.unwrap(
   OrtresdInternal.OrtresdInternalConfig.pipe(
     Effect.map(
       Option.match({
-        onNone: () => layerLocal,
-        onSome: () => layerRemote(layerLocal).pipe(Layer.provide(layerClient)),
+        onNone: () => layerUnavailable,
+        onSome: () => layerRemote.pipe(Layer.provide(layerClient)),
       }),
     ),
   ),

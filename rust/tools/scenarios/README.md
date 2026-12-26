@@ -27,12 +27,12 @@ traces; `--keep` keeps the temporary data directories.
 
 ## Flows
 
-| Flow                         | What it drives                                                                                                                                                                                        |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `open-project-dispatch-turn` | Create a project, list and read its files, launch a thread with a replay model, wait for the turn, dispatch a second message, and compare both thread projections.                                    |
-| `approval-and-diff`          | Launch an approval-mode thread, wait for the pending runtime request, edit a workspace file, accept the request, then compare `getTurnDiff` and `getFullThreadDiff`.                                  |
-| `switch-branch`              | `vcs.createRef` with `switchRef`, `vcs.switchRef` back to `main`, and `vcs.listRefs`, checking the repository's `HEAD` after each write.                                                              |
-| `terminal-command`           | Open a PTY in the first flow's thread, observe its snapshot, write a command that builds the marker from separate pieces so the PTY echo cannot satisfy the check, wait for the output, and close it. |
+| Flow                         | What it drives                                                                                                                                                                                                                                           |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open-project-dispatch-turn` | Create a project, list and read its files, launch a thread with a replay model, wait for the turn, dispatch a second message, and compare both thread projections.                                                                                       |
+| `approval-and-diff`          | Launch an approval-mode thread, wait for the pending runtime request, edit a workspace file, accept the request, then compare `getTurnDiff` and `getFullThreadDiff`.                                                                                     |
+| `switch-branch`              | `vcs.createRef` with `switchRef`, `vcs.switchRef` back to `main`, and `vcs.listRefs`, checking the repository's `HEAD` after each write.                                                                                                                 |
+| `terminal-command`           | Open a PTY in the first flow's thread, observe its snapshot, write a command that builds the marker from separate pieces so the PTY echo cannot satisfy the check, wait for the output, and close it. Runs on ortresd only: Node alone has no terminals. |
 
 ## Architecture
 

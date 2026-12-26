@@ -224,3 +224,12 @@ it.effect("passes scans and stops on, and does neither here when ortresd does no
     assert.isUndefined(unanswered.cause);
   }).pipe(Effect.scoped),
 );
+
+it.effect("finds no server without ortresd, and stops none", () =>
+  Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    assert.deepStrictEqual(yield* scanner.scan(), []);
+    const refused = yield* Effect.flip(scanner.stopServer({ pid: 1, port: 3000 }));
+    assert.strictEqual(refused.reason, "not-found");
+  }).pipe(Effect.provide(OrtresdPortDiscovery.layerUnavailable)),
+);
