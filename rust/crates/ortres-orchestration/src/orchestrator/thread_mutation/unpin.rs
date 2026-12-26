@@ -1,3 +1,4 @@
+use super::shared::{UpdatedThread, refuse_archived};
 use crate::orchestrator::prelude::*;
 
 impl Orchestrator {
@@ -9,7 +10,26 @@ impl Orchestrator {
         events: &mut Events,
         effects: &mut Effects,
     ) -> Dispatched {
-        let _ = (thread, events, effects);
-        Err(unported(command, "dispatchThreadMutation"))
+        refuse_archived(command, thread)?;
+        let now = self.now();
+        let mut updated = spread(thread, json!({"pinnedAt": null, "pinOrderKey": null}));
+        if !thread["pinnedAt"].is_null() {
+            updated["updatedAt"] = json!(now);
+        }
+        self.emit_updated_thread(
+            command,
+            &UpdatedThread {
+                event_type: "thread.unpinned",
+                thread,
+                updated: &updated,
+                now: &now,
+            },
+            events,
+            effects,
+        );
+        Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
