@@ -8,9 +8,9 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::{CAPTURE_OPERATION, GitCheckpoints};
-use crate::git::{Collected, RunFailure, Watch, collect_command, command, ended_on_drop};
+use crate::git::{Collected, OnChunk, RunFailure, Watch, collect_command, command, ended_on_drop};
 use crate::vcs_process::{
-    DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT, error_context, exit_error, host_environment,
+    DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT, defect, error_context, exit_error, host_environment,
     is_match, server_git_env,
 };
 
@@ -57,7 +57,7 @@ pub(super) struct Run<'a> {
     /// Called when a Git has started, so when it may have changed something.
     pub on_spawn: Option<&'a (dyn Fn() + Send + Sync)>,
     /// Gets all of stdout, also what `max_output` cuts off. A capture that has it is not retried.
-    pub on_stdout_chunk: Option<&'a mut (dyn FnMut(&[u8]) + Send)>,
+    pub on_stdout_chunk: Option<OnChunk<'a>>,
     /// When the whole run, with its wait for a permit and its retries, is over at the latest: the
     /// `Effect.timeoutOrElse` around it. The answer is then a `VcsProcessTimeoutError`.
     pub deadline: Option<Instant>,
@@ -148,11 +148,6 @@ async fn is_over_before(deadline: Option<Instant>, wait: impl Future<Output = ()
             true
         }
     }
-}
-
-/// `Schema.Defect` of an `Error`.
-fn defect(cause: &std::io::Error) -> Value {
-    json!({ "name": "Error", "message": cause.to_string() })
 }
 
 /// `new VcsProcessExitError(…)` for an exit that the caller of a run finds wrong itself.

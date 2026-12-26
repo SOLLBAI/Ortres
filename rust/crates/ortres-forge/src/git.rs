@@ -582,13 +582,15 @@ pub(crate) enum RunFailure {
     },
 }
 
+pub(crate) type OnChunk<'a> = &'a mut (dyn FnMut(&[u8]) + Send);
+
 /// What the caller of a run is told while it goes on.
 #[derive(Default)]
 pub(crate) struct Watch<'a> {
     /// Git has started, and from here on it may have changed something.
     pub on_spawn: Option<&'a (dyn Fn() + Send + Sync)>,
     /// Every chunk of stdout, also what is over `max_output` when the first bytes are kept.
-    pub on_stdout_chunk: Option<&'a mut (dyn FnMut(&[u8]) + Send)>,
+    pub on_stdout_chunk: Option<OnChunk<'a>>,
 }
 
 /// What a stream held, and whether it was cut.
@@ -600,7 +602,7 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
     mut pipe: R,
     max_output: usize,
     keep_first: bool,
-    mut on_chunk: Option<&mut (dyn FnMut(&[u8]) + Send)>,
+    mut on_chunk: Option<OnChunk<'_>>,
 ) -> Result<Kept, RunFailure> {
     let mut buffer = vec![0u8; 64 * 1024];
     let mut kept: Vec<u8> = Vec::new();
@@ -706,7 +708,7 @@ async fn collect_output(
     stdin: Option<&[u8]>,
     max_output: usize,
     keep_first: bool,
-    on_stdout_chunk: Option<&mut (dyn FnMut(&[u8]) + Send)>,
+    on_stdout_chunk: Option<OnChunk<'_>>,
 ) -> Result<Collected, RunFailure> {
     let input = child.stdin.take();
     let (Some(stdout), Some(stderr)) = (child.stdout.as_mut(), child.stderr.as_mut()) else {

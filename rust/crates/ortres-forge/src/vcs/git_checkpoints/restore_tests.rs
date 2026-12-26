@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use pretty_assertions::assert_eq;
 
+use super::super::CaptureInput;
 use super::super::test_repository::{TestRepository, error_of};
 use super::*;
 
@@ -12,41 +13,13 @@ fn checkpoints() -> GitCheckpoints {
     GitCheckpoints::new("git")
 }
 
-/// Records the files of `cwd` as `CHECKPOINT_REF`, there and in its submodules.
-fn capture<'a>(checkpoints: &'a GitCheckpoints, cwd: &'a str) -> BoxFuture<'a, ()> {
-    async move {
-        let index = tempfile::tempdir().unwrap();
-        let mut env = vec![(
-            "GIT_INDEX_FILE".to_owned(),
-            index.path().join("index").to_str().unwrap().to_owned(),
-        )];
-        for who in ["AUTHOR", "COMMITTER"] {
-            env.push((format!("GIT_{who}_NAME"), "t".to_owned()));
-            env.push((format!("GIT_{who}_EMAIL"), "t@t".to_owned()));
-        }
-        let git = async |args: &[&str]| {
-            let run = Run {
-                env: &env,
-                ..Run::new("test.capture", cwd, args)
-            };
-            let output = checkpoints.execute(run).await.map(|output| output.text());
-            output.unwrap().trim().to_owned()
-        };
-        let mut parent = Vec::new();
-        if checkpoints.has_head_commit(cwd, &[]).await.unwrap() {
-            git(&["read-tree", "HEAD"]).await;
-            parent.extend(["-p", "HEAD"]);
-        }
-        git(&["add", "--all", "--", "."]).await;
-        let tree = git(&["write-tree"]).await;
-        let commit = [&["commit-tree", &tree, "-m", "checkpoint"][..], &parent].concat();
-        let commit = git(&commit).await;
-        git(&["update-ref", CHECKPOINT_REF, &commit]).await;
-        for submodule in checkpoints.list_submodules(cwd).await.unwrap() {
-            capture(checkpoints, &submodule).await;
-        }
-    }
-    .boxed()
+async fn capture(checkpoints: &GitCheckpoints, cwd: &str) {
+    let input = CaptureInput {
+        cwd: cwd.to_owned(),
+        checkpoint_ref: CHECKPOINT_REF.to_owned(),
+        ..CaptureInput::default()
+    };
+    checkpoints.capture_checkpoint(&input).await.unwrap();
 }
 
 fn input(cwd: &str) -> RestoreInput {
