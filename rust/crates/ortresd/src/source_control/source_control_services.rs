@@ -118,6 +118,7 @@ pub struct SourceControlServices {
     pub trackers: Arc<IssueTrackerRegistry>,
     pub connections: IssueTrackerConnections,
     pub issues: IssueService,
+    pub vcs: Arc<VcsDriverRegistry>,
 }
 
 impl SourceControlServices {
@@ -353,6 +354,7 @@ pub async fn make(inputs: SourceControlInputs) -> Result<SourceControlServices, 
         trackers,
         connections,
         issues,
+        vcs: inputs.vcs,
     })
 }
 

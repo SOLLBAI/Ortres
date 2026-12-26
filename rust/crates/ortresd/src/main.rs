@@ -150,6 +150,8 @@ pub(crate) use ortres_forge::git_failure_reason;
 mod git_pull;
 mod git_pull_run;
 mod git_ref_run;
+#[path = "git/git_resolve_pull_request.rs"]
+mod git_resolve_pull_request;
 mod git_switch_ref;
 mod git_switch_ref_run;
 #[path = "git/git_workflow_service.rs"]

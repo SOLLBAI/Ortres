@@ -143,7 +143,7 @@ fn encode<T: Serialize>(value: &T) -> Result<Value, Failure> {
 }
 
 /// A cause as `Schema.Defect` sends an error: its name and message, never its fields.
-fn cause_defect(cause: &Value) -> Value {
+pub(crate) fn cause_defect(cause: &Value) -> Value {
     // A failure that was told as text holds the error's JSON, or else an I/O error's message.
     let parsed = cause
         .as_str()

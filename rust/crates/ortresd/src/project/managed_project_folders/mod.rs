@@ -28,6 +28,7 @@ use crate::git_execute::{GitResult, GitRun};
 use crate::git_workflow_service::GitWorkflow;
 use crate::workspace_paths::path_resolve;
 
+pub mod rpc;
 #[cfg(test)]
 mod tests;
 

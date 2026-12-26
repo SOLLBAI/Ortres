@@ -1,0 +1,269 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use futures::future::BoxFuture;
+use pretty_assertions::assert_eq;
+
+use super::*;
+use crate::forge::source_control_core::server_discovery::is_vcs_process_spawn_error::HostServices;
+use crate::forge::source_control_core::server_discovery::{
+    SourceControlApiDiscoverySpec, SourceControlProviderDiscoverySpec,
+};
+use crate::forge::source_control_core::server_source_control_rate_limit::is_interactive;
+use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
+use crate::project::project_service::test_fixture::{git, native, temp_directory};
+use crate::server_source_control_provider::{
+    CheckoutChangeRequestInput, CreateChangeRequestInput, CreateRepositoryInput,
+    GetDefaultBranchInput, GetRepositoryCloneUrlsInput, ListChangeRequestsInput,
+    SourceControlProvider, SourceControlRepositoryCloneUrls,
+};
+use crate::source_control::source_control_provider_registry::{
+    SourceControlProviderRegistration, SourceControlProviderRegistryServices,
+};
+use crate::source_control::test_host::ProbeHost;
+
+type Answer<T> = BoxFuture<'static, Result<T, SourceControlProviderError>>;
+
+/// A GitHub that knows one pull request, and whether it was asked as a user's action.
+struct GitHub {
+    answer: Result<ChangeRequest, SourceControlProviderError>,
+    asked: Arc<Mutex<Vec<(String, bool)>>>,
+}
+
+impl SourceControlProvider for GitHub {
+    fn kind(&self) -> &str {
+        "github"
+    }
+
+    fn list_change_requests(&self, _: ListChangeRequestsInput) -> Answer<Vec<ChangeRequest>> {
+        Box::pin(std::future::pending())
+    }
+
+    fn get_change_request(&self, input: GetChangeRequestInput) -> Answer<ChangeRequest> {
+        let asked = Arc::clone(&self.asked);
+        let answer = self.answer.clone();
+        Box::pin(async move {
+            let mut asked = asked.lock().unwrap();
+            asked.push((input.reference, is_interactive()));
+            answer
+        })
+    }
+
+    fn create_change_request(&self, _: CreateChangeRequestInput) -> Answer<()> {
+        Box::pin(std::future::pending())
+    }
+
+    fn get_repository_clone_urls(
+        &self,
+        _: GetRepositoryCloneUrlsInput,
+    ) -> Answer<SourceControlRepositoryCloneUrls> {
+        Box::pin(std::future::pending())
+    }
+
+    fn create_repository(
+        &self,
+        _: CreateRepositoryInput,
+    ) -> Answer<SourceControlRepositoryCloneUrls> {
+        Box::pin(std::future::pending())
+    }
+
+    fn get_default_branch(&self, _: GetDefaultBranchInput) -> Answer<Option<String>> {
+        Box::pin(std::future::pending())
+    }
+
+    fn checkout_change_request(&self, _: CheckoutChangeRequestInput) -> Answer<()> {
+        Box::pin(std::future::pending())
+    }
+}
+
+fn registry(remotes: Value, github: GitHub) -> SourceControlProviderRegistry {
+    let mut host = ProbeHost::versions(|_| None);
+    host.remotes = json!({ "remotes": remotes });
+    let services = SourceControlProviderRegistryServices {
+        cwd: "/server".to_owned(),
+        host: Arc::new(host),
+        definitions: Arc::new(built_in_source_control_definitions().unwrap()),
+        host_services: Arc::new(|| HostServices {
+            platform: "linux".to_owned(),
+            architecture: "x64".to_owned(),
+            environment: HashMap::new(),
+            resolve_executable: Arc::new(|_, _, _| None),
+        }),
+        clock: Arc::new(Instant::now),
+    };
+    let registration = SourceControlProviderRegistration {
+        kind: "github".to_owned(),
+        provider: Arc::new(github),
+        discovery: SourceControlProviderDiscoverySpec::Api(SourceControlApiDiscoverySpec {
+            kind: "github".to_owned(),
+            label: "GitHub".to_owned(),
+            install_hint: "unused".to_owned(),
+            probe_auth: Arc::new(|| Box::pin(std::future::pending())),
+        }),
+    };
+    SourceControlProviderRegistry::with_providers(services, vec![registration])
+}
+
+fn pull_request() -> ChangeRequest {
+    ChangeRequest {
+        provider: "github".to_owned(),
+        number: 42,
+        title: "Fix it".to_owned(),
+        url: "https://github.com/o/r/pull/42".to_owned(),
+        base_ref_name: "main".to_owned(),
+        head_ref_name: "fix".to_owned(),
+        head_sha: Some("abc".to_owned()),
+        state: "merged".to_owned(),
+        is_draft: Some(false),
+        ..Default::default()
+    }
+}
+
+struct Repositories {
+    root: String,
+    _folder: tempfile::TempDir,
+}
+
+impl Repositories {
+    fn new() -> Self {
+        let (folder, root) = temp_directory("resolve-pull-request-");
+        std::fs::create_dir_all(Path::new(&root).join("repos/plain")).unwrap();
+        let repository = Path::new(&root).join("repos/norem");
+        std::fs::create_dir_all(&repository).unwrap();
+        git(&repository, &["init", "--initial-branch=main"]);
+        Self {
+            root,
+            _folder: folder,
+        }
+    }
+
+    fn repository(&self) -> String {
+        native(format!("{}/repos/norem", self.root))
+    }
+}
+
+async fn resolve(
+    registry: &SourceControlProviderRegistry,
+    payload: Value,
+) -> Result<Value, Failure> {
+    let input = ResolvePullRequestInput::read(&payload).expect("payload");
+    resolve_pull_request(&crate::vcs_driver_registry::layer(), registry, input).await
+}
+
+#[tokio::test]
+async fn answers_the_recorded_requests_as_node_does() {
+    let repositories = Repositories::new();
+    let recorded = include_str!("../../../../fixtures/golden/git.resolvePullRequest/node.ndjson");
+    let root = serde_json::to_string(&repositories.root).unwrap();
+    let recorded = recorded.replace("<root>", root.trim_matches('"'));
+    assert_eq!(recorded.lines().count(), 4);
+    for line in recorded.lines() {
+        let github = GitHub {
+            answer: Ok(pull_request()),
+            asked: Arc::default(),
+        };
+        let case: Value = serde_json::from_str(line).unwrap();
+        let answer = resolve(&registry(json!([]), github), case["payload"].clone()).await;
+        let Err(Failure::Fail(error)) = answer else {
+            panic!("{}: {answer:?}", case["name"]);
+        };
+        let answer = json!({
+            "err": { "_id": "Cause", "reasons": [{ "_tag": "Fail", "error": error }] }
+        });
+        assert_eq!(answer, case["exit"], "{}", case["name"]);
+    }
+}
+
+#[tokio::test]
+async fn tells_the_pull_request_of_the_origins_host_as_a_users_action() {
+    let repositories = Repositories::new();
+    let asked = Arc::default();
+    let github = GitHub {
+        answer: Ok(pull_request()),
+        asked: Arc::clone(&asked),
+    };
+    let registry = registry(
+        json!([{ "name": "origin", "url": "https://user:secret@github.com/o/r.git" }]),
+        github,
+    );
+    for reference in ["#42", " 42 ", "#4x", "https://github.com/o/r/pull/42"] {
+        let payload = json!({ "cwd": repositories.repository(), "reference": reference });
+        assert_eq!(
+            resolve(&registry, payload).await,
+            Ok(json!({ "pullRequest": {
+                "number": 42,
+                "title": "Fix it",
+                "url": "https://github.com/o/r/pull/42",
+                "baseBranch": "main",
+                "headBranch": "fix",
+                "state": "merged",
+            } }))
+        );
+    }
+    let asked: Vec<_> = asked.lock().unwrap().clone();
+    let expected = ["42", "42", "#4x", "https://github.com/o/r/pull/42"];
+    assert_eq!(
+        asked,
+        expected.map(|reference| (reference.to_owned(), true))
+    );
+}
+
+#[tokio::test]
+async fn a_failed_read_tells_its_cause_by_name_and_message_only() {
+    let repositories = Repositories::new();
+    let cause = json!({
+        "_tag": "GitHubPullRequestNotFoundError",
+        "detail": "Pull request not found.",
+        "stderr": "https://user:secret@github.com/o/r.git",
+    });
+    let github = GitHub {
+        answer: Err(SourceControlProviderError {
+            provider: "github".to_owned(),
+            operation: "getChangeRequest".to_owned(),
+            cwd: repositories.repository(),
+            command: Some("gh".to_owned()),
+            repository: None,
+            reference: Some("42".to_owned()),
+            detail: "Pull request not found.".to_owned(),
+            cause: Some(cause.to_string()),
+        }),
+        asked: Arc::default(),
+    };
+    let registry = registry(
+        json!([{ "name": "origin", "url": "https://user:secret@github.com/o/r.git" }]),
+        github,
+    );
+    let payload = json!({ "cwd": repositories.repository(), "reference": "42" });
+    assert_eq!(
+        resolve(&registry, payload).await,
+        Err(Failure::Fail(json!({
+            "_tag": "SourceControlProviderError",
+            "provider": "github",
+            "operation": "getChangeRequest",
+            "cwd": repositories.repository(),
+            "command": "gh",
+            "reference": "42",
+            "detail": "Pull request not found.",
+            "cause": {
+                "name": "GitHubPullRequestNotFoundError",
+                "message": "Pull request not found.",
+            },
+        })))
+    );
+}
+
+#[test]
+fn refuses_what_node_refuses() {
+    for payload in [
+        json!({ "cwd": "/repo" }),
+        json!({ "cwd": "/repo", "reference": " " }),
+        json!({ "cwd": "\n", "reference": "1" }),
+        json!({ "cwd": "/repo", "reference": 1 }),
+    ] {
+        assert_eq!(ResolvePullRequestInput::read(&payload), None, "{payload}");
+    }
+}
