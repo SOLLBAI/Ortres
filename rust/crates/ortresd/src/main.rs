@@ -34,6 +34,7 @@ mod acp_registry_host;
 mod acp_registry_routes;
 mod peer {
     pub mod link_thread_http;
+    pub mod peer_client_pairing;
     pub mod peer_links;
     pub mod peer_mcp_client;
     pub mod peer_thread_relay;
@@ -50,6 +51,7 @@ mod mcp {
 }
 mod environment {
     pub mod remote_open_targets;
+    pub mod server_environment;
 }
 mod agent_profiles {
     pub mod agent_profile_service;
@@ -82,8 +84,6 @@ mod auth_desktop_bootstrap_token;
 mod auth_dpop;
 #[path = "auth/mtls_pki/mod.rs"]
 mod auth_mtls_pki;
-#[path = "auth/policy.rs"]
-mod auth_policy;
 #[path = "auth/replay_markers.rs"]
 mod auth_replay_markers;
 #[path = "auth/server_secret_store.rs"]
@@ -151,6 +151,8 @@ mod git_pull_run;
 mod git_ref_run;
 mod git_switch_ref;
 mod git_switch_ref_run;
+#[path = "git/git_workflow_service.rs"]
+mod git_workflow_service;
 mod git_worktree_add;
 mod git_worktree_remove;
 mod git_worktree_run;
@@ -224,6 +226,7 @@ mod spawn_worker;
 mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
+    pub mod managed_project_folders;
     pub mod project_clone_git;
     pub mod project_clone_node;
     pub mod project_clone_rpc;
@@ -232,7 +235,9 @@ mod project {
     pub mod project_enrichment_service;
     pub mod project_favicon_resolver;
     pub mod project_publish_git;
+    pub mod project_service;
     pub mod repository_identity;
+    pub mod run_finalization_projects;
     #[path = "t3_project_file_loader.rs"]
     pub mod t3_project_file_loader;
     pub mod worktree_container;
@@ -249,6 +254,8 @@ mod preview {
     pub mod preview_browser;
     #[path = "preview_browser_host.rs"]
     pub mod preview_browser_host;
+    #[path = "server_browser/mod.rs"]
+    pub mod server_browser;
     #[path = "server_browser_page/mod.rs"]
     pub mod server_browser_page;
     #[path = "session_control.rs"]
@@ -471,6 +478,9 @@ mod terminal_session;
 #[path = "terminal/shell.rs"]
 mod terminal_shell;
 mod terminal_wire;
+#[cfg(test)]
+#[path = "git/test_git_workflow.rs"]
+mod test_git_workflow;
 #[cfg(test)]
 #[path = "../../ortres-shared/src/test_program.rs"]
 mod test_program;
@@ -1153,6 +1163,7 @@ mod text_generation {
     #[path = "text_generator_drivers.rs"]
     pub mod text_generator_drivers;
     pub mod text_generators;
+    pub mod thread_title_links;
 }
 
 #[cfg(test)]

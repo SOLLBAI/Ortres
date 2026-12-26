@@ -9,6 +9,7 @@
 //!
 //! Nothing calls this in production: Node still owns the tables.
 
+pub mod deletion;
 pub mod providers;
 pub mod rewind;
 #[cfg(test)]

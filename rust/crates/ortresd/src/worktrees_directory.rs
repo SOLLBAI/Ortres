@@ -122,7 +122,7 @@ fn is_sep(character: char) -> bool {
     character == separator() || (cfg!(windows) && character == '/')
 }
 
-fn dirname(directory: &str) -> String {
+pub(crate) fn dirname(directory: &str) -> String {
     if directory.is_empty() {
         return ".".to_string();
     }
@@ -136,7 +136,7 @@ fn dirname(directory: &str) -> String {
     }
 }
 
-fn basename(target: &str) -> &str {
+pub(crate) fn basename(target: &str) -> &str {
     let trimmed = target.trim_end_matches(is_sep);
     if trimmed.is_empty() || (cfg!(windows) && trimmed.len() == 2 && trimmed.as_bytes()[1] == b':')
     {
@@ -148,7 +148,7 @@ fn basename(target: &str) -> &str {
     }
 }
 
-fn join(base: &str, name: &str) -> String {
+pub(crate) fn join(base: &str, name: &str) -> String {
     if name.is_empty() {
         return base.to_string();
     }
