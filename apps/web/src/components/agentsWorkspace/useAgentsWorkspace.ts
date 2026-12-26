@@ -51,6 +51,7 @@ import {
   type WorkspaceGroup,
   type WorkspaceGroupRequest,
   type WorkspaceMessage,
+  type WorkspaceTask,
   type WorkspaceViewport,
 } from "./types";
 import { enforceTeamManagers, swapManagerPlaces, teamManagerId } from "./teamManager";
@@ -145,7 +146,6 @@ import {
 import { teamWorkflowLockReasonForGroup } from "./workflowLock";
 import {
   applyQueueOps,
-  isWaitingInQueue,
   managerWakes,
   queueDispatch,
   requestsToRetry,
@@ -186,6 +186,7 @@ import {
   type FirstServerRead,
   managerTurnGroupIds,
   mergeTeamWorkspaceFromServer,
+  withoutRemovedTasks,
   rollbackWorkflowToServer,
   resolveWorkspaceOnLoad,
 } from "./teamWorkspaceSync";
@@ -356,6 +357,8 @@ export function useAgentsWorkspace(input: {
   const initialState = useRef(state);
   /** The message lists of the last save the server confirmed; unchanged ones are not re-sent. */
   const confirmedMessages = useRef<AgentsWorkspaceState["messages"] | null>(null);
+  /** Cards taken off the board here, as they were then; the server copy can still have them. */
+  const removedTasks = useRef(new Map<string, WorkspaceTask>());
   const saveJson = useCallback(
     (snapshot: AgentsWorkspaceState) =>
       fitWorkspaceSaveJson(snapshot, confirmedMessages.current, TEAM_WORKSPACE_STATE_MAX_LENGTH),
@@ -847,11 +850,25 @@ export function useAgentsWorkspace(input: {
         const older = result.value.olderMessages ?? [];
         if (older.length > 0) setOlderConversations((current) => new Set([...current, ...older]));
         writeState.current((current) => {
-          const merged = mergeTeamWorkspaceFromServer(current, remote, scopeGroupIds);
+          const merged = mergeTeamWorkspaceFromServer(
+            current,
+            withoutRemovedTasks(remote, removedTasks.current),
+            scopeGroupIds,
+          );
           return reapply === undefined ? merged : reapply(merged);
         });
       }),
     [inSaveLane, input.environmentId, input.projectId],
+  );
+
+  const rememberRemovedTasks = useCallback(
+    (before: AgentsWorkspaceState, after: Pick<AgentsWorkspaceState, "tasks">) => {
+      const left = new Set(after.tasks.map((task) => task.id));
+      for (const task of before.tasks) {
+        if (!left.has(task.id)) removedTasks.current.set(task.id, task);
+      }
+    },
+    [],
   );
 
   const readServerWorkspace = useCallback(async () => {
@@ -866,7 +883,7 @@ export function useAgentsWorkspace(input: {
     const remote = parseWorkspaceState(result.value.state, input.projectId);
     if (remote === null) return null;
     serverRevision.current = result.value.revision ?? result.value.updatedAt ?? null;
-    return remote;
+    return withoutRemovedTasks(remote, removedTasks.current);
   }, [input.environmentId, input.projectId]);
 
   /**
@@ -2641,6 +2658,7 @@ export function useAgentsWorkspace(input: {
       });
       if (result.tasks !== current.tasks) {
         const next = { ...current, tasks: result.tasks, updatedAt: nowIso() };
+        rememberRemovedTasks(current, next);
         stateRef.current = next;
         writeState.current(next);
         // Sending a card now is the user putting a team held since the app started to work.
@@ -2649,7 +2667,7 @@ export function useAgentsWorkspace(input: {
       }
       return result.notes;
     },
-    [dispatchQueue],
+    [dispatchQueue, rememberRemovedTasks],
   );
 
   // Once the server copy and Git status load, hand-offs a closed app left with no session fail.
@@ -2845,6 +2863,7 @@ export function useAgentsWorkspace(input: {
         const removals = outcome.queueOps ?? [];
         const rules = outcome.rules ?? [];
         if (removals.length > 0 || rules.length > 0) {
+          const before = current;
           current = keepStoppedTurnChanges(current, {
             request: running,
             removals,
@@ -2852,6 +2871,7 @@ export function useAgentsWorkspace(input: {
             at: nowIso(),
             newId,
           });
+          rememberRemovedTasks(before, current);
           stateRef.current = current;
           writeState.current(current);
           current = stateRef.current;
@@ -3152,25 +3172,18 @@ export function useAgentsWorkspace(input: {
           (message) => message.workflowApplied === true && !before.has(message),
         );
         const code = applied === undefined ? null : extractMermaidBlock(applied.text);
-        // Cards it just handed out or removed still wait on the server copy: they must not come
-        // back to To do and be handed out a second time. One another tab started meanwhile stays.
-        const left = new Set(next.tasks.map((task) => task.id));
-        const gone = new Set(current.tasks.flatMap((task) => (left.has(task.id) ? [] : [task.id])));
+        // Cards it just handed out or removed must not come back to be handed out a second time.
+        rememberRemovedTasks(current, next);
         refreshed = refreshFromServer(
-          (merged) => {
-            const kept = {
-              ...merged,
-              tasks: merged.tasks.filter((task) => !(gone.has(task.id) && isWaitingInQueue(task))),
-            };
-            return code !== null && teamWorkflowLockReasonForGroup(kept, request.groupId) === null
-              ? applyMermaidWorkflow(kept, {
+          (merged) =>
+            code !== null && teamWorkflowLockReasonForGroup(merged, request.groupId) === null
+              ? applyMermaidWorkflow(merged, {
                   groupId: request.groupId,
                   parentId: request.agentId,
                   code,
                   harness: harness ?? null,
                 })
-              : kept;
-          },
+              : merged,
           new Set([request.groupId]),
         );
       }
@@ -3239,6 +3252,7 @@ export function useAgentsWorkspace(input: {
       inboxOptions,
       isTeamHeld,
       refreshFromServer,
+      rememberRemovedTasks,
       keepMemberWorktree,
       passOnStoppedWork,
       readWaitingTurns,
