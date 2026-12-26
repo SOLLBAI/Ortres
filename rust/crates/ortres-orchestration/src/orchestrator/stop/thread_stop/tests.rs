@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use crate::orchestrator::helpers::{list, spread, text};
 use crate::orchestrator::stop::test_fixture::{
-    asked, command_item, delegated, finished, items, owes_continuation, provider_thread, queued,
-    record, requests, run, runs, started, status, stored, task, watch, watched, working,
+    asked, command_item, delegated, finished, interrupt, items, owes_continuation, provider_thread,
+    queued, record, requests, run, runs, started, status, stored, task, watch, watched, working,
 };
 use crate::orchestrator::world::{World, create, message, on};
 
@@ -474,6 +474,53 @@ async fn a_stop_before_the_arm_keeps_a_usage_limit_from_resuming() {
 #[tokio::test]
 async fn a_stop_replaces_a_recovery_of_an_older_window() {
     stops_waiting_for_a_usage_limit(Some("2026-05-01T06:00:00.000Z")).await;
+}
+
+/// A tool may be called with any JSON, whose numbers serde_json does not spell as Node does.
+#[tokio::test]
+async fn every_stop_reads_a_running_tool_with_numbers_of_any_size() {
+    let world = World::new().await;
+    let run = working(&world, "a").await;
+    let input = json!([12345678901234567890_u64, 1e21, 1e-7, -0.0, 0.1]);
+    let fields = json!({
+        "status": "running",
+        "completedAt": null,
+        "providerTurnId": "turn:a:1",
+        "toolName": "lookup",
+        "input": input,
+    });
+    let item = world.item("a", 1, "dynamic_tool", fields).await;
+    let stored_input = r#""input":[12345678901234567000,1e+21,1e-7,0,0.1]"#;
+    let turn = json!({"providerThreadId": run["providerThreadId"], "providerTurnId": "turn:a:1"});
+
+    let stop = on("a", "thread.stop", json!({"commandId": "stop"}));
+    let interrupt_run = json!({"commandId": "interrupt", "runId": run["id"], "holdQueue": true});
+    for command in [stop, on("a", "run.interrupt", interrupt_run)] {
+        world.dispatch(&command).await.unwrap();
+        let asked = requests(&world, text(&command, "commandId").unwrap()).await;
+        let mut asked = asked.iter();
+        assert!(asked.any(|request| *request == interrupt(&run["providerThreadId"], "turn:a:1")));
+    }
+    let forced = spread(&turn, json!({"reason": "Force stopped by user"}));
+    let forced = on("a", "thread.background-work.settle", forced);
+    world.dispatch(&forced).await.unwrap();
+    assert_eq!(runs(&world, "a").await, ["interrupted"]);
+
+    let after = world.projection("a").await;
+    let item_id = text(&item, "id").unwrap();
+    assert_eq!(status(&after, "turnItems", item_id), "interrupted");
+    for query in [
+        "SELECT payload_json FROM orchestration_v2_projection_turn_items
+         WHERE payload_json LIKE '%\"lookup\"%'",
+        "SELECT payload_json FROM orchestration_events
+         WHERE payload_json LIKE '%\"lookup\"%'",
+    ] {
+        let rows = world.rows(query).await;
+        assert!(!rows.is_empty(), "{query}");
+        for row in rows {
+            assert!(row.contains(stored_input), "{row}");
+        }
+    }
 }
 
 #[tokio::test]

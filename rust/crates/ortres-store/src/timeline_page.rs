@@ -23,9 +23,9 @@
 //!
 //! Rows are decoded only for the page, with the O49a codec: a row Node's decode rejects fails the
 //! read with `ProjectionStoreReadError` (with the id of the thread that holds it), a row the codec
-//! hands back hands the read back. So do options outside what the local read accepts (a limit or
-//! position that is not a safe integer, or a negative limit), whose `slice` arithmetic is not
-//! ported.
+//! hands back hands the read back. Only the orchestrator makes this read, so it takes rows by
+//! value. Options outside what the local read accepts (a limit or position that is not a safe
+//! integer, or a negative limit), whose `slice` arithmetic is not ported, hand back too.
 
 use std::collections::{HashMap, HashSet};
 
@@ -33,8 +33,10 @@ use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, Row};
 use serde_json::{Map, Value};
 
-use crate::projection_run_payloads::{decode_run_attempt_payload, decode_run_payload};
-use crate::thread_payload::decode_thread_payload;
+use crate::control_reads::decode_thread_row;
+use crate::projection_run_payloads::{
+    ProjectionPayload, decode_run_attempt_payload, decode_run_payload,
+};
 use crate::thread_projection::{
     CanonicalProjection, Outcome, ReadProjection, THREAD_SQL, TurnItemVisibility, decode_all,
     inherited_run_fork, local_visible_turn_items, payloads, str_field,
@@ -228,7 +230,7 @@ pub fn get_timeline_page(
                     return Ok(TimelinePageRead::ReadError(thread_id.to_owned()));
                 };
                 match decode_turn_item_payload(&payload) {
-                    TurnItemPayload::Item(item) => item,
+                    TurnItemPayload::Item(item) | TurnItemPayload::ByValue(item) => item,
                     TurnItemPayload::Rejected => {
                         return Ok(TimelinePageRead::ReadError(row.source_thread_id));
                     }
@@ -408,11 +410,10 @@ fn open_local_timeline(
     else {
         return Ok(Lookup::Found(None));
     };
-    if serde_json::from_str::<Value>(&thread_row).is_err() {
-        return Ok(Lookup::HandBack);
-    }
-    let Some(thread) = decode_thread_payload(&thread_row) else {
-        return Ok(Lookup::ReadError(thread_id.to_owned()));
+    let thread = match decode_thread_row(&thread_row) {
+        ProjectionPayload::Row(thread) | ProjectionPayload::ByValue(thread) => thread,
+        ProjectionPayload::Rejected => return Ok(Lookup::ReadError(thread_id.to_owned())),
+        ProjectionPayload::HandBack => return Ok(Lookup::HandBack),
     };
     if inherited_run_fork(&thread).is_some() {
         return Ok(Lookup::Found(None));
@@ -894,17 +895,8 @@ fn read_index_records(
     else {
         return Ok(Lookup::NotFound(thread_id.to_owned()));
     };
-    let mut outcome = Outcome::default();
-    let thread = if serde_json::from_str::<Value>(&thread_row).is_err() {
-        outcome.handed_back = true;
-        None
-    } else {
-        let decoded = decode_thread_payload(&thread_row);
-        if decoded.is_none() {
-            outcome.rejected = true;
-        }
-        decoded
-    };
+    let mut outcome = Outcome::new(true);
+    let thread = decode_all(&mut outcome, vec![thread_row], decode_thread_row).pop();
     let runs = decode_all(
         &mut outcome,
         payloads(connection, RUNS_SQL, thread_id)?,
@@ -1330,9 +1322,8 @@ mod tests {
     }
 
     #[test]
-    fn timeline_page_hands_back_rows_the_codec_does_not_cover() {
+    fn timeline_page_reads_half_an_emoji_by_value() {
         let connection = open();
-        // Lone surrogates: JSON.parse takes them, serde_json does not.
         connection
             .execute_batch(
                 "UPDATE orchestration_v2_projection_turn_items
@@ -1340,18 +1331,14 @@ mod tests {
                  WHERE turn_item_id = 'item-tl-04'",
             )
             .unwrap();
-        let page = |limit: f64| {
-            get_timeline_page(
-                &connection,
-                "tl",
-                &TimelinePageOptions {
-                    limit,
-                    ..TimelinePageOptions::default()
-                },
-            )
-            .unwrap()
+        let options = TimelinePageOptions {
+            limit: 2.0,
+            ..TimelinePageOptions::default()
         };
-        assert!(matches!(page(1.0), TimelinePageRead::Page(_)));
-        assert_eq!(page(2.0), TimelinePageRead::HandBack);
+        let read = get_timeline_page(&connection, "tl", &options).unwrap();
+        let TimelinePageRead::Page(page) = read else {
+            panic!("{read:?}");
+        };
+        assert!(Value::Array(page.items).to_string().contains('\u{fffd}'));
     }
 }

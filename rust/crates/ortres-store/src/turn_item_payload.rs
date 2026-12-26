@@ -1,19 +1,22 @@
 //! `decodeTurnItemPayload` followed by the encode Node does before it sends an item: the stored
 //! `payload_json` is decoded with `OrchestrationV2TurnItemJson` and encoded again, so keys come
 //! in schema field order, undeclared keys are dropped and dates are canonical. A row with a
-//! number serde_json spells unlike JavaScript is handed back to Node.
+//! number serde_json spells unlike JavaScript is right by value, not as text.
 
 use serde_json::{Map, Value};
 
 use crate::composer_context::{orchestration_message_context, snap_shot_source};
 use crate::model_selection::normalize_model_selection;
 use crate::payload_scalars::{iso_time, js_trim, provider_slug};
+use crate::projection_run_payloads::{ProjectionPayload, decode_payload};
 
 /// What Node does with a stored turn item payload.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TurnItemPayload {
     /// The encoded item, as Node would send it.
     Item(Value),
+    /// See [`ProjectionPayload::ByValue`].
+    ByValue(Value),
     /// Node's decode fails, which fails the whole read it is part of.
     Rejected,
     /// The row needs a schema this port does not cover; let Node read it.
@@ -30,15 +33,11 @@ pub(crate) type D = Result<Value, Fail>;
 
 /// Decode one stored `orchestration_v2_projection_turn_items.payload_json`.
 pub fn decode_turn_item_payload(payload_json: &str) -> TurnItemPayload {
-    // serde_json refuses some text JSON.parse takes (lone surrogates), so a parse error is
-    // not proof that Node rejects the row.
-    let Ok(parsed) = serde_json::from_str::<Value>(payload_json) else {
-        return TurnItemPayload::HandBack;
-    };
-    match turn_item(&parsed).and_then(spelled_like_js) {
-        Ok(item) => TurnItemPayload::Item(item),
-        Err(Fail::Reject) => TurnItemPayload::Rejected,
-        Err(Fail::HandBack) => TurnItemPayload::HandBack,
+    match decode_payload(payload_json, turn_item) {
+        ProjectionPayload::Row(item) => TurnItemPayload::Item(item),
+        ProjectionPayload::ByValue(item) => TurnItemPayload::ByValue(item),
+        ProjectionPayload::Rejected => TurnItemPayload::Rejected,
+        ProjectionPayload::HandBack => TurnItemPayload::HandBack,
     }
 }
 
@@ -268,25 +267,18 @@ fn js_number(number: &serde_json::Number) -> D {
 
 const MAX_EXACT: f64 = 9_007_199_254_740_992.0;
 
-/// `row`, or a hand back when serde_json spells one of its numbers unlike `JSON.stringify`
-/// (exponents, integers past 2^53).
-pub(crate) fn spelled_like_js(row: Value) -> D {
-    fn spelled(value: &Value) -> bool {
-        match value {
-            Value::Number(number) => {
-                number.is_i64()
-                    || number.as_f64().is_some_and(|float| float.fract() != 0.0)
-                        && !number.to_string().contains(['e', 'E'])
-            }
-            Value::Array(items) => items.iter().all(spelled),
-            Value::Object(map) => map.values().all(spelled),
-            _ => true,
+/// Whether serde_json spells every number of `row` as `JSON.stringify` does. Exponents and
+/// integers past 2^53 differ.
+pub(crate) fn spelled_like_js(row: &Value) -> bool {
+    match row {
+        Value::Number(number) => {
+            number.is_i64()
+                || number.as_f64().is_some_and(|float| float.fract() != 0.0)
+                    && !number.to_string().contains(['e', 'E'])
         }
-    }
-    if spelled(&row) {
-        Ok(row)
-    } else {
-        Err(Fail::HandBack)
+        Value::Array(items) => items.iter().all(spelled_like_js),
+        Value::Object(map) => map.values().all(spelled_like_js),
+        _ => true,
     }
 }
 
@@ -1095,28 +1087,21 @@ pub(crate) fn turn_item(value: &Value) -> D {
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+    use ortres_shared::js_json;
 
     const CASES: &str = include_str!("../../../fixtures/golden/turn_item_payload/cases.json");
     const EXPECTED: &str = include_str!("../../../fixtures/golden/turn_item_payload/expected.json");
 
     /// Cases this port hands back to Node on purpose, with the reason.
-    const HANDED_BACK: &[(&str, &str)] = &[
-        (
-            "not_json",
-            "serde_json errors are not proof that JSON.parse fails",
-        ),
-        (
-            "dynamic_tool_raw_tiny",
-            "serde_json spells 1e-7 differently",
-        ),
-        (
-            "dynamic_tool_raw_huge",
-            "serde_json spells 1e21 differently",
-        ),
-        (
-            "dynamic_tool_raw_bigint",
-            "JavaScript rounds integers past 2^53",
-        ),
+    const HANDED_BACK: &[(&str, &str)] = &[(
+        "not_json",
+        "serde_json errors are not proof that JSON.parse fails",
+    )];
+    /// serde_json spells the numbers of these unlike JavaScript.
+    const BY_VALUE: &[&str] = &[
+        "dynamic_tool_raw_tiny",
+        "dynamic_tool_raw_huge",
+        "dynamic_tool_raw_bigint",
     ];
 
     #[test]
@@ -1125,7 +1110,7 @@ mod tests {
         let expected: Map<String, Value> = serde_json::from_str(EXPECTED).unwrap();
         assert_eq!(cases.len(), expected.len());
         let mut handed_back = Vec::new();
-        let (mut items, mut rejected) = (0, 0);
+        let (mut items, mut by_value, mut rejected) = (0, 0, 0);
         for case in &cases {
             let name = case["name"].as_str().unwrap();
             let payload = case["payload"].as_str().unwrap();
@@ -1142,11 +1127,17 @@ mod tests {
                     assert_eq!(&serde_json::to_string(&item).unwrap(), text, "case {name}");
                     items += 1;
                 }
+                (Value::String(text), TurnItemPayload::ByValue(item)) => {
+                    assert!(BY_VALUE.contains(&name), "case {name}");
+                    assert_eq!(&js_json::stringify(&item).unwrap(), text, "case {name}");
+                    by_value += 1;
+                }
                 (want, got) => panic!("case {name}: want {want}, got {got:?}"),
             }
         }
         assert_eq!(handed_back.len(), HANDED_BACK.len());
-        assert_eq!(items + rejected + handed_back.len(), cases.len());
+        assert_eq!(by_value, BY_VALUE.len());
+        assert_eq!(items + by_value + rejected + handed_back.len(), cases.len());
         assert!(
             items > 80 && rejected > 60,
             "items {items}, rejected {rejected}"

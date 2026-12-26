@@ -8,6 +8,7 @@
 //!
 //! Every row goes through the O49a-c codecs. A row Node's decode rejects fails the read with
 //! `ProjectionStoreReadError`, like Node; a row those codecs hand back hands the whole read back.
+//! Only the orchestrator makes this read, so it takes rows by value.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -15,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value};
 
+use crate::control_reads::decode_thread_row;
 use crate::payload_scalars::iso_millis;
 use crate::projection_provider_payloads::{
     decode_checkpoint_payload, decode_checkpoint_scope_payload, decode_context_handoff_payload,
@@ -26,9 +28,8 @@ use crate::projection_run_payloads::{
     decode_run_attempt_payload, decode_run_payload, decode_subagent_payload,
 };
 use crate::shell_provider_fields::locale_compare;
-use crate::thread_payload::decode_thread_payload;
 use crate::thread_projection_fork::build_visible_turn_items;
-use crate::turn_item_payload::{TurnItemPayload, decode_turn_item_payload};
+use crate::turn_item_payload::decode_turn_item_payload;
 
 /// What `getThreadProjection(threadId)` gives.
 #[derive(Debug, Clone, PartialEq)]
@@ -207,18 +208,28 @@ pub(crate) enum Canonical {
 }
 
 /// Whether any row so far was rejected (Node fails the read whatever the order) or handed back.
-#[derive(Default)]
 pub(crate) struct Outcome {
+    /// Takes [`ProjectionPayload::ByValue`] rows, which otherwise hand back.
+    by_value: bool,
     pub(crate) rejected: bool,
     pub(crate) handed_back: bool,
 }
 
 impl Outcome {
+    pub(crate) fn new(by_value: bool) -> Self {
+        Self {
+            by_value,
+            rejected: false,
+            handed_back: false,
+        }
+    }
+
     fn take(&mut self, payload: ProjectionPayload, into: &mut Vec<Value>) {
         match payload {
             ProjectionPayload::Row(row) => into.push(row),
+            ProjectionPayload::ByValue(row) if self.by_value => into.push(row),
             ProjectionPayload::Rejected => self.rejected = true,
-            ProjectionPayload::HandBack => self.handed_back = true,
+            ProjectionPayload::ByValue(_) | ProjectionPayload::HandBack => self.handed_back = true,
         }
     }
 }
@@ -346,28 +357,14 @@ pub(crate) fn read_canonical_projection(
     let Some(thread_row) = thread_rows.into_iter().next() else {
         return Ok(Canonical::NotFound);
     };
-    let mut outcome = Outcome::default();
+    let mut outcome = Outcome::new(true);
 
-    let mut turn_items = Vec::new();
-    for row in payloads(connection, TURN_ITEMS_SQL, thread_id)? {
-        match decode_turn_item_payload(&row) {
-            TurnItemPayload::Item(item) => turn_items.push(item),
-            TurnItemPayload::Rejected => outcome.rejected = true,
-            TurnItemPayload::HandBack => outcome.handed_back = true,
-        }
-    }
-
-    // `decodeThreadPayload`; text serde_json can not parse may still be JSON to Node.
-    let thread = if serde_json::from_str::<Value>(&thread_row).is_err() {
-        outcome.handed_back = true;
-        None
-    } else {
-        let decoded = decode_thread_payload(&thread_row);
-        if decoded.is_none() {
-            outcome.rejected = true;
-        }
-        decoded
-    };
+    let turn_items = decode_all(
+        &mut outcome,
+        payloads(connection, TURN_ITEMS_SQL, thread_id)?,
+        |row| decode_turn_item_payload(row).into(),
+    );
+    let thread = decode_all(&mut outcome, vec![thread_row], decode_thread_row).pop();
 
     let runs = decode_all(
         &mut outcome,
@@ -795,9 +792,8 @@ mod tests {
     }
 
     #[test]
-    fn thread_projection_hands_back_rows_the_codecs_do_not_cover() {
+    fn thread_projection_reads_half_an_emoji_by_value() {
         let connection = open();
-        // Lone surrogates: JSON.parse takes them, serde_json does not.
         connection
             .execute_batch(
                 "UPDATE orchestration_v2_projection_turn_items
@@ -805,10 +801,9 @@ mod tests {
                  WHERE turn_item_id = 'item-side-1'",
             )
             .unwrap();
-        assert_eq!(
-            read_thread_projection(&connection, "side").unwrap(),
-            ThreadProjectionRead::HandBack
-        );
+        let read = read_thread_projection(&connection, "side").unwrap();
+        let expected = golden("side_chat").replace("\"hello\"", "\"\u{fffd}\"");
+        assert_eq!(node_output(read), expected);
     }
 
     #[test]
@@ -817,7 +812,7 @@ mod tests {
         connection
             .execute_batch(
                 "UPDATE orchestration_v2_projection_turn_items
-                 SET payload_json = replace(payload_json, '\"hello\"', '\"\\ud800\"')
+                 SET payload_json = replace(payload_json, '\"hello\"', '')
                  WHERE turn_item_id = 'item-side-1';
                  UPDATE orchestration_v2_projection_runs
                  SET payload_json = json_set(payload_json, '$.status', 'nope')

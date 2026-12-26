@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use ortres_shared::js_json;
 use rusqlite::{Connection, params};
 use serde_json::Value;
 
@@ -177,7 +178,7 @@ fn run_attachment_ids(
     let mut items = Vec::new();
     for row in rows {
         let payload_json = row.ok()?;
-        let parsed: Value = serde_json::from_str(&payload_json).ok()?;
+        let parsed = js_json::parse(&payload_json)?;
         let item = match &parsed {
             Value::Object(map) => RenderItem {
                 tool_name: map

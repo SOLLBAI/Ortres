@@ -488,7 +488,7 @@ impl Drop for CacheLease {
 
 fn decode_item(thread_id: &str, payload: &str) -> Result<Value, ControlReadError> {
     match decode_turn_item_payload(payload) {
-        TurnItemPayload::Item(item) => Ok(item),
+        TurnItemPayload::Item(item) | TurnItemPayload::ByValue(item) => Ok(item),
         TurnItemPayload::Rejected => Err(ControlReadError::read(thread_id, ReadCause::Rejected)),
         TurnItemPayload::HandBack => Err(ControlReadError::read(thread_id, ReadCause::HandBack)),
     }

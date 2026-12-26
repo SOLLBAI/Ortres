@@ -2,9 +2,10 @@
 //! `decodeRunAttemptPayload`, `decodeNodePayload`, `decodeSubagentPayload`,
 //! `decodeMessagePayload` and `decodePlanJson`), each followed by the encode Node does before it
 //! sends the row: keys come in schema field order, undeclared keys are dropped and dates are
-//! canonical. A number serde_json spells unlike JavaScript hands the row back to Node, like
-//! `turn_item_payload` does.
+//! canonical. A row with a number serde_json spells unlike JavaScript is right by value, not as
+//! text.
 
+use ortres_shared::js_json;
 use serde_json::Value;
 
 use crate::composer_context::orchestration_message_context;
@@ -21,6 +22,11 @@ use crate::turn_item_payload::{
 pub enum ProjectionPayload {
     /// The encoded row, as Node would send it.
     Row(Value),
+    /// The encoded row for a caller that reads its values. serde_json cannot write its text as
+    /// Node does: it spells one of its numbers differently (`1e-7`, integers past 2^53), or the
+    /// row holds half an emoji, which is U+FFFD here. An answer that must have Node's bytes hands
+    /// the row back.
+    ByValue(Value),
     /// Node's decode fails, which fails the whole read it is part of.
     Rejected,
     /// The row needs a schema this port does not cover; let Node read it.
@@ -29,16 +35,26 @@ pub enum ProjectionPayload {
 
 /// Parse `payload_json` and run one codec over it.
 pub(crate) fn decode_payload(payload_json: &str, codec: fn(&Value) -> D) -> ProjectionPayload {
-    // serde_json refuses some text JSON.parse takes (lone surrogates), so a parse error is
-    // not proof that Node rejects the row.
     let Ok(parsed) = serde_json::from_str::<Value>(payload_json) else {
-        return ProjectionPayload::HandBack;
+        return decode_half_emoji(payload_json, codec);
     };
-    match codec(&parsed).and_then(spelled_like_js) {
-        Ok(row) => ProjectionPayload::Row(row),
+    match codec(&parsed) {
+        Ok(row) if spelled_like_js(&row) => ProjectionPayload::Row(row),
+        Ok(row) => ProjectionPayload::ByValue(row),
         Err(Fail::Reject) => ProjectionPayload::Rejected,
         Err(Fail::HandBack) => ProjectionPayload::HandBack,
     }
+}
+
+/// Text that serde_json refuses. `JSON.parse` takes lone surrogates, so that is no proof that Node
+/// rejects the row.
+pub(crate) fn decode_half_emoji(
+    payload_json: &str,
+    codec: impl FnOnce(&Value) -> D,
+) -> ProjectionPayload {
+    js_json::parse(payload_json)
+        .and_then(|parsed| codec(&parsed).ok())
+        .map_or(ProjectionPayload::HandBack, ProjectionPayload::ByValue)
 }
 
 /// `orchestration_v2_projection_runs.payload_json` (`OrchestrationV2RunJson`).
@@ -566,8 +582,9 @@ mod tests {
             "plan_not_json",
             "serde_json errors are not proof that JSON.parse fails",
         ),
-        ("run_output_raw_huge", "serde_json spells 1e21 differently"),
     ];
+    /// serde_json spells the numbers of these unlike JavaScript.
+    const BY_VALUE: &[&str] = &["run_output_raw_huge"];
 
     fn decoder(schema: &str) -> fn(&str) -> ProjectionPayload {
         match schema {
@@ -602,6 +619,10 @@ mod tests {
                 (Value::String(text), ProjectionPayload::Row(row)) => {
                     assert_eq!(&serde_json::to_string(&row).unwrap(), text, "case {name}");
                     rows += 1;
+                }
+                (Value::String(text), ProjectionPayload::ByValue(row)) => {
+                    assert!(BY_VALUE.contains(&name), "case {name}");
+                    assert_eq!(&js_json::stringify(&row).unwrap(), text, "case {name}");
                 }
                 (want, got) => panic!("case {name}: want {want}, got {got:?}"),
             }
