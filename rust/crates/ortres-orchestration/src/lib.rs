@@ -3,6 +3,7 @@ pub mod assistant_streaming;
 pub mod attachment_claims;
 pub mod checkpoint_capture_service;
 pub mod checkpoint_restore_safety;
+pub mod checkpoint_restore_stores;
 pub mod checkpoint_rollback_service;
 pub mod command_output_hub;
 pub mod command_policy;
