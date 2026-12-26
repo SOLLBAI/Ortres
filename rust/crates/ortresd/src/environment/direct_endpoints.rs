@@ -628,6 +628,24 @@ mod tests {
     }
 
     #[test]
+    fn reports_https_when_mtls_is_enabled() {
+        let interfaces = NetworkInterfacesMap::new();
+        let input = ResolveBoundEndpointsInput {
+            platform: "darwin",
+            host: Some("192.168.1.20"),
+            port: 3773,
+            interfaces: &interfaces,
+            on_cloud_vm: None,
+            isolated_bridges: None,
+            mtls_enabled: Some(true),
+        };
+        assert_eq!(
+            summarize(&resolve_bound_endpoints(&input)),
+            vec![json!({ "kind": "lan", "httpBaseUrl": "https://192.168.1.20:3773/" })]
+        );
+    }
+
+    #[test]
     fn lists_every_external_ipv4_address_for_a_wildcard_bind_tagging_the_tailnet_one() {
         let interfaces = base_interfaces();
         assert_eq!(
