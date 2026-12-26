@@ -704,6 +704,27 @@ async fn keeps_a_query_token_out_of_a_failed_clones_text() {
     }
 }
 
+/// The expected texts are what `redactUrlCredentials` returns.
+#[test]
+fn hides_logins_right_after_a_letter_that_is_not_ascii() {
+    for (text, shown) in [
+        (
+            "remote: 仓库https://octocat:s3cret@host/a.git",
+            "remote: 仓库https://host/a.git",
+        ),
+        (
+            "remote: dépôtéhttps://host/a.git?token=s3cret",
+            "remote: dépôtéhttps://host/a.git",
+        ),
+        (
+            "fatal: 'https://octocat:s3cret@host/a.git' not found",
+            "fatal: 'https://host/a.git' not found",
+        ),
+    ] {
+        assert_eq!(redact_url_credentials(text), shown);
+    }
+}
+
 #[tokio::test]
 async fn strips_credentials_from_the_remote_url_it_reports() {
     let temp = tempfile::tempdir().unwrap();
