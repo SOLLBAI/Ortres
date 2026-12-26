@@ -655,6 +655,9 @@ async fn close_agents_after<T>(serving: impl std::future::Future<Output = T>) ->
 }
 
 /// An agent that does not end must not keep this process, so the wait has a limit.
+///
+/// Nothing here waits for `workspace_lease::outlive` work yet. It has to before a rollback is
+/// connected: see `checkpoint_rollback`.
 async fn close_agents() {
     let closed = async {
         let engines = inference::local_engine_manager::LOCAL_ENGINES.get();

@@ -3,7 +3,16 @@
 //! What a checkpoint rollback uses, over this server's services: the layers that
 //! `apps/server/src/orchestration-v2/CheckpointRollbackService.ts` is built from. Its
 //! `RollbackCheckpoints` is [`crate::checkpoint_service::CheckpointService`].
+//!
+//! Nothing in the app runs a rollback yet. Before something does:
+//! - Its future has to be dropped inside `spawn_blocking`. A drop waits for Git to end and removes
+//!   files, and ortresd's runtime has one thread: all of it would stand still for as long.
+//! - `close_agents` in `main.rs` has to wait for the work that [`workspace_lease::outlive`] runs.
+//!   The process exits after it, and a rollback that a stopping server interrupts would leave the
+//!   folders half restored.
 
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
@@ -71,6 +80,68 @@ impl RollbackGitWorkflow {
     }
 }
 
+/// The place of a worktree that is being made. Dropped before [`Self::keep`], it takes away what was
+/// made there, as Node does on an interrupt. Git itself leaves a sparse checkout that is
+/// interrupted between its steps, and a folder with a `.git` counts as complete on the next resume.
+struct HalfMade {
+    path: PathBuf,
+    before: Before,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Before {
+    Absent,
+    Empty,
+    /// Anything else, which Git refuses. It is someone's, so it is never touched.
+    Other,
+}
+
+impl HalfMade {
+    fn at(path: PathBuf) -> Self {
+        let is_empty =
+            |path: &Path| std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none());
+        let before = match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Before::Absent,
+            Ok(entry) if entry.is_dir() && is_empty(&path) => Before::Empty,
+            _ => Before::Other,
+        };
+        Self { path, before }
+    }
+
+    fn keep(mut self) {
+        self.before = Before::Other;
+    }
+
+    /// An empty folder that was there stays, as Git leaves it: it can be the cwd of a terminal.
+    fn take_away(&self) -> std::io::Result<()> {
+        match self.before {
+            Before::Other => {}
+            Before::Absent => std::fs::remove_dir_all(&self.path)?,
+            Before::Empty => {
+                for entry in std::fs::read_dir(&self.path)? {
+                    let entry = entry?;
+                    if entry.file_type()?.is_dir() {
+                        std::fs::remove_dir_all(entry.path())?;
+                    } else {
+                        std::fs::remove_file(entry.path())?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for HalfMade {
+    fn drop(&mut self) {
+        if let Err(error) = self.take_away()
+            && error.kind() != ErrorKind::NotFound
+        {
+            tracing::warn!(path = %self.path.display(), %error, "A half-made worktree is left");
+        }
+    }
+}
+
 /// The error of a run that the Git functions leave to Node.
 fn failed(failure: GitFailure, operation: &str, command: &str, cwd: &str) -> RunExecutionCause {
     RunExecutionCause(match failure {
@@ -96,8 +167,8 @@ impl RollbackGit for RollbackGitWorkflow {
         })
     }
 
-    /// Dropping this ends the checkout, before the drop returns: a rollback moves the folder that
-    /// was there back right after.
+    /// Dropping this ends the checkout and takes away what it made, before the drop returns: a
+    /// rollback moves the folder that was there back right after.
     fn create_worktree(
         &self,
         cwd: String,
@@ -109,6 +180,8 @@ impl RollbackGit for RollbackGitWorkflow {
             self.ensure_git_command(operation, &cwd)
                 .await
                 .map_err(RunExecutionCause)?;
+            // Before Git, so that a drop ends Git first.
+            let half_made = HalfMade::at(Path::new(&cwd).join(&path));
             let submodules = (self.project_submodules)(cwd.clone()).await;
             let input = CreateWorktreeInput {
                 cwd: &cwd,
@@ -126,6 +199,8 @@ impl RollbackGit for RollbackGitWorkflow {
                 fast_checkout: false,
             };
             let created = ended_on_drop(create_worktree(&self.git, input, options)).await;
+            // What a failure leaves is Git's decision: a failed hook keeps its worktree.
+            half_made.keep();
             created
                 .map(|_| ())
                 .map_err(|failure| failed(failure, operation, "git worktree add", &cwd))

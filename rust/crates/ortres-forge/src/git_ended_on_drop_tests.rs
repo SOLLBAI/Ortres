@@ -27,18 +27,14 @@ impl Program {
     }
 
     async fn run(&self) -> Collect {
+        self.collect(true).await
+    }
+
+    /// Keeps 1,000 bytes of each stream. More is cut with `keep_first`, and ends the run without.
+    async fn collect(&self, keep_first: bool) -> Collect {
         let cwd = self.folder.path().to_str().unwrap();
-        collect(
-            self.path.to_str().unwrap(),
-            &[],
-            cwd,
-            &[],
-            None,
-            None,
-            1_000,
-            true,
-        )
-        .await
+        let git = self.path.to_str().unwrap();
+        collect(git, &[], cwd, &[], None, None, 1_000, keep_first).await
     }
 }
 
@@ -94,15 +90,92 @@ async fn a_run_that_does_not_end_by_itself_is_killed() {
     assert!(end(&mut child, leader, Duration::ZERO));
 }
 
+/// A program that is done while something it started goes on, which writes `asked` when it is told
+/// to end, and `ended` once `go` is there.
+fn leaving_something() -> Program {
+    program(
+        "(exec > /dev/null 2>&1; trap ': > asked' TERM; : > ready
+until [ -e go ]; do sleep 0.01; done; : > ended) &
+until [ -e ready ]; do sleep 0.01; done
+echo done",
+    )
+}
+
 #[tokio::test]
-async fn a_finished_run_leaves_what_it_started() {
-    let program = program(
-        "(exec > /dev/null 2>&1; while [ ! -e stop ]; do sleep 0.01; done; : > stopped) &\necho done",
-    );
-    let Collect::Done(done) = ended_on_drop(program.run()).await else {
+async fn a_finished_run_ends_what_it_started_and_waits_without_blocking() {
+    let program = leaving_something();
+    let (done, ()) = tokio::join!(ended_on_drop(program.run()), async {
+        until_exists(&program.file("asked")).await;
+        std::fs::write(program.file("go"), "").unwrap();
+    });
+    assert!(program.file("ended").exists());
+    let Collect::Done(done) = done else {
         panic!("the program runs");
     };
-    assert_eq!(done.stdout, b"done\n");
-    std::fs::write(program.file("stop"), "").unwrap();
-    until_exists(&program.file("stopped")).await;
+    assert_eq!((done.code, done.stdout), (Some(0), b"done\n".to_vec()));
+}
+
+#[tokio::test]
+async fn a_finished_run_outside_the_scope_leaves_what_it_started() {
+    let program = leaving_something();
+    assert!(matches!(program.run().await, Collect::Done(_)));
+    std::fs::write(program.file("go"), "").unwrap();
+    until_exists(&program.file("ended")).await;
+    assert!(!program.file("asked").exists());
+}
+
+#[tokio::test]
+async fn a_run_that_prints_too_much_is_gone_with_what_it_started() {
+    let program = program(
+        "(exec > /dev/null 2>&1; while :; do echo x >> written; done) &
+echo $! > pid.new; mv pid.new pid
+while :; do echo 0123456789; done",
+    );
+    let run = ended_on_drop(program.collect(false)).await;
+    assert!(matches!(run, Collect::OutputExceeded { .. }));
+    assert!(!is_running(&program.file("pid")));
+}
+
+#[test]
+fn a_command_that_hangs_is_given_up() {
+    let command = |script: &str| {
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", script]);
+        command
+    };
+    let limit = Duration::from_secs(20);
+    assert!(succeeds_within(command("exit 0"), limit));
+    assert!(!succeeds_within(command("exit 1"), limit));
+    let started = Instant::now();
+    assert!(!succeeds_within(
+        command("exec sleep 60"),
+        Duration::from_millis(50)
+    ));
+    assert!(started.elapsed() < limit);
+}
+
+/// Prints to `stream` for ever, a closed pipe or not.
+fn printing(stream: &str) -> Program {
+    program(&format!(
+        "trap '' PIPE\necho $$ > pid.new; mv pid.new pid\nwhile :; do echo 0123456789; done >&{stream}"
+    ))
+}
+
+#[tokio::test]
+async fn a_run_that_prints_too_much_is_killed_at_once() {
+    for stream in ["1", "2"] {
+        let program = printing(stream);
+        let run = tokio::time::timeout(Duration::from_secs(20), program.collect(false));
+        let Ok(Collect::OutputExceeded { observed }) = run.await else {
+            panic!("stream {stream} is over the limit");
+        };
+        assert!(observed > 1_000, "{observed}");
+        let gone = async {
+            while is_running(&program.file("pid")) {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        let gone = tokio::time::timeout(Duration::from_secs(20), gone);
+        gone.await.expect("the program is killed");
+    }
 }

@@ -36,25 +36,55 @@ tokio::task_local! {
     static ENDED_ON_DROP: ();
 }
 
-/// Runs `work` so that dropping it ends the [`collect`] it is in, with every process that started,
-/// before the drop returns: nothing writes to the folder after that. The drop blocks its thread
-/// for as long. A run that `work` starts in a task of its own is left alone.
+/// Runs `work` so that no [`collect`] in it leaves a process behind: a run that is over ends with
+/// every process it started, and dropping `work` ends the run it is in before the drop returns.
+/// Nothing writes to the folder after that. A run that `work` starts in a task of its own is left
+/// alone.
 ///
-/// Without it a dropped run is killed and not waited for, and what it started goes on.
+/// The drop blocks its thread for up to 15 seconds. ortresd's runtime has one thread, so a future
+/// that uses this has to be dropped inside `spawn_blocking` there.
+///
+/// Without it a dropped run is killed and not waited for, and what a run started goes on.
 pub async fn ended_on_drop<T>(work: impl Future<Output = T>) -> T {
     ENDED_ON_DROP.scope((), work).await
 }
 
-/// A started run. `leader` is set while a drop must end the run and all it started.
+/// A started run. `leader` is set while the run, or something it started, may have to be ended.
 struct Running {
     child: Child,
     leader: Option<u32>,
 }
 
 impl Running {
-    /// The run is reaped: its id may name another process from now on.
-    fn finished(&mut self) {
+    /// Ends the run and what it started, also what a finished run left, as Node does when its
+    /// scope closes. The thread is free meanwhile; a drop takes over.
+    #[cfg(unix)]
+    async fn end(&mut self) {
+        use rustix::process::Signal;
+
+        if let Some(group) = self.leader.and_then(Group::led_by) {
+            for (signal, limit) in [(Signal::TERM, END_GRACE), (Signal::KILL, KILL_GRACE)] {
+                group.signal(signal);
+                let ended = async {
+                    while !group.is_gone(&mut self.child) {
+                        tokio::time::sleep(END_POLL_INTERVAL).await;
+                    }
+                };
+                if tokio::time::timeout(limit, ended).await.is_ok() {
+                    break;
+                }
+            }
+        }
         self.leader = None;
+    }
+
+    /// Windows cannot find what a finished run left, and Node leaves it there too. A run that is
+    /// not finished is for the drop, which blocks.
+    #[cfg(not(unix))]
+    async fn end(&mut self) {
+        if !matches!(self.child.try_wait(), Ok(None)) {
+            self.leader = None;
+        }
     }
 }
 
@@ -83,26 +113,44 @@ fn ends_within(limit: Duration, mut ended: impl FnMut() -> bool) -> bool {
     }
 }
 
+/// The process group of a run. Its id names no other group while a member is left, and the first
+/// signal follows the run's end at once.
+#[cfg(unix)]
+struct Group(rustix::process::Pid);
+
+#[cfg(unix)]
+impl Group {
+    fn led_by(leader: u32) -> Option<Self> {
+        let leader = i32::try_from(leader).ok().filter(|pid| *pid > 1)?;
+        rustix::process::Pid::from_raw(leader).map(Self)
+    }
+
+    fn signal(&self, signal: rustix::process::Signal) {
+        let _ = rustix::process::kill_process_group(self.0, signal);
+    }
+
+    /// macOS answers EPERM for a group of which only zombies are left.
+    fn is_gone(&self, leader: &mut Child) -> bool {
+        !matches!(leader.try_wait(), Ok(None))
+            && rustix::process::test_kill_process_group(self.0).is_err()
+    }
+}
+
 /// Ends the process group that `leader` leads, and waits until it is gone. It has `grace` to end by
 /// itself.
 #[cfg(unix)]
 fn end(child: &mut Child, leader: u32, grace: Duration) -> bool {
-    use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
+    use rustix::process::Signal;
 
-    let group = i32::try_from(leader).ok().filter(|pid| *pid > 1);
-    let Some(group) = group.and_then(Pid::from_raw) else {
+    let Some(group) = Group::led_by(leader) else {
         return false;
     };
-    // The leader is not reaped yet, so its id still names this group and no other.
-    let _ = kill_process_group(group, Signal::TERM);
-    // macOS answers EPERM for a group of which only zombies are left.
-    let mut gone =
-        || !matches!(child.try_wait(), Ok(None)) && test_kill_process_group(group).is_err();
-    if ends_within(grace, &mut gone) {
+    group.signal(Signal::TERM);
+    if ends_within(grace, || group.is_gone(child)) {
         return true;
     }
-    let _ = kill_process_group(group, Signal::KILL);
-    ends_within(KILL_GRACE, gone)
+    group.signal(Signal::KILL);
+    ends_within(KILL_GRACE, || group.is_gone(child))
 }
 
 /// Ends the process tree of `leader`, and waits until the leader is gone.
@@ -113,21 +161,41 @@ fn end(child: &mut Child, leader: u32, grace: Duration) -> bool {
         "taskkill.exe",
     );
     let mut command = std::process::Command::new(taskkill);
-    command
-        .args(["/pid", &leader.to_string(), "/T", "/F"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    command.args(["/pid", &leader.to_string(), "/T", "/F"]);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    if !command.status().is_ok_and(|status| status.success()) {
+    if !succeeds_within(command, KILL_GRACE) {
         let _ = child.start_kill();
     }
-    ends_within(grace + KILL_GRACE, || !matches!(child.try_wait(), Ok(None)))
+    ends_within(grace, || !matches!(child.try_wait(), Ok(None)))
+}
+
+/// Runs `command` for at most `limit`, and answers whether it succeeded.
+#[cfg(any(test, not(unix)))]
+fn succeeds_within(mut command: std::process::Command, limit: Duration) -> bool {
+    let command = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    let mut succeeded = false;
+    let ended = ends_within(limit, || match child.try_wait() {
+        Ok(None) => false,
+        ended => {
+            succeeded = matches!(ended, Ok(Some(status)) if status.success());
+            true
+        }
+    });
+    if !ended {
+        let _ = child.kill();
+    }
+    succeeded
 }
 
 pub enum GitRun {
@@ -439,7 +507,7 @@ fn spawn(
             .env(format!("GIT_CONFIG_KEY_{index}"), key)
             .env(format!("GIT_CONFIG_VALUE_{index}"), value);
     }
-    // A group of its own lets a drop reach what git started: hooks, filters, other gits.
+    // A group of its own makes what git started reachable: hooks, filters, other gits.
     #[cfg(unix)]
     if is_ended_on_drop() {
         command.process_group(0);
@@ -480,35 +548,28 @@ pub enum Collect {
     ReadFailed,
 }
 
-enum StreamRead {
-    Done { bytes: Vec<u8>, truncated: bool },
-    Exceeded { observed: usize },
-    Failed,
-}
+/// What a stream held, and whether it was cut.
+type Kept = (Vec<u8>, bool);
 
+/// An error is the answer of the whole run, which is then of no more use.
 async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
     mut pipe: R,
     max_output: usize,
     keep_first: bool,
-) -> StreamRead {
+) -> Result<Kept, Collect> {
     let mut buffer = vec![0u8; 64 * 1024];
     let mut kept: Vec<u8> = Vec::new();
     let mut truncated = false;
     loop {
         let read = match pipe.read(&mut buffer).await {
-            Ok(0) => {
-                return StreamRead::Done {
-                    bytes: kept,
-                    truncated,
-                };
-            }
+            Ok(0) => return Ok((kept, truncated)),
             Ok(read) => read,
-            Err(_) => return StreamRead::Failed,
+            Err(_) => return Err(Collect::ReadFailed),
         };
         let chunk = buffer.get(..read).unwrap_or(&[]);
         let next = kept.len().saturating_add(chunk.len());
         if !keep_first && next > max_output {
-            return StreamRead::Exceeded { observed: next };
+            return Err(Collect::OutputExceeded { observed: next });
         }
         if keep_first {
             if next > max_output {
@@ -545,65 +606,62 @@ pub async fn collect(
     };
     let leader = child.id().filter(|_| is_ended_on_drop());
     let mut running = Running { child, leader };
-    let input = running.child.stdin.take();
-    let work = async move {
-        // Borrowed, so a drop ends the run before it closes them: what the run still has to say
-        // would kill it with SIGPIPE.
-        let (Some(stdout), Some(stderr)) =
-            (running.child.stdout.as_mut(), running.child.stderr.as_mut())
-        else {
-            return Collect::SpawnFailed;
-        };
-        let write = async {
-            if let (Some(mut pipe), Some(bytes)) = (input, stdin) {
-                use tokio::io::AsyncWriteExt;
-                // git may exit before reading its input; Node ignores that too.
-                let _ = pipe.write_all(&bytes).await;
-            }
-        };
-        let (_, out, err) = tokio::join!(
-            write,
-            read_stream(stdout, max_output, keep_first),
-            read_stream(stderr, max_output, keep_first),
-        );
-        match (out, err) {
-            (StreamRead::Failed, _) | (_, StreamRead::Failed) => Collect::ReadFailed,
-            (StreamRead::Exceeded { observed }, _) | (_, StreamRead::Exceeded { observed }) => {
-                Collect::OutputExceeded { observed }
-            }
-            (
-                StreamRead::Done {
-                    bytes: stdout,
-                    truncated: stdout_truncated,
-                },
-                StreamRead::Done {
-                    bytes: stderr,
-                    truncated: stderr_truncated,
-                },
-            ) => match running.child.wait().await {
-                Ok(status) => {
-                    running.finished();
-                    Collect::Done(Collected {
-                        code: status.code(),
-                        stdout,
-                        stderr,
-                        stdout_truncated,
-                        stderr_truncated,
-                    })
-                }
-                Err(_) => Collect::ReadFailed,
+    let collected = {
+        let work = collect_output(&mut running.child, stdin, max_output, keep_first);
+        match timeout {
+            // A zero deadline expires before the work is polled (Node kills on
+            // timeoutMs: 0 immediately); racing it lets fast commands win.
+            Some(duration) if duration.is_zero() => Collect::TimedOut,
+            Some(duration) => match tokio::time::timeout(duration, work).await {
+                Ok(collected) => collected,
+                Err(_) => Collect::TimedOut,
             },
+            None => work.await,
         }
     };
-    match timeout {
-        // A zero deadline expires before the work is polled (Node kills on
-        // timeoutMs: 0 immediately); racing it lets fast commands win.
-        Some(duration) if duration.is_zero() => Collect::TimedOut,
-        Some(duration) => match tokio::time::timeout(duration, work).await {
-            Ok(collected) => collected,
-            Err(_) => Collect::TimedOut,
-        },
-        None => work.await,
+    running.end().await;
+    collected
+}
+
+/// The streams stay open until the caller has ended the run: SIGPIPE would kill one that still has
+/// something to say before it cleaned up. So the first stream that fails is the answer: waiting for
+/// the other could take for ever, as the run waits for someone to read the full one.
+async fn collect_output(
+    child: &mut Child,
+    stdin: Option<Vec<u8>>,
+    max_output: usize,
+    keep_first: bool,
+) -> Collect {
+    let input = child.stdin.take();
+    let (Some(stdout), Some(stderr)) = (child.stdout.as_mut(), child.stderr.as_mut()) else {
+        return Collect::SpawnFailed;
+    };
+    let write = async {
+        if let (Some(mut pipe), Some(bytes)) = (input, stdin) {
+            use tokio::io::AsyncWriteExt;
+            // git may exit before reading its input; Node ignores that too.
+            let _ = pipe.write_all(&bytes).await;
+        }
+        Ok(())
+    };
+    let read = tokio::try_join!(
+        write,
+        read_stream(stdout, max_output, keep_first),
+        read_stream(stderr, max_output, keep_first),
+    );
+    let ((), (stdout, stdout_truncated), (stderr, stderr_truncated)) = match read {
+        Ok(read) => read,
+        Err(failed) => return failed,
+    };
+    match child.wait().await {
+        Ok(status) => Collect::Done(Collected {
+            code: status.code(),
+            stdout,
+            stderr,
+            stdout_truncated,
+            stderr_truncated,
+        }),
+        Err(_) => Collect::ReadFailed,
     }
 }
 

@@ -408,6 +408,10 @@ struct World {
 }
 
 fn git_workflow() -> Arc<RollbackGitWorkflow> {
+    git_workflow_with(Arc::new(|_| Box::pin(async { None })))
+}
+
+fn git_workflow_with(project_submodules: ProjectSubmodules) -> Arc<RollbackGitWorkflow> {
     let registry = vcs_driver_registry::make(
         vcs_driver_registry::vcs_process(),
         Arc::new(|_| "auto".to_owned()),
@@ -415,7 +419,7 @@ fn git_workflow() -> Arc<RollbackGitWorkflow> {
     Arc::new(RollbackGitWorkflow {
         registry: Arc::new(registry),
         git: "git".to_owned(),
-        project_submodules: Arc::new(|_| Box::pin(async { None })),
+        project_submodules,
     })
 }
 
@@ -1068,49 +1072,128 @@ fn is_running(file: &str) -> bool {
     test_kill_process(Pid::from_raw(pid).unwrap()).is_ok()
 }
 
-#[tokio::test]
-async fn a_checkout_dropped_half_way_is_ended_before_the_drop_returns() {
-    let (_folder, root) = temp_directory("rollback-dropped-");
-    let path = |relative: &str| native(format!("{root}/{relative}"));
-    let (project, worktree, started) = (path("project"), path("worktree"), path("started"));
-    write(&path("project/.gitattributes"), "*.slow filter=slow\n");
-    write(&path("project/a.slow"), "slow\n");
-    repository(&project);
-    git(&project, &["branch", BRANCH]);
-    // Git writes this file through a program that never ends and goes on writing.
-    let pid = started.replace('\\', "/");
-    let smudge = format!(
-        "echo $$ > '{pid}.new'; mv '{pid}.new' '{pid}'; while :; do echo x >> half-way; done"
-    );
-    git(&project, &["config", "filter.slow.smudge", &smudge]);
-    let service = git_workflow();
-    let create = || {
-        let git: &dyn RollbackGit = &*service;
-        git.create_worktree(project.clone(), BRANCH.to_owned(), worktree.clone())
-    };
-    let mut checkout = create();
-    tokio::select! {
-        done = &mut checkout => panic!("the checkout never ends: {done:?}"),
-        () = until(|| Path::new(&started).exists()) => {}
+/// A project with a branch whose `a.slow` Git writes through a program that never ends and goes on
+/// writing.
+struct SlowCheckout {
+    service: Arc<RollbackGitWorkflow>,
+    root: String,
+    project: String,
+    worktree: String,
+    /// Holds the program's process id once it runs.
+    started: String,
+    _folder: tempfile::TempDir,
+}
+
+impl SlowCheckout {
+    fn new(files: &[(&str, &str)]) -> Self {
+        let (folder, root) = temp_directory("rollback-dropped-");
+        let path = |relative: &str| native(format!("{root}/{relative}"));
+        let (project, worktree, started) = (path("project"), path("worktree"), path("started"));
+        write(&path("project/.gitattributes"), "*.slow filter=slow\n");
+        write(&path("project/a.slow"), "slow\n");
+        for (name, contents) in files {
+            write(&path(&format!("project/{name}")), contents);
+        }
+        repository(&project);
+        git(&project, &["branch", BRANCH]);
+        let pid = started.replace('\\', "/");
+        let smudge = format!(
+            "echo $$ > '{pid}.new'; mv '{pid}.new' '{pid}'; while :; do echo x >> half-way; done"
+        );
+        git(&project, &["config", "filter.slow.smudge", &smudge]);
+        Self {
+            service: git_workflow(),
+            root,
+            project,
+            worktree,
+            started,
+            _folder: folder,
+        }
     }
 
-    drop(checkout);
+    fn create(&self) -> BoxFuture<'_, Result<(), RunExecutionCause>> {
+        let (project, worktree) = (self.project.clone(), self.worktree.clone());
+        let git: &dyn RollbackGit = &*self.service;
+        git.create_worktree(project, BRANCH.to_owned(), worktree)
+    }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    assert!(!is_running(&started));
-    // A rollback moves what is there away, and nothing may come back in its place.
-    let _ = std::fs::rename(&worktree, path("aside"));
-    assert!(!Path::new(&worktree).exists());
+    /// Drops the checkout while Git writes files. The next resume would take the folder as it is
+    /// then for a complete one.
+    async fn drop_half_way(&self) {
+        let mut checkout = self.create();
+        tokio::select! {
+            done = &mut checkout => panic!("the checkout never ends: {done:?}"),
+            () = until(|| Path::new(&self.started).exists()) => {}
+        }
+        assert!(Path::new(&self.worktree).join(".git").exists());
+        drop(checkout);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        assert!(!is_running(&self.started));
+        assert!(!Path::new(&self.worktree).exists());
+    }
 
+    async fn create_again(&self) {
+        git(&self.project, &["config", "--unset", "filter.slow.smudge"]);
+        let pruned = self.service.prune_worktrees(self.project.clone());
+        pruned.await.unwrap();
+        self.create().await.unwrap();
+        assert_eq!(git(&self.worktree, &["branch", "--show-current"]), BRANCH);
+        let slow = read(&native(format!("{}/worktree/a.slow", self.root)));
+        assert_eq!(slow.as_deref(), Some("slow\n"));
+    }
+}
+
+#[tokio::test]
+async fn a_checkout_dropped_half_way_is_ended_and_gone_before_the_drop_returns() {
+    let checkout = SlowCheckout::new(&[]);
+    checkout.drop_half_way().await;
     // Windows ends Git at once, so the registration stays locked there, as it does under Node.
     #[cfg(unix)]
-    {
-        git(&project, &["config", "--unset", "filter.slow.smudge"]);
-        service.prune_worktrees(project.clone()).await.unwrap();
-        create().await.unwrap();
-        assert_eq!(git(&worktree, &["branch", "--show-current"]), BRANCH);
-        assert_eq!(read(&path("worktree/a.slow")).as_deref(), Some("slow\n"));
+    checkout.create_again().await;
+}
+
+#[tokio::test]
+async fn a_sparse_checkout_dropped_between_its_steps_leaves_no_folder_that_looks_complete() {
+    let checkout = SlowCheckout::new(&[
+        ("t3.json", r#"{"worktreeSparsePatternsPath":"sparse"}"#),
+        ("sparse", "/a.slow\n"),
+    ]);
+    checkout.drop_half_way().await;
+    checkout.create_again().await;
+    let left_out = native(format!("{}/worktree/README.md", checkout.root));
+    assert_eq!(read(&left_out), None);
+}
+
+#[tokio::test]
+async fn a_dropped_checkout_takes_away_only_what_was_made_since_it_began() {
+    let (_folder, root) = temp_directory("rollback-place-");
+    let path = |relative: &str| native(format!("{root}/{relative}"));
+    let project = path("project");
+    repository(&project);
+    git(&project, &["branch", BRANCH]);
+    std::fs::create_dir(path("empty")).unwrap();
+    write(&path("mine/mine.txt"), "mine\n");
+    for name in ["absent", "empty", "mine"] {
+        let half_way = path(&format!("{name}/new/half-way"));
+        let service = git_workflow_with({
+            let half_way = half_way.clone();
+            Arc::new(move |_| {
+                write(&half_way, "x\n");
+                Box::pin(std::future::pending())
+            })
+        });
+        let mut checkout = service.create_worktree(project.clone(), BRANCH.to_owned(), path(name));
+        tokio::select! {
+            done = &mut checkout => panic!("the checkout is held: {done:?}"),
+            () = until(|| Path::new(&half_way).exists()) => {}
+        }
+        drop(checkout);
+        // A folder that held a file is not Git's to make, so nothing in it is touched.
+        assert_eq!(Path::new(&half_way).exists(), name == "mine", "{name}");
     }
+    assert!(!Path::new(&path("absent")).exists());
+    assert_eq!(std::fs::read_dir(path("empty")).unwrap().count(), 0);
+    assert_eq!(read(&path("mine/mine.txt")).as_deref(), Some("mine\n"));
 }
 
 #[tokio::test]

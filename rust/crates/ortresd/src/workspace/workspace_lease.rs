@@ -42,6 +42,8 @@ impl Drop for Outlives {
 
 /// Runs `work` in a task of its own, for work that must reach its end when its caller is dropped,
 /// as an Effect finalizer does. The leases and reservations around the caller stay held until then.
+///
+/// A server that stops does not wait for it yet: see `close_agents` in `main.rs`.
 pub fn outlive<T: Send + 'static>(work: impl Future<Output = T> + Send + 'static) -> JoinHandle<T> {
     let outlives = OUTLIVING.try_with(Arc::clone).ok().map(Outlives::new);
     tokio::spawn(async move {
