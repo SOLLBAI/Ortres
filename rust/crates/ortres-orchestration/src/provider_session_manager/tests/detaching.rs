@@ -1,6 +1,7 @@
 //! Threads that leave a shared session.
 
 use ortres_provider::provider_core::server_id_allocator::{allocate, derive};
+use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2ResumeThreadInput;
 use pretty_assertions::assert_eq;
 
 use super::super::test_fixture::*;
@@ -320,6 +321,44 @@ async fn unloads_an_unattached_native_child_when_its_parent_detaches() {
     assert_eq!(world.unloaded(), ["native-child-thread"]);
 }
 
+fn resume_input(
+    thread_id: &str,
+    provider_thread: &Value,
+    model_selection: ModelSelection,
+    runtime_policy: ProviderAdapterV2RuntimePolicy,
+) -> ProviderAdapterV2ResumeThreadInput {
+    ProviderAdapterV2ResumeThreadInput {
+        provider_thread: provider_thread.clone(),
+        thread_id: Some(thread_id.to_owned()),
+        model_selection: Some(model_selection),
+        runtime_policy: Some(runtime_policy),
+        imported_native_session: None,
+    }
+}
+
+#[tokio::test]
+async fn keeps_an_attached_native_child_loaded_when_its_parent_detaches() {
+    let world = shared_world();
+    let (session, runtime, child_thread) = native_child_fixture(&world).await;
+    let resume_child = async || {
+        let input = resume_input(
+            NATIVE_CHILD,
+            &child_thread,
+            model_selection(),
+            runtime_policy(),
+        );
+        runtime.resume_thread(input).await.unwrap();
+    };
+    resume_child().await;
+    world.detach(&session, NATIVE_PARENT).await;
+    assert!(world.unloaded().is_empty());
+    // The child's next turn trusts the manager's loaded cache, so the native thread must still be
+    // loaded for that turn to be heard.
+    resume_child().await;
+    assert_eq!(world.provider.state().resume_count, 1);
+    assert!(world.manager.is_live(&session));
+}
+
 /// The rest checks what the TypeScript suite does not reach.
 #[tokio::test]
 async fn a_detach_leaves_a_replacement_of_its_session_alone() {
@@ -501,4 +540,44 @@ async fn names_the_other_threads_that_still_work_on_the_session() {
     );
     let of_no_session = world.manager.other_working_threads("unknown", "thread-1");
     assert!(of_no_session.await.is_empty());
+}
+
+#[tokio::test]
+async fn only_a_detach_that_revokes_takes_the_credential_of_its_own_thread() {
+    let world = shared_world();
+    let session = derive::provider_session(INSTANCE);
+    for thread_id in ["thread-1", "thread-2"] {
+        world.create_thread(thread_id).await;
+        world.open(thread_id, &session).await;
+    }
+    let credential_ids = || {
+        let id = |thread_id| Some(world.mcp_sessions.read(thread_id)?.provider_session_id);
+        ["thread-1", "thread-2"].map(id)
+    };
+    let recorded = || {
+        let entry = world.manager.manager.sessions.get(&session).unwrap();
+        let ids = entry.mcp_credential_id_by_thread;
+        ["thread-1", "thread-2"].map(|thread_id| ids.get(thread_id).cloned())
+    };
+    let [first, second] = credential_ids();
+    assert!(first.is_some() && second.is_some());
+    assert_eq!(recorded(), [first.clone(), second.clone()]);
+    let revoke = async |thread_id: &str| {
+        let detached = world.manager.detach(DetachProviderSessionInput {
+            revoke_mcp_credential: Some(true),
+            ..detach_input(&session, thread_id)
+        });
+        detached.await.unwrap();
+    };
+
+    revoke("thread-1").await;
+    assert_eq!(credential_ids(), [None, second.clone()]);
+    assert_eq!(recorded(), [None, second.clone()]);
+
+    // A workspace handoff keeps the credential, which a later revocation still finds.
+    world.detach(&session, "thread-2").await;
+    assert_eq!(credential_ids(), [None, second.clone()]);
+    assert_eq!(recorded(), [None, second]);
+    revoke("thread-2").await;
+    assert_eq!(credential_ids(), [None, None]);
 }
