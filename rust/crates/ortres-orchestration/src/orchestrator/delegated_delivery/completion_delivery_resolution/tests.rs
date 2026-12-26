@@ -2,7 +2,9 @@
 
 use serde_json::{Value, json};
 
+use crate::event_sink::write_effect::WriteWithEffectsInput;
 use crate::orchestrator::OrchestratorV2DispatchResult;
+use crate::orchestrator::helpers::{spread, text};
 use crate::orchestrator::world::{World, create, message};
 
 /// Thread `a` with an active run that delegated `tasks`, and `told` in its wake.
@@ -112,6 +114,61 @@ async fn a_wake_that_started_keeps_its_empty_delivery() {
     let delivery = &parent["delegatedCompletion"]["delivery"];
     assert_eq!(delivery["taskIds"], json!([]));
     assert_eq!(delivery["messageId"], "message:delivery");
+}
+
+/// The provider turn ends, or its checkpoint lands, after the command read the run.
+#[tokio::test]
+async fn keeps_a_run_that_settled_between_acknowledges_read_and_commit() {
+    for (before, after, checkpoint_id) in [
+        ("running", "failed", Value::Null),
+        ("waiting", "completed", json!("checkpoint:race")),
+    ] {
+        let (world, run) = parent(&["task"], &[("task", "claimed", "always")]).await;
+        world.set_run(&run, json!({"status": before})).await;
+        let mut events = Vec::new();
+        let read = acknowledge("read", "task", &run);
+        // The commit changes only the cohort of the run that this answers.
+        let committed = world
+            .orchestrator
+            .orchestrator
+            .dispatch_delegated_task_completion_delivery_resolution(&read, &mut events)
+            .await
+            .unwrap();
+        assert_eq!(committed.as_deref(), text(&run, "id"));
+        let types = events.iter().map(|event| text(event, "type").unwrap());
+        assert_eq!(
+            types.collect::<Vec<_>>(),
+            ["subagent.updated", "run.updated"]
+        );
+        let planned = events[1]["payload"]["delegatedCompletion"].clone();
+        let settled = json!({
+            "status": after,
+            "completedAt": world.iso(),
+            "checkpointId": checkpoint_id,
+        });
+        let mut ended = spread(&run, settled.clone());
+        ended.as_object_mut().unwrap().remove("delegatedCompletion");
+        world.set_run(&ended, json!({})).await;
+        let commit = WriteWithEffectsInput {
+            events,
+            update_delegated_completion_only: true,
+            ..WriteWithEffectsInput::default()
+        };
+        world.sink.write_with_effects(commit).await.unwrap();
+        world.settled().await;
+        let run = world.run_of("a", "active").await;
+        let expected = spread(&settled, json!({"delegatedCompletion": planned}));
+        for field in [
+            "status",
+            "completedAt",
+            "checkpointId",
+            "delegatedCompletion",
+        ] {
+            assert_eq!(run[field], expected[field], "{after} {field}");
+        }
+        let task = world.row("a", "subagents", &json!("task")).await;
+        assert_eq!(task["completionDelivery"]["state"], "acknowledged");
+    }
 }
 
 /// The parent is told once its run ends.
