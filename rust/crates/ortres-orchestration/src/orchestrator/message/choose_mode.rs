@@ -282,7 +282,8 @@ impl Orchestrator {
         let follows_thread_selection = command.get("modelSelection").is_none()
             && (command.get("scheduledTaskId").is_some() || follows_queue_tail);
         // A steer whose run ended keeps the thread's selection, as it did before it queued.
-        let keeps_selection = active_run.or(worktree_missing_run).is_none();
+        let keeps_selection =
+            queue_behind_run.map(|run| &run["id"]) == steer_follow_up_source.map(|run| &run["id"]);
         if follows_queue_tail
             && !keeps_selection
             && steer_when_ready_run_id.is_none()
@@ -385,3 +386,6 @@ impl Orchestrator {
             .cloned())
     }
 }
+
+#[cfg(test)]
+mod tests;
