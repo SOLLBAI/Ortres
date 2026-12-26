@@ -109,6 +109,8 @@ export interface TeamDocumentTask {
   readonly card?: number;
   /** The manager or the user took the card back to To do (team_task_return). */
   readonly returned?: boolean;
+  /** A turn that has a manager hand a stopped member's work on; it does not do that work. */
+  readonly takeover?: boolean;
   readonly queue?: TeamBriefTaskQueue;
 }
 
@@ -1079,7 +1081,7 @@ export function returnRefusal(
     return (
       latest === undefined ||
       (latest.queue !== undefined && latest.status === "queued") ||
-      latest.returned === true
+      (latest.returned === true && latest.status !== "completed")
     );
   });
   if (inTodo.length > 0) {
@@ -1213,6 +1215,17 @@ export function removeRefusal(
 ): string | null {
   const plain = (key: string) => key.trim().toLowerCase();
   const promisedKeys = new Set([...promised.values()].map(plain));
+  // A run that waits for the user's Continue still has its card, though its task reads as stopped.
+  const waitingRuns = new Set(
+    (Array.isArray(doc.groupRequests)
+      ? (doc.groupRequests as ReadonlyArray<RunningRequest & { readonly handoffTaskId?: unknown }>)
+      : []
+    ).flatMap((request) =>
+      request.status === "running" && request.interrupted !== undefined
+        ? [request.handoffTaskId]
+        : [],
+    ),
+  );
   const unknown: Array<string> = [];
   const working: Array<string> = [];
   for (const key of new Set(keys)) {
@@ -1230,7 +1243,11 @@ export function removeRefusal(
     }
     // A waiting task can go even while a member works on earlier work of the same card.
     if (tasks.some((task) => task.queue !== undefined && task.status === "queued")) continue;
-    if (tasks.some((task) => task.status === "running" || task.status === "queued")) {
+    if (
+      tasks.some(
+        (task) => task.status === "running" || task.status === "queued" || waitingRuns.has(task.id),
+      )
+    ) {
       working.push(key);
     }
   }

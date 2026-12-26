@@ -574,7 +574,7 @@ describe("board cards handed out and returned by number", () => {
     "goes by a card's work, not by the manager's %s turn about it",
     (status) => {
       const failed = onCard("t1", "w", 3, { status: "failed", assignedBy: "m" });
-      const told = onCard("turn", "m", 3, { status });
+      const told = onCard("turn", "m", 3, { status, takeover: true });
       const doc = baseDoc({ tasks: [failed, told] });
       expect(removeRefusal(doc, group, ["card #3"], new Map())).toBe(null);
       expect(returnRefusal(doc, group, "m", [3])).toBe(null);
@@ -588,11 +588,22 @@ describe("board cards handed out and returned by number", () => {
     },
   );
 
+  it("does not remove a card while a member works on it for the user, or its run waits", () => {
+    const failed = onCard("t1", "w", 3, { status: "failed", assignedBy: "m" });
+    const asked = onCard("asked", "o", 3, { title: "@o finish card #3" });
+    const remove = (doc: TeamDocument) => removeRefusal(doc, group, ["card #3"], new Map());
+    expect(remove(baseDoc({ tasks: [failed, asked] }))).toContain("still working on: card #3");
+    const run = { id: "r1", agentId: "w", handoffTaskId: "t1", status: "running" };
+    const held = { ...baseDoc({ tasks: [failed] }), groupRequests: [{ ...run, interrupted: {} }] };
+    expect(remove(held)).toContain("still working on: card #3");
+  });
+
   it("lets only the manager return a card a member holds, not one already in To do", () => {
     const doc = baseDoc({
       tasks: [
         onCard("t1", "w", 3),
-        onCard("t2", "o", 4, { returned: true, status: "completed" }),
+        onCard("t2", "o", 4, { returned: true, status: "failed" }),
+        onCard("t3", "o", 6, { returned: true, status: "completed" }),
         onCard("q1", "m", 5, {
           status: "queued",
           queue: { groupId: group.id, key: "later" } as never,
@@ -603,6 +614,7 @@ describe("board cards handed out and returned by number", () => {
     expect(returnRefusal(doc, group, "w", [3])).toBe("Only the team manager can return a card.");
     expect(returnRefusal(doc, group, "m", [4])).toContain("already in To do");
     expect(returnRefusal(doc, group, "m", [5])).toContain("already in To do");
+    expect(returnRefusal(doc, group, "m", [6])).toContain("card #6 is Done");
     expect(returnRefusal(doc, group, "m", [8])).toContain("card #8 is not on");
   });
 });

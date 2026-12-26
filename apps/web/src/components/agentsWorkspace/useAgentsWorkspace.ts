@@ -2553,7 +2553,15 @@ export function useAgentsWorkspace(input: {
         return;
       }
       const heldKey = batchKey(groupId, agentId);
-      const held = mergeDeferredTurns(deferredTurns.current.get(heldKey) ?? []);
+      const { tasks } = stateRef.current;
+      const deferred = deferredTurns.current.get(heldKey) ?? [];
+      // A card taken off the board or back to To do meanwhile needs no one to take it over.
+      const due = deferred.filter(
+        ({ supersedesTaskId: id }) =>
+          id === undefined || tasks.some((task) => task.id === id && task.returned !== true),
+      );
+      if (due.length !== deferred.length) keepDeferredTurns(heldKey, due);
+      const held = mergeDeferredTurns(due);
       if (held !== null && !isAgentBusy(stateRef.current, agentId)) {
         keepDeferredTurns(heldKey, []);
         holdFollowUp(groupId, () => {
@@ -3032,12 +3040,19 @@ export function useAgentsWorkspace(input: {
           return;
         }
       }
-      // Told to continue and still silent: nobody can call that task done.
-      if (outcome.noReport === true && running !== undefined) {
+      // Told to continue and still silent: nobody can call that task done. After a Stop it is that
+      // stop. A manager's run just ends: after a failed one it would get no reminder (teamStandsIdle).
+      const stopAsked = running?.stopRequested === true;
+      if (
+        outcome.noReport === true &&
+        running !== undefined &&
+        (stopAsked || running.agentId !== stoppedGroup?.deputyId)
+      ) {
         settleGroupSessionRequestRef.current(requestId, {
           succeeded: false,
-          text: outcome.text,
-          failure: noReportFailure(stoppedAgent?.name ?? ""),
+          ...(stopAsked
+            ? { text: "", status: "interrupted", workSoFar: "" }
+            : { text: outcome.text, failure: noReportFailure(stoppedAgent?.name ?? "") }),
           ...(outcome.turnMessageId === undefined ? {} : { turnMessageId: outcome.turnMessageId }),
           worktreePath: outcome.worktreePath ?? null,
           worktreeBranch: outcome.worktreeBranch ?? null,

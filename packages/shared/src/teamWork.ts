@@ -13,19 +13,27 @@ export function cardOfKey(key: string): number | null {
   return found === undefined ? null : Number(found);
 }
 
-/** Work someone handed out. Any other turn (a wake, a take-over, an answer) only informs its agent. */
-export const isHandedOut = (task: { readonly assignedBy?: string | undefined }): boolean =>
-  task.assignedBy !== undefined;
+/** How the app opens the turns that tell an agent of replies, of cards in To do or of a stopped run. */
+const WAKE_HEADING =
+  /^\[(?:New replies to you|Everyone you asked has replied|Nobody in the team is working|@.+ (?:stopped before finishing|(?:answered your message|mentioned you) in the team chat))/u;
+
+interface CardTask {
+  readonly title: string;
+  readonly assignedBy?: string | undefined;
+  readonly takeover?: boolean | undefined;
+}
+
+/** Whether a turn only tells its agent something (a wake, a take-over), so it is work on no card. */
+const onlyInforms = (task: CardTask): boolean =>
+  task.assignedBy === undefined && (task.takeover === true || WAKE_HEADING.test(task.title));
 
 /**
- * The tasks on a card that decide where it stands, what it is called and who holds it: the work
- * handed out for it. Other turns carry its number too, and decide only when it has no such work.
+ * The tasks on a card that decide where it stands, what it is called and who holds it. Turns that
+ * only inform their agent carry its number too, and decide only when it has no other task.
  */
-export function cardWork<T extends { readonly assignedBy?: string | undefined }>(
-  onCard: ReadonlyArray<T>,
-): ReadonlyArray<T> {
-  const handedOut = onCard.filter(isHandedOut);
-  return handedOut.length > 0 ? handedOut : onCard;
+export function cardWork<T extends CardTask>(onCard: ReadonlyArray<T>): ReadonlyArray<T> {
+  const work = onCard.filter((task) => !onlyInforms(task));
+  return work.length > 0 ? work : onCard;
 }
 
 /** The card a task is on: its number on the board, or the card its text names. */

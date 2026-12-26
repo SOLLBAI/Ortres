@@ -199,6 +199,21 @@ describe("the board follows the team chat", () => {
     expect(boardTasks(tasks).map((shown) => shown.id)).toEqual(["fix"]);
   });
 
+  it.each([
+    ["running", "working"],
+    ["completed", "done"],
+  ] as const)("moves a failed card for the member the user gave it to: %s", (status, stage) => {
+    const asked = task("asked", "b", { title: "@b finish card #2", card: 2, status });
+    const told = turn(TAKE_OVER, "completed");
+    expect(boardCards(board([failed, told, asked]), "team").get(2)?.stage).toBe(stage);
+  });
+
+  it("keeps a card Done that was taken back once and then finished by someone else", () => {
+    const finished = { ...fixLogin, id: "todo", agentId: "b", status: "completed" as const };
+    const before = { ...fixLogin, status: "completed" as const, returned: true };
+    expect(boardCards(board([finished, before]), "team").get(2)?.stage).toBe("done");
+  });
+
   it("calls a card handed out from To do by its own words, not the hand-off's", () => {
     const title = "card #2: Fix login\n\nStart now, the release waits.";
     const handed = { ...working, title, cardText: "Fix login" };

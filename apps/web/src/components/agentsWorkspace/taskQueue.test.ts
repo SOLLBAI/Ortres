@@ -23,6 +23,7 @@ import {
   runQueueOps,
   takeQueuedTask,
   type QueueOp,
+  unblocked,
 } from "./taskQueue";
 import { holdInterruptedRequest } from "./stoppedRecovery";
 import { boardCards, withTaskCards } from "./taskCards";
@@ -1417,6 +1418,51 @@ describe("handing out and returning cards by number", () => {
     const removed = queue(back.state, [{ kind: "remove", key: "card #1" }]);
     expect(boardCards(removed.state, "team").has(1)).toBe(false);
   });
+
+  it("does not remove a card whose run waits for Continue", () => {
+    const { task, state } = running();
+    const held = holdInterruptedRequest(state, {
+      requestId: `req-${task.id}`,
+      status: "cancelled",
+      workSoFar: "half",
+      worktree: undefined,
+      at: AT,
+      newId: idsFor("held"),
+    });
+    expect(held.tasks.find((entry) => entry.id === task.id)?.status).toBe("stopped");
+    const removed = queue(held, [{ kind: "remove", key: "card #1" }]);
+    expect(removed.notes).toHaveLength(1);
+    expect(removed.state.tasks).toEqual(held.tasks);
+  });
+
+  it.each([
+    ["completed", ["plan"], true],
+    ["failed", ["login", "plan"], false],
+  ] as const)(
+    "lets a card go on without the %s card it waited for once that is removed",
+    (status, after, goes) => {
+      const waiting = queue(base(), [
+        add("login"),
+        add("plan"),
+        add("tests", { after: ["login", "plan"], to: ["Slow"] }),
+      ]).state;
+      const [login, plan] = queuedTasks(waiting.tasks, "team");
+      const ended =
+        (id: string | undefined, how: WorkspaceTask["status"]) => (task: WorkspaceTask) =>
+          task.id === id ? { ...task, agentId: "fast", status: how, finishedAt: AT } : task;
+      const state = withTaskCards({
+        ...waiting,
+        tasks: waiting.tasks.map(ended(login?.id, status)),
+      });
+      const removed = queue(state, [{ kind: "remove", key: "card #1" }]).state;
+      const left = queuedTasks(removed.tasks, "team").find((task) => task.queue?.key === "tests")!;
+      expect(left.queue?.after).toEqual(after);
+      expect(left.queue?.afterIds).toHaveLength(after.length);
+      // The card it still waits for finishes.
+      const tasks = removed.tasks.map(ended(plan?.id, "completed"));
+      expect(unblocked(left, tasks)).toBe(goes);
+    },
+  );
 
   it("leaves a card with the manager it was handed to", () => {
     const told = toldManager();

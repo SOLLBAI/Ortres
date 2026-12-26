@@ -204,7 +204,13 @@ export function startGroupRequest(
     // startAgents adds a task unless one is running, so the handed-out task starts running here.
     tasks: state.tasks.map((task) =>
       task.id === (input.handoff?.taskId ?? input.resumesTaskId)
-        ? { ...withoutCancel(task), status: "running" as const, finishedAt: null }
+        ? {
+            ...withoutCancel(task),
+            status: "running" as const,
+            finishedAt: null,
+            // Tells another tab that this try is newer than the one it took off the board.
+            ...(task.id === input.resumesTaskId ? { startedAt: input.at } : {}),
+          }
         : task,
     ),
   };
@@ -1103,11 +1109,16 @@ export function teamStatusLines(
         {
           line: `@${agent.name} (${error === "" ? "failed, no error recorded" : error})`,
           held: memberHeldAfterFailure(state, agent),
+          silent: kind === NO_REPORT_FAILURE,
+          name: `@${agent.name}`,
         },
       ];
     });
   const failed = failedMembers.filter((entry) => !entry.held).map((entry) => entry.line);
-  const held = failedMembers.filter((entry) => entry.held).map((entry) => entry.line);
+  const silent = failedMembers.filter((entry) => entry.held && entry.silent);
+  const held = failedMembers
+    .filter((entry) => entry.held && !entry.silent)
+    .map((entry) => entry.line);
   const paused = state.agents
     .filter(
       (agent) => agent.groupId === groupId && agent.id !== managerId && agent.pausedByUser === true,
@@ -1120,6 +1131,9 @@ export function teamStatusLines(
     failed.length === 0
       ? ""
       : `Their last run stopped on an error (they are free again and can take work): ${failed.join("; ")}.`,
+    silent.length === 0
+      ? ""
+      : `Their last run ended without writing anything, so the queue gives them nothing until you hand them work with team_send: ${silent.map((entry) => entry.name).join(", ")}.`,
     held.length === 0
       ? ""
       : `Their last run failed on the model they still run, so give them no work until the user changes their model; use team_send for them only if the user says the problem is fixed: ${held.join("; ")}.`,

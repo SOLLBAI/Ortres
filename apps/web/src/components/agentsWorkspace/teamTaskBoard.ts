@@ -1,4 +1,3 @@
-import { isHandedOut } from "@ortres/shared/teamWork";
 import { msg } from "gt-react";
 
 import type { StatusTone } from "../../lib/statusPalette";
@@ -88,7 +87,7 @@ function onePerCard<T extends Pick<WorkspaceTask, "id" | "card">>(
 export function boardTasks<
   T extends Pick<WorkspaceTask, "id" | "supersedes" | "card" | "assignedBy">,
 >(tasks: ReadonlyArray<T>): ReadonlyArray<T> {
-  return onePerCard(latestTakeovers(tasks.filter(isHandedOut)));
+  return onePerCard(latestTakeovers(tasks.filter((task) => task.assignedBy !== undefined)));
 }
 
 /**

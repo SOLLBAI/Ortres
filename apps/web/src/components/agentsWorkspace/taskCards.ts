@@ -157,10 +157,12 @@ function taskCardStage(tasks: ReadonlyArray<WorkspaceTask>): {
   );
   if (openIndex === -1) {
     const last = tasks.at(-1);
+    // Also a card taken back once, when someone else finished it later.
+    if (last?.status === "completed") return { stage: "done" };
     // Taken back (team_task_return): it waits in To do for someone to hand it out.
     if (last?.returned === true) return { stage: "todo" };
     if (last !== undefined && restsInWorking(last)) return { stage: "working" };
-    return { stage: last?.status === "completed" ? "done" : "needs-you" };
+    return { stage: "needs-you" };
   }
   const open = tasks[openIndex]!;
   if (waitingInQueue(open)) return { stage: "todo" };
