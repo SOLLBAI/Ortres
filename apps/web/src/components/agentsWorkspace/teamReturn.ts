@@ -1,3 +1,4 @@
+import { cardWork } from "@ortres/shared/teamWork";
 import { msg } from "gt-react";
 
 import type { SessionTurnView } from "./groupChat";
@@ -75,8 +76,10 @@ function holderOf(
   const memberIds = new Set(
     state.agents.filter((agent) => agent.groupId === groupId).map((agent) => agent.id),
   );
-  const onCard = state.tasks.filter(
-    (task) => task.card === card && !isWaitingInQueue(task) && memberIds.has(task.agentId),
+  const onCard = cardWork(
+    state.tasks.filter(
+      (task) => task.card === card && !isWaitingInQueue(task) && memberIds.has(task.agentId),
+    ),
   );
   return (
     onCard.findLast((task) => task.status === "running") ??

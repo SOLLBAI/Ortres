@@ -1155,6 +1155,40 @@ it("fails a silent member's card after one Continue and gives the manager one tu
   expect(reminder).toContain("Free now: @QA.");
 });
 
+it.each([
+  ["takes back", (team: Team) => team.api().returnTeamCard("task-dev"), [1]],
+  ["removes", (team: Team) => team.api().editTaskQueue("team", REMOVE), []],
+] as const)(
+  "lets the manager's turn go on when the user %s the failed card it is told about",
+  async (name, act, todo) => {
+    const team = await openTeam({
+      projectId: `stall-told-${name}`,
+      group: { retryStopped: 0 },
+      tasks: [handed("dev", 1, "Fix login")],
+      requests: [
+        { ...running("lead"), status: "done" },
+        running("dev", { handoffTaskId: "task-dev", depth: 1 }),
+      ],
+    });
+    await using _screen = team.screen;
+    team.answer("dev", SILENT);
+    await managerTurn(team, 1);
+    act(team);
+    await vi.waitFor(() =>
+      expect(cardStates(team).filter(([, agentId]) => agentId === "dev")).toEqual(
+        todo.map((number) => [number, "dev", "stopped"]),
+      ),
+    );
+    const turn = team.api().state.groupRequests!.findLast((entry) => entry.agentId === "lead");
+    expect(turn).toMatchObject({ status: "running" });
+    expect(turn?.stopRequested).toBeUndefined();
+    team.answer("lead", { text: "Noted: Dev wrote nothing." });
+    await saveEdits(team);
+    expect(queuedTasks(team.api().state.tasks, "team").map((task) => task.card)).toEqual(todo);
+    expect(cardsSaved()).toEqual(todo);
+  },
+);
+
 it("does not wake the manager when the user takes a silent member's card back", async () => {
   const team = await openTeam({
     projectId: "stall-silent-return",

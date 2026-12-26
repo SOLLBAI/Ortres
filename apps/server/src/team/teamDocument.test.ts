@@ -8,6 +8,7 @@ import {
   cancelRefusal,
   handoffDuplicateRefusal,
   missingCardRefusal,
+  removeRefusal,
   returnRefusal,
   handoffRefusal,
   handoffTargetRefusal,
@@ -568,6 +569,24 @@ describe("board cards handed out and returned by number", () => {
     expect(missingCardRefusal(doc, group, "hand", [3])).toBe(null);
     expect(missingCardRefusal(doc, group, "hand", [3, 9])).toContain("card #9 is not on");
   });
+
+  it.each(["running", "completed"] as const)(
+    "goes by a card's work, not by the manager's %s turn about it",
+    (status) => {
+      const failed = onCard("t1", "w", 3, { status: "failed", assignedBy: "m" });
+      const told = onCard("turn", "m", 3, { status });
+      const doc = baseDoc({ tasks: [failed, told] });
+      expect(removeRefusal(doc, group, ["card #3"], new Map())).toBe(null);
+      expect(returnRefusal(doc, group, "m", [3])).toBe(null);
+      const handedToManager = baseDoc({ tasks: [failed, { ...told, assignedBy: "w" }] });
+      expect(
+        [
+          removeRefusal(handedToManager, group, ["card #3"], new Map()),
+          returnRefusal(handedToManager, group, "m", [3]),
+        ].filter((refusal) => refusal !== null),
+      ).toHaveLength(1);
+    },
+  );
 
   it("lets only the manager return a card a member holds, not one already in To do", () => {
     const doc = baseDoc({

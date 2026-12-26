@@ -13,6 +13,21 @@ export function cardOfKey(key: string): number | null {
   return found === undefined ? null : Number(found);
 }
 
+/** Work someone handed out. Any other turn (a wake, a take-over, an answer) only informs its agent. */
+export const isHandedOut = (task: { readonly assignedBy?: string | undefined }): boolean =>
+  task.assignedBy !== undefined;
+
+/**
+ * The tasks on a card that decide where it stands, what it is called and who holds it: the work
+ * handed out for it. Other turns carry its number too, and decide only when it has no such work.
+ */
+export function cardWork<T extends { readonly assignedBy?: string | undefined }>(
+  onCard: ReadonlyArray<T>,
+): ReadonlyArray<T> {
+  const handedOut = onCard.filter(isHandedOut);
+  return handedOut.length > 0 ? handedOut : onCard;
+}
+
 /** The card a task is on: its number on the board, or the card its text names. */
 function taskCardNumber(task: { readonly title: string; readonly card?: number }): number | null {
   return task.card ?? cardReference(task.title);

@@ -1356,6 +1356,101 @@ describe("handing out and returning cards by number", () => {
     expect(boardTasks(removed.state.tasks)).toEqual([]);
   });
 
+  /** Fast stopped on card #1 and the manager's turn that tells it so is running. */
+  const toldManager = () => {
+    const { task, state } = running();
+    return withTaskCards(
+      startGroupRequest(endRun(state, task.id), {
+        groupId: "team",
+        agentId: "lead",
+        text: "[@Fast stopped before finishing: it ended its turn without writing anything]",
+        requestId: "req-told",
+        at: AT,
+        threadId: "t-lead",
+        hidden: true,
+        takeover: true,
+        supersedesTaskId: task.id,
+      }),
+    );
+  };
+  const settleTold = (state: AgentsWorkspaceState, sends: ReadonlyArray<TeamSend> = []) =>
+    withTaskCards(
+      settleGroupRequest(state, {
+        requestId: "req-told",
+        succeeded: true,
+        text: "Noted.",
+        sends,
+        at: AT,
+        newId: idsFor("told"),
+      }),
+    );
+
+  it("takes a stopped card back without stopping the manager that is only told about it", () => {
+    const back = returnTeamCards(toldManager(), {
+      groupId: "team",
+      returns: [{ cards: [1], reason: "" }],
+      by: null,
+      at: AT,
+      newId: idsFor("back"),
+    });
+    expect(back.cancels).toEqual([]);
+    expect(stage(back.state)).toBe("todo");
+    expect(stage(settleTold(back.state))).toBe("todo");
+  });
+
+  it("removes a stopped card while the manager is only told about it", () => {
+    const removed = queue(toldManager(), [{ kind: "remove", key: "card #1" }]);
+    expect(removed.notes).toEqual([]);
+    const after = settleTold(removed.state);
+    expect(boardCards(after, "team").has(1)).toBe(false);
+    expect(after.messages.team?.at(-1)?.text).toContain("Noted.");
+  });
+
+  it("leaves nothing of a card that was taken back and then removed", () => {
+    const back = returnTeamCards(settleTold(toldManager()), {
+      groupId: "team",
+      returns: [{ cards: [1], reason: "" }],
+      by: null,
+      at: AT,
+      newId: idsFor("back"),
+    });
+    const removed = queue(back.state, [{ kind: "remove", key: "card #1" }]);
+    expect(boardCards(removed.state, "team").has(1)).toBe(false);
+  });
+
+  it("leaves a card with the manager it was handed to", () => {
+    const told = toldManager();
+    const state = {
+      ...told,
+      tasks: told.tasks.map((task) =>
+        task.agentId === "lead" && task.status === "running"
+          ? { ...task, assignedBy: "fast" }
+          : task,
+      ),
+    };
+    expect(queue(state, [{ kind: "remove", key: "card #1" }]).notes).toHaveLength(1);
+    const back = returnTeamCards(state, {
+      groupId: "team",
+      returns: [{ cards: [1], reason: "" }],
+      by: null,
+      at: AT,
+      newId: idsFor("back"),
+    });
+    expect(back.cancels.map((cancel) => cancel.members)).toEqual([["Manager"]]);
+  });
+
+  it("hands a stopped card on with its text and the work so far, in that turn or a later one", () => {
+    const sends = [{ message: "Go on", tasks: [{ card: 1, to: "Slow" }] }];
+    const inTurn = settleTold(toldManager(), sends);
+    const later = settleLead(settleTold(toldManager()), sends, "req-later");
+    const slow = (state: AgentsWorkspaceState) =>
+      state.tasks.find((task) => task.agentId === "slow")?.title;
+    expect(slow(inTurn)).toContain("Fix the login form");
+    expect(slow(inTurn)).toContain("Found the bug.");
+    expect(slow(later)).toContain("Fix the login form");
+    expect(slow(later)).toContain("Found the bug.");
+  });
+
   it("takes back the stopped hand-off the board shows, not a later answer about the card", () => {
     const { task, state } = running();
     const stopped = endRun(state, task.id);

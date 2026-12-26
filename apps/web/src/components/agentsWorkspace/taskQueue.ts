@@ -8,6 +8,7 @@
 import {
   cardOfKey,
   cardReference,
+  cardWork,
   isCancelOnlyTask,
   memberHeldAfterFailure,
   sameCardWork,
@@ -470,7 +471,7 @@ export function applyQueueOps(
             (task) => task.queue?.groupId === input.groupId && sameKey(task.queue.key, op.key),
           )?.card;
         const held = card === undefined ? [] : tasks.filter((task) => onCard(task, card));
-        if (held.some(isInHand)) {
+        if (cardWork(held).some(isInHand)) {
           notes.push(
             msg("Not removed: a member is still working on card #{card}.", { card: card! }),
           );
@@ -489,7 +490,9 @@ export function applyQueueOps(
         (task) => task !== current && current.card !== undefined && onCard(task, current.card),
       );
       // Earlier work stands on its own when it finished; what was taken back leaves with the card.
-      const keepsCard = rest.some((task) => isInHand(task) || task.status === "completed");
+      const keepsCard = cardWork([current, ...rest]).some(
+        (task) => task !== current && (isInHand(task) || task.status === "completed"),
+      );
       const gone = new Set([
         current,
         ...rest.filter((task) => !keepsCard || task.returned === true),

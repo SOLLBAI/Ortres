@@ -1,8 +1,7 @@
-import { cardReference } from "@ortres/shared/teamWork";
+import { cardReference, cardWork } from "@ortres/shared/teamWork";
 import { msg } from "gt-react";
 
 import { workSoFarText } from "./taskQueue";
-import { cardWork } from "./teamTaskBoard";
 import type { AgentsWorkspaceState, TeamCard, WorkspaceTask } from "./types";
 
 /** The team a task belongs to: its member's, or the queue's while nobody has taken it. */
@@ -280,9 +279,13 @@ export function takePoolCards(
       };
     }
     // A card handed to a member before: taken over only when nobody is on it any more.
-    const onCard = tasks.filter(
-      (candidate) =>
-        candidate.card === number && !waitingInQueue(candidate) && memberIds.has(candidate.agentId),
+    const onCard = cardWork(
+      tasks.filter(
+        (candidate) =>
+          candidate.card === number &&
+          !waitingInQueue(candidate) &&
+          memberIds.has(candidate.agentId),
+      ),
     );
     const latest = onCard.at(-1);
     const first = onCard[0];

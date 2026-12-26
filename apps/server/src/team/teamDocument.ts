@@ -16,6 +16,7 @@ import {
   memberHeldAfterFailure,
   cardOfKey,
   cardReference,
+  cardWork,
   sameCardWork,
   sameTeamWork,
 } from "@ortres/shared/teamWork";
@@ -934,7 +935,7 @@ export function queueKeyCheck(
  * Why a manager's team_cancel would do nothing, or null when every named member has a run to end.
  * Only the manager cancels, and only a member of its own team that is working or held.
  */
-/** The tasks on one of a team's board cards, oldest first. */
+/** The tasks that decide one of a team's board cards (cardWork), oldest first. */
 function cardTasks(
   doc: TeamDocument,
   group: TeamDocumentGroup,
@@ -943,8 +944,11 @@ function cardTasks(
   const inGroup = new Set(
     doc.agents.filter((agent) => agent.groupId === group.id).map((agent) => agent.id),
   );
-  return doc.tasks.filter(
-    (task) => task.card === card && (task.queue?.groupId === group.id || inGroup.has(task.agentId)),
+  return cardWork(
+    doc.tasks.filter(
+      (task) =>
+        task.card === card && (task.queue?.groupId === group.id || inGroup.has(task.agentId)),
+    ),
   );
 }
 

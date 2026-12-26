@@ -1,3 +1,4 @@
+import { isHandedOut } from "@ortres/shared/teamWork";
 import { msg } from "gt-react";
 
 import type { StatusTone } from "../../lib/statusPalette";
@@ -83,26 +84,11 @@ function onePerCard<T extends Pick<WorkspaceTask, "id" | "card">>(
   return tasks.filter((task) => task.card === undefined || newest.get(task.card) === task.id);
 }
 
-/** Work someone handed out. Any other turn (a wake, a take-over, an answer) only informs its agent. */
-const isHandedOut = (task: Pick<WorkspaceTask, "assignedBy">): boolean =>
-  task.assignedBy !== undefined;
-
 /** The tasks a team's board shows, one per card. Every count of a team's tasks counts these. */
 export function boardTasks<
   T extends Pick<WorkspaceTask, "id" | "supersedes" | "card" | "assignedBy">,
 >(tasks: ReadonlyArray<T>): ReadonlyArray<T> {
   return onePerCard(latestTakeovers(tasks.filter(isHandedOut)));
-}
-
-/**
- * The tasks on a card that decide where it stands and what it is called: the work handed out for
- * it, as boardTasks counts it. Other turns carry its number too, and decide only when it has none.
- */
-export function cardWork<T extends Pick<WorkspaceTask, "assignedBy">>(
-  onCard: ReadonlyArray<T>,
-): ReadonlyArray<T> {
-  const handedOut = onCard.filter(isHandedOut);
-  return handedOut.length > 0 ? handedOut : onCard;
 }
 
 /**
