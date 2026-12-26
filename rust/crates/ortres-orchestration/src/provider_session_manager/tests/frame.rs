@@ -1,6 +1,8 @@
 //! What Effect does for the manager and the TypeScript suite does not check, where it crosses the
 //! parts the other files are about.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use futures::StreamExt;
 use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
 
@@ -131,4 +133,30 @@ async fn a_failed_subscription_is_over_before_its_consumer_lets_go_of_it() {
     settle().await;
     assert!(drained.is_open());
     assert_eq!(events.next().await, None);
+}
+
+#[tokio::test]
+async fn a_panic_in_the_close_of_an_adapter_still_ends_its_session() {
+    let closes = Arc::new(AtomicBool::new(false));
+    let world = LayerTest {
+        idle_timeout_ms: Some(60_000),
+        before_close: Some(hook({
+            let closes = Arc::clone(&closes);
+            move || {
+                closes.store(true, Ordering::SeqCst);
+                async { panic!("the adapter broke") }
+            }
+        })),
+        ..LayerTest::default()
+    }
+    .build();
+    let session = world.create_thread("thread-1").await;
+    // A run holds on to its session.
+    let _runtime = world.open("thread-1", &session).await;
+    let error = world.close(&session).await.unwrap_err();
+    assert_eq!(error.tag(), "ProviderSessionCloseError");
+    assert!(closes.load(Ordering::SeqCst));
+    settle().await;
+    assert_eq!(world.provider.state().close_count, 1);
+    assert_eq!(world.provider.event_streams_ended.poll(), Some(session));
 }

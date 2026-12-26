@@ -345,6 +345,9 @@ impl ProviderAdapterV2SessionRuntime for FakeSession {
                 reached.open();
                 std::future::pending::<()>().await;
             }
+            if let Some(before_close) = &scope.provider.options.before_close {
+                before_close().await;
+            }
             scope.end();
         }))
     }

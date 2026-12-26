@@ -90,6 +90,8 @@ pub(super) struct LayerTest {
     pub(super) background_tasks_outlive_process: bool,
     /// `hangSessionScopeClose`; opened once the close hangs.
     pub(super) hang_session_scope_close: Option<Latch>,
+    /// Runs when a session's scope closes, before its process ends.
+    pub(super) before_close: Option<Hook<()>>,
     pub(super) start_turn: Option<Hook<AdapterResult<()>>>,
     pub(super) interrupt_turn: Option<Hook<()>>,
     pub(super) before_unload: Option<Hook<()>>,

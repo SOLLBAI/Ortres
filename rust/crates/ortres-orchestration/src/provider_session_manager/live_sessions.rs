@@ -144,14 +144,12 @@ impl SessionRuntime {
     /// `Scope.close(entry.scope)`: ends the provider, then lets the event pump stop, which has
     /// drained the shutdown events by then.
     pub(super) async fn close(&self) {
+        let _ended = SessionEnd(self);
         let closing = self.with(|runtime| runtime.close()).flatten();
         if let Some(closing) = closing {
             closing.await;
         }
         self.provider_session();
-        let runtime = lock(&self.runtime).take();
-        drop(runtime);
-        self.closed.send_replace(true);
     }
 
     /// `Deferred.await(sessionClosed)`.
@@ -160,6 +158,18 @@ impl SessionRuntime {
         async move {
             let _ = closed.wait_for(|closed| *closed).await;
         }
+    }
+}
+
+/// The rest of a session's `close`, also when the adapter's own clean-up panics: a run can still
+/// hold the session, and the event pump waits for the end.
+struct SessionEnd<'a>(&'a SessionRuntime);
+
+impl Drop for SessionEnd<'_> {
+    fn drop(&mut self) {
+        let runtime = lock(&self.0.runtime).take();
+        drop(runtime);
+        self.0.closed.send_replace(true);
     }
 }
 
