@@ -7,6 +7,8 @@ use crate::command_policy::CommandPolicyCapabilityUnsupportedError;
 mod cancel_stale_question_wakes;
 mod fail_queued_run_start;
 mod queue_resume;
+#[cfg(test)]
+pub(super) mod queued;
 pub(crate) mod queued_run_cancel;
 mod release_unattended_holds;
 mod requeue_unread_steers;

@@ -207,6 +207,7 @@ mod non_blocking_spawner;
 mod older_settled;
 mod orchestration_get_native_child_work;
 mod orchestration_get_worktree_thread_ids;
+mod orchestration_subscribe_prompt_suggestion;
 mod orchestration_worker_schedule;
 #[cfg(test)]
 mod orchestration_writes;
@@ -334,6 +335,8 @@ mod provider {
     pub mod model_manifest;
     #[path = "project_settings_override_sweep.rs"]
     pub mod project_settings_override_sweep;
+    #[path = "provider_auth_service.rs"]
+    pub mod provider_auth_service;
     #[path = "provider_compatibility.rs"]
     pub mod provider_compatibility;
     pub mod provider_credential_store;
