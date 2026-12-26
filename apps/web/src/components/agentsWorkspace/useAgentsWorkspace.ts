@@ -145,6 +145,7 @@ import {
 import { teamWorkflowLockReasonForGroup } from "./workflowLock";
 import {
   applyQueueOps,
+  isWaitingInQueue,
   managerWakes,
   queueDispatch,
   requestsToRetry,
@@ -498,6 +499,8 @@ export function useAgentsWorkspace(input: {
   const interruptThreadTurnRef = useRef(interruptThreadTurn);
   // The latest queue dispatch, for callbacks declared before it (a member's Resume).
   const dispatchQueueRef = useRef<(groupId: string) => void>(() => undefined);
+  // The latest idle check, for hand-offs and take-overs that got no lease.
+  const wakeIdleManagerRef = useRef<(groupId: string) => void>(() => undefined);
   // The latest release of a team held since the app started (see teamStartupHold).
   const releaseTeamRef = useRef<(groupId: string) => void>(() => undefined);
   // The latest settle, for runs a manager's cancel ends from inside a settle.
@@ -2058,7 +2061,9 @@ export function useAgentsWorkspace(input: {
       }
       holdFollowUp(groupId, () => {
         void sendGroupRequest({ ...takeover, hidden: true, takeover: true }).then((sent) => {
-          if (!sent) defer();
+          if (sent) return;
+          defer();
+          wakeIdleManagerRef.current(groupId);
         });
       });
     },
@@ -2097,6 +2102,7 @@ export function useAgentsWorkspace(input: {
         },
         { workSoFar: "", happened: "did not get its task: its session could not start" },
       );
+      wakeIdleManagerRef.current(input.groupId);
     },
     [passOnStoppedWork, sendGroupRequest],
   );
@@ -3045,8 +3051,13 @@ export function useAgentsWorkspace(input: {
           }),
         );
       }
-      // The request now has its one final answer; no other client may settle it again.
-      void releaseGroupRequest(requestId, true);
+      // Only a request whose session refused to start ends with neither a run status nor a failure.
+      const refused =
+        !outcome.succeeded && outcome.status === undefined && outcome.failure === undefined;
+      // The request now has its one final answer; no other client may settle it again. A refused
+      // start may have gone through all the same: its lease runs out by itself, so a late answer
+      // still counts, and nobody can start the same request again meanwhile.
+      if (!refused) void releaseGroupRequest(requestId, true);
       for (const staleId of staleRunningIds) void releaseGroupRequest(staleId, true);
       const request = (next.groupRequests ?? []).find((candidate) => candidate.id === requestId);
       if (request === undefined) return;
@@ -3065,6 +3076,7 @@ export function useAgentsWorkspace(input: {
         group: requestGroup,
       });
       if (completion !== null) publishWorkspaceCompletion(completion);
+      let refreshed: Promise<void> | undefined;
       if (
         requestGroup !== undefined &&
         (request.agentId === requestGroup.deputyId || request.agentId === requestGroup.leaderId)
@@ -3077,15 +3089,15 @@ export function useAgentsWorkspace(input: {
           (message) => message.workflowApplied === true && !before.has(message),
         );
         const code = applied === undefined ? null : extractMermaidBlock(applied.text);
-        // Cards it just handed out or removed are still on the server copy: they must not come
-        // back to To do and be handed out a second time.
+        // Cards it just handed out or removed still wait on the server copy: they must not come
+        // back to To do and be handed out a second time. One another tab started meanwhile stays.
         const left = new Set(next.tasks.map((task) => task.id));
         const gone = new Set(current.tasks.flatMap((task) => (left.has(task.id) ? [] : [task.id])));
-        void refreshFromServer(
+        refreshed = refreshFromServer(
           (merged) => {
             const kept = {
               ...merged,
-              tasks: merged.tasks.filter((task) => !gone.has(task.id)),
+              tasks: merged.tasks.filter((task) => !(gone.has(task.id) && isWaitingInQueue(task))),
             };
             return code !== null && teamWorkflowLockReasonForGroup(kept, request.groupId) === null
               ? applyMermaidWorkflow(kept, {
@@ -3143,15 +3155,16 @@ export function useAgentsWorkspace(input: {
       // Not when the user stopped it; the next run that ends sends them.
       if (request.stopRequested !== true) readWaitingTurns(request.groupId, request.agentId);
       if (!outcome.succeeded) {
-        // Only a request whose session refused to start ends with neither a run status nor a failure.
-        const refused = outcome.status === undefined && outcome.failure === undefined;
         passOnStoppedWork(request, {
           workSoFar: refused ? "" : (outcome.workSoFar ?? outcome.text),
           failure: outcome.failure,
           happened: refused ? `did not start its task: ${outcome.text.slice(0, 300)}` : undefined,
         });
       }
-      wakeIdleManager(request.groupId);
+      // After a manager's turn, only once what its tools wrote is here, such as a plan that waits
+      // for the user's approval.
+      if (refreshed === undefined) wakeIdleManager(request.groupId);
+      else void refreshed.finally(() => wakeIdleManager(request.groupId));
     },
     [
       dispatchQueue,
@@ -3179,6 +3192,9 @@ export function useAgentsWorkspace(input: {
   useEffect(() => {
     dispatchQueueRef.current = dispatchQueue;
   }, [dispatchQueue]);
+  useEffect(() => {
+    wakeIdleManagerRef.current = wakeIdleManager;
+  }, [wakeIdleManager]);
 
   const retireOrphanedGroupRequest = useCallback(
     (requestId: string) => {

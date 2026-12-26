@@ -13,6 +13,7 @@ import {
   waitsForHand,
 } from "./taskQueue";
 import { isGroupDeleted } from "./teamDeletion";
+import { TEAM_CARD_RETURNED_REASON } from "./teamReturn";
 import type { AgentsWorkspaceState, WorkspaceGroup, WorkspaceGroupRequest } from "./types";
 
 const IDLE_WAKE = "idle-wake-";
@@ -27,7 +28,10 @@ function userWroteAt(state: AgentsWorkspaceState, groupId: string): string {
   return message?.at ?? "";
 }
 
-/** Whether the user stopped this agent's latest work and has not written in the chat since. */
+/**
+ * Whether the user stopped this agent's latest work, or took its card back, and has not written in
+ * the chat since. Both a Return and a manager's cancel set `cancelledBy`; its reason tells them apart.
+ */
 function userStopStands(
   state: AgentsWorkspaceState,
   agentId: string,
@@ -35,7 +39,9 @@ function userStopStands(
   wroteAt: string,
 ): boolean {
   const request = requests.findLast((candidate) => candidate.agentId === agentId);
-  if (request?.stopRequested !== true || request.cancelledBy !== undefined) return false;
+  if (request?.stopRequested !== true) return false;
+  const reason = request.cancelledBy?.reason;
+  if (reason !== undefined && reason !== TEAM_CARD_RETURNED_REASON) return false;
   const task = latestTaskOf(state.tasks, agentId);
   return task?.status === "stopped" && wroteAt < (task.finishedAt ?? request.createdAt);
 }
@@ -56,13 +62,16 @@ export function teamStandsIdle(
   const requests = (state.groupRequests ?? []).filter((request) => request.groupId === group.id);
   if (requests.some((request) => request.status === "running")) return false;
   if (team.some((agent) => starting.has(agent.id))) return false;
+  // Another tab's runs are not in this one's state, but the tasks they work on are.
+  if (team.some((agent) => agent !== manager && memberHasWorkOut(state, agent.id))) return false;
   if (pendingBatches(state).some((batch) => batch.groupId === group.id)) return false;
   if ((state.proposals ?? []).some((proposal) => team.some(({ id }) => id === proposal.createdBy)))
     return false;
   const last = requests.findLast((request) => request.agentId === manager.id);
   // A failed run would fail again, and past the hand-off limit the chain waits for the user.
   if (last?.status === "failed") return false;
-  if ((last?.depth ?? 0) + 1 > managerSettings(group).handoffLimit) return false;
+  const depth = Math.max(last?.depth ?? 0, requests.at(-1)?.depth ?? 0);
+  if (depth + 1 > managerSettings(group).handoffLimit) return false;
   const wroteAt = userWroteAt(state, group.id);
   return !team.some((agent) => userStopStands(state, agent.id, requests, wroteAt));
 }
@@ -80,10 +89,10 @@ function idleWakeId(groupId: string, taskIds: ReadonlyArray<string>): string {
 }
 
 /**
- * The turn that has a manager hand out the cards it left in To do while its whole team stands
- * idle (see teamStandsIdle), or null. Two rules keep it from going round, both read from the
- * saved requests so they hold after a reload and in another tab: one wake per set of open cards,
- * and none after a wake until the user wrote or a member finished work.
+ * The turn that has a manager hand out the cards it left in To do while its team stands idle, or
+ * null. It cannot go round: one wake per set of open cards, none after a wake until a member
+ * completed a card, and, since a manager can add a card for each one done, no more wakes per user
+ * message than the team's rounds.
  */
 export function idleManagerTurn(
   state: AgentsWorkspaceState,
@@ -124,20 +133,23 @@ export function idleManagerTurn(
   );
   const requests = (state.groupRequests ?? []).filter((request) => request.groupId === group.id);
   if (requests.some((request) => request.id === requestId)) return null;
-  const lastWake = requests.findLast((request) => request.id.startsWith(IDLE_WAKE));
-  if (
-    lastWake !== undefined &&
-    !letGo &&
-    userWroteAt(state, group.id) <= lastWake.createdAt &&
-    !requests.some(
-      (request) =>
-        request.agentId !== managerId &&
-        request.handoffTaskId !== undefined &&
-        request.status === "done" &&
-        request.createdAt >= lastWake.createdAt,
-    )
-  ) {
-    return null;
+  const wroteAt = userWroteAt(state, group.id);
+  const wakes = requests.filter(
+    (request) => request.id.startsWith(IDLE_WAKE) && request.createdAt >= wroteAt,
+  );
+  const lastWake = wakes.at(-1);
+  if (lastWake !== undefined && !letGo) {
+    if (wakes.length >= managerSettings(group).handoffLimit) return null;
+    const memberIds = new Set(members.map((member) => member.id));
+    const cardDone = state.tasks.some(
+      (task) =>
+        memberIds.has(task.agentId) &&
+        task.assignedBy !== undefined &&
+        task.takeover !== true &&
+        task.status === "completed" &&
+        (task.finishedAt ?? "") >= lastWake.createdAt,
+    );
+    if (!cardDone) return null;
   }
 
   const names = (ids: ReadonlyArray<string>) =>

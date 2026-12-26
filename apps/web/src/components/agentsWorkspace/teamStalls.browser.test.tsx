@@ -10,6 +10,7 @@ import type {
   WorkspaceAgent,
   WorkspaceGroup,
   WorkspaceGroupRequest,
+  WorkspaceMessage,
   WorkspaceTask,
 } from "./types";
 import { useAgentsWorkspace } from "./useAgentsWorkspace";
@@ -19,6 +20,7 @@ const mock = vi.hoisted(() => ({
   saveTeamWorkspace: vi.fn(),
   startTurn: vi.fn(),
   claimTeamWorkspaceRequest: vi.fn(),
+  releaseTeamWorkspaceRequest: vi.fn(),
   otherCommand: vi.fn(),
 }));
 
@@ -153,31 +155,51 @@ const newClaims = () =>
     .map((call) => (call[0] as { input: { requestId: string; ttlMs?: number } }).input)
     .filter((input) => input.ttlMs === undefined)
     .map((input) => input.requestId);
-/** Refuses the next new request its lease, on both tries. */
-function refuseNextClaim() {
-  let left = 2;
+/** Refuses the next `left` tries for a lease; a new request tries twice. */
+function refuseClaims(left: number) {
   mock.claimTeamWorkspaceRequest.mockImplementation(async (call: { input: { ttlMs?: number } }) => {
     if (call.input.ttlMs !== undefined || left === 0) {
       return { _tag: "Success", value: { claimed: true } };
     }
     left -= 1;
-    return refusedStart("The server restarted");
+    return refused("The server restarted");
   });
 }
-const refusedStart = (reason: string) => ({
+const refused = (reason: string) => ({
   _tag: "Failure",
   cause: Cause.fail(new Error(reason)),
 });
 
+/** The server copy: it keeps what was saved last and refuses a save made over an older one. */
+function startServer(initial: string) {
+  resetMocks();
+  let stored = initial;
+  let revision = 1;
+  mock.getTeamWorkspace.mockImplementation(async () => ({
+    _tag: "Success",
+    value: { state: stored, revision, olderMessages: [] },
+  }));
+  mock.saveTeamWorkspace.mockImplementation(
+    async (call: { input: { state: string; revision?: number } }) => {
+      if (call.input.revision !== revision) return refused("The revision is out of date.");
+      stored = call.input.state;
+      revision += 1;
+      return { _tag: "Success", value: { revision } };
+    },
+  );
+}
+
 /** Opens a team that was already let go this session, unless it is `held`. */
 async function openTeam(input: {
   readonly projectId: string;
+  readonly messages?: ReadonlyArray<WorkspaceMessage>;
   readonly tasks: ReadonlyArray<WorkspaceTask>;
   readonly requests: ReadonlyArray<WorkspaceGroupRequest>;
   readonly group?: Partial<WorkspaceGroup>;
   readonly held?: boolean;
+  /** Another tab on the server copy the last opened one uses; its team is not set up again. */
+  readonly sameServer?: boolean;
 }) {
-  resetMocks();
   const state = {
     version: 1,
     projectId: input.projectId,
@@ -185,22 +207,13 @@ async function openTeam(input: {
     edges: [],
     groups: [{ ...group, ...input.group }],
     tasks: input.tasks,
-    messages: { team: [] },
+    messages: { team: input.messages ?? [] },
     events: [],
     viewport: { x: 0, y: 0, zoom: 1 },
     groupRequests: input.requests,
     updatedAt: AT,
   } as unknown as AgentsWorkspaceState;
-  // The server keeps what was saved last, as the real one does.
-  let stored = JSON.stringify(state);
-  mock.getTeamWorkspace.mockImplementation(async () => ({
-    _tag: "Success",
-    value: { state: stored, olderMessages: [] },
-  }));
-  mock.saveTeamWorkspace.mockImplementation(async (call: { input: { state: string } }) => {
-    stored = call.input.state;
-    return { _tag: "Success", value: {} };
-  });
+  if (input.sameServer !== true) startServer(JSON.stringify(state));
   if (input.held !== true) {
     teamStartupHold.release(startupHoldScope("env", input.projectId), "team");
   }
@@ -246,32 +259,61 @@ async function openTeam(input: {
       ...(request.turnMessageId === undefined ? {} : { turnMessageId: request.turnMessageId }),
     });
   };
-  return { screen, api, answer };
+  /** What the manager's MCP tools, or another tab, write into the server copy meanwhile. */
+  const changeServerCopy = (change: (doc: AgentsWorkspaceState) => AgentsWorkspaceState) => {
+    const read = mock.getTeamWorkspace.getMockImplementation()!;
+    mock.getTeamWorkspace.mockImplementation(async () => {
+      const result = (await read()) as { value: { state: string } };
+      const doc = change(JSON.parse(result.value.state) as AgentsWorkspaceState);
+      return { ...result, value: { ...result.value, state: JSON.stringify(doc) } };
+    });
+  };
+  return { screen, api, answer, changeServerCopy };
 }
 
-/** What each turn started so far was sent, for one agent's session. */
-const turnsOf = (agentId: string) =>
+const startedTurns = (agentId: string) =>
   mock.startTurn.mock.calls
-    .map((call) => call[0] as { input: { threadId: string; message: { text: string } } })
+    .map(
+      (call) =>
+        call[0] as { input: { threadId: string; message: { messageId: string; text: string } } },
+    )
     .filter((call) => call.input.threadId === `thread-${agentId}`)
-    .map((call) => call.input.message.text);
+    .map((call) => call.input.message);
+/** What each turn started so far was sent, for one agent's session. */
+const turnsOf = (agentId: string) => startedTurns(agentId).map((message) => message.text);
 
 const isWorking = (state: AgentsWorkspaceState, agentId: string) =>
   (state.groupRequests ?? []).some(
     (request) => request.agentId === agentId && request.status === "running",
   );
 type Team = Awaited<ReturnType<typeof openTeam>>;
-/** Waits until the manager's turn number `count` was sent and runs. */
-async function managerTurn(team: Team, count: number) {
-  await vi.waitFor(() => expect(turnsOf("lead")).toHaveLength(count));
-  await vi.waitFor(() => expect(isWorking(team.api().state, "lead")).toBe(true));
+/** Waits until turn number `count` was sent to an agent and the rendered state shows it running. */
+async function turnRuns(team: Team, agentId: string, count: number) {
+  await vi.waitFor(() => expect(turnsOf(agentId)).toHaveLength(count));
+  const { messageId } = startedTurns(agentId).at(-1)!;
+  await vi.waitFor(() =>
+    expect(
+      team
+        .api()
+        .state.groupRequests!.some(
+          (request) => request.turnMessageId === messageId && request.status === "running",
+        ),
+    ).toBe(true),
+  );
 }
-/** Runs `end`, which must start no turn: a turn claims its request before anything else. */
-function quietly(end: () => void) {
+const managerTurn = (team: Team, count: number) => turnRuns(team, "lead", count);
+/**
+ * Runs `end`, which must start no turn: a turn claims its request before anything else. A manager's
+ * end reads the server copy first; saving waits behind that read.
+ */
+async function quietly(team: Team, end: () => void) {
   const before = newClaims().length;
   end();
+  await team.api().saveNow();
   expect(newClaims()).toHaveLength(before);
 }
+const idleWakes = () =>
+  turnsOf("lead").filter((text) => text.includes("[Nobody in the team is working"));
 
 it("wakes the manager with the reason when a member's session cannot start", async () => {
   const team = await openTeam({
@@ -280,7 +322,7 @@ it("wakes the manager with the reason when a member's session cannot start", asy
     requests: [running("lead")],
   });
   await using _screen = team.screen;
-  mock.startTurn.mockResolvedValueOnce(refusedStart("spawn kilo ENOENT"));
+  mock.startTurn.mockResolvedValueOnce(refused("spawn kilo ENOENT"));
   team.answer("lead", { sends: [handOut(1, "Dev")] });
   await vi.waitFor(() => expect(turnsOf("lead")).toHaveLength(1));
   expect(turnsOf("lead")[0]).toContain("@Dev");
@@ -295,7 +337,7 @@ it("wakes the manager when a hand-off never got its lease", async () => {
     requests: [running("lead")],
   });
   await using _screen = team.screen;
-  refuseNextClaim();
+  refuseClaims(2);
   team.answer("lead", { sends: [handOut(1, "Dev")] });
   await vi.waitFor(() => expect(turnsOf("lead")).toHaveLength(1));
   expect(turnsOf("lead")[0]).toContain("Fix login");
@@ -376,14 +418,14 @@ it("stops at the hand-off limit when a member can never start", async () => {
   mock.startTurn.mockImplementation(async (call: { input: { threadId: string } }) =>
     call.input.threadId === "thread-lead"
       ? { _tag: "Success", value: {} }
-      : refusedStart("spawn kilo ENOENT"),
+      : refused("spawn kilo ENOENT"),
   );
   // The team's limit is 6 hand-offs: three rounds of handing out and taking back.
   for (let round = 1; round <= 3; round += 1) {
     team.answer("lead", { sends: [handOut(1, "Dev")] });
     await managerTurn(team, round);
   }
-  quietly(() => team.answer("lead", { sends: [handOut(1, "Dev")] }));
+  await quietly(team, () => team.answer("lead", { sends: [handOut(1, "Dev")] }));
 });
 
 it("keeps a take-over that could not be sent for the manager's next turn", async () => {
@@ -396,7 +438,7 @@ it("keeps a take-over that could not be sent for the manager's next turn", async
     ],
   });
   await using _screen = team.screen;
-  refuseNextClaim();
+  refuseClaims(2);
   team.api().retireOrphanedGroupRequest("req-dev");
   await vi.waitFor(() => expect(newClaims()).toHaveLength(2));
   team.api().queueGroupMessage({ groupId: "team", agentId: "lead", text: "Status?" });
@@ -422,7 +464,7 @@ it("reads replies nobody woke the manager for once the last run is lost", async 
     ],
   });
   await using _screen = team.screen;
-  quietly(() => team.answer("dev", { text: "Login fixed on fix/login." }));
+  await quietly(team, () => team.answer("dev", { text: "Login fixed on fix/login." }));
   team.api().retireOrphanedGroupRequest("req-qa");
   await vi.waitFor(() => expect(turnsOf("lead")).toHaveLength(1));
   expect(turnsOf("lead")[0]).toContain("Login fixed on fix/login.");
@@ -437,7 +479,7 @@ it("wakes a manager that adds a card in every wake only once", async () => {
   await using _screen = team.screen;
   team.answer("lead", { text: "One card is ready." });
   await managerTurn(team, 1);
-  quietly(() =>
+  await quietly(team, () =>
     team.answer("lead", {
       text: "Added one more.",
       queueOps: [{ kind: "add", key: "extra", task: "Write docs" }],
@@ -451,11 +493,11 @@ it("wakes a manager that adds a card in every wake only once", async () => {
   team.answer("lead", { text: "Ten o'clock." });
   await managerTurn(team, 3);
   expect(turnsOf("lead")[2]).toContain("Write docs");
-  quietly(() => team.answer("lead", { text: "Nothing to hand out." }));
+  await quietly(team, () => team.answer("lead", { text: "Nothing to hand out." }));
   // Another question about something else, with the same cards open, sets off nothing.
   team.api().queueGroupMessage({ groupId: "team", agentId: "lead", text: "And the date?" });
   await managerTurn(team, 4);
-  quietly(() => team.answer("lead", { text: "The first." }));
+  await quietly(team, () => team.answer("lead", { text: "The first." }));
 });
 
 it("sends one wake when two tabs see the manager's turn end", async () => {
@@ -466,7 +508,7 @@ it("sends one wake when two tabs see the manager's turn end", async () => {
   };
   const first = await openTeam(input);
   await using _first = first.screen;
-  const second = await openTeam(input);
+  const second = await openTeam({ ...input, sameServer: true });
   await using _second = second.screen;
   // One lease per request, as the server gives them out.
   const owners = new Map<string, string>();
@@ -497,7 +539,7 @@ it("stays quiet when the user stopped a member, until the user writes again", as
   });
   await using _screen = team.screen;
   await team.api().stopGroupRequest("req-dev");
-  quietly(() =>
+  await quietly(team, () =>
     team.answer("dev", { succeeded: false, status: "interrupted", workSoFar: "half done" }),
   );
   team.api().queueGroupMessage({ groupId: "team", agentId: "lead", text: "Go on without Dev." });
@@ -528,4 +570,377 @@ it("wakes the manager again for the cards left after a member it put to work is 
   await managerTurn(team, 3);
   expect(turnsOf("lead")[2]).toContain("#2 Write tests");
   expect(turnsOf("lead")[2]).not.toContain("Fix login");
+});
+
+it("stays quiet when the user takes a running card back, until the user writes", async () => {
+  const team = await openTeam({
+    projectId: "stall-user-return",
+    tasks: [handed("dev", 1, "Fix login")],
+    requests: [
+      { ...running("lead"), status: "done" },
+      running("dev", { handoffTaskId: "task-dev", depth: 1 }),
+    ],
+  });
+  await using _screen = team.screen;
+  team.api().returnTeamCard("task-dev");
+  await quietly(team, () =>
+    team.answer("dev", { succeeded: false, status: "interrupted", workSoFar: "half done" }),
+  );
+  await vi.waitFor(() =>
+    expect(queuedTasks(team.api().state.tasks, "team").map((task) => task.card)).toEqual([1]),
+  );
+  team.api().queueGroupMessage({ groupId: "team", agentId: "lead", text: "Dev may go on." });
+  await managerTurn(team, 1);
+  team.answer("lead", { text: "OK." });
+  await managerTurn(team, 2);
+  expect(idleWakes()[0]).toContain("#1 Fix login");
+});
+
+/**
+ * Plays the manager and Dev for up to 8 rounds: each wake hands the first card to Dev, who ends
+ * with `dev`, and the manager, told so, ends with `manager`. Returns how many rounds it went.
+ */
+async function playRounds(
+  team: Team,
+  dev: Parameters<Team["answer"]>[1],
+  manager: (round: number) => Parameters<Team["answer"]>[1],
+): Promise<number> {
+  team.answer("lead", { text: "One card is ready." });
+  let turns = 1;
+  for (let round = 1; round <= 8; round += 1) {
+    await managerTurn(team, turns);
+    const [next] = queuedTasks(team.api().state.tasks, "team");
+    team.answer("lead", { sends: [handOut(next!.card!, "Dev")] });
+    await turnRuns(team, "dev", round);
+    team.answer("dev", dev);
+    await managerTurn(team, turns + 1);
+    turns += 2;
+    const claims = newClaims().length;
+    team.answer("lead", manager(round));
+    await team.api().saveNow();
+    if (newClaims().length === claims) return round;
+  }
+  return 8;
+}
+
+it.each([
+  ["answers nothing", { text: "Dev finished without a written answer.", unanswered: true }],
+  ["is blocked", { text: "No access.", mark: { status: "blocked" as const } }],
+])(
+  "ends the circle of a member that %s and a manager that takes the card back",
+  async (name, outcome) => {
+    const team = await openTeam({
+      projectId: `stall-circle-${name}`,
+      tasks: [card(1, "Fix login")],
+      requests: [running("lead")],
+    });
+    await using _screen = team.screen;
+    const rounds = await playRounds(team, outcome, () => ({
+      text: "Taken back.",
+      returns: [{ cards: [1], reason: "no answer" }],
+    }));
+    expect(rounds).toBe(1);
+    expect(idleWakes()).toHaveLength(1);
+  },
+);
+
+it("stops waking a manager that adds a card for every one that is done", async () => {
+  const team = await openTeam({
+    projectId: "stall-endless-cards",
+    group: { handoffLimit: 3 },
+    tasks: [card(1, "Check the login")],
+    requests: [running("lead")],
+  });
+  await using _screen = team.screen;
+  const rounds = await playRounds(team, { text: "Checked." }, (round) => ({
+    text: "One more check.",
+    queueOps: [{ kind: "add", key: `again-${round}`, task: `Check the login again ${round}` }],
+  }));
+  // The team's own limit on the rounds one user message may start.
+  expect(rounds).toBe(3);
+  expect(idleWakes()).toHaveLength(3);
+});
+
+it("does not wake the manager in a tab that sees a member at work for another tab", async () => {
+  const tasks = [card(1, "Fix login"), card(2, "Write tests")];
+  const first = await openTeam({
+    projectId: "stall-other-tab",
+    tasks,
+    requests: [running("lead")],
+  });
+  await using _first = first.screen;
+  const second = await openTeam({
+    projectId: "stall-other-tab",
+    sameServer: true,
+    tasks,
+    requests: [running("lead")],
+  });
+  await using _second = second.screen;
+  first.answer("lead", { sends: [handOut(1, "Dev")] });
+  await vi.waitFor(() => expect(isWorking(first.api().state, "dev")).toBe(true));
+  await first.api().saveNow();
+  second.api().queueGroupMessage({ groupId: "team", agentId: "lead", text: "What time is it?" });
+  await managerTurn(second, 1);
+  // The second tab's save meets a newer server copy: it takes in Dev's task, but not its run.
+  await second.api().saveNow();
+  await vi.waitFor(() =>
+    expect(
+      second.api().state.tasks.some((task) => task.agentId === "dev" && task.status === "running"),
+    ).toBe(true),
+  );
+  expect(isWorking(second.api().state, "dev")).toBe(false);
+  await quietly(second, () => second.answer("lead", { text: "Ten." }));
+});
+
+it("wakes the manager for the other cards when a hand-off got no lease and nobody takes over", async () => {
+  const team = await openTeam({
+    projectId: "stall-no-lease-no-takeover",
+    group: { takeOverStopped: false },
+    tasks: [card(1, "Fix login"), card(2, "Write tests")],
+    requests: [running("lead")],
+  });
+  await using _screen = team.screen;
+  refuseClaims(2);
+  team.answer("lead", { sends: [handOut(1, "Dev")] });
+  await managerTurn(team, 1);
+  expect(idleWakes()[0]).toContain("#2 Write tests");
+  expect(idleWakes()[0]).not.toContain("Fix login");
+});
+
+it("wakes the manager for the other cards when its take-over got no lease either", async () => {
+  const team = await openTeam({
+    projectId: "stall-no-lease-twice",
+    tasks: [card(1, "Fix login"), card(2, "Write tests")],
+    requests: [running("lead")],
+  });
+  await using _screen = team.screen;
+  refuseClaims(4);
+  team.answer("lead", { sends: [handOut(1, "Dev")] });
+  await managerTurn(team, 1);
+  expect(idleWakes()[0]).toContain("#2 Write tests");
+  team.answer("lead", { text: "Noted." });
+  await managerTurn(team, 2);
+  expect(turnsOf("lead")[1]).toContain("did not get its task");
+});
+
+it("does not start over once a chain of refused hand-offs reached the limit", async () => {
+  const team = await openTeam({
+    projectId: "stall-limit-reached",
+    group: { handoffLimit: 3 },
+    tasks: [card(1, "Fix login"), card(2, "Write tests")],
+    requests: [running("lead")],
+  });
+  await using _screen = team.screen;
+  mock.startTurn.mockImplementation(async (call: { input: { threadId: string } }) =>
+    call.input.threadId === "thread-lead"
+      ? { _tag: "Success", value: {} }
+      : refused("spawn kilo ENOENT"),
+  );
+  team.answer("lead", { sends: [handOut(1, "Dev")] });
+  await managerTurn(team, 1);
+  team.answer("lead", { sends: [handOut(1, "Dev")] });
+  // Dev's second start is the third hand-off: nothing follows, though card #2 is open.
+  const failedStarts = () =>
+    team
+      .api()
+      .state.groupRequests!.filter(
+        (request) => request.agentId === "dev" && request.status === "failed",
+      );
+  await vi.waitFor(() => expect(failedStarts()).toHaveLength(2));
+  await quietly(team, () => undefined);
+  expect(turnsOf("lead")).toHaveLength(1);
+  expect(isWorking(team.api().state, "lead")).toBe(false);
+});
+
+it.each([
+  [
+    "failed",
+    (team: Team) =>
+      team.answer("dev", {
+        succeeded: false,
+        status: "failed",
+        failure: { class: "provider_error", code: null, message: "The model was rejected" },
+      }),
+  ],
+  ["was lost", (team: Team) => team.api().retireOrphanedGroupRequest("req-dev")],
+])("leaves a paused manager alone when a member's run %s", async (name, end) => {
+  const team = await openTeam({
+    projectId: `stall-paused-${name}`,
+    group: { retryStopped: 0 },
+    tasks: [handed("dev", 1, "Fix login"), card(2, "Write tests")],
+    requests: [
+      { ...running("lead"), status: "done" },
+      running("dev", { handoffTaskId: "task-dev", depth: 1 }),
+    ],
+  });
+  await using _screen = team.screen;
+  const manager = () => team.api().state.agents.find((member) => member.id === "lead");
+  team.api().updateAgent("lead", { pausedByUser: true });
+  await quietly(team, () => end(team));
+  await vi.waitFor(() => expect(isWorking(team.api().state, "dev")).toBe(false));
+  expect(manager()?.pausedByUser).toBe(true);
+});
+
+it("keeps a card that another tab started when the manager's turn took it out of To do", async () => {
+  const team = await openTeam({
+    projectId: "stall-started-elsewhere",
+    tasks: [card(1, "Fix login"), card(2, "Write tests")],
+    requests: [running("lead")],
+  });
+  await using _screen = team.screen;
+  team.changeServerCopy((doc) => ({
+    ...doc,
+    tasks: doc.tasks.map((task) =>
+      task.id === "card-1" ? { ...task, agentId: "qa", status: "running" as const } : task,
+    ),
+  }));
+  team.answer("lead", {
+    text: "Dropped.",
+    queueOps: [
+      { kind: "remove", key: "k1" },
+      { kind: "remove", key: "k2" },
+    ],
+  });
+  await team.api().saveNow();
+  await vi.waitFor(() =>
+    expect(team.api().state.tasks.map((task) => [task.id, task.agentId, task.status])).toEqual([
+      ["card-1", "qa", "running"],
+    ]),
+  );
+});
+
+it("takes a late answer of a start that was refused", async () => {
+  const team = await openTeam({
+    projectId: "stall-late-answer",
+    tasks: [card(1, "Fix login")],
+    requests: [running("lead")],
+  });
+  await using _screen = team.screen;
+  const settled = new Set<string>();
+  mock.releaseTeamWorkspaceRequest.mockImplementation(
+    async (call: { input: { requestId: string; settled: boolean } }) => {
+      if (call.input.settled) settled.add(call.input.requestId);
+      return { _tag: "Success", value: { released: true } };
+    },
+  );
+  mock.claimTeamWorkspaceRequest.mockImplementation(
+    async (call: { input: { requestId: string } }) => ({
+      _tag: "Success",
+      value: { claimed: !settled.has(call.input.requestId) },
+    }),
+  );
+  mock.startTurn.mockResolvedValueOnce(refused("socket closed"));
+  team.answer("lead", { sends: [handOut(1, "Dev")] });
+  await managerTurn(team, 1);
+  expect(turnsOf("lead")[0]).toContain("socket closed");
+  const dev = team.api().state.groupRequests!.find((request) => request.agentId === "dev")!;
+  expect(dev.status).toBe("failed");
+  // The start went through after all; the watcher takes the lease before it settles.
+  expect(await team.api().claimGroupRequest(dev.id)).toBe(true);
+  team.api().settleGroupSessionRequest(dev.id, {
+    succeeded: true,
+    text: "Login fixed.",
+    ...(dev.turnMessageId === undefined ? {} : { turnMessageId: dev.turnMessageId }),
+  });
+  await vi.waitFor(() =>
+    expect(team.api().state.messages.team!.map((message) => message.text)).toContain(
+      "Login fixed.",
+    ),
+  );
+  expect(team.api().state.groupRequests!.find((request) => request.id === dev.id)?.status).toBe(
+    "done",
+  );
+  expect(settled.has(dev.id)).toBe(true);
+});
+
+it("wakes the manager again for new cards once the user lets the team go", async () => {
+  const wake = (id: string) => ({
+    ...running("lead", { id, messageId: id }),
+    status: "done" as const,
+  });
+  const team = await openTeam({
+    projectId: "stall-let-go",
+    held: true,
+    tasks: [card(1, "Fix login")],
+    // It was woken before the restart, for other cards, and nothing has happened since.
+    requests: [wake("idle-wake-before")],
+  });
+  await using _screen = team.screen;
+  team.api().continueTeam("team");
+  await managerTurn(team, 1);
+  expect(idleWakes()[0]).toContain("#1 Fix login");
+  await quietly(team, () => team.answer("lead", { text: "Not yet." }));
+});
+
+it("has a member read the replies it got while its own run was lost", async () => {
+  const team = await openTeam({
+    projectId: "stall-lost-with-replies",
+    tasks: [
+      handed("dev", 1, "Fix login"),
+      {
+        ...handed("qa", 2, "Check the fix"),
+        assignedBy: "dev",
+        parentTaskId: "task-dev",
+        depth: 2,
+      },
+    ],
+    requests: [
+      { ...running("lead"), status: "done" },
+      running("dev", { handoffTaskId: "task-dev", depth: 1 }),
+      running("qa", { handoffTaskId: "task-qa", depth: 2 }),
+    ],
+  });
+  await using _screen = team.screen;
+  await quietly(team, () => team.answer("qa", { text: "The fix holds." }));
+  team.api().retireOrphanedGroupRequest("req-dev");
+  await vi.waitFor(() => expect(turnsOf("dev")).toHaveLength(1));
+  expect(turnsOf("dev")[0]).toContain("The fix holds.");
+});
+
+it("keeps the workflow a manager drew in the turn that also removed its last card", async () => {
+  const team = await openTeam({
+    projectId: "stall-workflow",
+    tasks: [card(1, "Fix login")],
+    requests: [running("lead")],
+  });
+  await using _screen = team.screen;
+  const links = () => team.api().state.edges.map((edge) => [edge.source, edge.target]);
+  team.answer("lead", {
+    text: "```mermaid\nflowchart LR\n  Manager -->|delegates| Dev\n  Dev -->|reviews| QA\n```",
+    queueOps: [{ kind: "remove", key: "k1" }],
+  });
+  await vi.waitFor(() => expect(links()).toHaveLength(2));
+  // The server copy read after the turn still has the card and no links.
+  await team.api().saveNow();
+  await vi.waitFor(() => expect(team.api().state.tasks).toEqual([]));
+  expect(links()).toEqual([
+    ["lead", "dev"],
+    ["dev", "qa"],
+  ]);
+});
+
+it("does not wake a manager whose plan waits for the user's approval", async () => {
+  const team = await openTeam({
+    projectId: "stall-plan",
+    tasks: [card(1, "Fix login")],
+    requests: [running("lead")],
+  });
+  await using _screen = team.screen;
+  // Its tool wrote the plan to the server copy; this tab reads it once the turn has ended.
+  team.changeServerCopy((doc) => ({
+    ...doc,
+    proposals: [
+      {
+        id: "plan",
+        kind: "tasks",
+        createdBy: "lead",
+        createdAt: AT,
+        summary: "Plan",
+        signature: "plan",
+        tasks: [],
+      },
+    ],
+  }));
+  await quietly(team, () => team.answer("lead", { text: "Please approve the plan." }));
+  await vi.waitFor(() => expect(team.api().state.proposals).toHaveLength(1));
 });

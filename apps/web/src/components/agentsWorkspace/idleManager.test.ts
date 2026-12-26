@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { idleManagerTurn, teamStandsIdle } from "./idleManager";
+import { TEAM_CARD_RETURNED_REASON } from "./teamReturn";
 import type {
   AgentsWorkspaceState,
   WorkspaceAgent,
@@ -102,6 +103,16 @@ describe("whether the whole team stands idle", () => {
     expect(idle(base(), team, ["someone-in-another-team"])).toBe(true);
   });
 
+  it("is not while a member has a task whose run only another tab knows", () => {
+    const tasks = (status: WorkspaceTask["status"]) => [
+      card(1),
+      task("own", { agentId: "dev", status }),
+    ];
+    expect(idle(base({ tasks: tasks("running") }))).toBe(false);
+    expect(idle(base({ tasks: tasks("queued") }))).toBe(false);
+    expect(idle(base({ tasks: tasks("failed") }))).toBe(true);
+  });
+
   it("is not while a message or an approval of the user is due", () => {
     expect(
       idle(base({ messages: { team: [wrote(2, { pending: true, recipientId: "lead" })] } })),
@@ -121,6 +132,15 @@ describe("whether the whole team stands idle", () => {
     const deep = base({ groupRequests: [request("turn", "lead", { depth: 2 })] });
     expect(idle(deep, { ...team, handoffLimit: 2 })).toBe(false);
     expect(idle(deep, { ...team, handoffLimit: 3 })).toBe(true);
+    // The hand-off after the manager's turn went deeper than the turn itself.
+    const deeper = base({
+      groupRequests: [
+        request("turn", "lead", { depth: 2 }),
+        request("run", "dev", { depth: 3, status: "failed" }),
+      ],
+    });
+    expect(idle(deeper, { ...team, handoffLimit: 3 })).toBe(false);
+    expect(idle(deeper, { ...team, handoffLimit: 4 })).toBe(true);
   });
 
   it("is not after the user stopped a member or the manager, until the user writes", () => {
@@ -143,15 +163,25 @@ describe("whether the whole team stands idle", () => {
     }
   });
 
-  it("is so after a run the manager itself cancelled", () => {
-    const cancelled = request("run", "dev", {
-      status: "stopped",
-      stopRequested: true,
-      handoffTaskId: "own",
-      cancelledBy: { agentId: "lead", reason: "" },
-    });
-    const own = task("own", { agentId: "dev", status: "stopped", finishedAt: at(5) });
-    expect(idle(base({ tasks: [card(1), own], groupRequests: [cancelled] }))).toBe(true);
+  it("is so after a run the manager cancelled, not after the user took its card back", () => {
+    const after = (reason: string) =>
+      base({
+        tasks: [
+          task("own", { agentId: "dev", status: "stopped", returned: true, finishedAt: at(5) }),
+          card(1),
+        ],
+        groupRequests: [
+          request("run", "dev", {
+            status: "stopped",
+            stopRequested: true,
+            handoffTaskId: "own",
+            cancelledBy: { agentId: "lead", reason },
+          }),
+        ],
+      });
+    expect(idle(after(""))).toBe(true);
+    expect(idle(after("wrong member"))).toBe(true);
+    expect(idle(after(TEAM_CARD_RETURNED_REASON))).toBe(false);
   });
 });
 
@@ -199,27 +229,64 @@ describe("the wake for cards left in To do", () => {
     ).toBeNull();
   });
 
-  it("does not follow a wake until the user wrote or a member finished work", () => {
-    const wakeId = turn(base())!.requestId;
-    const wake = request(wakeId, "lead", { createdAt: at(10) });
+  const wakeAt = (minute: number) =>
+    request(`idle-wake-${minute}`, "lead", { createdAt: at(minute) });
+  const done = (minute: number, extra: Partial<WorkspaceTask> = {}) =>
+    task(`done-${minute}`, {
+      agentId: "dev",
+      status: "completed",
+      finishedAt: at(minute),
+      ...extra,
+    });
+
+  it("does not follow a wake until the user wrote or a member completed a card", () => {
     const after = (
-      requests: ReadonlyArray<WorkspaceGroupRequest>,
+      tasks: ReadonlyArray<WorkspaceTask>,
       messages: ReadonlyArray<WorkspaceMessage> = [],
     ) =>
       base({
-        tasks: [card(1), card(2)],
-        groupRequests: [wake, ...requests],
+        tasks: [...tasks, card(1)],
+        groupRequests: [
+          wakeAt(10),
+          // Every run that ended normally is "done", whatever became of its card.
+          request("run", "dev", { createdAt: at(11), handoffTaskId: "done-12" }),
+        ],
         messages: { team: messages },
       });
     expect(turn(after([]))).toBeNull();
-    expect(turn(after([request("more", "lead", { createdAt: at(12) })], [wrote(9)]))).toBeNull();
-    const run = (extra: Partial<WorkspaceGroupRequest>) =>
-      request("run", "dev", { createdAt: at(11), handoffTaskId: "own", ...extra });
-    expect(turn(after([run({ status: "failed" })]))).toBeNull();
-    // An answer to a message is no finished work.
-    expect(turn(after([request("run", "dev", { createdAt: at(11) })]))).toBeNull();
-    expect(turn(after([run({})]))).not.toBeNull();
+    expect(turn(after([done(9)], [wrote(9)]))).toBeNull();
+    expect(
+      turn(after([done(12, { status: "stopped", unfinished: { kind: "unanswered" } })])),
+    ).toBeNull();
+    expect(turn(after([done(12, { status: "stopped", returned: true })]))).toBeNull();
+    expect(turn(after([done(12, { status: "failed" })]))).toBeNull();
+    // The manager's own turn, a member's take-over and an answer to a message are no finished card.
+    expect(turn(after([done(12, { agentId: "lead" })]))).toBeNull();
+    expect(turn(after([done(12, { takeover: true })]))).toBeNull();
+    const { assignedBy: _nobody, ...answered } = done(12);
+    expect(turn(after([answered]))).toBeNull();
+    expect(turn(after([done(12)]))).not.toBeNull();
     expect(turn(after([], [wrote(11)]))).not.toBeNull();
     expect(turn(after([]), true)).not.toBeNull();
+  });
+
+  it("wakes no more often per user message than the team's rounds, however many cards get done", () => {
+    const limited = { ...team, handoffLimit: 3 };
+    const after = (
+      minutes: ReadonlyArray<number>,
+      messages: ReadonlyArray<WorkspaceMessage> = [],
+    ) =>
+      idleManagerTurn(
+        base({
+          tasks: [...minutes.map((minute) => done(minute + 1)), card(1)],
+          groupRequests: minutes.map(wakeAt),
+          messages: { team: messages },
+        }),
+        limited,
+      );
+    expect(after([10, 20])).not.toBeNull();
+    expect(after([10, 20, 30])).toBeNull();
+    expect(after([10, 20, 30, 40])).toBeNull();
+    expect(after([10, 20, 30], [wrote(15)])).not.toBeNull();
   });
 });
