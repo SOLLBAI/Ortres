@@ -513,6 +513,7 @@ pub async fn create_worktree(
         home: &plan.home,
         submodules: plan.submodules.as_deref(),
         fast_checkout: plan.fast_checkout,
+        on_checked_out: None,
     };
     let lease = WriteLease::acquire(node, cwd, WriteLock::Repository)
         .await

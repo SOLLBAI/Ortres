@@ -104,7 +104,7 @@ fn is_managed_relative_path(root: &str, candidate: &str) -> bool {
 }
 
 // Match Git's symlink-following location: nearest real ancestor plus missing path components.
-fn real_location(target: &str) -> String {
+pub(crate) fn real_location(target: &str) -> String {
     match node_realpath(target) {
         Ok(real) => real,
         Err(_) => {
