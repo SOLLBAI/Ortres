@@ -54,8 +54,6 @@
 [steer] a promoted command starts as its own turn: 5 the same, then dispatchMessage: queue (message.dispatch send:plain)
 [steer] a promoted message waits until its turn runs: 3 the same, then dispatchMessage: queue (message.dispatch send:queued)
 [steer] a question that waits stops an interrupted run: 6 the same, then dispatchBackgroundWorkSettle (thread.background-work.settle thread.background-work.settle:a)
-[steer] answers a live approval: 6 the same, then dispatchRuntimeRequestRespond (runtime-request.respond runtime-request.respond:a:feedback)
-[steer] answers questions with a message: 3 the same, then dispatchRuntimeRequestRespond (runtime-request.respond runtime-request.respond:a:missing)
 [steer] edits a queued message: 3 the same, then dispatchMessage: queue (message.dispatch send:queued)
 [steer] steers a provider that keeps its tools running: 5 the same, then dispatchMessage: steer target (message.dispatch send:steer)
 [steer] steers a running turn: 4 the same, then dispatchMessage: steer target (message.dispatch send:no-session)
