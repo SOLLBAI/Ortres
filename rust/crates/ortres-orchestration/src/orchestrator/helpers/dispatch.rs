@@ -53,6 +53,11 @@ pub fn is_message_question_answer(answer: &Value) -> bool {
     }
 }
 
+fn array_index(key: &str) -> Option<u32> {
+    let index = key.parse::<u32>().ok().filter(|index| *index != u32::MAX)?;
+    (index.to_string() == key).then_some(index)
+}
+
 /// `decodeUserInputAnswers`: validated before the request resolves, as adapters may otherwise
 /// coerce unusable answers. `None` when a value is not an answer.
 pub fn decode_user_input_answers(answers: &Value) -> Option<Value> {
@@ -63,9 +68,14 @@ pub fn decode_user_input_answers(answers: &Value) -> Option<Value> {
             .all(Value::is_string)
             .then(|| value.clone())
     };
-    let decoded = answers
-        .as_object()?
-        .iter()
+    let mut entries: Vec<(&String, &Value)> = answers.as_object()?.iter().collect();
+    // JavaScript lists integer-like keys first, in rising order.
+    entries.sort_by_key(|(key, _)| {
+        let index = array_index(key);
+        (index.is_none(), index)
+    });
+    let decoded = entries
+        .into_iter()
         .map(|(key, value)| {
             let value = match value {
                 Value::String(_) => Some(value.clone()),
@@ -270,6 +280,16 @@ mod tests {
         assert!(is_message_question_answer(&json!(["x"])));
         assert!(!is_message_question_answer(&json!([])));
         assert!(!is_message_question_answer(&json!("  ")));
+    }
+
+    #[test]
+    fn lists_integer_like_answer_keys_first_in_rising_order() {
+        let answers =
+            json!({ "b": "1", "10": "2", "01": "3", "2": "4", "4294967295": "5", "0": "6" });
+        let keys: Vec<String> = decode_user_input_answers(&answers)
+            .and_then(|decoded| Some(decoded.as_object()?.keys().cloned().collect()))
+            .unwrap_or_default();
+        assert_eq!(keys, ["0", "2", "10", "b", "01", "4294967295"]);
     }
 
     #[test]
