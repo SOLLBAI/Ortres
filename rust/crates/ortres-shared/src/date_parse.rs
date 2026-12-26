@@ -529,4 +529,26 @@ mod tests {
             assert_eq!(date_parse(text), local_to_utc_millis(wall), "{text}");
         }
     }
+
+    // In a process of its own, for a zone that is not the one of the machine that runs the tests.
+    #[test]
+    fn local_time_is_in_the_zone_of_the_machine() -> std::io::Result<()> {
+        const CHILD: &str = "ORTRES_DATE_PARSE_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            assert_eq!(date_parse("2026-01-02T03:04:05"), Some(1_767_297_845_000));
+            return Ok(());
+        }
+        let child = std::process::Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "date_parse::tests::local_time_is_in_the_zone_of_the_machine",
+            ])
+            .env(CHILD, "1")
+            .env("TZ", "Asia/Ho_Chi_Minh")
+            .output()?;
+        let output = String::from_utf8_lossy(&child.stdout);
+        assert!(child.status.success(), "{output}");
+        assert!(output.contains("1 passed"), "{output}");
+        Ok(())
+    }
 }

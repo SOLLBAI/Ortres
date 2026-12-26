@@ -14,10 +14,11 @@
 
 use super::{local, remote};
 use crate::vcs_branch::{Branch, ChunkStream, Unanswered, VcsState, normalize_cwd};
-use futures::{StreamExt, future, stream};
+use futures::{FutureExt, StreamExt, future, stream};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::{OwnedMutexGuard, watch};
@@ -1124,10 +1125,18 @@ pub async fn refresh_status(state: &Arc<VcsState>, raw_cwd: String, local_only: 
     }
 }
 
+/// `read`, whose panic counts as a failure: a refresh that others wait for must end.
+async fn caught<T>(read: impl Future<Output = R<T>>) -> R<T> {
+    AssertUnwindSafe(read)
+        .catch_unwind()
+        .await
+        .unwrap_or(Err(Unanswered))
+}
+
 async fn run_queued_refreshes(state: Arc<VcsState>, raw_cwd: String, first: SharedRefresh) {
     let mut next = Some(first);
     while let Some(shared) = next {
-        let result = refresh_status_now(&state, &raw_cwd, false).await;
+        let result = caught(refresh_status_now(&state, &raw_cwd, false)).await;
         shared.send_replace(Some(result));
         let mut inner = state.owner().inner();
         next = match inner.queued_refreshes.get_mut(&raw_cwd) {
@@ -1272,13 +1281,13 @@ async fn poll_remote(
         {
             active
         } else {
-            let refreshed = refresh_remote_status(
+            let refreshed = caught(refresh_remote_status(
                 &state,
                 &cwd,
                 !policy.fetch_interval.is_zero(),
                 &demand,
                 Some(&refs_at_local_read),
-            )
+            ))
             .await;
             if refreshed.is_ok() {
                 needs_initial_refresh = false;

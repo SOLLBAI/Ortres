@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -457,7 +457,7 @@ impl HarnessDiscoveryService {
     }
 
     fn cached_result(&self, input: HarnessDiscoveryInput) -> Option<HarnessDiscoveryResult> {
-        let guard = self.cache.lock().ok()?;
+        let guard = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
         let (at, result) = guard.as_ref()?;
         let max_age = if input.fresh {
             FRESH_SCAN_MIN_INTERVAL_MILLIS
@@ -493,9 +493,7 @@ impl HarnessDiscoveryService {
             }
         };
         let at = (self.now_ms)();
-        if let Ok(mut cache) = self.cache.lock() {
-            *cache = Some((at, result.clone()));
-        }
+        *self.cache.lock().unwrap_or_else(PoisonError::into_inner) = Some((at, result.clone()));
         result
     }
 }

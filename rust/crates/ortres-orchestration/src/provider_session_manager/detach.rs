@@ -6,7 +6,7 @@ use ortres_provider::provider_adapter_input::ProviderAdapterV2InterruptInput;
 use ortres_provider::provider_core::server_provider_adapter::{
     ProviderAdapterV2SessionRuntime, ProviderAdapterV2UnloadThreadInput,
 };
-use ortres_store::shell_snapshot::get_thread_shell;
+use ortres_store::shell_snapshot::get_thread_shell_by_value;
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::Value;
 
@@ -228,7 +228,7 @@ impl Manager {
         let everything = ProjectionRecordFilter::default();
         let records = self.get_thread_records(thread_id, &fields, &everything);
         let runs = records.await.ok()?.runs;
-        let read = |connection: &_| get_thread_shell(connection, thread_id);
+        let read = |connection: &_| get_thread_shell_by_value(connection, thread_id);
         let shell = self.services.projection_store.read(read).await?;
         let mut statuses = runs.iter().filter_map(|run| run["status"].as_str());
         let has_background_tasks = shell.is_some_and(|shell| {

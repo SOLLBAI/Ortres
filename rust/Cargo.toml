@@ -5,7 +5,11 @@ members = ["crates/*"]
 [workspace.dependencies]
 # Time zones for usage day buckets (#1129). The tz database is bundled on every
 # platform, so day boundaries do not depend on the OS's zoneinfo.
-jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
+jiff = { version = "1.1", default-features = false, features = [
+  "std",
+  "tz-system",
+  "tzdb-bundle-always",
+] }
 # ES256 (ECDSA P-256) verification for DPoP proofs (#1137). RustCrypto, pure Rust,
 # no C or assembly. ortresd only verifies; its signing half is unused.
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
@@ -26,7 +30,8 @@ panic = "deny"
 opt-level = 3
 lto = "thin"
 codegen-units = 1
-panic = "abort"
+# A panic ends the task it is in, not the server and every agent in it; `catch_unwind` needs this.
+panic = "unwind"
 strip = true
 
 # Every agent worktree builds its own rust/target, and with full debug info and

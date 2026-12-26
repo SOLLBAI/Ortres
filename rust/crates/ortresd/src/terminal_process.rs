@@ -60,11 +60,13 @@ fn normalize_child_command_name(raw: &str, windows: bool) -> Option<String> {
             .next_back()
             .unwrap_or(trimmed),
     );
-    let base = if windows && base.len() >= 4 && base[base.len() - 4..].eq_ignore_ascii_case(".exe")
+    let base = match base
+        .len()
+        .checked_sub(4)
+        .and_then(|at| base.split_at_checked(at))
     {
-        &base[..base.len() - 4]
-    } else {
-        base
+        Some((name, extension)) if windows && extension.eq_ignore_ascii_case(".exe") => name,
+        _ => base,
     };
     if base.is_empty() {
         None
@@ -604,6 +606,16 @@ mod tests {
             ),
             result(true, Some("node"), &[5, 6, 7])
         );
+    }
+
+    #[test]
+    fn a_windows_name_may_end_in_wide_characters() {
+        for name in ["é日", "日本", "日本.exe"] {
+            assert_eq!(
+                normalize_child_command_name(name, true).as_deref(),
+                Some(name.trim_end_matches(".exe"))
+            );
+        }
     }
 
     #[test]

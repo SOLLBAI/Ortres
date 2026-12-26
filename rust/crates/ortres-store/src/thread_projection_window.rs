@@ -363,7 +363,7 @@ fn cohort(items: &[Value], field: &str) -> Option<Vec<String>> {
 }
 
 /// The item with `deferredWork` first, where the turn item schema puts it.
-fn with_deferred_work(item: Value, deferred_work: Value) -> Value {
+pub(crate) fn with_deferred_work(item: Value, deferred_work: Value) -> Value {
     let Value::Object(fields) = item else {
         return item;
     };

@@ -2,6 +2,8 @@
 
 use rusqlite::{Connection, Row};
 
+use crate::node_text::NodeText;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lineage {
     pub parent_thread_id: Option<String>,
@@ -87,7 +89,7 @@ fn read_row(row: &Row<'_>) -> Option<ActiveThread> {
     let workflow_step = row.get::<_, Option<i64>>(8).ok()?;
     let delegated_from_environment_id = row.get::<_, Option<String>>(9).ok()?;
     let delegated_from_thread_id = row.get::<_, Option<String>>(10).ok()?;
-    let delegated_from_title = row.get::<_, Option<String>>(11).ok()?;
+    let delegated_from_title = row.get::<_, Option<NodeText>>(11).ok()?;
     let settled_override = row.get::<_, Option<String>>(12).ok()?;
     let settled_at = row.get::<_, Option<String>>(13).ok()?;
     let snoozed_until = row.get::<_, Option<String>>(14).ok()?;
@@ -96,7 +98,7 @@ fn read_row(row: &Row<'_>) -> Option<ActiveThread> {
         (Some(environment_id), Some(thread_id)) => Some(DelegatedFrom {
             environment_id,
             thread_id,
-            title: delegated_from_title.unwrap_or_default(),
+            title: delegated_from_title.map(|text| text.0).unwrap_or_default(),
         }),
         _ => None,
     };
@@ -401,5 +403,21 @@ mod tests {
             )
             .unwrap();
         assert_eq!(list(&connection, None), None);
+    }
+
+    /// SQLite unescapes half an emoji to three bytes, and Node reads U+FFFD for each.
+    #[test]
+    fn a_title_with_half_an_emoji_does_not_fail_the_list() {
+        let connection = fixture();
+        connection
+            .execute_batch(
+                r"UPDATE orchestration_v2_projection_threads
+                  SET payload_json = replace(payload_json, 'Remote', 'cut \ud83d')",
+            )
+            .unwrap();
+        let threads = list(&connection, None).unwrap();
+        assert_eq!(ids(&threads), ["s1", "s2", "s3", "s6"]);
+        let delegated_from = threads[1].delegated_from.as_ref().unwrap();
+        assert_eq!(delegated_from.title, "cut \u{fffd}\u{fffd}\u{fffd}");
     }
 }

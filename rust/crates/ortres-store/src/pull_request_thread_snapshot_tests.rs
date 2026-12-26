@@ -145,3 +145,18 @@ fn a_shell_read_decodes_after_the_rows_are_read() {
         .unwrap();
     assert_eq!(read.decode(), before);
 }
+
+#[test]
+fn half_an_emoji_does_not_fail_the_read() {
+    let connection = threads();
+    connection
+        .execute_batch(
+            r#"UPDATE orchestration_v2_projection_threads
+               SET payload_json = replace(payload_json, '"title":"', '"title":"\ud83d')"#,
+        )
+        .unwrap();
+    assert_eq!(
+        ids(&pull_requests(&connection, None, false)),
+        ["live", "settled"]
+    );
+}

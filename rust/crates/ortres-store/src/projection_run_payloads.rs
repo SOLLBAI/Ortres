@@ -25,7 +25,8 @@ pub enum ProjectionPayload {
     /// The encoded row for a caller that reads its values. serde_json cannot write its text as
     /// Node does: it spells one of its numbers differently (`1e-7`, integers past 2^53), or the
     /// row holds half an emoji, which is U+FFFD here. An answer that must have Node's bytes hands
-    /// the row back.
+    /// the row back. A command that stores the whole row again stores that U+FFFD, where Node
+    /// keeps the half.
     ByValue(Value),
     /// Node's decode fails, which fails the whole read it is part of.
     Rejected,

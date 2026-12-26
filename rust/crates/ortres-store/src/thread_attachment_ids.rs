@@ -457,4 +457,18 @@ INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run
             .unwrap();
         assert_eq!(ids(&connection, "t", false), None);
     }
+
+    #[test]
+    fn reads_a_render_item_with_half_an_emoji() {
+        let connection = fixture();
+        let before = ids(&connection, "t", false);
+        connection
+            .execute_batch(
+                r#"UPDATE orchestration_v2_projection_turn_items
+                   SET payload_json = replace(payload_json, '{"', '{"cut":"\ud83d","')
+                   WHERE turn_item_id = 'h1'"#,
+            )
+            .unwrap();
+        assert_eq!(ids(&connection, "t", false), before);
+    }
 }

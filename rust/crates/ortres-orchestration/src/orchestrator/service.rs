@@ -14,9 +14,7 @@ use ortres_store::control_reads::{
 use ortres_store::older_settled;
 use ortres_store::pull_request_thread_snapshot::get_pull_request_snapshot;
 use ortres_store::run_checks;
-use ortres_store::shell_snapshot::{
-    get_agent_awareness_snapshot, get_shell_snapshot, read_shell_snapshot,
-};
+use ortres_store::shell_snapshot::{get_agent_awareness_snapshot, read_shell_snapshot};
 use ortres_store::shell_thread_rows::ShellRowOptions;
 use ortres_store::thread_history_page::{
     HistoryWorkMode, ThreadHistoryPageRead, ThreadHistoryPageRequest, get_thread_history_page,
@@ -458,8 +456,7 @@ impl OrchestratorV2 {
         &self,
         options: &ShellRowOptions,
     ) -> Result<Value, OrchestratorError> {
-        self.shell_rows(|connection| get_shell_snapshot(connection, options))
-            .await
+        self.read_shell_snapshot(options).await?()
     }
 
     /// `listActiveSubagentThreadIds`.
@@ -504,7 +501,7 @@ impl OrchestratorV2 {
         let rows = self
             .shell_rows(|connection| read_shell_snapshot(connection, options))
             .await?;
-        Ok(move || shell_answer(rows.decode()))
+        Ok(move || shell_answer(rows.by_value().decode()))
     }
 
     /// `getThreadShell`.

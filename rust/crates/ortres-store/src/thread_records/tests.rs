@@ -718,3 +718,25 @@ fn a_missing_thread_and_a_bad_row_fail_the_read() {
         RunRecords::default()
     );
 }
+
+/// `keepRecordedRunOutput` copies the output as JSON, which keeps the escape of half an emoji.
+#[test]
+fn reads_a_run_whose_output_was_cut_inside_an_emoji() {
+    let connection = database();
+    apply(&connection, "thread.created", "t", thread("t"));
+    let output = |value: &str| json!({ "output": { "value": value, "submittedAt": NOW } });
+    let ran = with(run("t", "run:1", 1, "running"), output("cut"));
+    apply(&connection, "run.created", "t", ran.clone());
+    connection
+        .execute_batch(
+            r#"UPDATE orchestration_v2_projection_runs
+               SET payload_json = replace(payload_json, '"cut"', '"cut \ud83d"')"#,
+        )
+        .unwrap();
+    let ended = with(ran, json!({ "status": "completed", "completedAt": NOW }));
+    apply(&connection, "run.updated", "t", ended);
+    let filter = ProjectionRecordFilter::default();
+    let records = run_records(&connection, "t", &[Runs], &filter);
+    assert_eq!(records.runs[0]["status"], "completed");
+    assert_eq!(records.runs[0]["output"], output("cut \u{fffd}")["output"]);
+}
