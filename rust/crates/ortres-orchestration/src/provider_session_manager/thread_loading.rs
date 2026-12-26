@@ -9,6 +9,7 @@ use ortres_provider::provider_core::server_provider_adapter::{
 };
 use serde_json::Value;
 
+use super::exposed_runtime::call;
 use super::fibers::{Interrupt, Stopped};
 use super::live_sessions::{LinkedEnvironments, SessionRuntime};
 use super::manager::Manager;
@@ -89,19 +90,72 @@ impl Manager {
         input: ProviderAdapterV2EnsureThreadInput,
         interrupt: Interrupt,
     ) -> Loaded {
-        let _ = (runtime, input, interrupt);
-        todo!("X198: ensure_thread")
+        let thread_id = input.thread_id.clone();
+        let model_selection = input.model_selection.clone();
+        let runtime_policy = input.runtime_policy.clone();
+        self.observe_attach(&runtime, &thread_id, &interrupt)
+            .await?;
+        let load = call(&runtime, |runtime| runtime.ensure_thread(input));
+        let (loaded, linked_environments) = self.load_natively(load, &interrupt).await?;
+        let key = provider_thread_load_key(
+            &runtime,
+            &loaded,
+            Some(&model_selection),
+            Some(&runtime_policy),
+        );
+        self.mark_provider_thread_loaded(
+            &runtime.provider_session_id,
+            &thread_id,
+            &key,
+            linked_environments,
+        );
+        Ok(loaded)
     }
 
-    /// `resumeThread` of the exposed runtime.
+    /// `resumeThread` of the exposed runtime. A thread with no app thread at all never comes here.
     pub(super) async fn resume_thread(
         self: Arc<Self>,
         runtime: Arc<SessionRuntime>,
         input: ProviderAdapterV2ResumeThreadInput,
         interrupt: Interrupt,
     ) -> Loaded {
-        let _ = (runtime, input, interrupt);
-        todo!("X198: resume_thread")
+        let app_thread_id = input.provider_thread["appThreadId"].as_str();
+        let thread_id = (input.thread_id.clone())
+            .or_else(|| app_thread_id.map(str::to_owned))
+            .unwrap_or_default();
+        let provider_thread = input.provider_thread.clone();
+        let model_selection = input.model_selection.clone();
+        let runtime_policy = input.runtime_policy.clone();
+        let load_key = |provider_thread: &Value| {
+            provider_thread_load_key(
+                &runtime,
+                provider_thread,
+                model_selection.as_ref(),
+                runtime_policy.as_ref(),
+            )
+        };
+        let requested_key = load_key(&provider_thread);
+        self.observe_attach(&runtime, &thread_id, &interrupt)
+            .await?;
+        let provider_session_id = &runtime.provider_session_id;
+        let hold = self.hold_thread_loaded(provider_session_id, &thread_id, &provider_thread);
+        interrupt.run(hold).await?;
+        let unload = self.unload_for_linked_environments(&runtime, &thread_id, &provider_thread);
+        interrupt.run(unload).await?;
+        let (loaded, linked_environments) =
+            if self.is_provider_thread_loaded(provider_session_id, &thread_id, &requested_key) {
+                (provider_thread, LinkedEnvironments::NotConfigured)
+            } else {
+                let load = call(&runtime, |runtime| runtime.resume_thread(input));
+                self.load_natively(load, &interrupt).await?
+            };
+        self.mark_provider_thread_loaded(
+            provider_session_id,
+            &thread_id,
+            &load_key(&loaded),
+            linked_environments,
+        );
+        Ok(loaded)
     }
 
     /// `forkThread` of the exposed runtime.
@@ -111,7 +165,36 @@ impl Manager {
         input: ProviderAdapterV2ForkThreadInput,
         interrupt: Interrupt,
     ) -> Loaded {
-        let _ = (runtime, input, interrupt);
-        todo!("X198: fork_thread")
+        let thread_id = input.target_thread_id.clone();
+        let model_selection = input.model_selection.clone();
+        let runtime_policy = input.runtime_policy.clone();
+        self.observe_attach(&runtime, &thread_id, &interrupt)
+            .await?;
+        let load = call(&runtime, |runtime| runtime.fork_thread(input));
+        let (loaded, linked_environments) = self.load_natively(load, &interrupt).await?;
+        let key = provider_thread_load_key(
+            &runtime,
+            &loaded,
+            model_selection.as_ref(),
+            runtime_policy.as_ref(),
+        );
+        self.mark_provider_thread_loaded(
+            &runtime.provider_session_id,
+            &thread_id,
+            &key,
+            linked_environments,
+        );
+        Ok(loaded)
+    }
+
+    /// `loadNatively`: the setting is read before the adapter's call.
+    async fn load_natively(
+        &self,
+        load: impl Future<Output = Result<Value, ProviderAdapterV2Error>> + Send,
+        interrupt: &Interrupt,
+    ) -> Result<(Value, LinkedEnvironments), Stopped<ProviderAdapterV2Error>> {
+        let linked_environments = interrupt.run(self.read_linked_environments()).await?;
+        let loaded = interrupt.attempt(load).await?;
+        Ok((loaded, linked_environments))
     }
 }

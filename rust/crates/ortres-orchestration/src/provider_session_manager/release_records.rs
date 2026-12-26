@@ -304,7 +304,30 @@ impl Manager {
     /// this goes on in `release_record_retries` until the records are stored. It takes
     /// `session_open`, which the caller may hold.
     pub(super) fn retry_release_records(self: &Arc<Self>, input: ReleaseRecords) {
-        let _ = input;
-        todo!("X198: retry_release_records")
+        const FIRST_DELAY_MS: i64 = 1000;
+        const MAX_DELAY_MS: i64 = 30_000;
+        let manager = Arc::clone(self);
+        self.release_record_retries.fork(async move {
+            let provider_session_id = input.entry.runtime.provider_session_id.clone();
+            manager.sleep(FIRST_DELAY_MS).await;
+            let mut delay_ms = FIRST_DELAY_MS;
+            loop {
+                let attempt = async {
+                    let replaced = manager.sessions.contains(&provider_session_id);
+                    manager.write_release_records(&input, replaced).await
+                };
+                let key = provider_session_id.clone();
+                let Err(cause) = manager.session_open.with_lock(key, attempt).await else {
+                    return;
+                };
+                tracing::warn!(
+                    provider_session_id,
+                    ?cause,
+                    "orchestration-v2.provider-session-release-records-failed"
+                );
+                manager.sleep(delay_ms).await;
+                delay_ms = (delay_ms * 2).min(MAX_DELAY_MS);
+            }
+        });
     }
 }

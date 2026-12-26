@@ -1,1 +1,504 @@
 //! Threads that leave a shared session.
+
+use ortres_provider::provider_core::server_id_allocator::{allocate, derive};
+use pretty_assertions::assert_eq;
+
+use super::super::test_fixture::*;
+use super::*;
+use crate::provider_event_ingestor::normalize::with;
+
+/// What `makePendingRuntimeRequestEvents` answers.
+pub(super) struct PendingRuntimeRequest {
+    pub(super) request_id: String,
+    pub(super) node_id: String,
+    pub(super) events: Vec<Value>,
+    pub(super) provider_events: Vec<Value>,
+}
+
+/// `makePendingRuntimeRequestEvents`
+pub(super) fn pending_runtime_request(
+    world: &World,
+    thread_id: &str,
+    provider_session_id: &str,
+    provider_thread: &Value,
+) -> PendingRuntimeRequest {
+    let request_id = allocate::runtime_request(DRIVER, None, Some("pending-approval"));
+    let node_id = derive::approval_node(&request_id);
+    let now = world.now();
+    let node = json!({
+        "id": node_id,
+        "threadId": thread_id,
+        "runId": null,
+        "parentNodeId": null,
+        "rootNodeId": node_id,
+        "kind": "approval_request",
+        "status": "waiting",
+        "countsForRun": false,
+        "providerThreadId": provider_thread["id"],
+        "providerTurnId": null,
+        "nativeItemRef": null,
+        "runtimeRequestId": request_id,
+        "checkpointScopeId": null,
+        "startedAt": now,
+        "completedAt": null,
+    });
+    let request = json!({
+        "id": request_id,
+        "nodeId": node_id,
+        "providerTurnId": null,
+        "nativeRequestRef": {
+            "driver": DRIVER,
+            "nativeId": "pending-approval",
+            "strength": "strong",
+        },
+        "kind": "command",
+        "status": "pending",
+        "responseCapability": { "type": "live", "providerSessionId": provider_session_id },
+        "createdAt": now,
+        "resolvedAt": null,
+    });
+    let turn_item = json!({
+        "id": derive::approval_turn_item(&request_id),
+        "threadId": thread_id,
+        "runId": null,
+        "nodeId": node_id,
+        "providerThreadId": provider_thread["id"],
+        "providerTurnId": null,
+        "nativeItemRef": null,
+        "parentItemId": null,
+        "ordinal": 1,
+        "status": "waiting",
+        "title": null,
+        "startedAt": now,
+        "completedAt": null,
+        "updatedAt": now,
+        "type": "approval_request",
+        "requestId": request_id,
+        "requestKind": "command",
+    });
+    let stored = |event_type: &str, payload: &Value| {
+        let event = world.event(event_type, thread_id, payload.clone());
+        with(
+            event,
+            [("nodeId", json!(node_id)), ("driver", json!(DRIVER))],
+        )
+    };
+    let events = vec![
+        stored("node.updated", &node),
+        stored("runtime-request.updated", &request),
+        stored("turn-item.updated", &turn_item),
+    ];
+    let provider_events = vec![
+        json!({
+            "type": "runtime_request.updated",
+            "driver": DRIVER,
+            "threadId": thread_id,
+            "runtimeRequest": request,
+        }),
+        json!({ "type": "node.updated", "driver": DRIVER, "node": node }),
+        json!({ "type": "turn_item.updated", "driver": DRIVER, "turnItem": turn_item }),
+    ];
+    PendingRuntimeRequest {
+        request_id,
+        node_id,
+        events,
+        provider_events,
+    }
+}
+
+fn shared_world() -> World {
+    LayerTest {
+        idle_timeout_ms: Some(1000),
+        ..LayerTest::default()
+    }
+    .build()
+}
+
+fn detach_input(provider_session_id: &str, thread_id: &str) -> DetachProviderSessionInput {
+    DetachProviderSessionInput {
+        provider_session_id: provider_session_id.to_owned(),
+        thread_id: thread_id.to_owned(),
+        ..DetachProviderSessionInput::default()
+    }
+}
+
+impl World {
+    async fn detach(&self, provider_session_id: &str, thread_id: &str) {
+        let input = detach_input(provider_session_id, thread_id);
+        self.manager.detach(input).await.unwrap();
+    }
+
+    /// The `provider-turn.updated` of a running turn.
+    fn running_turn(
+        &self,
+        thread_id: &str,
+        provider_thread: &Value,
+        ordinal: i64,
+        native_turn_id: &str,
+    ) -> Value {
+        let run_id = derive::run(thread_id, ordinal);
+        let payload = json!({
+            "id": derive::provider_turn(DRIVER, native_turn_id),
+            "providerThreadId": provider_thread["id"],
+            "nodeId": derive::root_node(&run_id),
+            "runAttemptId": null,
+            "nativeTurnRef": null,
+            "ordinal": ordinal,
+            "status": "running",
+            "startedAt": self.now(),
+            "completedAt": null,
+        });
+        let event = self.event("provider-turn.updated", thread_id, payload);
+        with(event, [("runId", json!(run_id))])
+    }
+
+    fn unloaded(&self) -> Vec<String> {
+        self.provider.state().unloaded_native_thread_ids
+    }
+}
+
+#[tokio::test]
+async fn cancels_a_pending_approval_when_a_detach_releases_its_session() {
+    let world = LayerTest {
+        idle_timeout_ms: Some(60_000),
+        capabilities: Some(exclusive_capabilities()),
+        ..LayerTest::default()
+    }
+    .build();
+    let thread_id = "thread:provider-session-manager-detach-request";
+    let session = world.create_thread(thread_id).await;
+    let provider_thread = world.provider_thread(thread_id, &session, "native-thread");
+    let pending = pending_runtime_request(&world, thread_id, &session, &provider_thread);
+    world.write(pending.events).await;
+    world.open(thread_id, &session).await;
+
+    let detached = world.manager.detach(DetachProviderSessionInput {
+        detail: Some("Workspace changed.".to_owned()),
+        ..detach_input(&session, thread_id)
+    });
+    detached.await.unwrap();
+
+    assert!(world.get(&session).await.is_none());
+    let projection = world.projection(thread_id).await;
+    let mut requests = projection["runtimeRequests"].as_array().unwrap().iter();
+    let request = requests
+        .find(|request| request["id"] == pending.request_id.as_str())
+        .unwrap();
+    assert_eq!(request["status"], "cancelled");
+    assert_eq!(request["responseCapability"]["type"], "not_resumable");
+}
+
+#[tokio::test]
+async fn detaching_a_parent_keeps_an_attached_delegated_childs_thread_loaded() {
+    let world = shared_world();
+    let parent = "thread:provider-session-manager-delegated-child-parent";
+    let child = "thread:provider-session-manager-delegated-child-child";
+    let session = derive::provider_session(INSTANCE);
+    let parent_thread = world.provider_thread(parent, &session, "native-parent");
+    let child_thread = world.provider_thread(child, &session, "native-child");
+    let subagent_id = derive::root_node(&derive::run(child, 2));
+    let now = world.now();
+    let subagent = json!({
+        "id": subagent_id,
+        "threadId": parent,
+        "runId": null,
+        "parentNodeId": derive::root_node(&derive::run(parent, 1)),
+        "origin": "app_owned",
+        "createdBy": "agent",
+        "driver": DRIVER,
+        "providerInstanceId": INSTANCE,
+        "providerThreadId": child_thread["id"],
+        "childThreadId": child,
+        "nativeTaskRef": null,
+        "prompt": "Delegated work",
+        "title": "Delegated child",
+        "model": "gpt-5.4",
+        "status": "completed",
+        "result": "first result",
+        "startedAt": now,
+        "completedAt": now,
+        "updatedAt": now,
+    });
+    world
+        .write(vec![
+            world.thread_created(parent, &ThreadCreated::default()),
+            world.thread_created(child, &ThreadCreated::default()),
+            world.event("provider-thread.updated", parent, parent_thread),
+            world.event("provider-thread.updated", child, child_thread.clone()),
+            // The delegated task record already finished; the child was then sent a follow-up and
+            // is running a later turn of its own.
+            with(
+                world.event("subagent.updated", parent, subagent),
+                [("nodeId", json!(subagent_id))],
+            ),
+            world.running_turn(child, &child_thread, 2, "native-child-turn"),
+        ])
+        .await;
+    world.open(parent, &session).await;
+    world.open(child, &session).await;
+
+    world.detach(&session, parent).await;
+    assert_eq!(world.provider.state().interrupt_count, 0);
+    assert_eq!(world.unloaded(), ["native-parent"]);
+
+    world.detach(&session, child).await;
+    assert_eq!(world.unloaded(), ["native-parent", "native-child"]);
+}
+
+const NATIVE_PARENT: &str = "native-parent";
+const NATIVE_CHILD: &str = "native-child";
+
+/// `makeNativeChildFixture`: the parent's session, open, and the child's provider thread.
+async fn native_child_fixture(
+    world: &World,
+) -> (String, Arc<dyn ProviderAdapterV2SessionRuntime>, Value) {
+    let session = derive::provider_session(INSTANCE);
+    let child_thread = world.provider_thread(NATIVE_CHILD, &session, "native-child-thread");
+    let created = world.thread_created(
+        NATIVE_CHILD,
+        &ThreadCreated {
+            delegated_by: Some(NATIVE_PARENT),
+            ..ThreadCreated::default()
+        },
+    );
+    let child = with(
+        created["payload"].clone(),
+        [
+            ("createdBy", json!("agent")),
+            ("creationSource", json!("provider")),
+            ("activeProviderThreadId", Value::Null),
+        ],
+    );
+    let parent_run_id = derive::run(NATIVE_PARENT, 1);
+    let now = world.now();
+    let subagent = json!({
+        "id": derive::node_from_provider_item(DRIVER, "native-child-task"),
+        "threadId": NATIVE_PARENT,
+        "runId": parent_run_id,
+        "parentNodeId": derive::root_node(&parent_run_id),
+        "origin": "provider_native",
+        "createdBy": "agent",
+        "driver": DRIVER,
+        "providerInstanceId": INSTANCE,
+        "providerThreadId": child_thread["id"],
+        "childThreadId": NATIVE_CHILD,
+        "nativeTaskRef": {
+            "driver": DRIVER,
+            "nativeId": "native-child-task",
+            "strength": "strong",
+        },
+        "prompt": "Reply READY",
+        "title": "Native child",
+        "model": null,
+        "status": "completed",
+        "result": "READY",
+        "startedAt": now,
+        "completedAt": now,
+        "updatedAt": now,
+    });
+    world
+        .write(vec![
+            world.thread_created(NATIVE_PARENT, &ThreadCreated::default()),
+            with(created, [("payload", child)]),
+            world.event(
+                "provider-thread.updated",
+                NATIVE_CHILD,
+                child_thread.clone(),
+            ),
+            world.event("subagent.updated", NATIVE_PARENT, subagent),
+        ])
+        .await;
+    let runtime = world.open(NATIVE_PARENT, &session).await;
+    (session, runtime, child_thread)
+}
+
+#[tokio::test]
+async fn unloads_an_unattached_native_child_when_its_parent_detaches() {
+    let world = shared_world();
+    let (session, _, _) = native_child_fixture(&world).await;
+    world.detach(&session, NATIVE_PARENT).await;
+    assert_eq!(world.unloaded(), ["native-child-thread"]);
+}
+
+/// The rest checks what the TypeScript suite does not reach.
+#[tokio::test]
+async fn a_detach_leaves_a_replacement_of_its_session_alone() {
+    let (unloading, go_on) = (Latch::default(), Latch::default());
+    let world = LayerTest {
+        idle_timeout_ms: Some(1000),
+        before_unload: Some(hook({
+            let (unloading, go_on) = (unloading.clone(), go_on.clone());
+            move || {
+                unloading.open();
+                go_on.wait()
+            }
+        })),
+        ..LayerTest::default()
+    }
+    .build();
+    let session = derive::provider_session(INSTANCE);
+    world.create_thread("thread-1").await;
+    world.create_thread("thread-2").await;
+    for native_thread_id in ["native-1", "native-2"] {
+        let provider_thread = world.provider_thread("thread-1", &session, native_thread_id);
+        let updated = world.event("provider-thread.updated", "thread-1", provider_thread);
+        world.write(vec![updated]).await;
+    }
+    world.open("thread-1", &session).await;
+    let detaching = tokio::spawn(world.manager.detach(detach_input(&session, "thread-1")));
+    unloading.wait().await;
+    world.close(&session).await.unwrap();
+    world.open("thread-2", &session).await;
+    go_on.open();
+    detaching.await.unwrap().unwrap();
+    // The first unload was on its way; the replacement keeps the other thread.
+    assert_eq!(world.unloaded(), ["native-1"]);
+    assert!(world.manager.is_live(&session));
+    let entry = world.manager.manager.sessions.get(&session).unwrap();
+    assert_eq!(entry.attached_thread_ids, ["thread-2"]);
+}
+
+#[tokio::test]
+async fn a_detach_goes_on_when_the_provider_answers_neither_its_stop_nor_its_unload() {
+    let world = LayerTest {
+        idle_timeout_ms: Some(60_000),
+        interrupt_turn: Some(hook(std::future::pending)),
+        before_unload: Some(hook(std::future::pending)),
+        ..LayerTest::default()
+    }
+    .build();
+    let session = derive::provider_session(INSTANCE);
+    world.create_thread("thread-1").await;
+    let provider_thread = world.provider_thread("thread-1", &session, "native-1");
+    world
+        .write(vec![
+            world.event(
+                "provider-thread.updated",
+                "thread-1",
+                provider_thread.clone(),
+            ),
+            world.running_turn("thread-1", &provider_thread, 1, "native-turn"),
+        ])
+        .await;
+    world.open("thread-1", &session).await;
+    let detaching = tokio::spawn(world.manager.detach(detach_input(&session, "thread-1")));
+    let is_attached = || {
+        let entry = world.manager.manager.sessions.get(&session).unwrap();
+        entry.is_attached("thread-1")
+    };
+    world.clock.adjust(PROVIDER_INTERRUPT_TIMEOUT_MS - 1).await;
+    // A thread stays attached until its turns had their chance to stop.
+    assert!(is_attached());
+    world.clock.adjust(1).await;
+    assert!(!is_attached());
+    assert!(!detaching.is_finished());
+    world.clock.adjust(UNLOAD_THREAD_TIMEOUT_MS).await;
+    detaching.await.unwrap().unwrap();
+    assert!(world.unloaded().is_empty());
+    // The session has no threads left, so it goes once it was idle long enough.
+    world.clock.adjust(59_999).await;
+    assert!(world.manager.is_live(&session));
+    world.clock.adjust(1).await;
+    assert!(!world.manager.is_live(&session));
+}
+
+#[tokio::test]
+async fn a_thread_that_comes_back_does_not_meet_the_unload_timer_it_left() {
+    let world = shared_world();
+    let session = derive::provider_session(INSTANCE);
+    world.create_thread("thread-1").await;
+    world.create_thread("thread-2").await;
+    let runtime = world.open("thread-1", &session).await;
+    world.open("thread-2", &session).await;
+    let provider_thread = world.provider_thread("thread-1", &session, "native-1");
+    let turn = world.turn_input("thread-1", &provider_thread, 1);
+    runtime.start_turn(turn).await.unwrap();
+    let provider_thread_id = provider_thread["id"].as_str().unwrap();
+    let queue = world.events_of(&session);
+    queue.offer(world.turn_terminal(provider_thread_id, 1));
+    world.clock.adjust(500).await;
+    world.detach(&session, "thread-1").await;
+    world.open("thread-1", &session).await;
+    world.clock.adjust(500).await;
+    assert!(world.manager.is_live(&session));
+    assert!(world.unloaded().is_empty());
+}
+
+#[tokio::test]
+async fn names_the_other_threads_that_still_work_on_the_session() {
+    let world = shared_world();
+    let session = derive::provider_session(INSTANCE);
+    let threads = [
+        "thread-asking",
+        "thread-idle",
+        "thread-running",
+        "thread-in-background",
+        "thread-unreadable",
+        "thread-asking-too",
+    ];
+    for thread_id in threads {
+        world.create_thread(thread_id).await;
+        world.open(thread_id, &session).await;
+    }
+    let run = |thread_id: &str, status: &str| {
+        let run_id = derive::run(thread_id, 1);
+        let completed_at = (status == "completed").then(|| world.now());
+        let payload = json!({
+            "id": run_id,
+            "threadId": thread_id,
+            "ordinal": 1,
+            "providerInstanceId": INSTANCE,
+            "modelSelection": model_selection(),
+            "providerThreadId": null,
+            "userMessageId": format!("message:{run_id}"),
+            "rootNodeId": null,
+            "activeAttemptId": null,
+            "status": status,
+            "queuePosition": null,
+            "requestedAt": world.now(),
+            "startedAt": world.now(),
+            "completedAt": completed_at,
+            "checkpointId": null,
+            "contextHandoffId": null,
+        });
+        world.event("run.created", thread_id, payload)
+    };
+    let in_background = with(
+        world.provider_thread("thread-in-background", &session, "native-thread"),
+        [(
+            "pendingBackgroundTasks",
+            json!([{ "taskId": "dev-server", "kind": "command" }]),
+        )],
+    );
+    world
+        .write(vec![
+            run("thread-asking", "running"),
+            run("thread-idle", "completed"),
+            run("thread-running", "running"),
+            run("thread-in-background", "completed"),
+            world.event(
+                "provider-thread.updated",
+                "thread-in-background",
+                in_background,
+            ),
+            run("thread-unreadable", "completed"),
+        ])
+        .await;
+    let damage = "UPDATE orchestration_v2_projection_runs SET payload_json = '{}' \
+                  WHERE thread_id = 'thread-unreadable'";
+    let damaged = world.projections.run(|sql| sql.execute(damage, []));
+    assert_eq!(damaged.await.unwrap(), 1);
+    let working = world
+        .manager
+        .other_working_threads(&session, "thread-asking");
+    assert_eq!(
+        working.await,
+        [
+            "thread-running",
+            "thread-in-background",
+            "thread-unreadable"
+        ]
+    );
+    let of_no_session = world.manager.other_working_threads("unknown", "thread-1");
+    assert!(of_no_session.await.is_empty());
+}
