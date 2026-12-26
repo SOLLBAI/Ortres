@@ -16,11 +16,12 @@ fn wake() -> Value {
     on("a", "thread.unsnooze", json!({"reason": "user"}))
 }
 
-/// "carries snooze, settle and title state through the V2 shell projection", up to its message.
+/// "carries snooze, settle and title state through the V2 shell projection".
 #[tokio::test]
 async fn restamps_the_snooze_and_remembers_the_wake() {
     let world = World::new().await;
-    world.dispatch(&create("a", json!({}))).await.unwrap();
+    let untitled = json!({"title": "New thread"});
+    world.dispatch(&create("a", untitled)).await.unwrap();
     world.dispatch(&snooze("first")).await.unwrap();
     let first = world.iso();
     assert_eq!(world.thread("a").await["snoozedAt"], first);
@@ -34,6 +35,30 @@ async fn restamps_the_snooze_and_remembers_the_wake() {
 
     world.dispatch(&wake()).await.unwrap();
     assert_eq!(world.thread("a").await["lastSnoozeWakeAt"], world.iso());
+
+    let settle = on("a", "thread.settle", json!({}));
+    world.dispatch(&settle).await.unwrap();
+    world.dispatch(&snooze("after-wake")).await.unwrap();
+    let seeded = json!({"titleSeed": "Woken thread"});
+    world.dispatch(&message("a", "1", seeded)).await.unwrap();
+    let thread = world.thread("a").await;
+    for key in ["snoozedUntil", "snoozedAt", "settledOverride", "settledAt"] {
+        assert_eq!(thread[key], Value::Null, "{key}");
+    }
+    assert_eq!(thread["title"], "Woken thread");
+    assert_eq!(thread["titleRegeneration"]["requestId"], "send:1");
+}
+
+/// The `user` case of "a %s message on a snoozed thread keeps the snooze only when automatic"; the
+/// notification steers a notice, which is not ported yet.
+#[tokio::test]
+async fn a_users_message_ends_the_snooze() {
+    let world = World::new().await;
+    world.dispatch(&create("a", json!({}))).await.unwrap();
+    world.dispatch(&snooze("snooze")).await.unwrap();
+    let queued = json!({"dispatchMode": {"type": "queue_after_active"}});
+    world.dispatch(&message("a", "1", queued)).await.unwrap();
+    assert_eq!(world.thread("a").await["snoozedUntil"], Value::Null);
 }
 
 /// "only user messages block snooze with a queued %s run, unless a usage limit holds them", the
