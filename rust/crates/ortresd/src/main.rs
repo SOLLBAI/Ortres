@@ -1140,6 +1140,8 @@ pub(crate) use ortres_forge::server_secret_resolver;
 mod service_launcher;
 #[path = "triage/triage_prompt.rs"]
 mod triage_prompt;
+#[path = "triage/triage_session.rs"]
+mod triage_session;
 mod usage;
 #[path = "scheduled_tasks/webhook_filter.rs"]
 mod webhook_filter;
@@ -1159,6 +1161,7 @@ mod text_generation {
     #[path = "text_generator_drivers.rs"]
     pub mod text_generator_drivers;
     pub mod text_generators;
+    pub mod thread_title_links;
 }
 
 #[cfg(test)]
