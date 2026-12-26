@@ -9,7 +9,7 @@ use super::{World, caller_limit};
 use crate::event_sink::sql_context::SqlEventSink;
 use crate::event_sink::write_effect::WriteCause;
 use crate::orchestrator::OrchestratorV2DispatchResult;
-use crate::orchestrator::closure::is_unported;
+use crate::orchestrator::closure::{REACHED, Reached, is_unported};
 use crate::orchestrator::errors::{CeilingRefusal, OrchestratorError};
 use crate::orchestrator::helpers::{list, spread, text};
 use crate::orchestrator::mode_limit::with_dispatch_mode_limit;
@@ -284,5 +284,9 @@ impl Service for World {
 
     fn settled(&self) -> BoxFuture<'_, ()> {
         World::settled(self).boxed()
+    }
+
+    fn take_reached(&self) -> Option<Reached> {
+        REACHED.take()
     }
 }

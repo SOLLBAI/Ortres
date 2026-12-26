@@ -156,6 +156,15 @@ fn row_difference(
     })
 }
 
+/// The first cell where one of the events named by `sequences` differs.
+pub fn event_difference(node: &Tables, rust: &Tables, sequences: &[Value]) -> Option<String> {
+    let table = FIRST[0];
+    sequences.iter().find_map(|sequence| {
+        let key = sequence.to_string();
+        row_difference(table, &key, node[table].get(&key), rust[table].get(&key))
+    })
+}
+
 /// The first cell where the databases differ.
 pub fn first_difference(node: &Tables, rust: &Tables) -> Option<String> {
     let others = node.keys().map(String::as_str);

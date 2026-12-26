@@ -1,6 +1,5 @@
 #![allow(dead_code)]
-//! Local inference engine adapters, ported from
-//! `apps/server/src/inference/LocalEngineAdapters.ts`.
+//! Local inference engine adapters.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;

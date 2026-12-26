@@ -20,6 +20,7 @@ use futures::FutureExt;
 use futures::future::{join, join_all};
 use ortres_store::control_reads::ControlReadError;
 use ortres_store::payload_scalars::format_iso_millis;
+use ortres_store::thread_pull_requests::ChangeRequestHosts;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -34,7 +35,7 @@ use crate::context_handoff_service::make_context_handoff_service;
 use crate::dispatch_mode_limit::{DispatchModeLimitValue, DispatchModes};
 use crate::effect_outbox::{EffectOutboxV2Shape, OrchestrationEffectV2};
 use crate::event_sink::sql_context::{self, EventSinkOptions, SqlEventSink};
-use crate::event_sink::test_fixture::{NoHosts, database};
+use crate::event_sink::test_fixture::database;
 use crate::event_sink::write_effect::{CommitProjectCommandInput, WriteWithEffectsInput};
 use crate::provider_session_manager::ProviderSessionClock;
 use crate::runtime_policy::{self, ManagedRuntimeCeiling};
@@ -57,8 +58,8 @@ use clock::WorldClock;
 #[allow(unused_imports)]
 pub use commands::{PROJECT, claude, codex, create, message, on, queue};
 use services::{
-    WorldAdapters, WorldIds, WorldOutputSchemas, WorldProjects, WorldSessions, WorldSettings,
-    WorldTaskFolders,
+    WorldAdapters, WorldHosts, WorldIds, WorldOutputSchemas, WorldProjects, WorldRestoreSafety,
+    WorldSessions, WorldSettings, WorldTaskFolders, canonicalize_git_cafe_pull_request_url,
 };
 
 /// 2026-05-01T00:00:00.000Z.
@@ -74,6 +75,8 @@ pub struct WorldOptions {
     /// Server settings that differ from the defaults, which these are without.
     pub settings: Value,
     pub output_schemas: Arc<dyn OutputSchemas>,
+    /// The hosts whose pull request URLs the store and the orchestrator can parse.
+    pub change_request_hosts: Arc<dyn ChangeRequestHosts + Send + Sync>,
     /// Whether [`PROJECT`] exists from the start.
     pub project: bool,
     /// Whether reads have their own connection to a database file, as on a server.
@@ -86,6 +89,7 @@ impl Default for WorldOptions {
             max_runtime_mode: None,
             settings: json!({}),
             output_schemas: Arc::new(WorldOutputSchemas),
+            change_request_hosts: Arc::new(WorldHosts),
             project: true,
             reader: false,
         }
@@ -100,6 +104,7 @@ pub struct World {
     pub sessions: Arc<WorldSessions>,
     pub settings: Arc<WorldSettings>,
     pub task_folders: Arc<WorldTaskFolders>,
+    pub restore_safety: Arc<WorldRestoreSafety>,
     pub clock: Arc<WorldClock>,
     sql: SqlClient,
     continuations: ProviderContinuationRequests,
@@ -159,7 +164,7 @@ impl World {
         let sink = Arc::new(sql_context::layer(
             sql.clone(),
             EventSinkOptions {
-                hosts: Arc::new(NoHosts),
+                hosts: Arc::clone(&options.change_request_hosts),
                 now: Arc::new(move || sink_clock.now()),
                 batch_provider_commits: true,
                 is_viewed: Arc::new(|_| false),
@@ -175,6 +180,7 @@ impl World {
         let settings = Arc::new(WorldSettings::default());
         *settings.0.lock().unwrap() = options.settings.as_object().unwrap().clone();
         let task_folders = Arc::new(WorldTaskFolders::default());
+        let restore_safety = Arc::new(WorldRestoreSafety::default());
         let continuations = server_provider_continuation_requests::layer();
         let orchestrator = service::layer(OrchestratorServices {
             sql: sql.clone(),
@@ -193,7 +199,11 @@ impl World {
             task_folder_store: task_folders.clone(),
             continuation_requests: continuations.clone(),
             output_schemas: options.output_schemas,
-            change_request_hosts: Arc::new(NoHosts),
+            change_request_hosts: options.change_request_hosts,
+            canonicalize_git_cafe_pull_request_url: Arc::new(
+                canonicalize_git_cafe_pull_request_url,
+            ),
+            checkpoint_restore_safety: restore_safety.clone(),
             clock: clock.clone(),
             render_attachment_ids: Arc::new(|_, _| Vec::new()),
             thread_find: ThreadFind::new(sql.clone(), Arc::new(find_index)),
@@ -208,6 +218,7 @@ impl World {
             sessions,
             settings,
             task_folders,
+            restore_safety,
             clock,
             sql,
             continuations,

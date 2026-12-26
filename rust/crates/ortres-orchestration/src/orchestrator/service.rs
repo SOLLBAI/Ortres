@@ -71,6 +71,10 @@ pub async fn layer(services: OrchestratorServices) -> Result<OrchestratorV2, Eve
     })
 }
 
+// Not here yet (#2753), because `ortres-store` has no read for them: `getCheckpointContext`,
+// `getThreadTitles`, `getThreadLinkMetadata`, `listOlderSettledThreads`, `listActiveThreads`,
+// `listActiveShellIndex`, `getPullRequestSnapshot`, `getAgentAwarenessSnapshot` and
+// `readShellSnapshot`.
 impl OrchestratorV2 {
     /// `resumeQueuedRuns`: how many threads started one.
     pub async fn resume_queued_runs(&self) -> Result<i64, OrchestratorError> {
