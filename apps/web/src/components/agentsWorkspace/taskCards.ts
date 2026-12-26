@@ -2,6 +2,7 @@ import { cardReference } from "@ortres/shared/teamWork";
 import { msg } from "gt-react";
 
 import { workSoFarText } from "./taskQueue";
+import { cardWork } from "./teamTaskBoard";
 import type { AgentsWorkspaceState, TeamCard, WorkspaceTask } from "./types";
 
 /** The team a task belongs to: its member's, or the queue's while nobody has taken it. */
@@ -187,6 +188,7 @@ export function boardCards(
     if (task.card === undefined || taskGroupId(state, task) !== groupId) continue;
     onCard.set(task.card, [...(onCard.get(task.card) ?? []), task]);
   }
+  for (const [number, tasks] of onCard) onCard.set(number, [...cardWork(tasks)]);
   const children = new Map<number, number[]>();
   const addChild = (parent: number | undefined, child: number) => {
     if (parent === undefined || parent === child) return;
@@ -203,7 +205,7 @@ export function boardCards(
     const { stage, reviewerId } = taskCardStage(tasks);
     out.set(number, {
       number,
-      title: tasks[0]!.title,
+      title: cardText(tasks[0]!),
       stage,
       task: tasks.at(-1)!,
       ...(reviewerId === undefined ? {} : { reviewerId }),
