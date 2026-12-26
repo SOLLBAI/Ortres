@@ -11,8 +11,7 @@ use super::{
     thread_column,
 };
 use crate::control_reads::{
-    ControlReadError, ReadCause, control_read_error, decode_rows, in_read_transaction,
-    require_thread,
+    ControlReadError, control_read_error, decode_rows, in_read_transaction, require_thread,
 };
 use crate::projection_provider_payloads::{
     decode_provider_thread_payload, decode_provider_turn_payload,
@@ -31,6 +30,7 @@ pub struct ThreadRecords {
     pub nodes: Vec<Value>,
     pub subagents: Vec<Value>,
     pub plans: Vec<Value>,
+    pub messages: Vec<Value>,
     pub turn_items: Vec<Value>,
     pub provider_sessions: Vec<Value>,
     pub provider_threads: Vec<Value>,
@@ -115,24 +115,29 @@ impl RecordsRead<'_> {
     }
 }
 
-/// `getThreadRecords`. Messages are ordered by their turn items and a compacted thread narrows its
-/// prompts; neither is ported, so a read that asks for messages or `since_last_compaction` fails.
+/// `getThreadRecords`. A tie between message ids outside ASCII, whose ICU order is not ported,
+/// hands the read back.
 pub fn get_thread_records(
     connection: &Connection,
     thread_id: &str,
     fields: &[ProjectionRecordField],
     filter: &ProjectionRecordFilter,
 ) -> Result<ThreadRecords, ControlReadError> {
-    if fields.contains(&ProjectionRecordField::Messages) || filter.since_last_compaction.is_some() {
-        return Err(ControlReadError::read(thread_id, ReadCause::HandBack));
-    }
     in_read_transaction(connection, thread_id, |connection| {
         let read = RecordsRead::open(connection, thread_id, fields, filter)?;
         let run = read.run_records()?;
         let provider = read.provider_records()?;
-        let turn_items = read.rows(read.turn_items_query(), |row| {
-            decode_turn_item_payload(row).into()
-        })?;
+        let prompt_runs = read
+            .prompt_run_ids()
+            .filter(|_| read.reads(ProjectionRecordField::TurnItems));
+        let turn_items = match prompt_runs {
+            Some(recent) => read.command_turn_items(&run.runs, recent)?,
+            None => read.rows(read.turn_items_query(), |row| {
+                decode_turn_item_payload(row).into()
+            })?,
+        };
+        let messages =
+            read.order_messages(run.messages, &turn_items, read.prompt_run_ids().is_some())?;
         Ok(ThreadRecords {
             thread: read.thread,
             runs: run.runs,
@@ -140,6 +145,7 @@ pub fn get_thread_records(
             nodes: run.nodes,
             subagents: run.subagents,
             plans: run.plans,
+            messages,
             turn_items,
             provider_sessions: provider.provider_sessions,
             provider_threads: provider.provider_threads,
@@ -268,8 +274,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::thread_records::ProjectionRecordField::{Messages, Nodes, TurnItems};
-    use crate::thread_records::SinceLastCompaction;
+    use crate::thread_records::ProjectionRecordField::{Nodes, TurnItems};
     use crate::thread_records::test_fixture::*;
 
     /// Five turn items of `thread:items`; `item:other` belongs to no run.
@@ -406,23 +411,9 @@ mod tests {
     }
 
     #[test]
-    fn refuses_the_reads_it_would_answer_differently() {
+    fn refuses_a_thread_it_does_not_have() {
         let connection = database();
-        let thread_id = items(&connection);
-        let compaction = ProjectionRecordFilter {
-            since_last_compaction: Some(SinceLastCompaction::default()),
-            ..Default::default()
-        };
-        for (fields, filter) in [
-            ([Messages], ProjectionRecordFilter::default()),
-            ([TurnItems], compaction),
-        ] {
-            let error = get_thread_records(&connection, &thread_id, &fields, &filter).unwrap_err();
-            assert!(matches!(
-                error,
-                ControlReadError::Read(error) if matches!(error.cause, ReadCause::HandBack)
-            ));
-        }
+        items(&connection);
         let missing = get_thread_records(&connection, "gone", &[TurnItems], &Default::default());
         assert!(matches!(missing, Err(ControlReadError::ThreadNotFound(_))));
     }
