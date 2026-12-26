@@ -57,7 +57,6 @@
 [steer] edits a queued message: 3 the same, then dispatchMessage: queue (message.dispatch send:queued)
 [steer] steers a provider that keeps its tools running: 5 the same, then dispatchMessage: steer target (message.dispatch send:steer)
 [steer] steers a running turn: 4 the same, then dispatchMessage: steer target (message.dispatch send:no-session)
-[steer] takes a run's result as data: 3 the same, then dispatchRunOutputSubmit (run.output.submit run.output.submit:a:first)
 [stop] a stop reaches a run that ended: 6 the same, then dispatchThreadMutation (thread.pull-request.watch thread.pull-request.watch:a)
 [stop] a stop turns off waiting for a usage limit: 5 the same, then dispatchMessage: queue (message.dispatch send:held)
 [stop] a task on another provider cannot be stopped: 6 the same, then dispatchSubagentStop (subagent.stop subagent.stop:a)
