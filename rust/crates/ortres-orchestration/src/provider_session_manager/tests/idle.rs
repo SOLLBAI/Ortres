@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::StreamExt;
+use futures::future::BoxFuture;
 use ortres_provider::adapter_event::ProviderAdapterV2Event;
 use ortres_provider::provider_adapter_input::ProviderAdapterV2InterruptInput;
 use ortres_provider::provider_core::server_id_allocator::derive;
@@ -12,6 +13,7 @@ use serde_json::{Value, json};
 
 use super::super::test_fixture::*;
 use super::*;
+use crate::provider_commit_batch::BoxError;
 use crate::provider_event_ingestor::normalize::with;
 
 type Runtime = Arc<dyn ProviderAdapterV2SessionRuntime>;
@@ -172,6 +174,76 @@ fn holding_start() -> (Arc<AtomicBool>, Latch, Hook<AdapterResult<()>>) {
         }
     });
     (hold, held, start)
+}
+
+/// `ProjectService` that finds every project until `pause` stops a lookup for good.
+struct HeldProjects {
+    projects: FakeProjects,
+    pause: Pause,
+}
+
+impl ProviderSessionProjects for HeldProjects {
+    fn get_by_id<'a>(
+        &'a self,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Value>, BoxError>> {
+        Box::pin(async move {
+            self.pause.hold_if_armed().await;
+            self.projects.get_by_id(project_id).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn keeps_a_shared_session_busy_when_another_threads_start_is_stopped_early() {
+    let project_id = "project-provider-session-manager-shared-stopped-start";
+    let projects = Arc::new(HeldProjects {
+        projects: FakeProjects {
+            project_exists: true,
+        },
+        pause: Pause::default(),
+    });
+    let world = LayerTest {
+        idle_timeout_ms: Some(1000),
+        project_service: Some(Arc::clone(&projects) as _),
+        server_settings: Some(FakeServerSettings::new(&json!({
+            "projectSettingsOverrides": { project_id: { "enableAgentBrowserAccess": true } },
+        }))),
+        ..LayerTest::default()
+    }
+    .build();
+    let thread_a = "thread-provider-session-manager-shared-stopped-a";
+    let thread_b = "thread-provider-session-manager-shared-stopped-b";
+    let created = ThreadCreated {
+        project_id: Some(project_id),
+        ..ThreadCreated::default()
+    };
+    let threads = [thread_a, thread_b].map(|id| world.thread_created(id, &created));
+    world.write(threads.to_vec()).await;
+    let session = derive::provider_session(INSTANCE);
+    let runtime = world.open(thread_a, &session).await;
+    world.open(thread_b, &session).await;
+    let start = |thread_id: &str| {
+        let provider_thread = own_provider_thread(&world, thread_id, &session);
+        runtime.start_turn(world.turn_input(thread_id, &provider_thread, 1))
+    };
+    start(thread_b).await.unwrap();
+
+    let detach = DetachProviderSessionInput {
+        provider_session_id: session.clone(),
+        thread_id: thread_a.to_owned(),
+        ..DetachProviderSessionInput::default()
+    };
+    world.manager.detach(detach).await.unwrap();
+    projects.pause.arm();
+    let starting = tokio::spawn(start(thread_a));
+    projects.pause.paused.wait().await;
+    starting.abort();
+    assert!(starting.await.unwrap_err().is_cancelled());
+
+    world.clock.adjust(2000).await;
+    assert!(world.get(&session).await.is_some());
+    assert_eq!(world.provider.state().close_count, 0);
 }
 
 /// regression: #15571 an interrupted session start did not clean up
