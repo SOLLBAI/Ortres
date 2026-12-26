@@ -29,7 +29,6 @@ pub fn request(run: &Value, id: &str, fields: Value) -> Value {
 }
 
 /// `remote:<id>`: [`request`] of a task that runs in the linked environment `environment:box`.
-#[allow(dead_code)]
 pub fn remote_request(run: &Value, id: &str, fields: Value) -> Value {
     let command = json!({
         "type": "delegated_task.remote.request",
