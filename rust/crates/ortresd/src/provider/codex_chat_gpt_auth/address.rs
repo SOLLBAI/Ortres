@@ -27,6 +27,8 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::OwnedSemaphorePermit;
 
+use crate::provider::provider_auth_service::holding;
+
 use self::callback_server::{BrowserRequest, CallbackGate, Page, ReceivedCallback, listen};
 use super::id_token::{JoseError, VerifyOptions, verify_with_key_set};
 use super::{
@@ -1009,6 +1011,7 @@ impl ChatGptAuth {
         &self,
         profile: ChatGptTransferredProfile,
         stop_sessions: SetupFuture,
+        held: impl Send + 'static,
     ) -> SetupResult<ProviderAuthState> {
         let permit = self.connection.permit().await?;
         self.connection.check_transferred(&profile).await?;
@@ -1019,9 +1022,15 @@ impl ChatGptAuth {
             let save = connection.save_imported(profile);
             connection.with_session_lock(save).await
         };
-        self.controller
-            .adopt_credentials(update.boxed(), stop_sessions)
-            .await
+        // Up to here the caller can leave and nothing changes. `adopt_credentials` cannot be given
+        // up, so `held` stays with it.
+        let controller = self.controller.clone();
+        holding(held, async move {
+            controller
+                .adopt_credentials(update.boxed(), stop_sessions)
+                .await
+        })
+        .await
     }
 }
 

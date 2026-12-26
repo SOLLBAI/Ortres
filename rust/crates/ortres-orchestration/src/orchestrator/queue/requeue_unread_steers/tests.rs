@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::orchestrator::helpers::{list, text};
+use crate::orchestrator::helpers::{list, spread, text};
 use crate::orchestrator::world::{World, claude, codex, create, message};
 
 /// Thread `a` with a run of `message:active` that its provider works on.
@@ -74,15 +74,20 @@ async fn recorded(world: &World, id: &str, fields: Value) {
     world.effect("a", &format!("steer:{id}"), request).await;
 }
 
-/// The commands that send the unread steers again.
-async fn requeued(world: &World, unread: &[Value]) -> Vec<Value> {
+/// The commands that send the unread steers again once the active run is as `run`.
+async fn requeued(world: &World, unread: &[Value], run: Value) -> Vec<Value> {
     let orchestrator = &world.orchestrator.orchestrator;
     let projection = orchestrator.read_command_projection("a", None).await;
-    let projection = projection.unwrap();
+    let mut projection = projection.unwrap();
+    projection.runs[0] = spread(&projection.runs[0], run);
     let placed = orchestrator.place_steers("a", &projection, unread).await;
     world.settled().await;
     let placed = placed.unwrap().into_iter();
     placed.map(|steer| steer.requeue("a")).collect()
+}
+
+fn ended() -> Value {
+    json!({"status": "completed", "checkpointId": "checkpoint:a:1"})
 }
 
 fn places(commands: &[Value]) -> Vec<(&str, i64)> {
@@ -103,8 +108,7 @@ async fn requeues_unread_steers_behind_the_runs_that_were_queued_before_them() {
     for (id, after) in [("last", 3), ("second", 1), ("first", 1)] {
         recorded(&world, id, json!({"steerFollowUpAfterRunOrdinal": after})).await;
     }
-    world.end("a", "active", "completed").await;
-    let commands = requeued(&world, &[last, second, first]).await;
+    let commands = requeued(&world, &[last, second, first], ended()).await;
     assert_eq!(
         places(&commands),
         [
@@ -132,8 +136,7 @@ async fn a_promoted_message_keeps_the_place_it_had_in_the_queue() {
         json!({"steerFollowUpAfterRunOrdinal": 4}),
     )
     .await;
-    world.end("a", "active", "completed").await;
-    let commands = requeued(&world, &[steer, promoted]).await;
+    let commands = requeued(&world, &[steer, promoted], ended()).await;
     assert_eq!(
         places(&commands),
         [("message:promoted", 2), ("message:steer", 4)]
@@ -160,8 +163,7 @@ async fn sends_a_steer_again_as_it_was_sent() {
     let runs_model = steers(&world, "runs-model", 2, json!({}), "steer").await;
     let follows = json!({"followsThreadSelection": true});
     let threads_model = steers(&world, "threads-model", 3, follows, "steer").await;
-    world.end("a", "active", "completed").await;
-    let commands = requeued(&world, &[own_model, runs_model, threads_model]).await;
+    let commands = requeued(&world, &[own_model, runs_model, threads_model], ended()).await;
     let run_id = world.run("a", 1).await["id"].as_str().unwrap().to_owned();
     assert_eq!(
         commands[0],
@@ -193,14 +195,14 @@ async fn leaves_a_steer_alone_while_its_run_can_still_read_it() {
     let world = working().await;
     let steer = steers(&world, "steer", 1, json!({}), "steer").await;
     let unread = [steer];
-    assert!(requeued(&world, &unread).await.is_empty());
+    assert!(requeued(&world, &unread, json!({})).await.is_empty());
     let active = world.run("a", 1).await;
     let capture = world.capture_pending(&active).await;
-    let ended = json!({"status": "completed", "completedAt": world.iso()});
-    world.set_run(&active, ended).await;
-    assert!(requeued(&world, &unread).await.is_empty());
+    let captures = json!({"status": "completed"});
+    let waits = requeued(&world, &unread, captures.clone()).await;
+    assert!(waits.is_empty());
     world.capture_settled(&capture).await;
-    assert_eq!(requeued(&world, &unread).await.len(), 1);
+    assert_eq!(requeued(&world, &unread, captures).await.len(), 1);
 }
 
 /// It would otherwise run although the user stopped the thread.

@@ -4,6 +4,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { constant } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -294,16 +295,36 @@ const layerFromOrtresd = layerPortDiscoveryProxy.pipe(
   Layer.provide(OrtresdInternal.layerFromConfig),
 );
 
-/** The scanner in ortresd when it started this server, and here otherwise. */
+/** Without ortresd no server is found, so none can be stopped either. */
+const nothing = () => Effect.void;
+const scanned = Effect.succeed([]);
+const notFound = Effect.fail(new PreviewStopLocalServerError({ reason: "not-found" }));
+
+export const layerUnavailable = Layer.succeed(
+  PortScanner.PortDiscovery,
+  PortScanner.PortDiscovery.of({
+    scan: constant(scanned),
+    subscribe: nothing,
+    retain: Effect.void,
+    registerTerminalProcesses: nothing,
+    unregisterTerminal: nothing,
+    trackAgent: () => () => undefined,
+    watchAgentCommandStops: nothing,
+    stopServer: constant(notFound),
+  }),
+);
+
+/** The scanner in ortresd, when it started this server. */
 export const layerPortDiscovery = Layer.unwrap(
   Effect.map(
     OrtresdInternal.OrtresdInternalConfig,
-    (
-      config,
-    ): Layer.Layer<
-      PortScanner.PortDiscovery,
-      Layer.Error<typeof layerFromOrtresd>,
-      Layer.Services<typeof PortScanner.layer> | Layer.Services<typeof layerFromOrtresd>
-    > => (Option.isNone(config) ? PortScanner.layer : layerFromOrtresd),
+    Option.match({
+      onNone: (): Layer.Layer<
+        PortScanner.PortDiscovery,
+        Layer.Error<typeof layerFromOrtresd>,
+        Layer.Services<typeof layerFromOrtresd>
+      > => layerUnavailable,
+      onSome: () => layerFromOrtresd,
+    }),
   ),
 );
