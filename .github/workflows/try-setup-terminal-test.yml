@@ -1,0 +1,36 @@
+name: Try setup terminal test
+on:
+  push:
+    branches:
+      - rust/fix-setup-terminal-test
+permissions:
+  contents: read
+jobs:
+  rust-workspace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          save-if: false
+      - name: Build
+        working-directory: rust
+        run: |
+          cargo test --locked -p ortresd --bin ortresd --no-run --message-format=json | jq -r 'select(.profile.test == true and .target.name == "ortresd") | .executable' | tail -1 > /tmp/bin
+          cat /tmp/bin
+      - name: Try 300 times each
+        run: |
+          bash --version | head -1
+          try() { "$(cat /tmp/bin)" --exact project::project_setup_script_runner::tests::real_terminal::runs_a_setup_in_a_real_terminal_and_closes_it_when_it_ends_well > "/tmp/out-$1" 2>&1 || { echo failed; grep -m1 -A1 "panicked at" "/tmp/out-$1"; }; }
+          export -f try
+          for mode in before after; do
+            if [ $mode = before ]; then export TRY_BEFORE=1; else unset TRY_BEFORE; fi
+            seq 300 | xargs -P 12 -I{} bash -c 'try {}' > "/tmp/$mode"
+            echo "$mode: $(grep -c '^failed' "/tmp/$mode") of 300 failed"
+            grep -v '^failed' "/tmp/$mode" | sort | uniq -c | sort -rn | head -4
+          done

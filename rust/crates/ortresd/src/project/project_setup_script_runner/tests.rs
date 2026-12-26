@@ -1164,7 +1164,9 @@ mod real_terminal {
         // Bash 5.1 and later turns bracketed paste on in one write and prints its prompt in the
         // next. A prompt that comes in two parts can look like use, which keeps the terminal open.
         let inputrc = Path::new(home).join(".inputrc");
+        if std::env::var_os("TRY_BEFORE").is_none() {
         std::fs::write(inputrc, "set enable-bracketed-paste off\n").unwrap();
+        }
         let mut options = HostOptions::new(
             Path::new(home).join("logs"),
             Arc::new(NativePty),
