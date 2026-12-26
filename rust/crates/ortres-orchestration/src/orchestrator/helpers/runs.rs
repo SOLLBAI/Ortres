@@ -1,9 +1,11 @@
 //! What `Orchestrator.ts` asks of a thread's runs, with the failure reads of
 //! `@ortres/shared/orchestrationV2ThreadError`.
 
-use ortres_provider::provider_core::server_subagent_projection::result_of_run::result_of_run;
+use ortres_provider::provider_core::server_subagent_projection::result_of_run::{
+    RunRecordSlices, result_of_run_records,
+};
 use ortres_provider::provider_core::server_subagent_projection::{
-    delegated_task_report_runs, subagent_stop_notice,
+    report_runs_among, stop_notice_among,
 };
 use ortres_store::thread_records::records::ThreadRecords;
 pub use ortres_store::thread_records::run_ran_after;
@@ -206,23 +208,23 @@ pub fn usage_limit_blocked_run<'a>(
 /// `subagentResultForRun`: a run that completed without saying anything reports what an earlier run
 /// of the task said. The answer is `{ text, messageId, turnItemId }`.
 pub fn subagent_result_for_run(projection: &ThreadRecords, run: &Value) -> Value {
-    let records = json!({
-        "runs": projection.runs,
-        "messages": projection.messages,
-        "turnItems": projection.turn_items,
-        "providerTurns": projection.provider_turns,
-    });
-    let result = result_of_run(&records, run);
+    let records = RunRecordSlices {
+        runs: &projection.runs,
+        messages: &projection.messages,
+        turn_items: &projection.turn_items,
+        provider_turns: &projection.provider_turns,
+    };
+    let result = result_of_run_records(records, run);
     let silent = |result: &Value| result["messageId"].is_null() && result["turnItemId"].is_null();
     if status(run) != "completed"
         || !silent(&result)
-        || subagent_stop_notice(&records, run).is_some()
+        || stop_notice_among(&projection.turn_items, run).is_some()
     {
         return result;
     }
-    delegated_task_report_runs(&records, run)
-        .iter()
-        .map(|earlier| result_of_run(&records, earlier))
+    report_runs_among(&projection.runs, &projection.messages, run)
+        .into_iter()
+        .map(|earlier| result_of_run_records(records, earlier))
         .find(|report| !silent(report))
         .unwrap_or(result)
 }

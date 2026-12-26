@@ -69,17 +69,40 @@ fn background_work_holds_completion(tasks: &[Value]) -> bool {
     })
 }
 
+/// The record lists `resultOfRun` reads, borrowed from wherever the caller keeps them.
+#[derive(Clone, Copy)]
+pub struct RunRecordSlices<'a> {
+    pub runs: &'a [Value],
+    pub messages: &'a [Value],
+    pub turn_items: &'a [Value],
+    pub provider_turns: &'a [Value],
+}
+
+impl<'a> RunRecordSlices<'a> {
+    pub(super) fn of(projection: &'a Value) -> Self {
+        let list = |key: &str| {
+            projection
+                .get(key)
+                .and_then(Value::as_array)
+                .map_or(&[][..], Vec::as_slice)
+        };
+        Self {
+            runs: list("runs"),
+            messages: list("messages"),
+            turn_items: list("turnItems"),
+            provider_turns: list("providerTurns"),
+        }
+    }
+}
+
 /// `resultOfRun`. Returns the TS result object `{ text, messageId, turnItemId }`.
 pub fn result_of_run(projection: &Value, run: &Value) -> Value {
-    let empty: Vec<Value> = Vec::new();
-    let turn_items = projection
-        .get("turnItems")
-        .and_then(Value::as_array)
-        .unwrap_or(&empty);
-    let messages_all = projection
-        .get("messages")
-        .and_then(Value::as_array)
-        .unwrap_or(&empty);
+    result_of_run_records(RunRecordSlices::of(projection), run)
+}
+
+pub fn result_of_run_records(records: RunRecordSlices<'_>, run: &Value) -> Value {
+    let turn_items = records.turn_items;
+    let messages_all = records.messages;
     let run_id = string_field(run, "id");
 
     let mut assistant_items: Vec<&Value> = turn_items
@@ -197,14 +220,11 @@ pub fn result_of_run(projection: &Value, run: &Value) -> Value {
                     .concat()
                 }
             });
-            with_stop_notice(projection, run, &fallback)
+            with_stop_notice(records.turn_items, run, &fallback)
         }
     };
 
-    let provider_turns = projection
-        .get("providerTurns")
-        .and_then(Value::as_array)
-        .unwrap_or(&empty);
+    let provider_turns = records.provider_turns;
     let executed_model =
         latest_provider_turn_for_attempt(provider_turns, string_field(run, "activeAttemptId"))
             .and_then(|turn| string_field(turn, "model"));

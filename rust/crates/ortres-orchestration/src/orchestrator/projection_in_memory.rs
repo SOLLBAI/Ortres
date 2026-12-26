@@ -470,7 +470,23 @@ pub fn thread_shell_from_projection(
         Some((run_id, _)) => projection
             .turn_items
             .iter()
-            .filter(|item| text(item, "runId") == Some(run_id))
+            // Node's check skips every other item before it reads it.
+            .filter(|item| {
+                text(item, "runId") == Some(run_id)
+                    && matches!(text(item, "status"), Some("running" | "waiting"))
+                    && matches!(
+                        text(item, "type"),
+                        Some(
+                            "command_execution"
+                                | "dynamic_tool"
+                                | "subagent"
+                                | "file_change"
+                                | "file_search"
+                                | "web_search"
+                                | "compaction"
+                        )
+                    )
+            })
             .map(decode_item)
             .collect::<Result<Vec<_>, _>>()?,
     };

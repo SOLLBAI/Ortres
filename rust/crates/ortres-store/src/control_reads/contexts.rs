@@ -3,11 +3,13 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 
 use super::single_records::{get_runtime_request, get_thread, one, rows};
-use super::{ControlReadError, in_read_transaction, require_thread};
+use super::{
+    ControlReadError, control_read_error, decode_rows, in_read_transaction, require_thread,
+};
 use crate::projection_provider_payloads::{
     decode_provider_session_payload, decode_provider_thread_payload, decode_provider_turn_payload,
 };
@@ -52,23 +54,26 @@ pub fn get_running_turn_context(
             [id("providerThreadId")],
             decode_provider_thread_payload,
         )?;
-        let provider_turn = rows(
-            connection,
-            thread_id,
-            "SELECT payload_json FROM orchestration_v2_projection_provider_turns
+        // Only the first match is decoded, as Node does.
+        let turn: Option<String> = connection
+            .prepare_cached(
+                "SELECT payload_json FROM orchestration_v2_projection_provider_turns
           WHERE provider_thread_id = ?1
             AND run_attempt_id = ?2
             AND node_id = ?3
             AND status = 'running'",
-            params![
-                id("providerThreadId"),
-                id("activeAttemptId"),
-                id("rootNodeId")
-            ],
-            decode_provider_turn_payload,
-        )?
-        .into_iter()
-        .next();
+            )
+            .and_then(|mut statement| {
+                let key = params![
+                    id("providerThreadId"),
+                    id("activeAttemptId"),
+                    id("rootNodeId")
+                ];
+                statement.query_row(key, |row| row.get(0)).optional()
+            })
+            .map_err(control_read_error(thread_id))?;
+        let provider_turn =
+            decode_rows(thread_id, turn.as_slice(), decode_provider_turn_payload)?.pop();
         Ok(RunningTurnContext {
             run: Some(run),
             provider_thread,
@@ -328,22 +333,28 @@ pub fn get_delegated_child_controls(
             },
         )?;
         // Spells migration 84's order and predicate so the window walks that index.
-        let window = rows(
-            connection,
-            thread_id,
-            "SELECT payload_json FROM orchestration_v2_projection_runs
+        let (payloads, completed): (Vec<String>, Vec<Option<String>>) = connection
+            .prepare_cached(
+                "SELECT payload_json, completed_at FROM orchestration_v2_projection_runs
               WHERE thread_id = ?1
                 AND status <> 'queued'
                 AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
               ORDER BY (completed_at IS NULL) DESC, completed_at DESC, ordinal DESC, run_id DESC
               LIMIT ?2",
-            params![thread_id, window_size],
-            decode_run_payload,
-        )?;
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map(params![thread_id, window_size], |row| {
+                        Ok((row.get(0)?, row.get(1)?))
+                    })?
+                    .collect()
+            })
+            .map_err(control_read_error(thread_id))?;
+        let window = decode_rows(thread_id, &payloads, decode_run_payload)?;
         let last = window
             .last()
             .filter(|_| window.len() == window_size as usize);
-        let floor_completed_at = window.last().and_then(|run| run["completedAt"].as_str());
+        let floor_completed_at = completed.last().and_then(|at| at.as_deref());
         // A window ending in unfinished runs bounds nothing, so read the whole thread.
         let floor = last.filter(|_| floor_completed_at.is_some()).cloned();
         let rest = if last.is_some() && floor.is_none() {
@@ -764,5 +775,44 @@ mod tests {
             matches!(error, ControlReadError::ThreadNotFound(_)),
             "{error:?}"
         );
+    }
+
+    #[test]
+    fn a_later_running_turn_that_cannot_be_decoded_does_not_fail_the_read() {
+        let connection = database();
+        let turn = control_reads(&connection, Some(PROVIDER_TURN));
+        let second = with(turn, json!({ "id": "provider-turn:second", "ordinal": 2 }));
+        apply(&connection, "provider-turn.updated", THREAD, second);
+        connection
+            .execute(
+                "UPDATE orchestration_v2_projection_provider_turns SET payload_json = '{}'
+                WHERE provider_turn_id = 'provider-turn:second'",
+                [],
+            )
+            .unwrap();
+        let running = get_running_turn_context(&connection, THREAD).unwrap();
+        assert_eq!(running.provider_turn.unwrap()["id"], PROVIDER_TURN);
+    }
+
+    #[test]
+    fn takes_the_delegated_child_floor_from_the_completed_at_column() {
+        let connection = database();
+        let thread_id = recovery_candidate(&connection, "column-floor");
+        for ordinal in 2..=4 {
+            let id = format!("run:column-floor:{ordinal}");
+            let value = run(&thread_id, &id, ordinal, "completed");
+            apply(&connection, "run.created", &thread_id, value);
+        }
+        connection
+            .execute(
+                "UPDATE orchestration_v2_projection_runs SET completed_at = NULL
+                WHERE run_id = 'run:column-floor:4'",
+                [],
+            )
+            .unwrap();
+        // The window's one run has no completion column, so nothing bounds the read.
+        let controls = get_delegated_child_controls(&connection, &thread_id, &[], 1).unwrap();
+        assert_eq!(controls.runs_floor, None);
+        assert_eq!(controls.records.runs.len(), 4);
     }
 }
