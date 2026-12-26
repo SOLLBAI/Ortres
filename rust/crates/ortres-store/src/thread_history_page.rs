@@ -4,31 +4,29 @@
 //! `threadHistoryPaging.ts` (`decodeThreadHistoryCursor`, `findCursorEndIndex`,
 //! `olderHistoryPagePolicy`, `selectHistoryPageFromCursor`, `selectOlderTimelinePage`,
 //! `selectDeferredWorkPage`, `deferWorkHistoryRows`, `selectRecentTimelineWindow` and
-//! `missingInterruptRequests`) and `projectTurnItemForWire` in `WireProjection.ts`.
+//! `missingInterruptRequests`).
 //!
 //! The page is selected from the whole timeline index (`readTimelineIndex`), the read Node falls
 //! back to when its windowed read (`selectHistoryPageInWindow`) cannot vouch for a page; the
-//! window only reads fewer rows for the same page. Every record the index reads goes through the
-//! O49a-c codecs first.
+//! window only reads fewer rows for the same page. As in Node, only the page's own items are
+//! decoded.
 //!
 //! Only the orchestrator makes this read, so it takes rows by value. It is handed back to Node
-//! (`HandBack`) when this port is unsure of Node's answer: a row the codecs reject or hand back
-//! anywhere in the threads the index reads, a cursor that is not plain base64url JSON, a page
-//! whose rows could reach the byte budget, a command whose failure Node reads from its output
-//! text, a dynamic tool row with output or a large input, and a checkpoint whose
-//! file list Node caps.
+//! (`HandBack`) for text that is not JSON to this port and for a cursor that is not plain base64url
+//! JSON.
 
 use std::collections::{HashMap, HashSet};
 
+use ortres_shared::js_json;
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, Row};
 use serde_json::{Map, Value, json};
 
+use crate::control_reads::{ControlReadError, ReadCause};
 use crate::payload_scalars::iso_millis;
 use crate::projection_run_payloads::{ProjectionPayload, decode_subagent_payload};
 use crate::thread_projection::{
-    Canonical, CanonicalProjection, TurnItemVisibility, inherited_run_fork, number_field,
-    projected_turn_item, read_canonical_projection, str_field,
+    TurnItemVisibility, inherited_run_fork, number_field, projected_turn_item, str_field,
 };
 use crate::thread_projection_fork::{
     create_inherited_turn_item_visibility, fork_inherited_run_ordinals,
@@ -36,8 +34,11 @@ use crate::thread_projection_fork::{
 };
 use crate::thread_projection_window::{
     THREAD_HISTORY_MAX_ITEMS, THREAD_HISTORY_MAX_TURN_ITEMS, THREAD_HISTORY_MAX_USER_TURNS,
-    encode_thread_history_cursor,
+    encode_thread_history_cursor, with_deferred_work,
 };
+use crate::thread_projection_wire::project_turn_item;
+use crate::thread_records::records::{ThreadRecords, get_thread_records};
+use crate::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use crate::turn_item_payload::{TurnItemPayload, decode_turn_item_payload, utf16_len};
 
 /// `THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes`.
@@ -59,9 +60,6 @@ const DEFERRED_WORK_ITEM_TYPES: [&str; 6] = [
     "web_search",
     "dynamic_tool",
 ];
-/// The rows of a page this port answers stay under this many bytes by its own count, so the
-/// byte budget Node counts over its in-memory rows never cuts a page.
-const PAGE_BYTES_HAND_BACK: usize = THREAD_HISTORY_MAX_ENCODED_BYTES / 4;
 
 /// `workMode`: `"deferred"` folds long groups of completed work, `"work"` reads one folded group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +97,8 @@ pub struct ThreadHistoryPageRequest<'a> {
 enum Stop {
     NotFound(String),
     ReadError,
+    /// The records of this thread, which a fork may inherit from, do not decode.
+    Unreadable(String),
     HandBack,
 }
 
@@ -113,6 +113,7 @@ pub fn get_thread_history_page(
         Ok(page) => ThreadHistoryPageRead::Page(page),
         Err(Stop::NotFound(thread_id)) => ThreadHistoryPageRead::ThreadNotFound(thread_id),
         Err(Stop::ReadError) => ThreadHistoryPageRead::ReadError(request.thread_id.to_owned()),
+        Err(Stop::Unreadable(thread_id)) => ThreadHistoryPageRead::ReadError(thread_id),
         Err(Stop::HandBack) => ThreadHistoryPageRead::HandBack,
     })
 }
@@ -190,12 +191,12 @@ struct IndexRow {
     canonical_position: usize,
 }
 
-/// `TimelineIndex`, with the decoded turn items of every thread it read, for the page's rows.
+/// `TimelineIndex`.
 struct TimelineIndex {
-    records: CanonicalProjection,
+    /// `getThreadRecords(threadId, ["runs", "attempts"])`.
+    records: ThreadRecords,
     local: Vec<IndexRow>,
     visible: Vec<IndexRow>,
-    items: HashMap<(String, String), Value>,
 }
 
 const INDEX_SQL: &str = "SELECT item.turn_item_id, item.run_id, item.node_id, item.parent_item_id, item.type, item.status, item.ordinal,
@@ -292,12 +293,24 @@ fn read_timeline_index(
     seen: &[String],
     include_attempts: bool,
 ) -> Result<Step<TimelineIndex>, rusqlite::Error> {
-    // `getThreadRecords(threadId, ["runs", "attempts"])`. The full read also decodes the rows
-    // Node's index leaves alone, so a row those reject hands the read back.
-    let records = match read_canonical_projection(connection, thread_id)? {
-        Canonical::Found(records) => *records,
-        Canonical::NotFound => return Ok(Err(Stop::NotFound(thread_id.to_owned()))),
-        Canonical::ReadError | Canonical::HandBack => return Ok(Err(Stop::HandBack)),
+    let records = get_thread_records(
+        connection,
+        thread_id,
+        &[ProjectionRecordField::Runs, ProjectionRecordField::Attempts],
+        &ProjectionRecordFilter::default(),
+    );
+    let records = match records {
+        Ok(records) => records,
+        Err(ControlReadError::ThreadNotFound(error)) => {
+            return Ok(Err(Stop::NotFound(error.thread_id)));
+        }
+        Err(ControlReadError::Read(error)) => {
+            return match error.cause {
+                ReadCause::Sql(cause) => Err(cause),
+                ReadCause::Rejected => Ok(Err(Stop::Unreadable(error.thread_id))),
+                ReadCause::HandBack => Ok(Err(Stop::HandBack)),
+            };
+        }
     };
     let mut stmt = connection.prepare(if include_attempts {
         INDEX_WITH_ATTEMPTS_SQL
@@ -365,13 +378,6 @@ fn read_timeline_index(
         .filter(|(_, value)| is_visible.is_visible(value))
         .map(|(row, _)| row.clone())
         .collect();
-    let mut decoded: HashMap<(String, String), Value> = HashMap::new();
-    for item in &records.turn_items {
-        if let (Some(thread), Some(id)) = (str_field(item, "threadId"), str_field(item, "id")) {
-            decoded.insert((thread.to_owned(), id.to_owned()), item.clone());
-        }
-    }
-
     let fork = inherited_run_fork(&records.thread).map(|forked_from| {
         (
             str_field(forked_from, "threadId").map(str::to_owned),
@@ -384,7 +390,6 @@ fn read_timeline_index(
                 records,
                 local,
                 visible,
-                items: decoded,
             }));
         }
         Some((Some(fork_thread_id), Some(fork_run_id))) => (fork_thread_id, fork_run_id),
@@ -395,7 +400,6 @@ fn read_timeline_index(
             records,
             local,
             visible,
-            items: decoded,
         }));
     }
     let mut seen = seen.to_vec();
@@ -414,7 +418,6 @@ fn read_timeline_index(
     let Some(marker_item) = synthetic_index_item(&marker) else {
         return Ok(Err(Stop::HandBack));
     };
-    decoded.extend(source.items);
     let mut all = inherited;
     all.push(IndexRow {
         source_thread_id: fork_thread_id,
@@ -430,14 +433,13 @@ fn read_timeline_index(
         records,
         local,
         visible: all,
-        items: decoded,
     }))
 }
 
 /// The source rows a run fork inherits: the source's own inherited rows and markers, then its
 /// local rows through the fork run.
 fn inherited_rows(
-    records: &CanonicalProjection,
+    records: &ThreadRecords,
     source: &TimelineIndex,
     fork_thread_id: &str,
     fork_run_id: &str,
@@ -453,7 +455,16 @@ fn inherited_rows(
     let source_run_ordinal = number_field(source_run, "ordinal")?;
     let fork_created_at = iso_millis(str_field(&records.thread, "createdAt")?)?;
     let ordinals = fork_inherited_run_ordinals(&source.records.runs, fork_created_at)?;
-    let is_inherited_visible = create_inherited_turn_item_visibility(&source.records);
+    let source_items: Vec<Value> = source
+        .local
+        .iter()
+        .map(|row| row.item.visibility_value())
+        .collect();
+    let is_inherited_visible = create_inherited_turn_item_visibility(
+        &source.records.runs,
+        &source.records.attempts,
+        &source_items,
+    );
     let history_origin = str_field(&source.records.thread, "historyOrigin");
     let inherit = |row: &IndexRow| IndexRow {
         visibility: "inherited",
@@ -659,6 +670,17 @@ struct WireRow {
     source_thread_id: String,
     source_item_id: String,
     item: Value,
+    /// What `item` holds for keys that are `undefined` in Node, which its count skips.
+    undefined_bytes: usize,
+}
+
+impl WireRow {
+    /// `projectedRowEncodedBytes`.
+    fn encoded_bytes(&self) -> usize {
+        js_json::stringify(&encoded(self))
+            .map_or(0, |json| json.len())
+            .saturating_sub(self.undefined_bytes)
+    }
 }
 
 impl PageRow for WireRow {
@@ -755,14 +777,19 @@ struct PageResult<R> {
     has_more_history: bool,
 }
 
+/// `rowEncodedBytes: () => 0`: the byte budget only cuts rows that are read.
+fn free(_: &IndexRow) -> usize {
+    0
+}
+
 /// `selectOlderTimelinePage({ items, exclusiveEndIndex, snapshotSequence, policy,
-/// rowEncodedBytes: () => 0 })`. A page this port answers never reaches the byte budget (see
-/// `PAGE_BYTES_HAND_BACK`), so every row costs nothing here.
+/// rowEncodedBytes })`.
 fn select_older_page<R: PageRow>(
     items: &[R],
     exclusive_end_index: usize,
     snapshot_sequence: i64,
     policy: Policy,
+    row_encoded_bytes: impl Fn(&R) -> usize,
 ) -> PageResult<R> {
     let end = exclusive_end_index.min(items.len());
     if end == 0 {
@@ -784,6 +811,7 @@ fn select_older_page<R: PageRow>(
         policy.max_turn_items
     };
     let mut selected: Vec<R> = Vec::new();
+    let mut encoded_bytes = 0usize;
     let mut user_turns = 0usize;
     let mut raw_turns = 0usize;
     for index in (0..end).rev() {
@@ -796,6 +824,10 @@ fn select_older_page<R: PageRow>(
             break;
         }
         let row = &items[index];
+        encoded_bytes += row_encoded_bytes(row);
+        if !selected.is_empty() && encoded_bytes > policy.max_encoded_bytes {
+            break;
+        }
         selected.push(row.clone());
         if is_user_turn(row) {
             user_turns += 1;
@@ -1005,6 +1037,7 @@ fn select_deferred_work_page(
         rows.len(),
         snapshot_sequence,
         page_policy(),
+        free,
     ))
 }
 
@@ -1043,6 +1076,7 @@ fn select(
             end.unwrap_or(history_items.len()),
             snapshot_sequence,
             policy,
+            free,
         )
     };
     Ok(Selection { policy, page })
@@ -1232,14 +1266,17 @@ fn history_page(
     } else {
         page.items.clone()
     };
-    let Some(items) = materialize(&index.items, &page_rows) else {
-        return Ok(Err(Stop::HandBack));
+    let items = match materialize(connection, &page_rows)? {
+        Ok(items) => items,
+        Err(stop) => return Ok(Err(stop)),
     };
-    let bytes: usize = items.iter().map(|row| encoded(row).to_string().len()).sum();
-    if bytes > PAGE_BYTES_HAND_BACK {
-        return Ok(Err(Stop::HandBack));
-    }
-    let bounded = select_older_page(&items, items.len(), snapshot_sequence, policy);
+    let bounded = select_older_page(
+        &items,
+        items.len(),
+        snapshot_sequence,
+        policy,
+        WireRow::encoded_bytes,
+    );
     let requests = if request.work_mode == Some(HistoryWorkMode::Work) {
         Vec::new()
     } else {
@@ -1252,13 +1289,11 @@ fn history_page(
         } else {
             &[]
         };
-        let Some(requests) = materialize(
-            &index.items,
-            &missing_interrupt_requests(interrupts, &bounded.items),
-        ) else {
-            return Ok(Err(Stop::HandBack));
-        };
-        requests
+        let missing = missing_interrupt_requests(interrupts, &bounded.items);
+        match materialize(connection, &missing)? {
+            Ok(requests) => requests,
+            Err(stop) => return Ok(Err(stop)),
+        }
     };
     let mut rows: Vec<WireRow> = requests
         .into_iter()
@@ -1328,214 +1363,59 @@ fn encoded(row: &WireRow) -> Value {
     )
 }
 
-/// `materializeHistoryRows(rows)`: each row's stored item (or the synthetic one), with the
-/// row's `deferredWork`, through `projectTurnItemForWire`, at its canonical position. `None`
-/// hands the read back.
+const ITEM_PAYLOADS_SQL: &str = "SELECT item.thread_id, item.turn_item_id, item.payload_json
+          FROM orchestration_v2_projection_turn_items item JOIN json_each(?1) wanted
+          ON item.thread_id = json_extract(wanted.value, '$.threadId')
+            AND item.turn_item_id = json_extract(wanted.value, '$.id')";
+
+/// `materializeHistoryRows(rows)`: each row's stored item (or the synthetic one), with the row's
+/// `deferredWork`, through `projectTurnItemForWire`, at its canonical position.
 fn materialize(
-    decoded: &HashMap<(String, String), Value>,
+    connection: &Connection,
     rows: &[IndexRow],
-) -> Option<Vec<WireRow>> {
-    rows.iter()
-        .map(|row| {
-            let item = match &row.synthetic {
-                // The fork marker, which is already encoded and which the wire leaves alone.
-                Some(synthetic) if row.item.deferred_work.is_none() => synthetic.clone(),
-                Some(_) => return None,
-                None => {
-                    let mut item = decoded
-                        .get(&(row.source_thread_id.clone(), row.source_item_id.clone()))?
-                        .clone();
-                    if let (Some(deferred_work), Value::Object(fields)) =
-                        (&row.item.deferred_work, &mut item)
-                    {
-                        fields.insert("deferredWork".into(), deferred_work.clone());
-                    }
-                    let projected = project_turn_item_for_wire(item)?;
-                    // Encoding puts every key where the schema has it.
-                    let (TurnItemPayload::Item(item) | TurnItemPayload::ByValue(item)) =
-                        decode_turn_item_payload(&projected.to_string())
-                    else {
-                        return None;
-                    };
-                    with_subagent_progress(item, &projected)
+) -> Result<Step<Vec<WireRow>>, rusqlite::Error> {
+    if rows.is_empty() {
+        return Ok(Ok(Vec::new()));
+    }
+    let sources: Vec<Value> = rows
+        .iter()
+        .filter(|row| row.synthetic.is_none())
+        .map(|row| json!({"threadId": row.source_thread_id, "id": row.source_item_id}))
+        .collect();
+    let mut stmt = connection.prepare(ITEM_PAYLOADS_SQL)?;
+    let payloads: HashMap<(String, String), String> = stmt
+        .query_map([Value::Array(sources).to_string()], |row| {
+            Ok(((row.get(0)?, row.get(1)?), row.get(2)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let read = |row: &IndexRow| {
+        let item = match &row.synthetic {
+            Some(synthetic) => synthetic.clone(),
+            None => {
+                let identity = (row.source_thread_id.clone(), row.source_item_id.clone());
+                let payload = payloads.get(&identity).ok_or(Stop::ReadError)?;
+                match decode_turn_item_payload(payload) {
+                    TurnItemPayload::Item(item) | TurnItemPayload::ByValue(item) => item,
+                    TurnItemPayload::Rejected => return Err(Stop::ReadError),
+                    TurnItemPayload::HandBack => return Err(Stop::HandBack),
                 }
-            };
-            Some(WireRow {
-                position: row.canonical_position,
-                visibility: row.visibility,
-                source_thread_id: row.source_thread_id.clone(),
-                source_item_id: row.source_item_id.clone(),
-                item,
-            })
+            }
+        };
+        let item = match &row.item.deferred_work {
+            Some(deferred_work) => with_deferred_work(item, deferred_work.clone()),
+            None => item,
+        };
+        let projected = project_turn_item(&item).ok_or(Stop::HandBack)?;
+        Ok(WireRow {
+            position: row.canonical_position,
+            visibility: row.visibility,
+            source_thread_id: row.source_thread_id.clone(),
+            source_item_id: row.source_item_id.clone(),
+            item: projected.value,
+            undefined_bytes: projected.undefined_bytes,
         })
-        .collect()
-}
-
-/// A subagent item without `progress` gets `progress: truncateDetail(undefined)`, which Node
-/// encodes as `null` before `result`; the codec does not take `null` there.
-fn with_subagent_progress(item: Value, projected: &Value) -> Value {
-    let Value::Object(fields) = item else {
-        return item;
     };
-    if str_field(projected, "type") != Some("subagent") || projected.get("progress").is_some() {
-        return Value::Object(fields);
-    }
-    let mut out = Map::new();
-    for (key, value) in fields {
-        if key == "result" {
-            out.insert("progress".into(), Value::Null);
-        }
-        out.insert(key, value);
-    }
-    Value::Object(out)
-}
-
-// ---------------------------------------------------------------------------------------------
-// `WireProjection.ts`
-
-/// `MAX_WIRE_CHECKPOINT_FILES`.
-const MAX_WIRE_CHECKPOINT_FILES: usize = 200;
-/// `MAX_DETAIL_STRING_BYTES`.
-const MAX_DETAIL_STRING_BYTES: usize = 32_768;
-/// A dynamic tool input this small is sent as it is, whatever its tool.
-const SMALL_DYNAMIC_VALUE_BYTES: usize = 8_192;
-/// `TRUNCATION_MARKER`.
-const TRUNCATION_MARKER: &str = "\n\u{2026} output truncated for transport";
-
-/// JavaScript's `String.prototype.trim` whitespace: `WhiteSpace` and `LineTerminator`.
-fn is_js_trim_space(character: char) -> bool {
-    matches!(
-        character,
-        '\u{9}'..='\u{d}'
-            | ' '
-            | '\u{a0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200a}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202f}'
-            | '\u{205f}'
-            | '\u{3000}'
-            | '\u{feff}'
-    )
-}
-
-fn js_trim_is_empty(text: &str) -> bool {
-    text.chars().all(is_js_trim_space)
-}
-
-/// `truncateDetail(value, MAX_DETAIL_STRING_BYTES)`.
-fn truncate_detail(value: &str) -> String {
-    let max = MAX_DETAIL_STRING_BYTES;
-    if utf16_len(value) <= max && value.len() <= max {
-        return value.to_owned();
-    }
-    let budget = max - TRUNCATION_MARKER.len();
-    // `value.slice(0, budget)` in UTF-16 units; a high surrogate cut from its pair encodes as
-    // U+FFFD.
-    let mut prefix = String::new();
-    let mut units = 0usize;
-    for character in value.chars() {
-        let width = character.len_utf16();
-        if units + width > budget {
-            if width == 2 && units + 1 == budget {
-                prefix.push('\u{fffd}');
-            }
-            break;
-        }
-        prefix.push(character);
-        units += width;
-    }
-    // `.subarray(0, budget).toString("utf8").replace(/\uFFFD$/u, "")`: a cut sequence decodes
-    // to one U+FFFD, which the replace drops.
-    let bytes = &prefix.as_bytes()[..prefix.len().min(budget)];
-    let text = match std::str::from_utf8(bytes) {
-        Ok(text) => text.strip_suffix('\u{fffd}').unwrap_or(text),
-        Err(error) => std::str::from_utf8(&bytes[..error.valid_up_to()]).unwrap_or_default(),
-    };
-    format!("{text}{TRUNCATION_MARKER}")
-}
-
-/// `projectTurnItemForWire(item)` on an encoded item; `None` hands the read back.
-fn project_turn_item_for_wire(item: Value) -> Option<Value> {
-    let Value::Object(mut fields) = item else {
-        return Some(item);
-    };
-    match fields.get("type").and_then(Value::as_str) {
-        Some("checkpoint") => {
-            let files = fields.get("files").and_then(Value::as_array)?.len();
-            // `capCheckpointFiles` adds `filesTotal`, which the turn item codec does not carry.
-            if files > MAX_WIRE_CHECKPOINT_FILES && !fields.contains_key("filesTotal") {
-                return None;
-            }
-        }
-        Some("handoff") => {
-            fields.shift_remove("summary");
-        }
-        Some("command_execution") => {
-            let output = fields.shift_remove("output");
-            let output = match &output {
-                None => None,
-                Some(Value::String(output)) => Some(output.as_str()),
-                Some(_) => return None,
-            };
-            // `commandIndicatesFailure`: output text only decides without an exit code, and
-            // reading it is not ported.
-            let failed = match fields.get("exitCode") {
-                Some(exit_code) => exit_code.as_f64() != Some(0.0),
-                None if fields.get("outputIndicatesFailure") == Some(&Value::Bool(true)) => true,
-                None if output.is_none() => false,
-                None => return None,
-            };
-            if failed {
-                fields.insert("outputIndicatesFailure".into(), Value::Bool(true));
-            }
-            if output.is_some_and(|output| !js_trim_is_empty(output)) {
-                fields.insert("outputOmitted".into(), Value::Bool(true));
-            }
-        }
-        Some("file_change") => {
-            let diff = fields.shift_remove("diffStr");
-            fields.shift_remove("oldStr");
-            fields.shift_remove("newStr");
-            if fields.get("status").and_then(Value::as_str) == Some("failed")
-                && let Some(Value::String(diff)) = diff
-                && !js_trim_is_empty(&diff)
-            {
-                fields.insert("diffStr".into(), Value::String(truncate_detail(&diff)));
-            }
-        }
-        Some("subagent") => {
-            let prompt = fields.get("prompt").and_then(Value::as_str)?;
-            let prompt = truncate_detail(prompt);
-            fields.insert("prompt".into(), Value::String(prompt));
-            if let Some(progress) = fields.get("progress") {
-                let progress = truncate_detail(progress.as_str()?);
-                fields.insert("progress".into(), Value::String(progress));
-            }
-            match fields.get("result") {
-                Some(Value::Null) => {}
-                Some(Value::String(result)) => {
-                    let result = truncate_detail(result);
-                    fields.insert("result".into(), Value::String(result));
-                }
-                _ => return None,
-            }
-        }
-        Some("dynamic_tool") => {
-            // `compactDynamicToolOutput` and the input summaries are not ported; a small input
-            // is sent as it is by both.
-            if fields.contains_key("output") {
-                return None;
-            }
-            let input = fields.get("input")?;
-            if input.to_string().len() > SMALL_DYNAMIC_VALUE_BYTES {
-                return None;
-            }
-        }
-        _ => {}
-    }
-    Some(Value::Object(fields))
+    Ok(rows.iter().map(read).collect())
 }
 
 #[cfg(test)]
@@ -1549,12 +1429,18 @@ mod tests {
     // `getThreadHistoryPage` for each page of a walk.
     const SCHEMA: &str = include_str!("../../../fixtures/golden/thread_projection/schema.sql");
     const HISTORY: &str = include_str!("../../../fixtures/golden/thread_projection/history.sql");
+    const WIRE: &str = include_str!("../../../fixtures/golden/thread_projection/wire.sql");
+    const WORK: &str = include_str!("../../../fixtures/golden/thread_projection/work.sql");
 
-    fn open() -> Connection {
+    fn open_world(rows: &str) -> Connection {
         let connection = Connection::open_in_memory().unwrap();
         connection.execute_batch(SCHEMA).unwrap();
-        connection.execute_batch(HISTORY).unwrap();
+        connection.execute_batch(rows).unwrap();
         connection
+    }
+
+    fn open() -> Connection {
+        open_world(HISTORY)
     }
 
     fn golden(name: &str) -> Value {
@@ -1678,6 +1564,57 @@ mod tests {
     }
 
     #[test]
+    fn answers_the_rows_the_wire_projection_trims() {
+        check(&open_world(WIRE), "wire");
+        check(&open_world(WORK), "inline");
+    }
+
+    /// Each read changes rows first; its pages list only the ids of their items.
+    fn check_changed(case: &str) {
+        for read in golden(case).as_array().unwrap() {
+            let connection = open();
+            for statement in read["statements"].as_array().unwrap() {
+                connection
+                    .execute_batch(statement.as_str().unwrap())
+                    .unwrap();
+            }
+            for (index, entry) in read["pages"].as_array().unwrap().iter().enumerate() {
+                let mut page = get_thread_history_page(
+                    &connection,
+                    &ThreadHistoryPageRequest {
+                        thread_id: read["threadId"].as_str().unwrap(),
+                        cursor: entry["cursor"].as_str().unwrap(),
+                        through_entry_id: None,
+                        conversation_only: false,
+                        work_mode: None,
+                    },
+                )
+                .unwrap();
+                if let ThreadHistoryPageRead::Page(page) = &mut page {
+                    for row in page["items"].as_array_mut().unwrap() {
+                        *row = row["sourceItemId"].take();
+                    }
+                }
+                assert_eq!(
+                    node_output(page),
+                    entry["page"].to_string(),
+                    "{case} page {index}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cuts_a_page_at_the_byte_node_cuts_it() {
+        check_changed("byte_budget");
+    }
+
+    #[test]
+    fn fails_only_the_page_that_holds_an_unreadable_row() {
+        check_changed("unreadable_row");
+    }
+
+    #[test]
     fn fails_like_node() {
         let connection = open();
         check(&connection, "missing_thread");
@@ -1706,14 +1643,40 @@ mod tests {
     }
 
     #[test]
-    fn truncates_details_like_node() {
-        assert_eq!(truncate_detail("short"), "short");
-        let long = "é".repeat(MAX_DETAIL_STRING_BYTES);
-        let truncated = truncate_detail(&long);
-        assert!(truncated.ends_with(TRUNCATION_MARKER));
-        assert!(truncated.len() <= MAX_DETAIL_STRING_BYTES);
-        // A cut two-byte character is dropped, not kept as U+FFFD.
-        assert!(!truncated.contains('\u{fffd}'));
-        assert_eq!(truncate_detail(&truncated), truncated);
+    fn half_an_emoji_in_an_item_or_a_subagent_is_read_by_value() {
+        let connection = open();
+        let golden = golden("chat");
+        let pages = || -> Vec<ThreadHistoryPageRead> {
+            let pages = golden["pages"].as_array().unwrap().iter();
+            let read = |entry: &Value| {
+                let request = ThreadHistoryPageRequest {
+                    thread_id: "chat",
+                    cursor: entry["cursor"].as_str().unwrap(),
+                    through_entry_id: None,
+                    conversation_only: false,
+                    work_mode: None,
+                };
+                get_thread_history_page(&connection, &request).unwrap()
+            };
+            pages.map(read).collect()
+        };
+        let edit = |from: &str, to: &str| {
+            for table in ["turn_items", "subagents"] {
+                let sql = format!(
+                    "UPDATE orchestration_v2_projection_{table}
+                     SET payload_json = replace(payload_json, ?1, ?2)"
+                );
+                connection.execute(&sql, [from, to]).unwrap();
+            }
+        };
+        edit(r#""text":""#, r#""text":"\ud83d"#);
+        edit(r#""prompt":""#, r#""prompt":"\ud83d"#);
+        let cut = pages();
+        assert!(
+            cut.iter()
+                .all(|page| matches!(page, ThreadHistoryPageRead::Page(_)))
+        );
+        edit(r"\ud83d", "\u{fffd}");
+        assert_eq!(cut, pages());
     }
 }

@@ -73,7 +73,12 @@ Recorded from Node for `rust/crates/ortres-store/src/thread_projection.rs` (O49d
   not an entry id), with `conversationOnly` off and on; `fork_two_levels_through_source` targets
   a row two levels up. `work_*` fold deferred work, and `work_group_<n>` walks each folded group
   with `workMode: "work"` from its own cursor. `missing_thread`, `deleted_thread`,
-  `invalid_cursor` and `work_without_anchor_row` are Node's errors.
+  `invalid_cursor` and `work_without_anchor_row` are Node's errors. `wire` and `inline` walk
+  those threads of `wire.sql` and `work.sql`: rows the wire projection trims.
+- `history_unreadable_row.json` and `history_byte_budget.json`: lists of
+  `{ threadId, statements, pages }`, where `statements` change the rows of `history.sql` first and
+  each page lists only the ids of its items: a row Node's decode rejects on the oldest page, and
+  the longest answer that keeps a page whole next to one a byte longer.
 
 `generate.mts` writes all of them under a fixed clock; its header says how to run it.
 

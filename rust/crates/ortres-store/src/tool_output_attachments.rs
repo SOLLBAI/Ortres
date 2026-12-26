@@ -447,22 +447,28 @@ impl Compact {
     }
 }
 
-/// `compactDynamicToolOutput(value)` as JSON: `None` for `undefined`, `Some(None)` when the
-/// `htmlRender` title holds a lone surrogate, which a Rust string cannot carry.
-pub(crate) fn compact_dynamic_tool_output_json(
-    value: Option<&Value>,
-) -> Option<Option<Map<String, Value>>> {
+/// `compactDynamicToolOutput(value)` as JSON.
+pub(crate) struct CompactJson {
+    pub(crate) output: Map<String, Value>,
+    /// The cut of the `htmlRender` title left half an emoji, which is U+FFFD here.
+    pub(crate) by_value: bool,
+}
+
+/// `compactDynamicToolOutput(value)`; `None` for `undefined`.
+pub(crate) fn compact_dynamic_tool_output_json(value: Option<&Value>) -> Option<CompactJson> {
     let compact = compact_dynamic_tool_output(value)?;
     let mut output = compact.output;
+    let mut by_value = false;
     if let Some(units) = compact.html_render_title {
-        let Ok(title) = String::from_utf16(&units) else {
-            return Some(None);
-        };
+        let title = String::from_utf16(&units).unwrap_or_else(|_| {
+            by_value = true;
+            String::from_utf16_lossy(&units)
+        });
         if let Some(Value::Object(render)) = output.get_mut("htmlRender") {
             render.insert("title".to_owned(), Value::String(title));
         }
     }
-    Some(Some(output))
+    Some(CompactJson { output, by_value })
 }
 
 /// `compactDynamicToolOutput`; `None` for `undefined`.
@@ -1093,7 +1099,7 @@ mod tests {
 
     fn compact(value: &Value) -> Option<Value> {
         let compact = compact_dynamic_tool_output_json(Some(value))?;
-        Some(Value::Object(compact.unwrap()))
+        Some(Value::Object(compact.output))
     }
 
     fn in_text(value: &Value) -> Value {

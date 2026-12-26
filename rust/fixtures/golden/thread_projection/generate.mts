@@ -1,24 +1,16 @@
-// Regenerates rust/fixtures/golden/thread_projection: builds a world through
-// `ProjectionStoreV2.apply` in a database made by the real migrations, then records the DDL, the
-// rows, and `ProjectionStoreV2.getThreadProjection(threadId)` (`readProjection(threadId, new
-// Set())`) or `getThreadSnapshotWindow(threadId, options)` for each case, encoded with
-// `Schema.toCodecJson(OrchestrationV2ThreadProjection)`.
-// From a checkout with dependencies installed (`pnpm install` done), run:
-//   node rust/fixtures/golden/thread_projection/generate.mts
-// and format the output with `vp fmt rust/fixtures/golden/thread_projection`.
-// Set ORTRES_ROOT to read the sources of another checkout of the same commit, and pass an output
-// directory as the first argument to write somewhere else. The clock is fixed, so the output only
-// depends on the sources.
-import * as fs from "node:fs";
-import * as path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+// Run `node rust/fixtures/golden/thread_projection/generate.mts [outDir]` with dependencies
+// installed, then `vp fmt rust/fixtures/golden/thread_projection`. ORTRES_ROOT reads the sources of
+// another checkout. README.md lists what each file records.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 
 const FIXED_NOW = Date.parse("2026-02-01T00:00:00.000Z");
 Date.now = () => FIXED_NOW;
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const root = process.env.ORTRES_ROOT ?? path.resolve(here, "../../../..");
-const fromRoot = (p: string) => pathToFileURL(path.join(root, p)).href;
+const here = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
+const root = process.env.ORTRES_ROOT ?? NodePath.resolve(here, "../../../..");
+const fromRoot = (p: string) => NodeURL.pathToFileURL(NodePath.join(root, p)).href;
 const effect = (module: string) => fromRoot(`apps/server/node_modules/effect/dist/${module}.js`);
 const contracts = await import(fromRoot("packages/contracts/src/index.ts"));
 const Effect = await import(effect("Effect"));
@@ -36,7 +28,7 @@ const Wire = await import(fromRoot("apps/server/src/orchestration-v2/WireProject
 const Orchestrator = await import(fromRoot("apps/server/src/orchestration-v2/Orchestrator.ts"));
 
 const outDir = process.argv[2] ?? here;
-fs.mkdirSync(outDir, { recursive: true });
+NodeFS.mkdirSync(outDir, { recursive: true });
 
 const decodeEvent = Schema.decodeUnknownSync(
   Schema.toCodecJson(contracts.OrchestrationV2DomainEvent),
@@ -51,7 +43,7 @@ const encodeRpcError = Schema.encodeSync(
 // The `<kind>_min` payloads of the O49a-c goldens, so every record here is one those codecs cover.
 const goldenCases = (dir: string): Record<string, any> =>
   Object.fromEntries(
-    JSON.parse(fs.readFileSync(path.join(here, "..", dir, "cases.json"), "utf8")).map(
+    JSON.parse(NodeFS.readFileSync(NodePath.join(here, "..", dir, "cases.json"), "utf8")).map(
       (entry: { name: string; payload: string }) => [entry.name, entry.payload],
     ),
   );
@@ -1270,17 +1262,26 @@ const wired = (threadIds: ReadonlyArray<string>): ReadonlyArray<Case> =>
     [`rpc_${threadId}`, threadId, "rpc"],
   ]);
 
-const recordWorld = (name: string, build: (w: World) => any, cases: ReadonlyArray<Case>) =>
+const recordWorld = (
+  name: string,
+  build: (w: World) => any,
+  cases: ReadonlyArray<Case>,
+  history: ReadonlyArray<readonly [string, HistoryRequest]> = [],
+) =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     yield* build(world(store));
     const { ddl, data } = yield* dumpDatabase;
-    fs.writeFileSync(path.join(outDir, "schema.sql"), `${ddl}\n`);
-    fs.writeFileSync(path.join(outDir, `${name}.sql`), `${data}\n`);
+    NodeFS.writeFileSync(NodePath.join(outDir, "schema.sql"), `${ddl}\n`);
+    NodeFS.writeFileSync(NodePath.join(outDir, `${name}.sql`), `${data}\n`);
     for (const [caseName, threadId, window] of cases) {
       const output = yield* readCase(store, threadId, window);
-      fs.writeFileSync(path.join(outDir, `${caseName}.json`), `${JSON.stringify(output)}\n`);
+      NodeFS.writeFileSync(
+        NodePath.join(outDir, `${caseName}.json`),
+        `${JSON.stringify(output)}\n`,
+      );
     }
+    for (const [caseName, request] of history) yield* recordHistory(store, caseName, request);
   }).pipe(
     Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory))),
   );
@@ -1381,18 +1382,44 @@ const recordHistory = (
       cursor = request.walk === true && page.hasMoreHistory === true ? page.nextCursor : null;
     }
     const { walk: _walk, cursor: _cursor, ...inputs } = request;
-    fs.writeFileSync(
-      path.join(outDir, `history_${caseName}.json`),
+    NodeFS.writeFileSync(
+      NodePath.join(outDir, `history_${caseName}.json`),
       `${JSON.stringify({ ...inputs, pages })}\n`,
     );
     return pages.map((entry) => entry.page);
   });
 
+// Pages of a thread whose rows `statements` change first. Only the ids of the rows are recorded.
+const recordChangedHistory = (
+  store: any,
+  statements: ReadonlyArray<string>,
+  request: HistoryRequest,
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    for (const statement of statements) yield* sql.unsafe(statement);
+    const pages: Array<{ cursor: string; page: Any }> = [];
+    let cursor: string | null = endCursor(request.threadId);
+    while (cursor !== null) {
+      const page: Any = yield* readHistoryPage(store, request, cursor);
+      const items = page.items?.map((row: Any) => row.sourceItemId);
+      pages.push({ cursor, page: items === undefined ? page : { ...page, items } });
+      cursor = request.walk === true && page.hasMoreHistory === true ? page.nextCursor : null;
+    }
+    return { threadId: request.threadId, statements, pages };
+  });
+
+const writeChangedHistory = (caseName: string, reads: ReadonlyArray<Any>) =>
+  NodeFS.writeFileSync(
+    NodePath.join(outDir, `history_${caseName}.json`),
+    `${JSON.stringify(reads)}\n`,
+  );
+
 const recordHistoryWorld = Effect.gen(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   yield* buildHistoryWorld(world(store));
   const { data } = yield* dumpDatabase;
-  fs.writeFileSync(path.join(outDir, "history.sql"), `${data}\n`);
+  NodeFS.writeFileSync(NodePath.join(outDir, "history.sql"), `${data}\n`);
   for (const [threadId, name] of [
     ["chat", "chat"],
     ["agent", "agent"],
@@ -1471,6 +1498,43 @@ const recordHistoryWorld = Effect.gen(function* () {
     throughEntryId: "item-hw-nosuch",
     workMode: "work",
   });
+  // A row that Node cannot decode fails only the page that holds it.
+  writeChangedHistory("unreadable_row", [
+    yield* recordChangedHistory(
+      store,
+      [
+        `UPDATE orchestration_v2_projection_turn_items
+         SET payload_json = json_remove(payload_json, '$.text')
+         WHERE turn_item_id = 'item-chat-1-user'`,
+      ],
+      { threadId: "chat", walk: true },
+    ),
+  ]);
+  // The longest newest answer that leaves the page whole, and one byte more.
+  const texts = (unit: string, length: number, where: string) =>
+    `UPDATE orchestration_v2_projection_turn_items
+     SET payload_json = json_set(payload_json, '$.text', replace(hex(zeroblob(${length})), '00', '${unit}'))
+     WHERE ${where}`;
+  const budget = (length: number) =>
+    recordChangedHistory(
+      store,
+      [
+        texts("é", 30_000, "thread_id = 'chat' AND type = 'assistant_message'"),
+        texts("x", length, "turn_item_id = 'item-chat-44-answer'"),
+      ],
+      { threadId: "chat" },
+    );
+  const rows = (read: Any): number => read.pages[0].page.items.length;
+  const whole = rows(yield* budget(1));
+  let fits = 1;
+  let splits = 60_000;
+  if (rows(yield* budget(splits)) === whole) throw new Error("the byte budget cuts nothing");
+  while (splits - fits > 1) {
+    const middle = Math.floor((fits + splits) / 2);
+    if (rows(yield* budget(middle)) === whole) fits = middle;
+    else splits = middle;
+  }
+  writeChangedHistory("byte_budget", [yield* budget(fits), yield* budget(splits)]);
 }).pipe(
   Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory))),
 );
@@ -1527,43 +1591,50 @@ const program = Effect.gen(function* () {
     ...wired(["f1", "f2", "fbefore", "fafter", "fdeleted", "fnorun", "fmissing", "fbadsrc"]),
     ...wired(["c1", "self", "fturns", "fquiet", "gone"]),
   ]);
-  yield* recordWorld("work", buildWorkWorld, [
-    ...windows("work", "work"),
+  yield* recordWorld(
+    "work",
+    buildWorkWorld,
     [
-      "window_work_turns_rows_5",
-      "work",
-      { rowLimit: 5, userTurnLimit: USER_TURNS, deferWork: true },
+      ...windows("work", "work"),
+      [
+        "window_work_turns_rows_5",
+        "work",
+        { rowLimit: 5, userTurnLimit: USER_TURNS, deferWork: true },
+      ],
+      [
+        "window_work_turns_rows_1",
+        "work",
+        { rowLimit: 1, userTurnLimit: USER_TURNS, deferWork: true },
+      ],
+      [
+        "window_work_turns_without_deferring",
+        "work",
+        { rowLimit: SNAPSHOT_ROWS, userTurnLimit: USER_TURNS },
+      ],
+      ...windows("inline", "inline"),
+      [
+        "window_inline_turns_rows_5",
+        "inline",
+        { rowLimit: 5, userTurnLimit: USER_TURNS, deferWork: true },
+      ],
+      ...windows("turns", "turns"),
+      [
+        "window_turns_anchor",
+        "turns",
+        { rowLimit: 5, userTurnLimit: USER_TURNS, anchorItemId: "item-t6-cmd-1", deferWork: true },
+      ],
+      ...wired(["turns"]),
+      ["rpc_work", "work", "rpc"],
+      ["rpc_inline", "inline", "rpc"],
     ],
-    [
-      "window_work_turns_rows_1",
-      "work",
-      { rowLimit: 1, userTurnLimit: USER_TURNS, deferWork: true },
-    ],
-    [
-      "window_work_turns_without_deferring",
-      "work",
-      { rowLimit: SNAPSHOT_ROWS, userTurnLimit: USER_TURNS },
-    ],
-    ...windows("inline", "inline"),
-    [
-      "window_inline_turns_rows_5",
-      "inline",
-      { rowLimit: 5, userTurnLimit: USER_TURNS, deferWork: true },
-    ],
-    ...windows("turns", "turns"),
-    [
-      "window_turns_anchor",
-      "turns",
-      { rowLimit: 5, userTurnLimit: USER_TURNS, anchorItemId: "item-t6-cmd-1", deferWork: true },
-    ],
-    ...wired(["turns"]),
-    ["rpc_work", "work", "rpc"],
-    ["rpc_inline", "inline", "rpc"],
-  ]);
-  yield* recordWorld("wire", buildWireWorld, [
-    ...wired(["wire", "team"]),
-    ["rpc_heavy", "heavy", "rpc"],
-  ]);
+    [["inline", { threadId: "inline", workMode: "deferred", walk: true }]],
+  );
+  yield* recordWorld(
+    "wire",
+    buildWireWorld,
+    [...wired(["wire", "team"]), ["rpc_heavy", "heavy", "rpc"]],
+    [["wire", { threadId: "wire", walk: true }]],
+  );
   yield* recordHistoryWorld;
 });
 

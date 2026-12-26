@@ -102,7 +102,9 @@ const PLAN_FIELDS: &[&str] = &[
 /// A projected value and the bytes its `undefined` keys add to its encoded JSON.
 pub(crate) struct Projected {
     pub(crate) value: Value,
-    undefined_bytes: usize,
+    pub(crate) undefined_bytes: usize,
+    /// The value has U+FFFD where Node's text has half an emoji.
+    by_value: bool,
 }
 
 /// The wire projection, with the `undefined` bytes of each turn item by `threadId:id`.
@@ -157,7 +159,7 @@ fn project_wire(projection: &Value) -> Option<Wire> {
         if let Some(existing) = projected.get(&key) {
             return Some(existing.value.clone());
         }
-        let item = project_turn_item(item)?;
+        let item = project_turn_item(item).filter(|item| !item.by_value)?;
         let value = item.value.clone();
         projected.insert(key, item);
         Some(value)
@@ -228,11 +230,13 @@ fn undefined_key_bytes(key: &str) -> usize {
 pub(crate) fn project_turn_item(item: &Value) -> Option<Projected> {
     let mut object = item.as_object()?.clone();
     let mut undefined_bytes = 0;
+    let mut by_value = false;
     match object.get("type").and_then(Value::as_str) {
         Some("checkpoint") => {
             return Some(Projected {
                 value: cap_checkpoint_files(item, CHECKPOINT_ITEM_FIELDS)?,
-                undefined_bytes: 0,
+                undefined_bytes,
+                by_value,
             });
         }
         Some("handoff") => {
@@ -312,10 +316,7 @@ pub(crate) fn project_turn_item(item: &Value) -> Option<Projected> {
         }
         Some("dynamic_tool") => {
             let raw = object.shift_remove("output");
-            let output = match compact_dynamic_tool_output_json(raw.as_ref()) {
-                None => None,
-                Some(output) => Some(output?),
-            };
+            let output = compact_dynamic_tool_output_json(raw.as_ref());
             let tool_name = object.get("toolName").and_then(Value::as_str).unwrap_or("");
             // The decode always keeps `input`; `undefined` would encode as `null`.
             let input = object.get("input")?;
@@ -326,10 +327,11 @@ pub(crate) fn project_turn_item(item: &Value) -> Option<Projected> {
             };
             set_field(&mut object, "input", input, DYNAMIC_TOOL_FIELDS);
             if let Some(output) = output {
+                by_value = output.by_value;
                 set_field(
                     &mut object,
                     "output",
-                    Value::Object(output),
+                    Value::Object(output.output),
                     DYNAMIC_TOOL_FIELDS,
                 );
             }
@@ -343,6 +345,7 @@ pub(crate) fn project_turn_item(item: &Value) -> Option<Projected> {
     Some(Projected {
         value: Value::Object(object),
         undefined_bytes,
+        by_value,
     })
 }
 
