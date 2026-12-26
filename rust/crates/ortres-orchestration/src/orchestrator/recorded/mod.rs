@@ -10,4 +10,4 @@ mod tables;
 mod tests;
 
 pub use fixture::Sequence;
-pub use replay::{Outcome, Service, replay, sequences};
+pub use replay::{Outcome, Service, Waits, replay, sequences};

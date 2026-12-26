@@ -20,7 +20,8 @@ methods to Rust while Node still runs the service creates two independent states
   resource cleanup. Its toolchain deliberately runs npm/Node tools (`expo-device-hub`,
   `agent-device`); Rust should orchestrate those tools, not replace them.
 - `LocalEngineManager` owns spawned engine processes and log rings, and `saveConfig` writes
-  server settings.
+  server settings. It exists only in ortresd: a Node server running alone answers
+  `localEngines.*` with an error.
 - `ResourceMonitor` merges the native monitor child with the desktop host channel and is read by
   terminal subprocess inspection, diagnostics, provider attribution and background power policy.
 - `PeerLinks`, `PeerThreadRelay`, `PeerLinkRequests` and the pairing issuer depend on the secret

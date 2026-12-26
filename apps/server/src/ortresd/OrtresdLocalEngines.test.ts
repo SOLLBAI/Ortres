@@ -8,6 +8,7 @@ import {
   type ServerSettingsPatch,
 } from "@ortres/contracts";
 import * as HostProcess from "@ortres/shared/HostProcess";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -140,6 +141,20 @@ it.effect("adds nothing at an address it has, and nothing when it cannot read wh
     assert.deepStrictEqual(unread.patches, []);
   });
 });
+
+it.effect("runs no engine in a server ortresd did not start, and says why", () =>
+  Effect.gen(function* () {
+    const engines = yield* LocalEngineManager.LocalEngineManager;
+    const error = yield* Effect.flip(engines.list({}));
+    assert.strictEqual(
+      error.message,
+      "Local engines need Ortres's Rust server, which is not running here.",
+    );
+  }).pipe(
+    Effect.provide(OrtresdLocalEngines.layerManager),
+    Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+  ),
+);
 
 it.effect("passes requests on to ortresd, and runs nothing here when it does not answer", () =>
   Effect.gen(function* () {
