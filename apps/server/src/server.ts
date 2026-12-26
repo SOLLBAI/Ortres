@@ -326,7 +326,6 @@ const layerDesktopHostChannel = DesktopHostChannel.layer.pipe(
   Layer.provideMerge(layerServerSettings),
 );
 
-// `ResourceMonitor` and `NativeMonitorClient`: one sampler, ortresd's when it started this server.
 const layerResourceMonitor = OrtresdResourceMonitor.layer.pipe(
   Layer.provide(ResourceMonitorBinary.layer),
   Layer.provideMerge(layerDesktopHostChannel),
@@ -664,17 +663,11 @@ const layerCheckpointStore = CheckpointStore.layer.pipe(Layer.provide(layerVcsDr
 
 const layerPortScanner = OrtresdPortDiscovery.layerPortDiscovery.pipe(
   Layer.provide(OrtresdPortDiscovery.layer),
-  Layer.provide(ProcessRunner.layer),
-  Layer.provide(layerBackground),
 );
 
 const layerTerminal = OrtresdTerminals.layerManager(
   ProviderInstanceRegistryHydration.deriveProviderInstanceConfigMap,
-).pipe(
-  Layer.provide(layerPtyAdapter),
-  Layer.provide(layerPortScanner),
-  Layer.provide(layerResourceMonitor),
-);
+).pipe(Layer.provide(layerPortScanner));
 
 const layerPreview = Layer.empty.pipe(
   Layer.provideMerge(PreviewTunnel.layer),
@@ -685,8 +678,6 @@ const layerPreview = Layer.empty.pipe(
 const layerDevice = OrtresdDevices.layerDevice.pipe(
   Layer.provide(OrtresdDevices.layer),
   Layer.provide(layerServerSettings),
-  Layer.provide(ProcessRunner.layer),
-  Layer.provide(NetService.layer),
 );
 
 const layerWorkspaceFileSystem = WorkspaceFileSystem.layer.pipe(

@@ -530,6 +530,25 @@
             "_tag": {
               "type": "string",
               "enum": [
+                "TerminalsUnavailableError"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "reason"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
                 "EnvironmentAuthorizationError"
               ]
             },
