@@ -1,5 +1,6 @@
 //! One run as each module that declares its own `Run` reads it.
 
+use ortres_store::thread_records::records::ThreadRecords;
 use serde_json::Value;
 
 use super::values::{number, text};
@@ -62,13 +63,17 @@ pub fn queued_run(run: &Value) -> Result<QueuedRun, OrchestratorError> {
 }
 
 /// The `Pick<…, "runs" | "messages">` that `QueuedRunOrder.ts` takes.
-pub fn queued_run_projection(projection: &Value) -> Result<QueuedRunProjection, OrchestratorError> {
+pub fn queued_run_projection(
+    projection: &ThreadRecords,
+) -> Result<QueuedRunProjection, OrchestratorError> {
     Ok(QueuedRunProjection {
-        runs: super::values::list(projection, "runs")
+        runs: projection
+            .runs
             .iter()
             .map(queued_run)
             .collect::<Result<_, _>>()?,
-        messages: super::values::list(projection, "messages")
+        messages: projection
+            .messages
             .iter()
             .map(|message| QueuedRunMessage {
                 id: text(message, "id").unwrap_or_default().to_owned(),
