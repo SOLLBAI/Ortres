@@ -1,5 +1,6 @@
 //! One run as each module that declares its own `Run` reads it.
 
+use ortres_store::thread_records::records::ThreadRecords;
 use serde_json::Value;
 
 use super::values::{number, text};
@@ -62,13 +63,17 @@ pub fn queued_run(run: &Value) -> Result<QueuedRun, OrchestratorError> {
 }
 
 /// The `Pick<…, "runs" | "messages">` that `QueuedRunOrder.ts` takes.
-pub fn queued_run_projection(projection: &Value) -> Result<QueuedRunProjection, OrchestratorError> {
+pub fn queued_run_projection(
+    projection: &ThreadRecords,
+) -> Result<QueuedRunProjection, OrchestratorError> {
     Ok(QueuedRunProjection {
-        runs: super::values::list(projection, "runs")
+        runs: projection
+            .runs
             .iter()
             .map(queued_run)
             .collect::<Result<_, _>>()?,
-        messages: super::values::list(projection, "messages")
+        messages: projection
+            .messages
             .iter()
             .map(|message| QueuedRunMessage {
                 id: text(message, "id").unwrap_or_default().to_owned(),
@@ -126,6 +131,22 @@ pub fn checkpoint_capture_run(
     run: &Value,
 ) -> Result<checkpoint_capture_service::Run, OrchestratorError> {
     serde_json::from_value(run.clone()).map_err(|error| undecodable(run, Box::new(error)))
+}
+
+/// The fields of a message that the mailbox checks read. Messages decode with every field, so a
+/// missing one only fails the check.
+pub fn notification_mailbox_message(
+    message: &Value,
+) -> notification_mailbox::OrchestrationV2ConversationMessage {
+    let string = |key| optional(message, key).unwrap_or_default();
+    notification_mailbox::OrchestrationV2ConversationMessage {
+        id: string("id"),
+        run_id: optional(message, "runId"),
+        created_by: string("createdBy"),
+        creation_source: string("creationSource"),
+        notification: message.get("notification").cloned(),
+        delegated_completion: message.get("delegatedCompletion").cloned(),
+    }
 }
 
 #[cfg(test)]
