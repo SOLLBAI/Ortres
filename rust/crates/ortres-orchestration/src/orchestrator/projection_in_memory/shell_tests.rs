@@ -558,6 +558,34 @@ fn only_exposes_interruptible_runs_through_the_shell_active_run_id() {
     );
 }
 
+#[test]
+fn a_running_run_with_transcript_items_still_has_a_shell() {
+    let store = Store::new();
+    let thread_id = "thread:transcript";
+    store.apply("thread.created", thread_id, thread(thread_id));
+    store.apply("run.created", thread_id, run(thread_id, "run:t", "running"));
+    let waiting = json!({ "runId": "run:t", "status": "running", "completedAt": null,
+        "type": "dynamic_tool", "toolName": "t3_thread_wait", "input": {}, "output": null });
+    store.apply(
+        "turn-item.updated",
+        thread_id,
+        turn_item(thread_id, "item:wait", 1, waiting),
+    );
+    for (ordinal, kind) in (2..).zip(["user_message", "assistant_message", "reasoning"]) {
+        let item = json!({ "runId": "run:t", "type": kind, "text": "hi",
+            "messageId": "message:t", "inputIntent": "turn_start", "attachments": [],
+            "streaming": false, "createdBy": "user", "creationSource": "web" });
+        store.apply(
+            "turn-item.updated",
+            thread_id,
+            turn_item(thread_id, &format!("item:{kind}"), ordinal, item),
+        );
+    }
+    let shells = store.shells(thread_id);
+    assert_eq!(key(&shells, "status"), [&json!("running"); 2]);
+    assert_eq!(key(&shells, "blockedOnThreadWait"), [&json!(true); 2]);
+}
+
 fn codex_capabilities() -> Value {
     let all = |names: &str| -> Value {
         names

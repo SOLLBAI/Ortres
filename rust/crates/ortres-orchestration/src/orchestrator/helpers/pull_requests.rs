@@ -262,6 +262,11 @@ pub fn current_pull_request_watch_wake(
         .map(|stamp| stamp.get("section").map(section_wake))
         .collect::<Option<Vec<_>>>()?;
     let wake = combine_pull_request_wakes(&wakes)?;
+    // A single section is used unchanged, with outcomes `NotificationOutcome` does not have.
+    let outcome = first["section"]["outcome"]
+        .as_str()
+        .filter(|_| rest.is_empty())
+        .unwrap_or(wake.notification.outcome.as_str());
     let mut source = json!({ "kind": "monitor" });
     if rest.is_empty() {
         source["pullRequest"] = without_section(first);
@@ -275,7 +280,7 @@ pub fn current_pull_request_watch_wake(
             "text": wake.text,
             "notification": {
                 "source": source,
-                "outcome": wake.notification.outcome.as_str(),
+                "outcome": outcome,
                 "summary": wake.notification.summary,
             },
         }),
@@ -354,6 +359,23 @@ mod tests {
         );
         let none = woken(vec![]);
         assert!(is_stale_pull_request_watch_wake(&NoHosts, &none, &run));
+    }
+
+    #[test]
+    fn a_wake_left_with_one_pull_request_keeps_its_section_outcome() {
+        let watch = json!({ "startedAt": STARTED, "headSha": "a" });
+        let run = json!({ "userMessageId": "m" });
+        for outcome in ["cancelled", "unknown", "failed", "updated", "completed"] {
+            let merged = link(2, Some(watch.clone()), json!({ "state": "merged" }));
+            let mut one = woken(vec![
+                link(1, Some(watch.clone()), json!({ "state": "open" })),
+                merged,
+            ]);
+            one.messages[0]["notification"]["source"]["pullRequest"]["section"]["outcome"] =
+                json!(outcome);
+            let wake = current_pull_request_watch_wake(&NoHosts, &one, &run).unwrap();
+            assert_eq!(wake["notification"]["outcome"], outcome);
+        }
     }
 
     #[test]

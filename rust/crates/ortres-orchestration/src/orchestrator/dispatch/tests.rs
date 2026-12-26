@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use futures::future::join;
+use futures::future::{join, join3};
 use serde_json::{Value, json};
 
 use crate::orchestrator::helpers::list;
@@ -62,15 +62,19 @@ async fn a_parent_delete_and_a_fork_from_its_side_chat_onto_the_parent_do_not_de
         "createdBy": "user",
         "creationSource": "web",
     });
-    let commands = [on("a", "thread.delete", json!({})), fork_back];
-    let release = async {
-        world.turns().await;
-        assert_eq!(world.thread_dispatch.active_keys(), ["a"]);
-    };
-    let held = world.thread_dispatch.with_lock("a".to_owned(), release);
-    let results = join(held, world.race(&commands)).await.1;
-    results[0].as_ref().unwrap();
-    assert!(results[1].is_err());
+    let delete = on("a", "thread.delete", json!({}));
+    // Both wait for the parent: the delete first, the fork with every lock it takes before.
+    let held = world
+        .thread_dispatch
+        .with_lock("a".to_owned(), world.turns());
+    let commands = join3(
+        held,
+        world.orchestrator.dispatch(&delete),
+        world.orchestrator.dispatch(&fork_back),
+    );
+    let ((), deleted, forked) = world.ends(commands).await;
+    deleted.unwrap();
+    assert!(forked.is_err());
     assert!(world.thread("a").await["deletedAt"].is_string());
     assert!(world.thread("side").await["deletedAt"].is_string());
 }

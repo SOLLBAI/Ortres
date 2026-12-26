@@ -53,7 +53,7 @@ use clock::WorldClock;
 #[allow(unused_imports)]
 pub use commands::{PROJECT, claude, codex, create, message, on, queue};
 use services::{
-    AnyOutput, WorldAdapters, WorldIds, WorldProjects, WorldSessions, WorldSettings,
+    WorldAdapters, WorldIds, WorldOutputSchemas, WorldProjects, WorldSessions, WorldSettings,
     WorldTaskFolders,
 };
 
@@ -79,7 +79,7 @@ impl Default for WorldOptions {
         Self {
             max_runtime_mode: None,
             settings: json!({}),
-            output_schemas: Arc::new(AnyOutput),
+            output_schemas: Arc::new(WorldOutputSchemas),
             project: true,
         }
     }

@@ -13,6 +13,8 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
 
+use self::result_of_run::RunRecordSlices;
+
 pub mod result_of_run;
 
 /// `trimmed`: trimmed non-empty text, else `None`.
@@ -343,25 +345,25 @@ fn run_signal_turn_item_id(run_id: &str, signal: &str) -> String {
 
 /// `subagentStopNotice`: the system notice or interrupt result carrying the run's stop reason.
 pub fn subagent_stop_notice<'a>(projection: &'a Value, run: &Value) -> Option<&'a Value> {
+    stop_notice_among(RunRecordSlices::of(projection).turn_items, run)
+}
+
+pub fn stop_notice_among<'a>(turn_items: &'a [Value], run: &Value) -> Option<&'a Value> {
     let run_id = run.get("id")?.as_str()?;
     let ids = [
         run_signal_turn_item_id(run_id, PROVIDER_STOP_REASON_SIGNAL),
         run_signal_turn_item_id(run_id, "interrupt-result"),
     ];
-    projection
-        .get("turnItems")?
-        .as_array()?
-        .iter()
-        .find(|item| {
-            let id = item.get("id").and_then(Value::as_str);
-            let item_type = item.get("type").and_then(Value::as_str);
-            id.is_some_and(|id| ids.iter().any(|candidate| candidate == id))
-                && matches!(item_type, Some("system_notice" | "run_interrupt_result"))
-        })
+    turn_items.iter().find(|item| {
+        let id = item.get("id").and_then(Value::as_str);
+        let item_type = item.get("type").and_then(Value::as_str);
+        id.is_some_and(|id| ids.iter().any(|candidate| candidate == id))
+            && matches!(item_type, Some("system_notice" | "run_interrupt_result"))
+    })
 }
 
-fn with_stop_notice(projection: &Value, run: &Value, text: &str) -> String {
-    match subagent_stop_notice(projection, run).and_then(|notice| notice.get("message")) {
+fn with_stop_notice(turn_items: &[Value], run: &Value, text: &str) -> String {
+    match stop_notice_among(turn_items, run).and_then(|notice| notice.get("message")) {
         Some(Value::String(message)) => format!("{text}\n\n{message}"),
         _ => text.to_string(),
     }
@@ -468,21 +470,20 @@ fn run_ran_after(run: &Value, other: &Value) -> bool {
 /// `delegatedTaskReportRuns`: the same task's completed runs before `run`, latest first, ending
 /// at another task's run or any other outcome.
 pub fn delegated_task_report_runs(projection: &Value, run: &Value) -> Vec<Value> {
+    let records = RunRecordSlices::of(projection);
+    report_runs_among(records.runs, records.messages, run)
+        .into_iter()
+        .cloned()
+        .collect()
+}
+
+pub fn report_runs_among<'a>(runs: &'a [Value], messages: &[Value], run: &Value) -> Vec<&'a Value> {
     if run.get("status").and_then(Value::as_str) != Some("completed") {
         return Vec::new();
     }
-    let empty = Vec::new();
-    let messages = projection
-        .get("messages")
-        .and_then(Value::as_array)
-        .unwrap_or(&empty);
-    let runs = projection
-        .get("runs")
-        .and_then(Value::as_array)
-        .unwrap_or(&empty);
     let monitor_runs = monitor_update_run_ids(messages);
     let run_id = run.get("id").and_then(Value::as_str);
-    let mut earlier: Vec<Value> = runs
+    let mut earlier: Vec<&Value> = runs
         .iter()
         .filter(|candidate| {
             let candidate_id = candidate.get("id").and_then(Value::as_str);
@@ -494,7 +495,6 @@ pub fn delegated_task_report_runs(projection: &Value, run: &Value) -> Vec<Value>
                 && !candidate_id.is_some_and(|id| monitor_runs.contains(id))
                 && run_ran_after(run, candidate)
         })
-        .cloned()
         .collect();
     earlier.sort_by(|left, right| {
         if run_ran_after(left, right) {
@@ -685,13 +685,10 @@ mod tests {
         let notice = subagent_stop_notice(&projection, &run).unwrap();
         assert_eq!(notice["message"], "stopped");
         assert_eq!(
-            with_stop_notice(&projection, &run, "text"),
+            with_stop_notice(RunRecordSlices::of(&projection).turn_items, &run, "text"),
             "text\n\nstopped"
         );
-        assert_eq!(
-            with_stop_notice(&json!({"turnItems": []}), &run, "text"),
-            "text"
-        );
+        assert_eq!(with_stop_notice(&[], &run, "text"), "text");
         assert_eq!(
             run_signal_turn_item_id("run:1", "provider-stop-reason"),
             "turn-item:run:run%3A1:signal:provider-stop-reason"
