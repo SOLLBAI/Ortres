@@ -187,6 +187,6 @@ pub(super) fn text_cause(text: impl Into<String>) -> Cause {
 }
 
 /// `Cause.interrupt()` where a caller still waits for an answer: the service is closing.
-pub(super) fn interrupt_cause() -> Cause {
+pub(crate) fn interrupt_cause() -> Cause {
     text_cause("All fibers interrupted without error.")
 }

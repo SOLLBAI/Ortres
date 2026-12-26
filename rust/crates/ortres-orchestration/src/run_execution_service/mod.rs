@@ -243,19 +243,19 @@ pub fn can_route_related_subagent(status: &str) -> bool {
 }
 
 /// A domain event this service writes; a `None` field leaves its key out.
-struct RunDomainEvent<'a> {
-    event_type: &'a str,
-    thread_id: &'a str,
-    run_id: Option<&'a str>,
-    node_id: Option<&'a str>,
-    driver: Option<&'a Value>,
-    provider_instance_id: &'a Value,
-    occurred_at: &'a str,
-    payload: Value,
+pub(crate) struct RunDomainEvent<'a> {
+    pub(crate) event_type: &'a str,
+    pub(crate) thread_id: &'a str,
+    pub(crate) run_id: Option<&'a str>,
+    pub(crate) node_id: Option<&'a str>,
+    pub(crate) driver: Option<&'a Value>,
+    pub(crate) provider_instance_id: &'a Value,
+    pub(crate) occurred_at: &'a str,
+    pub(crate) payload: Value,
 }
 
 impl RunDomainEvent<'_> {
-    fn with_id(self, id: String) -> Value {
+    pub(crate) fn with_id(self, id: String) -> Value {
         let mut event = json!({
             "id": id,
             "type": self.event_type,
@@ -277,7 +277,7 @@ impl RunDomainEvent<'_> {
     }
 }
 
-fn allocate_event_id(run: &Value) -> String {
+pub(crate) fn allocate_event_id(run: &Value) -> String {
     allocate::event(allocate::EventInput {
         thread_id: Some(field(run, "threadId")),
         ..allocate::EventInput::default()
