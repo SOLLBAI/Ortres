@@ -341,7 +341,7 @@ pub struct RunExecutionCause(pub Value);
 
 /// The sink reports SQLite's own failure; `databaseErrorMessage` looks for the `SqlError` that Effect
 /// puts around it.
-fn with_sql_errors(mut value: Value) -> Value {
+pub(crate) fn with_sql_errors(mut value: Value) -> Value {
     if let Some(cause) = value.get_mut("cause") {
         *cause = with_sql_errors(cause.take());
     }
