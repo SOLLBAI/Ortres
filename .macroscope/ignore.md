@@ -260,7 +260,6 @@ ENV/**
 # definition, or theme) instead; review agents can still read these on demand.
 **/*.generated.ts
 **/*.graphql.ts
-apps/server/schema/expo.graphql
 packages/source-control-github/schema/github.graphql
 apps/mobile/generated-uniwind-*
 apps/mobile/clerk-theme.json

@@ -119,6 +119,8 @@ function describeMismatch(left, right, trail = "") {
   return [`${trail || "<root>"}: Node ${formatJson(left)} vs ortresd ${formatJson(right)}`];
 }
 
+const runsOn = (flow, backendName) => backendName === "ortresd" || flow.ortresdOnly !== true;
+
 async function runBackend(backendName, options, flowList) {
   const ortresdPath = options.ortresd ?? defaultOrtresdPath();
   if (backendName === "ortresd" && !NodeFS.existsSync(ortresdPath)) {
@@ -187,18 +189,20 @@ async function main() {
 
   const results = {};
   for (const backendName of backendNames) {
-    console.log(`Running ${flowList.length} scenario flow(s) against ${backendName}...`);
-    results[backendName] = await runBackend(backendName, options, flowList);
+    const runnable = flowList.filter((flow) => runsOn(flow, backendName));
+    console.log(`Running ${runnable.length} scenario flow(s) against ${backendName}...`);
+    results[backendName] = await runBackend(backendName, options, runnable);
   }
 
   const comparisons = [];
   let failed = false;
   for (const flow of flowList) {
-    for (const backendName of backendNames) {
+    const flowBackends = backendNames.filter((backendName) => runsOn(flow, backendName));
+    for (const backendName of flowBackends) {
       const result = results[backendName].find((entry) => entry.name === flow.name);
       if (result === undefined || !result.ok) failed = true;
     }
-    if (backendNames.length === 2) {
+    if (flowBackends.length === 2) {
       const node = results.node.find((entry) => entry.name === flow.name);
       const rust = results.ortresd.find((entry) => entry.name === flow.name);
       const comparable = node?.ok === true && rust?.ok === true;
