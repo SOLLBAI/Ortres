@@ -19,6 +19,7 @@ use ortres_fs::metadata::{EntryMetadata, get_metadata};
 use ortres_fs::read_file::{ReadFile, read_file};
 use ortres_protocol::{CauseReason, Exit, Failure, FromServer, RequestId, Router, Session};
 use ortres_provider::provider_core::server_provider_auth_flow::ProviderSetupError;
+pub use ortres_store::payload_scalars::is_untrimmed;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -391,13 +392,6 @@ fn task_write(tag: &str, payload: &Value) -> Option<TaskWrite> {
 
 fn workspace_write(tag: &str, payload: &Value) -> Option<WorkspaceWrite> {
     WorkspaceWrite::read(tag.strip_prefix(TEAM_WORKSPACE)?, payload, Source::Client)
-}
-
-/// A string `TrimmedNonEmptyString` would keep as is. Rust and JavaScript trim
-/// different characters, so any edge whitespace by either rule goes to Node.
-pub fn is_untrimmed(text: &str) -> bool {
-    let edge = |c: char| c.is_whitespace() || c == '\u{feff}';
-    !text.starts_with(edge) && !text.ends_with(edge)
 }
 
 /// The file-tree form (`directoryPath` given). Without it the listing comes from

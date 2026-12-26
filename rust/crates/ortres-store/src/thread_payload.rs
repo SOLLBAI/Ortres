@@ -77,6 +77,51 @@ pub fn decode_thread_payload(payload_json: &str) -> Option<Value> {
     app_thread(&serde_json::from_str(payload_json).ok()?)
 }
 
+/// `PullRequestThread` of `ProjectionStore.ts` (the thread's fields a pull request read needs)
+/// decoded then encoded, keys in this order.
+pub fn decode_pull_request_thread(payload_json: &str) -> Option<Value> {
+    const FIELDS: [&str; 13] = [
+        "id",
+        "projectId",
+        "lineage",
+        "createdAt",
+        "updatedAt",
+        "branch",
+        "worktreePath",
+        "archivedAt",
+        "settledOverride",
+        "settledAt",
+        "linkedPullRequest",
+        "branchPullRequest",
+        "pullRequests",
+    ];
+    let stored: Value = serde_json::from_str(payload_json).ok()?;
+    let stored = stored.as_object()?;
+    // The other required fields of a thread, so that only these fields can fail the decode.
+    let mut thread = serde_json::json!({
+        "createdBy": "user",
+        "creationSource": "web",
+        "title": "title",
+        "providerInstanceId": "codex",
+        "modelSelection": { "instanceId": "codex", "model": "model" },
+        "runtimeMode": "full-access",
+        "interactionMode": "default",
+        "activeProviderThreadId": null,
+        "forkedFrom": null,
+        "deletedAt": null,
+    });
+    for key in FIELDS {
+        if let Some(value) = stored.get(key) {
+            thread[key] = value.clone();
+        }
+    }
+    let mut decoded = app_thread(&thread)?;
+    let fields = FIELDS
+        .iter()
+        .filter_map(|&key| Some((key.to_owned(), decoded.as_object_mut()?.remove(key)?)));
+    Some(Value::Object(fields.collect()))
+}
+
 /// `OrchestrationV2ThreadVisitJson` decoded then encoded: read as the thread's own fields.
 pub(crate) fn thread_visit(value: &Value) -> Option<Value> {
     let obj = value.as_object()?;

@@ -4,7 +4,8 @@
 //! thread row is missing; any SQLite error or row Node would reject or trim is
 //! `None`, for Node to answer.
 
-use crate::methods::is_untrimmed;
+use crate::control_reads::{ControlReadError, ReadCause, in_read_transaction};
+use crate::payload_scalars::is_untrimmed;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Row};
 
@@ -83,6 +84,22 @@ pub fn read_checkpoint_context(
         checkpoint_scopes,
         checkpoints,
     }))
+}
+
+/// `getCheckpointContext` as the control reads of the store fail.
+pub fn get_checkpoint_context(
+    connection: &Connection,
+    thread_id: &str,
+) -> Result<CheckpointContext, ControlReadError> {
+    in_read_transaction(
+        connection,
+        thread_id,
+        |connection| match read_checkpoint_context(connection, thread_id) {
+            Some(Some(context)) => Ok(context),
+            Some(None) => Err(ControlReadError::thread_not_found(thread_id)),
+            None => Err(ControlReadError::read(thread_id, ReadCause::HandBack)),
+        },
+    )
 }
 
 fn read_runs(connection: &Connection, thread_id: &str) -> Option<Vec<ContextRun>> {
@@ -401,6 +418,29 @@ INSERT INTO orchestration_v2_projection_checkpoints VALUES ('c4','t1','s-repo','
             connection.execute_batch(sql).expect("apply mutation");
             assert_eq!(read_checkpoint_context(&connection, "t1"), None, "{sql}");
         }
+    }
+
+    #[test]
+    fn fails_as_the_other_control_reads_do() {
+        let connection = fixture();
+        assert_eq!(
+            get_checkpoint_context(&connection, "t2")
+                .unwrap()
+                .runs
+                .len(),
+            1
+        );
+        assert!(matches!(
+            get_checkpoint_context(&connection, "nope"),
+            Err(ControlReadError::ThreadNotFound(error)) if error.thread_id == "nope"
+        ));
+        connection
+            .execute_batch("UPDATE orchestration_v2_projection_runs SET status='bogus'")
+            .unwrap();
+        assert!(matches!(
+            get_checkpoint_context(&connection, "t1"),
+            Err(ControlReadError::Read(error)) if matches!(error.cause, ReadCause::HandBack)
+        ));
     }
 
     #[test]

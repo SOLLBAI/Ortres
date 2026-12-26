@@ -5,9 +5,9 @@
 
 use std::collections::HashMap;
 
-use crate::methods::is_untrimmed;
-use ortres_store::shell_snapshot::get_shell_snapshot;
-use ortres_store::shell_thread_rows::{ShellLocation, ShellRowOptions};
+use crate::payload_scalars::is_untrimmed;
+use crate::shell_snapshot::get_shell_snapshot;
+use crate::shell_thread_rows::{ShellLocation, ShellRowOptions};
 use rusqlite::Connection;
 use rusqlite::params_from_iter;
 use rusqlite::types::Value as Sql;
@@ -26,7 +26,7 @@ pub struct Listing {
     pub counts: Vec<(String, i64)>,
 }
 
-pub(crate) fn entity_id(text: &str) -> Option<String> {
+pub fn entity_id(text: &str) -> Option<String> {
     (!text.is_empty() && is_untrimmed(text)).then(|| text.to_string())
 }
 
