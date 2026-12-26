@@ -430,6 +430,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::control_reads::ControlReadError;
+    use crate::thread_records::records::{
+        ProjectionProviderControlTarget, get_provider_control_context,
+    };
     use crate::thread_records::test_fixture::*;
 
     /// Test title: "reads a delegated child's recent, unfinished and task runs without its
@@ -615,5 +619,150 @@ mod tests {
         assert_eq!(context.node.unwrap()["id"], "node:request");
         assert_eq!(context.item.unwrap()["id"], "item:question");
         assert_eq!(context.session, None);
+    }
+
+    const THREAD: &str = "thread:control-reads";
+    const PROVIDER_THREAD: &str = "provider-thread:control-reads";
+    const PROVIDER_TURN: &str = "provider-turn:control-reads";
+    const REQUEST: &str = "request:control-reads";
+
+    /// `fixtureEvents` of `ProjectionControlReads.test.ts`.
+    fn control_reads(connection: &Connection, attempt_turn: Option<&str>) -> Value {
+        let thread = with(
+            thread(THREAD),
+            json!({ "worktreePath": "/workspace", "activeProviderThreadId": PROVIDER_THREAD }),
+        );
+        apply(connection, "thread.created", THREAD, thread);
+        let provider = with(
+            provider_thread(PROVIDER_THREAD, THREAD),
+            json!({ "providerSessionId": "session:control-reads", "status": "active",
+                "firstRunOrdinal": 1, "lastRunOrdinal": 1,
+                "nativeThreadRef": { "driver": "codex", "nativeId": "native-control-thread",
+                    "strength": "strong" } }),
+        );
+        apply(connection, "provider-thread.updated", THREAD, provider);
+        let run = with(
+            run(THREAD, "run:control-reads", 1, "running"),
+            json!({ "providerThreadId": PROVIDER_THREAD,
+                "userMessageId": "message:control-reads", "rootNodeId": "node:control-reads",
+                "activeAttemptId": "attempt:control-reads" }),
+        );
+        apply(connection, "run.created", THREAD, run);
+        let attempt = json!({ "id": "attempt:control-reads", "runId": "run:control-reads",
+            "attemptOrdinal": 1, "rootNodeId": "node:control-reads",
+            "providerInstanceId": "codex", "providerThreadId": PROVIDER_THREAD,
+            "providerTurnId": attempt_turn, "reason": "initial", "status": "running",
+            "startedAt": at(0), "completedAt": null });
+        apply(connection, "run-attempt.created", THREAD, attempt);
+        let turn = with(
+            provider_turn(PROVIDER_TURN, PROVIDER_THREAD, 1),
+            json!({ "nodeId": "node:control-reads", "runAttemptId": "attempt:control-reads",
+                "nativeTurnRef": { "driver": "codex", "nativeId": "native-control-turn",
+                    "strength": "strong" },
+                "status": "running", "completedAt": null }),
+        );
+        apply(connection, "provider-turn.updated", THREAD, turn.clone());
+        let message = with(
+            message(THREAD, "message:control-reads", "user"),
+            json!({ "runId": "run:control-reads", "nodeId": "node:control-reads",
+                "text": "Use the smaller fix.", "createdBy": "user", "creationSource": "web" }),
+        );
+        apply(connection, "message.updated", THREAD, message);
+        let request = with(
+            runtime_request(REQUEST, "resolved"),
+            json!({ "nodeId": "node:control-reads", "providerTurnId": PROVIDER_TURN,
+                "kind": "command", "responseCapability": { "type": "live",
+                    "providerSessionId": "session:control-reads" } }),
+        );
+        apply(connection, "runtime-request.updated", THREAD, request);
+        turn
+    }
+
+    #[test]
+    fn finds_the_active_root_turn_without_an_attempt_reverse_link() {
+        let connection = database();
+        let turn = control_reads(&connection, None);
+        let running = get_running_turn_context(&connection, THREAD).unwrap();
+        assert_eq!(running.provider_turn.unwrap()["id"], PROVIDER_TURN);
+        let completed = with(turn, json!({ "status": "completed", "completedAt": at(0) }));
+        apply(&connection, "provider-turn.updated", THREAD, completed);
+        let running = get_running_turn_context(&connection, THREAD).unwrap();
+        assert_eq!(running.provider_turn, None);
+    }
+
+    /// The reads of that case; its Stop, Steer and reply are the services'.
+    #[test]
+    fn controls_and_replies_read_only_their_exact_durable_targets() {
+        let connection = database();
+        control_reads(&connection, Some(PROVIDER_TURN));
+        connection
+            .execute(
+                "INSERT INTO orchestration_v2_projection_messages
+                (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at,
+                 payload_json)
+                VALUES ('message:unrelated-obsolete', ?1, 'run:control-reads',
+                    'node:control-reads', 'assistant', 0, ?2, ?2, '{\"obsolete\":\"transcript\"}')",
+                [THREAD, &at(0)],
+            )
+            .unwrap();
+        let mut statement = connection
+            .prepare(
+                "EXPLAIN QUERY PLAN
+                SELECT payload_json FROM orchestration_v2_projection_turn_items
+                WHERE thread_id = ?1 AND node_id = ?2
+                  AND type IN ('approval_request', 'user_input_request')
+                  AND json_extract(payload_json, '$.requestId') = ?3
+                ORDER BY ordinal ASC LIMIT 1",
+            )
+            .unwrap();
+        let plan: Vec<String> = statement
+            .query_map([THREAD, "node:control-reads", REQUEST], |row| row.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(
+            plan.iter()
+                .any(|detail| detail.contains("turn_items_node_ordinal_idx"))
+        );
+
+        let running = get_running_turn_context(&connection, THREAD).unwrap();
+        assert_eq!(running.run.unwrap()["id"], "run:control-reads");
+        assert_eq!(running.provider_thread.unwrap()["id"], PROVIDER_THREAD);
+        assert_eq!(running.provider_turn.unwrap()["id"], PROVIDER_TURN);
+        let provider = get_thread_provider_context(&connection, THREAD, Some("codex")).unwrap();
+        assert_eq!(provider.thread["id"], THREAD);
+        assert_eq!(ids(&provider.provider_threads), [PROVIDER_THREAD]);
+        let response = get_runtime_response_context(&connection, THREAD, REQUEST).unwrap();
+        assert_eq!(response.request.unwrap()["id"], REQUEST);
+        let target = ProjectionProviderControlTarget {
+            provider_thread_id: PROVIDER_THREAD.to_owned(),
+            provider_turn_id: PROVIDER_TURN.to_owned(),
+            attempt_id: Some("attempt:control-reads".to_owned()),
+            message_id: Some("message:control-reads".to_owned()),
+        };
+        let context = get_provider_control_context(&connection, THREAD, &target).unwrap();
+        assert_eq!(context.provider_thread.unwrap()["id"], PROVIDER_THREAD);
+        assert_eq!(context.provider_turn.unwrap()["id"], PROVIDER_TURN);
+        assert_eq!(context.attempt.unwrap()["id"], "attempt:control-reads");
+        assert_eq!(context.message.unwrap()["text"], "Use the smaller fix.");
+        assert_eq!(context.run.unwrap()["id"], "run:control-reads");
+        let request = get_runtime_request(&connection, THREAD, REQUEST).unwrap();
+        assert_eq!(request.unwrap()["status"], "resolved");
+        let missing = get_runtime_request(&connection, THREAD, "request:missing").unwrap();
+        assert_eq!(missing, None);
+        let absent = ProjectionProviderControlTarget {
+            provider_thread_id: "provider-thread:missing".to_owned(),
+            provider_turn_id: "provider-turn:missing".to_owned(),
+            attempt_id: None,
+            message_id: None,
+        };
+        let context = get_provider_control_context(&connection, THREAD, &absent).unwrap();
+        assert_eq!(context.provider_thread, None);
+        assert_eq!(context.provider_turn, None);
+        let error = get_runtime_request(&connection, "thread:missing", REQUEST).unwrap_err();
+        assert!(
+            matches!(error, ControlReadError::ThreadNotFound(_)),
+            "{error:?}"
+        );
     }
 }

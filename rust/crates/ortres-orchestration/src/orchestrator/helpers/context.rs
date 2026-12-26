@@ -362,4 +362,17 @@ mod tests {
             1
         ));
     }
+
+    // Orchestrator.migration.test.ts
+    #[test]
+    fn reissues_imported_context_until_a_v2_run_completes() {
+        let prepares = |native, completed, origin, items| {
+            should_prepare_legacy_import_handoff(native, completed, origin, items)
+        };
+        assert!(prepares(false, false, Some("v1_import"), 2));
+        assert!(!prepares(true, false, Some("v1_import"), 2));
+        assert!(!prepares(false, true, Some("v1_import"), 2));
+        assert!(!prepares(false, false, None, 2));
+        assert!(!prepares(false, false, Some("v1_import"), 0));
+    }
 }
