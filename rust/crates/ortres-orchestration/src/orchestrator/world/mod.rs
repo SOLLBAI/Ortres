@@ -39,6 +39,7 @@ use crate::event_sink::write_effect::{CommitProjectCommandInput, WriteWithEffect
 use crate::provider_session_manager::ProviderSessionClock;
 use crate::runtime_policy::{self, ManagedRuntimeCeiling};
 use crate::sql_client::SqlClient;
+use crate::sql_client::tests::DatabaseFolder;
 use crate::thread_command_executor::{self, ThreadCommandExecutor};
 use crate::thread_find::{FindIndexRow, ThreadFind};
 use ortres_provider::provider_core::server_provider_continuation_requests::{
@@ -75,6 +76,8 @@ pub struct WorldOptions {
     pub output_schemas: Arc<dyn OutputSchemas>,
     /// Whether [`PROJECT`] exists from the start.
     pub project: bool,
+    /// Whether reads have their own connection to a database file, as on a server.
+    pub reader: bool,
 }
 
 impl Default for WorldOptions {
@@ -84,6 +87,7 @@ impl Default for WorldOptions {
             settings: json!({}),
             output_schemas: Arc::new(WorldOutputSchemas),
             project: true,
+            reader: false,
         }
     }
 }
@@ -100,6 +104,19 @@ pub struct World {
     sql: SqlClient,
     continuations: ProviderContinuationRequests,
     seeded: AtomicU64,
+    /// After everything that has the database open.
+    _folder: Option<DatabaseFolder>,
+}
+
+/// The same database in a file, with a connection that writes and one that only reads.
+fn with_own_reader(folder: &DatabaseFolder) -> SqlClient {
+    let writer = folder.writer();
+    database()
+        .execute("VACUUM INTO ?1", [writer.path()])
+        .unwrap();
+    writer.pragma_update(None, "journal_mode", "wal").unwrap();
+    writer.pragma_update(None, "synchronous", "off").unwrap();
+    SqlClient::new(writer).with_reader(folder.reader())
 }
 
 /// The timeline index of a thread that no other thread shows items in.
@@ -131,7 +148,11 @@ impl World {
     }
 
     pub async fn with(options: WorldOptions) -> Self {
-        let sql = SqlClient::new(database());
+        let folder = options.reader.then(DatabaseFolder::new);
+        let sql = match &folder {
+            None => SqlClient::new(database()),
+            Some(folder) => with_own_reader(folder),
+        };
         let clock = Arc::new(WorldClock::default());
         clock.set(START);
         let sink_clock = Arc::clone(&clock);
@@ -191,6 +212,7 @@ impl World {
             sql,
             continuations,
             seeded: AtomicU64::new(0),
+            _folder: folder,
         };
         if options.project {
             world.project(PROJECT).await;

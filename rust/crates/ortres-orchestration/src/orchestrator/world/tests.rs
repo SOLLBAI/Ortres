@@ -3,23 +3,13 @@ use std::io::Write as _;
 use serde_json::json;
 
 use super::{World, WorldOptions};
+use crate::orchestrator::closure::LAST_UNPORTED;
 use crate::orchestrator::recorded::{Outcome, Sequence, replay, sequences};
 
 /// Every sequence whose commands are all ported does what Node did. The others are counted.
 #[tokio::test]
 async fn recorded_sequences_do_what_node_did() {
-    let recording = sequences();
-    let (mut same, mut waiting, mut different) = (0, Vec::new(), Vec::new());
-    for sequence in &recording.sequences {
-        let world = World::with(options(sequence)).await;
-        match replay(sequence, &world).await {
-            Outcome::Same => same += 1,
-            Outcome::Waits(number, what) => {
-                waiting.push(format!("{}: {number} ({what})", sequence.name));
-            }
-            Outcome::Differs(found) => different.push(found),
-        }
-    }
+    let (same, waiting) = replay_all(false).await;
     let mut report = std::io::stderr().lock();
     let (count, waiting) = (waiting.len(), waiting.join("\n  "));
     writeln!(
@@ -27,7 +17,43 @@ async fn recorded_sequences_do_what_node_did() {
         "{same} sequences replayed, {count} wait:\n  {waiting}"
     )
     .unwrap();
+}
+
+/// On a server the reads have a connection of their own, which must see every commit in time.
+#[tokio::test]
+async fn recorded_sequences_do_what_node_did_when_reads_have_their_own_connection() {
+    replay_all(true).await;
+}
+
+/// The number of sequences that are the same, and the function that each other one needs, by lot.
+async fn replay_all(reader: bool) -> (usize, Vec<String>) {
+    let recording = sequences();
+    let (mut same, mut waiting, mut different) = (0, Vec::new(), Vec::new());
+    for sequence in &recording.sequences {
+        let world = World::with(WorldOptions {
+            reader,
+            ..options(sequence)
+        })
+        .await;
+        LAST_UNPORTED.set(None);
+        let outcome = replay(sequence, &world).await;
+        let (lot, name) = (&sequence.lot, &sequence.name);
+        match (outcome, LAST_UNPORTED.get()) {
+            (Outcome::Same, _) => same += 1,
+            (Outcome::Waits(number, what), missing) => {
+                let missing = missing.unwrap();
+                waiting.push(format!("[{lot}] {name}: {number} ({what}) needs {missing}"));
+            }
+            // A reaction needed it, so the commands so far may well be right.
+            (Outcome::Differs(_), Some(missing)) => {
+                waiting.push(format!("[{lot}] {name}: a reaction needs {missing}"));
+            }
+            (Outcome::Differs(found), None) => different.push(found),
+        }
+    }
     assert!(different.is_empty(), "{}", different.join("\n\n"));
+    waiting.sort();
+    (same, waiting)
 }
 
 fn options(sequence: &Sequence) -> WorldOptions {

@@ -23,8 +23,8 @@
 //! - A part that belongs to another issue stays `unported(command, "tsName")`.
 //! - End your file with `#[cfg(test)] mod tests;`, and put the TypeScript cases in
 //!   `<your file>/tests.rs`. They run on `world::World`; `thread_create/tests.rs` is an example.
-//! - `world::tests` replays what Node recorded. It lists the sequences that wait for your command,
-//!   and starts to compare them once it is there: `cargo test … recorded_sequences`.
+//! - `world::tests` replays what Node recorded. It lists by lot what each sequence waits for, and
+//!   compares it once that is there: `cargo test … recorded_sequences -- --nocapture`.
 
 #![allow(dead_code)]
 

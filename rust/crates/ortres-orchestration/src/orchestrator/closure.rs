@@ -210,15 +210,29 @@ impl fmt::Display for Unported {
 
 impl Error for Unported {}
 
+#[cfg(test)]
+thread_local! {
+    /// The last function that a test needed and that is not ported, also when a reaction needed
+    /// it, whose errors are only logged.
+    pub(crate) static LAST_UNPORTED: std::cell::Cell<Option<&'static str>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn missing(function: &'static str) -> Unported {
+    #[cfg(test)]
+    LAST_UNPORTED.set(Some(function));
+    Unported(function)
+}
+
 /// `dispatchUnsupported`, naming the function that is missing.
 pub(crate) fn unported(command: &Value, function: &'static str) -> OrchestratorError {
-    dispatch_error(command, Unported(function))
+    dispatch_error(command, missing(function))
 }
 
 /// [`unported`] for a function that no command calls.
 pub(crate) fn unported_system(function: &'static str) -> OrchestratorError {
     dispatch_error(
         &json!({"type": "system", "commandId": "command:system:unported"}),
-        Unported(function),
+        missing(function),
     )
 }
