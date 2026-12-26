@@ -97,7 +97,7 @@ function idleWakeId(groupId: string, taskIds: ReadonlyArray<string>): string {
 export function idleManagerTurn(
   state: AgentsWorkspaceState,
   group: WorkspaceGroup,
-  /** The user just let the team go on, which counts as the user writing. */
+  /** The user just let the team go on, so new cards need no completed one before them. */
   letGo = false,
 ): {
   readonly requestId: string;
@@ -137,9 +137,10 @@ export function idleManagerTurn(
   const wakes = requests.filter(
     (request) => request.id.startsWith(IDLE_WAKE) && request.createdAt >= wroteAt,
   );
+  // Letting the team go does not start the count again, or doing so repeatedly would pass it.
+  if (wakes.length >= managerSettings(group).handoffLimit) return null;
   const lastWake = wakes.at(-1);
   if (lastWake !== undefined && !letGo) {
-    if (wakes.length >= managerSettings(group).handoffLimit) return null;
     const memberIds = new Set(members.map((member) => member.id));
     const cardDone = state.tasks.some(
       (task) =>

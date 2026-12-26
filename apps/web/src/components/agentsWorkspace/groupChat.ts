@@ -654,8 +654,9 @@ export function nextStepMembers(
 
 /**
  * Who picks up a member's work when it stops before finishing (out of quota, cancelled): the
- * agent that asked for it, or the manager when the user asked the member directly. Null when
- * the team turned this off, the work did not fail, or nobody else can take it now.
+ * agent that asked for it, or the manager when the user asked the member directly or paused
+ * the member that asked. Null when the team turned this off, the work did not fail, or nobody
+ * else can take it. A manager may be paused: a turn would end that, so it is told on Resume.
  */
 export function stoppedWorkTakenBy(
   state: Pick<AgentsWorkspaceState, "agents" | "tasks">,
@@ -672,11 +673,11 @@ export function stoppedWorkTakenBy(
     return null;
   }
   const askedBy = state.tasks.find((task) => task.id === request.handoffTaskId)?.assignedBy;
-  const id = askedBy ?? group.deputyId ?? null;
-  if (id === null || id === request.agentId) return null;
-  const taker = state.agents.find((agent) => agent.id === id && agent.groupId === group.id);
-  // A turn would end the pause the user put on it.
-  return taker === undefined || taker.pausedByUser === true ? null : taker;
+  const member = (id: string | null | undefined) =>
+    state.agents.find((agent) => agent.id === id && agent.groupId === group.id);
+  const asker = member(askedBy ?? group.deputyId);
+  const taker = asker?.pausedByUser === true ? (member(group.deputyId) ?? asker) : asker;
+  return taker === undefined || taker.id === request.agentId ? null : taker;
 }
 
 /** A turn that has an agent act on replies waiting in its inbox (see inboxTurn). */

@@ -254,7 +254,7 @@ it("a reload starts nothing until Continue all, then dispatches the server copy'
   await expectNothingStarted(() => probe.api);
   expect(probe.api?.state.tasks[0]?.title).toBe("Task from server");
 
-  probe.api?.continueTeam("team");
+  probe.api?.flushGroupBatches("team");
   await vi.waitFor(() => expect(mock.startTurn).toHaveBeenCalledTimes(1));
   await vi.waitFor(() => expect(probe.api?.heldTeamIds.has("team")).toBe(false));
   const input = mock.startTurn.mock.calls[0]?.[0] as {

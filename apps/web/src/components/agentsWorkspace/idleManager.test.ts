@@ -275,6 +275,7 @@ describe("the wake for cards left in To do", () => {
     const after = (
       minutes: ReadonlyArray<number>,
       messages: ReadonlyArray<WorkspaceMessage> = [],
+      letGo = false,
     ) =>
       idleManagerTurn(
         base({
@@ -283,10 +284,13 @@ describe("the wake for cards left in To do", () => {
           messages: { team: messages },
         }),
         limited,
+        letGo,
       );
     expect(after([10, 20])).not.toBeNull();
     expect(after([10, 20, 30])).toBeNull();
     expect(after([10, 20, 30, 40])).toBeNull();
     expect(after([10, 20, 30], [wrote(15)])).not.toBeNull();
+    expect(after([10, 20], [], true)).not.toBeNull();
+    expect(after([10, 20, 30], [], true)).toBeNull();
   });
 });

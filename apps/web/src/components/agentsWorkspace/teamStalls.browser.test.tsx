@@ -312,6 +312,9 @@ async function quietly(team: Team, end: () => void) {
   await team.api().saveNow();
   expect(newClaims()).toHaveLength(before);
 }
+/** The user pauses an agent, or presses Resume on it. */
+const pause = (team: Team, agentId: string, pausedByUser = true) =>
+  team.api().updateAgent(agentId, { pausedByUser });
 const idleWakes = () =>
   turnsOf("lead").filter((text) => text.includes("[Nobody in the team is working"));
 
@@ -403,9 +406,9 @@ it("wakes the manager when the user lets a held team go and nothing else starts"
   team.answer("lead", { text: "One card is ready." });
   await vi.waitFor(() => expect(team.api().state.groupRequests![0]!.status).toBe("done"));
   expect(mock.startTurn).not.toHaveBeenCalled();
-  team.api().continueTeam("team");
-  await vi.waitFor(() => expect(turnsOf("lead")).toHaveLength(1));
-  expect(turnsOf("lead")[0]).toContain("#1 Fix login");
+  team.api().flushGroupBatches("team");
+  await managerTurn(team, 1);
+  expect(idleWakes()[0]).toContain("#1 Fix login");
 });
 
 it("stops at the hand-off limit when a member can never start", async () => {
@@ -763,7 +766,7 @@ it.each([
       }),
   ],
   ["was lost", (team: Team) => team.api().retireOrphanedGroupRequest("req-dev")],
-])("leaves a paused manager alone when a member's run %s", async (name, end) => {
+])("tells a paused manager on Resume that a member's run %s", async (name, end) => {
   const team = await openTeam({
     projectId: `stall-paused-${name}`,
     group: { retryStopped: 0 },
@@ -775,10 +778,174 @@ it.each([
   });
   await using _screen = team.screen;
   const manager = () => team.api().state.agents.find((member) => member.id === "lead");
-  team.api().updateAgent("lead", { pausedByUser: true });
+  pause(team, "lead");
   await quietly(team, () => end(team));
   await vi.waitFor(() => expect(isWorking(team.api().state, "dev")).toBe(false));
   expect(manager()?.pausedByUser).toBe(true);
+  // What it has to be told lives in this runtime, which must not idle out meanwhile.
+  await vi.waitFor(() => expect(team.api().pendingManagerWakes).toBe(1));
+
+  pause(team, "lead", false);
+  await managerTurn(team, 1);
+  expect(team.api().pendingManagerWakes).toBe(0);
+  await quietly(team, () => undefined);
+  expect(turnsOf("lead")[0]).toContain("Its task:\nFix login");
+  // The other card is a wake of its own, once that turn has ended.
+  team.answer("lead", { text: "Dev's card waits for a new model." });
+  await managerTurn(team, 2);
+  expect(idleWakes()).toHaveLength(1);
+  expect(idleWakes()[0]).toContain("#2 Write tests");
+});
+
+it("hands a lost run to the manager when the member that asked for it is paused", async () => {
+  const team = await openTeam({
+    projectId: "stall-paused-asker",
+    tasks: [
+      { ...handed("dev", 1, "Fix login"), status: "completed", finishedAt: AT },
+      { ...handed("qa", 2, "Check the fix"), assignedBy: "dev", depth: 2 },
+    ],
+    requests: [
+      { ...running("lead"), status: "done" },
+      running("qa", { handoffTaskId: "task-qa", depth: 2 }),
+    ],
+  });
+  await using _screen = team.screen;
+  pause(team, "dev");
+  team.api().retireOrphanedGroupRequest("req-qa");
+  await managerTurn(team, 1);
+  expect(turnsOf("lead")[0]).toContain("Check the fix");
+  expect(turnsOf("dev")).toEqual([]);
+});
+
+it.each([["lead"], ["qa"]])(
+  "wakes the manager for the cards in To do when the user resumes %s",
+  async (agentId) => {
+    const team = await openTeam({
+      projectId: `stall-resume-${agentId}`,
+      tasks: [card(1, "Fix login")],
+      requests: [{ ...running("lead"), status: "done" }],
+    });
+    await using _screen = team.screen;
+    pause(team, agentId);
+    pause(team, agentId, false);
+    await managerTurn(team, 1);
+    expect(idleWakes()[0]).toContain("#1 Fix login");
+    await quietly(team, () => undefined);
+  },
+);
+
+it.each([
+  ["at once", 0],
+  ["after the reply delay", 60],
+])("gives a held team one turn for a message that lets it go %s", async (name, delay) => {
+  const team = await openTeam({
+    projectId: `stall-held-message-${name}`,
+    held: true,
+    group: { replyDelaySeconds: delay },
+    tasks: [card(1, "Fix login")],
+    requests: [{ ...running("lead"), status: "done" }],
+  });
+  await using _screen = team.screen;
+  const write = () =>
+    team.api().queueGroupMessage({ groupId: "team", agentId: "lead", text: "Status?" });
+  if (delay > 0) {
+    await quietly(team, write);
+    team.api().flushGroupBatches("team");
+  } else {
+    write();
+  }
+  await managerTurn(team, 1);
+  await team.api().saveNow();
+  expect(newClaims()).toHaveLength(1);
+  expect(turnsOf("lead")[0]).toContain("Status?");
+});
+
+it("does not hand a paused manager work that the user had the member try again", async () => {
+  const team = await openTeam({
+    projectId: "stall-paused-retried",
+    group: { retryStopped: 0 },
+    tasks: [
+      { ...handed("dev", 1, "Fix login"), status: "completed", finishedAt: AT },
+      { ...handed("qa", 2, "Check the fix"), assignedBy: "dev", depth: 2 },
+    ],
+    requests: [
+      { ...running("lead"), status: "done" },
+      running("qa", { handoffTaskId: "task-qa", depth: 2 }),
+    ],
+  });
+  await using _screen = team.screen;
+  pause(team, "dev");
+  pause(team, "lead");
+  team.answer("qa", {
+    succeeded: false,
+    status: "failed",
+    failure: { class: "provider_error", code: null, message: "The model was rejected" },
+  });
+  await vi.waitFor(() => expect(team.api().pendingManagerWakes).toBe(1));
+  void team.api().retryFailedRequest("req-qa");
+  await turnRuns(team, "qa", 1);
+  expect(team.api().pendingManagerWakes).toBe(0);
+  await quietly(team, () => pause(team, "lead", false));
+});
+
+it("keeps the pause the user put on a manager when its own run ends", async () => {
+  const team = await openTeam({
+    projectId: "stall-paused-while-running",
+    group: { retryStopped: 0 },
+    tasks: [handed("dev", 1, "Fix login")],
+    requests: [running("lead"), running("dev", { handoffTaskId: "task-dev", depth: 1 })],
+  });
+  await using _screen = team.screen;
+  pause(team, "lead");
+  await quietly(team, () => team.api().retireOrphanedGroupRequest("req-dev"));
+  await quietly(team, () => team.answer("lead", { text: "Dev is on it." }));
+  pause(team, "lead", false);
+  await managerTurn(team, 1);
+  expect(turnsOf("lead")[0]).toContain("Its task:\nFix login");
+});
+
+it("puts the replies a held manager has not read into the user's own turn", async () => {
+  const team = await openTeam({
+    projectId: "stall-held-replies",
+    held: true,
+    tasks: [handed("dev", 1, "Fix login")],
+    requests: [
+      { ...running("lead"), status: "done" },
+      running("dev", { handoffTaskId: "task-dev", depth: 1 }),
+    ],
+  });
+  await using _screen = team.screen;
+  await quietly(team, () => team.answer("dev", { text: "The login works again." }));
+  team.api().queueGroupMessage({ groupId: "team", agentId: "lead", text: "Status?" });
+  await managerTurn(team, 1);
+  await team.api().saveNow();
+  expect(newClaims()).toHaveLength(1);
+  expect(turnsOf("lead")[0]).toContain("Status?");
+  expect(turnsOf("lead")[0]).toContain("The login works again.");
+});
+
+it("does not get past the team's rounds by stopping the team and letting it go again", async () => {
+  const team = await openTeam({
+    projectId: "stall-let-go-again",
+    group: { handoffLimit: 3 },
+    tasks: [card(1, "Fix login")],
+    requests: [running("lead")],
+  });
+  await using _screen = team.screen;
+  team.answer("lead", { text: "One card is ready." });
+  await managerTurn(team, 1);
+  for (let round = 1; round <= 6; round += 1) {
+    if (idleWakes().length === round) team.answer("lead", { text: "Not now." });
+    await team.api().saveNow();
+    team.api().stopTeam("team");
+    team
+      .api()
+      .editTaskQueue("team", [{ kind: "add", key: `more-${round}`, task: `More ${round}` }]);
+    team.api().flushGroupBatches("team");
+    await vi.waitFor(() => expect(idleWakes()).toHaveLength(Math.min(round + 1, 3)));
+    await vi.waitFor(() => expect(isWorking(team.api().state, "lead")).toBe(round + 1 <= 3));
+  }
+  expect(idleWakes()).toHaveLength(3);
 });
 
 it("keeps a card that another tab started when the manager's turn took it out of To do", async () => {
@@ -866,7 +1033,7 @@ it("wakes the manager again for new cards once the user lets the team go", async
     requests: [wake("idle-wake-before")],
   });
   await using _screen = team.screen;
-  team.api().continueTeam("team");
+  team.api().flushGroupBatches("team");
   await managerTurn(team, 1);
   expect(idleWakes()[0]).toContain("#1 Fix login");
   await quietly(team, () => team.answer("lead", { text: "Not yet." }));
