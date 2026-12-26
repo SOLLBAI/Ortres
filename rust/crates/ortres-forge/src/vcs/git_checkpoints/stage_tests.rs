@@ -501,8 +501,11 @@ async fn an_expired_recovery_answers_the_error_of_the_first_staging() {
         // Over before the recovery starts, and over while Git waits for the filter.
         for recovery_timeout in [Duration::ZERO, Duration::from_millis(1_500)] {
             repository.write(".git/runs", "");
+            let started = std::time::Instant::now();
             let error = error_of(capture.stage_files(PLAIN, recovery_timeout).await);
             assert_eq!(error, first);
+            // The limit of a Git run, 30 s, would answer the same error.
+            assert!(started.elapsed() < Duration::from_secs(20));
             // Git gives its lock up when it is asked to end. Windows can only kill it.
             let lock = format!("{}.lock", capture.index);
             assert!(cfg!(windows) || !Path::new(&lock).exists());
