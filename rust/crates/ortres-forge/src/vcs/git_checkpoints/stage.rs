@@ -4,12 +4,13 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
+use ortres_shared::js_text::js_trim;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use super::checkpoint_untracked_blobs::{Nothing, RememberInput, ReuseInput, set_index_time};
 use super::file_work::off_thread;
-use super::repository::{DURABLE_WRITE, INDEX_CONFIG, LONG_PATHS};
+use super::repository::{DURABLE_WRITE, INDEX_CONFIG, LONG_PATHS, split_null_separated_paths};
 use super::run::{Output, Run, exit_failure};
 use super::{CAPTURE_OPERATION, Capture, WORKSPACE_FILES_MAX_OUTPUT_BYTES};
 
@@ -135,7 +136,7 @@ impl Capture<'_> {
                     .execute(self.on_user_index(&args))
                     .await
                     .ok()?;
-                output.text().trim().to_owned()
+                js_trim(&output.text()).to_owned()
             }
         };
         let modified = std::fs::metadata(&user_index).ok()?.modified().ok()?;
@@ -407,7 +408,8 @@ fn nested_repository_candidates(untracked: &Output) -> Option<Vec<String>> {
     if untracked.stdout_truncated {
         return None;
     }
-    let candidates: Vec<String> = (untracked.stdout.split(|byte| *byte == 0))
+    let candidates: Vec<String> = split_null_separated_paths(&untracked.stdout, false)
+        .into_iter()
         .filter(|entry| entry.ends_with(b"/"))
         .map(|entry| String::from_utf8_lossy(entry).into_owned())
         .collect();
