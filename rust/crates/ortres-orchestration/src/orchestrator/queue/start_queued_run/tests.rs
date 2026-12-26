@@ -1,9 +1,12 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use std::sync::atomic::Ordering;
+
 use serde_json::{Value, json};
 
 use super::handoff::QueuedHandoff;
 use super::{Orchestrator, QueuedStart};
+use crate::orchestrator::closure::is_defect;
 use crate::orchestrator::helpers::{find, list, spread, text};
 use crate::orchestrator::queue::queued::{agent, wake};
 use crate::orchestrator::queue::{QueuedRunStartError, StartNextQueuedRun};
@@ -678,6 +681,37 @@ async fn waits_for_the_checkpoint_of_the_run_that_ended() {
     world.set_run(&active, captured).await;
     assert_eq!(world.run_of("a", "queued").await["status"], "starting");
     assert_eq!(world.starts().await.len(), 2);
+}
+
+/// The user's message must not fail because a file could not be read for a moment.
+#[tokio::test]
+async fn an_unreadable_settings_file_leaves_the_run_queued() {
+    let world = working(json!({})).await;
+    world.queued("a", "queued", json!({}), json!({})).await;
+    let hold = |held: bool| {
+        let store = Ordering::SeqCst;
+        world.settings.unreadable.store(held, store);
+    };
+    hold(true);
+    world.end("a", "active", "completed").await;
+    let expected = ["active completed", "queued queued"];
+    assert_eq!(world.queue_of("a").await, expected);
+    let sequence = world.sequence("a").await;
+    assert_eq!(world.resume().await, 0);
+    assert_eq!(world.sequence("a").await, sequence);
+    let resume = on("a", "queue.resume", json!({"commandId": "unreadable"}));
+    let error = world.refused(&resume).await;
+    assert!(is_defect(&error), "{error:?}");
+    assert_eq!(world.queue_of("a").await, expected);
+    // Only the resume itself is stored.
+    assert_eq!(world.sequence("a").await, sequence + 1);
+    assert_eq!(world.starts().await.len(), 1);
+
+    // The client sends the resume again, and its receipt does not keep the queue waiting.
+    hold(false);
+    let answer = world.dispatch(&resume).await.unwrap();
+    assert_eq!(answer.sequence, sequence + 1);
+    assert_eq!(world.run_of("a", "queued").await["status"], "starting");
 }
 
 /// A long send can hold a thread's lock for long.

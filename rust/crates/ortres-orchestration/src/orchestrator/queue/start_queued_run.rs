@@ -79,19 +79,8 @@ impl Orchestrator {
         ) {
             return Ok(false);
         }
-        let settings = match self.services.server_settings.get_settings().await {
-            Ok(settings) => settings,
-            // TypeScript dies here, which no failed start catches: the run stays queued.
-            Err(cause) => {
-                tracing::error!(
-                    thread_id = required(thread, "id"),
-                    run_id = required(&run, "id"),
-                    %cause,
-                    "Failed to read the settings for a queued run"
-                );
-                return Ok(false);
-            }
-        };
+        let settings = self.services.server_settings.get_settings().await;
+        let settings = settings.map_err(|cause| QueuedRunStartError::Defect(cause.into()))?;
         let ended_run_id = if options.latest_run_ended {
             latest_executed_run(&projection.runs).and_then(|run| text(run, "id"))
         } else {

@@ -38,6 +38,11 @@ fn start_failure(cause: &QueuedRunStartError) -> Value {
             OrchestrationV2ProviderFailureClass::Unknown,
             provider_error(error).map(ProviderAdapterV2Error::to_cause),
         ),
+        QueuedRunStartError::Defect(_) => (
+            "queued_start_failed",
+            OrchestrationV2ProviderFailureClass::Unknown,
+            None,
+        ),
     };
     let failure = make_provider_failure(&ProviderFailureInput {
         cause: provider_cause.as_ref(),
