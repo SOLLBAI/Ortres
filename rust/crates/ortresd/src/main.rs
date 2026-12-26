@@ -381,6 +381,8 @@ mod pull_request {
 }
 #[path = "pull_request/pull_request_viewed_files.rs"]
 mod pull_request_viewed_files;
+#[path = "git/refresh_pushed_pull_requests.rs"]
+mod refresh_pushed_pull_requests;
 mod request_url;
 #[path = "provider/reset_credit_coordinator.rs"]
 mod reset_credit_coordinator;
