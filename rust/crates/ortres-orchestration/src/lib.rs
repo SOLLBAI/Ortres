@@ -43,6 +43,7 @@ pub mod run_finalization_service;
 pub mod run_interrupt_result;
 pub mod run_output;
 pub mod runtime_policy;
+pub mod runtime_request_service;
 pub mod session_admission;
 pub mod sql_client;
 pub mod thread_command_executor;
