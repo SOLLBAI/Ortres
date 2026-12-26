@@ -174,3 +174,6 @@ impl Orchestrator {
         Ok(None)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -14,6 +14,8 @@ pub(crate) mod settle_background_work;
 pub(crate) mod settle_interrupted_run;
 pub(crate) mod stop_run_for_queued_command;
 mod subagent_stop;
+#[cfg(test)]
+pub(crate) mod test_fixture;
 mod thread_stop;
 pub(crate) mod write_app_owned_task;
 
