@@ -237,6 +237,7 @@ mod project {
     pub mod project_favicon_resolver;
     pub mod project_publish_git;
     pub mod project_service;
+    pub mod project_setup_script_runner;
     pub mod repository_identity;
     pub mod run_finalization_projects;
     #[path = "t3_project_file_loader.rs"]
@@ -964,6 +965,9 @@ async fn serve(
         tables: prepared.tables.clone(),
         source_control,
         source_control_rpc,
+        // Node deletes projects, launches threads and serves favicons by its own clone tracker, so
+        // it must first ask ortresd for the clones.
+        project_clones: None,
         device_credentials,
         device_test_host,
         background: prepared.background.clone(),

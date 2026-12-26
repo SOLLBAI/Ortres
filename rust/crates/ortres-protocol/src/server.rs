@@ -153,6 +153,11 @@ impl Session {
         }
     }
 
+    /// Whether this connection has a handler for `tag`.
+    pub fn handles(&self, tag: &str) -> bool {
+        self.router.handles(tag)
+    }
+
     /// Whether a request with this id is running here, so its `Ack` and
     /// `Interrupt` belong here.
     pub fn owns(&self, id: &RequestId) -> bool {
