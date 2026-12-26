@@ -524,11 +524,10 @@ async fn checkpoint_capture_outside_a_repository_fails_with_the_common_dir_looku
 /// What the turn between two checkpoints changed, from where `resolveTurnStart` says it started.
 fn changed_since(repository: &TestRepository, from: &str, to: &str) -> String {
     let parents = repository.git(&["rev-list", "--parents", "-n", "1", to]);
-    let start = parents.split_whitespace().nth(2).map(|start| {
+    let start = parents.split_whitespace().nth(2).inspect(|start| {
         let start_parents = repository.git(&["rev-list", "--parents", "-n", "1", start]);
         let from = repository.git(&["rev-parse", &format!("{from}^{{commit}}")]);
         assert_eq!(start_parents.split_whitespace().nth(2), Some(from.trim()));
-        start
     });
     repository.git(&["diff", start.unwrap_or(from), to])
 }
@@ -620,7 +619,7 @@ async fn leaves_nested_checkouts_that_have_their_own_checkpoints_out_of_a_captur
 }
 
 /// `git <args>` at `seconds`, so that the reflog and the commits are the same in every run.
-fn git_at(repository: &TestRepository, seconds: u32, args: &[&str]) {
+fn git_at(repository: &TestRepository, seconds: u32, args: &[&str]) -> String {
     let date = format!("{seconds} +0000");
     let output = std::process::Command::new("git")
         .args(["-c", "core.autocrlf=false"])
@@ -635,6 +634,7 @@ fn git_at(repository: &TestRepository, seconds: u32, args: &[&str]) {
         .unwrap();
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "git {args:?}: {error}");
+    String::from_utf8(output.stdout).unwrap()
 }
 
 /// The expected text is what `captureCheckpoint` of `GitVcsDriver.ts` wrote for the same folder.
@@ -663,10 +663,18 @@ async fn writes_the_tree_the_parents_and_the_message_that_node_writes() {
     let [first, second] = ["1", "2"].map(|turn| format!("refs/t3/checkpoints/node/{turn}"));
 
     capture(&repository, &first).await;
+    let captured = repository.git(&["log", "-1", "--format=%T %P%n%B", &first, "--"]);
+    let (objects, message) = captured.split_once('\n').unwrap();
+    let (tree, head) = objects.split_once(' ').unwrap();
+    let args = ["commit-tree", tree, "-p", head, "-m", message.trim_end()];
+    // The same checkpoint, made long before the next one.
+    let earlier = format!("{first}-earlier");
+    let commit = git_at(&repository, 1_700_000_002, &args);
+    repository.git(&["update-ref", &earlier, commit.trim()]);
     repository.write("src/kept.txt", "staged\n");
     git_at(&repository, 1_700_000_060, &["checkout", "-q", "b"]);
     repository.write("b.txt", "written in the turn\n");
-    capture_after(&repository, &first, &second).await;
+    capture_after(&repository, &earlier, &second).await;
 
     let written = |commit: &str| {
         let format = "--format=%T%n%an %ae %cn %ce%n%B";
@@ -702,8 +710,10 @@ async fn writes_the_tree_the_parents_and_the_message_that_node_writes() {
     let start = repository.git(&["rev-parse", &format!("{second}^2")]);
     let landed = "85767fd9813b4ad604605b7c4ade1b8970e7b0c5";
     assert_eq!(parents(&second), format!("{landed} {start}"));
-    let previous = repository.git(&["rev-parse", &first]);
-    assert_eq!(parents(start.trim()), format!("{landed} {previous}"));
+    assert_eq!(parents(start.trim()), format!("{landed} {commit}"));
+    // listAuthoredPaths reads commits newer than the start as the turn's own.
+    let date = repository.git(&["log", "-1", "--format=%ct", start.trim(), "--"]);
+    assert_eq!(date, "1700000002\n");
 }
 
 /// Adds `library` as the submodule `lib`.

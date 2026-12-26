@@ -231,12 +231,12 @@ async fn a_large_file_storage_on_another_volume_gets_a_copy_and_no_partial_file(
     stores.write("dd/dd/partial");
     stores.write("dd/notes");
     let objects = list_lfs_objects(&stores.private()).await.unwrap();
-    assert_eq!(objects, [object.clone()]);
+    assert_eq!(objects, [object.as_str()]);
 
     move_lfs_objects(objects, &stores.private(), stores.shared(), "id".to_owned())
         .await
         .unwrap();
-    assert_eq!(files(&stores.shared()), [object.clone()]);
+    assert_eq!(files(&stores.shared()), [object.as_str()]);
 
     // The source is gone, so nothing could be moved or copied: the one that is there is enough.
     move_lfs_objects(
