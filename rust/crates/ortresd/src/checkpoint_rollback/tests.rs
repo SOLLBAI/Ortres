@@ -1173,7 +1173,7 @@ async fn a_sparse_checkout_dropped_between_its_steps_leaves_no_folder_that_looks
 /// Drops a checkout into `<root>/worktree` once `<root>/after` exists, which is after its files.
 async fn dropped_after_its_files(service: &RollbackGitWorkflow, root: &str) {
     let path = |relative: &str| native(format!("{root}/{relative}"));
-    git(&path("project"), &["branch", BRANCH]);
+    git(path("project"), &["branch", BRANCH]);
     let mut checkout =
         service.create_worktree(path("project"), BRANCH.to_owned(), path("worktree"));
     tokio::select! {
