@@ -1,8 +1,9 @@
 import type {
-  DesktopHostSnapshot,
   HostPowerSnapshot,
-  ResourceMonitorSnapshotEvent,
+  ResourceMonitorAggregate,
   ResourceMonitorHealth,
+  ResourceMonitorHistory,
+  ResourceMonitorHistoryBucket,
   ResourceMonitorHistoryInput,
   ResourceMonitorRetryResult,
   ResourceMonitorSnapshot,
@@ -10,32 +11,17 @@ import type {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as PubSub from "effect/PubSub";
-import * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
-import * as Stream from "effect/Stream";
+import type * as Scope from "effect/Scope";
+import type * as Stream from "effect/Stream";
 
-import * as DesktopHostChannel from "./DesktopHostChannel.ts";
-import {
-  emptyMonitorCounters,
-  mergeProcesses,
-  type ProcessState,
-  type MonitorCounters,
-} from "./Model.ts";
-import * as NativeMonitorClient from "./NativeMonitorClient.ts";
-import * as ResourceAttribution from "./ResourceAttribution.ts";
-import {
-  buildResourceMonitorHistory,
-  normalizeResourceMonitorHistoryInput,
-  type ResourceMonitorHistoryWithLegacyBuckets,
-} from "./ResourceMonitorHistory.ts";
-import { subscribeBeforeSnapshot } from "../utils/subscribeBeforeSnapshot.ts";
+import type * as DesktopHostChannel from "./DesktopHostChannel.ts";
+import type * as ResourceAttribution from "./ResourceAttribution.ts";
+
+export type ResourceMonitorHistoryWithLegacyBuckets = ResourceMonitorHistory & {
+  readonly legacyBackendBuckets?: ReadonlyArray<ResourceMonitorHistoryBucket>;
+};
 
 export class ResourceMonitorRefreshFailed extends Schema.TaggedError<ResourceMonitorRefreshFailed>()(
   "ResourceMonitorRefreshFailed",
@@ -49,6 +35,7 @@ export class ResourceMonitorRefreshFailed extends Schema.TaggedError<ResourceMon
   }
 }
 
+/** ortresd samples the processes; see OrtresdResourceMonitor.ts. */
 export class ResourceMonitor extends Context.Service<
   ResourceMonitor,
   {
@@ -70,20 +57,22 @@ export class ResourceMonitor extends Context.Service<
   }
 >()("ortres/resourceMonitor/ResourceMonitor") {}
 
-interface MonitorState {
-  readonly nativeSnapshot: Option.Option<ResourceMonitorSnapshotEvent>;
-  readonly desktopSnapshot: Option.Option<DesktopHostSnapshot>;
-  readonly previous: ReadonlyMap<string, ProcessState>;
-  readonly counters: MonitorCounters;
-  readonly latest: ResourceMonitorSnapshot;
-  readonly lastNativeSequence: number;
-  readonly lastNativeGeneration: number;
-}
+const SAMPLE_INTERVAL_MS = 1_000;
 
-interface LiveMonitorState {
-  readonly retainCount: number;
-  readonly scope: Option.Option<Scope.Closeable>;
-}
+const NOTHING: ResourceMonitorAggregate = {
+  processCount: 0,
+  currentCpuPercent: 0,
+  cpuTimeMs: 0,
+  currentRssBytes: 0,
+  peakRssBytes: 0,
+  ioReadBytes: 0,
+  ioWriteBytes: 0,
+  ioReadBytesPerSecond: 0,
+  ioWriteBytesPerSecond: 0,
+  processStarts: 0,
+  processExits: 0,
+};
+const NO_GROUPS = { backend: NOTHING, electron: NOTHING, monitor: NOTHING, allT3: NOTHING };
 
 function unknownPower(updatedAt: DateTime.Utc): HostPowerSnapshot {
   return {
@@ -100,381 +89,67 @@ function unknownPower(updatedAt: DateTime.Utc): HostPowerSnapshot {
   };
 }
 
-function buildHealth(input: {
-  readonly native: NativeMonitorClient.NativeMonitorClientHealth;
-  readonly desktop: DesktopHostChannel.DesktopHostChannelHealth;
-  readonly nativeSnapshot: Option.Option<ResourceMonitorSnapshotEvent>;
-}): ResourceMonitorHealth {
-  return {
-    native: {
-      status: input.native.status,
-      lastSampleAt: input.native.lastSampleAt,
-      lastError: input.native.lastError,
-    },
-    desktop: {
-      status: input.desktop.status,
-      lastSampleAt: input.desktop.lastSampleAt,
-      lastError: input.desktop.lastError,
-    },
-    sidecarVersion: Option.map(input.native.hello, (hello) => hello.sidecarVersion),
-    sidecarPid: Option.map(input.native.hello, (hello) => hello.sidecarPid),
-    restartCount: input.native.restartCount,
-    collectionDurationMicros: Option.match(input.nativeSnapshot, {
-      onNone: () => 0,
-      onSome: (snapshot) => snapshot.collectionDurationMicros,
-    }),
-    scannedProcessCount: Option.match(input.nativeSnapshot, {
-      onNone: () => 0,
-      onSome: (snapshot) => snapshot.scannedProcessCount,
-    }),
-    retainedProcessCount: Option.match(input.nativeSnapshot, {
-      onNone: () => 0,
-      onSome: (snapshot) => snapshot.retainedProcessCount,
-    }),
-    inaccessibleProcessCount: Option.match(input.nativeSnapshot, {
-      onNone: () => 0,
-      onSome: (snapshot) => snapshot.inaccessibleProcessCount,
-    }),
-  };
-}
-
-/** @public */
-export const make = Effect.fn("resourceMonitor.resourceMonitor.make")(function* () {
-  const nativeClient = yield* NativeMonitorClient.NativeMonitorClient;
-  const desktopReceiver = yield* DesktopHostChannel.DesktopHostChannel;
-  const attribution = yield* ResourceAttribution.ResourceAttribution;
-  const mutex = yield* Semaphore.make(1);
-  const changes = yield* PubSub.sliding<ResourceMonitorSnapshot>(8);
-  const initialReadAt = yield* DateTime.now;
-  const nativeHealthSubscription = yield* nativeClient.subscribeHealth;
-  const desktopHealthSubscription = yield* desktopReceiver.subscribeHealth;
-  const desktopSubscription = yield* desktopReceiver.subscribe;
-  const initialDesktop = desktopSubscription.latest;
-  if (Option.isSome(initialDesktop)) {
-    const electronRoot = initialDesktop.value.electronProcesses.find(
-      (process) => process.pid === initialDesktop.value.electronPid,
-    );
-    yield* nativeClient
-      .setExternalProcesses([
-        {
-          pid: initialDesktop.value.electronPid,
-          ...(electronRoot === undefined ? {} : { startTimeMs: electronRoot.creationTimeMs }),
-        },
-      ])
-      .pipe(Effect.ignore);
-    yield* nativeClient.setHostPowerState(initialDesktop.value.power).pipe(Effect.ignore);
-  }
-  const initialNativeHealth = nativeHealthSubscription.latest;
-  const initialDesktopHealth = desktopHealthSubscription.latest;
-  const initialAttribution = yield* attribution.snapshot;
-  const initialMerge = mergeProcesses({
-    serverPid: process.pid,
-    sidecarPid: Option.map(initialNativeHealth.hello, (hello) => hello.sidecarPid),
-    fallbackSampledAtMs: DateTime.toEpochMillis(initialReadAt),
-    nativeSnapshot: Option.none(),
-    desktopSnapshot: initialDesktop,
-    previous: new Map(),
-    counters: emptyMonitorCounters(),
-    updatePrevious: false,
+/** The monitor while nothing samples. It still has what the desktop app reports of the host. */
+export const makeUnavailable = (input: {
+  readonly desktop: DesktopHostChannel.DesktopHostChannel["Service"];
+  readonly attribution: ResourceAttribution.ResourceAttribution["Service"];
+  readonly reason: Effect.Effect<string>;
+}): Pick<ResourceMonitor["Service"], "latest" | "readHistory" | "refresh" | "retry"> => {
+  const health = Effect.gen(function* () {
+    const desktop = yield* input.desktop.health;
+    return {
+      native: {
+        status: "unavailable",
+        lastSampleAt: Option.none(),
+        lastError: Option.some(yield* input.reason),
+      },
+      desktop: {
+        status: desktop.status,
+        lastSampleAt: desktop.lastSampleAt,
+        lastError: desktop.lastError,
+      },
+      sidecarVersion: Option.none(),
+      sidecarPid: Option.none(),
+      restartCount: 0,
+      collectionDurationMicros: 0,
+      scannedProcessCount: 0,
+      retainedProcessCount: 0,
+      inaccessibleProcessCount: 0,
+    } satisfies ResourceMonitorHealth;
   });
-  const initialSnapshot: ResourceMonitorSnapshot = {
-    readAt: initialReadAt,
-    sampleIntervalMs: initialNativeHealth.sampleIntervalMs,
-    processes: initialMerge.processes,
-    groups: initialMerge.groups,
-    power: Option.match(initialDesktop, {
-      onNone: () => unknownPower(initialReadAt),
-      onSome: (desktop) => desktop.power,
-    }),
-    speedLimitPercent: Option.flatMap(initialDesktop, (desktop) => desktop.speedLimitPercent),
-    attribution: initialAttribution,
-    health: buildHealth({
-      native: initialNativeHealth,
-      desktop: initialDesktopHealth,
-      nativeSnapshot: Option.none(),
-    }),
-  };
-  const state = yield* Ref.make<MonitorState>({
-    nativeSnapshot: Option.none(),
-    desktopSnapshot: initialDesktop,
-    previous: new Map(),
-    counters: emptyMonitorCounters(),
-    latest: initialSnapshot,
-    lastNativeSequence: 0,
-    lastNativeGeneration: initialNativeHealth.restartCount,
-  });
-  const liveState = yield* Ref.make<LiveMonitorState>({
-    retainCount: 0,
-    scope: Option.none(),
-  });
-  const liveMutex = yield* Semaphore.make(1);
-  const refreshHealth = mutex.withPermits(1)(
-    Effect.gen(function* () {
-      const current = yield* Ref.get(state);
-      const [nativeHealth, desktopHealth] = yield* Effect.all([
-        nativeClient.health,
-        desktopReceiver.health,
-      ]);
-      const snapshot: ResourceMonitorSnapshot = {
-        ...current.latest,
-        health: buildHealth({
-          native: nativeHealth,
-          desktop: desktopHealth,
-          nativeSnapshot: current.nativeSnapshot,
-        }),
-      };
-      yield* Ref.set(state, {
-        ...current,
-        latest: snapshot,
-      });
-      if ((yield* Ref.get(liveState)).retainCount > 0) {
-        yield* PubSub.publish(changes, snapshot);
-      }
-    }),
-  );
-
-  const rebuild = (input: {
-    readonly nativeSnapshot?: NativeMonitorClient.NativeMonitorSnapshot;
-    readonly desktopSnapshot?: DesktopHostSnapshot;
-    readonly updatePrevious: boolean;
-    readonly publishWhenLive?: boolean;
-  }): Effect.Effect<ResourceMonitorSnapshot> =>
-    mutex.withPermits(1)(
-      Effect.gen(function* () {
-        const current = yield* Ref.get(state);
-        const nativeHealth = yield* nativeClient.health;
-        const incomingNativeSnapshot = input.nativeSnapshot;
-        if (
-          incomingNativeSnapshot &&
-          (incomingNativeSnapshot.generation < nativeHealth.restartCount ||
-            incomingNativeSnapshot.generation < current.lastNativeGeneration ||
-            (incomingNativeSnapshot.generation === current.lastNativeGeneration &&
-              incomingNativeSnapshot.snapshot.sequence <= current.lastNativeSequence))
-        ) {
-          return current.latest;
-        }
-        const nativeSnapshot = incomingNativeSnapshot
-          ? Option.some(incomingNativeSnapshot.snapshot)
-          : current.nativeSnapshot;
-        const desktopSnapshot = input.desktopSnapshot
-          ? Option.some(input.desktopSnapshot)
-          : current.desktopSnapshot;
-        const [desktopHealth, attributionSnapshot] = yield* Effect.all([
-          desktopReceiver.health,
-          attribution.snapshot,
-        ]);
-        const recordedElectronRoots = Option.match(nativeSnapshot, {
-          onNone: () => [],
-          onSome: (snapshot) => snapshot.externalProcesses ?? [],
-        });
-        const electronRootPids = new Set(recordedElectronRoots.map((process) => process.pid));
-        Option.match(desktopSnapshot, {
-          onNone: () => undefined,
-          onSome: (desktop) => electronRootPids.add(desktop.electronPid),
-        });
-        const electronRootStartTimes = new Map(
-          recordedElectronRoots.flatMap((process) =>
-            process.startTimeMs === undefined ? [] : [[process.pid, process.startTimeMs] as const],
-          ),
-        );
-        const merged = mergeProcesses({
-          serverPid: process.pid,
-          sidecarPid: Option.map(nativeHealth.hello, (hello) => hello.sidecarPid),
-          fallbackSampledAtMs: DateTime.toEpochMillis(current.latest.readAt),
-          nativeSnapshot,
-          desktopSnapshot,
-          electronRootPids,
-          electronRootStartTimes,
-          previous: current.previous,
-          counters: current.counters,
-          updatePrevious: input.updatePrevious,
-        });
-        const readAt = DateTime.makeUnsafe(merged.sampledAtMs);
-        const snapshot: ResourceMonitorSnapshot = {
-          readAt,
-          sampleIntervalMs: nativeHealth.sampleIntervalMs,
-          processes: merged.processes,
-          groups: merged.groups,
-          power: Option.match(desktopSnapshot, {
-            onNone: () => unknownPower(readAt),
-            onSome: (desktop) => desktop.power,
-          }),
-          speedLimitPercent: Option.match(desktopSnapshot, {
-            onNone: () => Option.none(),
-            onSome: (desktop) => desktop.speedLimitPercent,
-          }),
-          attribution: attributionSnapshot,
-          health: buildHealth({
-            native: nativeHealth,
-            desktop: desktopHealth,
-            nativeSnapshot,
-          }),
-        };
-        yield* Ref.set(state, {
-          nativeSnapshot,
-          desktopSnapshot,
-          previous: merged.previous,
-          counters: merged.counters,
-          latest: snapshot,
-          lastNativeSequence:
-            incomingNativeSnapshot?.snapshot.sequence ?? current.lastNativeSequence,
-          lastNativeGeneration: incomingNativeSnapshot?.generation ?? current.lastNativeGeneration,
-        });
-        if (!input.publishWhenLive || (yield* Ref.get(liveState)).retainCount > 0) {
-          yield* PubSub.publish(changes, snapshot);
-        }
-        return snapshot;
-      }),
-    );
-
-  const ingestNative = (snapshot: NativeMonitorClient.NativeMonitorSnapshot) =>
-    rebuild({ nativeSnapshot: snapshot, updatePrevious: true });
-  const ingestDesktop =
-    /* Desktop samples arrive continuously; avoid a span per monitor sample. */
-    Effect.fnUntraced(function* (snapshot: DesktopHostSnapshot) {
-      const electronRoot = snapshot.electronProcesses.find(
-        (process) => process.pid === snapshot.electronPid,
-      );
-      yield* nativeClient
-        .setExternalProcesses([
-          {
-            pid: snapshot.electronPid,
-            ...(electronRoot === undefined ? {} : { startTimeMs: electronRoot.creationTimeMs }),
-          },
-        ])
-        .pipe(Effect.ignore);
-      yield* nativeClient.setHostPowerState(snapshot.power).pipe(Effect.ignore);
-      return yield* rebuild({
-        desktopSnapshot: snapshot,
-        updatePrevious: false,
-        publishWhenLive: true,
-      });
-    });
-
-  yield* desktopSubscription.changes.pipe(
-    Stream.runForEach((snapshot) => ingestDesktop(snapshot)),
-    Effect.forkScoped,
-  );
-
-  const acquireLive = liveMutex.withPermits(1)(
-    Effect.uninterruptible(
-      Effect.gen(function* () {
-        const current = yield* Ref.get(liveState);
-        if (current.retainCount > 0) {
-          yield* Ref.set(liveState, { ...current, retainCount: current.retainCount + 1 });
-          return;
-        }
-
-        const scope = yield* Scope.make();
-        yield* desktopReceiver.setDiagnosticsDemand(true).pipe(Effect.ignore);
-        yield* nativeClient.snapshots.pipe(
-          Stream.runForEach(ingestNative),
-          Effect.catch((error) =>
-            Effect.logWarning("Native resource monitoring stream stopped", {
-              cause: error.message,
-            }),
-          ),
-          Effect.forkIn(scope),
-        );
-        yield* nativeClient.sampleNow.pipe(
-          Effect.flatMap(ingestNative),
-          Effect.ignore,
-          Effect.forkIn(scope),
-        );
-        yield* Ref.set(liveState, { retainCount: 1, scope: Option.some(scope) });
-      }),
-    ),
-  );
-
-  const releaseLive = liveMutex.withPermits(1)(
-    Effect.gen(function* () {
-      const current = yield* Ref.get(liveState);
-      if (current.retainCount <= 1) {
-        yield* Ref.set(liveState, { retainCount: 0, scope: Option.none() });
-        if (Option.isSome(current.scope)) {
-          yield* Scope.close(current.scope.value, Exit.void).pipe(Effect.ignore);
-        }
-        yield* desktopReceiver.setDiagnosticsDemand(false).pipe(Effect.ignore);
-        return;
-      }
-      yield* Ref.set(liveState, { ...current, retainCount: current.retainCount - 1 });
-    }),
-  );
-
-  const latest = Ref.get(state).pipe(Effect.map((current) => current.latest));
-  const subscribe = subscribeBeforeSnapshot(
-    changes,
-    Effect.acquireRelease(acquireLive, () => releaseLive).pipe(Effect.andThen(latest)),
-    mutex,
-  );
-  const liveChanges = Stream.unwrap(Effect.map(subscribe, ({ changes }) => changes));
-
-  const readHistory: ResourceMonitor["Service"]["readHistory"] = Effect.fn(
-    "ResourceMonitor.readHistory",
-  )(function* (input) {
+  const latest = Effect.gen(function* () {
     const readAt = yield* DateTime.now;
-    const normalizedInput = normalizeResourceMonitorHistoryInput(input);
-    const historyResult = yield* Effect.result(nativeClient.readHistory(normalizedInput.windowMs));
-    if (Result.isFailure(historyResult)) {
-      yield* Effect.logWarning("Failed to read native resource monitoring history", {
-        cause: historyResult.failure.message,
-      });
-    }
-    const [nativeHealth, desktopHealth] = yield* Effect.all([
-      nativeClient.health,
-      desktopReceiver.health,
-    ]);
-    const current = yield* Ref.get(state);
-    return buildResourceMonitorHistory({
+    const desktop = yield* input.desktop.latest;
+    return {
       readAt,
-      windowMs: normalizedInput.windowMs,
-      bucketMs: normalizedInput.bucketMs,
-      sampleIntervalMs: nativeHealth.sampleIntervalMs,
-      serverPid: process.pid,
-      sidecarPid: Option.map(nativeHealth.hello, (hello) => hello.sidecarPid),
-      desktopSnapshot: current.desktopSnapshot,
-      snapshots: Result.isSuccess(historyResult) ? historyResult.success : [],
-      health: buildHealth({
-        native: nativeHealth,
-        desktop: desktopHealth,
-        nativeSnapshot: current.nativeSnapshot,
+      sampleIntervalMs: SAMPLE_INTERVAL_MS,
+      processes: [],
+      groups: NO_GROUPS,
+      power: Option.match(desktop, {
+        onNone: () => unknownPower(readAt),
+        onSome: (snapshot) => snapshot.power,
       }),
-    });
+      speedLimitPercent: Option.flatMap(desktop, (snapshot) => snapshot.speedLimitPercent),
+      attribution: yield* input.attribution.snapshot,
+      health: yield* health,
+    } satisfies ResourceMonitorSnapshot;
   });
-  yield* nativeHealthSubscription.changes.pipe(
-    Stream.runForEach(() => refreshHealth),
-    Effect.forkScoped,
-  );
-  yield* desktopHealthSubscription.changes.pipe(
-    Stream.runForEach(() => refreshHealth),
-    Effect.forkScoped,
-  );
-
-  const refresh: ResourceMonitor["Service"]["refresh"] = nativeClient.sampleNow.pipe(
-    Effect.flatMap(ingestNative),
-    Effect.mapError(
-      (cause) =>
-        new ResourceMonitorRefreshFailed({
-          operation: "refresh",
-          cause,
-        }),
-    ),
-  );
-
-  return ResourceMonitor.of({
+  return {
     latest,
-    changes: liveChanges,
-    subscribe,
-    readHistory,
-    refresh,
-    retry: nativeClient.retry.pipe(
-      Effect.zip(Ref.get(state)),
-      Effect.map(([accepted, current]): ResourceMonitorRetryResult => ({
-        accepted,
-        snapshot: current.latest,
-      })),
+    readHistory: Effect.fn("ResourceMonitor.unavailable.readHistory")(function* (range) {
+      return {
+        readAt: yield* DateTime.now,
+        ...range,
+        sampleIntervalMs: SAMPLE_INTERVAL_MS,
+        retainedSampleCount: 0,
+        buckets: [],
+        topProcesses: [],
+        health: yield* health,
+      };
+    }),
+    refresh: Effect.flatMap(input.reason, (cause) =>
+      Effect.fail(new ResourceMonitorRefreshFailed({ operation: "refresh", cause })),
     ),
-  });
-});
-
-export const layer = Layer.effect(ResourceMonitor, make());
+    retry: Effect.map(latest, (snapshot) => ({ accepted: false, snapshot })),
+  };
+};

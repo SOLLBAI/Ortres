@@ -1,6 +1,7 @@
 import {
   TerminalCwdNotFoundError,
   TerminalError,
+  TerminalsUnavailableError,
   type TerminalMetadataStreamEvent,
   type TerminalOpenInput,
   type TerminalResizeInput,
@@ -11,6 +12,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { constant } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -326,11 +328,35 @@ const makeManagerProxy = Effect.gen(function* () {
   });
 });
 
-/** `own` is this server's manager, for when ortresd has no terminals. */
-export const layerManagerProxy = <R>(
-  deriveConfigMap: typeof deriveProviderInstanceConfigMap,
-  own: Layer.Layer<TerminalManager.TerminalManager, never, R>,
-) =>
+/** Without ortresd no shell runs. Cleanup of threads and projects goes on: there is nothing to end. */
+const layerUnavailable = Layer.sync(TerminalManager.TerminalManager, () => {
+  const refused = new TerminalsUnavailableError({
+    reason: "Terminals need Ortres's Rust server, which is not running here.",
+  });
+  const refuse = () => Effect.fail(refused);
+  const nothing = () => Effect.void;
+  const notSubscribed = Effect.succeed(() => undefined);
+  return TerminalManager.TerminalManager.of({
+    open: refuse,
+    getShell: refuse,
+    attachOutputStream: () => Stream.fail(refused),
+    observeOutputStream: () => Stream.fail(refused),
+    write: refuse,
+    resize: refuse,
+    clear: refuse,
+    close: nothing,
+    closeOnSettle: nothing,
+    closeIdle: nothing,
+    hasActiveSubprocess: constant(Effect.succeed(false)),
+    subscribe: constant(notSubscribed),
+    subscribeMetadata: Effect.fn("OrtresdTerminals.subscribeMetadata")(function* (listener) {
+      yield* listener({ type: "snapshot", terminals: [] });
+      return () => undefined;
+    }),
+  });
+});
+
+export const layerManagerProxy = (deriveConfigMap: typeof deriveProviderInstanceConfigMap) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const terminals = yield* OrtresdTerminals;
@@ -358,24 +384,20 @@ export const layerManagerProxy = <R>(
         managedBinaryCacheDir: providerStatusCacheDir,
         managedBinaryToolsDir: path.join(baseDir, "tools"),
       }).pipe(Effect.orDie);
-      const manager: Layer.Layer<
-        TerminalManager.TerminalManager,
-        never,
-        R | OrtresdInternal.OrtresdInternal | Path.Path
-      > = started ? Layer.effect(TerminalManager.TerminalManager, makeManagerProxy) : own;
-      return manager;
+      return started
+        ? Layer.effect(TerminalManager.TerminalManager, makeManagerProxy)
+        : layerUnavailable;
     }),
   );
 
-/** The terminals in ortresd when it started this server and has them, and here otherwise. */
 export const layerManager = (deriveConfigMap: typeof deriveProviderInstanceConfigMap) =>
   Layer.unwrap(
     Effect.map(
       OrtresdInternal.OrtresdInternalConfig,
       Option.match({
-        onNone: () => TerminalManager.layer(deriveConfigMap),
+        onNone: () => layerUnavailable,
         onSome: () =>
-          layerManagerProxy(deriveConfigMap, TerminalManager.layer(deriveConfigMap)).pipe(
+          layerManagerProxy(deriveConfigMap).pipe(
             Layer.provide(layer),
             Layer.provide(OrtresdInternal.layerFromConfig),
           ),

@@ -5,6 +5,10 @@ thread, so you can watch an agent verify mobile work and tap the device
 yourself. Agents get the same device through `device_*` tools and the
 `agent-device` command line, which Ortres sets up for them.
 
+Devices need a machine that runs the Ortres desktop app. They are not available
+yet on a server started with the `t3` command, over SSH, in WSL, or with a client
+certificate requirement.
+
 ## Open a device
 
 Open the right panel in a project thread and choose **Device**. On first use,

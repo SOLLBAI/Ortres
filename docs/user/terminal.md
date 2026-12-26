@@ -1,5 +1,9 @@
 # Terminal
 
+Terminals work on a machine that runs the Ortres desktop app. They are not
+available yet on a server started with the `t3` command, over SSH, in WSL, or
+with a client certificate requirement; opening one there says so.
+
 ## Choose a shell
 
 Set `ORTRES_TERMINAL_SHELL` in the environment that launches the Ortres server
