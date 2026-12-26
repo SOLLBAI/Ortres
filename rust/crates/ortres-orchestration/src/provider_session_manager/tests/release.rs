@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use ortres_provider::provider_core::server_id_allocator::{allocate, derive};
 use ortres_store::payload_scalars::format_iso_millis;
 use ortres_store::thread_records::records::get_thread_records;
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
@@ -10,122 +9,27 @@ use serde_json::json;
 
 use super::super::test_fixture::sinks::{FailingReleaseWrites, FlakyReleaseWrites};
 use super::super::test_fixture::*;
+use super::detaching::{PendingRuntimeRequest, pending_runtime_request};
 use super::*;
 
-/// What `makePendingRuntimeRequestEvents` answers.
-struct PendingRequest {
-    events: Vec<Value>,
-    provider_events: Vec<Value>,
-    request_id: String,
-    node_id: String,
+/// A new thread with a pending approval of the session, not yet opened.
+async fn thread_with_pending_request(
+    world: &World,
+    thread_id: &str,
+) -> (String, PendingRuntimeRequest) {
+    let session = world.create_thread(thread_id).await;
+    let request = pending_request(world, thread_id, &session);
+    world.write(request.events.clone()).await;
+    (session, request)
 }
 
-/// `makePendingRuntimeRequestEvents`
 fn pending_request(
+    world: &World,
     thread_id: &str,
     provider_session_id: &str,
-    provider_thread: &Value,
-    now: i64,
-) -> PendingRequest {
-    let now = format_iso_millis(now);
-    let request_id = allocate::runtime_request(DRIVER, None, Some("pending-approval"));
-    let node_id = derive::approval_node(&request_id);
-    let node = json!({
-        "id": node_id,
-        "threadId": thread_id,
-        "runId": null,
-        "parentNodeId": null,
-        "rootNodeId": node_id,
-        "kind": "approval_request",
-        "status": "waiting",
-        "countsForRun": false,
-        "providerThreadId": provider_thread["id"],
-        "providerTurnId": null,
-        "nativeItemRef": null,
-        "runtimeRequestId": request_id,
-        "checkpointScopeId": null,
-        "startedAt": now,
-        "completedAt": null,
-    });
-    let request = json!({
-        "id": request_id,
-        "nodeId": node_id,
-        "providerTurnId": null,
-        "nativeRequestRef": {
-            "driver": DRIVER,
-            "nativeId": "pending-approval",
-            "strength": "strong",
-        },
-        "kind": "command",
-        "status": "pending",
-        "responseCapability": { "type": "live", "providerSessionId": provider_session_id },
-        "createdAt": now,
-        "resolvedAt": null,
-    });
-    let turn_item = json!({
-        "id": derive::approval_turn_item(&request_id),
-        "threadId": thread_id,
-        "runId": null,
-        "nodeId": node_id,
-        "providerThreadId": provider_thread["id"],
-        "providerTurnId": null,
-        "nativeItemRef": null,
-        "parentItemId": null,
-        "ordinal": 1,
-        "status": "waiting",
-        "title": null,
-        "startedAt": now,
-        "completedAt": null,
-        "updatedAt": now,
-        "type": "approval_request",
-        "requestId": request_id,
-        "requestKind": "command",
-    });
-    let event = |event_type: &str, payload: &Value| {
-        json!({
-            "id": allocate::event(allocate::EventInput {
-                thread_id: Some(thread_id),
-                provider_session_id: Some(provider_session_id),
-                ..allocate::EventInput::default()
-            }),
-            "type": event_type,
-            "threadId": thread_id,
-            "nodeId": node_id,
-            "driver": DRIVER,
-            "occurredAt": now,
-            "payload": payload,
-        })
-    };
-    let events = vec![
-        event("node.updated", &node),
-        event("runtime-request.updated", &request),
-        event("turn-item.updated", &turn_item),
-    ];
-    let provider_events = vec![
-        json!({
-            "type": "runtime_request.updated",
-            "driver": DRIVER,
-            "threadId": thread_id,
-            "runtimeRequest": request,
-        }),
-        json!({ "type": "node.updated", "driver": DRIVER, "node": node }),
-        json!({ "type": "turn_item.updated", "driver": DRIVER, "turnItem": turn_item }),
-    ];
-    PendingRequest {
-        events,
-        provider_events,
-        request_id,
-        node_id,
-    }
-}
-
-/// A new thread with a pending approval of the session, not yet opened.
-async fn thread_with_pending_request(world: &World, thread_id: &str) -> (String, PendingRequest) {
-    let session = world.create_thread(thread_id).await;
-    let provider_thread = world.provider_thread(thread_id, &session, "native-thread");
-    let pending = pending_request(thread_id, &session, &provider_thread, world.clock.now());
-    world.write(pending.events.clone()).await;
-    (session, pending)
+) -> PendingRuntimeRequest {
+    let provider_thread = world.provider_thread(thread_id, provider_session_id, "native-thread");
+    pending_runtime_request(world, thread_id, provider_session_id, &provider_thread)
 }
 
 fn record<'a>(projection: &'a Value, collection: &str, id: &str) -> &'a Value {
@@ -189,8 +93,7 @@ async fn marks_pending_runtime_requests_non_live_on_release() {
     .build();
     let thread_id = "thread:provider-session-manager-request-expire";
     let (session, pending) = thread_with_pending_request(&world, thread_id).await;
-    let provider_thread = world.provider_thread(thread_id, &session, "native-thread");
-    let historical = pending_request(thread_id, &session, &provider_thread, world.clock.now());
+    let historical = pending_request(&world, thread_id, &session);
     let mut resolved = historical.events.clone();
     resolved[1]["payload"]["status"] = json!("resolved");
     resolved[1]["payload"]["resolvedAt"] = json!(world.now());
@@ -281,8 +184,7 @@ async fn release_retries_leave_a_replacement_session_alone() {
 
     world.clock.adjust(500).await;
     world.open(thread_id, &session).await;
-    let provider_thread = world.provider_thread(thread_id, &session, "native-thread");
-    let new = pending_request(thread_id, &session, &provider_thread, world.clock.now());
+    let new = pending_request(&world, thread_id, &session);
     world.write(new.events.clone()).await;
     let replacement = world.projection(thread_id).await;
     let replacement_status = last(&replacement, "providerSessions")["status"].clone();
@@ -308,13 +210,7 @@ async fn keeps_each_failed_release_s_cleanup() {
     let second_thread_id = "thread-provider-session-manager-release-each-b";
     let session = world.create_thread(first_thread_id).await;
     world.create_thread(second_thread_id).await;
-    let provider_thread = world.provider_thread(second_thread_id, &session, "native-thread");
-    let second_request = pending_request(
-        second_thread_id,
-        &session,
-        &provider_thread,
-        world.clock.now(),
-    );
+    let second_request = pending_request(&world, second_thread_id, &session);
     world.write(second_request.events.clone()).await;
     let fail_release = async |failed_writes: usize| {
         flaky.set_failing(FailingReleaseWrites::SessionAndRequests);
@@ -351,11 +247,13 @@ async fn settles_a_request_the_event_pump_persists_during_release() {
     let thread_id = "thread-provider-session-manager-release-pump";
     let session = world.create_thread(thread_id).await;
     world.open(thread_id, &session).await;
-    let created_at = world.clock.now() + 1000;
-    let mut provider_thread = world.provider_thread(thread_id, &session, "native-thread");
-    provider_thread["createdAt"] = json!(format_iso_millis(created_at));
-    provider_thread["updatedAt"] = json!(format_iso_millis(created_at));
-    let pending = pending_request(thread_id, &session, &provider_thread, created_at);
+    let created_at = format_iso_millis(world.clock.now() + 1000);
+    let mut pending = pending_request(&world, thread_id, &session);
+    pending.provider_events[0]["runtimeRequest"]["createdAt"] = json!(created_at);
+    pending.provider_events[1]["node"]["startedAt"] = json!(created_at);
+    for key in ["startedAt", "updatedAt"] {
+        pending.provider_events[2]["turnItem"][key] = json!(created_at);
+    }
     let events = world.events_of(&session);
     for event in &pending.provider_events {
         events.offer(event.clone());
@@ -379,8 +277,7 @@ async fn preserves_questions_only_for_server_shutdown(reason: ProviderSessionRel
     .build();
     let thread_id = "thread:provider-session-manager-request-expire";
     let session = world.create_thread(thread_id).await;
-    let provider_thread = world.provider_thread(thread_id, &session, "native-thread");
-    let mut pending = pending_request(thread_id, &session, &provider_thread, world.clock.now());
+    let mut pending = pending_request(&world, thread_id, &session);
     pending.events[1]["payload"]["kind"] = json!("user_input");
     pending.events[2]["payload"]["type"] = json!("user_input_request");
     pending.events[2]["payload"]["questions"] = json!([
