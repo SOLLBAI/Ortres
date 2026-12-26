@@ -4,11 +4,12 @@
 //! It holds between callers in this process only.
 
 use std::io::ErrorKind;
-use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use ortres_fs::read_file::node_realpath;
 use ortres_shared::keyed_lock::{self, KeyedLock};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
+use tokio::task::JoinHandle;
 
 use crate::known_workspaces::is_within_root;
 use crate::project::project_service::blocking;
@@ -16,9 +17,79 @@ use crate::worktrees_directory::{basename, dirname, join};
 
 static LEASES: LazyLock<KeyedLock<String>> = LazyLock::new(keyed_lock::make);
 
+tokio::task_local! {
+    static OUTLIVING: Arc<Outliving>;
+}
+
+/// Counts the [`outlive`] work under a lease or a reservation, and under those taken inside it.
+struct Outliving(watch::Sender<usize>);
+
+/// One piece of work that is counted.
+struct Outlives(Arc<Outliving>);
+
+impl Outlives {
+    fn new(outliving: Arc<Outliving>) -> Self {
+        outliving.0.send_modify(|running| *running += 1);
+        Self(outliving)
+    }
+}
+
+impl Drop for Outlives {
+    fn drop(&mut self) {
+        self.0.0.send_modify(|running| *running -= 1);
+    }
+}
+
+/// Runs `work` in a task of its own, for work that must reach its end when its caller is dropped,
+/// as an Effect finalizer does. The leases and reservations around the caller stay held until then.
+///
+/// A server that stops does not wait for it yet: see `close_agents` in `main.rs`.
+pub fn outlive<T: Send + 'static>(work: impl Future<Output = T> + Send + 'static) -> JoinHandle<T> {
+    let outlives = OUTLIVING.try_with(Arc::clone).ok().map(Outlives::new);
+    tokio::spawn(async move {
+        let done = work.await;
+        drop(outlives);
+        done
+    })
+}
+
+/// A lease or a reservation. Dropped while [`outlive`] work still runs, it is given up after it.
+struct Held<Guard: Send + 'static> {
+    guard: Option<Guard>,
+    outliving: Arc<Outliving>,
+}
+
+impl<Guard: Send + 'static> Drop for Held<Guard> {
+    fn drop(&mut self) {
+        let mut running = self.outliving.0.subscribe();
+        if *running.borrow() == 0 {
+            return;
+        }
+        let guard = self.guard.take();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                // The sender is kept by the work that is waited for.
+                let _ = running.wait_for(|running| *running == 0).await;
+                drop(guard);
+            });
+        }
+    }
+}
+
+async fn holding<T>(guard: impl Send + 'static, effect: impl Future<Output = T>) -> T {
+    let outliving = OUTLIVING
+        .try_with(Arc::clone)
+        .unwrap_or_else(|_| Arc::new(Outliving(watch::Sender::new(0))));
+    let _held = Held {
+        guard: Some(guard),
+        outliving: Arc::clone(&outliving),
+    };
+    OUTLIVING.scope(outliving, effect).await
+}
+
 /// Runs `effect` once every earlier holder of `cwd` is done. Not reentrant.
 pub async fn with_workspace_lease<T>(cwd: &str, effect: impl Future<Output = T>) -> T {
-    LEASES.with_lock(cwd.to_owned(), effect).await
+    holding(LEASES.lock(cwd.to_owned()).await, effect).await
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,8 +175,7 @@ async fn with_reservation<T>(
 ) -> T {
     let target = cwd.to_owned();
     let cwd = blocking(move || canonicalize(&target)).await;
-    let _reserved = reserve(Reservation { cwd, kind }).await;
-    effect.await
+    holding(reserve(Reservation { cwd, kind }).await, effect).await
 }
 
 /// Exclusive over every overlapping workspace while checkpoint files are restored.
@@ -190,6 +260,41 @@ mod tests {
         drop(holder);
         assert_eq!(next.await, "next");
         assert!(!is_leased("/lease/b"));
+    }
+
+    #[tokio::test]
+    async fn a_dropped_holder_keeps_the_folder_until_the_work_that_outlives_it_ends() {
+        let (_folder, root) = temp_directory("lease-outlived-");
+        let release = Arc::new(Notify::new());
+        let started = std::cell::Cell::new(false);
+        let work = async {
+            let release = Arc::clone(&release);
+            let running = outlive(async move { release.notified().await });
+            started.set(true);
+            running.await.unwrap();
+        };
+        // Nested as a rollback nests them.
+        let mut holder = Box::pin(with_checkpoint_restore_reservation(
+            &root,
+            with_workspace_lease(&root, work),
+        ));
+        while !started.get() {
+            assert!(poll!(holder.as_mut()).is_pending());
+            tokio::task::yield_now().await;
+        }
+        drop(holder);
+
+        let mut lease = pin!(with_workspace_lease(&root, async {}));
+        let mut turn = pin!(reserve(reservation(TurnStart, &root)));
+        for _ in 0..100 {
+            assert!(poll!(lease.as_mut()).is_pending());
+            assert!(poll!(turn.as_mut()).is_pending());
+            tokio::task::yield_now().await;
+        }
+        release.notify_one();
+        lease.await;
+        drop(turn.await);
+        assert!(!is_leased(&root));
     }
 
     #[tokio::test]
