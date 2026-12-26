@@ -5,9 +5,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::super::test_fixture::*;
 use super::*;
 
-#[tokio::test]
-async fn does_not_idle_release_a_session_that_turns_busy_during_the_pending_work_check() {
-    let first_check = Arc::new(AtomicBool::new(true));
+/// A session with a one-second idle timeout whose first pending-work check waits for the gate:
+/// `(world, check entered, gate)`.
+fn first_check_waits() -> (World, Latch, Latch) {
+    let first_check = AtomicBool::new(true);
     let (check_entered, check_gate) = (Latch::default(), Latch::default());
     let world = LayerTest {
         idle_timeout_ms: Some(1000),
@@ -28,6 +29,12 @@ async fn does_not_idle_release_a_session_that_turns_busy_during_the_pending_work
         ..LayerTest::default()
     }
     .build();
+    (world, check_entered, check_gate)
+}
+
+#[tokio::test]
+async fn does_not_idle_release_a_session_that_turns_busy_during_the_pending_work_check() {
+    let (world, check_entered, check_gate) = first_check_waits();
     let thread_id = "thread:busy-during-check";
     let session = world.create_thread(thread_id).await;
     let runtime = world.open(thread_id, &session).await;
@@ -81,6 +88,21 @@ async fn a_turn_that_starts_while_the_session_leaves_the_map_fails_instead_of_ru
     assert_eq!(error.tag(), "ProviderAdapterTurnStartError");
     assert!(started.poll().is_none());
     assert_eq!(world.provider.state().close_count, 1);
+}
+
+#[tokio::test]
+async fn activity_during_the_pending_work_check_starts_the_wait_again() {
+    let (world, check_entered, check_gate) = first_check_waits();
+    let session = world.create_thread("thread-1").await;
+    world.open("thread-1", &session).await;
+    world.clock.adjust(1000).await;
+    check_entered.wait().await;
+    world.get(&session).await.unwrap();
+    check_gate.open();
+    world.clock.adjust(999).await;
+    assert!(world.manager.is_live(&session));
+    world.clock.adjust(1).await;
+    assert!(!world.manager.is_live(&session));
 }
 
 #[tokio::test]
