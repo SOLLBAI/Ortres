@@ -269,13 +269,17 @@ fn is_background_wake_run(run: &Value, projection: &ThreadRecords) -> bool {
     else {
         return false;
     };
+    let source = &message["notification"]["source"];
     message.get("delegatedCompletion").is_none()
         // Only progress wakes; a terminal one is the work reporting its end.
         && message["notification"]["outcome"] == "updated"
+        // Records keep the stored form: a command source is `background_command`, and a
+        // subagent one is `background_task` with `work`.
         && matches!(
-            message["notification"]["source"]["kind"].as_str(),
-            Some("background_task" | "command" | "monitor")
+            source["kind"].as_str(),
+            Some("background_task" | "command" | "background_command" | "monitor")
         )
+        && source["work"] != "subagent"
         // A follow-up the user steered into the wake makes the run theirs.
         && !projection
             .messages
@@ -641,6 +645,9 @@ pub fn thread_shell_from_projection(
 }
 
 #[cfg(test)]
+mod shell_tests;
+
+#[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use ortres_store::migrations::{RunMigrationsOptions, run_migration_module, run_migrations};
@@ -650,7 +657,7 @@ mod tests {
 
     use super::*;
 
-    struct NoHosts;
+    pub(super) struct NoHosts;
 
     impl ChangeRequestHosts for NoHosts {
         fn parse_change_request_url(
@@ -808,7 +815,7 @@ mod tests {
         );
     }
 
-    fn database() -> rusqlite::Connection {
+    pub(super) fn database() -> rusqlite::Connection {
         let connection = rusqlite::Connection::open_in_memory().unwrap();
         run_migrations(
             &connection,
