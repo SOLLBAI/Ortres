@@ -415,7 +415,7 @@ function normalizeMessages(value: unknown): AgentsWorkspaceState["messages"] {
  * team stopped that way kept its members "Paused by the user" and the manager would not hand
  * them work. Once per workspace, a team whose members are all paused has the pauses cleared.
  */
-export function clearStopAllPauses(
+function clearStopAllPauses(
   agents: ReadonlyArray<WorkspaceAgent>,
   groups: ReadonlyArray<WorkspaceGroup>,
 ): ReadonlyArray<WorkspaceAgent> {

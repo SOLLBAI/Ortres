@@ -53,8 +53,8 @@ const SHUTDOWN_GRACE = Duration.seconds(5);
 const KILL_GRACE = Duration.seconds(5);
 
 /** A crash after ready restarts ortresd and Node; a second one within this window falls back. */
-export const CRASH_WINDOW = Duration.minutes(10);
-export const CRASHES_BEFORE_FALLBACK = 2;
+const CRASH_WINDOW = Duration.minutes(10);
+const CRASHES_BEFORE_FALLBACK = 2;
 
 /**
  * Next to the binary: `{"version":"<ortresd version>"}`, written by the build that
@@ -65,8 +65,8 @@ export const VERSION_FILE = "ortresd-version.json";
 
 /**
  * Next to the binary: `{"defaultOn":<bool>,"forceOff":<bool>}`, written by
- * scripts/build-desktop-artifact.ts. defaultOn is true for preview builds only;
- * forceOff (`--ortresd-force-off`) keeps ortresd off whatever else is set.
+ * scripts/build-desktop-artifact.ts. A release turns ortresd on; forceOff
+ * (`--ortresd-force-off`) keeps it off whatever else is set.
  */
 export const POLICY_FILE = "policy.json";
 
@@ -171,7 +171,7 @@ export const recordCrash = Effect.fn("desktop.ortresd.recordCrash")(function* (
   return recent.length >= CRASHES_BEFORE_FALLBACK;
 });
 
-export const nodeEnvFor = (attach: OrtresdAttach): Record<string, string> => ({
+const nodeEnvFor = (attach: OrtresdAttach): Record<string, string> => ({
   [SIDECAR_PORT_ENV]: String(attach.internalPort),
   [SIDECAR_SECRET_ENV]: attach.secret,
   [ORTRESD_URL_ENV]: attach.ortresdUrl,
@@ -190,7 +190,7 @@ export const reasonForExit = (code: number | null, wasReady: boolean): FallbackR
     ? "crashed"
     : earlyExitReason(code);
 
-export const binaryName = (platform: NodeJS.Platform): string =>
+const binaryName = (platform: NodeJS.Platform): string =>
   platform === "win32" ? "ortresd.exe" : "ortresd";
 
 const SWITCH_ON = new Set(["1", "true", "on"]);
@@ -213,7 +213,7 @@ const FALSE_VALUES = new Set(["", "0", "false", "no", "off", "n"]);
  * The server turns on local mTLS from these env vars (apps/server/src/cli/config.ts);
  * the desktop passes its env through, so it can tell before starting anything.
  */
-export const mtlsRequested = (env: NodeJS.ProcessEnv): boolean =>
+const mtlsRequested = (env: NodeJS.ProcessEnv): boolean =>
   !FALSE_VALUES.has(env.ORTRES_MTLS?.trim().toLowerCase() ?? "") ||
   ["ORTRES_TLS_CERT", "ORTRES_TLS_KEY", "ORTRES_TLS_CA"].some(
     (name) => (env[name]?.length ?? 0) > 0,
@@ -300,7 +300,7 @@ const binaryDirectory = (environment: DesktopEnvironment.DesktopEnvironment["Ser
     : environment.path.join(environment.rootDir, "rust", "target", "debug");
 
 /** MISSING_POLICY without POLICY_FILE; none when it exists but cannot be read or parsed. */
-export const readPolicy = Effect.fn("desktop.ortresd.readPolicy")(function* () {
+const readPolicy = Effect.fn("desktop.ortresd.readPolicy")(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const policyPath = environment.path.join(binaryDirectory(environment), POLICY_FILE);
@@ -315,7 +315,7 @@ export const readPolicy = Effect.fn("desktop.ortresd.readPolicy")(function* () {
 });
 
 /** Packaged: `resources/ortresd/ortresd[.exe]`. Otherwise the repo's debug build. */
-export const resolveBinary = Effect.fn("desktop.ortresd.resolveBinary")(function* () {
+const resolveBinary = Effect.fn("desktop.ortresd.resolveBinary")(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const candidate = environment.path.join(
