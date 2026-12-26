@@ -12,8 +12,6 @@ import {
 } from "@ortres/contracts";
 import * as SecretResolver from "@ortres/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@ortres/shared/HostProcess";
-import * as NetService from "@ortres/shared/Net";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -21,19 +19,14 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
-import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { type Rpc, type RpcGroup, RpcTest } from "effect/rpc";
 
 import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
-import * as ProcessRunner from "../processRunner.ts";
-import * as ServerOwnership from "../serverOwnership.ts";
 import * as Settings from "../serverSettings.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
 import type { OrtresdDevicesRpcs } from "./OrtresdDevicesRpcs.ts";
@@ -137,13 +130,6 @@ const makeOrtresd = (handlers: Handlers) =>
   );
 
 /** What the real service needs besides, and the ones here do not use. */
-const layerUnused = Layer.mergeAll(
-  FetchHttpClient.layer,
-  Layer.mock(ProcessRunner.ProcessRunner)({}),
-  NetService.layer,
-  NodeCrypto.layer,
-).pipe(Layer.provide(NodeServices.layer));
-
 const layerSurroundings = Layer.mergeAll(
   ServerConfig.layerTest(process.cwd(), { prefix: "ortres-devices-" }),
   Layer.succeed(HostProcess.ExecutablePath, "/opt/node"),
@@ -398,79 +384,25 @@ it.effect("follows the state, and again after the stream broke", () =>
   }).pipe(Effect.scoped),
 );
 
-it.effect(
-  "starts without devices while an ortresd still ends its own, and has them on a later use",
-  () =>
-    Effect.gen(function* () {
-      const { stateDir } = yield* ServerConfig.ServerConfig;
-      const runtimeState = (yield* Path.Path).join(stateDir, "device", "server-runtime.json");
-      const ending = yield* Scope.make();
-      yield* ServerOwnership.holdServerOwnershipLock(runtimeState).pipe(Scope.provide(ending));
-      const services = yield* makeServices;
-      let starts = 0;
-      const layerLive = Layer.effect(
-        DeviceService.DeviceService,
-        Effect.gen(function* () {
-          starts += 1;
-          const changes = yield* PubSub.unbounded<DeviceServiceState>();
-          return {
-            ...(yield* DeviceService.DeviceService),
-            state: Effect.succeed(stateAt(7)),
-            subscribe: PubSub.subscribe(changes),
-            open: () => Effect.succeed(session),
-          };
-        }),
-      ).pipe(Layer.provide(Layer.mock(DeviceService.DeviceService)({})));
-      // The clock stands still, so this does not wait for the other process.
-      const context = yield* Layer.build(
-        OrtresdDevices.layerOwning(layerLive).pipe(
-          Layer.provide(Layer.merge(services.layer, layerUnused)),
-        ),
-      );
-      const devices = Context.get(context, DeviceService.DeviceService);
-      const reason = "Another Ortres server is still ending its devices. Try again shortly.";
-      const state = yield* devices.state;
-      assert.strictEqual(state.hostStatus, "failed");
-      assert.strictEqual(state.hostStatusDetail, reason);
-      assert.deepStrictEqual(state.hostStatuses, { local: { status: "failed", detail: reason } });
-      const input = { threadId: thread, deviceId: "phone", platform: "ios" } as const;
-      const refused = yield* Effect.flip(devices.open(input));
-      assert.strictEqual(refused.message, `This machine is unavailable: ${reason}`);
-      assert.deepStrictEqual(yield* devices.sessionsForThread(thread), []);
-      assert.isNull(yield* devices.currentReadiness());
-      assert.strictEqual(starts, 0);
-
-      const subscription = yield* devices.subscribe;
-      yield* Scope.close(ending, Exit.void);
-      assert.deepStrictEqual(yield* devices.open(input), session);
-      assert.strictEqual((yield* PubSub.take(subscription)).revision, 7);
-      yield* TestClock.adjust("1 minute");
-      assert.strictEqual(starts, 1);
-      assert.isTrue(ServerOwnership.isServerOwnershipHeld(runtimeState));
-    }).pipe(Effect.scoped, Effect.provide(layerSurroundings)),
-);
-
-it.effect("owns the devices from the start when nothing else has them", () =>
+it.effect("says why there are no devices without ortresd, and cleans up all the same", () =>
   Effect.gen(function* () {
-    const { stateDir } = yield* ServerConfig.ServerConfig;
-    const runtimeState = (yield* Path.Path).join(stateDir, "device", "server-runtime.json");
     const services = yield* makeServices;
-    const layerLive = Layer.mock(DeviceService.DeviceService)({
-      state: Effect.succeed(stateAt(7)),
-    });
-    yield* Effect.gen(function* () {
-      const { state } = yield* DeviceService.DeviceService;
-      assert.strictEqual((yield* state).revision, 7);
-      assert.isTrue(ServerOwnership.isServerOwnershipHeld(runtimeState));
-    }).pipe(
-      Effect.provide(
-        OrtresdDevices.layerOwning(layerLive).pipe(
-          Layer.provide(Layer.merge(services.layer, layerUnused)),
-        ),
-      ),
+    const context = yield* Layer.build(
+      OrtresdDevices.layerUnavailable.pipe(Layer.provide(services.layer)),
     );
-    assert.isFalse(ServerOwnership.isServerOwnershipHeld(runtimeState));
-  }).pipe(Effect.scoped, Effect.provide(layerSurroundings)),
+    const devices = Context.get(context, DeviceService.DeviceService);
+    const reason = "Devices need Ortres's Rust server, which is not running here.";
+    const state = yield* devices.state;
+    assert.strictEqual(state.hostStatus, "failed");
+    assert.deepStrictEqual(state.hostStatuses, { local: { status: "failed", detail: reason } });
+    const input = { threadId: thread, deviceId: "phone", platform: "ios" } as const;
+    const refused = yield* Effect.flip(devices.open(input));
+    assert.strictEqual(refused.message, `This machine is unavailable: ${reason}`);
+    assert.isNull(yield* devices.agentReadinessIfSupported());
+    assert.isNull(yield* devices.currentReadiness());
+    assert.deepStrictEqual(yield* devices.sessionsForThread(thread), []);
+    yield* devices.close({ threadId: thread });
+  }).pipe(Effect.scoped),
 );
 
 it.effect("logs no secret when ortresd refuses the settings", () => {

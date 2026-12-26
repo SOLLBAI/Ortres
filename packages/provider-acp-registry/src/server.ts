@@ -3,5 +3,4 @@ export {
   AcpRegistryAdapterV2Driver,
   type AcpRegistryAdapterV2DriverEnv,
 } from "./server/adapter.ts";
-export { acpRegistryManagedBinaryDirectories } from "./server/AcpRegistrySupport.ts";
 export { AcpRegistrySessionHost } from "./server/AcpRegistrySessionHost.ts";
