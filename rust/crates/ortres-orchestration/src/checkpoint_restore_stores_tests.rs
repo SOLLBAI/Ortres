@@ -328,3 +328,19 @@ async fn fails_rather_than_guessing_when_the_database_cannot_be_read() {
         RestoreSafetyStoreError::Projection(ControlReadError::Read(_))
     ));
 }
+
+#[tokio::test]
+async fn half_an_emoji_in_a_thread_does_not_block_every_restore() {
+    for (folder_name, expected) in [("elsewhere", true), ("worktree", false)] {
+        let isolated = isolated_beside(|connection, folder, _| {
+            thread(connection, "other", Some(&folder.child(folder_name)));
+            connection
+                .execute_batch(
+                    r#"UPDATE orchestration_v2_projection_threads
+                       SET payload_json = replace(payload_json, '"title":"', '"title":"\ud83d')"#,
+                )
+                .unwrap();
+        });
+        assert_eq!(isolated.await, expected, "{folder_name}");
+    }
+}

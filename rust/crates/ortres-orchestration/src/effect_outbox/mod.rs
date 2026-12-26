@@ -357,7 +357,12 @@ pub fn encode_request(request: &OrchestrationEffectRequestV2) -> Result<String, 
 pub fn decode_request(
     payload_json: &str,
 ) -> Result<OrchestrationEffectRequestV2, serde_json::Error> {
-    serde_json::from_str(payload_json)
+    serde_json::from_str(payload_json).or_else(|error| {
+        // An answer may hold half an emoji, which serde_json refuses.
+        js_json::parse(payload_json)
+            .and_then(|request| serde_json::from_value(request).ok())
+            .ok_or(error)
+    })
 }
 
 #[cfg(test)]
@@ -410,6 +415,21 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn decodes_an_answer_with_half_an_emoji() {
+        let request = json!({
+            "type": "runtime-request.respond",
+            "providerSessionId": "ps-1",
+            "requestId": "r1",
+            "feedback": "cut \u{fffd}",
+            "answers": { "q": "\u{fffd}" },
+        });
+        let stored = request.to_string().replace('\u{fffd}', r"\ud83d");
+        let decoded = decode_request(&stored).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), request);
+        assert!(decode_request(r#"{"type":"\ud83d"}"#).is_err());
     }
 
     #[test]

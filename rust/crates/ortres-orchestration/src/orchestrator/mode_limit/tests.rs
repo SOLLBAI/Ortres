@@ -116,3 +116,22 @@ async fn refuses_turns_on_a_thread_above_the_ceiling_until_its_mode_is_lowered()
     world.dispatch(&first).await.unwrap();
     assert_eq!(list(&world.projection("a").await, "runs").len(), 1);
 }
+
+#[tokio::test]
+async fn takes_a_limited_command_on_a_thread_with_half_an_emoji() {
+    let world = World::new().await;
+    world.dispatch(&create("a", supervised())).await.unwrap();
+    world
+        .sql(
+            r#"UPDATE orchestration_v2_projection_threads
+               SET payload_json = replace(payload_json, '"title":"', '"title":"\ud83d')"#,
+        )
+        .await;
+    let stop = on("a", "thread.stop", json!({}));
+    world.dispatch_limited(&supervised(), &stop).await.unwrap();
+    world
+        .dispatch_limited(&supervised(), &visit())
+        .await
+        .unwrap();
+    assert_eq!(world.thread("a").await["lastVisitedAt"], VISITED_AT);
+}

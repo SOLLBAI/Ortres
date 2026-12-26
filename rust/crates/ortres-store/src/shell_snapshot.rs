@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use ortres_shared::js_json;
 use rusqlite::Connection;
 use serde_json::{Map, Value};
 
@@ -50,6 +51,37 @@ struct ShellRows {
     shell_item_count_rows: Vec<ShellItemCountRow>,
     provider_thread_rows: Vec<ShellProviderThreadRow>,
     pending_turn_item_rows: Vec<ShellPendingTurnItemRow>,
+}
+
+impl ShellRows {
+    /// The rows for a caller that reads their values: half an emoji, which serde_json cannot read,
+    /// is U+FFFD. An answer that must have Node's bytes decodes the rows as they are stored.
+    fn by_value(mut self) -> Self {
+        let threads = self.thread_rows.iter_mut().flat_map(|row| {
+            [
+                Some(&mut row.payload_json),
+                row.terminal_failure_payload_json.as_mut(),
+                row.blocking_failure_payload_json.as_mut(),
+                row.pending_request_payload_json.as_mut(),
+                row.pending_secret_request_payload_json.as_mut(),
+                row.pending_link_request_payload_json.as_mut(),
+            ]
+            .into_iter()
+            .flatten()
+        });
+        let provider_threads = self.provider_thread_rows.iter_mut();
+        let turn_items = self.pending_turn_item_rows.iter_mut();
+        let payloads = threads
+            .chain(provider_threads.map(|row| &mut row.payload_json))
+            .chain(turn_items.map(|row| &mut row.payload_json));
+        for payload in payloads {
+            let has_surrogate = payload.contains(r"\ud") || payload.contains(r"\uD");
+            if has_surrogate && let Some(value) = js_json::parse(payload) {
+                *payload = value.to_string();
+            }
+        }
+        self
+    }
 }
 
 /// `ShellThreadState`, holding what `shellFromState` and `visibleItemCountForShell` read.
@@ -591,6 +623,14 @@ pub struct ShellSnapshotRead {
 }
 
 impl ShellSnapshotRead {
+    /// These rows with half an emoji as U+FFFD, for a caller that reads their values.
+    pub fn by_value(self) -> Self {
+        Self {
+            rows: self.rows.by_value(),
+            ..self
+        }
+    }
+
     /// `decodeShellSnapshot`: the `OrchestrationV2ThreadShellSnapshot` JSON, or `None` when a
     /// stored payload does not decode (Node fails the read then).
     pub fn decode(self) -> Option<Value> {
@@ -687,7 +727,7 @@ fn awareness_thread(state: &ShellThreadState) -> Value {
 }
 
 /// `getAgentAwarenessSnapshot`: `{ snapshotSequence, threads }` of the listed active threads, or of
-/// `thread_id` alone. `None` as [`get_shell_snapshot`].
+/// `thread_id` alone, by value. `None` as [`get_shell_snapshot`].
 pub fn get_agent_awareness_snapshot(
     connection: &Connection,
     thread_id: Option<&str>,
@@ -725,7 +765,7 @@ pub fn get_agent_awareness_snapshot(
         };
         Some((rows, select_shell_snapshot_sequence(connection)?))
     })?;
-    let states = decode_states(&rows)?;
+    let states = decode_states(&rows.by_value())?;
     let threads: Vec<Value> = states.iter().map(awareness_thread).collect();
     Some(serde_json::json!({
         "snapshotSequence": snapshot_sequence,
@@ -736,7 +776,25 @@ pub fn get_agent_awareness_snapshot(
 /// `getThreadShell`: `Some(Some(shell))`, `Some(None)` when the thread is not stored or is deleted,
 /// and `None` when SQLite fails or a payload does not decode.
 pub fn get_thread_shell(connection: &Connection, thread_id: &str) -> Option<Option<Value>> {
-    let rows = in_read_transaction(connection, || {
+    let Some(rows) = read_thread_shell_rows(connection, thread_id)? else {
+        return Some(None);
+    };
+    decode_thread_shell(&rows, thread_id)
+}
+
+/// [`get_thread_shell`] with half an emoji as U+FFFD, for a caller that reads its values.
+pub fn get_thread_shell_by_value(
+    connection: &Connection,
+    thread_id: &str,
+) -> Option<Option<Value>> {
+    let Some(rows) = read_thread_shell_rows(connection, thread_id)? else {
+        return Some(None);
+    };
+    decode_thread_shell(&rows.by_value(), thread_id)
+}
+
+fn read_thread_shell_rows(connection: &Connection, thread_id: &str) -> Option<Option<ShellRows>> {
+    in_read_transaction(connection, || {
         let mut rows_by_thread_id: Vec<(String, ShellThreadRow)> = Vec::new();
         read_fork_sources(
             connection,
@@ -749,11 +807,11 @@ pub fn get_thread_shell(connection: &Connection, thread_id: &str) -> Option<Opti
         }
         let thread_rows = rows_by_thread_id.into_iter().map(|(_, row)| row).collect();
         read_work_rows(connection, thread_rows).map(Some)
-    })?;
-    let Some(rows) = rows else {
-        return Some(None);
-    };
-    let states = decode_states(&rows)?;
+    })
+}
+
+fn decode_thread_shell(rows: &ShellRows, thread_id: &str) -> Option<Option<Value>> {
+    let states = decode_states(rows)?;
     let counts = count_states(&states);
     match states.iter().find(|state| state.thread_id == thread_id) {
         None => Some(None),
@@ -1019,5 +1077,72 @@ mod tests {
         format!(
             r#"{{"id":"{id}","driver":"codex","providerInstanceId":"codex","providerSessionId":null,"appThreadId":{app_thread_id},"ownerNodeId":null,"nativeThreadRef":null,"nativeConversationHeadRef":null,"status":"idle","firstRunOrdinal":null,"lastRunOrdinal":null,"handoffIds":[],"forkedFrom":null,"createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z"}}"#
         )
+    }
+
+    fn edit(connection: &Connection, from: &str, to: &str) {
+        for table in [
+            "threads",
+            "provider_threads",
+            "turn_items",
+            "provider_sessions",
+        ] {
+            connection
+                .execute(
+                    &format!(
+                        "UPDATE orchestration_v2_projection_{table}
+                         SET payload_json = replace(payload_json, ?1, ?2)"
+                    ),
+                    [from, to],
+                )
+                .unwrap();
+        }
+    }
+
+    /// Node answers these rows too, with the half where U+FFFD stands here.
+    #[test]
+    fn half_an_emoji_in_any_row_is_read_by_value() {
+        let thread_row = "Thread d";
+        let provider_thread_row = "Indexing repo";
+        let pending_request_row = "Link the build box";
+        let running_item_row = "Dev server";
+        for text in [
+            thread_row,
+            provider_thread_row,
+            pending_request_row,
+            running_item_row,
+        ] {
+            let connection = open(WORLD);
+            let read = || read_shell_snapshot(&connection, &ShellRowOptions::default()).unwrap();
+            edit(&connection, text, r"cut \ud83d");
+            assert_eq!(read().decode(), None, "{text}");
+            assert_eq!(get_thread_shell(&connection, "d"), None, "{text}");
+            let list = read().by_value().decode();
+            let shell = get_thread_shell_by_value(&connection, "d");
+            let awareness = get_agent_awareness_snapshot(&connection, None);
+
+            edit(&connection, r"\ud83d", "\u{fffd}");
+            assert!(list.is_some() && list == read().decode(), "{text}");
+            assert_eq!(shell, get_thread_shell(&connection, "d"), "{text}");
+            assert_eq!(awareness, get_agent_awareness_snapshot(&connection, None));
+        }
+    }
+
+    /// Recorded from Node: the column is not JSON any more, and each byte of the half is U+FFFD.
+    #[test]
+    fn a_session_error_cut_inside_an_emoji_is_shown() {
+        let connection = open(WORLD);
+        connection
+            .execute_batch(
+                r#"INSERT INTO orchestration_v2_projection_provider_sessions
+                     (provider_session_id, provider, provider_instance_id, status, updated_at,
+                      payload_json)
+                   VALUES ('ps', 'codex', 'codex', 'error', '2026-01-01T00:00:00.000Z',
+                     '{"lastError":"cut \ud83d"}');
+                   INSERT INTO orchestration_v2_projection_provider_session_bindings
+                     (provider_session_id, thread_id) VALUES ('ps', 'a');"#,
+            )
+            .unwrap();
+        let shell = get_thread_shell(&connection, "a").unwrap().unwrap();
+        assert_eq!(shell["lastError"], "cut \u{fffd}\u{fffd}\u{fffd}");
     }
 }

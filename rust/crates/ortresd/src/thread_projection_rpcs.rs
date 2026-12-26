@@ -177,6 +177,54 @@ mod tests {
         assert_eq!(reply(&world, "plain"), golden("rpc_plain"));
     }
 
+    /// Node writes `1e+21` and `\ud83d`, where serde_json would write `1e21` and U+FFFD.
+    #[test]
+    fn thread_projection_rpcs_hand_back_values_serde_json_writes_otherwise() {
+        for value in ["1e+21", r#""\ud83d""#] {
+            let world = open(WORLD);
+            let edit = |sql: &str| world.execute(sql, [value]).unwrap();
+            edit(
+                r#"UPDATE orchestration_v2_projection_runs
+                   SET payload_json = json_set(payload_json, '$.output', json(
+                     '{"value":' || ?1 || ',"submittedAt":"2026-01-01T00:00:00.000Z"}'))
+                   WHERE thread_id = 'plain'"#,
+            );
+            assert_eq!(answer(&world, "plain"), None, "{value}");
+
+            // Newer rows push the card of the pending request out of the window.
+            world
+                .execute_batch(
+                    r#"INSERT INTO orchestration_v2_projection_turn_items
+                         (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at,
+                          payload_json)
+                       WITH RECURSIVE newer(n) AS (
+                         SELECT 1 UNION ALL SELECT n + 1 FROM newer WHERE n < 90
+                       )
+                       SELECT 'newer-' || n, thread_id, run_id, 10 + n, type, status, updated_at,
+                         json_set(payload_json, '$.id', 'newer-' || n, '$.ordinal', 10 + n)
+                       FROM newer JOIN orchestration_v2_projection_turn_items
+                       WHERE turn_item_id = 'item-pending-1';
+                       UPDATE orchestration_v2_projection_turn_items
+                       SET type = 'user_input_request', payload_json = json_set(
+                         json_remove(payload_json, '$.requestKind', '$.prompt'),
+                         '$.type', 'user_input_request',
+                         '$.questions', json('[]'),
+                         '$.questionAnswer', json('{"requestId":"req-pending","answers":{"q":0},"attachmentsByQuestionId":{}}'))
+                       WHERE turn_item_id = 'item-pending-2';"#,
+                )
+                .unwrap();
+            let projection = answer(&world, "pending").unwrap().unwrap();
+            let items = projection["turnItems"].as_array().unwrap();
+            let has = |id: &str| items.iter().any(|item| item["id"] == id);
+            assert!(has("item-pending-2") && !has("item-pending-3"));
+            edit(
+                r#"UPDATE orchestration_v2_projection_turn_items
+                   SET payload_json = replace(payload_json, '"q":0', '"q":' || ?1)"#,
+            );
+            assert_eq!(answer(&world, "pending"), None, "{value}");
+        }
+    }
+
     #[test]
     fn thread_projection_rpcs_take_a_thread_id() {
         assert!(is_valid_input(&json!({"threadId": "thread-1"})));

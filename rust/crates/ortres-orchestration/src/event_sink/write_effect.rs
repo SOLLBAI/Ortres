@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use futures::StreamExt;
 use futures::future::BoxFuture;
+use ortres_shared::js_json;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
@@ -561,7 +562,7 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
             let payload_json: Option<String> = connection
                 .query_row(stored_payload, [id], |row| row.get(0))
                 .optional()?;
-            Ok(payload_json == Some(expected_json))
+            Ok(payload_json.is_some_and(|stored| is_same_payload(&stored, &expected_json)))
         };
         self.write_if(is_current, false, None, events).await
     }
@@ -986,6 +987,12 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
             }))
             .await
     }
+}
+
+/// `expected` was read from a stored row, where half an emoji became U+FFFD.
+fn is_same_payload(stored: &str, expected: &str) -> bool {
+    let read = || js_json::stringify(&js_json::parse(stored)?).ok();
+    stored == expected || read().is_some_and(|read| read == expected)
 }
 
 fn expected_id(expected: &Value) -> String {
@@ -1572,10 +1579,20 @@ mod tests {
              INSERT INTO orchestration_v2_projection_turn_items VALUES ('x', 'thread', '{stored}');
              INSERT INTO orchestration_v2_projection_subagents VALUES ('x', '{stored}')"
         ));
+        // Half an emoji, which the read behind `expected` gave as U+FFFD.
+        let cut = r#"{"id":"cut","title":"\ud83d"}"#;
+        sink.context.sql(&format!(
+            "INSERT INTO orchestration_v2_projection_provider_threads (provider_thread_id, payload_json)
+               VALUES ('cut', '{cut}');
+             INSERT INTO orchestration_v2_projection_turn_items VALUES ('cut', 'thread', '{cut}');
+             INSERT INTO orchestration_v2_projection_subagents VALUES ('cut', '{cut}')"
+        ));
         for (expected, committed) in [
             (stored, true),
             (json!({ "id": "x", "status": "completed" }), false),
             (json!({ "id": "missing" }), false),
+            (json!({ "id": "cut", "title": "\u{fffd}" }), true),
+            (json!({ "id": "cut", "title": "\u{fffd}\u{fffd}" }), false),
         ] {
             let input = WriteIfUnchangedInput {
                 expected,

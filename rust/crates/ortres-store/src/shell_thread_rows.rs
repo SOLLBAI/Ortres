@@ -1,6 +1,8 @@
 use rusqlite::types::Value;
 use rusqlite::{Connection, params_from_iter};
 
+use crate::node_text::NodeText;
+
 const IDLE_COMPACTION_TEXT: &str = "/compact";
 
 const SELECT_SHELL_THREAD_ROWS: &str = r#"SELECT
@@ -521,7 +523,7 @@ fn read_row(row: &rusqlite::Row<'_>) -> Option<ShellThreadRow> {
         active_run_status: row.get("active_run_status").ok()?,
         activity_run_status: row.get("activity_run_status").ok()?,
         activity_run_started_at: row.get("activity_run_started_at").ok()?,
-        last_error: row.get("last_error").ok()?,
+        last_error: (row.get::<_, Option<NodeText>>("last_error").ok()?).map(|text| text.0),
         terminal_failure_payload_json: row.get("terminal_failure_payload_json").ok()?,
         blocking_run_id: row.get("blocking_run_id").ok()?,
         blocking_run_requested_at: row.get("blocking_run_requested_at").ok()?,

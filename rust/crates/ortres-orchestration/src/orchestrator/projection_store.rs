@@ -307,7 +307,7 @@ impl ProjectionStore {
     }
 
     pub(crate) async fn get_thread_shell(&self, thread_id: &str) -> Read<Option<Value>> {
-        self.read(|connection| shell_snapshot::get_thread_shell(connection, thread_id))
+        self.read(|connection| shell_snapshot::get_thread_shell_by_value(connection, thread_id))
             .await
             .ok_or_else(|| unreadable(thread_id))
     }
