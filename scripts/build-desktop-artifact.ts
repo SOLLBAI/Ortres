@@ -225,18 +225,14 @@ export const ORTRESD_POLICY_FILE = "policy.json";
 
 /** Whether a release runs ortresd; the desktop's precedence (DesktopOrtresd.decide) applies it. */
 export interface OrtresdPolicy {
-  /** ortresd runs unless something turns it off. True for preview builds, or with --ortresd-default-on. */
+  /** ortresd runs unless something turns it off. */
   readonly defaultOn: boolean;
   /** No env var or setting can turn ortresd on in this build. */
   readonly forceOff: boolean;
 }
 
-export function resolveOrtresdPolicy(
-  version: string,
-  forceOff: boolean,
-  defaultOn = false,
-): OrtresdPolicy {
-  return { defaultOn: defaultOn || isDesktopPreviewVersion(version), forceOff };
+export function resolveOrtresdPolicy(forceOff: boolean): OrtresdPolicy {
+  return { defaultOn: true, forceOff };
 }
 /** ortresd lives in the separate `rust/` workspace, not under `native/`. */
 export const ORTRESD_WORKSPACE_DIR = "rust";
@@ -299,7 +295,6 @@ interface BuildCliInput {
   readonly mockUpdateServerPort: Option.Option<number>;
   readonly wslRuntime: Option.Option<string>;
   readonly ortresdForceOff: Option.Option<boolean>;
-  readonly ortresdDefaultOn: Option.Option<boolean>;
 }
 
 function detectHostBuildPlatform(hostPlatform: string): typeof BuildPlatform.Type | undefined {
@@ -1092,7 +1087,6 @@ interface ResolvedBuildOptions {
   readonly mockUpdateServerPort: number | undefined;
   readonly wslRuntime: string | undefined;
   readonly ortresdForceOff: boolean;
-  readonly ortresdDefaultOn: boolean;
 }
 
 interface StagePackageJson {
@@ -1780,9 +1774,6 @@ const BuildEnvConfig = Config.all({
   ortresdForceOff: Config.Boolean("ORTRES_DESKTOP_ORTRESD_FORCE_OFF").pipe(
     Config.withDefault(false),
   ),
-  ortresdDefaultOn: Config.Boolean("ORTRES_DESKTOP_ORTRESD_DEFAULT_ON").pipe(
-    Config.withDefault(false),
-  ),
 });
 
 const MockUpdateServerPortSchema = Schema.NumberFromString.check(
@@ -1876,7 +1867,6 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
   const wslRuntime =
     Option.getOrUndefined(input.wslRuntime) ?? Option.getOrUndefined(env.wslRuntime);
   const ortresdForceOff = resolveBooleanFlag(input.ortresdForceOff, env.ortresdForceOff);
-  const ortresdDefaultOn = resolveBooleanFlag(input.ortresdDefaultOn, env.ortresdDefaultOn);
 
   return {
     platform,
@@ -1892,7 +1882,6 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
     mockUpdateServerPort,
     wslRuntime,
     ortresdForceOff,
-    ortresdDefaultOn,
   } satisfies ResolvedBuildOptions;
 });
 
@@ -4241,11 +4230,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     arch: options.arch,
     verbose: options.verbose,
   });
-  const ortresdPolicy = resolveOrtresdPolicy(
-    appVersion,
-    options.ortresdForceOff,
-    options.ortresdDefaultOn,
-  );
+  const ortresdPolicy = resolveOrtresdPolicy(options.ortresdForceOff);
   yield* Effect.log(
     `[desktop-artifact] ortresd policy: defaultOn=${ortresdPolicy.defaultOn} forceOff=${ortresdPolicy.forceOff}`,
   );
@@ -4699,12 +4684,6 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
   ortresdForceOff: Flag.Boolean("ortresd-force-off").pipe(
     Flag.withDescription(
       "Ship resources/ortresd/policy.json with forceOff=true: no env var or setting turns ortresd on in this build (env: ORTRES_DESKTOP_ORTRESD_FORCE_OFF).",
-    ),
-    Flag.optional,
-  ),
-  ortresdDefaultOn: Flag.Boolean("ortresd-default-on").pipe(
-    Flag.withDescription(
-      "Ship resources/ortresd/policy.json with defaultOn=true, as preview builds do, for a build of any version; users can still turn it off (env: ORTRES_DESKTOP_ORTRESD_DEFAULT_ON).",
     ),
     Flag.optional,
   ),
