@@ -101,7 +101,7 @@ pub(super) struct LayerTest {
     /// The one process that every session shares.
     pub(super) shared_process_key: Option<&'static str>,
     pub(super) server_settings: Option<Arc<FakeServerSettings>>,
-    pub(super) project_service: Option<Arc<FakeProjects>>,
+    pub(super) project_service: Option<Arc<dyn ProviderSessionProjects>>,
     /// Stats on a blocking thread, as the server does. Then `settle` does not wait for an open.
     pub(super) host_file_system: bool,
     pub(super) installation_gate: Option<Arc<dyn ProviderSessionInstallationGate>>,
@@ -175,7 +175,7 @@ impl LayerTest {
                 routes_alike: |left, right| left == right,
                 mcp_sessions: mcp_sessions.clone(),
                 server_settings: settings.map(|settings| settings as _),
-                project_service: projects.map(|projects| projects as _),
+                project_service: projects,
                 team_workspaces: None,
                 event_sink: hooked,
                 command_output: Arc::new(CommandOutputHub::new(HubDeps::new(
