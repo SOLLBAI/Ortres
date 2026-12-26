@@ -30,7 +30,7 @@ export const KILO_DEFAULT_CONTEXT_TOKENS = 128_000;
  */
 export const KILO_MAX_ASSUMED_CONTEXT_TOKENS = 256_000;
 /** The reply budget Kilo asks for by default, kept for models it gets a limit from Ortres. */
-export const KILO_DEFAULT_OUTPUT_TOKENS = 32_000;
+const KILO_DEFAULT_OUTPUT_TOKENS = 32_000;
 
 const MAX_LISTING_BYTES = 32 * 1024 * 1024;
 const LISTING_TIMEOUT = "30 seconds";

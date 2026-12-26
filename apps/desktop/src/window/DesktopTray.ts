@@ -35,6 +35,7 @@ class TrayCreateError extends Schema.TaggedError<TrayCreateError>()("TrayCreateE
   cause: Schema.Defect(),
 }) {}
 
+/** @public */
 export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const assets = yield* DesktopAssets.DesktopAssets;

@@ -11,7 +11,7 @@ const W = ORTRES_WORDMARK;
 const ALL_LETTERS = [...W.silver, ...W.accent].join(" ");
 const SILVER_LETTERS = W.silver.join(" ");
 const ACCENT_LETTERS = W.accent.join(" ");
-export const ORTRES_WORDMARK_VIEWBOX = `${-ORTRES_WORDMARK_PAD} ${-ORTRES_WORDMARK_PAD} ${W.width + ORTRES_WORDMARK_PAD * 2} ${W.height + ORTRES_WORDMARK_PAD * 2}`;
+const ORTRES_WORDMARK_VIEWBOX = `${-ORTRES_WORDMARK_PAD} ${-ORTRES_WORDMARK_PAD} ${W.width + ORTRES_WORDMARK_PAD * 2} ${W.height + ORTRES_WORDMARK_PAD * 2}`;
 
 function Letters({
   id,

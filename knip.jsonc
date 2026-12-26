@@ -13,6 +13,12 @@
     "apps/server/src/serverSettings.ts": ["exports"],
     "packages/shared/src/socketE2ee.ts": ["exports"],
     "packages/source-control-github/src/server/GitHubAppSignIn.ts": ["exports"],
+    // Ours, and changed by an open pull request: `openTakeover` and `providerAccessBlocked` are used
+    // in their own file only. Drop the exports and these lines once it has merged.
+    // `composerLabel`: its file's browser test fails on main, so the push hook refuses a change to it.
+    "apps/web/src/components/agentsWorkspace/ModelPicker.tsx": ["exports"],
+    "apps/web/src/components/agentsWorkspace/groupChat.ts": ["exports"],
+    "apps/web/src/components/agentsWorkspace/stoppedRecovery.ts": ["exports"],
   },
   "workspaces": {
     ".": {
@@ -23,6 +29,8 @@
         ".coderabbit.config.ts",
         ".github/scripts/thread-transfer-report.cjs",
         ".github/scripts/pr-limits.cjs",
+        // release.yml runs this inside a shell command that knip does not trace.
+        ".github/scripts/mirror-play-apk.cjs",
       ],
       "vite": { "entry": [".github/**/*.test.cjs"] },
       "vitest": { "entry": [".github/**/*.test.cjs"] },
@@ -62,6 +70,8 @@
         // Manual tools, started by path against a dev server or a recording.
         "ws-record-proxy.ts",
         "redact-fixtures.ts",
+        // Records what a server answers, for ortres-protocol's golden test.
+        "rust-protocol-fixtures.ts",
       ],
       "ignoreDependencies": ["esbuild"],
       // The `t3` npm package's files: copied into the package, never imported.
@@ -146,6 +156,8 @@
         "src/features/devices/device-stream.browser.ts!",
         "src/features/browser/preview-stream.browser.ts!",
       ],
+      // A design draft for the native client (#1457), not used by the app.
+      "ignoreFiles": ["src/store/threadsDraft.ts"],
       // Fonts are configured as asset paths; Expo autolinks the native packages.
       "ignoreDependencies": [
         "@expo-google-fonts/dm-sans",
@@ -183,8 +195,18 @@
       "includeEntryExports": true,
     },
     "packages/contracts": {
-      // The Rust schema index is exported by running this script from the package.
-      "entry": ["scripts/export-rust-schema.ts"],
+      // The Rust schema index, thread decode table and parity cases are written by running these
+      // scripts from the package.
+      "entry": [
+        "scripts/export-rust-schema.ts",
+        "scripts/export-rust-thread-decode.ts",
+        "scripts/rust-thread-decode-parity.ts",
+      ],
+    },
+    "packages/shared": {
+      "includeEntryExports": true,
+      // The trees that the Rust markdown tests compare with are written by running this script.
+      "entry": ["scripts/rust-markdown-golden.ts"],
     },
     "packages/effect-acp": {
       "includeEntryExports": true,
