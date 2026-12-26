@@ -133,6 +133,22 @@ pub fn checkpoint_capture_run(
     serde_json::from_value(run.clone()).map_err(|error| undecodable(run, Box::new(error)))
 }
 
+/// The fields of a message that the mailbox checks read. Messages decode with every field, so a
+/// missing one only fails the check.
+pub fn notification_mailbox_message(
+    message: &Value,
+) -> notification_mailbox::OrchestrationV2ConversationMessage {
+    let string = |key| optional(message, key).unwrap_or_default();
+    notification_mailbox::OrchestrationV2ConversationMessage {
+        id: string("id"),
+        run_id: optional(message, "runId"),
+        created_by: string("createdBy"),
+        creation_source: string("creationSource"),
+        notification: message.get("notification").cloned(),
+        delegated_completion: message.get("delegatedCompletion").cloned(),
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
