@@ -3,7 +3,7 @@ import { membersLinkedInWorkflow } from "@ortres/shared/teamPlanning";
 import { agentHarnessLabel } from "./agentModelLabels";
 import type { ProviderOption } from "./agentForm";
 import { shownAgentStatus } from "./heldRuns";
-import { latestTakeovers } from "./teamTaskBoard";
+import { boardTasks } from "./teamTaskBoard";
 import type {
   AgentStatus,
   TeamMemberBadge,
@@ -241,14 +241,12 @@ export function routeMention(
 export function teamTaskCount(
   members: ReadonlyArray<{ readonly id: string }>,
   tasks: ReadonlyArray<
-    Pick<WorkspaceTask, "id" | "supersedes" | "agentId"> & { readonly assignedBy?: string }
+    Pick<WorkspaceTask, "id" | "supersedes" | "agentId" | "card" | "assignedBy">
   >,
 ): number {
   const ids = new Set(members.map((agent) => agent.id));
   // The Tasks tab lists work a member was handed; the manager's own request is not a task.
-  return latestTakeovers(
-    tasks.filter((task) => task.assignedBy !== undefined && ids.has(task.agentId)),
-  ).length;
+  return boardTasks(tasks.filter((task) => ids.has(task.agentId))).length;
 }
 
 /** Folds case and Vietnamese/Latin accents so "@cong" finds "Công nhân". */

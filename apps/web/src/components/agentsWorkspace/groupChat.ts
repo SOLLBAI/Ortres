@@ -34,6 +34,7 @@ import {
 } from "./taskQueue";
 import {
   HELD_STOP_NOTICE,
+  NO_REPORT_FAILURE,
   failureKey,
   providerOutOfBalance,
   providerOutOfCapacity,
@@ -45,7 +46,13 @@ import { takePoolCards } from "./taskCards";
 import { CANCEL_TOOL, runCancels, type TeamCancel } from "./teamCancel";
 import { RETURN_TOOL, runReturns, type TeamReturn } from "./teamReturn";
 import { runTaskMark, type TeamTaskMark } from "./teamTaskMark";
-import { RULE_ADD_TOOL, runRules, teamUserRulesKey, teamUserRulesText } from "./teamUserRules";
+import {
+  RULE_CHANGE_TOOL,
+  runRules,
+  teamUserRulesKey,
+  teamUserRulesText,
+  type TeamRuleChange,
+} from "./teamUserRules";
 import { mentionedMemberIds } from "./teamChatMentions";
 import { MENTION_ALL, SEND_TOOL, runSends, type TeamSend } from "./teamSend";
 import { isGroupDeleted } from "./teamDeletion";
@@ -197,7 +204,13 @@ export function startGroupRequest(
     // startAgents adds a task unless one is running, so the handed-out task starts running here.
     tasks: state.tasks.map((task) =>
       task.id === (input.handoff?.taskId ?? input.resumesTaskId)
-        ? { ...withoutCancel(task), status: "running" as const, finishedAt: null }
+        ? {
+            ...withoutCancel(task),
+            status: "running" as const,
+            finishedAt: null,
+            // Tells another tab that this try is newer than the one it took off the board.
+            ...(task.id === input.resumesTaskId ? { startedAt: input.at } : {}),
+          }
         : task,
     ),
   };
@@ -1096,11 +1109,16 @@ export function teamStatusLines(
         {
           line: `@${agent.name} (${error === "" ? "failed, no error recorded" : error})`,
           held: memberHeldAfterFailure(state, agent),
+          silent: kind === NO_REPORT_FAILURE,
+          name: `@${agent.name}`,
         },
       ];
     });
   const failed = failedMembers.filter((entry) => !entry.held).map((entry) => entry.line);
-  const held = failedMembers.filter((entry) => entry.held).map((entry) => entry.line);
+  const silent = failedMembers.filter((entry) => entry.held && entry.silent);
+  const held = failedMembers
+    .filter((entry) => entry.held && !entry.silent)
+    .map((entry) => entry.line);
   const paused = state.agents
     .filter(
       (agent) => agent.groupId === groupId && agent.id !== managerId && agent.pausedByUser === true,
@@ -1113,6 +1131,9 @@ export function teamStatusLines(
     failed.length === 0
       ? ""
       : `Their last run stopped on an error (they are free again and can take work): ${failed.join("; ")}.`,
+    silent.length === 0
+      ? ""
+      : `Their last run ended without writing anything, so the queue gives them nothing until you hand them work with team_send: ${silent.map((entry) => entry.name).join(", ")}.`,
     held.length === 0
       ? ""
       : `Their last run failed on the model they still run, so give them no work until the user changes their model; use team_send for them only if the user says the problem is fixed: ${held.join("; ")}.`,
@@ -1139,20 +1160,26 @@ export function takeoverTurnText(input: {
   const why =
     input.failure === undefined
       ? "it may be out of quota or was cancelled"
-      : `its provider failed: ${input.failure.message.trim().slice(0, 300)}`;
+      : input.failure.class === NO_REPORT_FAILURE
+        ? "it ended its turn without writing anything"
+        : `its provider failed: ${input.failure.message.trim().slice(0, 300)}`;
   // Handing it straight back to a member on the same overloaded provider fails the same way.
   const busyProvider = providerOutOfCapacity(input.failure)
     ? [
         "The provider is overloaded or unavailable right now. Sending the task again at once will most likely fail the same way: give it to a member on another provider, or wait and tell the user.",
       ]
-    : providerOutOfBalance(input.failure)
+    : input.failure?.class === NO_REPORT_FAILURE
       ? [
-          `The account behind @${input.stoppedName}'s model has no balance left, so its runs fail until someone adds money. Do not send @${input.stoppedName} more work: give the task to a member on another account, or tell the user which account needs a top-up.`,
+          `The task is not done and its card is in Needs you. Work may exist that @${input.stoppedName} did not report, such as a branch or a pull request, so tell whoever continues to look for it first. The queue gives @${input.stoppedName} nothing until you hand it work with team_send.`,
         ]
-      : [
-          // A crashed run does not retire the member: its next hand-off starts a fresh session.
-          `@${input.stoppedName} is free again: only this run ended, and its next hand-off starts a new session. You can hand the task back to @${input.stoppedName} or to another free member.`,
-        ];
+      : providerOutOfBalance(input.failure)
+        ? [
+            `The account behind @${input.stoppedName}'s model has no balance left, so its runs fail until someone adds money. Do not send @${input.stoppedName} more work: give the task to a member on another account, or tell the user which account needs a top-up.`,
+          ]
+        : [
+            // A crashed run does not retire the member: its next hand-off starts a fresh session.
+            `@${input.stoppedName} is free again: only this run ended, and its next hand-off starts a new session. You can hand the task back to @${input.stoppedName} or to another free member.`,
+          ];
   return [
     `[@${input.stoppedName} ${input.happened ?? `stopped before finishing: ${why}`}]`,
     ...busyProvider,
@@ -1511,7 +1538,7 @@ export type SessionTurnOutcome =
       /** Where it said its task stands (team_task_status). */
       readonly mark?: TeamTaskMark;
       /** Rules it was asked to remember for the team (team_rule_add). */
-      readonly rules: ReadonlyArray<string>;
+      readonly rules: ReadonlyArray<TeamRuleChange>;
       readonly sends: ReadonlyArray<TeamSend>;
       /** A take-over turn edited files or ran a write command instead of handing the work on. */
       readonly overstepped?: true;
@@ -1528,6 +1555,9 @@ export type SessionTurnOutcome =
       readonly failure?: RunFailure;
       /** The server or the agent's process died under the run; nobody stopped it. */
       readonly processLost?: boolean;
+      /** Its card removals and rule changes; the server answered them, so the stop keeps them. */
+      readonly removals?: ReadonlyArray<QueueOp>;
+      readonly rules?: ReadonlyArray<TeamRuleChange>;
     }
   /**
    * The message waits in the session's queue. `held`: the server holds the queue (it does after
@@ -1773,7 +1803,7 @@ function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
       !SEND_TOOL.test(name) &&
       !CANCEL_TOOL.test(name) &&
       !RETURN_TOOL.test(name) &&
-      !RULE_ADD_TOOL.test(name)
+      !RULE_CHANGE_TOOL.test(name)
     ) {
       return true;
     }
@@ -1937,10 +1967,13 @@ export function sessionTurnOutcome(
       .filter((part) => part.length > 0)
       .join("\n\n");
     const failure = runFailure(view, run.id);
+    const removals = queueOps.filter((op) => op.kind === "remove");
     return {
       kind: "failed",
       status: run.status,
       text,
+      ...(removals.length === 0 ? {} : { removals }),
+      ...(rules.length === 0 ? {} : { rules }),
       ...(processLostRun(view, run) ? { processLost: true } : {}),
       ...(failure === undefined ? {} : { failure }),
     };
@@ -2583,6 +2616,7 @@ export function settleGroupRequest(
       message.visibility !== "session",
   );
   const silent = input.silent === true && input.succeeded && !askedInChat;
+  const noReport = input.failure?.class === NO_REPORT_FAILURE;
   // A member's team_send messages, each posted as its own chat message and told to whom it
   // mentions. One answering the hand-off, or naming the member who asked, is part of the report.
   // The run's last message is posted too, unless it is empty or only repeats one of them.
@@ -2804,7 +2838,8 @@ export function settleGroupRequest(
       }
       if (
         candidate.id === reportsTo &&
-        input.succeeded &&
+        // With nobody taking the work over, the asker still hears that no report came.
+        (input.succeeded || (noReport && takeOver === null)) &&
         assigned.length === 0 &&
         (!silent || reports.length > 0)
       ) {

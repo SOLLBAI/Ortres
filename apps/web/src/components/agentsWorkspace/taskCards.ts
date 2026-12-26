@@ -1,4 +1,4 @@
-import { cardReference } from "@ortres/shared/teamWork";
+import { cardReference, cardWork } from "@ortres/shared/teamWork";
 import { msg } from "gt-react";
 
 import { workSoFarText } from "./taskQueue";
@@ -157,10 +157,12 @@ function taskCardStage(tasks: ReadonlyArray<WorkspaceTask>): {
   );
   if (openIndex === -1) {
     const last = tasks.at(-1);
+    // Also a card taken back once, when someone else finished it later.
+    if (last?.status === "completed") return { stage: "done" };
     // Taken back (team_task_return): it waits in To do for someone to hand it out.
     if (last?.returned === true) return { stage: "todo" };
     if (last !== undefined && restsInWorking(last)) return { stage: "working" };
-    return { stage: last?.status === "completed" ? "done" : "needs-you" };
+    return { stage: "needs-you" };
   }
   const open = tasks[openIndex]!;
   if (waitingInQueue(open)) return { stage: "todo" };
@@ -187,6 +189,7 @@ export function boardCards(
     if (task.card === undefined || taskGroupId(state, task) !== groupId) continue;
     onCard.set(task.card, [...(onCard.get(task.card) ?? []), task]);
   }
+  for (const [number, tasks] of onCard) onCard.set(number, [...cardWork(tasks)]);
   const children = new Map<number, number[]>();
   const addChild = (parent: number | undefined, child: number) => {
     if (parent === undefined || parent === child) return;
@@ -203,7 +206,7 @@ export function boardCards(
     const { stage, reviewerId } = taskCardStage(tasks);
     out.set(number, {
       number,
-      title: tasks[0]!.title,
+      title: cardText(tasks[0]!),
       stage,
       task: tasks.at(-1)!,
       ...(reviewerId === undefined ? {} : { reviewerId }),
@@ -278,9 +281,13 @@ export function takePoolCards(
       };
     }
     // A card handed to a member before: taken over only when nobody is on it any more.
-    const onCard = tasks.filter(
-      (candidate) =>
-        candidate.card === number && !waitingInQueue(candidate) && memberIds.has(candidate.agentId),
+    const onCard = cardWork(
+      tasks.filter(
+        (candidate) =>
+          candidate.card === number &&
+          !waitingInQueue(candidate) &&
+          memberIds.has(candidate.agentId),
+      ),
     );
     const latest = onCard.at(-1);
     const first = onCard[0];

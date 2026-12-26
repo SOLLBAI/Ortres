@@ -11,6 +11,7 @@ import type { TeamCancel } from "./teamCancel";
 import type { TeamReturn } from "./teamReturn";
 import type { TeamTaskMark } from "./teamTaskMark";
 import type { TeamSend } from "./teamSend";
+import type { TeamRuleChange } from "./teamUserRules";
 import type { WorkspaceGroupRequest } from "./types";
 
 type Settle = (
@@ -23,13 +24,15 @@ type Settle = (
     status?: string;
     turnMessageId?: string;
     silent?: boolean;
+    /** Handed a task, it wrote, sent and called nothing: the task fails. */
+    noReport?: boolean;
     queueOps?: ReadonlyArray<QueueOp>;
     cancels?: ReadonlyArray<TeamCancel>;
     returns?: ReadonlyArray<TeamReturn>;
     mark?: TeamTaskMark | undefined;
     /** The run wrote and sent nothing about a task handed to it. */
     unanswered?: boolean;
-    rules?: ReadonlyArray<string>;
+    rules?: ReadonlyArray<TeamRuleChange>;
     sends?: ReadonlyArray<TeamSend>;
     overstepped?: boolean;
     stopRun?: boolean;
@@ -147,10 +150,18 @@ function GroupSessionWatcher({
       // A member that wrote and sent nothing about a task handed to it still answers whoever
       // asked, so the result is not lost; any other empty turn stays out of the chat.
       const unanswered = request.handoffTaskId !== undefined && outcome.sends.length === 0;
+      const didNothing =
+        [outcome.queueOps, outcome.cancels, outcome.returns, outcome.rules].every(
+          (calls) => calls.length === 0,
+        ) &&
+        // It said itself where the task stands.
+        outcome.mark === undefined &&
+        outcome.stopRun !== true;
       gateSettle({
         succeeded: true,
         turnMessageId: request.turnMessageId,
         silent: outcome.silent && !unanswered,
+        ...(outcome.silent && unanswered && didNothing ? { noReport: true } : {}),
         queueOps: outcome.queueOps,
         cancels: outcome.cancels,
         returns: outcome.returns,
@@ -182,6 +193,8 @@ function GroupSessionWatcher({
       worktreeBranch,
       ...(outcome.failure === undefined ? {} : { failure: outcome.failure }),
       ...(outcome.processLost === true ? { processLost: true } : {}),
+      ...(outcome.removals === undefined ? {} : { queueOps: outcome.removals }),
+      ...(outcome.rules === undefined ? {} : { rules: outcome.rules }),
     });
   }, [
     agentName,

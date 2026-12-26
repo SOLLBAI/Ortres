@@ -13,6 +13,42 @@ export function cardOfKey(key: string): number | null {
   return found === undefined ? null : Number(found);
 }
 
+/** How the app opens the turns that tell an agent of replies, of cards in To do or of a stopped run. */
+const WAKE_HEADING =
+  /^\[(?:New replies to you|Everyone you asked has replied|Nobody in the team is working|@.+ (?:stopped before finishing|(?:answered your message|mentioned you) in the team chat))/u;
+
+interface CardTask {
+  readonly title: string;
+  readonly assignedBy?: string | undefined;
+  readonly takeover?: boolean | undefined;
+}
+
+/** Whether a turn only tells its agent something (a wake, a take-over), so it is work on no card. */
+const onlyInforms = (task: CardTask): boolean =>
+  task.assignedBy === undefined && (task.takeover === true || WAKE_HEADING.test(task.title));
+
+/**
+ * The tasks on a card that decide where it stands, what it is called and who holds it. Turns that
+ * only inform their agent carry its number too, and decide only when it has no other task.
+ */
+export function cardWork<T extends CardTask>(onCard: ReadonlyArray<T>): ReadonlyArray<T> {
+  const work = onCard.filter((task) => !onlyInforms(task));
+  return work.length > 0 ? work : onCard;
+}
+
+/**
+ * The tasks that say who has a card, for taking it back or off the board. The user naming a card to
+ * the manager puts its number on the manager's own turn, which has it only when nothing else does.
+ */
+export function cardHolders<T extends CardTask & { readonly agentId: string }>(
+  onCard: ReadonlyArray<T>,
+  managerId: string | null | undefined,
+): ReadonlyArray<T> {
+  const work = cardWork(onCard);
+  const others = work.filter((task) => task.assignedBy !== undefined || task.agentId !== managerId);
+  return others.length > 0 ? others : work;
+}
+
 /** The card a task is on: its number on the board, or the card its text names. */
 function taskCardNumber(task: { readonly title: string; readonly card?: number }): number | null {
   return task.card ?? cardReference(task.title);

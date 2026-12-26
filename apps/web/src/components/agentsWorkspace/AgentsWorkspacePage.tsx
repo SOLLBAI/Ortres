@@ -106,10 +106,12 @@ import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import {
   type AgentStatus,
   type AgentsWorkspaceState,
+  type TeamRule,
   type WorkspaceAgent,
   type WorkspaceGroup,
 } from "./types";
-import { latestTakeovers } from "./teamTaskBoard";
+import { restoreRule } from "./teamUserRules";
+import { boardTasks } from "./teamTaskBoard";
 import type { WorkspaceTask } from "./types";
 import { teamAccessState, type ExecutionMode } from "./executionMode";
 import type { TeamWorkspace } from "./teamRuntimeRegistry";
@@ -1360,9 +1362,7 @@ function AgentsWorkspaceLayout({
                         tasks: gt("Tasks"),
                       },
                       taskBadge: isGroup
-                        ? latestTakeovers(
-                            conversationTasks.filter((task) => task.assignedBy !== undefined),
-                          ).length
+                        ? boardTasks(conversationTasks).length
                         : conversationTasks.length,
                     })}
                   />
@@ -1394,6 +1394,10 @@ function AgentsWorkspaceLayout({
                                       rules: (group.rules ?? []).filter(
                                         (rule) => rule.id !== ruleId,
                                       ),
+                                    })),
+                                  onRestore: (rule: TeamRule) =>
+                                    workspace.updateGroup(activeGroup.id, (group) => ({
+                                      rules: restoreRule(group.rules ?? [], rule),
                                     })),
                                 }),
                           }

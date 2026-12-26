@@ -51,6 +51,7 @@ import {
   type WorkspaceGroup,
   type WorkspaceGroupRequest,
   type WorkspaceMessage,
+  type WorkspaceTask,
   type WorkspaceViewport,
 } from "./types";
 import { enforceTeamManagers, swapManagerPlaces, teamManagerId } from "./teamManager";
@@ -145,7 +146,6 @@ import {
 import { teamWorkflowLockReasonForGroup } from "./workflowLock";
 import {
   applyQueueOps,
-  isWaitingInQueue,
   managerWakes,
   queueDispatch,
   requestsToRetry,
@@ -160,6 +160,7 @@ import {
   continuesAfterProcessLoss,
   holdInterruptedRequest,
   joinUnfinishedReply,
+  noReportFailure,
   recoveryStep,
   resumeStoppedRequest,
   shouldNudgeCutOff,
@@ -185,6 +186,7 @@ import {
   type FirstServerRead,
   managerTurnGroupIds,
   mergeTeamWorkspaceFromServer,
+  withoutRemovedTasks,
   rollbackWorkflowToServer,
   resolveWorkspaceOnLoad,
 } from "./teamWorkspaceSync";
@@ -209,7 +211,8 @@ import {
   type WorkspaceSaveScheduler,
 } from "./workspaceSave";
 import { applyTeamCancels, type TeamCancel } from "./teamCancel";
-import { addRulesFromChat } from "./teamUserRules";
+import { applyRuleChanges, type TeamRuleChange } from "./teamUserRules";
+import { keepStoppedTurnChanges } from "./stoppedTurnChanges";
 import {
   TEAM_CARD_RETURNED_REASON,
   arriveReturnedCards,
@@ -354,6 +357,8 @@ export function useAgentsWorkspace(input: {
   const initialState = useRef(state);
   /** The message lists of the last save the server confirmed; unchanged ones are not re-sent. */
   const confirmedMessages = useRef<AgentsWorkspaceState["messages"] | null>(null);
+  /** Cards taken off the board here, as they were then; the server copy can still have them. */
+  const removedTasks = useRef(new Map<string, WorkspaceTask>());
   const saveJson = useCallback(
     (snapshot: AgentsWorkspaceState) =>
       fitWorkspaceSaveJson(snapshot, confirmedMessages.current, TEAM_WORKSPACE_STATE_MAX_LENGTH),
@@ -507,7 +512,18 @@ export function useAgentsWorkspace(input: {
   const releaseTeamRef = useRef<(groupId: string) => void>(() => undefined);
   // The latest settle, for runs a manager's cancel ends from inside a settle.
   const settleGroupSessionRequestRef = useRef<
-    (requestId: string, outcome: { succeeded: boolean; text: string; status?: string }) => void
+    (
+      requestId: string,
+      outcome: {
+        succeeded: boolean;
+        text: string;
+        status?: string;
+        turnMessageId?: string;
+        failure?: RunFailure;
+        worktreePath?: string | null;
+        worktreeBranch?: string | null;
+      },
+    ) => void
   >(() => undefined);
   const deleteThread = useOrchestrationCommand(threadEnvironment.delete, {
     reportFailure: false,
@@ -834,11 +850,25 @@ export function useAgentsWorkspace(input: {
         const older = result.value.olderMessages ?? [];
         if (older.length > 0) setOlderConversations((current) => new Set([...current, ...older]));
         writeState.current((current) => {
-          const merged = mergeTeamWorkspaceFromServer(current, remote, scopeGroupIds);
+          const merged = mergeTeamWorkspaceFromServer(
+            current,
+            withoutRemovedTasks(remote, removedTasks.current),
+            scopeGroupIds,
+          );
           return reapply === undefined ? merged : reapply(merged);
         });
       }),
     [inSaveLane, input.environmentId, input.projectId],
+  );
+
+  const rememberRemovedTasks = useCallback(
+    (before: AgentsWorkspaceState, after: Pick<AgentsWorkspaceState, "tasks">) => {
+      const left = new Set(after.tasks.map((task) => task.id));
+      for (const task of before.tasks) {
+        if (!left.has(task.id)) removedTasks.current.set(task.id, task);
+      }
+    },
+    [],
   );
 
   const readServerWorkspace = useCallback(async () => {
@@ -853,7 +883,7 @@ export function useAgentsWorkspace(input: {
     const remote = parseWorkspaceState(result.value.state, input.projectId);
     if (remote === null) return null;
     serverRevision.current = result.value.revision ?? result.value.updatedAt ?? null;
-    return remote;
+    return withoutRemovedTasks(remote, removedTasks.current);
   }, [input.environmentId, input.projectId]);
 
   /**
@@ -2523,7 +2553,15 @@ export function useAgentsWorkspace(input: {
         return;
       }
       const heldKey = batchKey(groupId, agentId);
-      const held = mergeDeferredTurns(deferredTurns.current.get(heldKey) ?? []);
+      const { tasks } = stateRef.current;
+      const deferred = deferredTurns.current.get(heldKey) ?? [];
+      // A card taken off the board or back to To do meanwhile needs no one to take it over.
+      const due = deferred.filter(
+        ({ supersedesTaskId: id }) =>
+          id === undefined || tasks.some((task) => task.id === id && task.returned !== true),
+      );
+      if (due.length !== deferred.length) keepDeferredTurns(heldKey, due);
+      const held = mergeDeferredTurns(due);
       if (held !== null && !isAgentBusy(stateRef.current, agentId)) {
         keepDeferredTurns(heldKey, []);
         holdFollowUp(groupId, () => {
@@ -2628,6 +2666,7 @@ export function useAgentsWorkspace(input: {
       });
       if (result.tasks !== current.tasks) {
         const next = { ...current, tasks: result.tasks, updatedAt: nowIso() };
+        rememberRemovedTasks(current, next);
         stateRef.current = next;
         writeState.current(next);
         // Sending a card now is the user putting a team held since the app started to work.
@@ -2636,7 +2675,7 @@ export function useAgentsWorkspace(input: {
       }
       return result.notes;
     },
-    [dispatchQueue],
+    [dispatchQueue, rememberRemovedTasks],
   );
 
   // Once the server copy and Git status load, hand-offs a closed app left with no session fail.
@@ -2753,15 +2792,18 @@ export function useAgentsWorkspace(input: {
         /** The run wrote nothing, so its turn stays out of the team chat. */
         silent?: boolean;
         mark?: TeamTaskMark | undefined;
+        /** It wrote and sent nothing about a task handed to it, and may have called a tool. */
         unanswered?: boolean;
-        /** The run's team_queue_* calls. */
+        /** A member was handed the task and wrote, sent and called nothing about it. */
+        noReport?: boolean;
+        /** The run's team_queue_* calls; of a stopped run, only its removals. */
         queueOps?: ReadonlyArray<QueueOp>;
         /** The run's team_cancel calls. */
         cancels?: ReadonlyArray<TeamCancel>;
         /** The run's team_task_return calls. */
         returns?: ReadonlyArray<TeamReturn>;
-        /** Rules the run was asked to remember for the team. */
-        rules?: ReadonlyArray<string>;
+        /** Changes to the team's rules the run was asked for. */
+        rules?: ReadonlyArray<TeamRuleChange>;
         /** The run's team_send messages. */
         sends?: ReadonlyArray<TeamSend>;
         /** A take-over turn edited files or committed instead of handing the work on. */
@@ -2780,7 +2822,7 @@ export function useAgentsWorkspace(input: {
       },
       harness?: { readonly id: string; readonly label: string; readonly model: string } | null,
     ) => {
-      const current = stateRef.current;
+      let current = stateRef.current;
       if (outcome.stopRun === true) {
         const looping = (current.groupRequests ?? []).find(
           (candidate) => candidate.id === requestId && candidate.status === "running",
@@ -2824,6 +2866,24 @@ export function useAgentsWorkspace(input: {
       // An interrupted run waiting for Continue keeps waiting; the user continues or stops it.
       if (running?.interrupted !== undefined && running.stopRequested !== true) {
         if (!outcome.succeeded) return;
+      }
+      if (!outcome.succeeded && running !== undefined && running.interrupted === undefined) {
+        const removals = outcome.queueOps ?? [];
+        const rules = outcome.rules ?? [];
+        if (removals.length > 0 || rules.length > 0) {
+          const before = current;
+          current = keepStoppedTurnChanges(current, {
+            request: running,
+            removals,
+            rules,
+            at: nowIso(),
+            newId,
+          });
+          rememberRemovedTasks(before, current);
+          stateRef.current = current;
+          writeState.current(current);
+          current = stateRef.current;
+        }
       }
       // A member that stopped mid-run is first told to continue, or moved to a backup model.
       const stoppedAgent = current.agents.find((agent) => agent.id === running?.agentId);
@@ -2961,7 +3021,10 @@ export function useAgentsWorkspace(input: {
         // Its team_send messages are part of the answer ("pushed", the PR link).
         const reason = unfinishedReason({
           task: running.text,
-          reply: [outcome.text, ...(outcome.sends ?? []).map((send) => send.message)].join("\n\n"),
+          reply:
+            outcome.noReport === true
+              ? ""
+              : [outcome.text, ...(outcome.sends ?? []).map((send) => send.message)].join("\n\n"),
         });
         const shouldNudge =
           reason !== null &&
@@ -2976,6 +3039,25 @@ export function useAgentsWorkspace(input: {
           );
           return;
         }
+      }
+      // Told to continue and still silent: nobody can call that task done. After a Stop it is that
+      // stop. A manager's run just ends: after a failed one it would get no reminder (teamStandsIdle).
+      const stopAsked = running?.stopRequested === true;
+      if (
+        outcome.noReport === true &&
+        running !== undefined &&
+        (stopAsked || running.agentId !== stoppedGroup?.deputyId)
+      ) {
+        settleGroupSessionRequestRef.current(requestId, {
+          succeeded: false,
+          ...(stopAsked
+            ? { text: "", status: "interrupted", workSoFar: "" }
+            : { text: outcome.text, failure: noReportFailure(stoppedAgent?.name ?? "") }),
+          ...(outcome.turnMessageId === undefined ? {} : { turnMessageId: outcome.turnMessageId }),
+          worktreePath: outcome.worktreePath ?? null,
+          worktreeBranch: outcome.worktreeBranch ?? null,
+        });
+        return;
       }
       // The manager's team_cancel calls end those members' runs now that its turn is over. They
       // apply first, so work it cancels and queues again in one reply is not refused as running.
@@ -3039,10 +3121,10 @@ export function useAgentsWorkspace(input: {
       if (settled === cancelled.state) return;
       const next =
         outcome.succeeded && running !== undefined && (outcome.rules ?? []).length > 0
-          ? addRulesFromChat(settled, {
+          ? applyRuleChanges(settled, {
               groupId: running.groupId,
               agentId: running.agentId,
-              rules: outcome.rules ?? [],
+              changes: outcome.rules ?? [],
               at: nowIso(),
               newId,
             })
@@ -3105,25 +3187,18 @@ export function useAgentsWorkspace(input: {
           (message) => message.workflowApplied === true && !before.has(message),
         );
         const code = applied === undefined ? null : extractMermaidBlock(applied.text);
-        // Cards it just handed out or removed still wait on the server copy: they must not come
-        // back to To do and be handed out a second time. One another tab started meanwhile stays.
-        const left = new Set(next.tasks.map((task) => task.id));
-        const gone = new Set(current.tasks.flatMap((task) => (left.has(task.id) ? [] : [task.id])));
+        // Cards it just handed out or removed must not come back to be handed out a second time.
+        rememberRemovedTasks(current, next);
         refreshed = refreshFromServer(
-          (merged) => {
-            const kept = {
-              ...merged,
-              tasks: merged.tasks.filter((task) => !(gone.has(task.id) && isWaitingInQueue(task))),
-            };
-            return code !== null && teamWorkflowLockReasonForGroup(kept, request.groupId) === null
-              ? applyMermaidWorkflow(kept, {
+          (merged) =>
+            code !== null && teamWorkflowLockReasonForGroup(merged, request.groupId) === null
+              ? applyMermaidWorkflow(merged, {
                   groupId: request.groupId,
                   parentId: request.agentId,
                   code,
                   harness: harness ?? null,
                 })
-              : kept;
-          },
+              : merged,
           new Set([request.groupId]),
         );
       }
@@ -3192,6 +3267,7 @@ export function useAgentsWorkspace(input: {
       inboxOptions,
       isTeamHeld,
       refreshFromServer,
+      rememberRemovedTasks,
       keepMemberWorktree,
       passOnStoppedWork,
       readWaitingTurns,
