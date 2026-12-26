@@ -51,7 +51,7 @@ pub struct CancelDelegatedTaskInput<'a> {
 
 /// `OrchestratorV2`. Its reactions to stored events end when it is dropped.
 pub struct OrchestratorV2 {
-    orchestrator: Arc<Orchestrator>,
+    pub(super) orchestrator: Arc<Orchestrator>,
     pub(super) reactions: Reactions,
 }
 
@@ -491,3 +491,6 @@ fn stream_error(cause: EventSinkStreamError) -> OrchestratorError {
         cause: Some(cause.into()),
     }
 }
+
+#[cfg(test)]
+mod tests;

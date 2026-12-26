@@ -5,6 +5,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::ProjectionRecordField::*;
+use super::records::get_thread_records;
 use super::test_fixture::*;
 use super::*;
 use crate::control_reads::ReadCause;
@@ -253,6 +254,147 @@ fn message_filters_keep_whole_bodies() {
         ..Default::default()
     });
     assert_eq!(all_monitors.len(), 2);
+}
+
+// ProjectionStore.test.ts:3032 "reads message ordinals through their index": the order; the query
+// plans are the TypeScript statement traces'.
+#[test]
+fn reads_message_ordinals_through_their_index() {
+    let connection = database();
+    let thread_id = "thread:message-ordinals";
+    apply(&connection, "thread.created", thread_id, thread(thread_id));
+    let conversation = |name: &str, first_ordinal: u32| {
+        let run_id = format!("run:{name}");
+        let node_id = format!("node:{name}:root");
+        let user = format!("message:{name}:user");
+        let assistant = format!("message:{name}:assistant");
+        for (id, role, second) in [(&assistant, "assistant", 1), (&user, "user", 2)] {
+            let value = with(
+                message(thread_id, id, role),
+                json!({ "runId": run_id, "nodeId": node_id, "createdAt": at(second) }),
+            );
+            apply(&connection, "message.updated", thread_id, value);
+        }
+        let item = |index: u32, patch: Value| {
+            let base = turn_item(
+                thread_id,
+                &format!("item:{name}:{index}"),
+                first_ordinal + index,
+                json!({ "runId": run_id, "nodeId": node_id }),
+            );
+            apply(
+                &connection,
+                "turn-item.updated",
+                thread_id,
+                with(base, patch),
+            );
+        };
+        let prompt = json!({ "type": "user_message", "createdBy": "user",
+            "creationSource": "web", "messageId": user, "inputIntent": "turn_start",
+            "text": format!("{name} user"), "attachments": [] });
+        item(0, prompt);
+        // A message streamed over two items keeps its first ordinal.
+        for index in [1, 2] {
+            let reply = json!({ "type": "assistant_message", "messageId": assistant,
+                "text": format!("{name} assistant {index}"), "streaming": false });
+            item(index, reply);
+        }
+        let tool = json!({ "type": "dynamic_tool", "toolName": "tool", "input": {},
+            "output": { "messageId": user } });
+        item(3, tool);
+        (user, assistant)
+    };
+    let (first_user, first_assistant) = conversation("first", 1);
+    let (second_user, second_assistant) = conversation("second", 10);
+    let read = |filter: ProjectionRecordFilter| {
+        get_thread_records(&connection, thread_id, &[Messages], &filter)
+            .unwrap()
+            .messages
+    };
+    assert_eq!(
+        ids(&read(Default::default())),
+        [
+            &first_user,
+            &first_assistant,
+            &second_user,
+            &second_assistant
+        ]
+    );
+    let by_id = ProjectionRecordFilter {
+        message_ids: Some(vec![second_assistant.clone(), first_user.clone()]),
+        ..Default::default()
+    };
+    assert_eq!(ids(&read(by_id)), [&first_user, &second_assistant]);
+    let by_run = ProjectionRecordFilter {
+        message_run_ids: some(&["run:first"]),
+        ..Default::default()
+    };
+    assert_eq!(ids(&read(by_run)), [&first_user, &first_assistant]);
+    let by_role = ProjectionRecordFilter {
+        message_roles: some(&["user"]),
+        ..Default::default()
+    };
+    assert_eq!(ids(&read(by_role)), [&first_user, &second_user]);
+}
+
+// The message order of the bounded history case (`ProjectionStore.test.ts`
+// "message:bounded-sql-history"): another thread's item and items naming no message do not move it.
+#[test]
+fn selected_message_reads_order_by_the_earliest_item_of_each_message() {
+    let connection = database();
+    let thread_id = "thread:bounded-sql-history";
+    apply(&connection, "thread.created", thread_id, thread(thread_id));
+    let first = "message:bounded-sql-history:1";
+    let last = "message:bounded-sql-history:1000";
+    for (second, id) in [(1, first), (2, last)] {
+        let value = with(
+            message(thread_id, id, "user"),
+            json!({ "runId": format!("run:{id}"), "createdAt": at(second) }),
+        );
+        apply(&connection, "message.updated", thread_id, value);
+    }
+    for (suffix, item_thread, ordinal, payload) in [
+        ("first", thread_id, 10, json!({ "messageId": first })),
+        ("last", thread_id, 1000, json!({ "messageId": last })),
+        ("duplicate", thread_id, 0, json!({ "messageId": last })),
+        (
+            "other-thread",
+            "thread:bounded-sql-history:other",
+            -1,
+            json!({ "messageId": first }),
+        ),
+        ("null-id", thread_id, -2, json!({ "messageId": null })),
+        ("missing-id", thread_id, -3, json!({})),
+    ] {
+        connection
+            .execute(
+                "INSERT INTO orchestration_v2_projection_turn_items (
+                  turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+                  parent_item_id, ordinal, type, status, updated_at, payload_json
+                ) VALUES (?1, ?2, NULL, NULL, NULL, NULL, NULL, ?3, 'user_message', 'completed',
+                  ?4, ?5)",
+                rusqlite::params![suffix, item_thread, ordinal, at(0), payload.to_string()],
+            )
+            .unwrap();
+    }
+    for filter in [
+        ProjectionRecordFilter::default(),
+        ProjectionRecordFilter {
+            message_roles: some(&["user", "assistant"]),
+            ..Default::default()
+        },
+        ProjectionRecordFilter {
+            message_ids: some(&[first, last, "message:bounded-sql-history:absent"]),
+            ..Default::default()
+        },
+        ProjectionRecordFilter {
+            message_run_ids: Some(vec![format!("run:{first}"), format!("run:{last}")]),
+            ..Default::default()
+        },
+    ] {
+        let records = get_thread_records(&connection, thread_id, &[Messages], &filter).unwrap();
+        assert_eq!(ids(&records.messages), [last, first]);
+    }
 }
 
 // ProjectionStore.test.ts:4026 "record reads select subagents by id".

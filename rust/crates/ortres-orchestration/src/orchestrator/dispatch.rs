@@ -145,3 +145,6 @@ impl Orchestrator {
         self.with_thread_lock(thread_id, cascade).await
     }
 }
+
+#[cfg(test)]
+mod tests;

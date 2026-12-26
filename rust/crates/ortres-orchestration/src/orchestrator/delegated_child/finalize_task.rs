@@ -1,3 +1,5 @@
+use ortres_store::control_reads::contexts::DelegatedChildControlRecords;
+
 use crate::orchestrator::prelude::*;
 
 /// The options of `finalizeAppOwnedSubagentTask`.
@@ -12,7 +14,7 @@ impl Orchestrator {
     /// `finalizeAppOwnedSubagentTask`.
     pub(crate) async fn finalize_app_owned_subagent_task(
         &self,
-        child_controls: &Value,
+        child_controls: &DelegatedChildControlRecords,
         options: FinalizeAppOwnedSubagentTask<'_>,
     ) -> Dispatched {
         let _ = (child_controls, options);

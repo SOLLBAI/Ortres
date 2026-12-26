@@ -308,4 +308,45 @@ mod tests {
         projection.thread["worktreePath"] = json!("/tree");
         assert!(!worktree_setup_pending(&projection));
     }
+
+    /// `Orchestrator.control-reads.test.ts` "finds a run's provider turn in at most 2·(T + A) id
+    /// reads when its attempt …": the turn found. The read count is a JavaScript getter's.
+    #[test]
+    fn finds_a_runs_provider_turn_when_its_attempt_names_it() {
+        let size = 2000;
+        let run = json!({ "activeAttemptId": format!("attempt:lookup:{}", size - 1) });
+        for (name, value, finds_first_legacy) in [
+            ("names no provider turn", None, false),
+            ("names a provider turn listed twice", Some("legacy"), true),
+            ("is missing", Some("missing"), false),
+        ] {
+            let attempts = (0..size)
+                .map(|index| {
+                    let turn = value
+                        .filter(|_| index == size - 1)
+                        .map(|value| format!("provider-turn:lookup:{value}"));
+                    json!({ "id": format!("attempt:lookup:{index}"), "providerTurnId": turn })
+                })
+                .collect();
+            let provider_turns = (0..size)
+                .map(|index| {
+                    let legacy = index >= size - 2;
+                    let id = if legacy {
+                        "legacy".to_owned()
+                    } else {
+                        index.to_string()
+                    };
+                    json!({ "id": format!("provider-turn:lookup:{id}"), "ordinal": index,
+                        "runAttemptId": (!legacy).then(|| format!("attempt:lookup:{index}")) })
+                })
+                .collect();
+            let projection = ThreadRecords {
+                attempts,
+                provider_turns,
+                ..Default::default()
+            };
+            let expected = finds_first_legacy.then(|| &projection.provider_turns[size - 2]);
+            assert_eq!(provider_turn_for_run(&projection, &run), expected, "{name}");
+        }
+    }
 }

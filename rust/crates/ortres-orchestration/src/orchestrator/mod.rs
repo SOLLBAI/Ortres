@@ -1,4 +1,27 @@
 //! Ports `orchestration-v2/Orchestrator.ts`: every command that changes a thread.
+//!
+//! # WRITING-A-COMMAND
+//!
+//! A command that answers `unported(…)` is one function in one file. Port it there and leave its
+//! signature, the arm in `dispatch_once` and the frame as they are.
+//!
+//! - Start from `use crate::orchestrator::prelude::*;`. Read through `self.projection_store`, and
+//!   the services in `self.services`. The small TypeScript functions are in `helpers`, in
+//!   snake_case; look there and in `ortres-provider` before you write one.
+//! - Plan only: push to `events` with `self.emit(events, command, json!({…}))`, and to `effects`.
+//!   Never write to the store. The caller commits both with the receipt, or none of them.
+//! - To see your own events, read with `get_projection_with_pending_events`.
+//! - Change a record with `spread(record, json!({…}))`, never field by field. An absent key is
+//!   `undefined`, and `null` is `null`.
+//! - The time is `self.now()`, the ids come from `self.services.id_allocator` or `derive`.
+//! - Refuse with `dispatch_error(command, "text")`, map a failed read with `projection_error(id)`
+//!   and any other failure with `map_dispatch_error(command)`. The texts are TypeScript's.
+//! - The locks are held already, see `dispatch`. Taking one here waits for ever.
+//! - A part that belongs to another issue stays `unported(command, "tsName")`.
+//! - End your file with `#[cfg(test)] mod tests;`, and put the TypeScript cases in
+//!   `<your file>/tests.rs`. They run on `world::World`; `thread_create/tests.rs` is an example.
+//! - `world::tests` replays what Node recorded. It lists the sequences that wait for your command,
+//!   and starts to compare them once it is there: `cargo test … recorded_sequences`.
 
 #![allow(dead_code)]
 
@@ -51,6 +74,8 @@ mod thread_merge_back;
 mod thread_mutation;
 mod thread_project_adopt_folder;
 mod thread_visit;
+#[cfg(test)]
+mod world;
 
 pub use closure::Unported;
 pub use errors::{CeilingRefusal, OrchestratorError};

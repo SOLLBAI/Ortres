@@ -7,6 +7,9 @@ use serde_json::Value;
 
 pub(crate) use super::delegated_child::finalize::FinalizeAppOwnedSubagent;
 pub(crate) use super::delegated_child::finalize_task::FinalizeAppOwnedSubagentTask;
+pub(crate) use super::delegated_child::read_controls::{
+    ReadDelegatedChildControls, progress_after_turn,
+};
 pub(crate) use super::delegated_delivery::accept::AcceptDelegatedCompletionDelivery;
 pub(crate) use super::delegated_delivery::cohort::{
     DisposeAllDelegatedCompletionCohorts, DisposeDelegatedCompletionCohort,
