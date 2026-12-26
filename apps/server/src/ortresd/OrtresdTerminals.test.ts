@@ -61,15 +61,10 @@ const fakeClient = RpcTest.makeClient(OrtresdInternal.OrtresdInternalRpcs, {
   disableFatalDefects: true,
 });
 
-const ownSnapshot = { ...snapshot, label: "This server's" };
-const layerOwn = Layer.mock(TerminalManager.TerminalManager)({
-  open: () => Effect.succeed(ownSnapshot),
-});
-
 /** The manager this server uses while `client` reaches ortresd. */
 const proxyOver = Effect.fnUntraced(function* (client: OrtresdInternal.OrtresdInternal["Service"]) {
   const services = yield* Layer.build(
-    OrtresdTerminals.layerManagerProxy(() => ({}), layerOwn).pipe(
+    OrtresdTerminals.layerManagerProxy(() => ({})).pipe(
       Layer.provideMerge(OrtresdTerminals.layer),
       Layer.provide(Layer.succeed(OrtresdInternal.OrtresdInternal, client)),
       Layer.provide(PortScanner.layerTest),
@@ -153,7 +148,7 @@ it.effect("starts no shell here when ortresd does not answer, and keeps such a t
   }).pipe(Effect.scoped),
 );
 
-it.effect("the terminals stay in this server when ortresd has none", () =>
+it.effect("says why it opens no terminal without one in ortresd, and cleans up all the same", () =>
   Effect.gen(function* () {
     const client = yield* fakeClient.pipe(
       Effect.provide(
@@ -164,7 +159,20 @@ it.effect("the terminals stay in this server when ortresd has none", () =>
       ),
     );
     const { manager } = yield* proxyOver(client);
-    assert.deepStrictEqual(yield* manager.open({ ...target, cwd }), ownSnapshot);
+    const refused = yield* Effect.flip(manager.open({ ...target, cwd }));
+    assert.strictEqual(
+      refused.message,
+      "Terminals need Ortres's Rust server, which is not running here.",
+    );
+    const attached = yield* Effect.flip(
+      Stream.runDrain(manager.attachOutputStream({ ...target, cwd }, "viewer-1")),
+    );
+    assert.strictEqual(attached._tag, "TerminalsUnavailableError");
+    yield* manager.close(target);
+    assert.isFalse(yield* manager.hasActiveSubprocess({ threadId: "thread-1" }));
+    const metadata: Array<unknown> = [];
+    yield* manager.subscribeMetadata((event) => Effect.sync(() => void metadata.push(event)));
+    assert.deepStrictEqual(metadata, [{ type: "snapshot", terminals: [] }]);
   }).pipe(Effect.scoped),
 );
 

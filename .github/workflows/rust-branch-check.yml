@@ -2,11 +2,17 @@ name: Rust branch check
 
 # The Linux checks of rust-workspace.yml for a branch that has no pull request yet, so that nobody
 # has to build ortresd on their own machine. Started by hand:
-#   gh workflow run rust-branch-check.yml --ref <branch>
+#   gh workflow run rust-branch-check.yml --ref <branch>                   the whole workspace
+#   gh workflow run rust-branch-check.yml --ref <branch> -f package=<crate>  one crate, much sooner
 # A pull request still needs every job of rust-workspace.yml.
 
 on:
   workflow_dispatch:
+    inputs:
+      package:
+        description: Crate to check. Empty checks the whole workspace.
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -18,9 +24,16 @@ concurrency:
 jobs:
   # rust-cache puts the job's id in its key: this one shares the cache that main saves.
   rust-workspace:
-    name: Rust branch check
+    name: Rust branch check (${{ matrix.check }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # A lint does not hide what the tests say, and neither waits for the other.
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [lint, test]
+    env:
+      PACKAGE: ${{ inputs.package }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -44,22 +57,33 @@ jobs:
           save-if: false
 
       - name: Check formatting
+        if: ${{ matrix.check == 'lint' }}
         working-directory: rust
         run: cargo fmt --check
 
       # rust-workspace.yml gives the memory reasons for leaving ortres-types out and for building
       # the unit tests first.
       - name: Clippy
+        if: ${{ !cancelled() && matrix.check == 'lint' }}
         working-directory: rust
-        run: cargo clippy --locked --workspace --all-targets --keep-going --exclude ortres-types -- -D warnings
+        run: |
+          if [ -n "$PACKAGE" ]; then
+            cargo clippy --locked -p "$PACKAGE" --all-targets --keep-going -- -D warnings
+          else
+            cargo clippy --locked --workspace --all-targets --keep-going --exclude ortres-types -- -D warnings
+          fi
 
-      # A lint does not hide what the tests say: a round here takes minutes.
       - name: Build unit tests
-        if: ${{ !cancelled() }}
+        if: ${{ matrix.check == 'test' && inputs.package == '' }}
         working-directory: rust
         run: cargo test --locked --workspace --exclude ortres-types --bins --no-run
 
       - name: Test
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.check == 'test' }}
         working-directory: rust
-        run: cargo test --locked --workspace --exclude ortres-types --no-fail-fast
+        run: |
+          if [ -n "$PACKAGE" ]; then
+            cargo test --locked -p "$PACKAGE" --no-fail-fast
+          else
+            cargo test --locked --workspace --exclude ortres-types --no-fail-fast
+          fi
