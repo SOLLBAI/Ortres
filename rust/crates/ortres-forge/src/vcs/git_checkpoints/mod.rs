@@ -19,7 +19,11 @@ mod turn_start;
 
 use std::sync::Mutex;
 
+use ortres_shared::host_process;
+use tokio::sync::Semaphore;
+
 use crate::checkpoint_untracked_blobs::{self, UntrackedBlobs};
+use crate::vcs_process::VCS_PROCESS_CONCURRENCY;
 
 /// `VcsProcess.CHECKPOINT_CAPTURE_OPERATION`.
 const CAPTURE_OPERATION: &str = "GitVcsDriver.checkpoints.captureCheckpoint";
@@ -28,6 +32,9 @@ const WORKSPACE_FILES_MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 /// `checkpoints` of one Git driver.
 pub struct GitCheckpoints {
     git: String,
+    /// `process.platform`.
+    platform: &'static str,
+    processes: Semaphore,
     untracked_blobs: Mutex<UntrackedBlobs>,
 }
 
@@ -36,6 +43,8 @@ impl GitCheckpoints {
     pub fn new(git: &str) -> Self {
         Self {
             git: git.to_owned(),
+            platform: host_process::platform(),
+            processes: Semaphore::new(VCS_PROCESS_CONCURRENCY),
             untracked_blobs: Mutex::new(checkpoint_untracked_blobs::make(git)),
         }
     }

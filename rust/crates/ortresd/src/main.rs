@@ -1160,6 +1160,7 @@ pub(crate) use ortres_forge::server_diff_file_revisions;
 pub(crate) use ortres_forge::server_issue_tracker;
 pub(crate) use ortres_forge::server_pull_request_provider;
 pub(crate) use ortres_forge::server_secret_resolver;
+pub(crate) use ortres_forge::vcs_process;
 #[path = "service_launcher/mod.rs"]
 mod service_launcher;
 #[path = "triage/triage_prompt.rs"]

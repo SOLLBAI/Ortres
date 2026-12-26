@@ -1,25 +1,46 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// The error of a `Result` whose value has no `Debug`.
+pub fn error_of<T>(result: Result<T, serde_json::Value>) -> serde_json::Value {
+    match result {
+        Ok(_) => panic!("Git was expected to fail"),
+        Err(error) => error,
+    }
+}
 
 /// A repository in a folder of its own, removed at the end of the test.
 pub struct TestRepository {
-    folder: tempfile::TempDir,
+    path: PathBuf,
+    /// Removes it.
+    _folder: Option<tempfile::TempDir>,
 }
 
 impl TestRepository {
     /// An empty repository on `main`, without a commit.
     pub fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        Self {
+            path: Self::at(folder.path(), &[]).path,
+            _folder: Some(folder),
+        }
+    }
+
+    /// `git init <init_args>` in the folder `path`, which it makes and the test removes.
+    pub fn at(path: &Path, init_args: &[&str]) -> Self {
+        std::fs::create_dir_all(path).unwrap();
         let repository = Self {
-            folder: tempfile::tempdir().unwrap(),
+            path: path.to_owned(),
+            _folder: None,
         };
-        repository.git(&["init", "-q", "-b", "main"]);
+        repository.git(&[&["init", "-q", "-b", "main"], init_args].concat());
         repository
     }
 
     pub fn path(&self) -> &Path {
-        self.folder.path()
+        &self.path
     }
 
     pub fn cwd(&self) -> String {

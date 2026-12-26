@@ -31,6 +31,7 @@ use crate::server_source_control_provider::{
     RepositoryIdentity, RepositoryIdentityLocator, RepositoryOrigin, SourceControlProviderError,
     repository_path_from_remote_url,
 };
+use crate::vcs_process::git_env;
 use crate::vcs_status::local::userless_scp_host;
 
 const DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY: usize = 512;
@@ -43,15 +44,6 @@ pub(crate) const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) const GIT_MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 const SSH_TIMEOUT: Duration = Duration::from_secs(5);
 const SSH_MAX_OUTPUT_BYTES: usize = 64_000;
-
-pub(crate) const REPOSITORY_SELECTORS: &[&str] = &[
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_COMMON_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-];
 
 static CONFIGURED_URL: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"^remote\.(\S+)\.url ([^\r\n\x{2028}\x{2029}]+)$").ok());
@@ -169,83 +161,6 @@ pub fn process_runner() -> Run {
         }
         .boxed()
     })
-}
-
-/// `gitConfigEnv`: the variables that add one config entry after the inherited ones.
-pub(crate) fn git_config_env(
-    env: &[(OsString, OsString)],
-    key: &str,
-    value: &str,
-    platform: &str,
-) -> Vec<(OsString, OsString)> {
-    let count_keys: Vec<&OsString> = env
-        .iter()
-        .map(|(name, _)| name)
-        .filter(|name| {
-            if platform == "win32" {
-                name.to_string_lossy().to_uppercase() == "GIT_CONFIG_COUNT"
-            } else {
-                name.as_os_str() == "GIT_CONFIG_COUNT"
-            }
-        })
-        .collect();
-    let count_key = count_keys
-        .last()
-        .map_or_else(|| OsString::from("GIT_CONFIG_COUNT"), |key| (*key).clone());
-    let inherited = env
-        .iter()
-        .find(|(name, _)| *name == count_key)
-        .map(|(_, value)| value.to_string_lossy().into_owned())
-        .filter(|value| !value.is_empty());
-    let count = match inherited {
-        None => 0,
-        Some(inherited) => {
-            // Git's strtoul count syntax; leave an invalid count so Git reports it.
-            let digits = inherited.trim_start_matches([' ', '\t', '\r', '\n', '\u{b}', '\u{c}']);
-            let valid = match digits.strip_prefix('-') {
-                Some(zeros) => !zeros.is_empty() && zeros.bytes().all(|byte| byte == b'0'),
-                None => {
-                    let digits = digits.strip_prefix('+').unwrap_or(digits);
-                    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
-                }
-            };
-            if !valid {
-                return Vec::new();
-            }
-            digits.parse::<i64>().unwrap_or(i64::MAX - 1)
-        }
-    };
-    let next = OsString::from((count + 1).to_string());
-    let mut added: Vec<(OsString, OsString)> = count_keys
-        .into_iter()
-        .map(|name| (name.clone(), next.clone()))
-        .collect();
-    added.push((count_key, next));
-    added.push((format!("GIT_CONFIG_KEY_{count}").into(), key.into()));
-    added.push((format!("GIT_CONFIG_VALUE_{count}").into(), value.into()));
-    added
-}
-
-/// The server's environment without inherited repository selectors, plus
-/// `explicitBareRepositoryEnv`.
-pub(crate) fn git_env(env: &[(OsString, OsString)], platform: &str) -> Vec<(OsString, OsString)> {
-    let added = git_config_env(env, "safe.bareRepository", "explicit", platform);
-    let mut result: Vec<(OsString, OsString)> = env
-        .iter()
-        .filter(|(name, _)| {
-            let name = name.to_string_lossy();
-            let name = if platform == "win32" {
-                name.to_uppercase()
-            } else {
-                name.into_owned()
-            };
-            !REPOSITORY_SELECTORS.contains(&name.as_str())
-        })
-        .filter(|(name, _)| !added.iter().any(|(other, _)| other == name))
-        .cloned()
-        .collect();
-    result.extend(added);
-    result
 }
 
 // Local paths such as GitButler's gb-local=. would give unrelated repos the same identity.
