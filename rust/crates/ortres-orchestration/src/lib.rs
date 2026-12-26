@@ -24,6 +24,7 @@ pub mod live_stream_budget;
 pub mod model_switch;
 pub mod no_pull_request_rechecks;
 pub mod notification_mailbox;
+pub mod orchestrator;
 pub mod placeholder_thread_title;
 pub mod project_commands;
 pub mod projection_maintenance;
