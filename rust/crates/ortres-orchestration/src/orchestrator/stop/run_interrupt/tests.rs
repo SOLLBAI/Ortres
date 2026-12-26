@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use crate::orchestrator::helpers::{list, spread, text};
 use crate::orchestrator::stop::test_fixture::{
-    asked, command_item, delegated, finished, interrupt, items, native, native_thread, queued,
-    record, requests, runs, started, status, stored, task, watch, watched, working,
+    asked, command_item, delegated, finished, interrupt, items, native, native_thread, nested,
+    queued, record, requests, runs, started, status, stored, task, watch, watched, working,
 };
 use crate::orchestrator::world::{World, create, message, on};
 
@@ -415,4 +415,30 @@ async fn stopping_a_completion_wake_drops_its_siblings_too() {
     for id in ["incoming", "sibling", "next"] {
         assert_eq!(delivery(&after, id), "disposed", "{id}");
     }
+}
+
+/// The record of a nested subagent names a run, so only its item, which names none, leads to its
+/// thread.
+#[tokio::test]
+async fn a_nested_subagent_ends_by_the_item_that_it_left_open() {
+    let world = World::new().await;
+    let run = finished(&world, "a").await;
+    native_thread(&world, "native").await;
+    let root = native_thread(&world, "nested").await;
+    native(&world, &run, "reviewer", Some("native"), json!({})).await;
+    nested(&world, "native", "inner", "nested", true).await;
+    let projection = world.projection("native").await;
+    let of_run = json!({"runId": run["id"]});
+    let of_run = spread(record(&projection, "subagents", "inner"), of_run);
+    world.write(vec![stored("subagent.updated", &of_run)]).await;
+    let session = "provider-session:provider-instance:codex:shared";
+    world.sessions.set(session, &json!(null));
+
+    world.dispatch(&stop(&run, json!({}))).await.unwrap();
+    let after = world.projection("native").await;
+    assert_eq!(status(&after, "turnItems", "item:inner"), "interrupted");
+    let thread = world.projection("nested").await;
+    assert_eq!(status(&thread, "nodes", &root), "interrupted");
+    // The run had ended.
+    assert_eq!(runs(&world, "a").await, ["completed"]);
 }
