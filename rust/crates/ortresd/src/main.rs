@@ -536,6 +536,8 @@ mod usage_transcript;
 #[path = "vcs/vcs_automatic_fetch_interval.rs"]
 mod vcs_automatic_fetch_interval;
 mod vcs_branch;
+#[path = "vcs/checkpoint_store.rs"]
+mod vcs_checkpoint_store;
 #[path = "vcs/driver_registry.rs"]
 mod vcs_driver_registry;
 #[path = "vcs/vcs_project_config.rs"]

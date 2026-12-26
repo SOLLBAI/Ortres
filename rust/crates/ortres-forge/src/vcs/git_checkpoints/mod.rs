@@ -19,9 +19,13 @@ mod stage;
 mod test_repository;
 mod turn_start;
 
+use std::sync::Arc;
+
 use checkpoint_untracked_blobs::UntrackedBlobs;
+pub use clean_head::CaptureHeadInput;
 use clean_head::UnflaggedIndexes;
 use ortres_shared::host_process;
+use publish::Link;
 use tokio::sync::Semaphore;
 
 use crate::vcs_process::VCS_PROCESS_CONCURRENCY;
@@ -36,6 +40,8 @@ pub struct GitCheckpoints {
     /// `process.platform`.
     platform: &'static str,
     processes: Semaphore,
+    /// How a finished object gets its name in the repository (`FileSystem.link`).
+    link: Link,
     untracked_blobs: UntrackedBlobs,
     unflagged_indexes: UnflaggedIndexes,
     /// Milliseconds since 1970 (`Clock.currentTimeMillis`).
@@ -49,6 +55,7 @@ impl GitCheckpoints {
             git: git.to_owned(),
             platform: host_process::platform(),
             processes: Semaphore::new(VCS_PROCESS_CONCURRENCY),
+            link: Arc::new(|from, to| std::fs::hard_link(from, to)),
             untracked_blobs: UntrackedBlobs::default(),
             unflagged_indexes: UnflaggedIndexes::default(),
             now_ms: Box::new(now_ms),
@@ -71,6 +78,16 @@ pub struct CaptureInput {
     /// The checkpoint this one follows, so a turn that switched branches starts where it landed.
     pub previous_checkpoint_ref: Option<String>,
     /// Folders below `cwd` (relative, `/`-separated) that have their own checkpoints.
+    pub exclude_paths: Vec<String>,
+}
+
+/// `RestoreCheckpointInput`.
+#[derive(Debug, Clone, Default)]
+pub struct RestoreInput {
+    pub cwd: String,
+    pub checkpoint_ref: String,
+    pub fallback_to_head: bool,
+    /// Folders below `cwd` the restore leaves as they are, as in a capture.
     pub exclude_paths: Vec<String>,
 }
 

@@ -217,6 +217,11 @@ pub fn is_index_locked(stderr: &str) -> bool {
     is_match(&INDEX_LOCKED, stderr)
 }
 
+/// `Schema.Defect` of an `Error`.
+pub fn defect(message: &dyn std::fmt::Display) -> Value {
+    json!({ "name": "Error", "message": message.to_string() })
+}
+
 /// A `VcsProcessErrorContext` as the error `tag`.
 pub fn error_context(
     tag: &str,

@@ -509,7 +509,12 @@ fn describes_a_failed_exit_without_the_process_output() {
             cwd: "/repo".to_owned(),
             argument_count: Some(1),
         });
-        match exit_error(context, &output(128, "", stderr)) {
+        let error = exit_error(context, &output(128, "", stderr));
+        let tag = "VcsProcessExitError";
+        let context = vcs_process::error_context(tag, "Test.run", "git", "/repo", 1);
+        let encoded = vcs_process::exit_error(context, 128, stderr, false, None, None);
+        assert_eq!(error.encode(), encoded);
+        match error {
             VcsError::ProcessExit {
                 detail, retryable, ..
             } => (detail, retryable),
