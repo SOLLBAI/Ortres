@@ -1187,12 +1187,16 @@ mod real_terminal {
         (tokio::time::timeout(limit, work).await).expect("the terminal did not get there")
     }
 
-    /// A harness whose quiet window lasts a tenth of the real one.
+    /// A harness whose quiet window lasts a tenth of the real one. The wait for the prompt after
+    /// the command never runs out: a prompt that comes later counts as activity and keeps the
+    /// terminal open.
     fn real_harness(host: &Arc<TerminalHost>, worktree: &str, command: &str) -> Harness {
         let mut harness = harness(Terminals::default(), command);
         harness.runner.deps.terminal_manager = Arc::new(Arc::clone(host));
-        harness.runner.deps.sleep =
-            Arc::new(|duration| Box::pin(tokio::time::sleep(duration / 10)));
+        harness.runner.deps.sleep = Arc::new(|duration| match duration == SHELL_QUIET_FALLBACK {
+            true => Box::pin(tokio::time::sleep(duration / 10)),
+            false => Box::pin(std::future::pending()),
+        });
         harness.input.worktree_path = worktree.to_owned();
         harness
     }
