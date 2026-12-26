@@ -14,6 +14,8 @@ struct Program {
     path: PathBuf,
 }
 
+/// A `script` that goes on for ever loops while `$0`, its own file, is there: a failed test then
+/// leaves nothing running.
 fn program(script: &str) -> Program {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("git");
@@ -64,23 +66,25 @@ fn is_running(pid_file: &Path) -> bool {
 
 #[tokio::test]
 async fn a_dropped_run_is_gone_with_what_it_started_before_the_drop_returns() {
-    let program =
-        program("(while :; do echo x >> written; done) &\necho $! > pid.new; mv pid.new pid; wait");
+    let program = program(
+        "(while [ -e \"$0\" ]; do echo x >> written; done) &\necho $! > pid.new; mv pid.new pid; wait",
+    );
     dropped_at(ended_on_drop(program.run()), &program.file("pid")).await;
     assert!(!is_running(&program.file("pid")));
 }
 
 #[tokio::test]
 async fn a_dropped_run_has_time_to_clean_up() {
-    let program =
-        program("trap 'rm made; exit 1' TERM\n: > made; : > started\nwhile :; do sleep 0.01; done");
+    let program = program(
+        "trap 'rm made; exit 1' TERM\n: > made; : > started\nwhile [ -e \"$0\" ]; do sleep 0.01; done",
+    );
     dropped_at(ended_on_drop(program.run()), &program.file("started")).await;
     assert!(!program.file("made").exists());
 }
 
 #[tokio::test]
 async fn a_run_that_does_not_end_by_itself_is_killed() {
-    let program = program("trap '' TERM\n: > started\nwhile :; do sleep 0.01; done");
+    let program = program("trap '' TERM\n: > started\nwhile [ -e \"$0\" ]; do sleep 0.01; done");
     let mut child = ENDED_ON_DROP.sync_scope((), || {
         let cwd = program.folder.path().to_str().unwrap();
         spawn(program.path.to_str().unwrap(), &[], cwd, &[], false).unwrap()
@@ -95,7 +99,7 @@ async fn a_run_that_does_not_end_by_itself_is_killed() {
 fn leaving_something() -> Program {
     program(
         "(exec > /dev/null 2>&1; trap ': > asked' TERM; : > ready
-until [ -e go ]; do sleep 0.01; done; : > ended) &
+while [ -e \"$0\" ] && [ ! -e go ]; do sleep 0.01; done; : > ended) &
 until [ -e ready ]; do sleep 0.01; done
 echo done",
     )
@@ -127,9 +131,9 @@ async fn a_finished_run_outside_the_scope_leaves_what_it_started() {
 #[tokio::test]
 async fn a_run_that_prints_too_much_is_gone_with_what_it_started() {
     let program = program(
-        "(exec > /dev/null 2>&1; while :; do echo x >> written; done) &
+        "(exec > /dev/null 2>&1; while [ -e \"$0\" ]; do echo x >> written; done) &
 echo $! > pid.new; mv pid.new pid
-while :; do echo 0123456789; done",
+while [ -e \"$0\" ]; do echo 0123456789; done",
     );
     let run = ended_on_drop(program.collect(false)).await;
     assert!(matches!(run, Collect::OutputExceeded { .. }));
@@ -157,7 +161,7 @@ fn a_command_that_hangs_is_given_up() {
 /// Prints to `stream` for ever, a closed pipe or not.
 fn printing(stream: &str) -> Program {
     program(&format!(
-        "trap '' PIPE\necho $$ > pid.new; mv pid.new pid\nwhile :; do echo 0123456789; done >&{stream}"
+        "trap '' PIPE\necho $$ > pid.new; mv pid.new pid\nwhile [ -e \"$0\" ]; do echo 0123456789; done >&{stream}"
     ))
 }
 

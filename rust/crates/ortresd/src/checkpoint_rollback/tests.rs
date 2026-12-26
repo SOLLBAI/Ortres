@@ -1045,7 +1045,12 @@ async fn brings_back_the_checkouts_of_a_task_folder_that_storage_cleanup_removed
         let cwd = world.cwd(name);
         assert_eq!(git(cwd, &["branch", "--show-current"]), BRANCH, "{name}");
         let readme = read(&native(format!("{cwd}/README.md")));
-        assert_eq!(readme.as_deref(), Some("start\n"), "{name}");
+        // Git for Windows writes its own line ends.
+        assert_eq!(
+            readme.as_deref().map(str::trim_end),
+            Some("start"),
+            "{name}"
+        );
     }
 }
 
@@ -1098,7 +1103,7 @@ impl SlowCheckout {
         git(&project, &["branch", BRANCH]);
         let pid = started.replace('\\', "/");
         let smudge = format!(
-            "echo $$ > '{pid}.new'; mv '{pid}.new' '{pid}'; while :; do echo x >> half-way; done"
+            "echo $$ > '{pid}.new'; mv '{pid}.new' '{pid}'; while [ -e '{pid}' ]; do echo x >> half-way; done"
         );
         git(&project, &["config", "filter.slow.smudge", &smudge]);
         Self {
@@ -1139,7 +1144,8 @@ impl SlowCheckout {
         self.create().await.unwrap();
         assert_eq!(git(&self.worktree, &["branch", "--show-current"]), BRANCH);
         let slow = read(&native(format!("{}/worktree/a.slow", self.root)));
-        assert_eq!(slow.as_deref(), Some("slow\n"));
+        // Git for Windows writes its own line ends.
+        assert_eq!(slow.as_deref().map(str::trim_end), Some("slow"));
     }
 }
 
