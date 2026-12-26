@@ -1129,7 +1129,8 @@ async fn run_login_inner(
             "Could not save the Cursor sign-in. Try again.",
         ));
     }
-    if let Err(error) = (options.on_changed)(true).await {
+    let verified = or_failure(inner, "start", LOGIN_FAILED, (options.on_changed)(true)).await;
+    if let Err(error) = verified {
         if options.store.clear().await.is_err() {
             return Err(setup_error(
                 inner,
@@ -1742,6 +1743,23 @@ mod tests {
         let error = controller.logout(panics).await.unwrap_err();
         assert_eq!(error.detail, "Cursor sign-out failed. Try again.");
         assert!(!controller.is_changing_credentials());
+    }
+
+    #[tokio::test]
+    async fn a_panic_while_a_sign_in_is_verified_clears_its_key() {
+        let harness = make_harness(HarnessOverrides {
+            on_changed: Some(Arc::new(|_| {
+                async { std::panic::resume_unwind(Box::new("boom")) }.boxed()
+            })),
+            ..HarnessOverrides::default()
+        });
+        let controller = &harness.auth.controller;
+        controller.start("owner-client", None).await.unwrap();
+        wait_phase(&harness.auth, "waiting", "owner-client").await;
+        harness.complete.resolve();
+        let failed = wait_phase(&harness.auth, "failed", "owner-client").await;
+        assert_eq!(failed.message.as_deref(), Some(LOGIN_FAILED));
+        assert_eq!(harness.auth.read_api_key().await.unwrap(), None);
     }
 
     #[tokio::test(start_paused = true)]
