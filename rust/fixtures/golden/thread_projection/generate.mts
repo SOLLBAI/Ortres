@@ -1399,7 +1399,7 @@ const recordChangedHistory = (
     const sql = yield* SqlClient.SqlClient;
     for (const statement of statements) yield* sql.unsafe(statement);
     const pages: Array<{ cursor: string; page: Any }> = [];
-    let cursor: string | null = endCursor(request.threadId);
+    let cursor: string | null = request.cursor ?? endCursor(request.threadId);
     while (cursor !== null) {
       const page: Any = yield* readHistoryPage(store, request, cursor);
       const items = page.items?.map((row: Any) => row.sourceItemId);
@@ -1539,6 +1539,46 @@ const recordHistoryWorld = Effect.gen(function* () {
   Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory))),
 );
 
+// A run or an attempt that Node cannot decode, in a world of its own: the store keeps the index of
+// a thread it has read, and would answer from it.
+const recordUnreadableRuns = Effect.gen(function* () {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  yield* buildHistoryWorld(world(store));
+  const unreadableRun = (threadId: string) =>
+    `UPDATE orchestration_v2_projection_runs
+     SET payload_json = json_remove(payload_json, '$.requestedAt')
+     WHERE thread_id = '${threadId}' AND ordinal = 1`;
+  const cursorOn = (threadId: string, itemId: string) =>
+    Paging.encodeThreadHistoryCursor({
+      snapshotSequence: 0,
+      sourceThreadId: threadId,
+      sourceItemId: itemId,
+      position: 1_000_000,
+    });
+  const chat = [unreadableRun("chat")];
+  const source = [unreadableRun("hsrc")];
+  writeChangedHistory("unreadable_run", [
+    yield* recordChangedHistory(store, chat, {
+      threadId: "chat",
+      cursor: cursorOn("chat", "item-chat-30-wake"),
+    }),
+    yield* recordChangedHistory(store, chat, { threadId: "chat" }),
+    yield* recordChangedHistory(
+      store,
+      [
+        `UPDATE orchestration_v2_projection_run_attempts
+         SET payload_json = json_remove(payload_json, '$.reason')
+         WHERE thread_id = 'hwork'`,
+      ],
+      { threadId: "hwork", cursor: cursorOn("hwork", "item-hw3-cmd") },
+    ),
+    yield* recordChangedHistory(store, source, { threadId: "hf1" }),
+    yield* recordChangedHistory(store, source, { threadId: "hf2" }),
+  ]);
+}).pipe(
+  Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory))),
+);
+
 const program = Effect.gen(function* () {
   yield* recordWorld("world", buildLocalWorld, [
     ["plain", "plain"],
@@ -1636,6 +1676,7 @@ const program = Effect.gen(function* () {
     [["wire", { threadId: "wire", walk: true }]],
   );
   yield* recordHistoryWorld;
+  yield* recordUnreadableRuns;
 });
 
 Effect.runPromise(program).then(

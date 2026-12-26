@@ -104,7 +104,7 @@ pub(crate) struct Projected {
     pub(crate) value: Value,
     pub(crate) undefined_bytes: usize,
     /// The value has U+FFFD where Node's text has half an emoji.
-    by_value: bool,
+    pub(crate) by_value: bool,
 }
 
 /// The wire projection, with the `undefined` bytes of each turn item by `threadId:id`.

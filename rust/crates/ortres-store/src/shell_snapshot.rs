@@ -1127,7 +1127,8 @@ mod tests {
         }
     }
 
-    /// Recorded from Node: the column is not JSON any more, and each byte of the half is U+FFFD.
+    /// The column is not JSON any more, and each byte of the half is U+FFFD. Compared by hand with
+    /// Node's shell of this row; no fixture records it.
     #[test]
     fn a_session_error_cut_inside_an_emoji_is_shown() {
         let connection = open(WORLD);

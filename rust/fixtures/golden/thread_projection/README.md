@@ -79,6 +79,9 @@ Recorded from Node for `rust/crates/ortres-store/src/thread_projection.rs` (O49d
   `{ threadId, statements, pages }`, where `statements` change the rows of `history.sql` first and
   each page lists only the ids of its items: a row Node's decode rejects on the oldest page, and
   the longest answer that keeps a page whole next to one a byte longer.
+- `history_unreadable_run.json`: the same shape, for a run or an attempt Node's decode rejects:
+  `chat` from a cursor on an item and from one past its end, `hwork` from a cursor on an item, and
+  the forks `hf1` and `hf2`, whose source has the unreadable run.
 
 `generate.mts` writes all of them under a fixed clock; its header says how to run it.
 

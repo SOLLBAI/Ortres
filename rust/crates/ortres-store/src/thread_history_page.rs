@@ -22,7 +22,8 @@ use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, Row};
 use serde_json::{Map, Value, json};
 
-use crate::control_reads::{ControlReadError, ReadCause};
+use crate::control_reads::single_records::find_thread;
+use crate::control_reads::{ControlReadError, ReadCause, ReadSavepoint};
 use crate::payload_scalars::iso_millis;
 use crate::projection_run_payloads::{ProjectionPayload, decode_subagent_payload};
 use crate::thread_projection::{
@@ -97,23 +98,22 @@ pub struct ThreadHistoryPageRequest<'a> {
 enum Stop {
     NotFound(String),
     ReadError,
-    /// The records of this thread, which a fork may inherit from, do not decode.
-    Unreadable(String),
     HandBack,
 }
 
 type Step<T> = Result<T, Stop>;
 
-/// `getThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, workMode)`.
+/// `getThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, workMode)`, whose
+/// statements all see the same database state.
 pub fn get_thread_history_page(
     connection: &Connection,
     request: &ThreadHistoryPageRequest<'_>,
 ) -> Result<ThreadHistoryPageRead, rusqlite::Error> {
+    let _savepoint = ReadSavepoint::open(connection)?;
     Ok(match history_page(connection, request)? {
         Ok(page) => ThreadHistoryPageRead::Page(page),
         Err(Stop::NotFound(thread_id)) => ThreadHistoryPageRead::ThreadNotFound(thread_id),
         Err(Stop::ReadError) => ThreadHistoryPageRead::ReadError(request.thread_id.to_owned()),
-        Err(Stop::Unreadable(thread_id)) => ThreadHistoryPageRead::ReadError(thread_id),
         Err(Stop::HandBack) => ThreadHistoryPageRead::HandBack,
     })
 }
@@ -286,6 +286,14 @@ fn index_columns(row: &Row<'_>) -> rusqlite::Result<Option<IndexColumns>> {
     }))
 }
 
+/// Whether the thread is a run fork, which `openLocalTimeline` leaves to the whole index.
+fn inherits_rows(connection: &Connection, thread_id: &str) -> bool {
+    matches!(
+        find_thread(connection, thread_id),
+        Ok(Some(thread)) if inherited_run_fork(&thread).is_some()
+    )
+}
+
 /// `readTimelineIndex(threadId, seen, includeAttempts)`.
 fn read_timeline_index(
     connection: &Connection,
@@ -307,7 +315,12 @@ fn read_timeline_index(
         Err(ControlReadError::Read(error)) => {
             return match error.cause {
                 ReadCause::Sql(cause) => Err(cause),
-                ReadCause::Rejected => Ok(Err(Stop::Unreadable(error.thread_id))),
+                // Node's windowed read takes only columns of runs and attempts, so it can still
+                // answer a thread that inherits no rows when one of their payloads is unreadable.
+                ReadCause::Rejected if seen.is_empty() && !inherits_rows(connection, thread_id) => {
+                    Ok(Err(Stop::HandBack))
+                }
+                ReadCause::Rejected => Ok(Err(Stop::ReadError)),
                 ReadCause::HandBack => Ok(Err(Stop::HandBack)),
             };
         }
@@ -675,7 +688,8 @@ struct WireRow {
 }
 
 impl WireRow {
-    /// `projectedRowEncodedBytes`.
+    /// `projectedRowEncodedBytes`. Half an emoji is U+FFFD here, 3 bytes where Node counts the 6
+    /// of its escape, so a page of such rows can hold a row more than Node's at the very limit.
     fn encoded_bytes(&self) -> usize {
         js_json::stringify(&encoded(self))
             .map_or(0, |json| json.len())
@@ -1607,6 +1621,54 @@ mod tests {
     #[test]
     fn cuts_a_page_at_the_byte_node_cuts_it() {
         check_changed("byte_budget");
+    }
+
+    /// Node answers an ordinary thread from a window when the cursor is on an item, and fails it
+    /// when the cursor is past the end. A fork fails under its own id, not its source's.
+    #[test]
+    fn leaves_an_unreadable_run_to_node_unless_the_thread_is_a_fork() {
+        let mut answers = Vec::new();
+        for read in golden("unreadable_run").as_array().unwrap() {
+            let connection = open();
+            for statement in read["statements"].as_array().unwrap() {
+                assert_eq!(
+                    connection.execute(statement.as_str().unwrap(), []).unwrap(),
+                    1
+                );
+            }
+            let thread_id = read["threadId"].as_str().unwrap();
+            let node = &read["pages"][0];
+            let page = get_thread_history_page(
+                &connection,
+                &ThreadHistoryPageRequest {
+                    thread_id,
+                    cursor: node["cursor"].as_str().unwrap(),
+                    through_entry_id: None,
+                    conversation_only: false,
+                    work_mode: None,
+                },
+            )
+            .unwrap();
+            assert!(connection.is_autocommit());
+            let node_answers = node["page"]["error"].is_null();
+            if matches!(thread_id, "hf1" | "hf2") {
+                assert_eq!(node_output(page), node["page"].to_string());
+            } else {
+                assert_eq!(page, ThreadHistoryPageRead::HandBack);
+            }
+            answers.push((thread_id.to_owned(), node_answers));
+        }
+        assert_eq!(
+            answers,
+            [
+                ("chat", true),
+                ("chat", false),
+                ("hwork", true),
+                ("hf1", false),
+                ("hf2", false),
+            ]
+            .map(|(thread_id, answers)| (thread_id.to_owned(), answers))
+        );
     }
 
     #[test]
