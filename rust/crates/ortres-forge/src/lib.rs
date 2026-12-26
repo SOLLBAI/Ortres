@@ -197,8 +197,6 @@ pub mod forge {
     }
     pub mod source_control_definitions;
 }
-#[path = "vcs/checkpoint_untracked_blobs/mod.rs"]
-pub mod checkpoint_untracked_blobs;
 pub mod git;
 #[path = "vcs/git_checkpoints/mod.rs"]
 pub mod git_checkpoints;

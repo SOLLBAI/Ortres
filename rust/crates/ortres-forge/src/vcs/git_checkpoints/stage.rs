@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use super::Capture;
-use crate::checkpoint_untracked_blobs::Nothing;
+use super::checkpoint_untracked_blobs::Nothing;
 
 /// What a filled index tells the rest of a capture.
 pub(super) struct Staged {

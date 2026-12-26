@@ -7,7 +7,9 @@
 //! Not connected to the app: a rollback takes it as its `CheckpointStore`.
 
 mod capture;
+mod checkpoint_untracked_blobs;
 mod clean_head;
+mod file_work;
 mod publish;
 mod repository;
 mod restore;
@@ -17,9 +19,7 @@ mod stage;
 mod test_repository;
 mod turn_start;
 
-use std::sync::Mutex;
-
-use crate::checkpoint_untracked_blobs::{self, UntrackedBlobs};
+use checkpoint_untracked_blobs::UntrackedBlobs;
 
 /// `VcsProcess.CHECKPOINT_CAPTURE_OPERATION`.
 const CAPTURE_OPERATION: &str = "GitVcsDriver.checkpoints.captureCheckpoint";
@@ -28,7 +28,9 @@ const WORKSPACE_FILES_MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 /// `checkpoints` of one Git driver.
 pub struct GitCheckpoints {
     git: String,
-    untracked_blobs: Mutex<UntrackedBlobs>,
+    untracked_blobs: UntrackedBlobs,
+    /// Milliseconds since 1970 (`Clock.currentTimeMillis`).
+    now_ms: Box<dyn Fn() -> i64 + Send + Sync>,
 }
 
 impl GitCheckpoints {
@@ -36,9 +38,17 @@ impl GitCheckpoints {
     pub fn new(git: &str) -> Self {
         Self {
             git: git.to_owned(),
-            untracked_blobs: Mutex::new(checkpoint_untracked_blobs::make(git)),
+            untracked_blobs: UntrackedBlobs::default(),
+            now_ms: Box::new(now_ms),
         }
     }
+}
+
+fn now_ms() -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0, |since| {
+        i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+    })
 }
 
 /// `CaptureCheckpointInput`.
