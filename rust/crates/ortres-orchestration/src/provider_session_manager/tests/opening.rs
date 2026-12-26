@@ -4,11 +4,12 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use futures::future::BoxFuture;
 use ortres_provider::adapter_event::OrchestrationV2ProviderFailureClass;
 use ortres_provider::provider_failure_text::{ProviderFailureInput, make_provider_failure};
+use ortres_provider::server_mcp_session::McpProviderSessionConfig;
 use ortres_shared::agent_scope::{AgentScope, AgentScopeCommand, AgentScopeShape};
 
 use super::super::test_fixture::*;
@@ -269,6 +270,63 @@ async fn rejects_a_deleted_workspace_before_reusing_a_live_session_without_chang
         world.projection(thread_id).await["providerSessions"],
         before["providerSessions"]
     );
+}
+
+fn bearer_token(config: Option<McpProviderSessionConfig>) -> String {
+    let header = config.unwrap().authorization_header;
+    header.strip_prefix("Bearer ").unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn cleans_up_an_open_interrupted_mid_handshake() {
+    let handshake_started = Latch::default();
+    let hold_handshake = Arc::new(AtomicBool::new(true));
+    let world = LayerTest {
+        idle_timeout_ms: Some(60_000),
+        spawn_before_open: true,
+        before_open: Some(before_open({
+            let (started, hold) = (handshake_started.clone(), Arc::clone(&hold_handshake));
+            move |_| {
+                let holds = hold.load(Ordering::SeqCst);
+                if holds {
+                    started.open();
+                }
+                async move {
+                    if holds {
+                        std::future::pending::<()>().await;
+                    }
+                }
+            }
+        })),
+        ..LayerTest::default()
+    }
+    .build();
+    let thread_id = "thread-provider-session-manager-interrupted-open";
+    let session = world.create_thread(thread_id).await;
+    let opening = tokio::spawn(world.opening(thread_id, &session));
+    handshake_started.wait().await;
+    let token = bearer_token(world.provider.mcp_configs().pop().unwrap());
+    assert!(world.mcp_registry.resolve(&token).await.is_some());
+
+    opening.abort();
+    assert!(opening.await.is_err_and(|error| error.is_cancelled()));
+    world.manager.manager.owned.settled().await;
+
+    assert_eq!(world.provider.state().close_count, 1);
+    assert!(world.mcp_registry.resolve(&token).await.is_none());
+    assert!(world.mcp_sessions.read(thread_id).is_none());
+    assert!(world.get(&session).await.is_none());
+
+    hold_handshake.store(false, Ordering::SeqCst);
+    world.open(thread_id, &session).await;
+    let replacement = bearer_token(world.provider.mcp_configs().pop().unwrap());
+    assert_ne!(replacement, token);
+    let projection = world.projection(thread_id).await;
+    let sessions = projection["providerSessions"].as_array().unwrap();
+    assert_eq!(sessions.last().unwrap()["status"], "ready");
+
+    world.close(&session).await.unwrap();
+    assert!(world.mcp_registry.resolve(&replacement).await.is_none());
 }
 
 struct TempFolder(PathBuf);
