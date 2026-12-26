@@ -253,6 +253,68 @@ impl World {
         .await;
     }
 
+    /// Stores finished delegated `tasks` of `run`, each with the state of its delivery and its wake
+    /// policy. `told` are the tasks that `message:delivery` tells the run about.
+    pub async fn delegated(&self, run: &Value, told: &[&str], tasks: &[(&str, &str, &str)]) {
+        let delivery = (!told.is_empty())
+            .then(|| json!({"generation": 1, "messageId": "message:delivery", "taskIds": told}));
+        let cohort = json!({"disposition": "open", "nextGeneration": 2, "delivery": delivery});
+        self.set_run(run, json!({"delegatedCompletion": cohort}))
+            .await;
+        let instance_id = &run["providerInstanceId"];
+        let driver = &provider(instance_id.as_str().unwrap()).unwrap()["driver"];
+        let now = self.iso();
+        let events = tasks.iter().map(|(id, state, completion_wake)| {
+            json!({
+                "type": "subagent.updated",
+                "threadId": run["threadId"],
+                "runId": run["id"],
+                "nodeId": id,
+                "driver": driver,
+                "providerInstanceId": instance_id,
+                "payload": {
+                    "id": id,
+                    "threadId": run["threadId"],
+                    "runId": run["id"],
+                    "parentNodeId": run["rootNodeId"],
+                    "origin": "app_owned",
+                    "createdBy": "agent",
+                    "driver": driver,
+                    "providerInstanceId": instance_id,
+                    "providerThreadId": null,
+                    "childThreadId": null,
+                    "nativeTaskRef": null,
+                    "prompt": "Inspect the delivered ownership edge.",
+                    "title": null,
+                    "model": null,
+                    "completionWake": completion_wake,
+                    "completionDelivery": {"state": state, "observedByRunId": null},
+                    "status": "completed",
+                    "result": "child finished",
+                    "startedAt": now,
+                    "completedAt": now,
+                    "updatedAt": now,
+                },
+            })
+        });
+        self.write(events.collect()).await;
+    }
+
+    /// Queues `message:delivery`, which tells `run` about its finished `tasks`.
+    pub async fn delivery(&self, run: &Value, tasks: &[&str]) -> Value {
+        let fields = json!({
+            "createdBy": "agent",
+            "creationSource": "server",
+            "delegatedCompletion": {
+                "parentRunId": run["id"],
+                "generation": 1,
+                "taskIds": tasks,
+            },
+        });
+        let thread_id = text(run, "threadId").unwrap();
+        self.queued(thread_id, "delivery", fields, json!({})).await
+    }
+
     /// Stores an effect that no worker takes.
     pub async fn effect(&self, thread_id: &str, id: &str, request: Value) {
         let effect = PendingOrchestrationEffectV2 {

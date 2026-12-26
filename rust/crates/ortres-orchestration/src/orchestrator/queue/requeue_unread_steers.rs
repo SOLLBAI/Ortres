@@ -58,8 +58,30 @@ impl Orchestrator {
             )
             .await
             .map_err(projection_error(thread_id))?;
+        for steer in self.place_steers(thread_id, &projection, &unread).await? {
+            let command = steer.requeue(thread_id);
+            let requeued = self.dispatch_with_receipt_effect(&command, &[], None).await;
+            if let Err(cause) = requeued {
+                tracing::warn!(
+                    thread_id,
+                    message_id = required(steer.message, "id"),
+                    %cause,
+                    "Failed to requeue an unread steer"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The steers of `unread` to send again, in that order. Drops those that a Stop reached.
+    async fn place_steers<'a>(
+        &self,
+        thread_id: &str,
+        projection: &'a ThreadRecords,
+        unread: &'a [Value],
+    ) -> Dispatched<Vec<PlacedSteer<'a>>> {
         let mut placed = Vec::new();
-        for item in &unread {
+        for item in unread {
             let run = find(&projection.runs, text(item, "runId"));
             let message = find(&projection.messages, text(item, "messageId"))
                 .filter(|message| message["runId"] == item["runId"]);
@@ -82,23 +104,11 @@ impl Orchestrator {
                     .map_err(projection_error(thread_id))?;
                 continue;
             }
-            placed.push(self.place_steer(&projection, item, run, message).await?);
+            placed.push(self.place_steer(projection, item, run, message).await?);
         }
         // Each requeue starts the queue once it commits, so earlier places go first.
         placed.sort_by_key(|steer| (steer.after_run_ordinal, number(steer.item, "ordinal")));
-        for steer in placed {
-            let command = steer.requeue(thread_id);
-            let requeued = self.dispatch_with_receipt_effect(&command, &[], None).await;
-            if let Err(cause) = requeued {
-                tracing::warn!(
-                    thread_id,
-                    message_id = required(steer.message, "id"),
-                    %cause,
-                    "Failed to requeue an unread steer"
-                );
-            }
-        }
-        Ok(())
+        Ok(placed)
     }
 
     /// Where the queue takes the steer in. Its first steer effect recorded which runs were queued
