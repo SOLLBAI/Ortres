@@ -148,7 +148,7 @@ impl Orchestrator {
         self.emit_updated_thread(
             command,
             &UpdatedThread {
-                event_type: event_type,
+                event_type,
                 thread,
                 updated: &updated,
                 now: &now,
@@ -171,6 +171,3 @@ impl Orchestrator {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests;

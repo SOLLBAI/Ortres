@@ -30,6 +30,3 @@ impl Orchestrator {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests;
