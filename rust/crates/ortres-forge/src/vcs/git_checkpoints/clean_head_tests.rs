@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use pretty_assertions::assert_eq;
 
 use super::super::test_repository::TestRepository;
