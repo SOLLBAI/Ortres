@@ -220,7 +220,7 @@ fn write_js_json(value: &Value, output: &mut String) {
     }
 }
 
-fn bytes_of_json(value: &Value) -> usize {
+pub(crate) fn bytes_of_json(value: &Value) -> usize {
     let mut output = String::new();
     write_js_json(value, &mut output);
     output.len()

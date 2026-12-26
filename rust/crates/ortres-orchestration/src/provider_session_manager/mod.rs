@@ -28,7 +28,7 @@ mod errors;
 mod event_pump;
 mod event_subscribers;
 mod exposed_runtime;
-mod fibers;
+pub(crate) mod fibers;
 mod idle_release;
 mod inputs;
 mod linked_environments;
