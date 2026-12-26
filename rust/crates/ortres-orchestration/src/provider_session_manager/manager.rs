@@ -152,6 +152,8 @@ impl Manager {
                 "orchestration-v2.provider-session-scope-close-timeout"
             );
         }
+        // An open that finished meanwhile was not among the sessions above.
+        Arc::clone(&self).shutdown().await;
         self.release_record_retries.close().await;
     }
 

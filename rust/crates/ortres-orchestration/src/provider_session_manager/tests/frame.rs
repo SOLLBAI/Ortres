@@ -67,3 +67,34 @@ async fn a_process_that_becomes_live_during_the_memory_reading_still_counts() {
     };
     assert_eq!(live_processes, 1);
 }
+
+#[tokio::test]
+async fn a_session_that_finishes_opening_during_the_shutdown_ends_with_the_layer() {
+    let hold = Latch::default();
+    let (before_open, started, finish) = held_handshake(&hold);
+    let world = LayerTest {
+        idle_timeout_ms: Some(60_000),
+        before_open: Some(before_open),
+        ..LayerTest::default()
+    }
+    .build();
+    let first = world.create_thread("thread-1").await;
+    let second = world.create_thread("thread-2").await;
+    world.open("thread-1", &first).await;
+    hold.open();
+    let opening = tokio::spawn(world.opening("thread-2", &second));
+    started.wait().await;
+    let live = world.manager.manager.sessions.get(&first).unwrap();
+    let storing_a_request = live.request_event_permit.lock().await;
+    let closing = tokio::spawn(world.manager.close_layer());
+    settle().await;
+    finish.open();
+    opening.await.unwrap().unwrap();
+    drop(storing_a_request);
+    closing.await.unwrap();
+
+    assert_eq!(world.provider.state().close_count, 2);
+    assert!(!world.manager.is_live(&second));
+    let stored = &world.projection("thread-2").await["providerSessions"][0];
+    assert_eq!(stored["status"], "stopped");
+}
