@@ -55,6 +55,12 @@ impl<Key: Eq + Clone> KeyedLock<Key> {
     /// `withLock`: runs `effect` while holding the key's permit; the key entry is dropped even
     /// when the future is cancelled or `effect` panics.
     pub async fn with_lock<T>(&self, key: Key, effect: impl Future<Output = T>) -> T {
+        let _guard = self.lock(key).await;
+        effect.await
+    }
+
+    /// `withLock` for a holder that is not one future: the key's permit, held until the drop.
+    pub async fn lock(&self, key: Key) -> KeyedLockGuard<'_, Key> {
         let semaphore = self.acquire(&key);
         let mut guard = KeyedLockGuard {
             lock: self,
@@ -63,7 +69,7 @@ impl<Key: Eq + Clone> KeyedLock<Key> {
         };
         // The semaphore is never closed, so acquire only fails on a shutdown that cannot happen.
         guard.permit = semaphore.acquire_owned().await.ok();
-        effect.await
+        guard
     }
 
     /// `activeKeys`: keys that currently have a holder or waiter, in first-connection order.
@@ -78,7 +84,8 @@ struct LockEntry {
     users: usize,
 }
 
-struct KeyedLockGuard<'a, Key: Eq + Clone> {
+/// A held key. Dropping it is `release`.
+pub struct KeyedLockGuard<'a, Key: Eq + Clone> {
     lock: &'a KeyedLock<Key>,
     key: Key,
     permit: Option<OwnedSemaphorePermit>,

@@ -27,17 +27,19 @@ fn base64url_encode(input: &[u8]) -> String {
     out
 }
 
-pub fn checkpoint_ref_for_scope_ordinal(scope_id: &str, ordinal_within_scope: i64) -> String {
+/// `scopeRef` of `CheckpointService.ts`.
+pub fn scope_ref(scope_id: &str, name: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(scope_id.as_bytes());
     let digest = hasher.finalize();
     let hex = format!("{digest:x}");
     let scope_key = hex[..32].to_owned();
     let b64 = base64url_encode(scope_key.as_bytes());
-    format!(
-        "{}/{}/ordinal/{}",
-        CHECKPOINT_REFS_PREFIX, b64, ordinal_within_scope
-    )
+    format!("{CHECKPOINT_REFS_PREFIX}/{b64}/{name}")
+}
+
+pub fn checkpoint_ref_for_scope_ordinal(scope_id: &str, ordinal_within_scope: i64) -> String {
+    scope_ref(scope_id, &format!("ordinal/{ordinal_within_scope}"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

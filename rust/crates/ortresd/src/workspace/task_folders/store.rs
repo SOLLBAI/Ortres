@@ -1,0 +1,134 @@
+//! `findContaining` and `put` of `apps/server/src/workspace/TaskFolderStore.ts`.
+
+use std::sync::Arc;
+
+use ortres_orchestration::sql_client::SqlClient;
+use rusqlite::{Connection, params};
+use serde_json::Value;
+
+use crate::layout_command_approvals::TaskFolderError;
+use crate::project::project_service::blocking;
+use crate::task_folder::{candidates, task_folder_answer};
+use crate::workspace::workspace_folders::TaskFolder;
+use crate::workspace_paths::path_is_absolute;
+use crate::worktrees_directory::real_location;
+
+#[derive(Clone)]
+pub struct TaskFolderStore {
+    pub sql: SqlClient,
+    /// `DateTime.now`, as the row stores it.
+    pub now: Arc<dyn Fn() -> String + Send + Sync>,
+}
+
+fn failed(cause: impl ToString) -> TaskFolderError {
+    TaskFolderError {
+        operation: "read".to_owned(),
+        detail: "Could not read task folders.".to_owned(),
+        cause: Some(Value::String(cause.to_string())),
+    }
+}
+
+/// The folder in the answer of [`task_folder_answer`], which wraps it as `{ "taskFolder": … }`.
+/// No answer means that the reader is not sure what Node would read. That is an error here: a
+/// caller that took it for "no task folder" would leave out the repositories of a real one.
+fn answered(mut answer: Option<Value>) -> Result<Option<TaskFolder>, TaskFolderError> {
+    let folder = answer
+        .as_mut()
+        .and_then(|answer| answer.get_mut("taskFolder"));
+    let folder = folder.ok_or_else(|| failed("The stored task folder is not one to rely on."))?;
+    serde_json::from_value(folder.take()).map_err(failed)
+}
+
+fn put_row(
+    connection: &Connection,
+    task_folder: &TaskFolder,
+    real_root: &str,
+    created_at: &str,
+) -> Result<(), TaskFolderError> {
+    let repositories = serde_json::to_string(&task_folder.repositories).map_err(failed)?;
+    connection
+        .execute(
+            "INSERT INTO task_folders (
+               root, real_root, project_id, project_root, anchor, project_path,
+               project_is_worktree, repositories_json, created_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT (root) DO UPDATE SET
+               real_root = excluded.real_root,
+               project_path = excluded.project_path,
+               project_is_worktree = excluded.project_is_worktree,
+               repositories_json = excluded.repositories_json",
+            params![
+                task_folder.root,
+                real_root,
+                task_folder.project_id,
+                task_folder.project_root,
+                task_folder.anchor,
+                task_folder.project_path,
+                task_folder.project_is_worktree,
+                repositories,
+                created_at,
+            ],
+        )
+        .map(|_| ())
+        .map_err(failed)
+}
+
+impl TaskFolderStore {
+    /// The task folder that is, or contains, `target`.
+    pub async fn find_containing(
+        &self,
+        target: &str,
+    ) -> Result<Option<TaskFolder>, TaskFolderError> {
+        if !path_is_absolute(target) {
+            return Ok(None);
+        }
+        let named = target.to_owned();
+        let candidates = blocking(move || candidates(&named)).await;
+        let candidates =
+            candidates.ok_or_else(|| failed(format!("{target} could not be resolved.")))?;
+        let answer = self
+            .sql
+            .read(|connection| task_folder_answer(connection, &candidates))
+            .await;
+        answered(answer)
+    }
+
+    pub async fn put(&self, task_folder: &TaskFolder) -> Result<(), TaskFolderError> {
+        let root = task_folder.root.clone();
+        let real_root = blocking(move || real_location(&root)).await;
+        let created_at = (self.now)();
+        self.sql
+            .run(|connection| put_row(connection, task_folder, &real_root, &created_at))
+            .await
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod tests {
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn the_answer_is_the_inner_folder_and_a_null_one_is_none() {
+        let folder = json!({
+            "root": "/worktrees/feature",
+            "projectId": "project",
+            "projectRoot": "/project",
+            "anchor": "/project",
+            "projectPath": "/worktrees/feature/project",
+            "projectIsWorktree": true,
+            "repositories": [{
+                "repositoryPath": "/project/api",
+                "worktreePath": "/worktrees/feature/project/api",
+                "name": "api",
+            }],
+        });
+        let found = answered(Some(json!({ "taskFolder": folder }))).unwrap();
+        assert_eq!(serde_json::to_value(found).unwrap(), folder);
+        assert_eq!(answered(Some(json!({ "taskFolder": null }))), Ok(None));
+        assert!(answered(None).is_err());
+    }
+}

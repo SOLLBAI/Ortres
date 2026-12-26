@@ -22,7 +22,7 @@ use super::super::project_enrichment_service::{
 use super::super::project_favicon_resolver::ProjectFaviconResolutionError;
 use super::*;
 
-struct NoHosts;
+pub struct NoHosts;
 
 impl ChangeRequestHosts for NoHosts {
     fn parse_change_request_url(&self, _url: &str) -> Option<ChangeRequestLink> {

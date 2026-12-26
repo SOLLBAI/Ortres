@@ -63,6 +63,7 @@ fn resolve_root(root: &str) -> Option<String> {
 pub(crate) mod restore_missing_worktree;
 #[cfg(test)]
 mod runtime_policy_task_folder;
+pub(crate) mod task_folders;
 pub(crate) mod workspace_folders;
 pub(crate) mod workspace_lease;
 #[cfg(test)]
