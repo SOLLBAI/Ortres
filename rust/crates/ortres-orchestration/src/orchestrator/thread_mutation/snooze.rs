@@ -1,4 +1,7 @@
-use super::shared::{UpdatedThread, encoded_time, refuse_archived};
+use ortres_shared::date_time::date_time_make;
+use ortres_store::payload_scalars::format_iso_millis;
+
+use super::shared::{UpdatedThread, refuse_archived};
 use crate::orchestrator::prelude::*;
 
 impl Orchestrator {
@@ -17,13 +20,16 @@ impl Orchestrator {
             )
             .await?;
         let asked = required(command, "snoozedUntil");
-        // Both are in the stored form, whose text sorts as its time does.
-        let Some(snoozed_until) = encoded_time(asked).filter(|until| until.as_str() > now) else {
+        let now_millis = date_time_make(now);
+        // As numbers: the text of a year past 9999 sorts before this one's.
+        let Some(snoozed_until) = date_time_make(asked).filter(|until| Some(*until) > now_millis)
+        else {
             return Err(dispatch_error(
                 command,
                 format!("Thread {thread_id} snooze wake time {asked} is not in the future."),
             ));
         };
+        let snoozed_until = format_iso_millis(snoozed_until);
         if projection.runtime_requests.iter().any(|request| {
             text(request, "status") == Some("pending")
                 && text(request, "kind") != Some("user_input")

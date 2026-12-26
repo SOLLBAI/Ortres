@@ -186,3 +186,46 @@ async fn refuses_past_a_queued_user_message() {
 async fn snoozes_past_a_user_message_a_usage_limit_holds() {
     snoozes_with_a_queued_run("limited-user").await;
 }
+
+#[tokio::test]
+async fn compares_the_wake_time_as_a_moment_not_as_text() {
+    let world = World::new().await;
+    world.dispatch(&create("a", json!({}))).await.unwrap();
+    let fields = json!({"snoozedUntil": "9999-12-31T23:59:59-07:00"});
+    let snooze = on("a", "thread.snooze", fields);
+
+    world.dispatch(&snooze).await.unwrap();
+
+    let thread = world.thread("a").await;
+    assert_eq!(thread["snoozedUntil"], "+010000-01-01T06:59:59.000Z");
+}
+
+#[tokio::test]
+async fn refuses_to_snooze_over_a_pending_approval() {
+    let world = World::new().await;
+    world.dispatch(&create("a", json!({}))).await.unwrap();
+    world.write(vec![pending_approval(&world.iso())]).await;
+    let fields = json!({"snoozedUntil": "2099-01-01T00:00:00.000Z"});
+
+    let refused = world.refused(&on("a", "thread.snooze", fields)).await;
+
+    assert_eq!(
+        refused.cause().map(ToString::to_string),
+        Some("Thread a has a pending approval and cannot be snoozed.".to_owned())
+    );
+}
+
+fn pending_approval(now: &str) -> serde_json::Value {
+    let request = json!({
+        "id": "request:one",
+        "nodeId": "node:one",
+        "providerTurnId": null,
+        "nativeRequestRef": null,
+        "kind": "command",
+        "status": "pending",
+        "responseCapability": {"type": "message"},
+        "createdAt": now,
+        "resolvedAt": null,
+    });
+    json!({"type": "runtime-request.updated", "threadId": "a", "payload": request})
+}
