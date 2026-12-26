@@ -84,6 +84,7 @@ mod thread_merge_back;
 mod thread_mutation;
 mod thread_project_adopt_folder;
 mod thread_visit;
+mod user_facing;
 #[cfg(test)]
 mod world;
 
@@ -98,3 +99,4 @@ pub use services::{
     LiveSession, LiveSessions, OrchestratorServices, OutputSchemas, RenderAttachmentIds,
     TaskFolders,
 };
+pub use user_facing::user_facing_orchestrator_error_message;

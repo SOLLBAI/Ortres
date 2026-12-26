@@ -20,6 +20,7 @@ mod make_failed_terminal_event;
 mod run_baseline_input;
 mod touch_mcp_credential;
 
+pub(crate) use interrupt_lost_tool_calls::with_sql_errors;
 pub use interrupt_lost_tool_calls::{
     Load, RunExecutionCause, RunExecutionIngestError, RunExecutionServiceV2Error,
     RunExecutionServiceV2StartRootRunInput, RunExecutionStartError,
