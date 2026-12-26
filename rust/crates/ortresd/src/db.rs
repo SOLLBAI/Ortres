@@ -3,7 +3,7 @@
 use ortres_db::Database;
 use rusqlite::Connection;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 pub struct Store {
     path: PathBuf,
@@ -34,7 +34,7 @@ impl Store {
     /// listen line before its migrations finish, so a refused open is retried on
     /// the next call. `None` means Node answers.
     pub fn read<T>(&self, read: impl FnOnce(&Connection) -> Option<T>) -> Option<T> {
-        let mut open = self.open.lock().ok()?;
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         if open.is_none() {
             *open = Database::open(&self.path, self.migration_head).ok();
         }

@@ -406,6 +406,8 @@ async fn blocking<T: Send + 'static>(
 struct SetAside {
     worktree_path: PathBuf,
     aside: PathBuf,
+    /// The new checkout is in place, so the folder set aside goes.
+    recreated: bool,
     settled: bool,
 }
 
@@ -422,6 +424,7 @@ impl SetAside {
         Ok(Self {
             worktree_path,
             aside,
+            recreated: false,
             settled: false,
         })
     }
@@ -435,11 +438,11 @@ impl SetAside {
         std::fs::remove_dir_all(&self.aside)
     }
 
-    fn settle(&mut self, recreated: bool) {
+    fn settle(&mut self) {
         if std::mem::replace(&mut self.settled, true) {
             return;
         }
-        let settled = if recreated {
+        let settled = if self.recreated {
             std::fs::remove_dir_all(&self.aside)
         } else {
             self.put_back()
@@ -457,7 +460,7 @@ impl SetAside {
 
 impl Drop for SetAside {
     fn drop(&mut self) {
-        self.settle(false);
+        self.settle();
     }
 }
 
@@ -596,12 +599,14 @@ impl RollbackServices {
         let mut aside = SetAside::open(worktree_path).map_err(RollbackCause::from)?;
         let recreated = recreate.await;
         if recreated.is_ok() {
+            // Set here: a runtime that shuts down drops the closure without running it.
+            aside.recreated = true;
             // The folder can be large, and removing it changes nothing in the worktree.
-            let _ = tokio::task::spawn_blocking(move || aside.settle(true)).await;
+            let _ = tokio::task::spawn_blocking(move || aside.settle()).await;
         } else {
             // Not on the blocking pool: an interrupt would free the lease and the reservation
             // while the folders are still moving.
-            aside.settle(false);
+            aside.settle();
         }
         recreated.map_err(RollbackCause::Service)?;
         Ok(())

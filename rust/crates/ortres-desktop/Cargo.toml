@@ -7,7 +7,14 @@ license.workspace = true
 [dependencies]
 egui_commonmark = { version = "0.27", default-features = false, features = ["pulldown_cmark"] }
 egui_extras = { version = "0.38", default-features = false, features = ["image", "gif", "webp"] }
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "accesskit", "system_fonts"] }
+eframe = { version = "0.38", default-features = false, features = [
+  "glow",
+  "default_fonts",
+  "x11",
+  "wayland",
+  "accesskit",
+  "system_fonts",
+] }
 # Turns on the system clipboard, text and images. eframe's own `clipboard` feature adds a second
 # Linux clipboard crate for the same job.
 egui-winit = { version = "0.38", default-features = false, features = ["arboard"] }
@@ -17,7 +24,7 @@ ortres-client = { path = "../ortres-client" }
 ortres-i18n = { path = "../ortres-i18n" }
 ortres-paths = { path = "../ortres-paths" }
 ortres-shared = { path = "../ortres-shared" }
-jiff = { workspace = true, features = ["tz-system"] }
+jiff.workspace = true
 miniz_oxide = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
