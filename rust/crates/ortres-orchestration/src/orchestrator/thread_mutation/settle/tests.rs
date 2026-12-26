@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use ortres_store::shell_thread_rows::{ShellLocation, ShellRowOptions};
 use serde_json::{Value, json};
 
 use crate::orchestrator::helpers::{list, spread};
@@ -303,8 +304,27 @@ async fn settles_past_held_automatic_messages_but_keeps_a_held_user_queue() {
     assert_eq!(world.thread("a").await["settledAt"], Value::Null);
 }
 
+/// Whether the thread is among the `(threads, archivedThreads)` of the shell snapshot.
+async fn listed(world: &World, location: Option<ShellLocation>) -> (bool, bool) {
+    let options = ShellRowOptions {
+        location,
+        ..ShellRowOptions::default()
+    };
+    let snapshot = world
+        .orchestrator
+        .get_shell_snapshot(&options)
+        .await
+        .unwrap();
+    let has = |key: &str| {
+        list(&snapshot, key)
+            .iter()
+            .any(|thread| thread["id"] == "a")
+    };
+    (has("threads"), has("archivedThreads"))
+}
+
 /// "applies lifecycle commands idempotently and emits archive/removal shell deltas", without the
-/// shell snapshot that the server's RPC layer builds.
+/// `thread.removed` stream items, which `ShellStream.ts` builds and no Rust does yet.
 #[tokio::test]
 async fn applies_lifecycle_commands_idempotently() {
     let world = World::new().await;
@@ -470,10 +490,17 @@ async fn applies_lifecycle_commands_idempotently() {
         .dispatch(&on("a", "thread.archive", json!({})))
         .await
         .unwrap();
+    assert_eq!(listed(&world, None).await, (false, true));
+    let active = listed(&world, Some(ShellLocation::Active)).await;
+    assert_eq!(active, (false, false));
+    let archive = listed(&world, Some(ShellLocation::Archive)).await;
+    assert_eq!(archive, (false, true));
     world
         .dispatch(&on("a", "thread.delete", json!({})))
         .await
         .unwrap();
+    assert_eq!(listed(&world, None).await, (false, false));
+
     let thread = world.thread("a").await;
     assert_eq!(thread["title"], "Renamed");
     assert_eq!(thread["branch"], "feature/v2");

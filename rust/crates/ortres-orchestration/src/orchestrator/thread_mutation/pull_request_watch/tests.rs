@@ -325,3 +325,215 @@ async fn stores_only_the_link_a_sync_changed() {
         assert_eq!(&after[2][key], value, "{key}");
     }
 }
+
+fn snapshot(state: &str, synced_at: &str) -> Value {
+    json!({
+        "state": state,
+        "title": "Watched pull request",
+        "headBranch": "feature",
+        "baseBranch": "main",
+        "isDraft": false,
+        "updatedAt": null,
+        "syncedAt": synced_at,
+    })
+}
+
+fn link_sync(id: &str, snapshot: Value) -> Value {
+    let fields = json!({"snapshot": snapshot, "stack": null});
+    command("thread.pull-request-link.sync", id, fields)
+}
+
+/// The commands of "reports only failures after a watch that starts on $label CI".
+#[tokio::test]
+async fn a_client_start_takes_the_ci_state_of_the_links_last_sync() {
+    for (at_start, pending) in [("failing", Value::Null), ("pending", json!(true))] {
+        let world = world().await;
+        let fields = json!({"url": URL, "source": "manual"});
+        let link = command("thread.pull-request.link", "link", fields);
+        world.dispatch(&link).await.unwrap();
+        let mut read = snapshot("open", "2026-10-02T12:00:00.000Z");
+        read["checksState"] = json!(at_start);
+        world.dispatch(&link_sync("sync", read)).await.unwrap();
+
+        world.dispatch(&watch("watch", json!({}))).await.unwrap();
+
+        assert_eq!(
+            watch_of(&world).await["checksPending"],
+            pending,
+            "{at_start}"
+        );
+    }
+}
+
+/// The commands of "records when a watched PR's checks finish, unless a push cleared that during
+/// the read", with the reactor's two syncs written out.
+#[tokio::test]
+async fn a_push_clears_the_answer_about_checks() {
+    let world = world().await;
+    for number in [17, 18] {
+        let url = format!("https://github.com/pingdotgg/t3code/pull/{number}");
+        let fields = json!({"number": number, "link": {"url": url, "source": "agent"}});
+        let start = watch(&format!("start-{number}"), fields);
+        world.dispatch(&start).await.unwrap();
+    }
+    let answers = async || {
+        let links = world.shell("a").await.unwrap()["pullRequests"].clone();
+        let links = links.as_array().unwrap();
+        assert_eq!(links.len(), 2);
+        links
+            .iter()
+            .map(|link| link["watch"]["checksPending"].clone())
+            .collect::<Vec<_>>()
+    };
+    let read = async |id: &str, number: u64, changes: Value, before: Option<bool>| {
+        let links = world.shell("a").await.unwrap()["pullRequests"].clone();
+        let at = usize::from(number == 18);
+        let started = links[at]["watch"].clone();
+        let mut sync = record(id, &started, spread(&started, changes));
+        sync["number"] = json!(number);
+        if let Some(before) = before {
+            sync["checksPendingBefore"] = json!(before);
+        }
+        world.dispatch(&sync).await.unwrap();
+    };
+    for number in [17, 18] {
+        let id = format!("pending-{number}");
+        read(&id, number, json!({"checksPending": true}), None).await;
+    }
+    assert_eq!(answers().await, [json!(true), json!(true)]);
+    let reopen = |id: &str| {
+        let fields = json!({"commandId": id});
+        on("a", "thread.pull-request-watch.checks-reopen", fields)
+    };
+
+    world.dispatch(&reopen("push-pending")).await.unwrap();
+    assert_eq!(answers().await, [Value::Null, Value::Null]);
+    for number in [17, 18] {
+        let id = format!("finished-{number}");
+        read(&id, number, json!({"checksPending": false}), None).await;
+    }
+    assert_eq!(answers().await, [json!(false), json!(false)]);
+
+    world.dispatch(&reopen("push")).await.unwrap();
+    let again = world.dispatch(&reopen("push-again")).await.unwrap();
+    assert!(again.stored_events.is_empty());
+    // A read that began before the push carries the old head's answer.
+    for number in [17, 18] {
+        let id = format!("stale-{number}");
+        read(&id, number, json!({"checksPending": false}), Some(false)).await;
+    }
+    assert_eq!(answers().await, [Value::Null, Value::Null]);
+}
+
+/// The commands of "a watch that ends on the comment limit keeps what its last pass saw", with the
+/// reactor's sync that ends it written out.
+#[tokio::test]
+async fn watching_again_keeps_what_the_ended_watch_saw() {
+    let world = world().await;
+    world
+        .dispatch(&agent_watch("start", json!({})))
+        .await
+        .unwrap();
+    let started = watch_of(&world).await;
+    let told = json!({
+        "headSha": "abc1234def",
+        "passed": true,
+        "passedChecks": ["lint"],
+        "wakes": 9,
+    });
+    let told = spread(&started, told);
+    world
+        .dispatch(&record("told", &started, told.clone()))
+        .await
+        .unwrap();
+    let last = spread(&told, json!({"passed": false, "wakes": 10}));
+    let end = record("limit", &started, Value::Null);
+    let end = spread(&end, json!({"endedWatch": last}));
+    world.dispatch(&end).await.unwrap();
+    let link = world.shell("a").await.unwrap()["pullRequests"][0].clone();
+    assert!(link.get("watch").is_none());
+    assert_eq!(link["endedWatch"], last);
+
+    world.advance(600_000);
+    world
+        .dispatch(&agent_watch("again", json!({})))
+        .await
+        .unwrap();
+
+    let again = watch_of(&world).await;
+    for key in ["headSha", "passed", "passedChecks"] {
+        assert_eq!(again[key], last[key], "{key}");
+    }
+    assert_eq!(again["wakes"], 0);
+    assert_eq!(again["remarkIds"], json!([]));
+    assert_eq!(again["remarksThrough"], again["startedAt"]);
+}
+
+/// The `merged` and `closed` cases of "revalidates a pull-request wake before idle dispatch: %s";
+/// the others dispatch a notice, which is not ported yet.
+#[tokio::test]
+async fn an_outdated_wake_of_an_idle_thread_dispatches_nothing() {
+    for state in ["merged", "closed"] {
+        let world = world().await;
+        world
+            .dispatch(&agent_watch("start", json!({})))
+            .await
+            .unwrap();
+        let started = watch_of(&world).await;
+        let read = snapshot(state, "2099-10-02T12:00:00.000Z");
+        world.dispatch(&link_sync("snapshot", read)).await.unwrap();
+        let next = spread(&started, json!({"headSha": "abc123", "wakes": 1}));
+        let sync = spread(
+            &record("wake", &started, next),
+            json!({"wake": late_wake()}),
+        );
+
+        world.dispatch(&sync).await.unwrap();
+
+        assert_eq!(watch_of(&world).await["headSha"], "abc123", "{state}");
+        let projection = world.projection("a").await;
+        assert_eq!(projection["runs"], json!([]), "{state}");
+        assert_eq!(projection["messages"], json!([]), "{state}");
+    }
+}
+
+/// The commands of "keeps a pull request watch its agent started after asking to settle"; the
+/// deferred settle is `ThreadManagementService`'s.
+#[tokio::test]
+async fn an_agents_watch_stays_when_its_run_completes() {
+    let world = world().await;
+    let fields = json!({
+        "type": "message.dispatch",
+        "commandId": "send",
+        "threadId": "a",
+        "messageId": "send",
+        "text": "Settle this thread, then watch the pull request.",
+        "attachments": [],
+        "dispatchMode": {"type": "start_immediately"},
+        "createdBy": "user",
+        "creationSource": "web",
+    });
+    world.dispatch(&fields).await.unwrap();
+    let run = world.run("a", 1).await;
+    world
+        .dispatch(&agent_watch("watch", json!({})))
+        .await
+        .unwrap();
+    assert!(watch_of(&world).await.is_object());
+
+    let now = world.iso();
+    let changes = json!({"status": "completed", "startedAt": now, "completedAt": now});
+    let event = json!({
+        "type": "run.updated",
+        "threadId": "a",
+        "runId": run["id"],
+        "payload": spread(&run, changes),
+    });
+    world.write(vec![event]).await;
+
+    assert!(watch_of(&world).await.is_object());
+    assert_eq!(
+        world.shell("a").await.unwrap()["settledOverride"],
+        Value::Null
+    );
+}
