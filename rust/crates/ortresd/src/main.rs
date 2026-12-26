@@ -431,6 +431,8 @@ mod speech {
 mod checkout_cloner;
 #[path = "usage/codex_usage_history.rs"]
 mod codex_usage_history;
+#[path = "environment/direct_endpoints.rs"]
+mod direct_endpoints;
 #[path = "vcs/remove_empty_directory.rs"]
 mod remove_empty_directory;
 #[path = "environment/server_environment_label.rs"]
