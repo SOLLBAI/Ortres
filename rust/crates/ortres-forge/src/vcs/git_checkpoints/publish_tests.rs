@@ -1,5 +1,6 @@
 use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use pretty_assertions::assert_eq;
 
@@ -197,8 +198,9 @@ async fn a_drop_stops_after_the_objects_that_are_being_linked() {
         // The links go on only once the drop has asked for the end.
         move |stop| {
             let seen = stop.clone();
+            let deadline = Instant::now() + Duration::from_secs(20);
             let release = std::thread::spawn(move || {
-                while !seen.is_set() {
+                while !seen.is_set() && Instant::now() < deadline {
                     std::thread::yield_now();
                 }
                 drop(release);
