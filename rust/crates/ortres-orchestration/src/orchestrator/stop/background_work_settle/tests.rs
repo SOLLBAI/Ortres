@@ -4,9 +4,9 @@ use serde_json::{Value, json};
 
 use crate::orchestrator::helpers::{list, spread, text};
 use crate::orchestrator::stop::test_fixture::{
-    asked, command_item, delegated, finished, finished_by_claude, interrupt, items, native,
-    native_thread, nested, provider_thread, queued, record, requests, run, runs, status, stored,
-    working,
+    CODEX_SESSION, asked, command_item, delegated, finished, finished_by_claude, interrupt,
+    interrupt_on, items, native, native_thread, nested, provider_thread, queued, record, requests,
+    run, runs, status, stored, working,
 };
 use crate::orchestrator::world::{World, on};
 
@@ -545,4 +545,103 @@ async fn a_settle_leaves_the_work_of_a_newer_turn_alone() {
     assert!(late.stored_events.is_empty());
     let after = world.projection("a").await;
     assert_eq!(status(&after, "turnItems", &dev_server), "running");
+}
+
+/// Run 1 of claude and run 2 of codex are complete, on a session each, and both left a command.
+struct TwoProviders {
+    world: World,
+    /// The session, the provider thread and the command of a run.
+    claude: (String, Value, String),
+    codex: (String, Value, String),
+}
+
+async fn two_providers() -> TwoProviders {
+    let world = World::new().await;
+    let (first, claude_session) = finished_by_claude(&world).await;
+    let first_command = command_item(&world, &first, "turn:a:1").await;
+    let projection = world.projection("a").await;
+    let own = text(&first, "providerThreadId").unwrap();
+    let codex_thread = json!({
+        "id": "provider-thread:codex",
+        "driver": "codex",
+        "providerInstanceId": "codex",
+        "providerSessionId": CODEX_SESSION,
+        "nativeThreadRef": null,
+        "firstRunOrdinal": 2,
+        "lastRunOrdinal": 2,
+    });
+    let codex_thread = spread(record(&projection, "providerThreads", own), codex_thread);
+    let event = json!({
+        "type": "provider-thread.updated",
+        "threadId": "a",
+        "payload": codex_thread,
+    });
+    world.write(vec![event]).await;
+    let alive = json!({"instanceId": "codex"});
+    world.sessions.set(CODEX_SESSION, &alive);
+    let turn = Some("turn:a:2");
+    let second = run(&world, "a", 2, "provider-thread:codex", "completed", turn).await;
+    let second_command = command_item(&world, &second, "turn:a:2").await;
+    assert_ne!(claude_session, CODEX_SESSION);
+    TwoProviders {
+        world,
+        claude: (
+            claude_session,
+            first["providerThreadId"].clone(),
+            first_command,
+        ),
+        codex: (
+            CODEX_SESSION.to_owned(),
+            second["providerThreadId"].clone(),
+            second_command,
+        ),
+    }
+}
+
+/// The status of the command that each provider left, claude's first.
+async fn commands(two: &TwoProviders) -> [String; 2] {
+    let after = two.world.projection("a").await;
+    [&two.claude, &two.codex].map(|(_, _, id)| status(&after, "turnItems", id).to_owned())
+}
+
+#[tokio::test]
+async fn a_stop_asks_each_provider_on_its_own_session() {
+    let two = two_providers().await;
+    let world = &two.world;
+    let stop = on("a", "thread.stop", json!({"commandId": "stop"}));
+    world.dispatch(&stop).await.unwrap();
+    let expected = [
+        interrupt_on(&two.claude.0, &two.claude.1, "turn:a:1"),
+        interrupt_on(&two.codex.0, &two.codex.1, "turn:a:2"),
+    ];
+    assert_eq!(interrupts(world, "stop").await, expected);
+    // Codex confirms its part. Claude is alive and still has to.
+    let confirmed = settle(&two.codex.1, "turn:a:2", json!({}));
+    world.dispatch(&confirmed).await.unwrap();
+    assert_eq!(commands(&two).await, ["running", "interrupted"]);
+}
+
+#[tokio::test]
+async fn a_stop_ends_the_work_of_another_provider_whose_session_is_dead() {
+    let two = two_providers().await;
+    let world = &two.world;
+    world.sessions.set(&two.claude.0, &json!(null));
+    let stop = on("a", "thread.stop", json!({"commandId": "stop"}));
+    world.dispatch(&stop).await.unwrap();
+    let expected = [interrupt_on(&two.codex.0, &two.codex.1, "turn:a:2")];
+    assert_eq!(interrupts(world, "stop").await, expected);
+    provider_stopped(world, "stop").await;
+    assert_eq!(commands(&two).await, ["interrupted", "interrupted"]);
+}
+
+#[tokio::test]
+async fn a_stop_on_a_dead_session_leaves_another_provider_to_confirm() {
+    let two = two_providers().await;
+    let world = &two.world;
+    world.sessions.set(&two.codex.0, &json!(null));
+    let stop = on("a", "thread.stop", json!({"commandId": "stop"}));
+    world.dispatch(&stop).await.unwrap();
+    let expected = [interrupt_on(&two.claude.0, &two.claude.1, "turn:a:1")];
+    assert_eq!(interrupts(world, "stop").await, expected);
+    assert_eq!(commands(&two).await, ["running", "interrupted"]);
 }

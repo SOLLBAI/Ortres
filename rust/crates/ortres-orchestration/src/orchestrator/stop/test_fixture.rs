@@ -2,12 +2,25 @@
 
 //! What the tests of a stop start from: the states that other commands and a provider leave.
 
+use std::sync::Arc;
+
+use futures::future::BoxFuture;
+use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
+use ortres_provider::provider_adapter_input::{
+    ProviderAdapterV2EnsureThreadInput, ProviderAdapterV2InterruptInput,
+    ProviderAdapterV2RuntimeRequestResponseInput, ProviderAdapterV2SteerInput,
+    ProviderAdapterV2TurnInput,
+};
+use ortres_provider::provider_core::server_provider_adapter::*;
 use serde_json::{Value, json};
 
 use crate::effect_outbox::OrchestrationEffectRequestV2;
+use crate::event_sink::write_effect::WriteCause;
 use crate::orchestrator::closure::optional;
 use crate::orchestrator::helpers::{find, list, spread, text};
-use crate::orchestrator::world::services::provider;
+use crate::orchestrator::service;
+use crate::orchestrator::services::{LiveSession, LiveSessions, OrchestratorServices};
+use crate::orchestrator::world::services::{WorldSessions, provider};
 use crate::orchestrator::world::{World, claude, codex, create, message};
 
 /// An event that stores `record`.
@@ -79,11 +92,24 @@ pub(in crate::orchestrator) async fn requests(world: &World, command_id: &str) -
         .collect()
 }
 
-/// A `provider-turn.interrupt` of a turn on the session that the threads of codex share.
+/// The session that the threads of codex share.
+pub(in crate::orchestrator) const CODEX_SESSION: &str =
+    "provider-session:provider-instance:codex:shared";
+
+/// A `provider-turn.interrupt` of a turn on [`CODEX_SESSION`].
 pub(in crate::orchestrator) fn interrupt(provider_thread_id: &Value, turn_id: &str) -> Value {
+    interrupt_on(CODEX_SESSION, provider_thread_id, turn_id)
+}
+
+/// A `provider-turn.interrupt` of a turn on a session.
+pub(in crate::orchestrator) fn interrupt_on(
+    session_id: &str,
+    provider_thread_id: &Value,
+    turn_id: &str,
+) -> Value {
     json!({
         "type": "provider-turn.interrupt",
-        "providerSessionId": "provider-session:provider-instance:codex:shared",
+        "providerSessionId": session_id,
         "providerThreadId": provider_thread_id,
         "providerTurnId": turn_id,
     })
@@ -631,4 +657,148 @@ pub(in crate::orchestrator) async fn owes_continuation(world: &World, run: &Valu
              )"
         ))
         .await;
+}
+
+/// How a session fails, which no state of [`WorldSessions`] says.
+#[derive(Clone, Copy)]
+pub(in crate::orchestrator) enum Fault {
+    /// `providerSessions.get` fails.
+    Lookup,
+    /// Every probe of its background work fails.
+    Probe,
+}
+
+struct FaultySessions {
+    sessions: Arc<WorldSessions>,
+    session_id: String,
+    fault: Fault,
+}
+
+impl LiveSessions for FaultySessions {
+    fn get(
+        &self,
+        provider_session_id: &str,
+    ) -> BoxFuture<'static, Result<Option<LiveSession>, WriteCause>> {
+        let session = self.sessions.get(provider_session_id);
+        if provider_session_id != self.session_id {
+            return session;
+        }
+        match self.fault {
+            Fault::Lookup => Box::pin(async { Err("the lookup failed".into()) }),
+            Fault::Probe => Box::pin(async move {
+                let session = session.await?;
+                Ok(session.map(|session| Arc::new(FailedProbe(session)) as LiveSession))
+            }),
+        }
+    }
+}
+
+/// From now on, a session fails as `fault` says.
+pub(in crate::orchestrator) async fn break_session(
+    world: &mut World,
+    session_id: &str,
+    fault: Fault,
+) {
+    let sessions = FaultySessions {
+        sessions: Arc::clone(&world.sessions),
+        session_id: session_id.to_owned(),
+        fault,
+    };
+    let services = OrchestratorServices {
+        provider_sessions: Arc::new(sessions),
+        ..world.orchestrator.orchestrator.services.clone()
+    };
+    world.orchestrator = service::layer(services).await.unwrap();
+}
+
+struct FailedProbe(LiveSession);
+
+type Answer<T> = BoxFuture<'static, Result<T, ProviderAdapterV2Error>>;
+
+impl ProviderAdapterV2SessionRuntime for FailedProbe {
+    fn instance_id(&self) -> &str {
+        self.0.instance_id()
+    }
+
+    fn driver(&self) -> &str {
+        self.0.driver()
+    }
+
+    fn provider_session_id(&self) -> &str {
+        self.0.provider_session_id()
+    }
+
+    fn provider_session(&self) -> &OrchestrationV2ProviderSession {
+        self.0.provider_session()
+    }
+
+    fn events(&self) -> ProviderAdapterV2EventStream {
+        self.0.events()
+    }
+
+    fn has_pending_background_work(&self) -> Option<BoxFuture<'static, bool>> {
+        Some(Box::pin(async { panic!("the probe failed") }))
+    }
+
+    fn has_pending_background_work_for_thread(
+        &self,
+        _provider_thread: OrchestrationV2ProviderThread,
+        _options: Option<ProviderAdapterV2HasPendingBackgroundWorkForThreadOptions>,
+    ) -> Option<BoxFuture<'static, bool>> {
+        Some(Box::pin(async { panic!("the probe failed") }))
+    }
+
+    fn ensure_thread(
+        &self,
+        input: ProviderAdapterV2EnsureThreadInput,
+    ) -> Answer<OrchestrationV2ProviderThread> {
+        self.0.ensure_thread(input)
+    }
+
+    fn resume_thread(
+        &self,
+        input: ProviderAdapterV2ResumeThreadInput,
+    ) -> Answer<OrchestrationV2ProviderThread> {
+        self.0.resume_thread(input)
+    }
+
+    fn start_turn(&self, input: ProviderAdapterV2TurnInput) -> Answer<()> {
+        self.0.start_turn(input)
+    }
+
+    fn steer_turn(&self, input: ProviderAdapterV2SteerInput) -> Answer<()> {
+        self.0.steer_turn(input)
+    }
+
+    fn interrupt_turn(&self, input: ProviderAdapterV2InterruptInput) -> Answer<()> {
+        self.0.interrupt_turn(input)
+    }
+
+    fn respond_to_runtime_request(
+        &self,
+        input: ProviderAdapterV2RuntimeRequestResponseInput,
+    ) -> Answer<()> {
+        self.0.respond_to_runtime_request(input)
+    }
+
+    fn read_thread_snapshot(
+        &self,
+        input: ProviderAdapterV2ReadThreadSnapshotInput,
+    ) -> Answer<ProviderAdapterV2ThreadSnapshot> {
+        self.0.read_thread_snapshot(input)
+    }
+
+    fn rollback_thread(
+        &self,
+        input: ProviderAdapterV2RollbackThreadInput,
+    ) -> Answer<ProviderAdapterV2ThreadSnapshot> {
+        self.0.rollback_thread(input)
+    }
+
+    fn fork_thread(
+        &self,
+        input: ProviderAdapterV2ForkThreadInput,
+    ) -> Answer<OrchestrationV2ProviderThread> {
+        self.0.fork_thread(input)
+    }
 }
