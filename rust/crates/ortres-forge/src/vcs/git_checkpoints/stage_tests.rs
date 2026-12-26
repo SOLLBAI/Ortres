@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::SystemTime;
@@ -288,7 +290,7 @@ async fn keeps_the_indexed_version_of_files_it_cannot_read() {
     repository.write("secret.txt", "untracked\n");
     repository.write("untracked.txt", "new\n");
     for name in ["locked.txt", "secret.txt"] {
-        let closed = std::fs::Permissions::from_mode(0);
+        let closed = std::fs::Permissions::from_mode(0o000);
         std::fs::set_permissions(repository.path().join(name), closed).unwrap();
     }
 
@@ -451,6 +453,20 @@ async fn keeps_tracked_edits_but_excludes_new_files_in_a_project_ignored_later()
         for name in &tracked {
             assert_eq!(show(&repository, &tree, name), format!("{name} working\n"));
         }
+        // Without the recovery, which `add -A` would need here.
+        let workspace = Workspace {
+            ignored: true,
+            ..PLAIN
+        };
+        let checkpoints = checkpoints();
+        with_capture!(&checkpoints, repository.path().join("sub"), |capture| {
+            capture.read_head_into_index(false).await.unwrap();
+            capture
+                .add_staged_files_of_ignored_workspace()
+                .await
+                .unwrap();
+            assert_eq!(capture.add_files(workspace, None).await, Ok(()));
+        });
     }
 }
 
@@ -487,7 +503,9 @@ async fn an_expired_recovery_answers_the_error_of_the_first_staging() {
             repository.write(".git/runs", "");
             let error = error_of(capture.stage_files(PLAIN, recovery_timeout).await);
             assert_eq!(error, first);
-            assert!(!Path::new(&format!("{}.lock", capture.index)).exists());
+            // Git gives its lock up when it is asked to end. Windows can only kill it.
+            let lock = format!("{}.lock", capture.index);
+            assert!(cfg!(windows) || !Path::new(&lock).exists());
         }
     });
     std::fs::remove_file(repository.path().join(".git/hold")).unwrap();
@@ -526,6 +544,8 @@ enum Sparse {
     Plain,
     Flags,
     ManualSkip,
+    /// `ManualSkip` with an entry for each file that the sparse checkout leaves out.
+    FullIndex,
     Missing,
     NonConeMissing,
 }
@@ -543,7 +563,11 @@ async fn assert_sparse_captures(nested: bool, state: Sparse) {
     }
     repository.commit_all("sparse fixture");
     let set = ["sparse-checkout", "set"];
-    let cone = ["--cone", "--sparse-index", "scope/in", "elsewhere"];
+    let index = match state {
+        Sparse::FullIndex => "--no-sparse-index",
+        _ => "--sparse-index",
+    };
+    let cone = ["--cone", index, "scope/in", "elsewhere"];
     repository.git(&[&set[..], &cone].concat());
     if state == Sparse::NonConeMissing {
         let patterns = ["--no-cone", "/scope/in/", "/elsewhere/"];
@@ -556,7 +580,7 @@ async fn assert_sparse_captures(nested: bool, state: Sparse) {
         Sparse::Flags => {
             repository.git(&["update-index", "--assume-unchanged", "scope/in/delete"]);
         }
-        Sparse::ManualSkip => {
+        Sparse::ManualSkip | Sparse::FullIndex => {
             repository.git(&["update-index", "--skip-worktree", "scope/in/delete"]);
         }
         _ => {}
@@ -646,6 +670,8 @@ async fn sparse_checkpoint_preserves_two_captures_with_flags() {
 async fn sparse_checkpoint_preserves_two_captures_with_a_manual_skip() {
     assert_sparse_captures(false, Sparse::ManualSkip).await;
     assert_sparse_captures(true, Sparse::ManualSkip).await;
+    assert_sparse_captures(false, Sparse::FullIndex).await;
+    assert_sparse_captures(true, Sparse::FullIndex).await;
 }
 
 #[tokio::test]
@@ -800,27 +826,31 @@ async fn preserves_same_size_edits_with_racy_index_timestamps() {
     }
 }
 
-// The edit is made by a script that stands in for Git, which Windows cannot run.
+/// `racy.txt` is edited after the capture's Git command `step`, at the same size and time. With
+/// `flagged` the index holds a flagged entry too, so that it is written once more.
 #[cfg(unix)]
-#[tokio::test]
-async fn preserves_racy_edits_made_after_resetting_the_index() {
+async fn assert_racy_edit_after(step: &str, flagged: bool) {
     let repository = fixture();
     let index = repository.path().join(".git/index");
     repository.git(&["config", "core.trustctime", "false"]);
     repository.write("racy.txt", "before\n");
+    repository.write("flagged.txt", "original\n");
     set_time(repository.path().join("racy.txt"), moment(0));
     repository.commit_all("record racy file");
     repository.write("file.txt", "staged\n");
     repository.git(&["add", "file.txt"]);
+    if flagged {
+        repository.git(&["update-index", "--assume-unchanged", "flagged.txt"]);
+    }
     set_time(&index, moment(0));
     let original_index = user_index(&repository);
     let original_modified = modified(&index);
-    let git = repository.path().join(".git/edits-after-reset");
+    let git = repository.path().join(".git/edits-after-a-step");
     let racy = repository.path().join("racy.txt");
     let racy = racy.to_str().unwrap();
     let script = format!(
         "#!/bin/sh\ngit \"$@\"; code=$?\n\
-         case \"$*\" in *'read-tree --reset'*)\n\
+         case \"$*\" in *'{step}'*)\n\
          printf 'after!\\n' > '{racy}'; TZ=UTC touch -t 202311142213.20 '{racy}';;\n\
          esac\nexit $code\n"
     );
@@ -835,6 +865,14 @@ async fn preserves_racy_edits_made_after_resetting_the_index() {
     assert_eq!(show(&repository, &tree, "file.txt"), "staged\n");
     assert_eq!(user_index(&repository), original_index);
     assert_eq!(modified(&index), original_modified);
+}
+
+// The edit is made by a script that stands in for Git, which Windows cannot run.
+#[cfg(unix)]
+#[tokio::test]
+async fn preserves_racy_edits_made_after_resetting_the_index() {
+    assert_racy_edit_after("read-tree --reset", false).await;
+    assert_racy_edit_after("update-index -z --index-info", true).await;
 }
 
 async fn assert_two_turns(nested: bool, mode: &str) {
@@ -932,6 +970,27 @@ async fn falls_back_when_the_user_index_is_missing_or_invalid() {
         assert_eq!(show(&repository, &tree, "file.txt"), "unstaged\n");
         assert_eq!(repository.read(".git/index").as_deref(), contents);
     }
+}
+
+#[tokio::test]
+async fn a_flagged_gitlink_needs_a_new_index() {
+    let repository = fixture();
+    let commit = ["commit", "-q", "--allow-empty", "-m", "initial"];
+    repository.git(&["init", "-q", "nested"]);
+    repository.git(&[&["-C", "nested"], &commit[..]].concat());
+    repository.git(&["add", "nested"]);
+    repository.git(&["commit", "-q", "-m", "nested"]);
+    assert!(reuses_user_index(repository.path()).await);
+    repository.git(&["update-index", "--assume-unchanged", "nested"]);
+    repository.git(&[&["-C", "nested"], &commit[..]].concat());
+    let head = repository.git(&["-C", "nested", "rev-parse", "HEAD"]);
+
+    assert!(!reuses_user_index(repository.path()).await);
+    let tree = capture(repository.path()).await.unwrap();
+    assert_eq!(
+        repository.git(&["ls-tree", &tree, "--", "nested"]),
+        format!("160000 commit {}\tnested\n", head.trim()),
+    );
 }
 
 #[tokio::test]
