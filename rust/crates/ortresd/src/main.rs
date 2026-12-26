@@ -334,6 +334,8 @@ mod provider {
     pub mod model_manifest;
     #[path = "project_settings_override_sweep.rs"]
     pub mod project_settings_override_sweep;
+    #[path = "provider_auth_service.rs"]
+    pub mod provider_auth_service;
     #[path = "provider_compatibility.rs"]
     pub mod provider_compatibility;
     pub mod provider_credential_store;
