@@ -57,10 +57,15 @@ struct Running {
 
 impl Running {
     /// Lets a run that is cut off end by itself: on SIGPIPE git gives its locks up, and killed it
-    /// leaves `index.lock`, which stops every later checkout. The drop kills one that goes on.
+    /// leaves `index.lock`, which stops every later checkout. One that writes nothing more sees no
+    /// closed stream, so it is told. The drop kills one that goes on.
     async fn close_streams(&mut self) {
         drop(self.child.stdout.take());
         drop(self.child.stderr.take());
+        #[cfg(unix)]
+        if let Some(Group(run)) = self.child.id().and_then(Group::led_by) {
+            let _ = rustix::process::kill_process(run, rustix::process::Signal::TERM);
+        }
         let _ = tokio::time::timeout(END_GRACE, self.child.wait()).await;
     }
 

@@ -158,29 +158,32 @@ fn a_command_that_hangs_is_given_up() {
     assert!(started.elapsed() < limit);
 }
 
-/// Prints to `stream` for ever, and does `closed` when nothing reads it any more.
-fn printing(stream: &str, closed: &str) -> Program {
+/// Prints more than the limit to `stream`, then does `next` again and again. `told` is what it does
+/// when nothing reads it any more, or when it is told to end.
+fn printing(stream: &str, next: &str, told: &str) -> Program {
     program(&format!(
-        "trap '{closed}' PIPE\n: > made; echo $$ > pid.new; mv pid.new pid
-while [ -e \"$0\" ]; do echo 0123456789; done >&{stream}"
+        "trap '{told}' PIPE TERM\n: > made; echo $$ > pid.new; mv pid.new pid
+printf %02000d 0 >&{stream}\nwhile [ -e \"$0\" ]; do {next}; done >&{stream}"
     ))
 }
 
 #[tokio::test]
 async fn a_run_outside_the_scope_that_prints_too_much_cleans_up_before_the_answer() {
-    for stream in ["1", "2"] {
-        let program = printing(stream, "rm made; exit 1");
+    for (stream, next) in [("1", "echo x"), ("2", "echo x"), ("2", "sleep 0.01")] {
+        let program = printing(stream, next, "rm made; exit 1");
+        let started = Instant::now();
         let Collect::OutputExceeded { observed } = program.collect(false).await else {
             panic!("stream {stream} is over the limit");
         };
         assert!(observed > 1_000, "{observed}");
-        assert!(!program.file("made").exists(), "{stream}");
+        assert!(!program.file("made").exists(), "{stream}, {next}");
+        assert!(started.elapsed() < END_GRACE / 2, "{stream}, {next}");
     }
 }
 
 #[tokio::test]
-async fn a_run_outside_the_scope_that_goes_on_printing_is_killed_after_the_grace_time() {
-    let program = printing("1", "");
+async fn a_run_outside_the_scope_that_does_not_end_is_killed_after_the_grace_time() {
+    let program = printing("1", "echo x", "");
     // The clock jumps to the next deadline as soon as nothing else is left to do.
     tokio::time::pause();
     let started = tokio::time::Instant::now();

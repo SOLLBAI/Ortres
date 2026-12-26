@@ -119,6 +119,18 @@ impl HalfMade {
         self.kept.store(true, Ordering::Relaxed);
     }
 
+    /// Whether `git worktree add` is at its post-checkout hook. Git holds `locked` until the files
+    /// are there. A sparse checkout has no `index` at first, and then a `config.worktree`.
+    fn is_at_the_hook(&self) -> bool {
+        std::fs::read_to_string(self.path.join(".git")).is_ok_and(|link| {
+            let admin = link.trim_end().strip_prefix("gitdir: ");
+            admin.is_some_and(|admin| {
+                let has = |name: &str| self.path.join(admin).join(name).exists();
+                has("index") && !has("locked") && !has("config.worktree")
+            })
+        })
+    }
+
     /// An empty folder that was there is emptied, not removed: it can be the cwd of a terminal.
     /// `git worktree add` does remove it on SIGTERM, so it stays only if Git left it.
     fn take_away(&self) -> std::io::Result<()> {
@@ -143,6 +155,7 @@ impl HalfMade {
 impl Drop for HalfMade {
     fn drop(&mut self) {
         if !*self.kept.get_mut()
+            && !self.is_at_the_hook()
             && let Err(error) = self.take_away()
             && error.kind() != ErrorKind::NotFound
         {

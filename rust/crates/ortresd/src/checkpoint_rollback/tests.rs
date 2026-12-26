@@ -1170,21 +1170,34 @@ async fn a_sparse_checkout_dropped_between_its_steps_leaves_no_folder_that_looks
     assert_eq!(read(&left_out), None);
 }
 
-/// Holds the first step after the checkout. The program is a shell script, which Windows does not
-/// run as `git`.
+/// Drops a checkout into `<root>/worktree` once `<root>/after` exists, which is after its files.
+async fn dropped_after_its_files(service: &RollbackGitWorkflow, root: &str) {
+    let path = |relative: &str| native(format!("{root}/{relative}"));
+    git(&path("project"), &["branch", BRANCH]);
+    let mut checkout =
+        service.create_worktree(path("project"), BRANCH.to_owned(), path("worktree"));
+    tokio::select! {
+        done = &mut checkout => panic!("the checkout is held: {done:?}"),
+        () = until(|| Path::new(&path("after")).exists()) => {}
+    }
+    write(&path("worktree/mine.txt"), "mine\n");
+    drop(checkout);
+    let kept = ["mine.txt", "README.md", ".git"].map(|name| path(&format!("worktree/{name}")));
+    assert_eq!(kept.map(|file| Path::new(&file).exists()), [true; 3]);
+}
+
+/// Holds the first step after `git worktree add`. The program is a shell script, which Windows
+/// does not run as `git`.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_checkout_dropped_after_its_files_are_there_is_kept() {
+async fn a_checkout_dropped_during_the_steps_after_it_is_kept() {
     let (_folder, root) = temp_directory("rollback-made-");
-    let path = |relative: &str| native(format!("{root}/{relative}"));
-    let (project, worktree, after) = (path("project"), path("worktree"), path("after"));
-    repository(&project);
-    git(&project, &["branch", BRANCH]);
-    let program = path("git");
+    repository(&native(format!("{root}/project")));
+    let program = format!("{root}/git");
     let script = format!(
         "#!/bin/sh
 case \"$*\" in *HEAD:.gitmodules*)
-  : > '{after}'; while [ -e \"$0\" ]; do sleep 0.01; done; exit 1;;
+  : > '{root}/after'; while [ -e \"$0\" ]; do sleep 0.01; done; exit 1;;
 esac
 exec git \"$@\"
 "
@@ -1194,15 +1207,21 @@ exec git \"$@\"
         git: program,
         ..Arc::into_inner(git_workflow()).unwrap()
     };
-    let mut checkout = service.create_worktree(project, BRANCH.to_owned(), worktree);
-    tokio::select! {
-        done = &mut checkout => panic!("the checkout is held: {done:?}"),
-        () = until(|| Path::new(&after).exists()) => {}
-    }
-    write(&path("worktree/mine.txt"), "mine\n");
-    drop(checkout);
-    assert_eq!(read(&path("worktree/mine.txt")).as_deref(), Some("mine\n"));
-    assert!(read(&path("worktree/README.md")).is_some());
+    dropped_after_its_files(&service, &root).await;
+}
+
+#[tokio::test]
+async fn a_checkout_dropped_during_its_post_checkout_hook_is_kept() {
+    let (_folder, root) = temp_directory("rollback-hook-");
+    repository(&native(format!("{root}/project")));
+    let after = format!("{root}/after").replace('\\', "/");
+    let hooks = native(format!("{root}/project/.git/hooks"));
+    std::fs::create_dir_all(&hooks).unwrap();
+    crate::test_program::write_program(
+        Path::new(&hooks).join("post-checkout"),
+        format!("#!/bin/sh\n: > '{after}'\nwhile [ -e '{after}' ]; do sleep 0.01; done\n"),
+    );
+    dropped_after_its_files(&git_workflow(), &root).await;
 }
 
 #[tokio::test]
