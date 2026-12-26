@@ -1,4 +1,9 @@
-#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::result_large_err,
+    clippy::unwrap_used
+)]
 
 //! `CheckpointRollbackService.taskFolder.test.ts` on real Git, over the services of this server.
 //! The checkpoint store is a small one of these tests: the product has none yet.

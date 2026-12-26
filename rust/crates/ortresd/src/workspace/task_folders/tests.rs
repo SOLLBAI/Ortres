@@ -242,7 +242,10 @@ async fn refuses_a_checkout_in_the_place_of_the_threads_own() {
     let project = world.repository("project");
     let task_folder = world.task_folder("worktrees/feature", &[]);
     let worktree = &task_folder.project_path;
-    assert_eq!(world.permitted(&task_folder).await, [worktree.clone()]);
+    assert_eq!(
+        world.permitted(&task_folder).await,
+        std::slice::from_ref(worktree)
+    );
 
     // A copy elsewhere names the same registration, which is of the first path.
     let moved = TaskFolder {
@@ -326,7 +329,7 @@ async fn rebuilds_a_folder_with_the_projects_layout_command_only_once_its_exact_
 
     // New text is a new command.
     std::fs::remove_file(&ran).unwrap();
-    write_layout(&world, &format!("{command} "));
+    write_layout(&world, &format!("{command} # changed"));
     remove();
     assert_eq!(world.permitted(&task_folder).await, both);
     assert!(!was_run());
