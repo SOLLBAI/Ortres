@@ -9,7 +9,7 @@ use crate::list_entries;
 use crate::owned_tables::Caller;
 use crate::preview::port_scanner::rpc as preview_ports;
 use crate::proxy::AppState;
-use crate::source_control::source_control_rpc::{self, SourceControlRpc};
+use crate::source_control::source_control_rpc::{self, SourceControlRpc, SourceControlState};
 use crate::source_control::source_control_services::SourceControlServices;
 use crate::task_input::{Source, TaskWrite};
 use crate::team_workspace_service::WorkspaceWrite;
@@ -340,6 +340,12 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(tag) if is_issue_method(tag) || is_repository_method(tag) => {
                         payload.is_some_and(Value::is_object)
                     }
+                    Some(tag) if is_project_clone_method(tag) => {
+                        session.handles(tag)
+                            && payload.is_some_and(|payload| {
+                                crate::project::project_clone_rpc::is_valid_input(tag, payload)
+                            })
+                    }
                     Some(tag) if crate::terminal_rpc::is_client_method(tag) => {
                         crate::terminal_rpc::TERMINALS.are_here()
                             && payload.is_some_and(|payload| {
@@ -625,7 +631,11 @@ pub fn may_hand_back(tag: &str) -> bool {
     {
         return true;
     }
-    if is_issue_method(tag) || is_repository_method(tag) || is_device_service_method(tag) {
+    if is_issue_method(tag)
+        || is_repository_method(tag)
+        || is_project_clone_method(tag)
+        || is_device_service_method(tag)
+    {
         return true;
     }
     matches!(
@@ -1074,6 +1084,7 @@ pub fn router(
     let router = with_table_writes(Router::new(), &scopes, state);
     let router = with_issues(router, &scopes, state.source_control.as_ref());
     let router = with_repositories(router, &scopes, state.source_control_rpc.as_ref());
+    let router = with_project_clones(router, &scopes, state.project_clones.as_ref());
     let router = with_devices(router, &scopes, state);
     let router =
         crate::shell_open_in_editor::route(router, &scopes, crate::shell_open_in_editor::launcher);
@@ -2050,6 +2061,52 @@ fn repository_answer(
     async move {
         let rpc = rpc.ok_or_else(hand_back)?;
         source_control_rpc::call(tag, payload, &rpc).await
+    }
+    .boxed()
+}
+
+fn is_project_clone_method(tag: &str) -> bool {
+    crate::project::project_clone_rpc::METHODS
+        .iter()
+        .any(|(method, _)| *method == tag)
+}
+
+/// Registered only while the clones are here, so that one tracker answers all of the methods.
+pub(crate) fn with_project_clones(
+    mut router: Router,
+    scopes: &Arc<Vec<String>>,
+    clones: Option<&Arc<SourceControlState>>,
+) -> Router {
+    use crate::project::project_clone_rpc::{METHODS, SUBSCRIBE, subscribe};
+
+    let Some(clones) = clones else {
+        return router;
+    };
+    for (tag, scope) in METHODS {
+        let (scopes, clones) = (scopes.clone(), clones.clone());
+        router = if tag == SUBSCRIBE {
+            router.stream(tag, move |_, _| match require_scope(&scopes, scope) {
+                Ok(()) => subscribe(&clones.clones),
+                Err(failure) => futures::stream::once(async { Err(failure) }).boxed(),
+            })
+        } else {
+            router.unary(tag, move |payload, _| match require_scope(&scopes, scope) {
+                Ok(()) => project_clone_answer(clones.clone(), tag, payload),
+                Err(failure) => std::future::ready(Err(failure)).boxed(),
+            })
+        };
+    }
+    router
+}
+
+fn project_clone_answer(
+    state: Arc<SourceControlState>,
+    tag: &'static str,
+    payload: Value,
+) -> BoxFuture<'static, Result<Value, Failure>> {
+    async move {
+        let hooks = Arc::new(state.clone_hooks.clone());
+        source_control_rpc::clone_call(tag, payload, &state.rpc, &state.clones, hooks).await
     }
     .boxed()
 }

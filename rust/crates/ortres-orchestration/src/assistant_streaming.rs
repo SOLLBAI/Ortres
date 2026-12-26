@@ -60,15 +60,8 @@ fn is_list_item_start(line: &str) -> bool {
 }
 
 fn parse_fence(line: &str) -> Option<(usize, String)> {
-    let mut indent = 0;
-    for c in line.chars() {
-        if c == ' ' && indent < 10 {
-            indent += 1;
-        } else {
-            break;
-        }
-    }
-    let rest = &line[indent..];
+    let rest = line.trim_start_matches(' ');
+    let indent = line.len() - rest.len();
     if let Some(after_prefix) = rest.strip_prefix("```") {
         let mut len = 3;
         for c in after_prefix.chars() {
@@ -78,8 +71,8 @@ fn parse_fence(line: &str) -> Option<(usize, String)> {
                 break;
             }
         }
-        let after = &rest[len..];
-        if after.contains('`') || after.contains('\r') || after.contains('\n') {
+        let mut info = rest[len..].chars();
+        if info.find(|c| ['`', '\r', '\n'].contains(c)) == Some('`') {
             return None;
         }
         Some((indent, "`".repeat(len)))
@@ -130,7 +123,7 @@ fn is_section_title(line: &str) -> bool {
         let inner = &after_prefix[..end];
         if !inner.is_empty() && !inner.contains("**") {
             let after = &after_prefix[end + 2..];
-            if after.is_empty() || after.starts_with(':') || after.trim().is_empty() {
+            if after.is_empty() || after == ":" {
                 return true;
             }
         }
@@ -557,6 +550,47 @@ mod tests {
         let (ready, rest) = split_buffered_assistant_text("**Results**\n\nBody\n\nNext");
         assert_eq!(ready, "**Results**\n\nBody\n\n");
         assert_eq!(rest, "Next");
+    }
+
+    /// The ready text of each case is what `splitBufferedAssistantText` returns for it.
+    #[test]
+    fn reads_titles_and_fences_as_the_patterns_in_typescript_do() {
+        let cases = [
+            (
+                "Intro\n\n**Fix**: changed x.\n\n",
+                "Intro\n\n**Fix**: changed x.\n\n",
+            ),
+            (
+                "**One**: a\n\n**Two**: b\n\nrest",
+                "**One**: a\n\n**Two**: b\n\n",
+            ),
+            ("**Fix**:\n\nBody", ""),
+            ("**Fix**: \n\nBody", ""),
+            ("**Fix**\u{a0}\n\nBody", "**Fix**\u{a0}\n\n"),
+            ("**Fix**::\n\nBody", "**Fix**::\n\n"),
+            ("**a*b**\n\nBody", ""),
+            ("**a***\n\nBody", "**a***\n\n"),
+            ("   **Fix**\n\nBody", ""),
+            ("    **Fix**\n\nBody", "    **Fix**\n\n"),
+            (
+                "- x\n\n            ```ts\n            a\n\n            b\n",
+                "- x\n\n",
+            ),
+            (
+                "- x\n\n            ```ts\n            a\n\n            ```\nrest",
+                "- x\n\n            ```ts\n            a\n\n            ```\n",
+            ),
+            (
+                "- x\n\n            ~~~\n\n  ~~~\nrest",
+                "- x\n\n            ~~~\n\n  ~~~\n",
+            ),
+            ("```\n\na\n\n    ```\nrest", ""),
+            ("```a\rb`\n\nx\n\n", ""),
+            ("```a`\rb\n\nx\n\n", "```a`\rb\n\nx\n\n"),
+        ];
+        for (text, ready) in cases {
+            assert_eq!(split_buffered_assistant_text(text).0, ready, "{text:?}");
+        }
     }
 
     fn make_event(id: &str, text: &str, streaming: bool) -> ProviderEvent {

@@ -237,6 +237,7 @@ mod project {
     pub mod project_favicon_resolver;
     pub mod project_publish_git;
     pub mod project_service;
+    pub mod project_setup_script_runner;
     pub mod repository_identity;
     pub mod run_finalization_projects;
     #[path = "t3_project_file_loader.rs"]
@@ -314,10 +315,12 @@ mod provider {
     pub mod claude_code_model_routes;
     pub mod claude_provider;
     pub mod codex_app_server_client_factory;
+    pub mod codex_chat_gpt_handoff;
     pub mod codex_fallback_instructions;
     pub mod codex_gateway;
     pub mod codex_installation;
     pub mod codex_managed_home;
+    pub mod codex_managed_runtime;
     pub mod codex_managed_token_broker;
     pub mod codex_provider;
     pub mod codex_usage_limits;
@@ -962,6 +965,9 @@ async fn serve(
         tables: prepared.tables.clone(),
         source_control,
         source_control_rpc,
+        // Node deletes projects, launches threads and serves favicons by its own clone tracker, so
+        // it must first ask ortresd for the clones.
+        project_clones: None,
         device_credentials,
         device_test_host,
         background: prepared.background.clone(),
@@ -1163,6 +1169,8 @@ mod text_generation {
     pub mod antigravity_text_generation;
     pub mod claude_text_generation;
     pub mod codex_text_generation;
+    #[allow(clippy::module_inception)]
+    pub mod text_generation;
     #[path = "text_generation_presets.rs"]
     pub mod text_generation_presets;
     #[path = "text_generator_drivers.rs"]
