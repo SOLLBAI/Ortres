@@ -135,6 +135,9 @@ impl EventSubscribers {
         let reading = Reading(Arc::clone(&subscription));
         let events = stream::unfold(reading, |reading| async move {
             let signal = reading.0.subscriber.next().await?;
+            if signal.is_err() {
+                reading.0.close();
+            }
             Some((signal, reading))
         });
         ProviderAdapterV2EventSubscription {

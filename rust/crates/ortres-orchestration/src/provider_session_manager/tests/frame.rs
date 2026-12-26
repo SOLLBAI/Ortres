@@ -1,6 +1,9 @@
 //! What Effect does for the manager and the TypeScript suite does not check, where it crosses the
 //! parts the other files are about.
 
+use futures::StreamExt;
+use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
+
 use super::super::admission::{AdmitInput, Admitted};
 use super::super::test_fixture::*;
 use super::*;
@@ -97,4 +100,35 @@ async fn a_session_that_finishes_opening_during_the_shutdown_ends_with_the_layer
     assert!(!world.manager.is_live(&second));
     let stored = &world.projection("thread-2").await["providerSessions"][0];
     assert_eq!(stored["status"], "stopped");
+}
+
+#[tokio::test]
+async fn a_failed_subscription_is_over_before_its_consumer_lets_go_of_it() {
+    let world = LayerTest {
+        idle_timeout_ms: Some(60_000),
+        ..LayerTest::default()
+    }
+    .build();
+    let session = world.create_thread("thread-1").await;
+    world.open("thread-1", &session).await;
+    let live = world.manager.manager.sessions.get(&session).unwrap();
+    let mut events = live.event_subscribers.subscribe().events;
+    let drained = Latch::default();
+    let after_drain: Hook<()> = hook({
+        let drained = drained.clone();
+        move || {
+            drained.open();
+            async {}
+        }
+    });
+    let error = ProviderAdapterV2Error::SessionStopped {
+        driver: DRIVER.to_owned(),
+    };
+    live.event_subscribers.fail(&error, &after_drain);
+    settle().await;
+    assert!(!drained.is_open());
+    assert_eq!(events.next().await, Some(Err(error)));
+    settle().await;
+    assert!(drained.is_open());
+    assert_eq!(events.next().await, None);
 }
