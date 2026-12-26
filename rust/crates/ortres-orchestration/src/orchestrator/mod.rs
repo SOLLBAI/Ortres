@@ -2,3 +2,5 @@
 
 mod errors;
 mod helpers;
+#[cfg(test)]
+mod recorded;
