@@ -1161,12 +1161,6 @@ mod real_terminal {
     }
 
     fn terminal_host_of(home: &str, launch: Arc<dyn LaunchHooks>) -> Arc<TerminalHost> {
-        // Bash 5.1 and later turns bracketed paste on in one write and prints its prompt in the
-        // next. A prompt that comes in two parts can look like use, which keeps the terminal open.
-        let inputrc = Path::new(home).join(".inputrc");
-        if std::env::var_os("TRY_BEFORE").is_none() {
-        std::fs::write(inputrc, "set enable-bracketed-paste off\n").unwrap();
-        }
         let mut options = HostOptions::new(
             Path::new(home).join("logs"),
             Arc::new(NativePty),
@@ -1210,6 +1204,10 @@ mod real_terminal {
     #[tokio::test]
     async fn runs_a_setup_in_a_real_terminal_and_closes_it_when_it_ends_well() {
         let (_folder, home) = temp_directory("t3-setup-script-");
+        // Bash 5.1 and later turns bracketed paste on in one write and prints its prompt in the
+        // next. A prompt that comes in two parts can look like use, which keeps the terminal open.
+        let inputrc = Path::new(&home).join(".inputrc");
+        std::fs::write(inputrc, "set enable-bracketed-paste off\n").unwrap();
         let host = terminal_host(&home);
         let script = "printf 'in %s\\n' \"$ORTRES_WORKTREE_PATH\"\nprintf 'second\\n'";
         let harness = real_harness(&host, &home, script);
