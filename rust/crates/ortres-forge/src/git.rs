@@ -3,9 +3,9 @@
 //! inherited repository selectors removed, `LANGUAGE=C`, and the server's git config.
 
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 
 /// Removed so git finds the repository from its working directory.
 const REPOSITORY_SELECTORS: &[&str] = &[
@@ -23,6 +23,112 @@ const SERVER_GIT_CONFIG: &[(&str, &str)] = &[
     ("maintenance.auto", "false"),
     ("gc.auto", "0"),
 ];
+
+/// How long a drop waits for a run to end by itself. On SIGTERM git deletes the worktree it was
+/// making and gives its registration and locks up; killed before that, the registration stays
+/// locked, and the worktree cannot be made again.
+const END_GRACE: Duration = Duration::from_secs(10);
+/// How long a drop waits for a killed run to be gone.
+const KILL_GRACE: Duration = Duration::from_secs(5);
+const END_POLL_INTERVAL: Duration = Duration::from_millis(5);
+
+tokio::task_local! {
+    static ENDED_ON_DROP: ();
+}
+
+/// Runs `work` so that dropping it ends the [`collect`] it is in, with every process that started,
+/// before the drop returns: nothing writes to the folder after that. The drop blocks its thread
+/// for as long. A run that `work` starts in a task of its own is left alone.
+///
+/// Without it a dropped run is killed and not waited for, and what it started goes on.
+pub async fn ended_on_drop<T>(work: impl Future<Output = T>) -> T {
+    ENDED_ON_DROP.scope((), work).await
+}
+
+/// A started run. `leader` is set while a drop must end the run and all it started.
+struct Running {
+    child: Child,
+    leader: Option<u32>,
+}
+
+impl Running {
+    /// The run is reaped: its id may name another process from now on.
+    fn finished(&mut self) {
+        self.leader = None;
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let Some(leader) = self.leader.take() else {
+            return;
+        };
+        if !end(&mut self.child, leader, END_GRACE) {
+            tracing::warn!(pid = leader, "A stopped Git process is still running");
+        }
+    }
+}
+
+/// Polls `ended` for at most `limit`, and answers whether it came true.
+fn ends_within(limit: Duration, mut ended: impl FnMut() -> bool) -> bool {
+    let started = Instant::now();
+    loop {
+        if ended() {
+            return true;
+        }
+        if started.elapsed() >= limit {
+            return false;
+        }
+        std::thread::sleep(END_POLL_INTERVAL);
+    }
+}
+
+/// Ends the process group that `leader` leads, and waits until it is gone. It has `grace` to end by
+/// itself.
+#[cfg(unix)]
+fn end(child: &mut Child, leader: u32, grace: Duration) -> bool {
+    use rustix::process::{Pid, Signal, kill_process_group, test_kill_process_group};
+
+    let group = i32::try_from(leader).ok().filter(|pid| *pid > 1);
+    let Some(group) = group.and_then(Pid::from_raw) else {
+        return false;
+    };
+    // The leader is not reaped yet, so its id still names this group and no other.
+    let _ = kill_process_group(group, Signal::TERM);
+    // macOS answers EPERM for a group of which only zombies are left.
+    let mut gone =
+        || !matches!(child.try_wait(), Ok(None)) && test_kill_process_group(group).is_err();
+    if ends_within(grace, &mut gone) {
+        return true;
+    }
+    let _ = kill_process_group(group, Signal::KILL);
+    ends_within(KILL_GRACE, gone)
+}
+
+/// Ends the process tree of `leader`, and waits until the leader is gone.
+#[cfg(not(unix))]
+fn end(child: &mut Child, leader: u32, grace: Duration) -> bool {
+    let taskkill = ortres_shared::windows_system::windows_system32_path(
+        &|name| std::env::var(name).ok(),
+        "taskkill.exe",
+    );
+    let mut command = std::process::Command::new(taskkill);
+    command
+        .args(["/pid", &leader.to_string(), "/T", "/F"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    if !command.status().is_ok_and(|status| status.success()) {
+        let _ = child.start_kill();
+    }
+    ends_within(grace + KILL_GRACE, || !matches!(child.try_wait(), Ok(None)))
+}
 
 pub enum GitRun {
     Output(String),
@@ -300,7 +406,7 @@ fn spawn(
     cwd: &str,
     env: &[(&str, &str)],
     piped_stdin: bool,
-) -> Option<tokio::process::Child> {
+) -> Option<Child> {
     if std::env::vars_os().any(|(key, _)| {
         key.to_str()
             .is_some_and(|key| key.eq_ignore_ascii_case("GIT_CONFIG_COUNT"))
@@ -333,12 +439,21 @@ fn spawn(
             .env(format!("GIT_CONFIG_KEY_{index}"), key)
             .env(format!("GIT_CONFIG_VALUE_{index}"), value);
     }
+    // A group of its own lets a drop reach what git started: hooks, filters, other gits.
+    #[cfg(unix)]
+    if is_ended_on_drop() {
+        command.process_group(0);
+    }
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
     command.spawn().ok()
+}
+
+fn is_ended_on_drop() -> bool {
+    ENDED_ON_DROP.try_with(|()| ()).is_ok()
 }
 
 /// A finished run, as `collectOutput` keeps it: at most `max_output` bytes of each stream.
@@ -425,17 +540,20 @@ pub async fn collect(
     max_output: usize,
     keep_first: bool,
 ) -> Collect {
-    let Some(mut child) = spawn(git, args, cwd, env, stdin.is_some()) else {
+    let Some(child) = spawn(git, args, cwd, env, stdin.is_some()) else {
         return Collect::SpawnFailed;
     };
-    let input = child.stdin.take();
-    let Some(stdout) = child.stdout.take() else {
-        return Collect::SpawnFailed;
-    };
-    let Some(stderr) = child.stderr.take() else {
-        return Collect::SpawnFailed;
-    };
+    let leader = child.id().filter(|_| is_ended_on_drop());
+    let mut running = Running { child, leader };
+    let input = running.child.stdin.take();
     let work = async move {
+        // Borrowed, so a drop ends the run before it closes them: what the run still has to say
+        // would kill it with SIGPIPE.
+        let (Some(stdout), Some(stderr)) =
+            (running.child.stdout.as_mut(), running.child.stderr.as_mut())
+        else {
+            return Collect::SpawnFailed;
+        };
         let write = async {
             if let (Some(mut pipe), Some(bytes)) = (input, stdin) {
                 use tokio::io::AsyncWriteExt;
@@ -462,14 +580,17 @@ pub async fn collect(
                     bytes: stderr,
                     truncated: stderr_truncated,
                 },
-            ) => match child.wait().await {
-                Ok(status) => Collect::Done(Collected {
-                    code: status.code(),
-                    stdout,
-                    stderr,
-                    stdout_truncated,
-                    stderr_truncated,
-                }),
+            ) => match running.child.wait().await {
+                Ok(status) => {
+                    running.finished();
+                    Collect::Done(Collected {
+                        code: status.code(),
+                        stdout,
+                        stderr,
+                        stdout_truncated,
+                        stderr_truncated,
+                    })
+                }
                 Err(_) => Collect::ReadFailed,
             },
         }
@@ -485,3 +606,8 @@ pub async fn collect(
         None => work.await,
     }
 }
+
+#[cfg(all(test, unix))]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#[path = "git_ended_on_drop_tests.rs"]
+mod ended_on_drop_tests;

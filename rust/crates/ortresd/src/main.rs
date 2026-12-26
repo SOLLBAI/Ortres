@@ -119,6 +119,8 @@ mod cloud {
 mod checkpoint_authored_paths;
 use ortres_store::checkpoint_context;
 mod checkpoint_diff;
+mod checkpoint_rollback;
+mod checkpoint_service;
 mod checkpoint_turn_range;
 mod claude_model_options;
 #[path = "provider/codex_chat_gpt_models.rs"]
