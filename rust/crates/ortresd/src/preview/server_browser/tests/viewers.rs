@@ -251,7 +251,8 @@ async fn stops_typing_long_text_at_the_requests_deadline() {
         assert_eq!(failure.tag, Tag::PreviewAutomationTimeoutError);
         assert_eq!(
             failure.message(),
-            "Typing stopped after 64 of 200 characters, which the field now holds. \
+            "Preview automation type timed out after 5000ms. \
+             Typing stopped after 64 of 200 characters, which the field now holds. \
              Type the rest in another call or raise timeoutMs."
         );
         assert_eq!(harness.world.state().typed, vec!["a".repeat(64)]);
