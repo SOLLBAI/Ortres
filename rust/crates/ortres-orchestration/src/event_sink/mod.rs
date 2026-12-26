@@ -8,7 +8,7 @@ pub mod service;
 pub mod sql_context;
 pub mod stream;
 #[cfg(test)]
-mod test_fixture;
+pub(crate) mod test_fixture;
 pub mod write_effect;
 
 use ortres_store::projection_apply::ProviderBatchProjection;

@@ -3,14 +3,13 @@
 
 use std::fmt;
 
+pub use ortres_orchestration::provider_session_manager::ProviderWorkspaceMissingError;
+
 // `ortresd` does not depend on `ortres-provider`, so its file is included directly.
 #[path = "../../../ortres-provider/src/provider_core/server_errors.rs"]
 mod server_errors;
 #[allow(unused_imports)]
 pub use server_errors::ProviderDriverError;
-
-/// `ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE` (packages/contracts/src/orchestrationV2.ts).
-pub const ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE: &str = "workspace_missing";
 
 /// `ProviderInstanceNotFoundError`
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,36 +32,6 @@ impl fmt::Display for ProviderInstanceNotFoundError {
 }
 
 impl std::error::Error for ProviderInstanceNotFoundError {}
-
-/// `ProviderWorkspaceMissingError`
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProviderWorkspaceMissingError {
-    pub thread_id: String,
-    pub cwd: String,
-}
-
-impl ProviderWorkspaceMissingError {
-    /// `code`: read by `makeProviderFailure`, so the chat can offer to relink or recreate the folder.
-    pub fn code(&self) -> &'static str {
-        ORCHESTRATION_V2_WORKSPACE_MISSING_FAILURE_CODE
-    }
-
-    /// `message`
-    pub fn message(&self) -> String {
-        format!(
-            "This thread's workspace folder no longer exists or is not a directory: {}. Restore the folder at this path before retrying.",
-            self.cwd
-        )
-    }
-}
-
-impl fmt::Display for ProviderWorkspaceMissingError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.message())
-    }
-}
-
-impl std::error::Error for ProviderWorkspaceMissingError {}
 
 #[cfg(test)]
 mod tests {

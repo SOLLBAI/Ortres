@@ -26,7 +26,7 @@ use crate::sql_client::SqlClient;
 
 pub(super) const NOW: &str = "2026-10-06T14:00:00.000Z";
 
-struct NoHosts;
+pub(crate) struct NoHosts;
 
 impl ChangeRequestHosts for NoHosts {
     fn parse_change_request_url(&self, _url: &str) -> Option<ChangeRequestLink> {
@@ -43,7 +43,7 @@ impl ChangeRequestHosts for NoHosts {
 }
 
 /// The schema and rows Node's migrations leave behind.
-fn database() -> Connection {
+pub(crate) fn database() -> Connection {
     let schema: Value = serde_json::from_str(include_str!(
         "../../../../fixtures/golden/orchestration_writes/schema.json"
     ))
