@@ -261,7 +261,7 @@ pub struct ProjectSetupScriptRunnerDeps {
 pub struct ProjectSetupScriptRunner {
     deps: ProjectSetupScriptRunnerDeps,
     /// By thread and terminal, from closing the surviving terminal to opening the next one.
-    starting: KeyedLock<(String, String)>,
+    starting: Arc<KeyedLock<(String, String)>>,
     command_writers: Mutex<JoinSet<()>>,
 }
 
@@ -269,7 +269,7 @@ pub struct ProjectSetupScriptRunner {
 pub fn make(deps: ProjectSetupScriptRunnerDeps) -> ProjectSetupScriptRunner {
     ProjectSetupScriptRunner {
         deps,
-        starting: keyed_lock::make(),
+        starting: Arc::new(keyed_lock::make()),
         command_writers: Mutex::default(),
     }
 }

@@ -65,6 +65,9 @@ struct Terminals {
     wrote: Notify,
     write_error: Option<TerminalError>,
     close_error: Option<TerminalError>,
+    /// Every close waits for a permit once set.
+    hold_close: Mutex<Option<Arc<Semaphore>>>,
+    close_calls: AtomicU64,
     closed: Mutex<Vec<String>>,
     closed_idle: Mutex<Vec<String>>,
     closing: Notify,
@@ -155,6 +158,11 @@ impl TerminalManager for Arc<Terminals> {
         terminal_id: &'a str,
     ) -> BoxFuture<'a, Result<(), TerminalError>> {
         Box::pin(async move {
+            self.close_calls.fetch_add(1, Ordering::SeqCst);
+            let hold = self.hold_close.lock().unwrap().clone();
+            if let Some(hold) = hold {
+                hold.acquire().await.unwrap().forget();
+            }
             if let Some(error) = &self.close_error {
                 return Err(error.clone());
             }
@@ -502,6 +510,74 @@ async fn stops_pending_setup_when_cancelled_during_opening() {
     terminals.emit(&output(READING));
     harness.adjust(6).await;
     assert_eq!(terminals.writes(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn closes_a_terminal_that_opens_after_its_setup_was_cancelled() {
+    let terminals = Terminals {
+        hold_open: Some(Semaphore::new(0)),
+        ..Terminals::default()
+    };
+    let harness = harness(terminals, "vp i");
+    let terminals = &harness.terminals;
+    {
+        let mut start = Box::pin(harness.run());
+        tokio::select! {
+            _ = &mut start => panic!("the terminal opened"),
+            () = terminals.opening.notified() => {}
+        }
+    }
+    run_tasks().await;
+    terminals.hold_open.as_ref().unwrap().add_permits(1);
+    run_tasks().await;
+    assert_eq!(terminals.opened_sessions.lock().unwrap().len(), 1);
+    assert_eq!(*terminals.session.lock().unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_setup_cancelled_during_opening_leaves_the_terminal_of_the_next_one() {
+    let terminals = Terminals {
+        hold_open: Some(Semaphore::new(0)),
+        ..Terminals::default()
+    };
+    let harness = harness(terminals, "vp i");
+    let terminals = &harness.terminals;
+    let mut first = Box::pin(harness.run());
+    tokio::select! {
+        _ = &mut first => panic!("the terminal opened"),
+        () = terminals.opening.notified() => {}
+    }
+    let opening = terminals.hold_open.as_ref().unwrap();
+    let closing = Arc::new(Semaphore::new(0));
+    *terminals.hold_close.lock().unwrap() = Some(Arc::clone(&closing));
+    let close_calls = || terminals.close_calls.load(Ordering::SeqCst);
+    let opens = || terminals.opens.lock().unwrap().len();
+    let mut second = Box::pin(harness.started());
+    assert!(futures::poll!(&mut second).is_pending());
+    drop(first);
+    run_tasks().await;
+    // The terminal is closed while it still opens.
+    assert_eq!(close_calls(), 2);
+    assert!(futures::poll!(&mut second).is_pending());
+    assert_eq!(opens(), 1);
+    closing.add_permits(1);
+    run_tasks().await;
+    assert!(futures::poll!(&mut second).is_pending());
+    assert_eq!(opens(), 1);
+    // Then again, once it has opened.
+    opening.add_permits(1);
+    run_tasks().await;
+    assert_eq!(close_calls(), 3);
+    assert!(futures::poll!(&mut second).is_pending());
+    assert_eq!(opens(), 1);
+    // The next run has its turn only now: its own close and open.
+    closing.add_permits(2);
+    opening.add_permits(1);
+    let _started = second.await;
+    run_tasks().await;
+    assert_eq!(close_calls(), 4);
+    assert_eq!(terminals.opened_sessions.lock().unwrap().len(), 2);
+    assert!(terminals.session.lock().unwrap().is_some());
 }
 
 #[tokio::test]
@@ -1052,11 +1128,43 @@ mod real_terminal {
         fn unregister(&self, _thread_id: &str, _terminal_id: &str) {}
     }
 
+    /// A lease that somebody else has until `release` gets a permit.
+    struct HeldLease {
+        asked: Notify,
+        release: Semaphore,
+    }
+
+    impl LaunchHooks for Arc<HeldLease> {
+        fn lease<'a>(&'a self, _path: &'a str) -> BoxFuture<'a, Result<Box<dyn Send>, String>> {
+            Box::pin(async {
+                self.asked.notify_one();
+                self.release.acquire().await.unwrap().forget();
+                Ok(Box::new(()) as Box<dyn Send>)
+            })
+        }
+
+        fn restore<'a>(&'a self, _input: &'a OpenInput) -> BoxFuture<'a, bool> {
+            Box::pin(async { false })
+        }
+
+        fn provider_env<'a>(
+            &'a self,
+            _provider_instance_id: &'a str,
+            env: &'a [(String, String)],
+        ) -> BoxFuture<'a, Result<Vec<(String, String)>, TerminalError>> {
+            Box::pin(async { Ok(env.to_vec()) })
+        }
+    }
+
     fn terminal_host(home: &str) -> Arc<TerminalHost> {
+        terminal_host_of(home, Arc::new(Launch))
+    }
+
+    fn terminal_host_of(home: &str, launch: Arc<dyn LaunchHooks>) -> Arc<TerminalHost> {
         let mut options = HostOptions::new(
             Path::new(home).join("logs"),
             Arc::new(NativePty),
-            Arc::new(Launch),
+            launch,
             Arc::new(Ports),
             Arc::new(SystemProcesses::new(
                 ortres_shared::host_process::platform(),
@@ -1141,5 +1249,37 @@ mod real_terminal {
         soon(closed.notified()).await;
         assert!(host.shell(THREAD_ID, TERMINAL_ID).is_err());
         host.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn leaves_no_real_terminal_when_cancelled_while_it_waits_for_the_worktree() {
+        for granted_at_once in [true, false] {
+            let (_folder, home) = temp_directory("t3-setup-script-");
+            let launch = Arc::new(HeldLease {
+                asked: Notify::new(),
+                release: Semaphore::new(0),
+            });
+            let host = terminal_host_of(&home, Arc::new(Arc::clone(&launch)));
+            let harness = real_harness(&host, &home, "sleep 600");
+            {
+                let mut run = Box::pin(harness.run());
+                tokio::select! {
+                    _ = &mut run => panic!("the terminal opened"),
+                    () = soon(launch.asked.notified()) => {}
+                }
+            }
+            if granted_at_once {
+                launch.release.add_permits(1);
+            }
+            // The next setup's turn comes once this one is cleaned up.
+            let key = (THREAD_ID.to_owned(), TERMINAL_ID.to_owned());
+            soon(harness.runner.starting.with_lock(key, async {})).await;
+            launch.release.add_permits(1);
+            // Has its turn in the thread after an open that still runs.
+            let turn = host.close(THREAD_ID, Some("another"), false);
+            soon(turn).await.unwrap();
+            assert!(host.shell(THREAD_ID, TERMINAL_ID).is_err());
+            host.shutdown().await;
+        }
     }
 }

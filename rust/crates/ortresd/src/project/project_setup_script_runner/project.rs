@@ -1,10 +1,13 @@
 //! `runForThread`.
 
+use futures::FutureExt as _;
+use futures::future::Shared;
 use ortres_provider::provider_core::server_random_uuid::random_uuid_v4;
 use ortres_shared::project_scripts::{
     project_script_runtime_env, project_script_terminal_input, resolve_project_scripts,
     settle_project_script, setup_project_script,
 };
+use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
 
 use super::*;
@@ -78,6 +81,46 @@ impl Drop for StopOnInterrupt {
         let (thread_id, terminal_id) = (self.thread_id.clone(), self.terminal_id.clone());
         runtime.spawn(async move {
             let _ = terminal_manager.close(&thread_id, &terminal_id).await;
+        });
+    }
+}
+
+type Opening = Shared<BoxFuture<'static, Result<Value, TerminalError>>>;
+
+/// Holds the `starting` key of a run until it is dropped.
+type Turn = oneshot::Sender<()>;
+
+/// Closes the terminal of a run that is dropped while it opens, before the next run has its turn:
+/// an open that has begun goes on without its caller.
+struct CloseOnInterrupt {
+    armed: bool,
+    opening: Opening,
+    turn: Option<Turn>,
+    terminal_manager: Arc<dyn TerminalManager>,
+    thread_id: String,
+    terminal_id: String,
+}
+
+impl Drop for CloseOnInterrupt {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let (opening, turn) = (self.opening.clone(), self.turn.take());
+        let terminal_manager = Arc::clone(&self.terminal_manager);
+        let (thread_id, terminal_id) = (self.thread_id.clone(), self.terminal_id.clone());
+        runtime.spawn(async move {
+            let _turn = turn;
+            // The first close ends an open that waits for the worktree, but may come too early
+            // for one that does not.
+            let closing = terminal_manager.close(&thread_id, &terminal_id);
+            let (_, opened) = tokio::join!(closing, opening);
+            if opened.is_ok() {
+                let _ = terminal_manager.close(&thread_id, &terminal_id).await;
+            }
         });
     }
 }
@@ -161,9 +204,26 @@ impl ProjectSetupScriptRunner {
                 terminal_id,
             };
             // Two runs that both closed the old shell would type into the same new one.
-            let started = self.starting.with_lock(key, self.start(run)).await?;
+            let turn = self.turn(key).await;
+            let started = self.start(run, turn).await?;
             Ok(ProjectSetupScriptRunnerResult::Started(started))
         })
+    }
+
+    /// Waits for `key` in a task, so that the cleanup of a dropped run can keep it.
+    async fn turn(&self, key: (String, String)) -> Option<Turn> {
+        let starting = Arc::clone(&self.starting);
+        let (taken, turn) = oneshot::channel();
+        tokio::spawn(async move {
+            let held = async {
+                let (release, released) = oneshot::channel();
+                if taken.send(release).is_ok() {
+                    let _ = released.await;
+                }
+            };
+            starting.with_lock(key, held).await;
+        });
+        turn.await.ok()
     }
 
     async fn project(
@@ -197,6 +257,7 @@ impl ProjectSetupScriptRunner {
     fn start<'a>(
         &'a self,
         run: Run<'a>,
+        turn: Option<Turn>,
     ) -> BoxFuture<'a, Outcome<ProjectSetupScriptRunnerResultStarted>> {
         Box::pin(async move {
             let (input, terminal_id) = (run.input, run.terminal_id.as_str());
@@ -225,9 +286,20 @@ impl ProjectSetupScriptRunner {
             let observed_run = observed.as_ref().map(|observed| Arc::clone(&observed.run));
             let readiness =
                 self.watch_shell_readiness(&input.thread_id, terminal_id, observed_run.clone());
+            let opening = self.opening(&run);
+            let mut interrupt = CloseOnInterrupt {
+                armed: true,
+                opening: opening.clone(),
+                turn,
+                terminal_manager: Arc::clone(&self.deps.terminal_manager),
+                thread_id: input.thread_id.clone(),
+                terminal_id: terminal_id.to_owned(),
+            };
             let opened = self
-                .open(&run, sentinel.as_deref(), observed_run.as_deref())
-                .await?;
+                .open(&run, opening, sentinel.as_deref(), observed_run.as_deref())
+                .await;
+            interrupt.armed = false;
+            let opened = opened?;
 
             // Return once the terminal exists so callers can show it while a startup prompt waits.
             let listening = readiness.listening.clone();
@@ -246,15 +318,9 @@ impl ProjectSetupScriptRunner {
         })
     }
 
-    /// Opens the terminal and wraps the script for the shell it runs.
-    async fn open(
-        &self,
-        run: &Run<'_>,
-        sentinel: Option<&str>,
-        observed: Option<&TerminalCompletion>,
-    ) -> Outcome<OpenedTerminal> {
-        let terminal_manager = &self.deps.terminal_manager;
-        let (input, terminal_id) = (run.input, run.terminal_id.as_str());
+    fn opening(&self, run: &Run<'_>) -> Opening {
+        let terminal_manager = Arc::clone(&self.deps.terminal_manager);
+        let input = run.input;
         let env = [
             // Before client attachment, truecolor probes wait for terminal replies nobody can send.
             ("COLORTERM", ""),
@@ -265,9 +331,9 @@ impl ProjectSetupScriptRunner {
             ("FORCE_COLOR", "0"),
         ];
         let env = env.map(|(name, value)| (name.to_owned(), value.to_owned()));
-        let opened = terminal_manager.open(OpenInput {
+        let input = OpenInput {
             thread_id: input.thread_id.clone(),
-            terminal_id: terminal_id.to_owned(),
+            terminal_id: run.terminal_id.clone(),
             stop_on_settle: Some(run.script.stop_on_settle.unwrap_or(false)),
             cwd: input.worktree_path.clone(),
             worktree_path: Some(Some(input.worktree_path.clone())),
@@ -277,8 +343,22 @@ impl ProjectSetupScriptRunner {
                 Some(&env),
             )),
             ..OpenInput::default()
-        });
-        (opened.await).map_err(|cause| open_terminal_error(input, cause))?;
+        };
+        let opening = async move { terminal_manager.open(input).await };
+        opening.boxed().shared()
+    }
+
+    /// Waits for the terminal and wraps the script for the shell it runs.
+    async fn open(
+        &self,
+        run: &Run<'_>,
+        opening: Opening,
+        sentinel: Option<&str>,
+        observed: Option<&TerminalCompletion>,
+    ) -> Outcome<OpenedTerminal> {
+        let terminal_manager = &self.deps.terminal_manager;
+        let (input, terminal_id) = (run.input, run.terminal_id.as_str());
+        (opening.await).map_err(|cause| open_terminal_error(input, cause))?;
         let shell = match terminal_manager.get_shell(&input.thread_id, terminal_id) {
             Ok(shell) => shell,
             Err(TerminalError::NotRunning { .. }) => {

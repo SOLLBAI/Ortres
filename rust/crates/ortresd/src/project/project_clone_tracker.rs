@@ -431,6 +431,8 @@ struct State {
     changes: watch::Sender<Vec<ProjectCloneSnapshot>>,
     sequence: u64,
     next_retention_token: u64,
+    /// No clone starts any more.
+    closed: bool,
 }
 
 impl State {
@@ -441,6 +443,7 @@ impl State {
             changes: watch::Sender::new(Vec::new()),
             sequence: 0,
             next_retention_token: 0,
+            closed: false,
         }
     }
 
@@ -662,6 +665,11 @@ impl Inner {
     fn launch(self: &Arc<Self>, project_id: &str) {
         let (hooks, input, checked_out, run) = {
             let mut state = self.lock_state();
+            if state.closed {
+                drop(state);
+                self.finish(project_id, ProjectClonePhase::Cancelled, None);
+                return;
+            }
             let Some(tracked) = state.clones.get_mut(project_id) else {
                 return;
             };
@@ -999,10 +1007,9 @@ impl ProjectCloneTracker {
                 inner.finish(&project_id, ProjectClonePhase::Cancelled, None);
             }
             // The clone may have finished while the cancel was on its way.
-            if inner.checked_out(&project_id) {
-                return false;
+            if !inner.checked_out(&project_id) {
+                let _ = inner.repository.discard_clone(destination).await;
             }
-            let _ = inner.repository.discard_clone(destination).await;
             true
         })
         .await
@@ -1076,12 +1083,16 @@ impl ProjectCloneTracker {
     /// The finalizer of `cloneScope`: stops every clone that is running and waits for its git. A
     /// checkout that is only being recorded is left alone.
     pub async fn close(&self) {
-        let running: Vec<_> = (self.inner.lock_state().clones.values())
-            .filter(|tracked| !tracked.checked_out)
-            .filter_map(|tracked| {
-                Some((tracked.run.clone()?, tracked.input.destination_path.clone()))
-            })
-            .collect();
+        let running: Vec<_> = {
+            let mut state = self.inner.lock_state();
+            state.closed = true;
+            (state.clones.values())
+                .filter(|tracked| !tracked.checked_out)
+                .filter_map(|tracked| {
+                    Some((tracked.run.clone()?, tracked.input.destination_path.clone()))
+                })
+                .collect()
+        };
         futures::future::join_all(running.into_iter().map(|(run, destination)| async {
             stop_run(run).await;
             self.inner.repository.settled(destination).await;
@@ -1852,6 +1863,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_cancel_that_git_beats_to_the_end_succeeds_and_keeps_the_checkout() {
+        let (cloning, finish) = (Gate::new(), Gate::new());
+        let gates = (cloning.clone(), finish.clone());
+        let harness = Harness::build(move |_shared, repository, _hooks| {
+            repository.clone = Box::new(move |request, _on_progress| {
+                let (cloning, finish) = gates.clone();
+                Box::pin(async move {
+                    cloning.open();
+                    finish.wait().await;
+                    ok_result(&request)
+                })
+            });
+        });
+        let started = harness
+            .tracker
+            .start(start_input("project-1"), harness.hooks());
+        started.await.expect("clone should start");
+        cloning.wait().await;
+
+        // Wakes git before the cancel is sent.
+        finish.open();
+        assert!(harness.tracker.cancel("project-1").await);
+        assert_eq!(harness.discarded(), Vec::<String>::new());
+        let phase = harness.tracker.get("project-1").map(|clone| clone.phase);
+        assert_eq!(phase, Some(ProjectClonePhase::Done));
+    }
+
+    #[tokio::test]
     async fn a_failed_hook_fails_the_clone_and_a_retry_only_runs_the_hook_again() {
         let attempts = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&attempts);
@@ -2458,6 +2497,35 @@ mod tests {
         assert_eq!(phase("done"), Some(ProjectClonePhase::Done));
         // What a stopped clone wrote is left for the next start.
         assert_eq!(harness.discarded(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn a_clone_whose_project_is_created_during_close_is_cancelled() {
+        let (creating, created) = (Gate::new(), Gate::new());
+        let gates = (creating.clone(), created.clone());
+        let harness = Harness::build(move |_shared, _repository, hooks| {
+            hooks.create = Box::new(move |_input| {
+                let (creating, created) = gates.clone();
+                Box::pin(async move {
+                    creating.open();
+                    created.wait().await;
+                    Ok(())
+                })
+            });
+        });
+        let start = harness
+            .tracker
+            .start(start_input("project-1"), harness.hooks());
+        let close = async {
+            creating.wait().await;
+            harness.tracker.close().await;
+            created.open();
+        };
+        let (started, ()) = tokio::join!(start, close);
+        started.expect("the project was created");
+        let phase = harness.tracker.get("project-1").map(|clone| clone.phase);
+        assert_eq!(phase, Some(ProjectClonePhase::Cancelled));
+        assert_eq!(harness.clone_requests(), Vec::new());
     }
 
     #[tokio::test]
