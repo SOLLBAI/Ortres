@@ -178,7 +178,6 @@ import * as OrtresdUsagePlan from "./ortresd/OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./ortresd/OrtresdWorkflowCheck.ts";
 import * as OrtresdNodeRequests from "./ortresd/OrtresdNodeRequests.ts";
 import * as OrtresdTerminals from "./ortresd/OrtresdTerminals.ts";
-import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
@@ -577,7 +576,7 @@ const layerSourceControlRepositoryService = SourceControlRepositoryService.layer
   Layer.provideMerge(layerSourceControlProviderRegistry),
 );
 
-const layerProjectCloneTracker = ProjectCloneTracker.layer.pipe(
+const layerProjectCloneTracker = OrtresdProjectClones.layerTracker.pipe(
   Layer.provide(layerSourceControlRepositoryService),
 );
 

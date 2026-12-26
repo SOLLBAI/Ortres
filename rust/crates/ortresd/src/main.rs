@@ -229,6 +229,7 @@ mod project {
     pub mod git_clone_progress;
     pub mod managed_project_folders;
     pub mod project_clone_git;
+    pub mod project_clone_host;
     pub mod project_clone_node;
     pub mod project_clone_rpc;
     #[path = "project_clone_tracker.rs"]
@@ -657,6 +658,7 @@ async fn close_agents() {
         let devices = device::device_service::live::DEVICES.get();
         tokio::join!(
             acp_registry_host::close_all(),
+            project::project_clone_host::PROJECT_CLONES.close(),
             terminal_rpc::TERMINALS.shutdown(),
             async {
                 if let Some(engines) = engines {
@@ -864,7 +866,7 @@ async fn serve(
         }
         _ => None,
     };
-    let source_control_rpc = match (&source_control, &listen.git_command) {
+    let repositories = match (&source_control, &listen.git_command) {
         (Some(services), Some(git)) => {
             let folder = std::env::current_dir()?.to_string_lossy().into_owned();
             let inputs = source_control::source_control_rpc::SourceControlStateInputs {
@@ -880,7 +882,7 @@ async fn serve(
             ))
             .await
             {
-                Ok(state) => Some(state.rpc),
+                Ok(state) => Some(Arc::new(state)),
                 Err(error) => {
                     eprintln!("Repository methods stay with the Node server: {error}");
                     None
@@ -889,6 +891,7 @@ async fn serve(
         }
         _ => None,
     };
+    project::project_clone_host::PROJECT_CLONES.settle(repositories.clone());
     let agent_profiles = Arc::new(
         agent_profiles::agent_profile_service::rpc::AgentProfilesHost::new(
             std::path::Path::new(&listen.state_dir),
@@ -972,10 +975,8 @@ async fn serve(
         lifecycle: prepared.lifecycle.clone(),
         tables: prepared.tables.clone(),
         source_control,
-        source_control_rpc,
-        // Node deletes projects, launches threads and serves favicons by its own clone tracker, so
-        // it must first ask ortresd for the clones.
-        project_clones: None,
+        source_control_rpc: repositories.as_ref().map(|state| state.rpc.clone()),
+        project_clones: repositories,
         device_credentials,
         device_test_host,
         background: prepared.background.clone(),

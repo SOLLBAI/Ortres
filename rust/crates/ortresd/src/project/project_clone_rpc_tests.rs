@@ -149,7 +149,7 @@ impl Fixture {
     }
 }
 
-fn source_repository(path: &str) {
+pub(crate) fn source_repository(path: &str) {
     std::fs::create_dir_all(path).unwrap();
     for args in [
         &["init", "-q", "-b", "main"][..],
@@ -250,24 +250,6 @@ async fn cancel_ends_a_running_git_and_removes_what_it_wrote() {
 }
 
 #[tokio::test]
-async fn deleting_the_project_stops_its_clone_and_removes_what_it_wrote() {
-    // A server on this machine that takes the connection and never answers.
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let remote = format!("git://{}/repository", listener.local_addr().unwrap());
-    let fixture = Fixture::new();
-    fixture.start(&remote).await.unwrap();
-    let connection = listener.accept().await.unwrap();
-
-    let answer = discard(json!({ "projectId": "p" }), &fixture.tracker).await;
-    assert_eq!(answer, Ok(Value::Null));
-    drop(connection);
-    assert_eq!(fixture.tracker.get("p"), None);
-    assert!(!Path::new(&fixture.path("copy")).join(".git").exists());
-    let refused = discard(json!({}), &fixture.tracker).await;
-    assert_eq!(refused, Err(hand_back()));
-}
-
-#[tokio::test]
 async fn failures_take_the_shapes_the_contract_names() {
     let fixture = Fixture::refusing(true);
     let Err(Failure::Fail(error)) = fixture.start(&fixture.path("source")).await else {
@@ -345,8 +327,6 @@ fn every_method_runs_on_the_main_threads_one_mebibyte_stack() {
                     assert_eq!(ended(&mut events).await["phase"], "done");
                     assert!(!fixture.action("projectClone.cancel").await);
                     ran.push("projectClone.cancel");
-                    let gone = discard(json!({ "projectId": "p" }), &fixture.tracker).await;
-                    assert_eq!(gone, Ok(Value::Null));
                     for (method, _) in METHODS {
                         assert!(ran.contains(&method), "{method} was not run");
                     }

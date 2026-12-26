@@ -356,8 +356,8 @@ pub fn call<'a>(method: &str, payload: Value, rpc: &'a SourceControlRpc) -> Answ
     }
 }
 
-/// `project_clone_rpc::call`. Only a start reads settings: cancel and retry act on a clone this
-/// tracker already holds, which Node could not reach.
+/// `project_clone_rpc::call`. Only a start reads settings: Node prepares the one refused here and
+/// gives it to this tracker (`internal.projectClones.start`), so that there is one list of clones.
 pub fn clone_call<'a>(
     method: &str,
     payload: Value,

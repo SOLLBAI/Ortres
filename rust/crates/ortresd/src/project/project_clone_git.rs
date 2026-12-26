@@ -1,6 +1,5 @@
 //! The git process behind tracked project clones: `GitVcsDriver.execute` with stderr line
 //! callbacks, where dropping the run ends git and what it started.
-#![allow(dead_code)]
 
 use ortres_shared::host_process::repaired_environment;
 use std::collections::HashMap;
