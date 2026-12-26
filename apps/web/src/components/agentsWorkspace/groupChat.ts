@@ -1126,6 +1126,8 @@ export function takeoverTurnText(input: {
   readonly freeNames?: ReadonlyArray<string>;
   /** Why the run stopped, when its provider said. */
   readonly failure?: RunFailure | undefined;
+  /** What happened to a run that never started or was lost, said in place of "stopped". */
+  readonly happened?: string | undefined;
 }): string {
   const free =
     input.freeNames === undefined || input.freeNames.length === 0
@@ -1149,7 +1151,7 @@ export function takeoverTurnText(input: {
           `@${input.stoppedName} is free again: only this run ended, and its next hand-off starts a new session. You can hand the task back to @${input.stoppedName} or to another free member.`,
         ];
   return [
-    `[@${input.stoppedName} stopped before finishing: ${why}]`,
+    `[@${input.stoppedName} ${input.happened ?? `stopped before finishing: ${why}`}]`,
     ...busyProvider,
     `Its task:\n${input.task}`,
     `What @${input.stoppedName} did so far:\n${input.workSoFar.trim() || "(nothing yet)"}`,
@@ -1365,6 +1367,7 @@ export function turnHeading(input: {
   ];
   if (input.fromName !== undefined) return fromMember;
   if (input.hidden) return fromApp;
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to the agent
   return ref === "" ? undefined : `Message in the team chat${ref}`;
 }
 
@@ -1750,21 +1753,6 @@ const TOOL_ITEMS = new Set([
   "file_search",
   "web_search",
 ]);
-
-function hasPendingTeamTools(view: SessionTurnView, runId: string): boolean {
-  return (view.turnItems ?? []).some(
-    (item) =>
-      item.runId === runId &&
-      item.type === "dynamic_tool" &&
-      item.status !== "completed" &&
-      item.status !== "failed" &&
-      (QUEUE_TOOL.test(item.toolName ?? "") ||
-        SEND_TOOL.test(item.toolName ?? "") ||
-        CANCEL_TOOL.test(item.toolName ?? "") ||
-        RETURN_TOOL.test(item.toolName ?? "") ||
-        RULE_ADD_TOOL.test(item.toolName ?? "")),
-  );
-}
 
 /**
  * Whether the run kept working after a team_send that hands out work: another non-team tool call.
@@ -2356,15 +2344,7 @@ export function settleGroupRequest(
     at: input.at,
     visibility: "group",
   });
-  // A refused hand-off the same turn queued instead still reaches the member, so it is no news.
-  const queuedAdds = (input.queueOps ?? []).filter((op) => op.kind === "add");
   const plainName = (name: string) => name.trim().replace(/^@/, "").toLowerCase();
-  const wasQueued = (handoff: TeamHandoff) =>
-    queuedAdds.some(
-      (op) =>
-        op.task.trim() === handoff.task.trim() ||
-        (op.to ?? []).some((name) => plainName(name) === plainName(handoff.to)),
-    );
   // A drawn workflow that did not reach the canvas says so, so nobody waits on it.
   const workflowNotApplied: ReadonlyArray<WorkspaceMessage> =
     !input.succeeded ||
@@ -2624,13 +2604,16 @@ export function settleGroupRequest(
     askedBy === null && request.answersManager === true && managerId !== request.agentId;
   const reportsTo = answersManager ? managerId : askedBy;
   const asker = reportsTo === null ? undefined : others.find((member) => member.id === reportsTo);
-  const reports = sendPosts.filter(
+  const addressed = sendPosts.filter(
     (post) =>
       post.replyToId === request.messageId ||
       (asker !== undefined && mentionedMemberIds(post.text, [asker]).length > 0),
   );
   // The answer whoever asked hears, and the task's result.
   const lastText = input.text.trim();
+  // With no last message either, what it sent to the chat is all there is to report.
+  const reports =
+    asker !== undefined && addressed.length === 0 && lastText === "" ? sendPosts : addressed;
   const repeated = sendPosts.some((post) => post.text.trim() === lastText);
   const sentInstead = sendPosts.length > 0 && (lastText === "" || repeated);
   const answer = [

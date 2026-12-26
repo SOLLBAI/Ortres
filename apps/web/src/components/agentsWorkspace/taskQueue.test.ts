@@ -24,6 +24,7 @@ import {
   takeQueuedTask,
   type QueueOp,
 } from "./taskQueue";
+import { holdInterruptedRequest } from "./stoppedRecovery";
 import { boardCards, withTaskCards } from "./taskCards";
 import { applyTeamCancels } from "./teamCancel";
 import { arriveReturnedCards, returnTeamCards } from "./teamReturn";
@@ -709,7 +710,13 @@ describe("the team's task queue", () => {
 
 describe("when replies to queued tasks wake the manager", () => {
   /** Fast finished a queued task while Slow is still on another, with `left` tasks still waiting. */
-  function fastFinished(review: boolean, left: number, failed = false, restFor?: string[]) {
+  function fastFinished(
+    review: boolean,
+    left: number,
+    failed = false,
+    restFor?: string[],
+    slowHeld = false,
+  ) {
     const newId = ids();
     const keys = ["a", "b", ...Array.from({ length: left }, (_, index) => `rest-${index}`)];
     let { state } = queue(
@@ -734,6 +741,16 @@ describe("when replies to queued tasks wake the manager", () => {
       at: AT,
       newId,
     });
+    if (slowHeld) {
+      state = holdInterruptedRequest(state, {
+        requestId: `req-${b!.id}`,
+        status: "interrupted",
+        workSoFar: "",
+        worktree: undefined,
+        at: AT,
+        newId,
+      });
+    }
     return (involvement: "low" | "balanced" | "high") =>
       managerWakes(state, { requestId: `req-${a!.id}`, managerId: "lead", involvement });
   }
@@ -757,6 +774,11 @@ describe("when replies to queued tasks wake the manager", () => {
     expect(fastFinished(false, 3, false, ["Slow"])("low")).toBe(false);
     // Work Fast may take still waits: the queue gives it out, the manager stays asleep.
     expect(fastFinished(false, 3, false, ["Fast", "Slow"])("balanced")).toBe(false);
+  });
+
+  it("always wakes when the only other run waits for Continue", () => {
+    expect(fastFinished(false, 3, false, undefined, true)("low")).toBe(true);
+    expect(fastFinished(false, 3, false, undefined, true)("balanced")).toBe(true);
   });
 
   it("always wakes for a failed task", () => {

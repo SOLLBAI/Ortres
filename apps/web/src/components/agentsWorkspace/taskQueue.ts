@@ -614,7 +614,7 @@ function satisfiedDependencies(
 }
 
 /** Whether the tasks this one waits for are all done. */
-function unblocked(task: WorkspaceTask, tasks: ReadonlyArray<WorkspaceTask>): boolean {
+export function unblocked(task: WorkspaceTask, tasks: ReadonlyArray<WorkspaceTask>): boolean {
   const after = task.queue?.after ?? [];
   const done = satisfiedDependencies(task, tasks);
   return after.every((key) => done.has(key));
@@ -670,6 +670,15 @@ export function queuedTasks(
   return orderWaiting(tasks).filter((task) => task.queue?.groupId === groupId);
 }
 
+/** Whether a waiting card is for this member: one it names, or anyone it does not exclude. */
+export function mayTake(task: Pick<WorkspaceTask, "queue">, memberId: string): boolean {
+  const pool = task.queue?.pool ?? [];
+  return (
+    task.queue?.exclude?.includes(memberId) !== true &&
+    (pool.length === 0 || pool.includes(memberId))
+  );
+}
+
 /** Whether a waiting card goes out only when someone hands it out. */
 export function waitsForHand(task: Pick<WorkspaceTask, "queue">): boolean {
   if (task.queue?.sentByUser === true) return false;
@@ -680,7 +689,7 @@ export function waitsForHand(task: Pick<WorkspaceTask, "queue">): boolean {
  * Whether a member's latest team task was stopped and still waits for the user (Continue, Done or
  * a new hand-off): the queue never gives such a member new work by itself.
  */
-function stoppedByUser(
+export function stoppedByUser(
   state: Pick<AgentsWorkspaceState, "tasks" | "groupRequests">,
   agentId: string,
 ): boolean {
@@ -789,16 +798,13 @@ export function queueDispatch(
       runningWorkOwner(state.tasks, teamMembers, task.title) === undefined,
   );
   for (const task of waiting) {
-    const pool = task.queue?.pool ?? [];
-    const exclude = task.queue?.exclude ?? [];
     const agent = free.find(
       (candidate) =>
         !taken.has(candidate.id) &&
         // The user's Send now reaches a member they stopped, or one whose last run failed.
         (task.queue?.sentByUser === true ||
           (!memberHeldAfterFailure(state, candidate) && !stoppedByUser(state, candidate.id))) &&
-        !exclude.includes(candidate.id) &&
-        (pool.length === 0 || pool.includes(candidate.id)),
+        mayTake(task, candidate.id),
     );
     if (agent === undefined) continue;
     taken.add(agent.id);
@@ -939,6 +945,8 @@ export function managerWakes(
     (candidate) =>
       candidate.groupId === request.groupId &&
       candidate.status === "running" &&
+      // A run held for Continue is not working (see isAgentBusy).
+      candidate.interrupted === undefined &&
       candidate.agentId !== input.managerId,
   );
   if (!working) return true;
@@ -970,13 +978,7 @@ function leftIdle(
   return !queuedTasks(state.tasks, groupId).some((waiting) => {
     // A manual card reaches a member only through the manager, so it leaves the member idle.
     if (waitsForHand(waiting)) return false;
-    const pool = waiting.queue?.pool ?? [];
-    const exclude = waiting.queue?.exclude ?? [];
-    return (
-      unblocked(waiting, state.tasks) &&
-      !exclude.includes(memberId) &&
-      (pool.length === 0 || pool.includes(memberId))
-    );
+    return unblocked(waiting, state.tasks) && mayTake(waiting, memberId);
   });
 }
 
