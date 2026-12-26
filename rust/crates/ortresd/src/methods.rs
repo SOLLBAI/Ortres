@@ -87,6 +87,7 @@ const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
 const ATTACHMENTS_CREATE_UPLOAD_URL: &str = "attachments.createUploadUrl";
 const ATTACHMENTS_DELETE: &str = "attachments.delete";
 const GET_SETTINGS: &str = "server.getSettings";
+use crate::server_list_text_generator_models::LIST_TEXT_GENERATOR_MODELS;
 const SERVER_PROBE: &str = "server.probe";
 const SUBSCRIBE_VCS_BRANCH: &str = "subscribeVcsBranch";
 const SUBSCRIBE_VCS_STATUS: &str = "subscribeVcsStatus";
@@ -137,6 +138,8 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(crate::acp_registry_catalog::is_valid_prepare)
                     }
                     Some(REPORT_CLIENT_ACTIVITY) => payload.is_some(),
+                    Some(LIST_TEXT_GENERATOR_MODELS) => payload
+                        .is_some_and(crate::server_list_text_generator_models::is_valid_input),
                     Some(UNINSTALL_ACP_BINARY) => {
                         payload.is_some_and(crate::acp_registry_catalog::is_valid_uninstall)
                     }
@@ -704,6 +707,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | ATTACHMENTS_CREATE_UPLOAD_URL
             | ATTACHMENTS_DELETE
             | GET_SETTINGS
+            | LIST_TEXT_GENERATOR_MODELS
             | SUBSCRIBE_VCS_BRANCH
             | SUBSCRIBE_VCS_STATUS
             | VCS_REFRESH_STATUS
@@ -2264,6 +2268,22 @@ fn with_environment_tools(
         async move {
             require_scope(&scopes, "orchestration:read")?;
             registry.search(vcs.node(), &payload).await
+        }
+        .boxed()
+    });
+    let generator_scopes = scopes.clone();
+    let (settings, files) = (state.settings.clone(), state.files.clone());
+    router = router.unary(LIST_TEXT_GENERATOR_MODELS, move |payload, _| {
+        let scopes = generator_scopes.clone();
+        let (settings, files) = (settings.clone(), files.clone());
+        async move {
+            require_scope(&scopes, "settings:write")?;
+            let service = crate::server_list_text_generator_models::service(
+                &settings.path,
+                &files.server.secrets_dir,
+                settings.managed_policy,
+            );
+            service.handle(&payload).await
         }
         .boxed()
     });

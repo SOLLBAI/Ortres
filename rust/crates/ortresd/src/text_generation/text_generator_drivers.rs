@@ -107,6 +107,8 @@ pub fn endpoint(connection: &TextGeneratorConnection, path: &str) -> String {
 fn http_client() -> reqwest::Client {
     ortres_provider::outbound_client::client_builder()
         .redirect(reqwest::redirect::Policy::none())
+        // `fetch` names itself, and some APIs refuse a request that does not.
+        .user_agent("node")
         .build()
         .unwrap_or_else(|_| ortres_provider::outbound_client::client())
 }
