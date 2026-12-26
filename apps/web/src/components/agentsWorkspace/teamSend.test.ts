@@ -5,6 +5,7 @@ import {
   inboxTurn,
   mentionTurns,
   repliesBlock,
+  reportBackTurn,
   settleGroupRequest,
   startGroupRequest,
   workspaceMessageText,
@@ -334,6 +335,43 @@ describe("routing team_send messages by @mention", () => {
       (message) => message.requestId === "req-2" && message.final,
     );
     expect(final?.visibility).toBe("group");
+  });
+
+  it("reports the messages of a run that wrote nothing else and named nobody who asked", () => {
+    const handed = settleGroupRequest(running("lead"), {
+      requestId: "req",
+      succeeded: true,
+      text: "```tasks\n@2: fix the export\n```",
+      at: AT,
+      newId: ids(),
+    });
+    const task = handed.tasks.find((candidate) => candidate.assignedBy === "lead")!;
+    const working = startGroupRequest(handed, {
+      groupId: "team",
+      agentId: "two",
+      text: task.title,
+      requestId: "req-2",
+      at: AT,
+      threadId: "t2",
+      handoff: { fromAgentId: "lead", taskId: task.id },
+      depth: 1,
+    });
+    const done = settleGroupRequest(working, {
+      requestId: "req-2",
+      succeeded: true,
+      silent: true,
+      text: "",
+      sends: [{ message: "Export fixed on fix/csv, commit abc123." }],
+      at: AT,
+      newId: () => `done-${Math.random().toString(36).slice(2)}`,
+    });
+    expect(done.tasks.find((candidate) => candidate.id === task.id)?.result).toBe(
+      "Export fixed on fix/csv, commit abc123.",
+    );
+    expect(pending(done, "lead")).toEqual([
+      expect.objectContaining({ text: "Export fixed on fix/csv, commit abc123." }),
+    ]);
+    expect(reportBackTurn(done, "req-2")?.agentId).toBe("lead");
   });
 
   it("does not wake mentioned members past the team's hand-off limit", () => {

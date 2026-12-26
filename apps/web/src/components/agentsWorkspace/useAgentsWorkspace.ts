@@ -115,6 +115,7 @@ import {
   type InboxOptions,
   type InboxTurn,
 } from "./groupChat";
+import { idleManagerTurn, teamStandsIdle } from "./idleManager";
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
 import { workspaceAgentProfileFields } from "./agentProfileLink";
@@ -144,6 +145,7 @@ import {
 import { teamWorkflowLockReasonForGroup } from "./workflowLock";
 import {
   applyQueueOps,
+  isWaitingInQueue,
   managerWakes,
   queueDispatch,
   requestsToRetry,
@@ -497,6 +499,10 @@ export function useAgentsWorkspace(input: {
   const interruptThreadTurnRef = useRef(interruptThreadTurn);
   // The latest queue dispatch, for callbacks declared before it (a member's Resume).
   const dispatchQueueRef = useRef<(groupId: string) => void>(() => undefined);
+  // The latest idle check, for hand-offs and take-overs that got no lease.
+  const wakeIdleManagerRef = useRef<(groupId: string, letGo?: boolean) => void>(() => undefined);
+  // The latest read of what waits for an agent, for its Resume.
+  const readWaitingTurnsRef = useRef<(groupId: string, agentId: string) => void>(() => undefined);
   // The latest release of a team held since the app started (see teamStartupHold).
   const releaseTeamRef = useRef<(groupId: string) => void>(() => undefined);
   // The latest settle, for runs a manager's cancel ends from inside a settle.
@@ -1158,12 +1164,14 @@ export function useAgentsWorkspace(input: {
     if (next === current) return next;
     stateRef.current = next;
     writeState.current(next);
-    // A resumed member takes the next queued task now, not at the team's next event. Resume is
-    // the user letting the team work, so a team held since the app started is let go too.
+    // A resumed agent reads what waited for it and takes the next queued task now, not at the
+    // team's next event. Resume lets a team held since the app started go too.
     const before = current.agents.find((candidate) => candidate.id === id);
     if (patch.pausedByUser === false && before?.pausedByUser === true && before.groupId !== null) {
+      readWaitingTurnsRef.current(before.groupId, id);
       releaseTeamRef.current(before.groupId);
       dispatchQueueRef.current(before.groupId);
+      wakeIdleManagerRef.current(before.groupId, true);
     }
     return next;
   }, []);
@@ -1471,15 +1479,7 @@ export function useAgentsWorkspace(input: {
       const { group, threadId, firstTurn, turnMessageId, at } = input;
       let { agent } = input;
       const fail = (reason: string) =>
-        writeState.current((latest) =>
-          settleGroupRequest(latest, {
-            requestId: input.requestId,
-            succeeded: false,
-            text: reason,
-            at: nowIso(),
-            newId,
-          }),
-        );
+        settleGroupSessionRequestRef.current(input.requestId, { succeeded: false, text: reason });
       const model = agent.model.trim();
       if (agent.providerInstanceId.trim() === "" || model === "") {
         fail(`${agent.name} has no harness or model selected, so it could not run this request.`);
@@ -1840,8 +1840,15 @@ export function useAgentsWorkspace(input: {
     [deliverGroupTurnCore],
   );
 
-  /** Take-over turns for an agent that was busy, per team and agent (see mergeDeferredTurns). */
+  /** Take-over turns for a busy or paused agent, per team and agent (see mergeDeferredTurns). */
   const deferredTurns = useRef(new Map<string, ReadonlyArray<DeferredTurn>>());
+  /** Which agents have one: they live only here, so the team runtime stays mounted for them. */
+  const [deferredKeys, setDeferredKeys] = useState<ReadonlySet<string>>(new Set());
+  const keepDeferredTurns = useCallback((key: string, turns: ReadonlyArray<DeferredTurn>) => {
+    if (turns.length === 0) deferredTurns.current.delete(key);
+    else deferredTurns.current.set(key, turns);
+    setDeferredKeys(new Set(deferredTurns.current.keys()));
+  }, []);
   /** Members whose request is being claimed: not running yet, but not free for queued work. */
   const startingMembers = useRef(new Set<string>());
 
@@ -1872,8 +1879,10 @@ export function useAgentsWorkspace(input: {
       retriesRequestId?: string;
       /** Tasks whose results this turn reports, so a final summary is not repeated. */
       reportsTaskIds?: ReadonlyArray<string> | undefined;
+      /** A fixed id, for a turn that may start only once whichever tab asks (see idleManagerTurn). */
+      requestId?: string;
     }): Promise<boolean> => {
-      const requestId = input.batchedMessageIds?.at(-1) ?? newId();
+      const requestId = input.requestId ?? input.batchedMessageIds?.at(-1) ?? newId();
       startingMembers.current.add(input.agentId);
       // One client runs each request. If another tab holds the lease, it already dispatched it.
       // Claimed before reading state: a manager's hand-offs are sent together, and a snapshot read
@@ -1904,18 +1913,12 @@ export function useAgentsWorkspace(input: {
         retried !== undefined;
       const resumes = automated ? null : resumableTask(current, input.agentId, input.text);
       const resumesTaskId = retried?.handoffTaskId ?? resumes?.id;
-      const resumesTask =
-        resumesTaskId === undefined
-          ? undefined
-          : current.tasks.find((task) => task.id === resumesTaskId);
-      if (resumesTask?.assignedBy !== undefined) {
-        // A take-over still held for the assigner would give the same work to someone else.
-        const key = batchKey(input.groupId, resumesTask.assignedBy);
-        const held = (deferredTurns.current.get(key) ?? []).filter(
-          (turn) => turn.supersedesTaskId !== resumesTask.id,
-        );
-        if (held.length === 0) deferredTurns.current.delete(key);
-        else deferredTurns.current.set(key, held);
+      if (resumesTaskId !== undefined) {
+        // A take-over still held for this task would give the same work to someone else.
+        for (const [key, held] of deferredTurns.current) {
+          const others = held.filter((turn) => turn.supersedesTaskId !== resumesTaskId);
+          if (others.length !== held.length) keepDeferredTurns(key, others);
+        }
       }
       const agent = current.agents.find((candidate) => candidate.id === input.agentId);
       const group = current.groups.find((candidate) => candidate.id === input.groupId) ?? null;
@@ -2002,7 +2005,74 @@ export function useAgentsWorkspace(input: {
       });
       return true;
     },
-    [claimGroupRequest, deliverGroupTurn],
+    [claimGroupRequest, deliverGroupTurn, keepDeferredTurns],
+  );
+
+  /**
+   * Hands work that ended before it was finished (out of quota, cancelled, never started, lost),
+   * with what was done so far, to whoever asked for it, or the manager, to pass on.
+   */
+  const passOnStoppedWork = useCallback(
+    (
+      request: Pick<
+        WorkspaceGroupRequest,
+        "groupId" | "agentId" | "handoffTaskId" | "stopRequested" | "depth" | "text"
+      >,
+      end: {
+        readonly workSoFar: string;
+        readonly failure?: RunFailure | undefined;
+        /** What happened, for a run that never started or was lost. */
+        readonly happened?: string | undefined;
+      },
+    ) => {
+      const { groupId } = request;
+      const current = stateRef.current;
+      const group = current.groups.find((candidate) => candidate.id === groupId);
+      const taker = group === undefined ? null : stoppedWorkTakenBy(current, group, request, false);
+      if (taker === null) return;
+      const stopped = current.agents.find((agent) => agent.id === request.agentId);
+      const task = current.tasks.find((candidate) => candidate.id === request.handoffTaskId);
+      // Link the taker's task to the one that stopped, so finishing it marks the original done.
+      const failedTask =
+        task ??
+        current.tasks.findLast(
+          (candidate) => candidate.agentId === request.agentId && candidate.status === "failed",
+        );
+      const takeover: DeferredTurn = {
+        groupId,
+        agentId: taker.id,
+        text: takeoverTurnText({
+          stoppedName: stopped?.name ?? "",
+          task: task?.title ?? request.text,
+          workSoFar: end.workSoFar,
+          // Free means no work out, not an "idle" status: a member whose run failed or finished
+          // is free too.
+          freeNames: freeMemberNames(current, groupId, [taker.id, stopped?.id ?? ""]),
+          failure: end.failure,
+          happened: end.happened,
+        }),
+        ...(failedTask === undefined ? {} : { supersedesTaskId: failedTask.id }),
+        depth: (request.depth ?? 0) + 1,
+      };
+      const defer = () => {
+        const key = batchKey(groupId, taker.id);
+        keepDeferredTurns(key, [...(deferredTurns.current.get(key) ?? []), takeover]);
+      };
+      // A busy taker reads it when its run ends, with the replies that come in meanwhile; sent
+      // now, its text would be fixed before those replies arrive. A paused one reads it on Resume.
+      if (taker.pausedByUser === true || isAgentBusy(current, taker.id)) {
+        defer();
+        return;
+      }
+      holdFollowUp(groupId, () => {
+        void sendGroupRequest({ ...takeover, hidden: true, takeover: true }).then((sent) => {
+          if (sent) return;
+          defer();
+          wakeIdleManagerRef.current(groupId);
+        });
+      });
+    },
+    [holdFollowUp, keepDeferredTurns, sendGroupRequest],
   );
 
   /** Sends a handed-out task; one whose session never starts ends as failed instead of waiting. */
@@ -2027,8 +2097,19 @@ export function useAgentsWorkspace(input: {
       if (next === current) return;
       stateRef.current = next;
       writeState.current(next);
+      passOnStoppedWork(
+        {
+          groupId: input.groupId,
+          agentId: input.agentId,
+          text: input.text,
+          handoffTaskId: input.handoff.taskId,
+          depth: input.depth,
+        },
+        { workSoFar: "", happened: "did not get its task: its session could not start" },
+      );
+      wakeIdleManagerRef.current(input.groupId);
     },
-    [sendGroupRequest],
+    [passOnStoppedWork, sendGroupRequest],
   );
 
   /** Sends a standalone agent's chat message to its own harness session. */
@@ -2431,6 +2512,61 @@ export function useAgentsWorkspace(input: {
   }, []);
 
   /**
+   * What reached an agent while it was busy or paused is read once its run ends or the user
+   * resumes it, in one turn: a take-over held for it, with the replies waiting for it (see
+   * repliesTurnText).
+   */
+  const readWaitingTurns = useCallback(
+    (groupId: string, agentId: string) => {
+      // A turn would end the pause.
+      if (stateRef.current.agents.find((agent) => agent.id === agentId)?.pausedByUser === true) {
+        return;
+      }
+      const heldKey = batchKey(groupId, agentId);
+      const held = mergeDeferredTurns(deferredTurns.current.get(heldKey) ?? []);
+      if (held !== null && !isAgentBusy(stateRef.current, agentId)) {
+        keepDeferredTurns(heldKey, []);
+        holdFollowUp(groupId, () => {
+          void sendGroupRequest({ ...held, hidden: true, takeover: true });
+        });
+        return;
+      }
+      // A held team's inboxes are read again when the user lets it go.
+      if (isTeamHeld(groupId)) return;
+      const missed = inboxTurn(stateRef.current, agentId, groupId, inboxOptions(groupId));
+      if (missed === null) return;
+      const { stillWorking: _stillWorking, ...turn } = missed;
+      void sendGroupRequest({ ...turn, hidden: true });
+    },
+    [holdFollowUp, inboxOptions, isTeamHeld, keepDeferredTurns, sendGroupRequest],
+  );
+  useEffect(() => {
+    readWaitingTurnsRef.current = readWaitingTurns;
+  }, [readWaitingTurns]);
+
+  /**
+   * Wakes the manager when a run's end left the whole team idle: with the replies it has not read,
+   * or once for the cards still in To do (see idleManagerTurn).
+   */
+  const wakeIdleManager = useCallback(
+    (groupId: string, letGo = false) => {
+      const current = stateRef.current;
+      const group = current.groups.find((candidate) => candidate.id === groupId);
+      const managerId = group?.deputyId;
+      if (group === undefined || managerId == null || isTeamHeld(groupId)) return;
+      if (!teamStandsIdle(current, group, startingMembers.current)) return;
+      const unread = inboxTurn(current, managerId, groupId, inboxOptions(groupId));
+      if (unread !== null) {
+        wakeAsker(unread);
+        return;
+      }
+      const turn = idleManagerTurn(current, group, letGo);
+      if (turn !== null) void sendGroupRequest({ ...turn, hidden: true });
+    },
+    [inboxOptions, isTeamHeld, sendGroupRequest, wakeAsker],
+  );
+
+  /**
    * Gives every free member of the team the next queued task it may take (see taskQueue), so a
    * member that finishes early starts on more work without waiting for the manager.
    */
@@ -2522,8 +2658,8 @@ export function useAgentsWorkspace(input: {
 
   /**
    * Lets a team held since the app started work again: what its runs' ends held back goes out,
-   * free members take queued tasks, agents with unread replies are woken, and messages left
-   * waiting go out when their wait ends.
+   * free members take queued tasks, agents with unread replies are woken, messages left waiting
+   * go out when their wait ends, and a manager left idle hears of its open cards.
    */
   const releaseTeam = useCallback(
     (groupId: string) => {
@@ -2536,7 +2672,8 @@ export function useAgentsWorkspace(input: {
       dispatchQueue(groupId);
       const group = stateRef.current.groups.find((candidate) => candidate.id === groupId);
       for (const agent of stateRef.current.agents) {
-        if (agent.groupId !== groupId) continue;
+        // A turn already starting, such as the user's message, takes the replies with it.
+        if (agent.groupId !== groupId || startingMembers.current.has(agent.id)) continue;
         const missed = inboxTurn(stateRef.current, agent.id, groupId, inboxOptions(groupId));
         if (missed !== null) wakeAsker(missed);
       }
@@ -2546,6 +2683,7 @@ export function useAgentsWorkspace(input: {
         const deadline = batchDeadline(batch.lastAt, replyDelaySeconds(group));
         scheduleGroupBatch(batch.groupId, batch.agentId, deadline - Date.now());
       }
+      wakeIdleManager(groupId, true);
     },
     [
       countHeldFollowUps,
@@ -2555,6 +2693,7 @@ export function useAgentsWorkspace(input: {
       isTeamHeld,
       scheduleGroupBatch,
       wakeAsker,
+      wakeIdleManager,
     ],
   );
   useEffect(() => {
@@ -2928,8 +3067,13 @@ export function useAgentsWorkspace(input: {
           }),
         );
       }
-      // The request now has its one final answer; no other client may settle it again.
-      void releaseGroupRequest(requestId, true);
+      // Only a request whose session refused to start ends with neither a run status nor a failure.
+      const refused =
+        !outcome.succeeded && outcome.status === undefined && outcome.failure === undefined;
+      // The request now has its one final answer; no other client may settle it again. A refused
+      // start may have gone through all the same: its lease runs out by itself, so a late answer
+      // still counts, and nobody can start the same request again meanwhile.
+      if (!refused) void releaseGroupRequest(requestId, true);
       for (const staleId of staleRunningIds) void releaseGroupRequest(staleId, true);
       const request = (next.groupRequests ?? []).find((candidate) => candidate.id === requestId);
       if (request === undefined) return;
@@ -2948,6 +3092,7 @@ export function useAgentsWorkspace(input: {
         group: requestGroup,
       });
       if (completion !== null) publishWorkspaceCompletion(completion);
+      let refreshed: Promise<void> | undefined;
       if (
         requestGroup !== undefined &&
         (request.agentId === requestGroup.deputyId || request.agentId === requestGroup.leaderId)
@@ -2960,18 +3105,25 @@ export function useAgentsWorkspace(input: {
           (message) => message.workflowApplied === true && !before.has(message),
         );
         const code = applied === undefined ? null : extractMermaidBlock(applied.text);
-        void refreshFromServer(
-          code === null
-            ? undefined
-            : (merged) =>
-                teamWorkflowLockReasonForGroup(merged, request.groupId) === null
-                  ? applyMermaidWorkflow(merged, {
-                      groupId: request.groupId,
-                      parentId: request.agentId,
-                      code,
-                      harness: harness ?? null,
-                    })
-                  : merged,
+        // Cards it just handed out or removed still wait on the server copy: they must not come
+        // back to To do and be handed out a second time. One another tab started meanwhile stays.
+        const left = new Set(next.tasks.map((task) => task.id));
+        const gone = new Set(current.tasks.flatMap((task) => (left.has(task.id) ? [] : [task.id])));
+        refreshed = refreshFromServer(
+          (merged) => {
+            const kept = {
+              ...merged,
+              tasks: merged.tasks.filter((task) => !(gone.has(task.id) && isWaitingInQueue(task))),
+            };
+            return code !== null && teamWorkflowLockReasonForGroup(kept, request.groupId) === null
+              ? applyMermaidWorkflow(kept, {
+                  groupId: request.groupId,
+                  parentId: request.agentId,
+                  code,
+                  harness: harness ?? null,
+                })
+              : kept;
+          },
           new Set([request.groupId]),
         );
       }
@@ -3016,76 +3168,19 @@ export function useAgentsWorkspace(input: {
       )) {
         wakeAsker(mention);
       }
-      // Whatever reached this agent while it was busy is read once its run ends, in one turn: a
-      // take-over held for it, with the replies waiting for it (see repliesTurnText). Not when
-      // the user stopped it; the next run that ends sends them.
-      const heldKey = batchKey(request.groupId, request.agentId);
-      const held = mergeDeferredTurns(deferredTurns.current.get(heldKey) ?? []);
-      if (
-        held !== null &&
-        request.stopRequested !== true &&
-        !isAgentBusy(stateRef.current, request.agentId)
-      ) {
-        deferredTurns.current.delete(heldKey);
-        holdFollowUp(request.groupId, () => {
-          void sendGroupRequest({ ...held, hidden: true, takeover: true });
-        });
-      } else if (request.stopRequested !== true && !isTeamHeld(request.groupId)) {
-        // A held team's inboxes are read again when the user lets it go.
-        const missed = inboxTurn(
-          stateRef.current,
-          request.agentId,
-          request.groupId,
-          inboxOptions(request.groupId),
-        );
-        if (missed !== null) {
-          const { stillWorking: _stillWorking, ...turn } = missed;
-          void sendGroupRequest({ ...turn, hidden: true });
-        }
-      }
-      // A member that stopped before finishing (out of quota, cancelled) hands what it did so
-      // far to whoever asked for the work, or the manager, to pass on to someone else.
-      const group = current.groups.find((candidate) => candidate.id === request.groupId);
-      const taker =
-        group === undefined ? null : stoppedWorkTakenBy(current, group, request, outcome.succeeded);
-      if (taker === null || group === undefined) return;
-      const depth = (request.depth ?? 0) + 1;
-      const stopped = current.agents.find((agent) => agent.id === request.agentId);
-      const task = current.tasks.find((candidate) => candidate.id === request.handoffTaskId);
-      // Free means no work out, not an "idle" status: a member whose run failed or finished is
-      // free too. Read after settling, so the stopped run no longer counts as work.
-      const freeNames = freeMemberNames(next, request.groupId, [taker.id, stopped?.id ?? ""]);
-      // Link the taker's task to the one that stopped, so finishing it marks the original done.
-      const failedTask =
-        next.tasks.find((candidate) => candidate.id === request.handoffTaskId) ??
-        next.tasks
-          .filter(
-            (candidate) => candidate.agentId === request.agentId && candidate.status === "failed",
-          )
-          .at(-1);
-      const takeover: DeferredTurn = {
-        groupId: request.groupId,
-        agentId: taker.id,
-        text: takeoverTurnText({
-          stoppedName: stopped?.name ?? "",
-          task: task?.title ?? request.text,
-          workSoFar: outcome.workSoFar ?? outcome.text,
-          freeNames,
+      // Not when the user stopped it; the next run that ends sends them.
+      if (request.stopRequested !== true) readWaitingTurns(request.groupId, request.agentId);
+      if (!outcome.succeeded) {
+        passOnStoppedWork(request, {
+          workSoFar: refused ? "" : (outcome.workSoFar ?? outcome.text),
           failure: outcome.failure,
-        }),
-        ...(failedTask === undefined ? {} : { supersedesTaskId: failedTask.id }),
-        depth,
-      };
-      // A busy taker reads it when its run ends, with the replies that come in meanwhile; sent
-      // now, its text would be fixed before those replies arrive.
-      if (isAgentBusy(stateRef.current, taker.id)) {
-        const key = batchKey(request.groupId, taker.id);
-        deferredTurns.current.set(key, [...(deferredTurns.current.get(key) ?? []), takeover]);
-        return;
+          happened: refused ? `did not start its task: ${outcome.text.slice(0, 300)}` : undefined,
+        });
       }
-      holdFollowUp(request.groupId, () => {
-        void sendGroupRequest({ ...takeover, hidden: true, takeover: true });
-      });
+      // After a manager's turn, only once what its tools wrote is here, such as a plan that waits
+      // for the user's approval.
+      if (refreshed === undefined) wakeIdleManager(request.groupId);
+      else void refreshed.finally(() => wakeIdleManager(request.groupId));
     },
     [
       dispatchQueue,
@@ -3098,11 +3193,13 @@ export function useAgentsWorkspace(input: {
       isTeamHeld,
       refreshFromServer,
       keepMemberWorktree,
+      passOnStoppedWork,
+      readWaitingTurns,
       releaseGroupRequest,
       resumeGroupRequest,
-      sendGroupRequest,
       sendHandoff,
       wakeAsker,
+      wakeIdleManager,
     ],
   );
   useEffect(() => {
@@ -3111,6 +3208,9 @@ export function useAgentsWorkspace(input: {
   useEffect(() => {
     dispatchQueueRef.current = dispatchQueue;
   }, [dispatchQueue]);
+  useEffect(() => {
+    wakeIdleManagerRef.current = wakeIdleManager;
+  }, [wakeIdleManager]);
 
   const retireOrphanedGroupRequest = useCallback(
     (requestId: string) => {
@@ -3123,15 +3223,11 @@ export function useAgentsWorkspace(input: {
       writeState.current(next);
       void releaseGroupRequest(requestId, true);
       dispatchQueue(request.groupId);
-      const missed = inboxTurn(
-        stateRef.current,
-        request.agentId,
-        request.groupId,
-        inboxOptions(request.groupId),
-      );
-      if (missed !== null) wakeAsker(missed);
+      if (request.stopRequested !== true) readWaitingTurns(request.groupId, request.agentId);
+      passOnStoppedWork(request, { workSoFar: "", happened: "did not finish: its run was lost" });
+      wakeIdleManager(request.groupId);
     },
-    [dispatchQueue, inboxOptions, releaseGroupRequest, wakeAsker],
+    [dispatchQueue, passOnStoppedWork, readWaitingTurns, releaseGroupRequest, wakeIdleManager],
   );
 
   const completeTeamTask = useCallback(
@@ -3368,23 +3464,6 @@ export function useAgentsWorkspace(input: {
     [dismissInterrupted, releaseTeam, resumeGroupRequest],
   );
 
-  /**
-   * Lets a team held since the app started work again and
-   * continues every member whose run waits for Continue.
-   */
-  const continueTeam = useCallback(
-    (groupId: string) => {
-      const group = stateRef.current.groups.find((candidate) => candidate.id === groupId);
-      if (group === undefined) return;
-      const held = interruptedMembers(stateRef.current, group).flatMap(
-        (member) => member.requestIds,
-      );
-      if (held.length > 0) continueInterrupted(held);
-      releaseTeam(groupId);
-    },
-    [continueInterrupted, releaseTeam],
-  );
-
   const addTeam = useCallback(
     (input: { group: WorkspaceGroup; agents: ReadonlyArray<WorkspaceAgent>; leaderId: string }) => {
       const group = input.group;
@@ -3564,11 +3643,14 @@ export function useAgentsWorkspace(input: {
     heldTeamIds,
     /** Per team: what its runs' ends held back while it was held since the app started. */
     heldFollowUpCounts,
-    continueTeam,
     /** The browser copy has loaded; before that `state` is an empty placeholder. */
     localReady: initialLoad !== null,
-    /** A manager wake is scheduled, so the team runtime must stay mounted. */
-    pendingManagerWakes,
+    /** Manager wakes scheduled or kept for an agent, so the team runtime must stay mounted. */
+    pendingManagerWakes:
+      pendingManagerWakes +
+      state.agents.filter(
+        (agent) => agent.groupId !== null && deferredKeys.has(batchKey(agent.groupId, agent.id)),
+      ).length,
     stats,
     canOperate,
     saveError,

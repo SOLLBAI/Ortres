@@ -201,6 +201,15 @@ describe("talking along workflow links", () => {
 
     expect(stoppedWorkTakenBy(working, team, request, false)?.id).toBe("two");
     expect(stoppedWorkTakenBy(working, team, request, true)).toBeNull();
+    // A member the user paused is left alone; the manager keeps it until Resume.
+    const paused = (...ids: ReadonlyArray<string>) => ({
+      ...working,
+      agents: working.agents.map((member) =>
+        ids.includes(member.id) ? { ...member, pausedByUser: true } : member,
+      ),
+    });
+    expect(stoppedWorkTakenBy(paused("two"), team, request, false)?.id).toBe("lead");
+    expect(stoppedWorkTakenBy(paused("two", "lead"), team, request, false)?.id).toBe("lead");
     expect(
       stoppedWorkTakenBy(working, { ...team, takeOverStopped: false }, request, false),
     ).toBeNull();
