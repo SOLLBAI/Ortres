@@ -445,6 +445,39 @@ async fn persists_a_declined_steer_without_blocking_the_worker() {
 }
 
 #[tokio::test]
+async fn queues_a_delegated_completion_wake_whose_steer_the_provider_declined() {
+    let world = working(codex()).await;
+    let run = world.run("a", 1).await;
+    let task = ("task:declined-wake", "claimed", "always");
+    world
+        .delegated(&run, &["task:declined-wake"], &[task])
+        .await;
+    let fields = json!({
+        "createdBy": "agent",
+        "creationSource": "server",
+        "delegatedCompletion": {
+            "parentRunId": run["id"],
+            "generation": 1,
+            "taskIds": ["task:declined-wake"],
+        },
+    });
+    let wake = queue("a", "delivery", fields.clone());
+    world.dispatch(&wake).await.unwrap();
+    let effects = world.effects("send:delivery").await;
+    assert_eq!(json!(effects[0].request)["type"], "provider-turn.steer");
+    let of_run = json!({"modelSelection": run["modelSelection"]});
+    let follow_up = spread(&declined(&world, "delivery").await, spread(&fields, of_run));
+    world.dispatch(&follow_up).await.unwrap();
+    assert_eq!(run_of(&world, "delivery").await["status"], "queued");
+    world.ended("a", 1, "completed").await;
+    world.resume().await;
+    assert_eq!(
+        world.queue_of("a").await,
+        ["1 completed", "delivery starting"]
+    );
+}
+
+#[tokio::test]
 async fn a_declined_steer_of_a_cancelled_run_waits_for_a_person() {
     let world = working(codex()).await;
     steered(&world, "declined", json!({})).await;
