@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use super::OrchestratorV2DispatchResult;
+use super::closure::is_unported;
 use super::errors::OrchestratorError;
 use super::helpers::{list, spread, text};
 use super::mode_limit::{modes, with_dispatch_mode_limit};
@@ -288,7 +289,9 @@ impl World {
 
     /// [`Self::dispatch`] of a command that must fail.
     pub async fn refused(&self, command: &Value) -> OrchestratorError {
-        self.dispatch(command).await.expect_err("the command fails")
+        let error = self.dispatch(command).await.expect_err("the command fails");
+        assert!(!is_unported(&error), "not ported: {error:?}");
+        error
     }
 
     /// Dispatches `commands` at once: each reads that it has no receipt before any goes on, and

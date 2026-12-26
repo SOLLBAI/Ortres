@@ -53,23 +53,65 @@ async fn cancels_preparing_work_and_keeps_it_cancelled() {
     assert!(world.thread("a").await["archivedAt"].is_string());
     cancelled().await;
 
-    // Late preparation callbacks must not revive archived runs, even after reopen.
+    // Reopening does not revive the run. The late `prepared-run.*` callbacks wait for their port.
     let unarchive = on("a", "thread.unarchive", json!({}));
     world.dispatch(&unarchive).await.unwrap();
-    let failure = json!({
-        "class": "validation_error",
-        "message": "Late preparation failure",
-        "code": null,
-        "retryable": false,
-    });
-    for (command_type, fields) in [
-        ("prepared-run.progress", json!({"phase": "setup"})),
-        ("prepared-run.release", json!({})),
-        ("prepared-run.fail", json!({"failure": failure})),
-    ] {
-        let mut callback = on("a", command_type, fields);
-        callback["runId"] = run["id"].clone();
-        world.refused(&callback).await;
-    }
     cancelled().await;
+}
+
+#[tokio::test]
+async fn refuses_to_archive_over_a_running_delegated_task() {
+    let world = World::new().await;
+    world.dispatch(&create("a", json!({}))).await.unwrap();
+    let now = world.iso();
+    let task = json!({
+        "id": "node:task",
+        "threadId": "a",
+        "runId": null,
+        "parentNodeId": "node:parent",
+        "origin": "app_owned",
+        "createdBy": "agent",
+        "driver": "codex",
+        "providerInstanceId": "codex",
+        "providerThreadId": null,
+        "childThreadId": "child",
+        "nativeTaskRef": null,
+        "prompt": "Work",
+        "title": null,
+        "model": null,
+        "status": "running",
+        "result": null,
+        "startedAt": now,
+        "completedAt": null,
+        "updatedAt": now,
+    });
+    let event = json!({"type": "subagent.updated", "threadId": "a", "payload": task});
+    world.write(vec![event]).await;
+
+    let refused = world.refused(&on("a", "thread.archive", json!({}))).await;
+
+    assert_eq!(
+        refused.cause().map(ToString::to_string),
+        Some(
+            "Thread a has running delegated tasks. Wait for them or cancel them before archiving."
+                .to_owned()
+        )
+    );
+}
+
+#[tokio::test]
+async fn refuses_every_change_to_a_deleted_thread() {
+    let world = World::new().await;
+    world.dispatch(&create("a", json!({}))).await.unwrap();
+    world
+        .dispatch(&on("a", "thread.delete", json!({})))
+        .await
+        .unwrap();
+
+    let refused = world.refused(&on("a", "thread.archive", json!({}))).await;
+
+    assert_eq!(
+        refused.cause().map(ToString::to_string),
+        Some("Thread a is deleted.".to_owned())
+    );
 }
