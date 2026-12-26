@@ -78,7 +78,7 @@ pub enum ProviderAuthMethodType {
 }
 
 /// `ProviderAuthInteraction`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -115,6 +115,21 @@ pub struct ProviderAuthCredentialField {
     pub name: String,
     pub label: String,
     pub secret: bool,
+}
+
+/// Without what signs in: the page's address, the device code and the terminal's text.
+impl std::fmt::Debug for ProviderAuthInteraction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let variant = match self {
+            Self::Browser { .. } => "Browser",
+            Self::DeviceCode { .. } => "DeviceCode",
+            Self::Terminal { .. } => "Terminal",
+            Self::Credentials { .. } => "Credentials",
+        };
+        f.debug_struct(variant)
+            .field("id", &self.id())
+            .finish_non_exhaustive()
+    }
 }
 
 impl ProviderAuthInteraction {
@@ -196,7 +211,7 @@ pub struct ProviderAuthRespondInput {
 }
 
 /// `ProviderAuthState`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderAuthState {
     pub instance_id: String,
@@ -210,6 +225,24 @@ pub struct ProviderAuthState {
     /// `None` until the methods are discovered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub methods: Option<Vec<ProviderAuthMethod>>,
+}
+
+/// Without the address to sign in at, which can carry an ID token.
+impl std::fmt::Debug for ProviderAuthState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let authorization_url = self.authorization_url.as_ref().map(|_| "<redacted>");
+        f.debug_struct("ProviderAuthState")
+            .field("instance_id", &self.instance_id)
+            .field("phase", &self.phase)
+            .field("flow_id", &self.flow_id)
+            .field("authorization_url", &authorization_url)
+            .field("expires_at", &self.expires_at)
+            .field("message", &self.message)
+            .field("interaction", &self.interaction)
+            .field("credential_owner", &self.credential_owner)
+            .field("methods", &self.methods)
+            .finish()
+    }
 }
 
 /// `ProviderAuthController["credentialBinding"]`.
@@ -1253,6 +1286,45 @@ mod tests {
         tokio::time::timeout(HANG, future)
             .await
             .expect("the test hangs")
+    }
+
+    #[test]
+    fn debug_output_leaves_out_what_signs_in() {
+        let secret = || "https://auth.test/?id_token_hint=secret".to_string();
+        let interactions = [
+            ProviderAuthInteraction::Browser {
+                id: "flow".to_string(),
+                url: secret(),
+                requires_consent: false,
+                accepts_callback: Some(true),
+            },
+            ProviderAuthInteraction::DeviceCode {
+                id: "flow".to_string(),
+                url: secret(),
+                user_code: "secret-code".to_string(),
+            },
+            ProviderAuthInteraction::Terminal {
+                id: "flow".to_string(),
+                output: "secret output".to_string(),
+                output_offset: None,
+            },
+        ];
+        for interaction in interactions {
+            let state = ProviderAuthState {
+                instance_id: INSTANCE_ID.to_string(),
+                phase: "waiting".to_string(),
+                flow_id: Some("flow".to_string()),
+                authorization_url: Some(secret()),
+                expires_at: None,
+                message: None,
+                interaction: Some(interaction),
+                credential_owner: "t3".to_string(),
+                methods: None,
+            };
+            let shown = format!("{state:?}");
+            assert!(!shown.contains("secret"), "{shown}");
+            assert!(shown.contains("waiting") && shown.contains("<redacted>"));
+        }
     }
 
     fn method() -> ProviderAuthMethod {

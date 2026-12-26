@@ -18,6 +18,7 @@ use futures::{FutureExt, StreamExt, stream};
 use ortres_fs::metadata::{EntryMetadata, get_metadata};
 use ortres_fs::read_file::{ReadFile, read_file};
 use ortres_protocol::{CauseReason, Exit, Failure, FromServer, RequestId, Router, Session};
+use ortres_provider::provider_core::server_provider_auth_flow::ProviderSetupError;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -83,10 +84,12 @@ const REPORT_CLIENT_ACTIVITY: &str = "server.reportClientActivity";
 const UNINSTALL_ACP_BINARY: &str = "server.uninstallAcpRegistryManagedBinary";
 const MARKETPLACE_LIST: &str = "marketplace.list";
 const MARKETPLACE_SUBSCRIBE: &str = crate::marketplace::manager::rpc::MARKETPLACE_SUBSCRIBE;
+const PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE: &str = "provider.chatgpt.handoff.subscribe";
 const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
 const ATTACHMENTS_CREATE_UPLOAD_URL: &str = "attachments.createUploadUrl";
 const ATTACHMENTS_DELETE: &str = "attachments.delete";
 const GET_SETTINGS: &str = "server.getSettings";
+use crate::server_list_text_generator_models::LIST_TEXT_GENERATOR_MODELS;
 const SERVER_PROBE: &str = "server.probe";
 const SUBSCRIBE_VCS_BRANCH: &str = "subscribeVcsBranch";
 const SUBSCRIBE_VCS_STATUS: &str = "subscribeVcsStatus";
@@ -137,6 +140,8 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(crate::acp_registry_catalog::is_valid_prepare)
                     }
                     Some(REPORT_CLIENT_ACTIVITY) => payload.is_some(),
+                    Some(LIST_TEXT_GENERATOR_MODELS) => payload
+                        .is_some_and(crate::server_list_text_generator_models::is_valid_input),
                     Some(UNINSTALL_ACP_BINARY) => {
                         payload.is_some_and(crate::acp_registry_catalog::is_valid_uninstall)
                     }
@@ -364,6 +369,8 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(crate::device_test_host::DEVICE_TEST_HOST) => {
                         payload.is_some_and(crate::device_test_host::is_valid_input)
                     }
+                    Some(PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE) => payload
+                        .is_some_and(crate::provider_chatgpt_handoff_subscribe::is_valid_input),
                     Some(tag) if is_device_service_method(tag) => payload.is_some_and(|payload| {
                         crate::device::device_service::rpc::is_valid_input(tag, payload)
                     }),
@@ -710,10 +717,12 @@ pub fn may_hand_back(tag: &str) -> bool {
             | PROJECTS_WRITE_FILE
             | MARKETPLACE_LIST
             | MARKETPLACE_SUBSCRIBE
+            | PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE
             | AGENT_SESSIONS_SCAN
             | ATTACHMENTS_CREATE_UPLOAD_URL
             | ATTACHMENTS_DELETE
             | GET_SETTINGS
+            | LIST_TEXT_GENERATOR_MODELS
             | SUBSCRIBE_VCS_BRANCH
             | SUBSCRIBE_VCS_STATUS
             | VCS_REFRESH_STATUS
@@ -1086,6 +1095,7 @@ pub fn router(
     let router = with_repositories(router, &scopes, state.source_control_rpc.as_ref());
     let router = with_project_clones(router, &scopes, state.project_clones.as_ref());
     let router = with_devices(router, &scopes, state);
+    let router = with_chat_gpt_handoff(router, &scopes);
     let router =
         crate::shell_open_in_editor::route(router, &scopes, crate::shell_open_in_editor::launcher);
     let router = crate::terminal_rpc::client_routes(
@@ -2026,15 +2036,10 @@ fn issue_answer(
     .boxed()
 }
 
-/// Publish stays with Node, which is not yet told to refresh after a publish ortresd made.
-pub(crate) fn repository_methods() -> impl Iterator<Item = (&'static str, &'static str)> {
-    source_control_rpc::METHODS
-        .into_iter()
-        .filter(|(method, _)| *method != "sourceControl.publishRepository")
-}
-
 fn is_repository_method(tag: &str) -> bool {
-    repository_methods().any(|(method, _)| method == tag)
+    source_control_rpc::METHODS
+        .iter()
+        .any(|(method, _)| *method == tag)
 }
 
 pub(crate) fn with_repositories(
@@ -2042,7 +2047,7 @@ pub(crate) fn with_repositories(
     scopes: &Arc<Vec<String>>,
     rpc: Option<&SourceControlRpc>,
 ) -> Router {
-    for (tag, scope) in repository_methods() {
+    for (tag, scope) in source_control_rpc::METHODS {
         let scopes = scopes.clone();
         let rpc = rpc.cloned();
         router = router.unary(tag, move |payload, _| match require_scope(&scopes, scope) {
@@ -2167,6 +2172,17 @@ fn with_devices(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState)
         }
         rpc::subscribe()
     })
+}
+
+fn with_chat_gpt_handoff(router: Router, scopes: &Arc<Vec<String>>) -> Router {
+    let scopes = scopes.clone();
+    router.stream(
+        PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE,
+        move |payload, _| match require_scope(&scopes, "providers:manage") {
+            Ok(()) => crate::provider_chatgpt_handoff_subscribe::subscribe(&payload),
+            Err(failure) => stream::once(async { Err(failure) }).boxed(),
+        },
+    )
 }
 
 fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState) -> Router {
@@ -2329,6 +2345,22 @@ fn with_environment_tools(
         }
         .boxed()
     });
+    let generator_scopes = scopes.clone();
+    let (settings, files) = (state.settings.clone(), state.files.clone());
+    router = router.unary(LIST_TEXT_GENERATOR_MODELS, move |payload, _| {
+        let scopes = generator_scopes.clone();
+        let (settings, files) = (settings.clone(), files.clone());
+        async move {
+            require_scope(&scopes, "settings:write")?;
+            let service = crate::server_list_text_generator_models::service(
+                &settings.path,
+                &files.server.secrets_dir,
+                settings.managed_policy,
+            );
+            service.handle(&payload).await
+        }
+        .boxed()
+    });
     let prepare_scopes = scopes.clone();
     let (registry, vcs) = (state.acp_registry.clone(), state.vcs.clone());
     let prepare_managed_policy = state.settings.managed_policy;
@@ -2486,6 +2518,16 @@ pub(crate) fn require_scope(scopes: &[String], scope: &str) -> Result<(), Failur
     })))
 }
 
+/// `ProviderSetupError` in packages/contracts/src/providerSetup.ts.
+pub(crate) fn setup_failure(error: &ProviderSetupError) -> Failure {
+    Failure::Fail(json!({
+        "_tag": "ProviderSetupError",
+        "instanceId": error.instance_id,
+        "operation": error.operation,
+        "detail": error.detail,
+    }))
+}
+
 /// `authScopeRequiredResponse` in packages/contracts/src/auth.ts, so older
 /// clients can still decode the scope.
 fn legacy_parent(scope: &str) -> &str {
@@ -2534,6 +2576,24 @@ mod tests {
             assert!(!is_local(&request(tag, json!({})), &session), "{tag}");
             assert!(may_hand_back(tag), "{tag}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_chat_gpt_handoff_needs_the_scope_that_manages_providers() {
+        let scopes = Arc::new(vec!["orchestration:operate".to_owned()]);
+        let router = with_chat_gpt_handoff(Router::new(), &scopes);
+        let mut session = Session::new(Arc::new(router), Vec::new());
+        session.handle_value(&json!({
+            "_tag": "Request", "id": "1", "tag": PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE, "headers": [],
+            "payload": {
+                "instanceId": "codex", "environmentId": "environment", "attemptId": "",
+                "returnUrl": "", "profile": null,
+            },
+        }));
+        let reply = session.next().await.encode();
+        let error = &reply["exit"]["cause"][0]["error"];
+        assert_eq!(error["_tag"], "EnvironmentAuthorizationError", "{reply}");
+        assert_eq!(error["requiredPermission"], "providers:manage");
     }
 
     #[test]
@@ -2774,6 +2834,18 @@ mod tests {
                 payload[key] = bad;
                 assert!(!is_local(&request(&payload), &session), "{tag} {payload}");
             }
+        }
+    }
+
+    #[test]
+    fn takes_every_repository_method_with_an_object_and_may_hand_it_back() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        for (tag, _) in source_control_rpc::METHODS {
+            let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+            assert!(is_local(&request(json!({})), &session), "{tag}");
+            assert!(!is_local(&request(json!(null)), &session), "{tag}");
+            assert!(!is_local(&request(json!([])), &session), "{tag}");
+            assert!(may_hand_back(tag), "{tag}");
         }
     }
 

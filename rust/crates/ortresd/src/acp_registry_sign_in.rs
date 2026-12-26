@@ -28,6 +28,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Asked, Connection, decode, failed};
+use crate::methods::setup_failure;
 
 #[path = "acp_registry_sign_in_pty.rs"]
 mod pty;
@@ -175,15 +176,6 @@ impl Drop for Running {
             runtime.spawn(async move { scope.close().await });
         }
     }
-}
-
-fn setup_failure(error: &ProviderSetupError) -> Failure {
-    Failure::Fail(json!({
-        "_tag": "ProviderSetupError",
-        "instanceId": error.instance_id,
-        "operation": error.operation,
-        "detail": error.detail,
-    }))
 }
 
 /// `Interaction` for each step the user sees, `Verifying` when it waits for the agent again, then

@@ -25,15 +25,16 @@ use reqwest::Url;
 use reqwest::header::CONTENT_TYPE;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::OwnedSemaphorePermit;
 
 use self::callback_server::{BrowserRequest, CallbackGate, Page, ReceivedCallback, listen};
 use super::id_token::{JoseError, VerifyOptions, verify_with_key_set};
 use super::{
     ChatGptAuthClient, ChatGptReconnectProfile, ChatGptTransferredProfile, CodexChatGptAuth,
     CodexChatGptAuthOptions, CodexChatGptCredentials, IdTokenClaims, KeySet, REQUIRED_SCOPE,
-    Registration, RegistrationProfiles, Sessions, TokenResponse, earliest, encode_form,
-    encode_registration, lock, profile_method_id,
+    Registration, RegistrationProfiles, SIGN_IN_TEXT_MAX_LENGTH, Sessions, TokenResponse,
+    as_object, decode_registration_object, earliest, encode_form, encode_registration, lock,
+    optional_string, profile_method_id,
 };
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::auth_utils::base64_url_encode;
@@ -41,6 +42,7 @@ use crate::environment::server_environment::ServerEnvironmentIdentity;
 use crate::provider::codex_auth_callback_page::{codex_auth_callback_page, codex_auth_return_url};
 use crate::provider::codex_managed_token_broker::CodexChatGptAuthAccess;
 use crate::provider::drivers::codex_managed_provider::{self, Scoped};
+use crate::settings_plain::utf16_len;
 
 type SetupResult<T = ()> = Result<T, ProviderSetupError>;
 type SetupFuture<T = ()> = BoxFuture<'static, SetupResult<T>>;
@@ -127,6 +129,33 @@ fn reconnecting(
         sharing_enabled: registration.sharing_enabled,
         id_token_hint,
     }
+}
+
+/// `ChatGptReconnectProfile` as a client sends it.
+pub fn decode_reconnect_profile(raw: &Value) -> Result<ChatGptReconnectProfile, String> {
+    let object = as_object(raw)?;
+    let registration = decode_registration_object(object)?;
+    if !is_client_id(&registration.client_id) {
+        return Err("clientId".to_owned());
+    }
+    let id_token_hint = optional_string(object, "idTokenHint")?;
+    if id_token_hint
+        .as_deref()
+        .is_some_and(|hint| utf16_len(hint) > SIGN_IN_TEXT_MAX_LENGTH)
+    {
+        return Err("idTokenHint".to_owned());
+    }
+    Ok(reconnecting(registration, id_token_hint))
+}
+
+/// `ChatGptReconnectProfile.clientId`, narrower than what a saved registration may hold.
+pub fn is_client_id(value: &str) -> bool {
+    value.strip_prefix("oaiapp_").is_some_and(|name| {
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    })
 }
 
 fn form<const SIZE: usize>(body: [(&str, &str); SIZE]) -> Vec<(String, String)> {
@@ -1040,9 +1069,7 @@ pub async fn make_codex_chat_gpt_handoff_auth(
     scope: &ProviderAuthScope,
 ) -> SetupResult<ChatGptAuth> {
     let secrets = Arc::new(ServerSecretStore::in_memory());
-    let mut auth = CodexChatGptAuth::new(options, client, secrets, environment_id);
-    // `session_lock` tells stores apart by their directory, and this one has none.
-    auth.lock = Arc::new(Semaphore::new(1));
+    let auth = CodexChatGptAuth::new(options, client, secrets, environment_id);
     connect(auth, scope).await
 }
 

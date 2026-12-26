@@ -519,10 +519,13 @@ pub(crate) mod tests {
                         let services =
                             Arc::new(make(inputs(folder.path(), false)).await.expect("services"));
                         let path = folder.path().to_string_lossy().into_owned();
+                        let node = crate::project::project_clone_node::test_node::start(|_, _| {
+                            Exit::Success(Value::Null)
+                        });
                         let repositories = source_control_rpc::production(
                             Arc::clone(&services),
                             source_control_rpc::SourceControlStateInputs {
-                                node: Arc::default(),
+                                node: Arc::clone(&node.node),
                                 vcs: Arc::default(),
                                 git: "git".to_owned(),
                                 cwd: path.clone(),
@@ -537,7 +540,8 @@ pub(crate) mod tests {
                             "cwd": path, "destinationPath": path, "visibility": "private",
                         });
                         requests.extend(
-                            crate::methods::repository_methods()
+                            source_control_rpc::METHODS
+                                .into_iter()
                                 .map(|(method, _)| (method, unserved.clone())),
                         );
                         let scopes = Arc::new(

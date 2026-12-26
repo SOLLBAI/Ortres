@@ -1,0 +1,185 @@
+[
+  {
+    "name": "no such generator",
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "missing"
+    }
+  },
+  {
+    "name": "unsaved openai compatible list",
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "draft",
+      "config": {
+        "kind": "openaiCompatible",
+        "baseUrl": "http://127.0.0.1:38999/v1",
+        "apiKey": "golden-key",
+        "enabled": true
+      }
+    }
+  },
+  {
+    "name": "unsaved test picks a cheap model",
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "draft",
+      "config": {
+        "kind": "openaiCompatible",
+        "baseUrl": "http://127.0.0.1:38999/v1/",
+        "apiKey": "golden-key",
+        "enabled": true
+      },
+      "test": true
+    }
+  },
+  {
+    "name": "test with a named model",
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "draft",
+      "config": {
+        "kind": "openaiCompatible",
+        "baseUrl": "http://127.0.0.1:38999/v1",
+        "apiKey": "golden-key",
+        "enabled": true
+      },
+      "test": true,
+      "model": " zeta-large "
+    }
+  },
+  {
+    "name": "anthropic list follows pages",
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "draft",
+      "config": {
+        "kind": "anthropic",
+        "baseUrl": "http://127.0.0.1:38999/anthropic",
+        "apiKey": "golden-key",
+        "enabled": true
+      }
+    }
+  },
+  {
+    "name": "wrong key",
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "draft",
+      "config": {
+        "kind": "openaiCompatible",
+        "baseUrl": "http://127.0.0.1:38999/v1",
+        "apiKey": "other",
+        "enabled": true
+      }
+    }
+  },
+  {
+    "name": "redacted key with nothing saved",
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "draft",
+      "config": {
+        "kind": "openaiCompatible",
+        "baseUrl": "http://127.0.0.1:38999/v1",
+        "apiKey": "••••••",
+        "enabled": true
+      }
+    }
+  },
+  {
+    "name": "rate limited",
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "draft",
+      "config": {
+        "kind": "openaiCompatible",
+        "baseUrl": "http://127.0.0.1:38999/limited",
+        "apiKey": "golden-key",
+        "label": " My API ",
+        "enabled": true
+      }
+    }
+  },
+  {
+    "name": "unreadable reply",
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "draft",
+      "config": {
+        "kind": "openaiCompatible",
+        "baseUrl": "http://127.0.0.1:38999/unreadable",
+        "apiKey": "golden-key",
+        "enabled": true
+      }
+    }
+  },
+  {
+    "name": "test with no models",
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "draft",
+      "config": {
+        "kind": "openaiCompatible",
+        "baseUrl": "http://127.0.0.1:38999/empty",
+        "apiKey": "golden-key",
+        "enabled": true
+      },
+      "test": true
+    }
+  },
+  {
+    "name": "unreachable",
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "draft",
+      "config": {
+        "kind": "openaiCompatible",
+        "baseUrl": "http://127.0.0.1:1/v1",
+        "apiKey": "",
+        "enabled": true
+      }
+    }
+  },
+  {
+    "name": "saved generator",
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "saved"
+    }
+  },
+  {
+    "name": "saved generator from the cache",
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "saved",
+      "refresh": false
+    }
+  },
+  {
+    "name": "saved key behind the redaction marker",
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "saved",
+      "config": {
+        "kind": "openaiCompatible",
+        "baseUrl": "http://127.0.0.1:38999/v1",
+        "apiKey": "••••••",
+        "enabled": true
+      }
+    }
+  },
+  {
+    "name": "saved key is not sent to another endpoint",
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "saved",
+      "config": {
+        "kind": "openaiCompatible",
+        "baseUrl": "http://127.0.0.1:38999/v1/",
+        "apiKey": "••••••",
+        "enabled": true
+      }
+    }
+  }
+]

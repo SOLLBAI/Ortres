@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::forge::source_control_core::server_driver::SourceControlDriverServices;
 use crate::forge::source_control_core::shared_definition::SourceControlDefinition;
 use crate::forge::source_control_github::server_driver as github;
-use crate::methods::hand_back;
+use crate::methods::{HandBack, hand_back, hand_back_because};
 use crate::node_calls::NodeCalls;
 use crate::project::project_clone_git::{ProcessRepositoryGit, TrackedCloneRepository};
 use crate::project::project_clone_node::{NodeProjectCloneHooks, Refresh};
@@ -41,6 +41,7 @@ use crate::source_control::source_control_sign_in::{
     SourceControlRepositoryAccountInput, SourceControlSignInInput, SourceControlSignInService,
 };
 use crate::vcs_branch::VcsState;
+use crate::vcs_write::{WriteLease, WriteLock};
 
 /// Each method with the scope its caller needs.
 pub const METHODS: [(&str, &str); 7] = [
@@ -62,6 +63,7 @@ pub type RequireSettings = Arc<dyn Fn() -> Result<(), Failure> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct SourceControlRpc {
+    pub node: Arc<NodeCalls>,
     /// Asked before a method runs, so that nothing has been done when it hands back.
     pub require_settings: RequireSettings,
     pub repositories: SourceControlRepositoryService,
@@ -232,7 +234,7 @@ fn clone(payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
     })
 }
 
-/// Runs `published` even when the caller interrupts the publish.
+/// Runs `published` to its end even when the caller interrupts the publish or the refresh itself.
 struct AfterPublish {
     published: Published,
     cwd: Option<String>,
@@ -240,8 +242,10 @@ struct AfterPublish {
 
 impl AfterPublish {
     async fn run(mut self) {
-        if let Some(cwd) = self.cwd.take() {
-            (self.published)(cwd).await;
+        if let Some(cwd) = self.cwd.take()
+            && tokio::spawn((self.published)(cwd)).await.is_err()
+        {
+            tracing::warn!("refreshing a published repository failed");
         }
     }
 }
@@ -268,11 +272,23 @@ fn publish(payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
             remote_name: input.remote_name,
             protocol: input.protocol,
         };
+        // The forge has the repository before git first runs, so a git ortresd cannot start (or
+        // will not, where `GIT_CONFIG_COUNT` is inherited) has to show now.
+        let branch = rpc.repositories.git.status_branch(input.cwd.clone());
+        if branch.await.is_err() {
+            return Err(hand_back_because(HandBack::NoGit));
+        }
+        // Adding the remote needs Node's lock, and the forge has the repository by then: without
+        // Node, or outside a repository, Node answers before anything is created.
+        let lease = WriteLease::acquire(&rpc.node, &input.cwd, WriteLock::Repository)
+            .await
+            .ok_or_else(|| hand_back_because(HandBack::Lease))?;
         let after = AfterPublish {
             published: Arc::clone(&rpc.published),
             cwd: Some(input.cwd.clone()),
         };
         let published = rpc.repositories.publish_repository(&input).await;
+        lease.release().await;
         after.run().await;
         let published = published.map_err(repository_failure)?;
         Ok(json!({
@@ -457,7 +473,7 @@ pub async fn production(
             });
         })
     });
-    let clone_hooks = NodeProjectCloneHooks::new(node, refresh);
+    let clone_hooks = NodeProjectCloneHooks::new(Arc::clone(&node), refresh);
     let hooks = clone_hooks.clone();
     let published: Published = Arc::new(move |cwd| {
         let hooks = hooks.clone();
@@ -471,6 +487,7 @@ pub async fn production(
     let settings = Arc::clone(&services);
     Ok(SourceControlState {
         rpc: SourceControlRpc {
+            node,
             require_settings: Arc::new(move || settings.require_settings()),
             repositories,
             accounts: SourceControlSignInService::new(drivers),

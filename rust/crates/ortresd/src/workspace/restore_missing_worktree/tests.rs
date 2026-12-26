@@ -208,6 +208,17 @@ impl Harness {
     }
 }
 
+/// Windows can hold a folder for a moment after the Git process that used it has ended.
+fn remove_folder(path: &str) {
+    const SHARING_VIOLATION: i32 = 32;
+    let give_up = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while let Err(error) = std::fs::remove_dir_all(path) {
+        let held = cfg!(windows) && error.raw_os_error() == Some(SHARING_VIOLATION);
+        assert!(held && std::time::Instant::now() < give_up, "{error}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 #[tokio::test]
 async fn does_nothing_for_a_thread_without_a_worktree() {
     let harness = harness().await;
@@ -311,7 +322,7 @@ async fn leaves_a_path_outside_the_managed_worktrees_alone() {
     assert_eq!(harness.calls(), Vec::<&str>::new());
 
     // The setting is read at every restore.
-    std::fs::remove_dir_all(&elsewhere).unwrap();
+    remove_folder(&elsewhere);
     harness
         .settings
         .update(json!({ "worktreesDirectory": harness.root }));
@@ -358,7 +369,7 @@ async fn checks_out_the_threads_branch_when_it_is_still_there() {
     ];
     git(&harness.project, &add);
     let work = commit(&harness.worktree, "work.txt", "work\n");
-    std::fs::remove_dir_all(&harness.worktree).unwrap();
+    remove_folder(&harness.worktree);
     assert_eq!(harness.recreated_at().await, work);
     assert_eq!(
         harness.calls(),
@@ -698,7 +709,7 @@ async fn recreates_the_missing_checkouts_of_a_task_folder() {
     assert_eq!(git(&checkout, &["branch", "--show-current"]), BRANCH);
     let origin = |access: Value| Some(json!({ "sessionId": "session", "access": access }));
     for link_origin in [origin(json!("full-access")), origin(json!("read-only"))] {
-        std::fs::remove_dir_all(&checkout).unwrap();
+        remove_folder(&checkout);
         let thread = WorktreeThread {
             link_origin,
             ..harness.thread()
@@ -828,7 +839,7 @@ async fn a_terminal_recovers_only_inside_its_threads_worktree() {
     assert!(is_there(&native(format!("{}/README.md", harness.worktree))));
 
     // A recovery that fails keeps the launch's own error.
-    std::fs::remove_dir_all(&harness.worktree).unwrap();
+    remove_folder(&harness.worktree);
     git(&harness.project, &["worktree", "prune"]);
     git(&harness.project, &["switch", "--quiet", BRANCH]);
     assert!(!prepared.recover().await);
