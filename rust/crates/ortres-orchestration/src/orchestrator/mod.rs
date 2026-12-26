@@ -32,6 +32,8 @@ mod pull_request_watch_sync;
 mod queue;
 mod reactions;
 mod receipts;
+#[cfg(test)]
+mod recorded;
 mod root_scope;
 mod scope;
 mod service;

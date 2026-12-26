@@ -1,0 +1,249 @@
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use futures::FutureExt;
+use futures::future::BoxFuture;
+use serde_json::{Value, json};
+
+use super::fixture::{Cells, Operation, domain_event};
+use super::replay::START;
+use super::{Outcome, Sequence, Service, replay, sequences};
+use crate::effect_outbox::PendingOrchestrationEffectV2;
+use crate::event_sink::sql_context::{EventSinkOptions, SqlEventSink, layer};
+use crate::event_sink::test_fixture::{NoHosts, database};
+use crate::event_sink::write_effect::{
+    CommitCommandInput, CommitNoopCommandInput, CommitRejectedCommandInput, WriteWithEffectsInput,
+};
+use crate::sql_client::SqlClient;
+
+/// Commits what Node's orchestrator committed for each command and in reaction to each write, so
+/// that a replay of it proves the reader, the comparison and the store below the orchestrator.
+struct Stored {
+    sink: SqlEventSink,
+    now: Arc<AtomicI64>,
+    operations: Vec<Operation>,
+    done: AtomicUsize,
+    continuations: Mutex<Vec<Value>>,
+}
+
+impl Stored {
+    fn new(sequence: &Sequence) -> Self {
+        let now = Arc::new(AtomicI64::new(START));
+        let clock = Arc::clone(&now);
+        let sink = layer(
+            SqlClient::new(database()),
+            EventSinkOptions {
+                hosts: Arc::new(NoHosts),
+                now: Arc::new(move || clock.load(Ordering::SeqCst)),
+                batch_provider_commits: true,
+                is_viewed: Arc::new(|_| false),
+            },
+        );
+        let operations = sequence.operations.iter();
+        Self {
+            sink,
+            now,
+            operations: operations
+                .filter(|operation| operation.line["op"] != "session")
+                .cloned()
+                .collect(),
+            done: AtomicUsize::new(0),
+            continuations: Mutex::default(),
+        }
+    }
+
+    fn operation(&self) -> &Operation {
+        &self.operations[self.done.load(Ordering::SeqCst)]
+    }
+
+    /// Commits the operation's rows, except the events that a `write` stored itself.
+    async fn commit(&self, Operation { line, changes }: &Operation) {
+        let written = line["result"].as_array();
+        let rows = |table: &str| -> Vec<&Cells> {
+            let rows = changes.get(table).map(BTreeMap::values);
+            let mut rows: Vec<_> = rows.into_iter().flatten().flatten().collect();
+            rows.sort_by_key(|row| row.get("sequence").and_then(Value::as_u64));
+            rows
+        };
+        let text = |cell: &Value| cell.as_str().unwrap().to_owned();
+        let receipts = rows("orchestration_command_receipts");
+        let mut events = rows("orchestration_events");
+        events.retain(|row| written.is_none_or(|written| !written.contains(&row["sequence"])));
+        let command_of = |row: &Cells| row.get("command_id").map(text);
+        // Effects of a side chat or of a queued run's start have a command id that no event has.
+        let named = |id: &Option<String>| events.iter().any(|row| command_of(row) == *id);
+        let has_reaction = named(&None);
+        for group in events.chunk_by(|left, right| command_of(left) == command_of(right)) {
+            let command_id = command_of(group[0]);
+            let effects = rows("orchestration_v2_effect_outbox").into_iter();
+            let effects = effects.filter(|row| {
+                let id = command_of(row);
+                id == command_id || (!named(&id) && command_id.is_none() == has_reaction)
+            });
+            let effects = effects.map(|row| PendingOrchestrationEffectV2 {
+                id: text(&row["effect_id"]),
+                command_id: text(&row["command_id"]),
+                thread_id: text(&row["thread_id"]),
+                request: serde_json::from_value(row["payload_json"].clone()).unwrap(),
+                available_at: Some(text(&row["available_at"])),
+            });
+            let events = group.iter().map(|row| domain_event(row)).collect();
+            let effects = effects.collect();
+            let receipt = receipts.iter().find(|row| command_of(row) == command_id);
+            let writes = &self.sink.writes;
+            let Some(receipt) = receipt else {
+                let input = WriteWithEffectsInput {
+                    command_id,
+                    events,
+                    effects,
+                    ..Default::default()
+                };
+                writes.write_effect(input).await.unwrap();
+                continue;
+            };
+            let input = CommitCommandInput {
+                command_id: text(&receipt["command_id"]),
+                thread_id: text(&receipt["aggregate_id"]),
+                command_type: text(&receipt["command_type"]),
+                accepted_at: text(&receipt["accepted_at"]),
+                events,
+                effects,
+                ..Default::default()
+            };
+            writes.commit_command_effect(input).await.unwrap();
+        }
+        let without_events = receipts.iter().filter(|receipt| {
+            let mut events = events.iter();
+            events.all(|event| command_of(event) != command_of(receipt))
+        });
+        for receipt in without_events {
+            let writes = &self.sink.writes;
+            let command_id = text(&receipt["command_id"]);
+            let thread_id = text(&receipt["aggregate_id"]);
+            let command_type = text(&receipt["command_type"]);
+            let accepted_at = text(&receipt["accepted_at"]);
+            if receipt["status"] == "rejected" {
+                let input = CommitRejectedCommandInput {
+                    command_id,
+                    thread_id,
+                    command_type,
+                    rejected_at: accepted_at,
+                    error: text(&receipt["error"]),
+                };
+                writes.commit_rejected_command_effect(input).await.unwrap();
+            } else {
+                let input = CommitNoopCommandInput {
+                    command_id,
+                    thread_id,
+                    command_type,
+                    accepted_at,
+                };
+                writes.commit_noop_command_effect(input).await.unwrap();
+            }
+        }
+    }
+}
+
+impl Service for Stored {
+    fn sink(&self) -> &SqlEventSink {
+        &self.sink
+    }
+
+    fn set_now(&self, millis: i64) {
+        self.now.store(millis, Ordering::SeqCst);
+    }
+
+    fn set_session(&self, _provider_session_id: &str, _state: &Value) {}
+
+    fn take_continuations(&self) -> Vec<Value> {
+        std::mem::take(&mut self.continuations.lock().unwrap())
+    }
+
+    fn dispatch<'a>(
+        &'a self,
+        command: &'a Value,
+        _limit: Option<&'a Value>,
+    ) -> BoxFuture<'a, Result<Value, Value>> {
+        async move {
+            let operation = self.operation();
+            let line = &operation.line;
+            assert_eq!(&line["command"], command);
+            self.commit(operation).await;
+            let offered = line["continuations"].as_array().cloned();
+            *self.continuations.lock().unwrap() = offered.unwrap_or_default();
+            match line.get("error") {
+                Some(error) => Err(error.clone()),
+                None => Ok(line["result"].clone()),
+            }
+        }
+        .boxed()
+    }
+
+    fn call<'a>(
+        &'a self,
+        method: &'a str,
+        _args: &'a [Value],
+    ) -> BoxFuture<'a, Result<Value, Value>> {
+        panic!("{method} is not a commit")
+    }
+
+    fn settled(&self) -> BoxFuture<'_, ()> {
+        async {
+            let operation = self.operation();
+            if operation.line["op"] == "write" {
+                self.commit(operation).await;
+            }
+            self.done.fetch_add(1, Ordering::SeqCst);
+        }
+        .boxed()
+    }
+}
+
+#[tokio::test]
+async fn the_store_keeps_what_the_orchestrator_commits_as_node_does() {
+    let recording = sequences();
+    let mut different = Vec::new();
+    for sequence in &recording.sequences {
+        match replay(sequence, &Stored::new(sequence)).await {
+            Outcome::Same => {}
+            outcome => different.push(format!("{outcome:?}")),
+        }
+    }
+    assert!(different.is_empty(), "{}", different.join("\n"));
+}
+
+fn named(name: &str) -> Sequence {
+    let sequences = sequences().sequences.into_iter();
+    let mut found = sequences.filter(|sequence| sequence.name == name);
+    found.next().unwrap()
+}
+
+#[tokio::test]
+async fn a_difference_names_the_operation_and_the_path() {
+    let mut sequence = named("creates a thread");
+    let service = Stored::new(&sequence);
+    let events = sequence.operations[1]
+        .changes
+        .get_mut("orchestration_events");
+    let event = events.unwrap().values_mut().next().unwrap().as_mut();
+    event.unwrap()["payload_json"]["branch"] = "main".into();
+    assert_eq!(
+        replay(&sequence, &service).await,
+        Outcome::Differs(
+            "creates a thread: operation 2 (thread.create create:a)\n  \
+             orchestration_events[2].payload_json.branch\n  Node: \"main\"\n  Rust: null"
+                .to_owned()
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_command_without_a_port_makes_its_sequence_wait() {
+    let sequence = named("creates a thread");
+    let mut service = Stored::new(&sequence);
+    service.operations[1].line["error"] =
+        json!({ "_tag": "OrchestratorDispatchError", "message": "", "commandType": "x" });
+    let waits = Outcome::Waits(2, "thread.create create:a".to_owned());
+    assert_eq!(replay(&sequence, &service).await, waits);
+}
