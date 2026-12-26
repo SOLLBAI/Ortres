@@ -368,3 +368,6 @@ fn refuse_other_receipt(command: &Value, receipt: &CommandReceiptV2) -> Dispatch
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

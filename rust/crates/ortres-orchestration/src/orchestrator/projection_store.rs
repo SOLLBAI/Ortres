@@ -2,6 +2,10 @@
 
 use std::collections::HashMap;
 
+use ortres_store::control_reads::contexts::{
+    self, DelegatedChildControlRecords, RunningTurnContext, RuntimeResponseContext,
+    ThreadProviderContext,
+};
 use ortres_store::control_reads::{ControlReadError, ReadCause, single_records};
 use ortres_store::project_store::{self, ProjectRow, ProjectStoreV2Error};
 use ortres_store::recovery_thread_ids::{RecoveryKind, get_recovery_thread_ids};
@@ -115,6 +119,78 @@ impl ProjectionStore {
     ) -> Read<HashMap<String, Value>> {
         self.read(|connection| {
             single_records::get_messages_by_id(connection, thread_id, message_ids)
+        })
+        .await
+    }
+
+    pub(crate) async fn get_running_turn_context(
+        &self,
+        thread_id: &str,
+    ) -> Read<RunningTurnContext> {
+        self.read(|connection| contexts::get_running_turn_context(connection, thread_id))
+            .await
+    }
+
+    pub(crate) async fn get_thread_provider_context(
+        &self,
+        thread_id: &str,
+        target_instance_id: Option<&str>,
+    ) -> Read<ThreadProviderContext> {
+        self.read(|connection| {
+            contexts::get_thread_provider_context(connection, thread_id, target_instance_id)
+        })
+        .await
+    }
+
+    pub(crate) async fn get_runtime_response_context(
+        &self,
+        thread_id: &str,
+        request_id: &str,
+    ) -> Read<RuntimeResponseContext> {
+        self.read(|connection| {
+            contexts::get_runtime_response_context(connection, thread_id, request_id)
+        })
+        .await
+    }
+
+    pub(crate) async fn get_run_provider_records(
+        &self,
+        thread_id: &str,
+        run_id: &str,
+        node_id: &str,
+    ) -> Read<ThreadRecords> {
+        self.read(|connection| {
+            contexts::get_run_provider_records(connection, thread_id, run_id, node_id)
+        })
+        .await
+    }
+
+    pub(crate) async fn get_run_card_records(
+        &self,
+        thread_id: &str,
+        run_id: &str,
+        node_id: &str,
+        card_type: &str,
+    ) -> Read<ThreadRecords> {
+        self.read(|connection| {
+            contexts::get_run_card_records(connection, thread_id, run_id, node_id, card_type)
+        })
+        .await
+    }
+
+    pub(crate) async fn get_delegated_child_controls(
+        &self,
+        child_thread_id: &str,
+        task_ids: &[String],
+        window_size: u32,
+    ) -> Read<DelegatedChildControlRecords> {
+        self.read(|connection| {
+            contexts::get_delegated_child_controls(
+                connection,
+                child_thread_id,
+                task_ids,
+                window_size,
+            )
         })
         .await
     }
