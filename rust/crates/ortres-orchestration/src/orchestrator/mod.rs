@@ -22,6 +22,7 @@
 //! - The time is `self.now()`, the ids come from `self.services.id_allocator` or `derive`.
 //! - Refuse with `dispatch_error(command, "text")`, map a failed read with `projection_error(id)`
 //!   and any other failure with `map_dispatch_error(command)`. The texts are TypeScript's.
+//!   `Effect.orDie` is `or_die(command)`, whose error stores no rejection.
 //! - The locks are held already, see `dispatch`. Taking one here waits for ever.
 //! - Filter a list before you decode its items, so that one unknown item fails nothing.
 //! - A part that belongs to another issue stays `unported(command, "tsName")`.
@@ -30,7 +31,7 @@
 //!   Store what a command without a port would leave behind with `world.write(vec![event])`.
 //! - `world/waiting.txt` says how far each recorded sequence does what Node did, and what it waits
 //!   for. After a port, run `UPDATE_WAITING=1 cargo test … recorded_sequences` and commit the list.
-//!   Its lines go or their numbers grow. If a merge touched the list, run it again.
+//!   Its lines go or their numbers grow, else it is not written. After a merge, run it again.
 
 #![allow(dead_code)]
 

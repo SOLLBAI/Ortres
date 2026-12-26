@@ -319,7 +319,8 @@ impl ProviderAdapterV2SessionRuntime for WorldSession {
     }
 }
 
-/// The source control definitions, of which it knows GitHub.
+/// The source control definitions, narrower than a server's: only `https://github.com/`, without
+/// GitHub Enterprise, and no URL with `http:`, a `?query` or a `#fragment`.
 pub struct WorldHosts;
 
 impl ChangeRequestHosts for WorldHosts {
@@ -378,12 +379,20 @@ impl CheckpointRestoreSafety for WorldRestoreSafety {
 
 /// `ServerSettings.layerTest`: only the settings the test gives.
 #[derive(Default)]
-pub struct WorldSettings(pub Mutex<ServerSettings>);
+pub struct WorldSettings {
+    pub values: Mutex<ServerSettings>,
+    /// Whether a read fails, which ends an `Effect.orDie` with a defect.
+    pub unreadable: AtomicBool,
+}
 
 impl RunExecutionServerSettings for WorldSettings {
     fn get_settings(&self) -> BoxFuture<'_, Result<ServerSettings, BoxError>> {
-        let settings = self.0.lock().unwrap().clone();
-        Box::pin(async move { Ok(settings) })
+        let settings = if self.unreadable.load(Ordering::SeqCst) {
+            Err(Arc::new(std::io::Error::other("The settings are unreadable.")) as BoxError)
+        } else {
+            Ok(self.values.lock().unwrap().clone())
+        };
+        Box::pin(async move { settings })
     }
 }
 
