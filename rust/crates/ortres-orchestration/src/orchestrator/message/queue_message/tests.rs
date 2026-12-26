@@ -56,6 +56,31 @@ pub(in crate::orchestrator::message) async fn change_thread(world: &World, field
     world.write(vec![event]).await;
 }
 
+/// Stores the provider turn of run 1 of thread `a` with other `fields`.
+pub(in crate::orchestrator::message) async fn change_turn(world: &World, fields: Value) {
+    let projection = world.projection("a").await;
+    let turn = &list(&projection, "providerTurns")[0];
+    let event = json!({
+        "type": "provider-turn.updated",
+        "threadId": "a",
+        "payload": spread(turn, fields),
+    });
+    world.write(vec![event]).await;
+}
+
+/// Gives the provider thread of run 1 of thread `a` a goal.
+pub(in crate::orchestrator::message) async fn set_goal(world: &World, status: &str) {
+    let projection = world.projection("a").await;
+    let provider_thread = &list(&projection, "providerThreads")[0];
+    let goal = json!({"goal": {"objective": "Ship it", "status": status}});
+    let event = json!({
+        "type": "provider-thread.updated",
+        "threadId": "a",
+        "payload": spread(provider_thread, goal),
+    });
+    world.write(vec![event]).await;
+}
+
 /// Makes the user's Stop reach a run of thread `a`, whose provider has not stopped yet.
 pub(in crate::orchestrator::message) async fn ask_to_stop(world: &World, ordinal: i64) {
     let fields = json!({"id": format!("stop:{ordinal}"), "message": "Stopping"});
@@ -84,7 +109,7 @@ pub(in crate::orchestrator::message) async fn run_of(world: &World, id: &str) ->
 }
 
 /// The messages of the queued runs, in the order the runs start.
-async fn queued_messages(world: &World) -> Vec<String> {
+pub(in crate::orchestrator::message) async fn queued_messages(world: &World) -> Vec<String> {
     let projection = world.projection("a").await;
     let mut queued: Vec<&Value> = list(&projection, "runs")
         .iter()
@@ -97,7 +122,8 @@ async fn queued_messages(world: &World) -> Vec<String> {
         .collect()
 }
 
-fn agent(source: &str, fields: Value) -> Value {
+/// `fields` of a message that the `source` sends on its own.
+pub(in crate::orchestrator::message) fn agent(source: &str, fields: Value) -> Value {
     spread(
         &json!({"createdBy": "agent", "creationSource": source}),
         fields,
