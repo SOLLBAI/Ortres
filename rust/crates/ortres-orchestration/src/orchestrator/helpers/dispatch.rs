@@ -58,6 +58,17 @@ fn array_index(key: &str) -> Option<u32> {
     (index.to_string() == key).then_some(index)
 }
 
+/// `Object.entries(object)`: JavaScript lists integer-like keys first, in rising order.
+pub fn object_entries(object: Option<&Value>) -> Vec<(&String, &Value)> {
+    let entries = object.and_then(Value::as_object).into_iter().flatten();
+    let mut entries: Vec<_> = entries.collect();
+    entries.sort_by_key(|(key, _)| {
+        let index = array_index(key);
+        (index.is_none(), index)
+    });
+    entries
+}
+
 /// `decodeUserInputAnswers`: validated before the request resolves, as adapters may otherwise
 /// coerce unusable answers. `None` when a value is not an answer.
 pub fn decode_user_input_answers(answers: &Value) -> Option<Value> {
@@ -68,13 +79,8 @@ pub fn decode_user_input_answers(answers: &Value) -> Option<Value> {
             .all(Value::is_string)
             .then(|| value.clone())
     };
-    let mut entries: Vec<(&String, &Value)> = answers.as_object()?.iter().collect();
-    // JavaScript lists integer-like keys first, in rising order.
-    entries.sort_by_key(|(key, _)| {
-        let index = array_index(key);
-        (index.is_none(), index)
-    });
-    let decoded = entries
+    answers.as_object()?;
+    let decoded = object_entries(Some(answers))
         .into_iter()
         .map(|(key, value)| {
             let value = match value {

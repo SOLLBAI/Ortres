@@ -2,27 +2,8 @@ use ortres_shared::composer_trigger::is_slash_command;
 
 use super::queued_run_reorder::is_automatic_delivery;
 use crate::command_policy::ensure_queued_messages::decide_steering_execution;
-use crate::command_policy::{
-    GoalCommandType, OrchestrationV2GoalCommand, OrchestrationV2ProviderGoalStatus,
-    goal_command_stops_active_run,
-};
+use crate::orchestrator::message::goal_mode::stops_active_run;
 use crate::orchestrator::prelude::*;
-
-/// `goalCommandStopsActiveRun(goalCommand, goal?.status ?? null)`.
-fn stops_active_run(goal_command: &Value, goal: &Value) -> bool {
-    let type_ = match required(goal_command, "type") {
-        "set" => GoalCommandType::Set,
-        "resume" => GoalCommandType::Resume,
-        "clear" => GoalCommandType::Clear,
-        "pause" => GoalCommandType::Pause,
-        _ => GoalCommandType::Show,
-    };
-    let is_active = text(goal, "status") == Some("active");
-    goal_command_stops_active_run(
-        &OrchestrationV2GoalCommand { type_ },
-        is_active.then_some(OrchestrationV2ProviderGoalStatus::Active),
-    )
-}
 
 /// Whether the run has no turn that takes input yet.
 fn waits_for_its_turn(projection: &ThreadRecords, run: &Value) -> bool {
