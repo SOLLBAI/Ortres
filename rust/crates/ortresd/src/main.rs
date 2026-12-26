@@ -353,6 +353,7 @@ mod provider {
     #[path = "user_input_attachments.rs"]
     pub mod user_input_attachments;
 }
+mod provider_chatgpt_handoff_subscribe;
 mod proxy;
 mod pull_request {
     pub mod pull_request_change_breakdown;

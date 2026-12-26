@@ -18,6 +18,7 @@ use futures::{FutureExt, StreamExt, stream};
 use ortres_fs::metadata::{EntryMetadata, get_metadata};
 use ortres_fs::read_file::{ReadFile, read_file};
 use ortres_protocol::{CauseReason, Exit, Failure, FromServer, RequestId, Router, Session};
+use ortres_provider::provider_core::server_provider_auth_flow::ProviderSetupError;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -83,6 +84,7 @@ const REPORT_CLIENT_ACTIVITY: &str = "server.reportClientActivity";
 const UNINSTALL_ACP_BINARY: &str = "server.uninstallAcpRegistryManagedBinary";
 const MARKETPLACE_LIST: &str = "marketplace.list";
 const MARKETPLACE_SUBSCRIBE: &str = crate::marketplace::manager::rpc::MARKETPLACE_SUBSCRIBE;
+const PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE: &str = "provider.chatgpt.handoff.subscribe";
 const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
 const ATTACHMENTS_CREATE_UPLOAD_URL: &str = "attachments.createUploadUrl";
 const ATTACHMENTS_DELETE: &str = "attachments.delete";
@@ -367,6 +369,8 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(crate::device_test_host::DEVICE_TEST_HOST) => {
                         payload.is_some_and(crate::device_test_host::is_valid_input)
                     }
+                    Some(PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE) => payload
+                        .is_some_and(crate::provider_chatgpt_handoff_subscribe::is_valid_input),
                     Some(tag) if is_device_service_method(tag) => payload.is_some_and(|payload| {
                         crate::device::device_service::rpc::is_valid_input(tag, payload)
                     }),
@@ -713,6 +717,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | PROJECTS_WRITE_FILE
             | MARKETPLACE_LIST
             | MARKETPLACE_SUBSCRIBE
+            | PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE
             | AGENT_SESSIONS_SCAN
             | ATTACHMENTS_CREATE_UPLOAD_URL
             | ATTACHMENTS_DELETE
@@ -1090,6 +1095,7 @@ pub fn router(
     let router = with_repositories(router, &scopes, state.source_control_rpc.as_ref());
     let router = with_project_clones(router, &scopes, state.project_clones.as_ref());
     let router = with_devices(router, &scopes, state);
+    let router = with_chat_gpt_handoff(router, &scopes);
     let router =
         crate::shell_open_in_editor::route(router, &scopes, crate::shell_open_in_editor::launcher);
     let router = crate::terminal_rpc::client_routes(
@@ -2168,6 +2174,17 @@ fn with_devices(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState)
     })
 }
 
+fn with_chat_gpt_handoff(router: Router, scopes: &Arc<Vec<String>>) -> Router {
+    let scopes = scopes.clone();
+    router.stream(
+        PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE,
+        move |payload, _| match require_scope(&scopes, "providers:manage") {
+            Ok(()) => crate::provider_chatgpt_handoff_subscribe::subscribe(&payload),
+            Err(failure) => stream::once(async { Err(failure) }).boxed(),
+        },
+    )
+}
+
 fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState) -> Router {
     for tag in [
         TASKS_CREATE,
@@ -2501,6 +2518,16 @@ pub(crate) fn require_scope(scopes: &[String], scope: &str) -> Result<(), Failur
     })))
 }
 
+/// `ProviderSetupError` in packages/contracts/src/providerSetup.ts.
+pub(crate) fn setup_failure(error: &ProviderSetupError) -> Failure {
+    Failure::Fail(json!({
+        "_tag": "ProviderSetupError",
+        "instanceId": error.instance_id,
+        "operation": error.operation,
+        "detail": error.detail,
+    }))
+}
+
 /// `authScopeRequiredResponse` in packages/contracts/src/auth.ts, so older
 /// clients can still decode the scope.
 fn legacy_parent(scope: &str) -> &str {
@@ -2549,6 +2576,24 @@ mod tests {
             assert!(!is_local(&request(tag, json!({})), &session), "{tag}");
             assert!(may_hand_back(tag), "{tag}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_chat_gpt_handoff_needs_the_scope_that_manages_providers() {
+        let scopes = Arc::new(vec!["orchestration:operate".to_owned()]);
+        let router = with_chat_gpt_handoff(Router::new(), &scopes);
+        let mut session = Session::new(Arc::new(router), Vec::new());
+        session.handle_value(&json!({
+            "_tag": "Request", "id": "1", "tag": PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE, "headers": [],
+            "payload": {
+                "instanceId": "codex", "environmentId": "environment", "attemptId": "",
+                "returnUrl": "", "profile": null,
+            },
+        }));
+        let reply = session.next().await.encode();
+        let error = &reply["exit"]["cause"][0]["error"];
+        assert_eq!(error["_tag"], "EnvironmentAuthorizationError", "{reply}");
+        assert_eq!(error["requiredPermission"], "providers:manage");
     }
 
     #[test]
