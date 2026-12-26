@@ -1,6 +1,6 @@
 //! What several types of `dispatchThreadMutation` do.
 
-use ortres_shared::date_parse::date_parse;
+use ortres_shared::date_time::date_time_make;
 use ortres_store::payload_scalars::format_iso_millis;
 
 use ortres_store::thread_pull_requests::{
@@ -47,7 +47,7 @@ pub(super) fn is_live_session(session: &&Value) -> bool {
 
 /// An encoded `DateTime` in the form the contract stores, `None` when it is no time.
 pub(super) fn encoded_time(time: &str) -> Option<String> {
-    date_parse(time).map(format_iso_millis)
+    date_time_make(time).map(format_iso_millis)
 }
 
 /// Refuses settle, unsettle, snooze, unsnooze, auto-settle.set, pin, unpin, pin.reorder,

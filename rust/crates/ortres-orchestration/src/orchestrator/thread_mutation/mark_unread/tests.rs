@@ -250,3 +250,16 @@ async fn marks_unread_before_the_users_turn_not_a_compaction() {
     let shell = world.shell("a").await.unwrap();
     assert_eq!(shell["lastVisitedAt"], turn_completed);
 }
+
+#[tokio::test]
+async fn reads_a_visit_time_without_a_zone_as_utc() {
+    let world = World::new().await;
+    world.dispatch(&create("a", json!({}))).await.unwrap();
+
+    let fields = json!({"visitedAt": "2099-07-24T01:00:00"});
+    let visit = on("a", "thread.visit", fields);
+    world.dispatch(&visit).await.unwrap();
+
+    let thread = world.thread("a").await;
+    assert_eq!(thread["lastVisitedAt"], "2099-07-24T01:00:00.000Z");
+}

@@ -23,11 +23,10 @@
 //! The same interpreter reads the thread payload table (`thread_decode`), which adds nodes for the
 //! contract transformations: see `export-rust-thread-decode.ts`.
 
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-use ortres_shared::date_parse::date_parse;
+use ortres_shared::date_time::date_time_make;
 use ortres_shared::js_text::js_trim;
 use serde_json::{Map, Number, Value};
 
@@ -532,120 +531,6 @@ fn custom_passes(custom: Custom, value: &Value) -> bool {
     }
 }
 
-/// `DateTime.make` of a string, then `formatIso`.
-fn iso_date_time(text: &str) -> Option<String> {
-    let millis = if is_date_only(text) || has_zone(text) {
-        date_parse(text)
-    } else {
-        date_parse(&format!("{text}Z"))
-    }?;
-    Some(iso_from_epoch_ms(millis))
-}
-
-/// `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, or the same with a signed six digit year.
-fn is_date_only(text: &str) -> bool {
-    fn digits(text: &str, count: usize) -> Option<&str> {
-        let head = text.get(..count)?;
-        head.bytes()
-            .all(|byte| byte.is_ascii_digit())
-            .then(|| &text[count..])
-    }
-    let year = match text.strip_prefix(['+', '-']) {
-        Some(signed) => digits(signed, 6),
-        None => digits(text, 4),
-    };
-    let Some(mut rest) = year else {
-        return false;
-    };
-    for _ in 0..2 {
-        if let Some(next) = rest.strip_prefix('-').and_then(|part| digits(part, 2)) {
-            rest = next;
-        }
-    }
-    rest.is_empty()
-}
-
-/// `hasZone` in Effect's `DateTime`: an offset sign or a zone name after the first number,
-/// parenthesised comments aside.
-fn has_zone(text: &str) -> bool {
-    let text = without_comments(text);
-    let text = js_trim(&text);
-    if text.ends_with(']') {
-        return true;
-    }
-    let Some(first) = text.find(|c: char| c.is_ascii_digit()) else {
-        return false;
-    };
-    let date = text[first..].to_ascii_lowercase();
-    let offset = date.char_indices().any(|(index, sign)| {
-        let before = &date[..index];
-        sign == '+'
-            || (sign == '-'
-                && (!before.ends_with(|c: char| c.is_ascii_alphanumeric())
-                    || before.ends_with("am")
-                    || before.ends_with("pm")
-                    || ends_in_time(before)))
-    });
-    offset
-        || date.split(|c: char| !c.is_ascii_lowercase()).any(|word| {
-            matches!(
-                word,
-                "z" | "gmt"
-                    | "ut"
-                    | "utc"
-                    | "est"
-                    | "edt"
-                    | "cst"
-                    | "cdt"
-                    | "mst"
-                    | "mdt"
-                    | "pst"
-                    | "pdt"
-            )
-        })
-}
-
-/// `\d:\D*\d+(\.\d+)?` at the end of `text`, what a `-` offset follows.
-fn ends_in_time(text: &str) -> bool {
-    fn before_number(text: &str) -> Option<&str> {
-        let head = text.trim_end_matches(|c: char| c.is_ascii_digit());
-        (head.len() < text.len()).then_some(head)
-    }
-    let after_clock = |head: &str| {
-        let hours = head.trim_end_matches(|c: char| !c.is_ascii_digit());
-        !hours.is_empty() && head[hours.len()..].starts_with(':')
-    };
-    before_number(text).is_some_and(|head| {
-        after_clock(head)
-            || head
-                .strip_suffix('.')
-                .and_then(before_number)
-                .is_some_and(after_clock)
-    })
-}
-
-fn without_comments(text: &str) -> Cow<'_, str> {
-    let Some(first) = text.find('(') else {
-        return Cow::Borrowed(text);
-    };
-    let mut result = format!("{} ", &text[..first]);
-    let mut depth = 1_i32;
-    for c in text[first + 1..].chars() {
-        match c {
-            '(' => {
-                if depth == 0 {
-                    result.push(' ');
-                }
-                depth += 1;
-            }
-            _ if depth == 0 => result.push(c),
-            ')' => depth -= 1,
-            _ => {}
-        }
-    }
-    Cow::Owned(result)
-}
-
 fn literal_matches(literal: &Value, value: &Value) -> bool {
     match (literal, value) {
         (Value::Number(left), Value::Number(right)) => left.as_f64() == right.as_f64(),
@@ -751,9 +636,8 @@ impl Table {
                 of,
                 value: fallback,
             } => Some(self.decode(of, value).unwrap_or_else(|| fallback.clone())),
-            Kind::DateTime(of) => {
-                iso_date_time(self.decode(of, value)?.as_str()?).map(Value::String)
-            }
+            Kind::DateTime(of) => date_time_make(self.decode(of, value)?.as_str()?)
+                .map(|millis| Value::String(iso_from_epoch_ms(millis))),
         }?;
         node.checks
             .iter()
