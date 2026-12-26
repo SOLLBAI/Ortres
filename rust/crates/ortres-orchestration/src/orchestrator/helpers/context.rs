@@ -125,10 +125,7 @@ fn active_provider_thread(projection: &ThreadRecords) -> Option<&Value> {
 }
 
 /// The provider threads of the thread's own conversation since the latest fresh start.
-fn own_provider_threads<'a>(
-    projection: &'a ThreadRecords,
-    boundary: i64,
-) -> impl Iterator<Item = &'a Value> {
+fn own_provider_threads(projection: &ThreadRecords, boundary: i64) -> impl Iterator<Item = &Value> {
     projection.provider_threads.iter().filter(move |candidate| {
         candidate["appThreadId"] == projection.thread["id"]
             && candidate["ownerNodeId"].is_null()
