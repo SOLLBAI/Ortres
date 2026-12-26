@@ -44,9 +44,6 @@ pub(super) use sinks::SinkHook;
 pub(super) const DRIVER: &str = "codex";
 pub(super) const INSTANCE: &str = "codex";
 
-/// Every TypeScript case runs with MCP. Drop this and its use once `prepare_mcp_session` is ported.
-const CONFIGURE_MCP: Option<bool> = Some(false);
-
 pub(super) type AdapterResult<T> = Result<T, ProviderAdapterV2Error>;
 /// An `Effect.Effect<T>` that may run many times.
 pub(super) type Hook<T> = Arc<dyn Fn() -> BoxFuture<'static, T> + Send + Sync>;
@@ -154,7 +151,7 @@ impl LayerTest {
             idle_timeout_ms: self.idle_timeout_ms,
             max_idle_pin_ms: self.max_idle_pin_ms,
             max_live_sessions: self.max_live_sessions,
-            configure_mcp: CONFIGURE_MCP,
+            configure_mcp: None,
         };
         let (settings, projects) = (self.server_settings.clone(), self.project_service.clone());
         let (gate, host) = (self.installation_gate.clone(), self.host_memory.clone());
