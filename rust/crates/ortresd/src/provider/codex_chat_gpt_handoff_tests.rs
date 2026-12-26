@@ -38,7 +38,6 @@ fn handoff(
             resource: format!("{ORIGIN}/v1"),
         }),
         h.services.client.clone(),
-        h.services.environment.clone(),
     )
     .boxed()
 }

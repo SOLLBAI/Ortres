@@ -227,6 +227,9 @@ pub(crate) enum IdentityFailure {
 pub(crate) struct OpenAi {
     pub signing_key: SigningKey,
     pub jwks_requests: usize,
+    /// What `/jwks` answers instead of the signing key.
+    pub published_keys: Option<Value>,
+    pub jwks_pause: Option<Pause>,
     pub authorize: Option<Url>,
     pub refreshes: usize,
     pub revoked: bool,
@@ -374,6 +377,8 @@ impl OpenAi {
         Self {
             signing_key: SigningKey::new("test", 1),
             jwks_requests: 0,
+            published_keys: None,
+            jwks_pause: None,
             authorize: None,
             refreshes: 0,
             revoked: false,
@@ -481,9 +486,18 @@ async fn identity_provider(openai: Arc<Mutex<OpenAi>>, request: HttpRequest) -> 
             }),
         ),
         "/jwks" => {
-            let mut openai = lock(&openai);
-            openai.jwks_requests += 1;
-            json_response(200, &json!({ "keys": [openai.signing_key.public_jwk()] }))
+            let (keys, pause) = {
+                let mut openai = lock(&openai);
+                openai.jwks_requests += 1;
+                let published = openai.published_keys.clone();
+                let keys = published.unwrap_or_else(|| json!([openai.signing_key.public_jwk()]));
+                (keys, openai.jwks_pause.clone())
+            };
+            if let Some(pause) = pause {
+                pause.entered.notify_one();
+                pause.release.notified().await;
+            }
+            json_response(200, &json!({ "keys": keys }))
         }
         "/revoke" => {
             let mut openai = lock(&openai);
@@ -803,13 +817,6 @@ impl Harness {
         let reading = self.auth.read();
         let read = reading.now_or_never().expect("reading does not wait");
         read.unwrap()
-    }
-
-    /// Ten minutes later, for the keys of the identity provider. They are dated with the time of
-    /// day, which `clock` does not move.
-    pub fn outdate_key_set(&self) {
-        let mut key_set = lock(&self.auth.connection.auth.key_set);
-        key_set.as_mut().expect("the keys were read").expires_at = 0.0;
     }
 
     /// Makes the saved access token old enough to renew.

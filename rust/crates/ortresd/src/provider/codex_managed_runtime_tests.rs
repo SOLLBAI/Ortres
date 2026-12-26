@@ -9,10 +9,11 @@ use pretty_assertions::assert_eq;
 use serde_json::Value;
 
 use super::*;
+use crate::provider::codex_chat_gpt_auth::ChatGptAuthClient;
+use crate::provider::codex_chat_gpt_auth::address::chat_gpt_auth_access;
 use crate::provider::codex_chat_gpt_auth::address::test_harness::{
     HttpRequest, HttpResponse, Storage, http_client, json_response, within,
 };
-use crate::provider::codex_chat_gpt_auth::address::{ChatGptAuthClient, chat_gpt_auth_access};
 use crate::provider::codex_installation::CodexSource;
 use crate::provider::codex_managed_token_broker::tests::ask;
 use crate::provider::drivers::codex_home_layout::CodexHomeMode;
@@ -134,6 +135,8 @@ async fn shares_home_state_without_routing_owned_tokens_through_ambient_cli_over
         "subject": "test-user",
         "email": null,
     }));
+    // The server passes its script as an absolute path, and what that is depends on the system.
+    let entrypoint = text(&directory.path().join("bin.ts"));
     let wrong_server_home = shared_home.join("wrong-server-home");
     let ambient: HashMap<String, String> = [
         ("CODEX_HOME", "/user/.codex".to_owned()),
@@ -165,7 +168,7 @@ async fn shares_home_state_without_routing_owned_tokens_through_ambient_cli_over
         host_process: HostProcess {
             executable_path: "/ortres/bin/node".to_owned(),
             is_executable: false,
-            arguments: vec!["/ortres/bin/node".to_owned(), "/ortres/bin.ts".to_owned()],
+            arguments: vec!["/ortres/bin/node".to_owned(), entrypoint.clone()],
             platform: "linux".to_owned(),
             environment: HashMap::new(),
         },
@@ -247,7 +250,7 @@ async fn shares_home_state_without_routing_owned_tokens_through_ambient_cli_over
     assert_eq!(
         helper_args,
         [
-            "/ortres/bin.ts",
+            entrypoint.as_str(),
             "__managed-chatgpt-token",
             broker.endpoint().unwrap().as_str(),
             instance_id,

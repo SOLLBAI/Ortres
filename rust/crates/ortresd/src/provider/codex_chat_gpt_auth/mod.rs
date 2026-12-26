@@ -1,28 +1,31 @@
 #![allow(dead_code)]
 
-//! Port of `apps/server/src/provider/CodexChatGptAuth.ts` lines 1–484.
+//! Port of `apps/server/src/provider/CodexChatGptAuth.ts`.
 //!
-//! Part 1 holds the shared types, decoders, persistence helpers and the state of
+//! This file holds the shared types, the decoders, the persistence helpers and the state of
 //! `makeCodexChatGptAuth`. The rest of the flow (`authenticate`, `access`, `logout`,
-//! `controller`, `reconnectProfile`, `exportProfile`, `importProfile`) is part 2.
+//! `controller`, `reconnectProfile`, `exportProfile`, `importProfile`) is in `address.rs`, and
+//! what `verifyIdToken` takes from `effect/jose` in `id_token.rs`.
 
 pub mod address;
+mod id_token;
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
+use futures::FutureExt as _;
 use ortres_provider::provider_core::server_provider_auth_flow::{
     ProviderSetupError, is_setup_error as provider_is_setup_error,
 };
+use ortres_provider::provider_core::server_snapshot_probe::{Sleep, timeout_option};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use tokio::sync::Semaphore;
 
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::codex_chat_gpt_session_lock::{WithChatGptSessionLockError, with_chat_gpt_session_lock};
-use crate::environment::server_environment::ServerEnvironmentIdentity;
 use crate::provider::provider_credential_store::{self, ProviderCredentialStore};
 
 const RESOURCE: &str = "https://api.openai.com/v1";
@@ -43,7 +46,7 @@ pub enum EarliestRefreshAt {
 }
 
 /// `TokenResponse`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct TokenResponse {
     pub access_token: String,
     pub refresh_token: Option<String>,
@@ -54,8 +57,14 @@ pub struct TokenResponse {
     pub earliest_refresh_at: Option<EarliestRefreshAt>,
 }
 
+impl std::fmt::Debug for TokenResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TokenResponse(<redacted>)")
+    }
+}
+
 /// `Record` and its exported type `CodexChatGptCredentials`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexChatGptCredentials {
     pub client_id: String,
@@ -70,6 +79,12 @@ pub struct CodexChatGptCredentials {
     pub id_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issuer: Option<String>,
+}
+
+impl std::fmt::Debug for CodexChatGptCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CodexChatGptCredentials(<redacted>)")
+    }
 }
 
 /// `Sessions`.
@@ -149,8 +164,14 @@ pub struct KeySet {
     pub keys: Vec<Map<String, Value>>,
 }
 
+impl std::fmt::Debug for ChatGptReconnectProfile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ChatGptReconnectProfile(<redacted>)")
+    }
+}
+
 /// `ChatGptReconnectProfile` (`packages/contracts/src/providerSetup.ts`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatGptReconnectProfile {
     pub client_id: String,
@@ -423,29 +444,9 @@ pub fn decode_key_set(raw: &Value) -> Result<KeySet, String> {
     let mut keys = Vec::with_capacity(items.len());
     for item in items {
         let object = as_object(item)?;
-        let key_type = required_string(object, "kty")?;
-        match key_type.as_str() {
-            "RSA" => {
-                required_string(object, "n")?;
-                required_string(object, "e")?;
-            }
-            "EC" => {
-                required_string(object, "crv")?;
-                required_string(object, "x")?;
-                required_string(object, "y")?;
-            }
-            "OKP" => {
-                required_string(object, "crv")?;
-                required_string(object, "x")?;
-            }
-            "oct" => {
-                required_string(object, "k")?;
-            }
-            _ => return Err("kty".to_owned()),
+        if !id_token::is_key_set_member(object) {
+            return Err(invalid());
         }
-        optional_string(object, "kid")?;
-        optional_string(object, "alg")?;
-        optional_string(object, "use")?;
         keys.push(object.clone());
     }
     Ok(KeySet { keys })
@@ -486,7 +487,7 @@ pub fn decode_tokens(raw: &Value) -> Result<TokenResponse, String> {
     let Some(expires_in) = integer_value(expires_in_value) else {
         return Err("expires_in".to_owned());
     };
-    if expires_in <= 0 {
+    if !(1..=9_007_199_254_740_991).contains(&expires_in) {
         return Err("expires_in".to_owned());
     }
     let scope = required_string(object, "scope")?;
@@ -563,25 +564,45 @@ struct CachedKeySet {
     expires_at: f64,
 }
 
-/// The state `makeCodexChatGptAuth` builds and its persistence, discovery and exchange helpers.
+/// How the sign-in reaches the identity provider and tells the time.
+#[derive(Clone)]
+pub struct ChatGptAuthClient {
+    /// `HttpClient.HttpClient`.
+    pub http: reqwest::Client,
+    /// `Clock.currentTimeMillis`.
+    pub now_ms: Arc<dyn Fn() -> i64 + Send + Sync>,
+    /// `Effect.sleep`.
+    pub sleep: Sleep,
+}
+
+impl ChatGptAuthClient {
+    pub fn live() -> Self {
+        // `fetch` gives up on a silent server after these; `outbound_client::client` never does.
+        let http = ortres_provider::outbound_client::client_builder()
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(300))
+            .build();
+        Self {
+            http: http.unwrap_or_else(|_| ortres_provider::outbound_client::client()),
+            now_ms: Arc::new(|| jiff::Timestamp::now().as_millisecond()),
+            sleep: Arc::new(|duration| tokio::time::sleep(duration).boxed()),
+        }
+    }
+}
+
+/// The state `makeCodexChatGptAuth` builds, with its persistence, discovery and exchange helpers.
+/// `store` and `registrationStore` are derived from `secrets` on demand, because the Rust
+/// credential store borrows the secret store.
 pub struct CodexChatGptAuth {
     options: CodexChatGptAuthOptions,
-    settings: Option<Value>,
-    http: reqwest::Client,
+    client: ChatGptAuthClient,
     secrets: Arc<ServerSecretStore>,
     store_key: String,
-    registration_store_key: String,
     lock: Arc<Semaphore>,
     host_id: String,
     resource: String,
     metadata: Mutex<Option<Discovery>>,
     key_set: Mutex<Option<CachedKeySet>>,
-}
-
-fn now_ms() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0.0, |elapsed| elapsed.as_millis() as f64)
 }
 
 fn normalize_registrations(saved: RegistrationProfiles) -> RegistrationProfiles {
@@ -666,6 +687,40 @@ fn earliest(value: Option<&EarliestRefreshAt>) -> Option<f64> {
 }
 
 impl CodexChatGptAuth {
+    fn new(
+        options: CodexChatGptAuthOptions,
+        client: ChatGptAuthClient,
+        secrets: Arc<ServerSecretStore>,
+        environment_id: &str,
+    ) -> Self {
+        let store_key = provider_credential_store::make(
+            secrets.as_ref(),
+            "codex-chatgpt",
+            &options.instance_id,
+        )
+        .key;
+        let lock = session_lock(secrets.directory(), &store_key);
+        let resource = options
+            .resource
+            .clone()
+            .unwrap_or_else(|| RESOURCE.to_owned());
+        Self {
+            options,
+            client,
+            secrets,
+            store_key,
+            lock,
+            host_id: format!("urn:uuid:{environment_id}"),
+            resource,
+            metadata: Mutex::new(None),
+            key_set: Mutex::new(None),
+        }
+    }
+
+    fn now_ms(&self) -> f64 {
+        (self.client.now_ms)() as f64
+    }
+
     fn failure(&self, operation: &str, detail: &str) -> ProviderSetupError {
         ProviderSetupError {
             instance_id: self.options.instance_id.clone(),
@@ -726,6 +781,7 @@ impl CodexChatGptAuth {
             .clone()
             .unwrap_or_else(|| DISCOVERY.to_owned());
         let response = self
+            .client
             .http
             .get(&url)
             .send()
@@ -755,7 +811,10 @@ impl CodexChatGptAuth {
             Some(result.authorization_endpoint.as_str()),
             Some(result.token_endpoint.as_str()),
             Some(result.jwks_uri.as_str()),
-            result.revocation_endpoint.as_deref(),
+            result
+                .revocation_endpoint
+                .as_deref()
+                .filter(|url| !url.is_empty()),
         ];
         urls.into_iter().flatten().all(|url| {
             reqwest::Url::parse(url)
@@ -768,6 +827,7 @@ impl CodexChatGptAuth {
         let unreachable = || self.failure("verify", "Could not reach ChatGPT sign-in. Try again.");
         let request = async {
             let response = self
+                .client
                 .http
                 .get(jwks_uri)
                 .send()
@@ -779,12 +839,12 @@ impl CodexChatGptAuth {
             let raw: Value = response.json().await.map_err(|_| unreachable())?;
             decode_key_set(&raw).map_err(|_| unreachable())
         };
-        let fetched = tokio::time::timeout(Duration::from_secs(5), request)
+        let fetched = timeout_option(&self.client.sleep, 5_000, request)
             .await
-            .map_err(|_| unreachable())??;
+            .ok_or_else(unreachable)??;
         *lock(&self.key_set) = Some(CachedKeySet {
             keys: fetched.clone(),
-            expires_at: now_ms() + JWKS_CACHE_TTL_MS,
+            expires_at: self.now_ms() + JWKS_CACHE_TTL_MS,
         });
         Ok(fetched)
     }
@@ -993,6 +1053,7 @@ impl CodexChatGptAuth {
             )
         };
         let response = self
+            .client
             .http
             .post(&endpoints.token_endpoint)
             .header(reqwest::header::ACCEPT, "application/json")
@@ -1006,7 +1067,12 @@ impl CodexChatGptAuth {
             .map_err(|_| unavailable())?;
         let status = response.status().as_u16();
         let text = response.text().await.map_err(|_| unavailable())?;
-        let raw: Value = serde_json::from_str(&text).map_err(|_| unavailable())?;
+        // Effect reads an empty body as `null`.
+        let raw: Value = if text.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_str(&text).map_err(|_| unavailable())?
+        };
         if !(200..300).contains(&status) {
             let error = decode_oauth_error(&raw)
                 .map_err(|_| {
@@ -1057,50 +1123,6 @@ impl CodexChatGptAuth {
                 "ChatGPT returned an invalid token response. Sign in again.",
             )
         })
-    }
-}
-
-/// `makeCodexChatGptAuth`: the shared state, decoders and helpers of the ChatGPT sign-in.
-///
-/// `settings` is `Effect.serviceOption(ServerSettings.ServerSettingsService)`; `http` is the
-/// `HttpClient.HttpClient` service; `secrets` is `ServerSecretStore.ServerSecretStore`; and
-/// `environment` is `ServerEnvironment.ServerEnvironmentIdentity`. `store` and
-/// `registrationStore` are derived from `secrets` and `options.instance_id` on demand because
-/// the Rust credential store borrows the secret store.
-pub fn make_codex_chat_gpt_auth(
-    options: CodexChatGptAuthOptions,
-    settings: Option<Value>,
-    http: reqwest::Client,
-    secrets: Arc<ServerSecretStore>,
-    environment: &ServerEnvironmentIdentity,
-) -> CodexChatGptAuth {
-    let store_key =
-        provider_credential_store::make(secrets.as_ref(), "codex-chatgpt", &options.instance_id)
-            .key;
-    let registration_store_key = provider_credential_store::make(
-        secrets.as_ref(),
-        "codex-chatgpt-registration",
-        &options.instance_id,
-    )
-    .key;
-    let lock = session_lock(secrets.directory(), &store_key);
-    let host_id = format!("urn:uuid:{}", environment.get_environment_id());
-    let resource = options
-        .resource
-        .clone()
-        .unwrap_or_else(|| RESOURCE.to_owned());
-    CodexChatGptAuth {
-        options,
-        settings,
-        http,
-        secrets,
-        store_key,
-        registration_store_key,
-        lock,
-        host_id,
-        resource,
-        metadata: Mutex::new(None),
-        key_set: Mutex::new(None),
     }
 }
 
@@ -1313,12 +1335,43 @@ mod tests {
         );
         assert!(decode_discovery_effect(&json!({"issuer": 1})).is_err());
 
-        let keys = json!({"keys": [{"kty": "RSA", "kid": "test", "alg": "RS256", "use": "sig", "n": "abc", "e": "AQAB"}]});
-        let decoded = decode_key_set(&keys).expect("key set");
+        let rsa = json!({
+            "kty": "RSA", "kid": "test", "alg": "RS256", "use": "sig", "n": "abc", "e": "AQAB"
+        });
+        let decoded = decode_key_set(&json!({ "keys": [rsa] })).expect("key set");
         assert_eq!(decoded.keys.len(), 1);
         assert_eq!(decoded.keys[0]["kid"], json!("test"));
-        assert!(decode_key_set(&json!({"keys": [{"kty": "RSA"}]})).is_err());
+        assert!(decode_key_set(&json!([rsa])).is_err());
+        assert!(decode_key_set(&json!({ "keys": [{ "kty": "RSA" }] })).is_err());
         assert!(decode_key_set(&json!({})).is_err());
+
+        let unknown = json!({ "kty": "AKP", "alg": "ML-DSA-65", "pub": "AA" });
+        let decoded = decode_key_set(&json!({ "keys": [rsa, unknown] })).expect("unknown kind");
+        assert_eq!(decoded.keys.len(), 2);
+        assert!(decode_key_set(&json!({ "keys": [{ "kty": "oct", "k": "AA" }] })).is_err());
+        let mut private = rsa.clone();
+        private["d"] = json!("AA");
+        assert!(decode_key_set(&json!({ "keys": [private] })).is_err());
+        let mut operations = rsa.clone();
+        operations["key_ops"] = json!("verify");
+        assert!(decode_key_set(&json!({ "keys": [operations] })).is_err());
+    }
+
+    #[test]
+    fn debug_output_leaves_out_the_tokens() {
+        let raw = json!({
+            "access_token": "secret-access",
+            "refresh_token": "secret-refresh",
+            "id_token": "secret-id",
+            "token_type": "Bearer",
+            "expires_in": 60,
+            "scope": "openid",
+        });
+        let shown = format!("{:?}", decode_tokens(&raw).expect("tokens"));
+        assert!(!shown.contains("secret"), "{shown}");
+        let mut unsafe_integer = raw;
+        unsafe_integer["expires_in"] = json!(9_007_199_254_740_992_i64);
+        assert!(decode_tokens(&unsafe_integer).is_err());
     }
 
     #[test]

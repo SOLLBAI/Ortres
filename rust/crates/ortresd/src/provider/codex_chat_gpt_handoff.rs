@@ -10,12 +10,11 @@ use ortres_provider::provider_core::server_provider_auth_flow::{
 };
 use serde::Serialize;
 
-use crate::environment::server_environment::ServerEnvironmentIdentity;
 use crate::provider::codex_chat_gpt_auth::address::{
-    ChatGptAuth, ChatGptAuthClient, make_codex_chat_gpt_handoff_auth,
+    ChatGptAuth, make_codex_chat_gpt_handoff_auth,
 };
 use crate::provider::codex_chat_gpt_auth::{
-    ChatGptReconnectProfile, ChatGptTransferredProfile, CodexChatGptAuthOptions,
+    ChatGptAuthClient, ChatGptReconnectProfile, ChatGptTransferredProfile, CodexChatGptAuthOptions,
 };
 use crate::provider::drivers::codex_managed_provider::Scoped;
 
@@ -58,7 +57,6 @@ impl Handoff {
         owner: String,
         endpoints: Option<ChatGptHandoffEndpoints>,
         client: ChatGptAuthClient,
-        environment: ServerEnvironmentIdentity,
     ) -> Result<Self, ProviderSetupError> {
         let scope = Scoped::make();
         let (discovery_url, resource) = match endpoints {
@@ -75,7 +73,6 @@ impl Handoff {
                 expected_profile_key: None,
             },
             client,
-            &environment,
             &input.environment_id,
             &scope.0,
         )
@@ -114,15 +111,13 @@ enum Step<Starting> {
 }
 
 /// `subscribeChatGptHandoff`. The sign-in starts with the first poll and ends with the stream.
-/// `environment` is this server; the sign-in itself is for `input.environment_id`.
 pub fn subscribe_chat_gpt_handoff(
     input: ChatGptHandoffInput,
     owner: String,
     endpoints: Option<ChatGptHandoffEndpoints>,
     client: ChatGptAuthClient,
-    environment: ServerEnvironmentIdentity,
 ) -> impl Stream<Item = Result<ChatGptHandoffState, ProviderSetupError>> + Send + 'static {
-    let start = Handoff::start(input, owner, endpoints, client, environment);
+    let start = Handoff::start(input, owner, endpoints, client);
     futures::stream::unfold(Step::Start(start), |step| async move {
         let mut handoff = match step {
             Step::Start(start) => match start.await {

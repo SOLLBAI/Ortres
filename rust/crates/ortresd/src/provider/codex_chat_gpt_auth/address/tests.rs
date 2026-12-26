@@ -258,7 +258,7 @@ async fn emits_the_guides_first_time_authorization_request_and_fresh_reauthoriza
     h.log_out().await;
     h.signed_in().await;
     assert_eq!(h.openai().jwks_requests, 2);
-    h.outdate_key_set();
+    h.clock.adjust(10 * 60 * 1_000);
     h.log_out().await;
     h.signed_in().await;
     assert_eq!(h.openai().jwks_requests, 3);
@@ -1399,4 +1399,37 @@ async fn logout_retries_a_failing_revocation_and_then_signs_out_locally() {
         assert_eq!(*lock(&h.clock.pauses), pauses[..requests - 1]);
         assert!(h.read().is_none());
     }
+}
+
+#[tokio::test]
+async fn keys_that_do_not_decode_leave_the_ones_read_before_in_use() {
+    let mut h = Harness::make().await;
+    h.signed_in().await;
+    let original = h.openai().signing_key.clone();
+    h.openai().signing_key = SigningKey::new("rotated", 2);
+    h.openai().published_keys = Some(json!([{ "kty": "RSA", "n": "AB", "e": "AQAB" }]));
+    h.sign_in().await;
+    assert!(message(&h.phase("failed").await).contains("could not be verified"));
+    assert_eq!(h.openai().jwks_requests, 2);
+    h.openai().signing_key = original;
+    h.signed_in().await;
+    assert_eq!(h.openai().jwks_requests, 2);
+}
+
+#[tokio::test]
+async fn keys_that_do_not_arrive_end_the_sign_in_after_five_seconds() {
+    let mut h = Harness::make().await;
+    let pause = Pause::default();
+    h.openai().jwks_pause = Some(pause.clone());
+    let callback = h.start_local(None).await;
+    let browser = tokio::spawn(async move { fetch(&callback).await });
+    within(pause.entered.notified()).await;
+    h.clock.adjust(4_999);
+    tokio::task::yield_now().await;
+    assert!(!browser.is_finished());
+    h.clock.adjust(1);
+    let page = within(browser).await.unwrap().unwrap();
+    assert!(page.body.contains("Sign-in couldn&#39;t finish"));
+    assert!(message(&h.phase("failed").await).contains("could not be verified"));
+    assert!(h.stored_records().is_empty());
 }

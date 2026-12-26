@@ -1,7 +1,6 @@
 //! The second half of `CodexChatGptAuth.ts`: sign in, renew, sign out and move a connection.
 
 mod callback_server;
-mod id_token;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 pub(crate) mod test_harness;
@@ -29,12 +28,12 @@ use sha2::{Digest as _, Sha256};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use self::callback_server::{BrowserRequest, CallbackGate, Page, ReceivedCallback, listen};
-use self::id_token::{JoseError, VerifyOptions, verify_with_key_set};
+use super::id_token::{JoseError, VerifyOptions, verify_with_key_set};
 use super::{
-    ChatGptReconnectProfile, ChatGptTransferredProfile, CodexChatGptAuth, CodexChatGptAuthOptions,
-    CodexChatGptCredentials, IdTokenClaims, KeySet, REQUIRED_SCOPE, Registration,
-    RegistrationProfiles, Sessions, TokenResponse, earliest, encode_form, encode_registration,
-    lock, profile_method_id,
+    ChatGptAuthClient, ChatGptReconnectProfile, ChatGptTransferredProfile, CodexChatGptAuth,
+    CodexChatGptAuthOptions, CodexChatGptCredentials, IdTokenClaims, KeySet, REQUIRED_SCOPE,
+    Registration, RegistrationProfiles, Sessions, TokenResponse, earliest, encode_form,
+    encode_registration, lock, profile_method_id,
 };
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::auth_utils::base64_url_encode;
@@ -52,32 +51,6 @@ const SCOPES: &str =
     "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 const NOT_VERIFIED: &str = "ChatGPT sign-in could not be verified. Start again.";
 
-/// How the sign-in reaches the identity provider and tells the time.
-#[derive(Clone)]
-pub struct ChatGptAuthClient {
-    /// `HttpClient.HttpClient`.
-    pub http: reqwest::Client,
-    /// `Clock.currentTimeMillis`.
-    pub now_ms: Arc<dyn Fn() -> i64 + Send + Sync>,
-    /// `Effect.sleep`.
-    pub sleep: Sleep,
-}
-
-impl ChatGptAuthClient {
-    pub fn live() -> Self {
-        // `fetch` gives up on a silent server after these; `outbound_client::client` never does.
-        let http = ortres_provider::outbound_client::client_builder()
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(300))
-            .build();
-        Self {
-            http: http.unwrap_or_else(|_| ortres_provider::outbound_client::client()),
-            now_ms: Arc::new(|| jiff::Timestamp::now().as_millisecond()),
-            sleep: Arc::new(|duration| tokio::time::sleep(duration).boxed()),
-        }
-    }
-}
-
 /// The services `makeCodexChatGptAuth` takes from its context.
 #[derive(Clone)]
 pub struct CodexChatGptAuthServices {
@@ -88,17 +61,9 @@ pub struct CodexChatGptAuthServices {
 
 /// ID tokens survive renewal but change on sign-in. Bind active children to the launch profile
 /// without putting an identity token or subject in their argv.
-fn profile_key(client_id: &str, subject: &str, id_token: Option<&str>) -> String {
-    let identity = json!([client_id, subject, id_token]);
+fn profile_key(record: &CodexChatGptCredentials) -> String {
+    let identity = json!([record.client_id, record.subject, record.id_token]);
     hex::encode(Sha256::digest(identity.to_string()))
-}
-
-fn key_of(record: &CodexChatGptCredentials) -> String {
-    profile_key(
-        &record.client_id,
-        &record.subject,
-        record.id_token.as_deref(),
-    )
 }
 
 fn shares_tokens(scopes: &[String]) -> bool {
@@ -234,29 +199,15 @@ struct Attempt {
     redirect_uri: String,
 }
 
-/// The state that `mod.rs` keeps, with what the rest of the sign-in needs besides it.
-struct Connection {
-    auth: CodexChatGptAuth,
-    client: ChatGptAuthClient,
-}
-
-impl Connection {
-    fn failure(&self, operation: &str, detail: &str) -> ProviderSetupError {
-        self.auth.failure(operation, detail)
-    }
-
-    fn now_ms(&self) -> i64 {
-        (self.client.now_ms)()
-    }
-
+impl CodexChatGptAuth {
     /// One turn at the connection, in this process.
     async fn permit(&self) -> SetupResult<OwnedSemaphorePermit> {
-        let permit = Arc::clone(&self.auth.lock).acquire_owned().await;
+        let permit = Arc::clone(&self.lock).acquire_owned().await;
         permit.map_err(|_| self.failure("start", "Sign-in failed. Start again."))
     }
 
     async fn verify_id_token(&self, token: &str, audience: &str) -> Option<IdTokenClaims> {
-        let endpoints = self.auth.discover().await.ok()?;
+        let endpoints = self.discover().await.ok()?;
         let verify_with = |keys: &KeySet| {
             verify_with_key_set(
                 token,
@@ -268,22 +219,18 @@ impl Connection {
                 },
             )
         };
-        // `fetch_key_set` dates what it caches with this clock.
-        let now = super::now_ms();
-        let cached = lock(&self.auth.key_set)
+        let now = self.now_ms();
+        let cached = lock(&self.key_set)
             .as_ref()
             .filter(|cached| cached.expires_at > now)
             .map(|cached| cached.keys.clone());
         if let Some(keys) = cached {
             let verified = verify_with(&keys);
-            let is_outdated = |error: &JoseError| {
-                matches!(error, JoseError::KeyNotFound | JoseError::InvalidKeySet)
-            };
-            if !verified.as_ref().is_err_and(is_outdated) {
+            if verified != Err(JoseError::KeyNotFound) {
                 return verified.ok();
             }
         }
-        let fresh = self.auth.fetch_key_set(&endpoints.jwks_uri).await.ok()?;
+        let fresh = self.fetch_key_set(&endpoints.jwks_uri).await.ok()?;
         verify_with(&fresh).ok()
     }
 
@@ -299,9 +246,9 @@ impl Connection {
     }
 
     async fn authenticate(&self, method: &str, context: &ProviderAuthFlowContext) -> SetupResult {
-        let endpoints = self.auth.discover().await?;
-        let previous = self.auth.read().await?;
-        let registrations = self.auth.read_registrations().await?;
+        let endpoints = self.discover().await?;
+        let previous = self.read().await?;
+        let registrations = self.read_registrations().await?;
         let selected_client_id = match method.strip_prefix(PROFILE_METHOD) {
             Some(client_id) => Some(client_id.to_owned()),
             None => previous
@@ -321,18 +268,15 @@ impl Connection {
                 !redirect_uri.is_some_and(|uri| uri.contains("//localhost:"))
             })
             .map(|profile| profile.client_id.clone());
-        let selected_tokens = find_session(
-            &self.auth.read_sessions().await?,
-            selected_client_id.as_deref(),
-        )
-        .cloned();
+        let selected_tokens =
+            find_session(&self.read_sessions().await?, selected_client_id.as_deref()).cloned();
         let state = self.random_token::<32>()?;
         let nonce = self.random_token::<32>()?;
         let verifier = self.random_token::<64>()?;
         let mut answer = BrowserAnswer {
             browser: None,
             return_url: codex_auth_return_url(context.return_url.as_deref())
-                .or_else(|| codex_auth_return_url(self.auth.options.default_return_url.as_deref())),
+                .or_else(|| codex_auth_return_url(self.options.default_return_url.as_deref())),
             nonce: self.random_token::<24>()?,
         };
         let (gate, received) = CallbackGate::new(state.clone());
@@ -429,7 +373,7 @@ impl Connection {
         if registered.is_some() {
             let login_hint = saved.and_then(known_email);
             query.extend(login_hint.map(|email| ("login_hint", email)));
-            let reconnecting = self.auth.options.reconnect_profile.as_ref();
+            let reconnecting = self.options.reconnect_profile.as_ref();
             let id_token_hint = selected_tokens
                 .and_then(|tokens| tokens.id_token.as_deref())
                 .or_else(|| reconnecting.and_then(|profile| profile.id_token_hint.as_deref()))
@@ -444,11 +388,11 @@ impl Connection {
             query.push(("agent_name_hint", "Ortres"));
         }
         query.extend([
-            ("ext_agent_host_id", self.auth.host_id.as_str()),
+            ("ext_agent_host_id", self.host_id.as_str()),
             ("response_type", "code"),
             ("redirect_uri", attempt.redirect_uri.as_str()),
             ("scope", SCOPES),
-            ("resource", &self.auth.resource),
+            ("resource", &self.resource),
             ("state", attempt.state.as_str()),
             ("nonce", attempt.nonce.as_str()),
             ("code_challenge_method", "S256"),
@@ -505,34 +449,32 @@ impl Connection {
         }
         let scopes = granted_scopes(&tokens);
         let is_sharing = shares_tokens(&scopes);
-        self.auth
-            .with_session_lock(async {
-                self.auth
-                    .save_registration(Registration {
-                        client_id: client_id.clone(),
-                        redirect_uri: Some(attempt.redirect_uri.clone()),
-                        sharing_enabled: Some(is_sharing),
-                        subject: Some(identity.subject.clone()),
-                        email: Some(identity.email.clone()),
-                        connection_label: None,
-                    })
-                    .await?;
-                let record = CodexChatGptCredentials {
-                    client_id: client_id.clone(),
-                    expires_at: self.now_ms() as f64 + tokens.expires_in as f64 * 1000.0,
-                    earliest_refresh_at: earliest(tokens.earliest_refresh_at.as_ref()),
-                    access_token: tokens.access_token,
-                    refresh_token: tokens.refresh_token,
-                    id_token: tokens.id_token,
-                    issuer: Some(issuer.to_owned()),
-                    scopes,
-                    subject: identity.subject,
-                    email: identity.email,
-                };
-                let activate = is_sharing || self.auth.read().await?.is_none();
-                self.auth.save(record, activate).await
+        self.with_session_lock(async {
+            self.save_registration(Registration {
+                client_id: client_id.clone(),
+                redirect_uri: Some(attempt.redirect_uri.clone()),
+                sharing_enabled: Some(is_sharing),
+                subject: Some(identity.subject.clone()),
+                email: Some(identity.email.clone()),
+                connection_label: None,
             })
             .await?;
+            let record = CodexChatGptCredentials {
+                client_id: client_id.clone(),
+                expires_at: self.now_ms() + tokens.expires_in as f64 * 1000.0,
+                earliest_refresh_at: earliest(tokens.earliest_refresh_at.as_ref()),
+                access_token: tokens.access_token,
+                refresh_token: tokens.refresh_token,
+                id_token: tokens.id_token,
+                issuer: Some(issuer.to_owned()),
+                scopes,
+                subject: identity.subject,
+                email: identity.email,
+            };
+            let activate = is_sharing || self.read().await?.is_none();
+            self.save(record, activate).await
+        })
+        .await?;
         if is_sharing {
             return Ok(());
         }
@@ -562,9 +504,9 @@ impl Connection {
             ("code", code),
             ("code_verifier", &attempt.verifier),
             ("redirect_uri", &attempt.redirect_uri),
-            ("resource", &self.auth.resource),
+            ("resource", &self.resource),
         ]);
-        let exchanged = self.auth.exchange(&body).await;
+        let exchanged = self.exchange(&body).await;
         let error = match exchanged {
             Err(error) if error.operation == "code-expired" => error,
             exchanged => return exchanged,
@@ -578,8 +520,8 @@ impl Connection {
                 sharing_enabled: None,
                 email: None,
             };
-            let save = self.auth.save_registration(issued);
-            self.auth.with_session_lock(save).await?;
+            let save = self.save_registration(issued);
+            self.with_session_lock(save).await?;
         }
         Err(ProviderSetupError {
             operation: "exchange".to_owned(),
@@ -661,12 +603,12 @@ impl Connection {
 
     /// The body of `access`, which runs while both locks are held.
     async fn renewed(&self) -> SetupResult<CodexChatGptCredentials> {
-        let mut record =
-            self.auth.read().await?.ok_or_else(|| {
-                self.failure("access", "Sign in with ChatGPT to use managed Codex.")
-            })?;
-        let expected = self.auth.options.expected_profile_key.as_ref();
-        if expected.is_some_and(|expected| *expected != key_of(&record)) {
+        let mut record = self
+            .read()
+            .await?
+            .ok_or_else(|| self.failure("access", "Sign in with ChatGPT to use managed Codex."))?;
+        let expected = self.options.expected_profile_key.as_ref();
+        if expected.is_some_and(|expected| *expected != profile_key(&record)) {
             return Err(self.failure(
                 "access",
                 "The ChatGPT connection changed. Start a new session.",
@@ -678,7 +620,7 @@ impl Connection {
                 "Token sharing is disabled. Sign in with ChatGPT and enable token sharing.",
             ));
         }
-        let now = self.now_ms() as f64;
+        let now = self.now_ms();
         if record.expires_at - now > 60_000.0 {
             return Ok(record);
         }
@@ -699,16 +641,16 @@ impl Connection {
             .take()
             .filter(|token| !token.is_empty());
         let Some(refresh_token) = refresh_token else {
-            self.auth.remove().await?;
+            self.remove().await?;
             return Err(self.failure("refresh", "Your ChatGPT connection expired. Sign in again."));
         };
         let body = form([
             ("grant_type", "refresh_token"),
             ("client_id", &record.client_id),
             ("refresh_token", &refresh_token),
-            ("resource", &self.auth.resource),
+            ("resource", &self.resource),
         ]);
-        let exchange = self.auth.exchange(&body);
+        let exchange = self.exchange(&body);
         let exchanged = timeout_option(&self.client.sleep, 20_000, exchange).await;
         let tokens = match exchanged {
             Some(Ok(tokens)) => tokens,
@@ -727,12 +669,12 @@ impl Connection {
                 "ChatGPT returned an invalid renewal. Sign in again.",
             ));
         }
-        record.expires_at = self.now_ms() as f64 + tokens.expires_in as f64 * 1000.0;
+        record.expires_at = self.now_ms() + tokens.expires_in as f64 * 1000.0;
         record.earliest_refresh_at = earliest(tokens.earliest_refresh_at.as_ref());
         record.scopes = granted_scopes(&tokens);
         record.access_token = tokens.access_token;
         record.refresh_token = tokens.refresh_token;
-        self.auth.save(record.clone(), true).await?;
+        self.save(record.clone(), true).await?;
         if !shares_tokens(&record.scopes) {
             return Err(self.failure(
                 "sharing",
@@ -749,10 +691,7 @@ impl Connection {
         // token even when the caller goes away.
         let renewal = tokio::spawn(async move {
             let _permit = permit;
-            connection
-                .auth
-                .with_session_lock(connection.renewed())
-                .await
+            connection.with_session_lock(connection.renewed()).await
         });
         renewal.await.unwrap_or_else(|_| {
             Err(self.failure(
@@ -765,7 +704,7 @@ impl Connection {
     /// Asks OpenAI to end the refresh token: whether it did, and whether to ask again. `None` is a
     /// request that got no answer.
     async fn revoke_remotely(&self, client_id: &str, refresh_token: &str) -> Option<(bool, bool)> {
-        let endpoints = self.auth.discover().await.ok()?;
+        let endpoints = self.discover().await.ok()?;
         let endpoint = endpoints.revocation_endpoint.as_deref();
         let Some(endpoint) = endpoint.filter(|endpoint| !endpoint.is_empty()) else {
             return Some((false, false));
@@ -775,7 +714,7 @@ impl Connection {
             ("token_type_hint", "refresh_token"),
             ("client_id", client_id),
         ]);
-        let request = self.auth.http.post(endpoint);
+        let request = self.client.http.post(endpoint);
         let request = request.header(CONTENT_TYPE, "application/x-www-form-urlencoded");
         let response = request.body(encode_form(&body)).send().await.ok()?;
         let status = response.status().as_u16();
@@ -783,7 +722,7 @@ impl Connection {
     }
 
     async fn logout(&self) -> SetupResult<Option<String>> {
-        let credentials = self.auth.read().await?;
+        let credentials = self.read().await?;
         let refresh_token = credentials.as_ref().and_then(|credentials| {
             let token = credentials.refresh_token.as_deref()?;
             (!token.is_empty()).then_some((credentials.client_id.as_str(), token))
@@ -802,7 +741,7 @@ impl Connection {
                 (self.client.sleep)(Duration::from_millis(pause)).await;
             }
         }
-        self.auth.remove().await?;
+        self.remove().await?;
         Ok((!confirmed).then(|| {
             "Signed out locally. Remote revocation could not be confirmed. Disconnect the app in ChatGPT Settings."
                 .to_owned()
@@ -810,8 +749,8 @@ impl Connection {
     }
 
     async fn methods(&self) -> SetupResult<Vec<ProviderAuthMethod>> {
-        let mut saved = self.auth.read_registrations().await?;
-        let sessions = self.auth.read_sessions().await?;
+        let mut saved = self.read_registrations().await?;
+        let sessions = self.read_sessions().await?;
         let current = find_session(&sessions, sessions.active_client_id.as_deref())
             .map(|active| active.client_id.as_str())
             .or(saved.last_client_id.as_deref());
@@ -860,7 +799,7 @@ impl Connection {
     }
 
     async fn remove_method(&self, method_id: &str) -> SetupResult {
-        let mut saved = self.auth.read_registrations().await?;
+        let mut saved = self.read_registrations().await?;
         let mut removable = saved
             .profiles
             .iter()
@@ -868,7 +807,7 @@ impl Connection {
             .filter(|profile| profile.subject.is_none())
             .map(|profile| profile.client_id.clone());
         if removable.is_some() {
-            let sessions = self.auth.read_sessions().await?;
+            let sessions = self.read_sessions().await?;
             removable.take_if(|client_id| find_session(&sessions, Some(client_id)).is_some());
         }
         let client_id = removable.ok_or_else(|| {
@@ -889,12 +828,12 @@ impl Connection {
             )
         };
         let json = encode_registration(&saved).map_err(|_| failed())?;
-        let written = self.auth.registration_store().set(json.as_bytes());
+        let written = self.registration_store().set(json.as_bytes());
         written.map_err(|_| failed())
     }
 
     async fn check_transferred(&self, profile: &ChatGptTransferredProfile) -> SetupResult {
-        let endpoints = self.auth.discover().await?;
+        let endpoints = self.discover().await?;
         let credentials = &profile.credentials;
         let id_token = credentials
             .id_token
@@ -903,7 +842,7 @@ impl Connection {
                 credentials.client_id == profile.registration.client_id
                     && credentials.issuer.as_ref() == Some(&endpoints.issuer)
                     && shares_tokens(&credentials.scopes)
-                    && credentials.expires_at > self.now_ms() as f64
+                    && credentials.expires_at > self.now_ms()
             })
             .ok_or_else(|| {
                 self.failure(
@@ -940,7 +879,7 @@ impl Connection {
             registration,
             credentials,
         } = profile;
-        let saved = self.auth.read_registrations().await?;
+        let saved = self.read_registrations().await?;
         let subject = find_registration(&saved, Some(&registration.client_id))
             .and_then(|existing| existing.subject.as_ref())
             .filter(|subject| !subject.is_empty());
@@ -950,10 +889,8 @@ impl Connection {
                 "The transferred identity conflicts with the saved ChatGPT connection.",
             ));
         }
-        self.auth
-            .save_registration(registered(registration))
-            .await?;
-        self.auth.save(credentials, true).await
+        self.save_registration(registered(registration)).await?;
+        self.save(credentials, true).await
     }
 }
 
@@ -961,12 +898,12 @@ impl Connection {
 #[derive(Clone)]
 pub struct ChatGptAuth {
     pub controller: Controller,
-    connection: Arc<Connection>,
+    connection: Arc<CodexChatGptAuth>,
 }
 
 impl ChatGptAuth {
     pub async fn read(&self) -> SetupResult<Option<CodexChatGptCredentials>> {
-        self.connection.auth.read().await
+        self.connection.read().await
     }
 
     /// The credentials, renewed if they are about to expire.
@@ -975,12 +912,12 @@ impl ChatGptAuth {
     }
 
     pub fn profile_key(&self, record: &CodexChatGptCredentials) -> String {
-        key_of(record)
+        profile_key(record)
     }
 
     pub async fn revoke(&self) -> SetupResult {
         let _permit = self.connection.permit().await?;
-        let auth = &self.connection.auth;
+        let auth = &self.connection;
         auth.with_session_lock(auth.remove()).await
     }
 
@@ -992,7 +929,7 @@ impl ChatGptAuth {
         if method_id == CHANGE_ACCOUNT {
             return Ok(None);
         }
-        let auth = &self.connection.auth;
+        let auth = &self.connection;
         let registrations = auth.read_registrations().await?;
         let sessions = auth.read_sessions().await?;
         let named = method_id.strip_prefix(PROFILE_METHOD);
@@ -1013,7 +950,7 @@ impl ChatGptAuth {
     }
 
     pub async fn export_profile(&self) -> SetupResult<ChatGptTransferredProfile> {
-        let auth = &self.connection.auth;
+        let auth = &self.connection;
         let is_set = |text: &Option<String>| text.as_deref().is_some_and(|text| !text.is_empty());
         let credentials = auth
             .read()
@@ -1051,28 +988,11 @@ impl ChatGptAuth {
         let update = async move {
             let _permit = permit;
             let save = connection.save_imported(profile);
-            connection.auth.with_session_lock(save).await
+            connection.with_session_lock(save).await
         };
         self.controller
             .adopt_credentials(update.boxed(), stop_sessions)
             .await
-    }
-}
-
-impl From<CodexChatGptCredentials> for codex_managed_provider::CodexChatGptCredentials {
-    fn from(record: CodexChatGptCredentials) -> Self {
-        Self {
-            client_id: record.client_id,
-            access_token: record.access_token,
-            refresh_token: record.refresh_token,
-            expires_at: record.expires_at,
-            earliest_refresh_at: record.earliest_refresh_at,
-            scopes: record.scopes,
-            subject: record.subject,
-            email: record.email,
-            id_token: record.id_token,
-            issuer: record.issuer,
-        }
     }
 }
 
@@ -1084,19 +1004,13 @@ impl From<&ChatGptAuth> for codex_managed_provider::CodexChatGptAuth {
             controller: auth.controller.clone(),
             read: Arc::new(move || {
                 let auth = reading.clone();
-                async move { Ok(auth.read().await?.map(Into::into)) }.boxed()
+                async move { auth.read().await }.boxed()
             }),
             access: Arc::new(move || {
                 let auth = accessing.clone();
-                async move { auth.access().await.map(Into::into) }.boxed()
+                async move { auth.access().await }.boxed()
             }),
-            profile_key: Arc::new(|record| {
-                profile_key(
-                    &record.client_id,
-                    &record.subject,
-                    record.id_token.as_deref(),
-                )
-            }),
+            profile_key: Arc::new(profile_key),
         }
     }
 }
@@ -1107,52 +1021,45 @@ pub async fn make_codex_chat_gpt_auth(
     services: CodexChatGptAuthServices,
     scope: &ProviderAuthScope,
 ) -> SetupResult<ChatGptAuth> {
-    let auth = super::make_codex_chat_gpt_auth(
-        options,
-        None,
-        services.client.http.clone(),
-        services.secrets,
-        &services.environment,
-    );
-    connect(auth, services.client, scope).await
+    let CodexChatGptAuthServices {
+        client,
+        secrets,
+        environment,
+    } = services;
+    let environment_id = environment.get_environment_id();
+    let auth = CodexChatGptAuth::new(options, client, secrets, environment_id);
+    connect(auth, scope).await
 }
 
-/// `makeCodexChatGptAuth` as `subscribeChatGptHandoff` provides it: for `environment_id` instead of
-/// this server's own `environment`, with nothing saved on this machine.
+/// `makeCodexChatGptAuth` as `subscribeChatGptHandoff` provides it: for `environment_id`, which is
+/// not this server, with nothing saved on this machine.
 pub async fn make_codex_chat_gpt_handoff_auth(
     options: CodexChatGptAuthOptions,
     client: ChatGptAuthClient,
-    environment: &ServerEnvironmentIdentity,
     environment_id: &str,
     scope: &ProviderAuthScope,
 ) -> SetupResult<ChatGptAuth> {
     let secrets = Arc::new(ServerSecretStore::in_memory());
-    let http = client.http.clone();
-    let mut auth = super::make_codex_chat_gpt_auth(options, None, http, secrets, environment);
-    auth.host_id = format!("urn:uuid:{environment_id}");
+    let mut auth = CodexChatGptAuth::new(options, client, secrets, environment_id);
     // `session_lock` tells stores apart by their directory, and this one has none.
     auth.lock = Arc::new(Semaphore::new(1));
-    connect(auth, client, scope).await
+    connect(auth, scope).await
 }
 
-async fn connect(
-    auth: CodexChatGptAuth,
-    client: ChatGptAuthClient,
-    scope: &ProviderAuthScope,
-) -> SetupResult<ChatGptAuth> {
-    let connection = Arc::new(Connection { auth, client });
-    if let Some(profile) = connection.auth.options.reconnect_profile.clone() {
+async fn connect(auth: CodexChatGptAuth, scope: &ProviderAuthScope) -> SetupResult<ChatGptAuth> {
+    let connection = Arc::new(auth);
+    if let Some(profile) = connection.options.reconnect_profile.clone() {
         let profile = registered(profile);
-        connection.auth.save_registration(profile).await?;
+        connection.save_registration(profile).await?;
     }
     let shared = || Arc::clone(&connection);
     let (listing, signing_in, removing, signing_out) = (shared(), shared(), shared(), shared());
     let controller = make(
         ProviderAuthFlowOptions {
-            instance_id: connection.auth.options.instance_id.clone(),
+            instance_id: connection.options.instance_id.clone(),
             credential_binding: CredentialBinding {
                 owner: "t3".to_owned(),
-                key: connection.auth.store_key.clone(),
+                key: connection.store_key.clone(),
             },
             refresh_methods_after_auth: true,
             methods: Arc::new(move || {
@@ -1173,7 +1080,7 @@ async fn connect(
                 async move {
                     let _permit = connection.permit().await?;
                     let remove = connection.remove_method(&method_id);
-                    connection.auth.with_session_lock(remove).await
+                    connection.with_session_lock(remove).await
                 }
                 .boxed()
             })),
@@ -1181,7 +1088,7 @@ async fn connect(
                 let connection = Arc::clone(&signing_out);
                 async move {
                     let _permit = connection.permit().await?;
-                    connection.auth.with_session_lock(connection.logout()).await
+                    connection.with_session_lock(connection.logout()).await
                 }
                 .boxed()
             }),

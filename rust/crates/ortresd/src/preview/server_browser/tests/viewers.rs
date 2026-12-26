@@ -197,19 +197,65 @@ async fn takeover_waits_for_the_running_agent_and_revokes_snapshot_refs_before_r
     .await;
 }
 
-/// The rest of the TypeScript case is about the typing itself, which is not ported: typing gets the
-/// request's deadline, not the 15-second default.
+#[tokio::test]
+async fn reports_a_valid_css_selector_that_matches_several_elements_as_ambiguous_not_invalid() {
+    in_time(async {
+        let (harness, tab_id) = Harness::ready().await;
+        harness.world.state().locator_error = Some(
+            "locator.scrollIntoViewIfNeeded: Error: strict mode violation: \
+             locator('button[aria-label=\\'Permissions: Full access\\']') resolved to 2 elements:"
+                .to_owned(),
+        );
+        let failure = harness
+            .call(
+                Operation::Click,
+                json!({
+                    "selector": "button[aria-label='Permissions: Full access']",
+                    "timeoutMs": 1_000,
+                }),
+            )
+            .tab(&tab_id)
+            .err()
+            .await;
+        assert_eq!(failure.tag, Tag::PreviewAutomationExecutionError);
+        assert!(
+            !failure
+                .message()
+                .to_lowercase()
+                .contains("invalid selector"),
+            "{}",
+            failure.message()
+        );
+        assert!(
+            failure.message().contains("2 elements"),
+            "{}",
+            failure.message()
+        );
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn stops_typing_long_text_at_the_requests_deadline() {
     in_time(async {
         let (harness, tab_id) = Harness::ready().await;
+        // Each piece of keys takes 10 seconds here: over the request's 5, under the 15-second default.
+        harness.world.state().type_delay_ms = 10_000.0;
         let input = json!({ "text": "a".repeat(200) });
-        let typing = harness.call(Operation::Type, input).tab(&tab_id);
-        typing.within(5_000).ok().await;
-        let typed = harness.operations.calls_of("type");
-        assert_eq!(typed.len(), 1);
-        let budget = typed[0]["timeoutMs"].as_f64().expect("a deadline");
-        assert!(budget > 0.0 && budget <= 5_000.0, "{budget}");
+        let failure = harness
+            .call(Operation::Type, input)
+            .tab(&tab_id)
+            .within(5_000)
+            .err()
+            .await;
+        assert_eq!(failure.tag, Tag::PreviewAutomationTimeoutError);
+        assert_eq!(
+            failure.message(),
+            "Preview automation type timed out after 5000ms. \
+             Typing stopped after 64 of 200 characters, which the field now holds. \
+             Type the rest in another call or raise timeoutMs."
+        );
+        assert_eq!(harness.world.state().typed, vec!["a".repeat(64)]);
     })
     .await;
 }

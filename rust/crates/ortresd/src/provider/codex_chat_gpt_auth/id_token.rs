@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
 use tokio_rustls::rustls::SignatureScheme;
 
-use super::super::{IdTokenClaims, KeySet};
+use super::{IdTokenClaims, KeySet, optional_string};
 use crate::auth_dpop::verify_es256;
 use crate::auth_mtls_pki::x509_certificate::tls_provider;
 use crate::auth_mtls_pki::{der_integer_bytes, der_sequence};
@@ -25,8 +25,6 @@ const ALGORITHMS: [&str; 13] = [
 pub enum JoseError {
     InvalidToken,
     AlgorithmNotAllowed,
-    /// The set would not decode as `Jwks.KeySet`.
-    InvalidKeySet,
     KeyNotFound,
     AmbiguousKey,
     InvalidKey,
@@ -67,7 +65,7 @@ struct SupportedKeys(Vec<PublicJwk>);
 pub struct VerifyOptions<'a> {
     pub issuer: &'a str,
     pub audience: &'a str,
-    pub now_ms: i64,
+    pub now_ms: f64,
 }
 
 /// `isCanonicalSegment`: base64url whose unused bits are zero, so a value has one spelling.
@@ -100,22 +98,20 @@ fn parse_json_object(bytes: &[u8]) -> Option<Map<String, Value>> {
     }
 }
 
-/// An `optionalKey(String)` member: `Err` when it is present and not a string.
-fn optional_string(object: &Map<String, Value>, key: &str) -> Result<Option<String>, ()> {
-    match object.get(key) {
-        None => Ok(None),
-        Some(Value::String(text)) => Ok(Some(text.clone())),
-        Some(_) => Err(()),
-    }
-}
-
 fn string_array(value: &Value) -> Option<Vec<String>> {
     let items = value.as_array()?.iter();
     items.map(|item| item.as_str().map(str::to_owned)).collect()
 }
 
+fn has_private_members(jwk: &Map<String, Value>) -> bool {
+    PRIVATE_MEMBERS.iter().any(|name| jwk.contains_key(*name))
+}
+
 /// The `PublicJwk` schema.
 fn decode_public_jwk(jwk: &Map<String, Value>) -> Option<PublicJwk> {
+    if has_private_members(jwk) {
+        return None;
+    }
     let text = |key: &str| jwk.get(key).and_then(Value::as_str);
     let segment = |key: &str| decode_segment(text(key)?);
     let members = match text("kty")? {
@@ -151,6 +147,9 @@ fn decode_public_jwk(jwk: &Map<String, Value>) -> Option<PublicJwk> {
 
 /// The `UnsupportedJwk` schema: a family or curve that no algorithm here uses.
 fn is_unsupported_jwk(jwk: &Map<String, Value>) -> bool {
+    if has_private_members(jwk) {
+        return false;
+    }
     let Some(kty) = jwk.get("kty").and_then(Value::as_str) else {
         return false;
     };
@@ -166,21 +165,13 @@ fn is_unsupported_jwk(jwk: &Map<String, Value>) -> bool {
     }
 }
 
-/// The checks of the `Jwks.KeySet` schema: one malformed key, or one with private members, refuses
-/// the whole set.
-fn supported_keys(set: &KeySet) -> Option<SupportedKeys> {
-    let mut keys = Vec::new();
-    for jwk in &set.keys {
-        if PRIVATE_MEMBERS.iter().any(|name| jwk.contains_key(*name)) {
-            return None;
-        }
-        match decode_public_jwk(jwk) {
-            Some(key) => keys.push(key),
-            None if is_unsupported_jwk(jwk) => {}
-            None => return None,
-        }
-    }
-    Some(SupportedKeys(keys))
+/// Whether the `Jwks.KeySet` schema takes this key. One that it does not refuses the whole set.
+pub fn is_key_set_member(jwk: &Map<String, Value>) -> bool {
+    decode_public_jwk(jwk).is_some() || is_unsupported_jwk(jwk)
+}
+
+fn supported_keys(set: &KeySet) -> SupportedKeys {
+    SupportedKeys(set.keys.iter().filter_map(decode_public_jwk).collect())
 }
 
 impl SupportedKeys {
@@ -266,7 +257,7 @@ fn verify_signature(
 /// `checkClaims` with `requiredClaims: ["exp"]`.
 fn check_claims(claims: &Map<String, Value>, options: &VerifyOptions<'_>) -> Result<(), JoseError> {
     let failed = JoseError::ClaimValidationFailed;
-    let text = |name: &'static str| optional_string(claims, name).map_err(|()| failed(name));
+    let text = |name: &'static str| optional_string(claims, name).map_err(|_| failed(name));
     let number = |name: &'static str| match claims.get(name) {
         None => Ok(None),
         Some(value) => value.as_f64().map(Some).ok_or(failed(name)),
@@ -288,7 +279,7 @@ fn check_claims(claims: &Map<String, Value>, options: &VerifyOptions<'_>) -> Res
     if !audiences.is_some_and(|all| all.iter().any(|audience| audience == options.audience)) {
         return Err(failed("aud"));
     }
-    let now = options.now_ms.div_euclid(1000) as f64;
+    let now = (options.now_ms / 1000.0).floor();
     if exp <= now - CLOCK_TOLERANCE_SECONDS {
         return Err(failed("exp"));
     }
@@ -313,7 +304,7 @@ pub fn verify_with_key_set(
         .and_then(|bytes| parse_json_object(&bytes))
         .filter(|protected| !protected.contains_key("crit") && !protected.contains_key("b64"))
         .ok_or(JoseError::InvalidToken)?;
-    let member = |key: &str| optional_string(&protected, key).map_err(|()| JoseError::InvalidToken);
+    let member = |key: &str| optional_string(&protected, key).map_err(|_| JoseError::InvalidToken);
     let algorithm = member("alg")?
         .filter(|algorithm| ALGORITHMS.contains(&algorithm.as_str()))
         .ok_or(JoseError::InvalidToken)?;
@@ -327,7 +318,7 @@ pub fn verify_with_key_set(
         "ES256" => Algorithm::Es256,
         _ => return Err(JoseError::AlgorithmNotAllowed),
     };
-    let keys = supported_keys(keys).ok_or(JoseError::InvalidKeySet)?;
+    let keys = supported_keys(keys);
     let key = keys.resolve(algorithm, kid.as_deref())?;
     let signing_input = format!("{header}.{payload}");
     verify_signature(&key.members, signing_input.as_bytes(), &signature)?;
@@ -350,7 +341,8 @@ mod tests {
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
-    use super::super::test_harness::SigningKey;
+    use super::super::address::test_harness::SigningKey;
+    use super::super::decode_key_set;
     use super::*;
     use crate::auth_utils::base64_url_encode;
 
@@ -358,7 +350,7 @@ mod tests {
     const OPTIONS: VerifyOptions<'static> = VerifyOptions {
         issuer: "https://identity.test",
         audience: "oaiapp_test",
-        now_ms: NOW,
+        now_ms: NOW as f64,
     };
     // Made once with Node's `crypto`; the private keys were never kept.
     const RSA_MODULUS: &str = "yfoQKKLwY_7r3YqIGRLVKCwYmbrE0hxNkRep2YWCFYljvMtG8KOc4fLSxHL5zWOKdPQC03hBJ4QOTSZzV6DyN4RIwRTsQsRAStfn6xY1d26bE1zYFUVXWxfmsyqS6Gjx3NvH9EK8R_aOVxJt_kybb_dQee8dssAZuixE9pInajNgk1raqSxJZHUuT14kmjxNngPI5V0IVMFeW1ZhSqCA2e-9sCSdfLpwsYM_yc1cJmGEFLbbTGknxggXo-ipl54QD2Kp0orCyf4Awyr3hxoSD3sa3eJfQ4lSNor1FSz7ne3TTZGlhwpRKXEotiUML6aABt2Xx5Wo929vxTAHU-l6Mw";
@@ -370,15 +362,9 @@ mod tests {
         json!({ "kty": "RSA", "n": modulus, "e": "AQAB", "kid": kid })
     }
 
-    fn key_set(keys: Value) -> KeySet {
-        let keys = keys.as_array().unwrap().iter();
-        KeySet {
-            keys: keys.map(|key| key.as_object().unwrap().clone()).collect(),
-        }
-    }
-
     fn verify(token: &str, keys: Value) -> Result<String, JoseError> {
-        verify_with_key_set(token, &key_set(keys), &OPTIONS).map(|claims| claims.sub)
+        let keys = decode_key_set(&json!({ "keys": keys })).unwrap();
+        verify_with_key_set(token, &keys, &OPTIONS).map(|claims| claims.sub)
     }
 
     fn claims() -> Value {
@@ -488,7 +474,8 @@ mod tests {
     fn a_malformed_or_private_key_refuses_the_whole_set() {
         let key = SigningKey::new("test", 1).public_jwk();
         let set = |other: Value| {
-            supported_keys(&key_set(json!([key.clone(), other]))).map(|keys| keys.0.len())
+            let set = decode_key_set(&json!({ "keys": [key.clone(), other] })).ok()?;
+            Some(supported_keys(&set).0.len())
         };
         assert_eq!(
             set(json!({ "kty": "OKP", "crv": "X25519", "x": "AA" })),
@@ -496,6 +483,8 @@ mod tests {
         );
         assert_eq!(set(json!({ "kty": "EC", "crv": "secp256k1" })), Some(1));
         assert_eq!(set(json!({ "kty": "future" })), Some(1));
+        assert_eq!(set(json!({ "kty": "future", "crv": 1 })), None);
+        assert_eq!(set(json!({ "kty": "future", "k": "AA" })), None);
         assert_eq!(set(json!({ "kty": "EC" })), None);
         assert_eq!(set(json!({ "kty": "oct" })), None);
         assert_eq!(set(json!({ "kty": "RSA", "n": "AB", "e": "AQAB" })), None);

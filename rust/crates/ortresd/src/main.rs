@@ -47,6 +47,7 @@ mod policy {
 }
 mod mcp {
     pub mod mcp_invocation_context;
+    pub mod mcp_session_registry;
     pub mod preview_automation_broker;
 }
 mod environment {
@@ -435,6 +436,8 @@ mod speech {
 mod checkout_cloner;
 #[path = "usage/codex_usage_history.rs"]
 mod codex_usage_history;
+#[path = "environment/direct_endpoints.rs"]
+mod direct_endpoints;
 #[path = "vcs/remove_empty_directory.rs"]
 mod remove_empty_directory;
 #[path = "environment/server_environment_label.rs"]
@@ -1144,6 +1147,10 @@ pub(crate) use ortres_forge::server_secret_resolver;
 mod service_launcher;
 #[path = "triage/triage_prompt.rs"]
 mod triage_prompt;
+#[path = "triage/triage_service.rs"]
+mod triage_service;
+#[path = "triage/triage_session.rs"]
+mod triage_session;
 mod usage;
 #[path = "scheduled_tasks/webhook_filter.rs"]
 mod webhook_filter;
@@ -1163,6 +1170,7 @@ mod text_generation {
     #[path = "text_generator_drivers.rs"]
     pub mod text_generator_drivers;
     pub mod text_generators;
+    pub mod thread_title_links;
 }
 
 #[cfg(test)]
