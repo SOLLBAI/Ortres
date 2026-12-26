@@ -5,6 +5,8 @@
 //! Part 1 holds the shared types, decoders, persistence helpers and the state of
 //! `makeCodexChatGptAuth`. The rest of the flow (`authenticate`, `access`, `logout`,
 //! `controller`, `reconnectProfile`, `exportProfile`, `importProfile`) is part 2.
+//!
+//! `verifyIdToken` is not ported here: no ID token may be trusted until it is.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -41,7 +43,7 @@ pub enum EarliestRefreshAt {
 }
 
 /// `TokenResponse`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct TokenResponse {
     pub access_token: String,
     pub refresh_token: Option<String>,
@@ -52,8 +54,14 @@ pub struct TokenResponse {
     pub earliest_refresh_at: Option<EarliestRefreshAt>,
 }
 
+impl std::fmt::Debug for TokenResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TokenResponse(<redacted>)")
+    }
+}
+
 /// `Record` and its exported type `CodexChatGptCredentials`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexChatGptCredentials {
     pub client_id: String,
@@ -68,6 +76,12 @@ pub struct CodexChatGptCredentials {
     pub id_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issuer: Option<String>,
+}
+
+impl std::fmt::Debug for CodexChatGptCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CodexChatGptCredentials(<redacted>)")
+    }
 }
 
 /// `Sessions`.
@@ -147,8 +161,14 @@ pub struct KeySet {
     pub keys: Vec<Map<String, Value>>,
 }
 
+impl std::fmt::Debug for ChatGptReconnectProfile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ChatGptReconnectProfile(<redacted>)")
+    }
+}
+
 /// `ChatGptReconnectProfile` (`packages/contracts/src/providerSetup.ts`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatGptReconnectProfile {
     pub client_id: String,
@@ -415,35 +435,45 @@ pub fn profile_method_id(client_id: &str) -> String {
 
 /// `decodeKeySet`.
 pub fn decode_key_set(raw: &Value) -> Result<KeySet, String> {
-    let Some(items) = raw.as_array() else {
+    const PRIVATE_MEMBERS: [&str; 8] = ["d", "p", "q", "dp", "dq", "qi", "oth", "k"];
+    let Some(items) = raw.get("keys").and_then(Value::as_array) else {
         return Err(invalid());
     };
     let mut keys = Vec::with_capacity(items.len());
     for item in items {
         let object = as_object(item)?;
-        let key_type = required_string(object, "kty")?;
-        match key_type.as_str() {
-            "RSA" => {
-                required_string(object, "n")?;
-                required_string(object, "e")?;
-            }
-            "EC" => {
-                required_string(object, "crv")?;
-                required_string(object, "x")?;
-                required_string(object, "y")?;
-            }
-            "OKP" => {
-                required_string(object, "crv")?;
-                required_string(object, "x")?;
-            }
-            "oct" => {
-                required_string(object, "k")?;
-            }
-            _ => return Err("kty".to_owned()),
+        if PRIVATE_MEMBERS
+            .iter()
+            .any(|name| object.contains_key(*name))
+        {
+            return Err(invalid());
         }
-        optional_string(object, "kid")?;
-        optional_string(object, "alg")?;
-        optional_string(object, "use")?;
+        let key_type = required_string(object, "kty")?;
+        let curve = object.get("crv").and_then(Value::as_str);
+        let members: Option<&[&str]> = match key_type.as_str() {
+            "RSA" => Some(&["n", "e"]),
+            "EC" if curve.is_none_or(|curve| ["P-256", "P-384", "P-521"].contains(&curve)) => {
+                Some(&["crv", "x", "y"])
+            }
+            "OKP" if curve.is_none_or(|curve| curve == "Ed25519") => Some(&["crv", "x"]),
+            "oct" => return Err("kty".to_owned()),
+            // `UnsupportedJwk`: kept, so that a new kind of key does not reject the whole set.
+            _ => None,
+        };
+        if let Some(members) = members {
+            for member in members {
+                required_string(object, member)?;
+            }
+            optional_string(object, "kid")?;
+            optional_string(object, "alg")?;
+            optional_string(object, "use")?;
+            let operations = object.get("key_ops").map(Value::as_array);
+            if operations
+                .is_some_and(|names| names.is_none_or(|names| !names.iter().all(Value::is_string)))
+            {
+                return Err("key_ops".to_owned());
+            }
+        }
         keys.push(object.clone());
     }
     Ok(KeySet { keys })
@@ -484,7 +514,7 @@ pub fn decode_tokens(raw: &Value) -> Result<TokenResponse, String> {
     let Some(expires_in) = integer_value(expires_in_value) else {
         return Err("expires_in".to_owned());
     };
-    if expires_in <= 0 {
+    if !(1..=9_007_199_254_740_991).contains(&expires_in) {
         return Err("expires_in".to_owned());
     }
     let scope = required_string(object, "scope")?;
@@ -753,7 +783,10 @@ impl CodexChatGptAuth {
             Some(result.authorization_endpoint.as_str()),
             Some(result.token_endpoint.as_str()),
             Some(result.jwks_uri.as_str()),
-            result.revocation_endpoint.as_deref(),
+            result
+                .revocation_endpoint
+                .as_deref()
+                .filter(|url| !url.is_empty()),
         ];
         urls.into_iter().flatten().all(|url| {
             reqwest::Url::parse(url)
@@ -1004,7 +1037,12 @@ impl CodexChatGptAuth {
             .map_err(|_| unavailable())?;
         let status = response.status().as_u16();
         let text = response.text().await.map_err(|_| unavailable())?;
-        let raw: Value = serde_json::from_str(&text).map_err(|_| unavailable())?;
+        // Effect reads an empty body as `null`.
+        let raw: Value = if text.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_str(&text).map_err(|_| unavailable())?
+        };
         if !(200..300).contains(&status) {
             let error = decode_oauth_error(&raw)
                 .map_err(|_| {
@@ -1311,12 +1349,43 @@ mod tests {
         );
         assert!(decode_discovery_effect(&json!({"issuer": 1})).is_err());
 
-        let keys = json!([{"kty": "RSA", "kid": "test", "alg": "RS256", "use": "sig", "n": "abc", "e": "AQAB"}]);
-        let decoded = decode_key_set(&keys).expect("key set");
+        let rsa = json!({
+            "kty": "RSA", "kid": "test", "alg": "RS256", "use": "sig", "n": "abc", "e": "AQAB"
+        });
+        let decoded = decode_key_set(&json!({ "keys": [rsa] })).expect("key set");
         assert_eq!(decoded.keys.len(), 1);
         assert_eq!(decoded.keys[0]["kid"], json!("test"));
-        assert!(decode_key_set(&json!([{"kty": "RSA"}])).is_err());
+        assert!(decode_key_set(&json!([rsa])).is_err());
+        assert!(decode_key_set(&json!({ "keys": [{ "kty": "RSA" }] })).is_err());
         assert!(decode_key_set(&json!({})).is_err());
+
+        let unknown = json!({ "kty": "AKP", "alg": "ML-DSA-65", "pub": "AA" });
+        let decoded = decode_key_set(&json!({ "keys": [rsa, unknown] })).expect("unknown kind");
+        assert_eq!(decoded.keys.len(), 2);
+        assert!(decode_key_set(&json!({ "keys": [{ "kty": "oct", "k": "AA" }] })).is_err());
+        let mut private = rsa.clone();
+        private["d"] = json!("AA");
+        assert!(decode_key_set(&json!({ "keys": [private] })).is_err());
+        let mut operations = rsa.clone();
+        operations["key_ops"] = json!("verify");
+        assert!(decode_key_set(&json!({ "keys": [operations] })).is_err());
+    }
+
+    #[test]
+    fn debug_output_leaves_out_the_tokens() {
+        let raw = json!({
+            "access_token": "secret-access",
+            "refresh_token": "secret-refresh",
+            "id_token": "secret-id",
+            "token_type": "Bearer",
+            "expires_in": 60,
+            "scope": "openid",
+        });
+        let shown = format!("{:?}", decode_tokens(&raw).expect("tokens"));
+        assert!(!shown.contains("secret"), "{shown}");
+        let mut unsafe_integer = raw;
+        unsafe_integer["expires_in"] = json!(9_007_199_254_740_992_i64);
+        assert!(decode_tokens(&unsafe_integer).is_err());
     }
 
     #[test]
