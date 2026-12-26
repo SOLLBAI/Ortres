@@ -1,0 +1,65 @@
+name: Rust branch check
+
+# The Linux checks of rust-workspace.yml for a branch that has no pull request yet, so that nobody
+# has to build ortresd on their own machine. Started by hand:
+#   gh workflow run rust-branch-check.yml --ref <branch>
+# A pull request still needs every job of rust-workspace.yml.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-branch-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # rust-cache puts the job's id in its key: this one shares the cache that main saves.
+  rust-workspace:
+    name: Rust branch check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Cache rust/target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          save-if: false
+
+      - name: Check formatting
+        working-directory: rust
+        run: cargo fmt --check
+
+      # rust-workspace.yml gives the memory reasons for leaving ortres-types out and for building
+      # the unit tests first.
+      - name: Clippy
+        working-directory: rust
+        run: cargo clippy --locked --workspace --all-targets --keep-going --exclude ortres-types -- -D warnings
+
+      # A lint does not hide what the tests say: a round here takes minutes.
+      - name: Build unit tests
+        if: ${{ !cancelled() }}
+        working-directory: rust
+        run: cargo test --locked --workspace --exclude ortres-types --bins --no-run
+
+      - name: Test
+        if: ${{ !cancelled() }}
+        working-directory: rust
+        run: cargo test --locked --workspace --exclude ortres-types --no-fail-fast

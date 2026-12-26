@@ -563,7 +563,7 @@ fn is_held_run(run: &Value) -> bool {
 }
 
 /// `createOrchestrationV2TurnItemVisibility({ runs, attempts, items })`.
-pub(crate) struct TurnItemVisibility {
+pub struct TurnItemVisibility {
     /// Rolled-back or held runs, by id, with their status.
     statuses: HashMap<String, String>,
     superseded_roots: HashMap<String, HashSet<Option<String>>>,
@@ -571,7 +571,7 @@ pub(crate) struct TurnItemVisibility {
 }
 
 impl TurnItemVisibility {
-    pub(crate) fn new<'a>(
+    pub fn new<'a>(
         runs: impl IntoIterator<Item = &'a Value>,
         attempts: &[Value],
         items: &[Value],
@@ -618,7 +618,7 @@ impl TurnItemVisibility {
         }
     }
 
-    pub(crate) fn is_visible(&self, item: &Value) -> bool {
+    pub fn is_visible(&self, item: &Value) -> bool {
         if self.statuses.is_empty() && self.superseded_roots.is_empty() {
             return true;
         }
