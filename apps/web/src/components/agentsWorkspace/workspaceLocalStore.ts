@@ -135,7 +135,7 @@ export function diffWorkspaceSlices(
 }
 
 /** Rebuilds a workspace from its stored slices; null when no complete copy is stored. */
-export function workspaceFromSlices(
+function workspaceFromSlices(
   slices: ReadonlyMap<string, unknown>,
   projectId: string,
 ): AgentsWorkspaceState | null {
@@ -351,7 +351,7 @@ function transactionDone(transaction: IDBTransaction): Promise<boolean> {
   });
 }
 
-export function createIndexedDbSliceBackend(): WorkspaceSliceBackend | null {
+function createIndexedDbSliceBackend(): WorkspaceSliceBackend | null {
   if (typeof indexedDB === "undefined") return null;
   return {
     async readAll(projectId) {

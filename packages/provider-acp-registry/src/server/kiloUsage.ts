@@ -111,7 +111,7 @@ const entryInfo = Effect.fn("kiloUsage.entryInfo")(function* (path: string) {
 // Concurrent scans of the same database would each read every message.
 const scanLock = Semaphore.makeUnsafe(1);
 
-export const readKiloUsage = Effect.fn("readKiloUsage")(function* (
+const readKiloUsage = Effect.fn("readKiloUsage")(function* (
   root: string,
   sinceMs: number,
 ): Effect.fn.Return<KiloUsageReadResult, never, FileSystem.FileSystem | Path.Path> {

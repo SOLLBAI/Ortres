@@ -69,7 +69,7 @@ const make = Effect.fn("ServerLifecycleEvents.make")(function* (
   } satisfies ServerLifecycleEvents["Service"];
 });
 
-export const layer = Layer.effect(ServerLifecycleEvents, make());
+const layer = Layer.effect(ServerLifecycleEvents, make());
 
 const backoff = Schedule.exponential("1 second").pipe(
   Schedule.modifyDelay(({ duration }) =>
@@ -81,7 +81,7 @@ const backoff = Schedule.exponential("1 second").pipe(
  * Behind ortresd, which owns the lifecycle log: local state stays the source
  * for this process, and every published event is also forwarded there.
  */
-export const layerOrtresdProxy = Layer.effect(
+const layerOrtresdProxy = Layer.effect(
   ServerLifecycleEvents,
   Effect.gen(function* () {
     const ortresd = yield* OrtresdInternal.OrtresdInternal;
