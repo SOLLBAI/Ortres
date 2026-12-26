@@ -304,7 +304,11 @@ async fn closing_waits_for_git_and_starts_nothing_more() {
         .await
         .unwrap();
     drop(connection);
-    assert!(!Path::new(&fixture.path("copy")).join(".git").exists());
+    // Git removes what it wrote when it is told to end. Windows can only kill it, and the retry
+    // removes the rest.
+    if cfg!(not(windows)) {
+        assert!(!Path::new(&fixture.path("copy")).join(".git").exists());
+    }
     // The project is made, and its clone can be retried in the next run.
     fixture.start(&remote).await.unwrap();
     assert_eq!(fixture.clone().await["phase"], "cancelled");
