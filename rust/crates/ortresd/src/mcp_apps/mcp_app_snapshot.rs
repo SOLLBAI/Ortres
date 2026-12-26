@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 const MCP_APP_MIME_TYPE: &str = "text/html;profile=mcp-app";
 const MCP_APP_RESOURCE_SCHEME: &str = "ui://";
-const MCP_APP_MAX_HTML_BYTES: usize = 5 * 1024 * 1024;
+pub(crate) const MCP_APP_MAX_HTML_BYTES: usize = 5 * 1024 * 1024;
 
 const ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS: usize = 80;
 const PENDING_ATTACHMENT_THREAD_SEGMENT: &str = "pending";
@@ -397,7 +397,8 @@ fn inject_mcp_app_csp(html: &str, csp: Option<&Value>) -> String {
     }
 }
 
-fn base64_decode(input: &str) -> Vec<u8> {
+/// `Buffer.from(input, "base64")`.
+pub(crate) fn base64_decode(input: &str) -> Vec<u8> {
     let mut decoded = Vec::new();
     let mut buffer = 0u32;
     let mut bits = 0u32;

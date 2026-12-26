@@ -101,7 +101,8 @@ pub fn media_mime_type_from_extension(extension: &str) -> Option<String> {
         .or_else(|| video_mime_type(&format!("media{extension}"), ""))
 }
 
-fn decode_uri_component(input: &str) -> Option<String> {
+/// `decodeURIComponent`; `None` where it throws.
+pub fn decode_uri_component(input: &str) -> Option<String> {
     let bytes = input.as_bytes();
     let mut output = Vec::with_capacity(bytes.len());
     let mut index = 0;

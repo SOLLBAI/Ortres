@@ -211,7 +211,7 @@ fn real_path(path: &Path) -> String {
 }
 
 /// `canonicalize` on Windows returns `\\?\C:\x` or `\\?\UNC\srv\x`; Node prints `C:\x`, `\\srv\x`.
-pub(crate) fn strip_verbatim(path: &str) -> String {
+pub fn strip_verbatim(path: &str) -> String {
     if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
     } else if let Some(rest) = path.strip_prefix(r"\\?\") {

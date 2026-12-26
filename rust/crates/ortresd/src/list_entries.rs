@@ -208,7 +208,7 @@ fn cause(name: &str, message: &str) -> Value {
 }
 
 /// Node puts libuv's errno text in the message, e.g. `ENOENT: no such file or directory, realpath '<path>'`.
-fn node_fs_error(error: &std::io::Error, syscall: &str, path: &str) -> Value {
+pub(crate) fn node_fs_error(error: &std::io::Error, syscall: &str, path: &str) -> Value {
     use std::io::ErrorKind;
     let errno = match error.kind() {
         ErrorKind::NotFound => "ENOENT: no such file or directory",

@@ -1,7 +1,12 @@
 #![allow(dead_code)]
+use std::collections::HashSet;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+use ortres_fs::metadata::strip_verbatim;
+
+use crate::workspace_paths::path_resolve;
 
 #[derive(Debug)]
 pub struct MediaFileOpenError {
@@ -130,11 +135,68 @@ fn make_bigint_stats(meta: &std::fs::Metadata, is_file: bool) -> BigIntStats {
     }
 }
 
+/// `fs.realpath`, which effect's `FileSystem.realPath` calls. Its walk keeps the letter case and the
+/// 8.3 names it was given, unlike `canonicalize`, and a signed URL compares these paths as text.
 pub async fn realpath_like_file_system(file_path: &str) -> std::io::Result<String> {
-    // Matches NodeFS.realpath behavior: resolves symlinks, expands 8.3 on Windows.
-    // Use tokio::fs::canonicalize which does similar.
-    let canon = tokio::fs::canonicalize(file_path).await?;
-    Ok(canon.to_string_lossy().into_owned())
+    let file_path = file_path.to_owned();
+    tokio::task::spawn_blocking(move || realpath_walk(&file_path))
+        .await
+        .map_err(std::io::Error::other)?
+}
+
+pub(crate) fn realpath_walk(file_path: &str) -> std::io::Result<String> {
+    let mut path = path_resolve(&[file_path]);
+    let mut position = root_length(&path, cfg!(windows));
+    let mut known_hard = HashSet::new();
+    if cfg!(windows) {
+        std::fs::symlink_metadata(&path[..position])?;
+    }
+    while position < path.len() {
+        let previous = path[..position].to_owned();
+        let part = path[position..].find(std::path::is_separator);
+        let end = part.map_or(path.len(), |length| position + length);
+        let base = path[..end].to_owned();
+        position = part.map_or(end, |_| end + 1);
+        if known_hard.contains(&base) {
+            continue;
+        }
+        if !std::fs::symlink_metadata(&base)?.file_type().is_symlink() {
+            known_hard.insert(base);
+            continue;
+        }
+        // Fails on a link to nothing and on a loop, which would never end here.
+        std::fs::metadata(&base)?;
+        let target = std::fs::read_link(&base)?;
+        let target = strip_verbatim(&target.to_string_lossy());
+        path = path_resolve(&[&previous, &target, &path[position..]]);
+        position = root_length(&path, cfg!(windows));
+        if cfg!(windows) {
+            std::fs::symlink_metadata(&path[..position])?;
+        }
+    }
+    Ok(path)
+}
+
+/// The length of what Node's `splitRoot` takes off a resolved path.
+fn root_length(path: &str, windows: bool) -> usize {
+    let is_separator = |c: char| c == '/' || (windows && c == '\\');
+    let bytes = path.as_bytes();
+    let device = if !windows {
+        0
+    } else if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        2
+    } else if let Some(rest) = path.strip_prefix(r"\\") {
+        let mut parts = rest.split(is_separator);
+        match (parts.next(), parts.next()) {
+            (Some(server), Some(share)) if !server.is_empty() && !share.is_empty() => {
+                2 + server.len() + 1 + share.len()
+            }
+            _ => 0,
+        }
+    } else {
+        0
+    };
+    path.len() - path[device..].trim_start_matches(is_separator).len()
 }
 
 fn is_safe_integer(n: i64) -> bool {
@@ -147,152 +209,107 @@ pub async fn open_media_file(
     file_path: &str,
     identity: Option<FileIdentity>,
 ) -> Result<Option<OpenMediaFile>, MediaFileOpenError> {
-    let path = PathBuf::from(file_path);
-    // lstat
-    let before_meta = match tokio::fs::symlink_metadata(file_path).await {
-        Ok(m) => m,
-        Err(e) => {
-            return Err(MediaFileOpenError {
-                path: file_path.to_owned(),
-                cause: e,
-            });
-        }
-    };
-    let before_is_file = before_meta.is_file();
-    let (before_dev, before_ino) = {
-        let std_meta = std::fs::symlink_metadata(file_path).map_err(|e| MediaFileOpenError {
+    let path = file_path.to_owned();
+    let opened = tokio::task::spawn_blocking(move || open_canonical_file(&path, identity.as_ref()))
+        .await
+        .unwrap_or_else(|cause| Err(std::io::Error::other(cause)));
+    match opened {
+        Ok(opened) => Ok(opened.map(|(file, info)| OpenMediaFile {
+            file: tokio::fs::File::from_std(file),
+            info,
+            path: PathBuf::from(file_path),
+        })),
+        Err(cause) => Err(MediaFileOpenError {
             path: file_path.to_owned(),
-            cause: e,
-        })?;
-        meta_dev_ino(&std_meta)
+            cause,
+        }),
+    }
+}
+
+fn open_canonical_file(
+    file_path: &str,
+    identity: Option<&FileIdentity>,
+) -> std::io::Result<Option<(std::fs::File, BigIntStats)>> {
+    let is_expected = |stats: &BigIntStats| {
+        identity.is_none_or(|expected| {
+            stats.dev.to_string() == expected.device && stats.ino.to_string() == expected.inode
+        })
     };
-    #[cfg(unix)]
-    {
-        if !before_is_file || before_ino == 0 {
-            return Ok(None);
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        if !before_is_file {
-            return Ok(None);
-        }
-    }
-    if let Some(ref id) = identity
-        && (before_dev.to_string() != id.device || before_ino.to_string() != id.inode)
-        && (before_dev != 0 || before_ino != 0)
-    {
+    let same_file = |one: &BigIntStats, other: &BigIntStats| {
+        other.is_file && one.dev == other.dev && one.ino == other.ino
+    };
+    let before = lstat(file_path)?;
+    if !before.is_file || before.ino == 0 || !is_expected(&before) {
         return Ok(None);
     }
-
-    // Windows lacks O_NOFOLLOW / O_NONBLOCK; descriptor/path identity checks still apply per TS comment.
-    let file = {
-        let mut opts = tokio::fs::OpenOptions::new();
-        opts.read(true);
-        #[cfg(unix)]
-        {
-            // Try O_NOFOLLOW | O_NONBLOCK where supported, but don't require libc crate.
-            // Values from libc: O_NOFOLLOW 0x20000 on linux/macos, O_NONBLOCK 0x800
-            #[cfg(target_os = "linux")]
-            {
-                // 0x20000 = O_NOFOLLOW, 0x800 = O_NONBLOCK
-                opts.custom_flags(0x20000 | 0x800);
-            }
-            #[cfg(target_os = "macos")]
-            {
-                // macOS O_NOFOLLOW = 0x0100, O_NONBLOCK = 0x0004
-                opts.custom_flags(0x0100 | 0x0004);
-            }
-        }
-        match opts.open(file_path).await {
-            Ok(f) => f,
-            Err(e) => {
-                return Err(MediaFileOpenError {
-                    path: file_path.to_owned(),
-                    cause: e,
-                });
-            }
-        }
-    };
-
-    // stat handle
-    let info_meta = match file.metadata().await {
-        Ok(m) => m,
-        Err(e) => {
-            return Err(MediaFileOpenError {
-                path: file_path.to_owned(),
-                cause: e,
-            });
-        }
-    };
-    // For handle stat, use file's metadata already: need dev/ino from that metadata itself
-    // We already have before_dev/ino from lstat; but spec checks info.dev !== before.dev
-    // info from handle should be from file metadata, not path metadata.
-    // Use std::os::unix::fs::MetadataExt on the file's std metadata via into_std?
-    // tokio File::metadata returns std::fs::Metadata equivalent via std, so dev/ino from that.
-    // We'll re-derive from info_meta
-    let info_big = make_bigint_stats(&info_meta, info_meta.is_file());
-    #[cfg(unix)]
-    {
-        if !info_big.is_file || info_big.dev != before_dev || info_big.ino != before_ino {
-            return Ok(None);
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        if !info_big.is_file {
-            return Ok(None);
-        }
-    }
-    if let Some(ref id) = identity
-        && (info_big.dev.to_string() != id.device || info_big.ino.to_string() != id.inode)
-        && (info_big.dev != 0 || info_big.ino != 0)
-    {
+    let file = open_without_following(file_path)?;
+    let info = file_stats(&file)?;
+    if !same_file(&before, &info) || !is_expected(&info) {
         return Ok(None);
     }
-
     // Match FileSystem.realPath's JS behavior; native realpath expands Windows 8.3 names too.
-    let real = match realpath_like_file_system(file_path).await {
-        Ok(r) => r,
-        Err(e) => {
-            return Err(MediaFileOpenError {
-                path: file_path.to_owned(),
-                cause: e,
-            });
-        }
-    };
-    if real != file_path {
+    if realpath_walk(file_path)? != file_path {
         return Ok(None);
     }
+    let after = lstat(file_path)?;
+    Ok(same_file(&info, &after).then_some((file, info)))
+}
 
-    let after_meta = match tokio::fs::symlink_metadata(file_path).await {
-        Ok(m) => m,
-        Err(e) => {
-            return Err(MediaFileOpenError {
-                path: file_path.to_owned(),
-                cause: e,
-            });
-        }
+#[cfg(unix)]
+fn open_without_following(file_path: &str) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    // O_NOFOLLOW | O_NONBLOCK, whose values differ by system and, on Linux, by architecture.
+    let flags = if cfg!(not(target_os = "linux")) {
+        0x0100 | 0x0004
+    } else if cfg!(any(target_arch = "aarch64", target_arch = "arm")) {
+        0x8000 | 0x800
+    } else {
+        0x20000 | 0x800
     };
-    let after_big = make_bigint_stats(&after_meta, after_meta.is_file());
-    #[cfg(unix)]
-    {
-        if !after_big.is_file || info_big.dev != after_big.dev || info_big.ino != after_big.ino {
-            return Ok(None);
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        if !after_big.is_file {
-            return Ok(None);
-        }
-    }
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(flags)
+        .open(file_path)
+}
 
-    Ok(Some(OpenMediaFile {
-        file,
-        info: info_big,
-        path,
-    }))
+/// Windows lacks these flags; the descriptor/path identity checks still apply.
+#[cfg(not(unix))]
+fn open_without_following(file_path: &str) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(file_path)
+}
+
+#[cfg(not(windows))]
+fn lstat(file_path: &str) -> std::io::Result<BigIntStats> {
+    let info = std::fs::symlink_metadata(file_path)?;
+    Ok(make_bigint_stats(&info, info.is_file()))
+}
+
+/// Windows tells a file's identity only through a handle on it.
+#[cfg(windows)]
+fn lstat(file_path: &str) -> std::io::Result<BigIntStats> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT: a link itself, not its target.
+    let file = std::fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(0x0200_0000 | 0x0020_0000)
+        .open(file_path)?;
+    file_stats(&file)
+}
+
+#[cfg(not(windows))]
+fn file_stats(file: &std::fs::File) -> std::io::Result<BigIntStats> {
+    let info = file.metadata()?;
+    Ok(make_bigint_stats(&info, info.is_file()))
+}
+
+#[cfg(windows)]
+fn file_stats(file: &std::fs::File) -> std::io::Result<BigIntStats> {
+    let info = file.metadata()?;
+    let identity = winapi_util::file::information(file)?;
+    let mut stats = make_bigint_stats(&info, info.is_file());
+    stats.dev = identity.volume_serial_number();
+    stats.ino = identity.file_index();
+    Ok(stats)
 }
 
 pub fn media_file_revision(info: &BigIntStats) -> String {
@@ -725,13 +742,93 @@ mod tests {
         assert!(rev.contains(':'));
     }
 
+    #[test]
+    fn root_length_takes_what_node_takes_off() {
+        for (path, windows, root) in [
+            ("/a/b", false, "/"),
+            (r"C:\a", true, r"C:\"),
+            (r"\\nas\share\a", true, r"\\nas\share\"),
+            (r"\\?\C:\a", true, r"\\?\C:\"),
+        ] {
+            assert_eq!(&path[..root_length(path, windows)], root, "{path}");
+        }
+    }
+
+    #[cfg(unix)]
     #[tokio::test]
-    async fn realpath_check_rejects_non_canonical() {
-        let tmp = tempfile::NamedTempFile::new().unwrap();
-        let path = tmp.path().to_string_lossy().into_owned();
-        // Using non-canonical (if temp path contains symlink maybe) – but at least test that canonical vs non-canonical path differs?
-        // For this test, we just ensure realpath_like returns canonical
-        let real = realpath_like_file_system(&path).await.unwrap();
-        assert!(!real.is_empty());
+    async fn realpath_follows_links_and_stops_at_a_loop() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let real_root = root.path().canonicalize().unwrap();
+        std::fs::create_dir(real_root.join("target")).unwrap();
+        std::fs::write(real_root.join("target/file.png"), "x").unwrap();
+        symlink("target", real_root.join("link")).unwrap();
+        symlink("../link/file.png", real_root.join("target/again.png")).unwrap();
+        symlink("loop", real_root.join("loop")).unwrap();
+        let text = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
+        for given in [
+            "link/file.png",
+            "link/again.png",
+            "link/../target/again.png",
+        ] {
+            assert_eq!(
+                realpath_like_file_system(&text(real_root.join(given)))
+                    .await
+                    .unwrap(),
+                text(real_root.join("target/file.png")),
+                "{given}"
+            );
+        }
+        for (missing, kind) in [
+            ("none.png", Some(std::io::ErrorKind::NotFound)),
+            ("target/file.png/x", Some(std::io::ErrorKind::NotADirectory)),
+            ("loop", None),
+        ] {
+            let error = realpath_like_file_system(&text(real_root.join(missing)))
+                .await
+                .unwrap_err();
+            assert!(kind.is_none_or(|kind| error.kind() == kind), "{error:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn opens_only_the_file_with_the_signed_identity_at_its_own_path() {
+        let root = tempfile::tempdir().unwrap();
+        let real_root = realpath_like_file_system(&root.path().to_string_lossy())
+            .await
+            .unwrap();
+        let path = std::path::Path::new(&real_root).join("a.png");
+        std::fs::write(&path, "one").unwrap();
+        let path = path.to_string_lossy().into_owned();
+        let info = open_media_file(&path, None).await.unwrap().unwrap().info;
+        assert_ne!(info.ino, 0);
+        let identity = |inode: u64| {
+            Some(FileIdentity {
+                device: info.dev.to_string(),
+                inode: inode.to_string(),
+            })
+        };
+        assert!(
+            open_media_file(&path, identity(info.ino))
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            open_media_file(&path, identity(info.ino + 1))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let other_volume = Some(FileIdentity {
+            device: (info.dev + 1).to_string(),
+            inode: info.ino.to_string(),
+        });
+        assert!(
+            open_media_file(&path, other_volume)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 }
