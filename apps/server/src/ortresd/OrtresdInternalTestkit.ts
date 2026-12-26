@@ -4,7 +4,7 @@ import * as Stream from "effect/Stream";
 const deferral = { _tag: "OrtresdDefer" };
 
 /** A fake ortresd from before it could run ACP agents. */
-export const acpRegistryUnknown = {
+const acpRegistryUnknown = {
   "internal.acpRegistry.connect": () => Stream.die("Unknown request tag"),
   "internal.acpRegistry.dispatchContinuation": () => Stream.die("Unknown request tag"),
   "internal.acpRegistry.events": () => Stream.die("Unknown request tag"),

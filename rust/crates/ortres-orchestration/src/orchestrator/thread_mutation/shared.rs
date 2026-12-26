@@ -49,8 +49,10 @@ impl Orchestrator {
     /// Emits `change`, frees the files of a guest share that ended with it, and
     /// tells the provider session a title that a rename or a finished regeneration changed.
     ///
-    /// Only an archive, a settle, a pull request link's own sync, a watch's sync and
-    /// `checks-reopen` do more or less than this.
+    /// These do more or less than this: an archive, a settle, a pull request link's own sync, a
+    /// watch's sync and `checks-reopen`. A `thread.metadata.update` with `regenerateTitle: true`
+    /// also adds `pendingThreadTitleGenerationEffect`, and a `thread.model-selection.set` can add
+    /// `provider-session.apply-model-selection`.
     pub(super) fn emit_updated_thread(
         &self,
         command: &Value,

@@ -61,7 +61,7 @@ export function acquirePreviewTabViewer(tabId: string): () => void {
   };
 }
 
-export function isPreviewTabViewed(state: PreviewSleepState, tabId: string): boolean {
+function isPreviewTabViewed(state: PreviewSleepState, tabId: string): boolean {
   return (state.viewers[tabId] ?? 0) > 0;
 }
 

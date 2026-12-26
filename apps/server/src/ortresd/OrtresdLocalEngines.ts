@@ -89,8 +89,8 @@ const decodeRequest = Schema.decodeUnknownEffect(
 );
 
 /**
- * For ortresd's `localEngines.*`: LocalEngineManager.ts's use of the settings and the live
- * registry. No key leaves this server.
+ * For ortresd's `localEngines.*`: the settings and the live registry the engines need. No key
+ * leaves this server.
  */
 export const makeHandlers = Effect.gen(function* () {
   const localEngines = yield* OrtresdLocalEngines;
@@ -199,12 +199,26 @@ export const layerManagerProxy = Layer.effect(
   }),
 );
 
-/** The engines in ortresd when it started this server, and here otherwise. */
+const noEngines = () =>
+  new LocalEngineError({
+    message: "Local engines need Ortres's Rust server, which is not running here.",
+  });
+
+const layerUnavailable = Layer.succeed(LocalEngineManager.LocalEngineManager, {
+  list: noEngines,
+  control: noEngines,
+  update: noEngines,
+  manageModel: noEngines,
+  saveConfig: noEngines,
+  getLogs: noEngines,
+});
+
+/** The engines in ortresd, which alone can run them; unavailable when it did not start this server. */
 export const layerManager = Layer.unwrap(
   Effect.map(
     OrtresdInternal.OrtresdInternalConfig,
     Option.match({
-      onNone: () => LocalEngineManager.layer,
+      onNone: () => layerUnavailable,
       onSome: () => layerManagerProxy.pipe(Layer.provide(OrtresdInternal.layerFromConfig)),
     }),
   ),

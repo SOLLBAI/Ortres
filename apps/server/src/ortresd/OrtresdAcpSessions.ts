@@ -34,10 +34,7 @@ import { readLegacySubagentThreadIds } from "../provider/legacySubagentThreadIds
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 
 /** Runs new ACP Registry sessions in ortresd. Off unless the variable is set. */
-export const enabled = Config.Boolean("ORTRES_RUST_ACP").pipe(
-  Config.withDefault(false),
-  Effect.orDie,
-);
+const enabled = Config.Boolean("ORTRES_RUST_ACP").pipe(Config.withDefault(false), Effect.orDie);
 
 const CONNECT_TIMEOUT = "10 seconds";
 /** ortresd ends an agent's whole process tree before it answers. */

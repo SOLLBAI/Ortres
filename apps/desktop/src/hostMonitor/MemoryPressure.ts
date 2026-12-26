@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 /** A share of free memory below which the level rises, and the share it must recover to fall. */
-export const MEMORY_PRESSURE_THRESHOLDS = {
+const MEMORY_PRESSURE_THRESHOLDS = {
   elevatedBelow: 0.15,
   elevatedClearsAt: 0.18,
   criticalBelow: 0.07,
@@ -23,7 +23,7 @@ export const MEMORY_PRESSURE_THRESHOLDS = {
 export const PRESSURE_SAMPLE_INTERVAL = Duration.seconds(5);
 
 /** Set to a percentage, such as 5, to make the monitor read that share of memory as free. */
-export const SIMULATED_FREE_MEMORY_ENV = "ORTRES_SIMULATE_FREE_MEMORY_PERCENT";
+const SIMULATED_FREE_MEMORY_ENV = "ORTRES_SIMULATE_FREE_MEMORY_PERCENT";
 
 export interface SystemMemoryReading {
   readonly freeBytes: number;

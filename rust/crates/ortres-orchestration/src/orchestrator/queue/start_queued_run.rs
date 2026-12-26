@@ -1,4 +1,5 @@
 use crate::orchestrator::prelude::*;
+use crate::orchestrator::queue::QueuedRunStartError;
 
 impl Orchestrator {
     /// The rest of `startNextQueuedRunOnce`: a run of `projection` waits, and stale question wakes are
@@ -7,8 +8,8 @@ impl Orchestrator {
         &self,
         projection: ThreadRecords,
         options: &StartNextQueuedRun,
-    ) -> Dispatched<bool> {
+    ) -> Result<bool, QueuedRunStartError> {
         let _ = (projection, options);
-        Err(unported_system("startNextQueuedRunOnce"))
+        Err(unported_system("startNextQueuedRunOnce").into())
     }
 }

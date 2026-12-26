@@ -10,6 +10,7 @@ use ortres_store::thread_pull_requests::ChangeRequestHosts;
 use serde_json::Value;
 
 use super::ids::OrchestratorIds;
+use crate::checkpoint_restore_safety::{self, RestoreSafetyStores};
 use crate::context_handoff_service::ContextHandoffServiceV2;
 use crate::event_sink::sql_context::SqlEventSink;
 use crate::event_sink::write_effect::WriteCause;
@@ -60,6 +61,48 @@ pub trait OutputSchemas: Send + Sync {
     fn check_output(&self, schema: &Value, json: &str) -> Result<Value, OutputRejection>;
 }
 
+/// `isCheckpointRestoreIsolated` with the stores it reads, for the checkpoint rollback.
+pub trait CheckpointRestoreSafety: Send + Sync {
+    /// Whether restoring the files of the thread's worktree and of its task folder's repositories
+    /// can touch no other thread's work.
+    fn is_checkpoint_restore_isolated<'a>(
+        &'a self,
+        thread_id: &'a str,
+        worktree_path: Option<&'a str>,
+        scope_cwd: &'a str,
+        repository_worktree_paths: &'a [String],
+    ) -> BoxFuture<'a, Result<bool, WriteCause>>;
+}
+
+impl<Stores> CheckpointRestoreSafety for Stores
+where
+    Stores: RestoreSafetyStores,
+    Stores::Error: Into<WriteCause>,
+{
+    fn is_checkpoint_restore_isolated<'a>(
+        &'a self,
+        thread_id: &'a str,
+        worktree_path: Option<&'a str>,
+        scope_cwd: &'a str,
+        repository_worktree_paths: &'a [String],
+    ) -> BoxFuture<'a, Result<bool, WriteCause>> {
+        Box::pin(async move {
+            checkpoint_restore_safety::is_checkpoint_restore_isolated(
+                thread_id,
+                worktree_path,
+                scope_cwd,
+                repository_worktree_paths,
+                self,
+            )
+            .await
+            .map_err(Into::into)
+        })
+    }
+}
+
+/// `canonicalizeGitCafePullRequestUrl` of the source control definitions, which another crate has.
+pub type CanonicalizePullRequestUrl = Arc<dyn Fn(&str) -> String + Send + Sync>;
+
 /// The attachment ids the rendered items of a thread show.
 pub type RenderAttachmentIds = Arc<dyn Fn(&str, &[RenderItem]) -> Vec<String> + Send + Sync>;
 
@@ -81,6 +124,9 @@ pub struct OrchestratorServices {
     pub continuation_requests: ProviderContinuationRequests,
     pub output_schemas: Arc<dyn OutputSchemas>,
     pub change_request_hosts: Arc<dyn ChangeRequestHosts + Send + Sync>,
+    /// For the `url` of every stored pull request link; `legacy_pull_request_link` takes it too.
+    pub canonicalize_git_cafe_pull_request_url: CanonicalizePullRequestUrl,
+    pub checkpoint_restore_safety: Arc<dyn CheckpointRestoreSafety>,
     pub clock: Arc<dyn ProviderSessionClock>,
     pub render_attachment_ids: RenderAttachmentIds,
     /// Its connection may be one that only reads.

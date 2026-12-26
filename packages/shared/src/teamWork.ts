@@ -14,10 +14,7 @@ export function cardOfKey(key: string): number | null {
 }
 
 /** The card a task is on: its number on the board, or the card its text names. */
-export function taskCardNumber(task: {
-  readonly title: string;
-  readonly card?: number;
-}): number | null {
+function taskCardNumber(task: { readonly title: string; readonly card?: number }): number | null {
   return task.card ?? cardReference(task.title);
 }
 

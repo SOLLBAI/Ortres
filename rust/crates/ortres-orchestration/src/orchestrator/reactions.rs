@@ -6,15 +6,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures::StreamExt;
-use futures::future::poll_immediate;
 use ortres_shared::agent_awareness::background_work_holds_completion;
-use ortres_shared::keyed_lock::{self, KeyedLock};
 use ortres_shared::orchestration_timing::is_orchestration_v2_work_active;
 
 use super::prelude::*;
 use super::scope::{self, Scope, ScopeRef};
 use crate::event_sink::EventSinkStreamError;
 use crate::event_sink::stream::{StreamEvent, StreamInput};
+use thread_reactions::ThreadReactions;
+
+mod thread_reactions;
 
 /// The scopes of the reactions. Dropping them ends what still runs.
 pub(super) struct Reactions {
@@ -23,10 +24,10 @@ pub(super) struct Reactions {
 }
 
 impl Reactions {
-    /// The reactions that have not ended, without the followers.
+    /// The threads with reactions that have not ended.
     #[cfg(test)]
     pub(super) fn running(&self) -> usize {
-        // `Reacting` holds one reference, and each of the followers is a fiber.
+        // `ThreadReactions` holds one reference, and each of the followers is a fiber.
         self.reactions.fibers(1) - FOLLOWED.len()
     }
 }
@@ -43,8 +44,7 @@ struct Reacting {
     orchestrator: Arc<Orchestrator>,
     /// One thread's reactions run in event order; a reaction waiting on one thread's lock must not
     /// hold up another thread's.
-    thread_reactions: Arc<KeyedLock<String>>,
-    reactions: ScopeRef,
+    thread_reactions: ThreadReactions,
     parent_task_sync_retries: ScopeRef,
     holding_task_ids_by_provider_thread: Mutex<HashMap<String, HashSet<String>>>,
 }
@@ -60,8 +60,7 @@ pub(super) async fn start(
     let (retries, retries_ref) = scope::make();
     let reacting = Arc::new(Reacting {
         orchestrator: Arc::clone(orchestrator),
-        thread_reactions: Arc::new(keyed_lock::make()),
-        reactions: reactions_ref.clone(),
+        thread_reactions: ThreadReactions::new(reactions_ref.clone()),
         parent_task_sync_retries: retries_ref,
         holding_task_ids_by_provider_thread: Mutex::default(),
     });
@@ -75,7 +74,7 @@ pub(super) async fn start(
         reactions_ref.fork(async move {
             while let Some(stored) = events.next().await {
                 match stored {
-                    Ok(stored) => reacting.react(stored).await,
+                    Ok(stored) => reacting.react(stored),
                     Err(cause) => {
                         tracing::warn!(event_type, %cause, "Stopped reacting to stored events");
                     }
@@ -106,19 +105,18 @@ fn is_reacted_run_update(stored: &Value) -> bool {
 }
 
 impl Reacting {
-    async fn react(self: &Arc<Self>, stored: StreamEvent) {
+    fn react(self: &Arc<Self>, stored: StreamEvent) {
         let event = &stored["event"];
         let reacting = Arc::clone(self);
         let thread_id = required(event, "threadId").to_owned();
         match required(event, "type") {
             "run.updated" if is_reacted_run_update(&stored) => {
-                self.run(thread_id, async move {
+                self.thread_reactions.run(&thread_id, async move {
                     reacting.handle_run_update(&stored).await;
-                })
-                .await;
+                });
             }
             "provider-turn.updated" if event["payload"]["status"] == "running" => {
-                self.run(thread_id, async move {
+                self.thread_reactions.run(&thread_id, async move {
                     let event = &stored["event"];
                     let thread_id = required(event, "threadId");
                     let orchestrator = &reacting.orchestrator;
@@ -131,30 +129,17 @@ impl Reacting {
                     if let Err(cause) = delivered {
                         tracing::warn!(%cause, "Failed to deliver deferred steering");
                     }
-                })
-                .await;
+                });
             }
             "provider-thread.updated" | "subagent.updated" if self.settles_child_work(event) => {
-                self.run(thread_id.clone(), async move {
+                let child_thread_id = thread_id.clone();
+                self.thread_reactions.run(&thread_id, async move {
                     reacting
-                        .update_delegated_parent_task(&thread_id, None)
+                        .update_delegated_parent_task(&child_thread_id, None)
                         .await;
-                })
-                .await;
+                });
             }
             _ => {}
-        }
-    }
-
-    /// `threadReactions.run`. The reaction takes its place in the thread's line here, because a
-    /// spawned task starts in no fixed order.
-    async fn run(&self, thread_id: String, reaction: impl Future<Output = ()> + Send + 'static) {
-        let thread_reactions = Arc::clone(&self.thread_reactions);
-        let mut fiber = Box::pin(self.reactions.enclose(async move {
-            thread_reactions.with_lock(thread_id, reaction).await;
-        }));
-        if poll_immediate(&mut fiber).await.is_none() {
-            tokio::spawn(fiber);
         }
     }
 
