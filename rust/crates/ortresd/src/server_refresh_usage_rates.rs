@@ -10,7 +10,7 @@
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 /// `WsServerRefreshUsageRatesRpc`'s payload, `Schema.Struct({})`, as Node decodes it: any
 /// object. The handler ignores its fields.
@@ -26,10 +26,9 @@ pub struct RatesCache {
 
 impl RatesCache {
     /// `refreshRates` for `state_dir`: the pricing of the first load in this process.
-    /// `None` hands back to Node (a rates file Rust does not decode exactly, or a poisoned
-    /// cache lock).
+    /// `None` hands back to Node (a rates file Rust does not decode exactly).
     pub fn pricing(&self, state_dir: &Path) -> Option<Value> {
-        let mut cached = self.cached.lock().ok()?;
+        let mut cached = self.cached.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((dir, pricing)) = cached.as_ref()
             && dir == state_dir
         {

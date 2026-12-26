@@ -8,6 +8,7 @@ use futures::stream::BoxStream;
 use futures::{FutureExt, Sink, SinkExt, Stream, StreamExt};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc};
@@ -375,6 +376,7 @@ async fn used_acks(acks: &Semaphore, sizes: &mut Vec<usize>, window: StreamWindo
     }
 }
 
+/// Sends every outcome of `handler`, a panic too: nobody else tells the caller.
 async fn run_request(
     handler: Handler,
     payload: Value,
@@ -384,7 +386,36 @@ async fn run_request(
     events: mpsc::UnboundedSender<Event>,
 ) {
     let id = context.id.clone();
-    let exit = match handler {
+    let answered = AssertUnwindSafe(answer(handler, payload, context, silent, &acks, &events));
+    let exit = match answered.catch_unwind().await {
+        Ok(Some(exit)) => exit,
+        Ok(None) => return,
+        // The panic hook has printed what happened.
+        Err(_) => Exit::die("The request failed unexpectedly on the server."),
+    };
+    if !silent {
+        let _ = events.send(Event::Frame(
+            id.clone(),
+            FromServer::Exit {
+                request_id: id.clone(),
+                exit,
+            },
+        ));
+    }
+    let _ = events.send(Event::Done(id));
+}
+
+/// `None` when the connection is gone.
+async fn answer(
+    handler: Handler,
+    payload: Value,
+    context: RequestContext,
+    silent: bool,
+    acks: &Semaphore,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Option<Exit> {
+    let id = context.id.clone();
+    Some(match handler {
         Handler::Unary(handler) => match handler(payload, context).await {
             Ok(value) => Exit::Success(value),
             Err(failure) => failure.into_exit(),
@@ -422,11 +453,11 @@ async fn run_request(
                         values,
                     };
                     if events.send(Event::Frame(id.clone(), chunk)).is_err() {
-                        return;
+                        return None;
                     }
                     match window {
-                        Some(window) => used_acks(&acks, &mut sizes, window).await,
-                        None => next_ack(&acks).await,
+                        Some(window) => used_acks(acks, &mut sizes, window).await,
+                        None => next_ack(acks).await,
                     }
                 }
                 if let Some(failure) = failed {
@@ -434,15 +465,5 @@ async fn run_request(
                 }
             }
         }
-    };
-    if !silent {
-        let _ = events.send(Event::Frame(
-            id.clone(),
-            FromServer::Exit {
-                request_id: id.clone(),
-                exit,
-            },
-        ));
-    }
-    let _ = events.send(Event::Done(id));
+    })
 }

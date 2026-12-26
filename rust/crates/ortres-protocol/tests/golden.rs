@@ -227,6 +227,63 @@ async fn client_talks_to_server() {
 }
 
 #[tokio::test]
+async fn a_handler_that_panics_ends_only_its_request() {
+    fn boom<T>() -> T {
+        std::panic::resume_unwind(Box::new("boom"))
+    }
+    let router = Router::new()
+        .unary("test.panic", |_, _| async { boom() }.boxed())
+        .stream("test.panicStream", |_, _| {
+            stream::once(async { Ok(vec![json!(1)]) })
+                .chain(stream::once(async { boom() }))
+                .boxed()
+        })
+        .unary("test.echo", |payload, _| async move { Ok(payload) }.boxed());
+    let (mut to_server, from_client) = mpsc::unbounded::<String>();
+    let (to_client, mut from_server) = mpsc::unbounded::<String>();
+    tokio::spawn(serve_connection(
+        from_client,
+        to_client.sink_map_err(|_| ()),
+        Arc::new(router),
+        ServerOptions::default(),
+    ));
+    for (id, tag) in [
+        ("1", "test.panic"),
+        ("2", "test.panicStream"),
+        ("3", "test.echo"),
+    ] {
+        let request = json!({
+            "_tag": "Request", "id": id, "tag": tag, "payload": "hi", "headers": [],
+        });
+        let _ = to_server.send(request.to_string()).await;
+    }
+    let _ = to_server
+        .send(json!({ "_tag": "Ack", "requestId": "2" }).to_string())
+        .await;
+    let mut exits = std::collections::BTreeMap::new();
+    while exits.len() < 3 {
+        let frame = from_server.next().await.unwrap_or_default();
+        let frame: Value = serde_json::from_str(&frame).unwrap_or_default();
+        assert!(!frame.is_null(), "the connection closed");
+        if frame["_tag"] == "Exit" {
+            exits.insert(frame["requestId"].to_string(), frame["exit"].clone());
+        }
+    }
+    let died = json!({
+        "_tag": "Failure",
+        "cause": [{ "_tag": "Die", "defect": "The request failed unexpectedly on the server." }],
+    });
+    assert_eq!(
+        exits.into_values().collect::<Vec<_>>(),
+        [
+            died.clone(),
+            died,
+            json!({ "_tag": "Success", "value": "hi" })
+        ]
+    );
+}
+
+#[tokio::test]
 async fn closing_the_connection_cancels_running_requests() {
     struct Flag(Arc<std::sync::atomic::AtomicBool>);
     impl Drop for Flag {
