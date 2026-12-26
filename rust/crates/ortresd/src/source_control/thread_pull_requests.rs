@@ -8,11 +8,14 @@
 use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexMap;
-use ortres_shared::git_remote::canonical_repository_path;
 use ortres_shared::js_text::js_trim;
 use ortres_store::thread_pull_requests::{
     ChangeRequestHosts, ChangeRequestLink,
+    normalize_thread_pull_request_key as stored_normalize_thread_pull_request_key,
     thread_pull_requests_of as stored_thread_pull_requests_of, updated_thread_pull_requests,
+};
+pub use ortres_store::thread_pull_requests::{
+    ThreadPullRequestKey, ThreadPullRequestKeySource, visible_thread_pull_requests,
 };
 use serde_json::Value;
 
@@ -23,42 +26,12 @@ use crate::source_control::source_control_definitions::source_control_definition
 #[path = "thread_pull_requests_tests.rs"]
 mod thread_pull_requests_tests;
 
-/// `ThreadPullRequestKey`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ThreadPullRequestKey {
-    pub host: String,
-    pub repository: String,
-    pub number: u64,
-}
-
-/// `ThreadPullRequestKeySource`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ThreadPullRequestKeySource {
-    pub host: String,
-    pub repository: String,
-    pub number: u64,
-    pub authority: Option<String>,
-    pub url: Option<String>,
-}
-
 fn text(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
 fn number_of(value: &Value) -> u64 {
     value["number"].as_u64().unwrap_or_default()
-}
-
-impl From<&Value> for ThreadPullRequestKeySource {
-    fn from(link: &Value) -> Self {
-        Self {
-            host: text(link, "host").unwrap_or_default(),
-            repository: text(link, "repository").unwrap_or_default(),
-            number: number_of(link),
-            authority: text(link, "authority"),
-            url: text(link, "url"),
-        }
-    }
 }
 
 /// `ThreadPullRequestChain.kind`.
@@ -75,16 +48,6 @@ pub struct ThreadPullRequestChain {
     pub layers: Vec<Value>,
     /// One per layer: 0 for the base, parent's depth + 1 above it. Siblings share a depth.
     pub depths: Vec<usize>,
-}
-
-/// `visibleThreadPullRequests` (`packages/shared/src/threadPullRequests.ts`). Tombstones prevent
-/// sync from re-adding hidden members.
-pub fn visible_thread_pull_requests(links: &[Value]) -> Vec<Value> {
-    links
-        .iter()
-        .filter(|link| link["source"] != "stack-dismissed")
-        .cloned()
-        .collect()
 }
 
 fn lower(text: &str) -> String {
@@ -155,23 +118,7 @@ impl ThreadPullRequests {
         &self,
         key: &ThreadPullRequestKeySource,
     ) -> ThreadPullRequestKey {
-        let repository = js_trim(&key.repository);
-        let authority = key.authority.clone().or_else(|| {
-            let parsed = self.0.parse_change_request_url(key.url.as_deref()?)?;
-            (parsed.repository == canonical_repository_path(repository)
-                && parsed.number == key.number)
-                .then_some(parsed.authority)?
-        });
-        let host = authority.as_deref().unwrap_or(&key.host);
-        let canonical =
-            self.0
-                .canonical_repository_key(&format!("{}/{}", lower(host), lower(repository)));
-        let (host, repository) = canonical.split_once('/').unwrap_or((&canonical, ""));
-        ThreadPullRequestKey {
-            host: host.to_owned(),
-            repository: repository.to_owned(),
-            number: key.number,
-        }
+        stored_normalize_thread_pull_request_key(&self.0, key)
     }
 
     /// `legacyThreadPullRequestKey` for a `ThreadLinkedPullRequest`.
