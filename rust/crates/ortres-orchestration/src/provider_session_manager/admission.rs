@@ -3,10 +3,16 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::live_sessions::{LiveSessionEntry, lock};
+use super::live_sessions::{LiveSessionEntry, OrderedMap, lock};
 use super::manager::Manager;
-use super::{ADMISSION_RESERVATION_HOLD_MS, HOST_MEMORY_SAMPLE_MS, OnWaitingForCapacity};
-use crate::session_admission::{AdmissionInput, HostMemory, admits, estimated_process_bytes};
+use super::release_entry::ReleaseEntryInput;
+use super::{
+    ADMISSION_MEMORY_MAX_WAIT_MS, ADMISSION_RECHECK_MS, ADMISSION_RESERVATION_HOLD_MS,
+    EVICTION_GRACE_MS, HOST_MEMORY_SAMPLE_MS, OnWaitingForCapacity, ProviderSessionReleaseReason,
+};
+use crate::session_admission::{
+    AdmissionInput, HostMemory, admits, estimated_process_bytes, under_memory_pressure,
+};
 
 /// An in-flight open that will start a shared process; later opens in other folders join one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,6 +128,17 @@ pub(super) enum Admitted {
     },
 }
 
+/// `processBytesFreedBy`: memory a released process group actually frees. A shared harness stays
+/// up for its idle period, so releasing it frees nothing yet.
+fn process_bytes_freed_by(group: &[LiveSessionEntry]) -> i64 {
+    match group.first() {
+        Some(entry) if entry.runtime.shared_process_key().is_none() => {
+            estimated_process_bytes(&entry.runtime.driver)
+        }
+        _ => 0,
+    }
+}
+
 /// `processKeyOf`
 pub(super) fn process_key_of(entry: &LiveSessionEntry) -> String {
     let shared = entry.runtime.shared_process_key();
@@ -228,31 +245,189 @@ impl Manager {
         })
     }
 
+    /// `isEvictable`
+    fn is_evictable(entry: &LiveSessionEntry, now_ms: i64) -> bool {
+        entry.busy_turns.is_empty()
+            && entry.pinned_since_ms.is_none()
+            && now_ms - entry.idle.active_at_ms() >= EVICTION_GRACE_MS
+    }
+
+    /// `idleProcesses`: least recently active first. A shared process is idle only when all its
+    /// sessions are, and its last activity is that of its most recently active session.
+    fn idle_processes(entries: &[LiveSessionEntry], now_ms: i64) -> Vec<Vec<LiveSessionEntry>> {
+        let mut groups = OrderedMap::<Vec<LiveSessionEntry>>::default();
+        for entry in entries {
+            let key = process_key_of(entry);
+            match groups.get_mut(&key) {
+                Some(group) => group.push(entry.clone()),
+                None => {
+                    groups.insert(&key, vec![entry.clone()]);
+                }
+            }
+        }
+        let mut idle: Vec<Vec<LiveSessionEntry>> = (groups.values())
+            .filter(|group| {
+                let mut members = group.iter();
+                members.all(|entry| Self::is_evictable(entry, now_ms))
+            })
+            .cloned()
+            .collect();
+        idle.sort_by_cached_key(|group| group.iter().map(|entry| entry.idle.active_at_ms()).max());
+        idle
+    }
+
+    /// `hasNoPendingWork`: evicting would cut off background work, or a child whose archive has not
+    /// happened yet.
+    async fn has_no_pending_work(&self, group: &[LiveSessionEntry]) -> bool {
+        let mut none = true;
+        for entry in group {
+            none &= !self.has_pending_work_for_release(entry).await;
+        }
+        none
+    }
+
     /// `admit`: opening a harness waits until memory (and the operator's process cap) allows
     /// another process. While it waits, it releases idle processes least recently active first; a
     /// session with a turn in flight or pinned background work is never evicted. The open that
     /// calls this drops it at an interrupt.
-    pub(super) async fn admit(self: &Arc<Self>, input: AdmitInput) -> AdmissionTicket {
-        match self.try_admit(&input, false, 0).await {
-            Admitted::Yes(ticket) => ticket,
-            Admitted::No { .. } => todo!("X198: admit"),
+    pub(super) async fn admit(self: &Arc<Self>, mut input: AdmitInput) -> AdmissionTicket {
+        let started_at_ms = self.now();
+        let mut notified = false;
+        // Memory a release this open made is not in the reading yet; count it until a new sample.
+        let mut freed_bytes = 0;
+        let mut released_at_version = None;
+        let mut seen_version = self.admission.host_memory().version;
+        loop {
+            let version = self.admission.host_memory().version;
+            if version != seen_version {
+                // A reading taken after the release already leaves that process out.
+                seen_version = version;
+                freed_bytes = 0;
+                released_at_version = None;
+            }
+            let mut latch = self.capacity_latch();
+            let waited_ms = self.now() - started_at_ms;
+            let ignore_memory = waited_ms >= ADMISSION_MEMORY_MAX_WAIT_MS;
+            let (entries, live_processes, host) =
+                match self.try_admit(&input, ignore_memory, freed_bytes).await {
+                    Admitted::Yes(ticket) => {
+                        if notified {
+                            tracing::info!(
+                                provider_session_id = input.provider_session_id,
+                                waited_ms,
+                                ignored_memory = ignore_memory,
+                                "orchestration-v2.driver-session.capacity-granted"
+                            );
+                        }
+                        return ticket;
+                    }
+                    Admitted::No {
+                        entries,
+                        live_processes,
+                        host,
+                    } => (entries, live_processes, host),
+                };
+            // Release at most one idle process per reading: until a new sample arrives, another
+            // release would be decided on the same stale reading and could cascade.
+            if released_at_version != Some(self.admission.host_memory().version) {
+                // One that gained work since the snapshot is kept, and the next is considered.
+                for group in Self::idle_processes(&entries, self.now()) {
+                    let detail = "Released to make room for another provider session.";
+                    if self.release_process(&group, detail).await {
+                        freed_bytes += process_bytes_freed_by(&group);
+                        released_at_version = Some(self.admission.host_memory().version);
+                        break;
+                    }
+                }
+                if released_at_version.is_some() {
+                    continue;
+                }
+            }
+            if !notified {
+                notified = true;
+                tracing::warn!(
+                    provider_session_id = input.provider_session_id,
+                    live_processes,
+                    max_live_sessions = self.max_live_sessions,
+                    available_memory_bytes = host.map(|host| host.available_memory_bytes),
+                    "orchestration-v2.driver-session.waiting-for-capacity"
+                );
+                if let Some(on_waiting) = input.on_waiting.take() {
+                    on_waiting().await;
+                }
+            }
+            let _ = self.within(ADMISSION_RECHECK_MS, latch.changed()).await;
         }
     }
 
     /// `releaseProcess`: releases one idle process group unless a session gained work since the
     /// snapshot, and answers whether it released any.
     async fn release_process(self: &Arc<Self>, group: &[LiveSessionEntry], detail: &str) -> bool {
-        let _ = (group, detail);
-        todo!("X198: release_process")
+        if !self.has_no_pending_work(group).await {
+            return false;
+        }
+        let mut released = false;
+        for entry in group {
+            // Closing can take up to 30 s per session, so each one is probed again and guarded by
+            // its own idle generation.
+            let generation = entry.idle.generation();
+            if self.has_pending_work_for_release(entry).await {
+                continue;
+            }
+            released = true;
+            self.archive_idle_threads_for_release(entry).await;
+            let provider_session_id = &entry.runtime.provider_session_id;
+            let release = self.release_entry(ReleaseEntryInput {
+                detail: Some(detail.to_owned()),
+                only_if_idle_generation: Some(generation),
+                ..ReleaseEntryInput::new(
+                    provider_session_id,
+                    ProviderSessionReleaseReason::IdleTimeout,
+                )
+            });
+            if let Err(error) = release.await {
+                tracing::warn!(
+                    provider_session_id,
+                    cause = ?error.to_cause(),
+                    "orchestration-v2.driver-session.capacity-release-failed"
+                );
+            }
+        }
+        released
     }
 
     /// `sampleHostMemory`: under memory pressure idle harnesses go right away instead of after
     /// their idle timeout.
     async fn sample_host_memory(self: &Arc<Self>) {
-        if self.sessions.values().is_empty() {
+        let entries = self.sessions.values();
+        if entries.is_empty() {
             return;
         }
-        todo!("X198: sample_host_memory")
+        let host = self.read_host_memory().await;
+        if let Some(host) = host {
+            self.admission.record_host_memory(host);
+        }
+        if !under_memory_pressure(host.as_ref()) {
+            return;
+        }
+        let mut idle = Vec::new();
+        for group in Self::idle_processes(&entries, self.now()) {
+            if self.has_no_pending_work(&group).await {
+                idle.push(group);
+            }
+        }
+        if idle.is_empty() {
+            return;
+        }
+        tracing::warn!(
+            available_memory_bytes = host.map(|host| host.available_memory_bytes),
+            processes = idle.len(),
+            "orchestration-v2.driver-session.memory-pressure-release"
+        );
+        for group in idle {
+            let detail = "Released because the host is low on memory.";
+            self.release_process(&group, detail).await;
+        }
     }
 
     /// Samples in the background while harnesses run: a reading takes a moment, and opens must not
