@@ -507,3 +507,27 @@ async fn gives_back_the_room_of_an_open_whose_caller_goes_away() {
     assert_eq!(world.provider.state().open_count, 1);
     assert!(!is_live(&world, &second));
 }
+
+#[tokio::test]
+async fn releases_no_second_process_on_a_reading_one_release_was_not_enough_for() {
+    let host = FakeHostResources::new(memory(3 * GIB, 4 * GIB));
+    let world = LayerTest {
+        host_memory: Some(Arc::clone(&host)),
+        ..LayerTest::default()
+    }
+    .build();
+    let [first, second, third, fourth] = open_admission_threads(&world, "not-enough").await;
+    open(&world, &first).await;
+    open(&world, &second).await;
+    world.clock.adjust(75_000).await;
+    // Its 0.5 GiB stays reserved for 10 s, so one release does not cover the next open.
+    open(&world, &third).await;
+    host.set(memory(7 * GIB / 10, 4 * GIB));
+    world.clock.adjust(5_000).await;
+
+    let (opening, waiting) = waiting_open(&world, input(&world, &fourth));
+    waiting.wait().await;
+    assert_eq!(world.provider.state().close_count, 1);
+    assert!(is_live(&world, &second));
+    opening.abort();
+}
