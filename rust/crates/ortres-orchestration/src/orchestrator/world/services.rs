@@ -20,9 +20,10 @@ use serde_json::{Value, json};
 
 use crate::context_handoff_service::make_context_handoff_service::ContextHandoffIds;
 use crate::event_sink::write_effect::WriteCause;
+use crate::orchestrator::OrchestratorIds;
+use crate::orchestrator::helpers::{list, text};
 use crate::orchestrator::recorded::counted_ids::CountedIds;
 use crate::orchestrator::services::{LiveSession, LiveSessions, OutputSchemas, TaskFolders};
-use crate::orchestrator::{OrchestratorIds, helpers::text};
 use crate::provider_adapter_registry::{ProviderAdapterRegistryV2, ProviderAdapterRegistryV2Error};
 use crate::provider_commit_batch::BoxError;
 use crate::run_execution_service::RunExecutionServerSettings;
@@ -344,19 +345,45 @@ impl TaskFolders for WorldTaskFolders {
     }
 }
 
-/// Takes any object as a JSON Schema, and any JSON as a value that fits it.
-pub struct AnyOutput;
+/// `compile` and `checkOutput` for schemas made of `type`, `properties` and `required`. A schema with
+/// a `$ref` is not usable.
+pub struct WorldOutputSchemas;
 
-impl OutputSchemas for AnyOutput {
+fn fits(schema: &Value, value: &Value) -> bool {
+    let has_type = match text(schema, "type") {
+        Some("object") => value.is_object(),
+        Some("array") => value.is_array(),
+        Some("string") => value.is_string(),
+        Some("boolean") => value.is_boolean(),
+        Some("number") => value.is_number(),
+        None => true,
+        Some(other) => panic!("the test's schema has an unknown type {other}"),
+    };
+    let mut properties = schema["properties"].as_object().into_iter().flatten();
+    has_type
+        && list(schema, "required")
+            .iter()
+            .all(|name| value.get(name.as_str().unwrap()).is_some())
+        && properties.all(|(name, schema)| value.get(name).is_none_or(|value| fits(schema, value)))
+}
+
+impl OutputSchemas for WorldOutputSchemas {
     fn compile(&self, schema: &Value) -> bool {
-        schema.is_object()
+        schema.get("$ref").is_none()
     }
 
-    fn check_output(&self, _schema: &Value, json: &str) -> Result<Value, OutputRejection> {
-        serde_json::from_str(json).map_err(|cause| OutputRejection {
-            problem: "The result is not valid JSON.".to_owned(),
-            cause: Some(cause.into()),
-        })
+    fn check_output(&self, schema: &Value, json: &str) -> Result<Value, OutputRejection> {
+        let rejected = |problem: &str| OutputRejection {
+            problem: problem.to_owned(),
+            cause: None,
+        };
+        let value =
+            serde_json::from_str(json).map_err(|_| rejected("`json` is not valid JSON text."))?;
+        if fits(schema, &value) {
+            Ok(value)
+        } else {
+            Err(rejected("The result does not match the schema."))
+        }
     }
 }
 
