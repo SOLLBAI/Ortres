@@ -185,6 +185,28 @@ fn busy_turns(world: &World, session: &str) -> usize {
 }
 
 #[tokio::test]
+async fn a_turn_whose_caller_goes_away_while_it_starts_no_longer_keeps_the_session() {
+    let starting = Latch::default();
+    let start_turn = hook({
+        let starting = starting.clone();
+        move || {
+            starting.open();
+            std::future::pending()
+        }
+    });
+    let (world, session, turn) = session_that_starts_turns(start_turn).await;
+    let turn = tokio::spawn(turn);
+    starting.wait().await;
+    world.clock.adjust(5000).await;
+    assert_eq!(busy_turns(&world, &session), 1);
+    turn.abort();
+    world.manager.manager.owned.settled().await;
+    assert_eq!(busy_turns(&world, &session), 0);
+    world.clock.adjust(1000).await;
+    assert!(!world.manager.is_live(&session));
+}
+
+#[tokio::test]
 async fn a_turn_whose_start_panics_no_longer_keeps_the_session() {
     let start_turn = hook(|| async { panic!("the adapter broke") });
     let (world, session, turn) = session_that_starts_turns(start_turn).await;
@@ -192,4 +214,34 @@ async fn a_turn_whose_start_panics_no_longer_keeps_the_session() {
     assert_eq!(busy_turns(&world, &session), 0);
     world.clock.adjust(1000).await;
     assert!(!world.manager.is_live(&session));
+}
+
+#[tokio::test]
+async fn an_attach_whose_caller_goes_away_is_undone_before_the_next_one_starts() {
+    let pause = Arc::new(Pause::default());
+    let world = LayerTest {
+        idle_timeout_ms: Some(60_000),
+        sink: Some(SinkHook::PauseAttach(Arc::clone(&pause))),
+        ..LayerTest::default()
+    }
+    .build();
+    let session = world.create_thread("thread-1").await;
+    world.create_thread("thread-2").await;
+    world.open("thread-1", &session).await;
+    let attached = || {
+        let live = world.manager.manager.sessions.get(&session).unwrap();
+        live.attached_thread_ids
+    };
+    pause.arm();
+    let attaching = tokio::spawn(world.opening("thread-2", &session));
+    pause.paused.wait().await;
+    assert_eq!(attached(), ["thread-1", "thread-2"]);
+    attaching.abort();
+    world.manager.manager.owned.settled().await;
+    assert_eq!(attached(), ["thread-1"]);
+    world.open("thread-2", &session).await;
+    assert_eq!(attached(), ["thread-1", "thread-2"]);
+    let stored = &world.projection("thread-2").await["providerSessions"][0];
+    assert_eq!(stored["id"], *session);
+    assert_eq!(world.provider.state().open_count, 1);
 }

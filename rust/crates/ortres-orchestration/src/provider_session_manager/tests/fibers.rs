@@ -40,6 +40,23 @@ async fn work_whose_caller_is_dropped_cleans_up_in_place() {
 #[tokio::test]
 async fn a_step_that_ended_counts_as_done_and_the_next_one_does_not_start() {
     let owned = OwnedWork::new();
+    let (started, end) = (Latch::default(), Latch::default());
+    let work = owned.run({
+        let (started, end) = (started.clone(), end.clone());
+        move |interrupt| async move {
+            started.open();
+            interrupt.run::<_, ()>(end.wait()).await
+        }
+    });
+    let caller = tokio::spawn(work);
+    started.wait().await;
+    settle().await;
+    // The step and the interrupt are there at the same time.
+    end.open();
+    owned.interrupt_all();
+    assert_eq!(caller.await.unwrap(), Ok(()));
+
+    let owned = OwnedWork::new();
     owned.interrupt_all();
     let steps = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&steps);
