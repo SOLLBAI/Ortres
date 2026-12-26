@@ -6,6 +6,8 @@ mod fail;
 mod progress;
 mod release;
 mod retry;
+#[cfg(test)]
+mod tests;
 
 const ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE: &str = "workspace_preparation_failed";
 
