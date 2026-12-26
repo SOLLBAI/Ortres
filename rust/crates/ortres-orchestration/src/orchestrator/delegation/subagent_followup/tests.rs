@@ -56,12 +56,6 @@ async fn task_of(world: &World, id: &str) -> Option<Value> {
     run.get("delegatedTaskId").cloned()
 }
 
-async fn end_run_of(world: &World, id: &str) {
-    let run = world.run_of(&child_of("x"), id).await;
-    let end = json!({"status": "completed", "completedAt": world.iso()});
-    world.set_run(&run, end).await;
-}
-
 /// The binding of "delivers a %s follow-up independently of the original task".
 #[tokio::test]
 async fn a_message_to_a_finished_task_gives_the_parent_a_new_task() {
@@ -202,45 +196,41 @@ async fn a_follow_up_behind_another_waits_as_its_run_does() {
     assert_eq!(node["status"], "idle");
 }
 
-/// The binding of "delivers the run a background command's wake starts after the original result"
-/// and of the monitor update at the end of "delivers a completed follow-up …".
 #[tokio::test]
-async fn work_that_goes_on_after_the_result_is_a_new_task_until_it_ends() {
-    let (world, _) = finished().await;
-    let child = child_of("x");
-    let update = queue(&child, "update", wake("monitor", "updated"));
-    world.dispatch(&update).await.unwrap();
-    assert_eq!(task_of(&world, "update").await, None);
-    end_run_of(&world, "update").await;
+async fn a_wake_continues_the_open_follow_up_unless_it_was_cancelled() {
+    for cancelled in [false, true] {
+        let (world, _) = finished().await;
+        let child = child_of("x");
+        let update = queue(&child, "update", wake("monitor", "updated"));
+        world.dispatch(&update).await.unwrap();
+        assert_eq!(task_of(&world, "update").await, None);
 
-    let first = queue(&child, "first", wake("command", "completed"));
-    world.dispatch(&first).await.unwrap();
-    let id = task_id("send:first");
-    assert_eq!(task_of(&world, "first").await, Some(id.clone()));
-    end_run_of(&world, "first").await;
-    // What the task's own work reports later continues it while it has no result.
-    if world.task(&id).await["result"].is_null() {
+        let first = queue(&child, "first", wake("command", "completed"));
+        world.dispatch(&first).await.unwrap();
+        let id = task_id("send:first");
+        assert_eq!(task_of(&world, "first").await, Some(id.clone()));
+        if cancelled {
+            let run = world.run_of(&child, "first").await;
+            let task = spread(&world.task(&id).await, json!({"cancelledRunId": run["id"]}));
+            let event = json!({
+                "type": "subagent.updated",
+                "threadId": "a",
+                "nodeId": id,
+                "payload": task,
+            });
+            world.write(vec![event]).await;
+        }
         let second = queue(&child, "second", wake("monitor", "completed"));
         let bound = world.dispatch(&second).await.unwrap();
-        assert_eq!(task_of(&world, "second").await, Some(id.clone()));
-        let changed = World::event_types(&bound);
-        assert!(!changed.contains(&"subagent.updated"), "{changed:?}");
-        end_run_of(&world, "second").await;
+        let changed = World::event_types(&bound).contains(&"subagent.updated");
+        assert_eq!(changed, cancelled);
+        let expected = if cancelled {
+            task_id("send:second")
+        } else {
+            id
+        };
+        assert_eq!(task_of(&world, "second").await, Some(expected));
     }
-
-    let task = world.task(&id).await;
-    let cancelled = json!({"cancelledRunId": world.run_of(&child, "first").await["id"]});
-    world
-        .write(vec![json!({
-            "type": "subagent.updated",
-            "threadId": "a",
-            "nodeId": id,
-            "payload": spread(&task, cancelled),
-        })])
-        .await;
-    let third = queue(&child, "third", wake("command", "completed"));
-    world.dispatch(&third).await.unwrap();
-    assert_eq!(task_of(&world, "third").await, Some(task_id("send:third")));
 }
 
 /// A user's follow-up is always its own task, even while another one is open.
