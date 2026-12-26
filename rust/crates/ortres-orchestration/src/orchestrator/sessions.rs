@@ -1,8 +1,17 @@
 //! Provider sessions that a command opens, asks about or ends.
 
+use std::panic::AssertUnwindSafe;
+
+use futures::FutureExt;
+use futures::future::BoxFuture;
 use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
 
 use super::prelude::*;
+
+/// What a probe of background work answers. A failed probe cannot confirm that the work ended.
+pub(crate) async fn still_works(probe: BoxFuture<'static, bool>) -> bool {
+    AssertUnwindSafe(probe).catch_unwind().await.unwrap_or(true)
+}
 
 impl Orchestrator {
     /// `sessionHasBackgroundWork`: detaching kills background work running inside the provider
@@ -19,13 +28,13 @@ impl Orchestrator {
         let shared = detaching["capabilities"]["sessions"]["supportsMultipleProviderThreadsPerSession"]
             == true;
         if !shared && let Some(probe) = runtime.has_pending_background_work() {
-            return probe.await;
+            return still_works(probe).await;
         }
         for provider_thread in provider_threads {
             if text(provider_thread, "providerSessionId") == Some(session_id)
                 && let Some(probe) =
                     runtime.has_pending_background_work_for_thread(provider_thread.clone(), None)
-                && probe.await
+                && still_works(probe).await
             {
                 return true;
             }
@@ -51,3 +60,6 @@ impl Orchestrator {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

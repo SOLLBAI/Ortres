@@ -507,7 +507,7 @@ pub struct Subagent {
 /// `ProviderTurnState = Pick<OrchestrationV2ProviderTurn, "runAttemptId" | "providerThreadId" | "status" | "promptDropped">`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProviderTurnState {
-    pub run_attempt_id: String,
+    pub run_attempt_id: Option<String>,
     pub provider_thread_id: Option<String>,
     pub status: String,
     pub prompt_dropped: bool,
@@ -549,11 +549,11 @@ pub fn pending_stopped_delegated_tasks(
     if stopped_run_ids.is_empty() {
         return Vec::new();
     }
-    let completed_attempt_ids: HashSet<&str> = input
+    let completed_attempt_ids: HashSet<Option<&str>> = input
         .provider_turns
         .iter()
         .filter(|turn| turn.status == "completed")
-        .map(|turn| turn.run_attempt_id.as_str())
+        .map(|turn| turn.run_attempt_id.as_deref())
         .collect();
     let told_run_requests: Vec<u64> = input
         .runs
@@ -562,7 +562,8 @@ pub fn pending_stopped_delegated_tasks(
             run.provider_thread_id.as_deref() == input.provider_thread_id
                 && !input.compaction_message_ids.contains(&run.user_message_id)
                 && input.attempts.iter().any(|attempt| {
-                    attempt.run_id == run.id && completed_attempt_ids.contains(attempt.id.as_str())
+                    attempt.run_id == run.id
+                        && completed_attempt_ids.contains(&Some(attempt.id.as_str()))
                 })
         })
         .map(|run| epoch_millis(&run.requested_at))
@@ -709,9 +710,9 @@ pub fn is_restart_note_source_for_turns(
     provider_turns: &[ProviderTurnState],
 ) -> bool {
     is_note_source(source, &|attempt_id: Option<&str>| {
-        provider_turns.iter().any(|turn| {
-            Some(turn.run_attempt_id.as_str()) == attempt_id && turn.status == "cancelled"
-        })
+        provider_turns
+            .iter()
+            .any(|turn| turn.run_attempt_id.as_deref() == attempt_id && turn.status == "cancelled")
     })
 }
 
@@ -951,8 +952,7 @@ pub fn continuation_failed_before_prompt(run: &Run, provider_turns: &[ProviderTu
     run.status == "failed"
         && run.restart_continuation_of_run_id.is_some()
         && !provider_turns.iter().any(|turn| {
-            Some(turn.run_attempt_id.as_str()) == run.active_attempt_id.as_deref()
-                && is_delivered_provider_turn(turn)
+            turn.run_attempt_id == run.active_attempt_id && is_delivered_provider_turn(turn)
         })
 }
 
@@ -1058,8 +1058,8 @@ pub fn is_restart_continuation_source(
 /// Built once per call so long threads are read a bounded number of times, not once per run.
 struct ContinuationLookup<'a> {
     runs_by_id: std::collections::HashMap<&'a str, &'a Run>,
-    completed_attempts: HashSet<&'a str>,
-    cancelled_attempts: HashSet<&'a str>,
+    completed_attempts: HashSet<Option<&'a str>>,
+    cancelled_attempts: HashSet<Option<&'a str>>,
     completed_runs: HashSet<&'a str>,
 }
 
@@ -1076,14 +1076,14 @@ fn continuation_lookup<'a>(
     let mut cancelled_attempts = HashSet::new();
     for turn in provider_turns {
         if turn.status == "completed" {
-            completed_attempts.insert(turn.run_attempt_id.as_str());
+            completed_attempts.insert(turn.run_attempt_id.as_deref());
         } else if turn.status == "cancelled" {
-            cancelled_attempts.insert(turn.run_attempt_id.as_str());
+            cancelled_attempts.insert(turn.run_attempt_id.as_deref());
         }
     }
     let completed_runs: HashSet<&str> = attempts
         .iter()
-        .filter(|attempt| completed_attempts.contains(attempt.id.as_str()))
+        .filter(|attempt| completed_attempts.contains(&Some(attempt.id.as_str())))
         .map(|attempt| attempt.run_id.as_str())
         .collect();
     ContinuationLookup {
@@ -1107,7 +1107,7 @@ fn continuation_note<'a>(source: &'a Run, lookup: &ContinuationLookup<'a>) -> (V
         && !(current.active_attempt_id.is_some()
             && lookup
                 .completed_attempts
-                .contains(current.active_attempt_id.as_deref().unwrap_or("")))
+                .contains(&current.active_attempt_id.as_deref()))
     {
         let parent_id = current
             .restart_continuation_of_run_id
@@ -1131,9 +1131,7 @@ fn continuation_note<'a>(source: &'a Run, lookup: &ContinuationLookup<'a>) -> (V
     }
     let settled = is_note_source(
         &RestartNoteSource::from_run(current),
-        &|attempt_id: Option<&str>| {
-            attempt_id.is_some_and(|id| lookup.cancelled_attempts.contains(id))
-        },
+        &|attempt_id: Option<&str>| lookup.cancelled_attempts.contains(&attempt_id),
     );
     (work, settled)
 }
@@ -1213,20 +1211,20 @@ pub fn pending_restart_cancelled_background_work(input: &PendingRestartInput<'_>
     if is_compaction(run) {
         return Vec::new();
     }
-    let delivered_attempt_ids: HashSet<&str> = input
+    let delivered_attempt_ids: HashSet<Option<&str>> = input
         .provider_turns
         .iter()
         .filter(|turn| {
             turn.provider_thread_id.as_deref() == Some(provider_thread_id)
                 && turn.status == "completed"
         })
-        .map(|turn| turn.run_attempt_id.as_str())
+        .map(|turn| turn.run_attempt_id.as_deref())
         .collect();
     // Earlier attempts may already have delivered the note; a steer's replacement attempt must not repeat it.
     let already_delivered = input.attempts.iter().any(|attempt| {
         attempt.run_id == run.id
             && Some(attempt.id.as_str()) != run.active_attempt_id.as_deref()
-            && delivered_attempt_ids.contains(attempt.id.as_str())
+            && delivered_attempt_ids.contains(&Some(attempt.id.as_str()))
     });
     if already_delivered {
         return Vec::new();
@@ -1234,7 +1232,7 @@ pub fn pending_restart_cancelled_background_work(input: &PendingRestartInput<'_>
     let delivered_run_ids: HashSet<&str> = input
         .attempts
         .iter()
-        .filter(|attempt| delivered_attempt_ids.contains(attempt.id.as_str()))
+        .filter(|attempt| delivered_attempt_ids.contains(&Some(attempt.id.as_str())))
         .map(|attempt| attempt.run_id.as_str())
         .collect();
     let mut lookup: Option<ContinuationLookup<'_>> = None;
@@ -1247,8 +1245,7 @@ pub fn pending_restart_cancelled_background_work(input: &PendingRestartInput<'_>
         {
             continue;
         }
-        let active = candidate.active_attempt_id.as_deref().unwrap_or("");
-        if !(delivered_attempt_ids.contains(active)
+        if !(delivered_attempt_ids.contains(&candidate.active_attempt_id.as_deref())
             || delivered_run_ids.contains(candidate.id.as_str()))
         {
             continue;
@@ -1515,7 +1512,7 @@ mod tests {
             let turns: Vec<ProviderTurnState> = runs
                 .iter()
                 .map(|run| ProviderTurnState {
-                    run_attempt_id: run.active_attempt_id.clone().unwrap_or_default(),
+                    run_attempt_id: run.active_attempt_id.clone(),
                     provider_thread_id: run.provider_thread_id.clone(),
                     status: "completed".to_string(),
                     prompt_dropped: false,
@@ -1647,14 +1644,14 @@ mod tests {
             restart_cancelled_background_work: Some(vec![work(WorkKind::Subagent, "lost")]),
         };
         let turns = [ProviderTurnState {
-            run_attempt_id: "attempt:1".to_string(),
+            run_attempt_id: Some("attempt:1".to_string()),
             provider_thread_id: None,
             status: "completed".to_string(),
             prompt_dropped: false,
         }];
         assert!(is_restart_note_source_for_turns(&source, &turns));
         let cancelled_turns = [ProviderTurnState {
-            run_attempt_id: "attempt:1".to_string(),
+            run_attempt_id: Some("attempt:1".to_string()),
             provider_thread_id: None,
             status: "cancelled".to_string(),
             prompt_dropped: false,
@@ -1698,7 +1695,7 @@ mod tests {
 
     fn turn_for(run: &Run) -> ProviderTurnState {
         ProviderTurnState {
-            run_attempt_id: run.active_attempt_id.clone().unwrap_or_default(),
+            run_attempt_id: run.active_attempt_id.clone(),
             provider_thread_id: run.provider_thread_id.clone(),
             status: "completed".to_string(),
             prompt_dropped: false,
@@ -1848,7 +1845,7 @@ mod tests {
         ];
         let mut delivered_turns = vec![turn_for(&root)];
         delivered_turns.push(ProviderTurnState {
-            run_attempt_id: first_attempt.clone(),
+            run_attempt_id: Some(first_attempt.clone()),
             provider_thread_id: Some(claude.to_string()),
             status: "completed".to_string(),
             prompt_dropped: false,
@@ -2036,5 +2033,33 @@ mod tests {
             continuation_start_retry_delay_ms(&result, &runs, &[], &items),
             Some(60_000)
         );
+    }
+
+    /// `null === null`: a turn without an attempt is one of a run without one.
+    #[test]
+    fn a_turn_without_an_attempt_belongs_to_a_run_without_one() {
+        let turn = |status: &str| ProviderTurnState {
+            run_attempt_id: None,
+            provider_thread_id: None,
+            status: status.to_string(),
+            prompt_dropped: false,
+        };
+        let mut continuation = part2_run(2, "provider-thread:claude");
+        continuation.status = "failed".to_string();
+        continuation.active_attempt_id = None;
+        continuation.restart_continuation_of_run_id = Some("run:1".to_string());
+        assert!(continuation_failed_before_prompt(&continuation, &[]));
+        let taken = [turn("failed")];
+        assert!(!continuation_failed_before_prompt(&continuation, &taken));
+
+        let mut source = part2_run(1, "provider-thread:claude");
+        source.active_attempt_id = None;
+        source.restart_cancelled_background_work = Some(lost_work());
+        let settled = |turn: ProviderTurnState| {
+            let runs = [source.clone()];
+            restart_continuation_note(&source, &runs, &[turn], &[]).1
+        };
+        assert!(settled(turn("completed")));
+        assert!(!settled(turn("cancelled")));
     }
 }

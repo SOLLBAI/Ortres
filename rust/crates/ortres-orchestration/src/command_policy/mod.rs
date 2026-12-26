@@ -195,7 +195,7 @@ pub struct ProviderSession {
 
 #[derive(Debug, Clone)]
 pub struct ProviderTurn {
-    pub run_attempt_id: String,
+    pub run_attempt_id: Option<String>,
     pub status: String,
 }
 
@@ -465,8 +465,7 @@ fn resolve_delivery_intent(
         return MessageDispatchMode::QueueAfterActive;
     }
     let has_running_turn = projection.provider_turns.iter().any(|turn| {
-        turn.run_attempt_id == active_run.active_attempt_id.clone().unwrap_or_default()
-            && turn.status == "running"
+        turn.run_attempt_id == active_run.active_attempt_id && turn.status == "running"
     });
     if !has_running_turn {
         return MessageDispatchMode::QueueAfterActive;
@@ -621,7 +620,7 @@ mod tests {
                     capabilities: cap,
                 }],
                 provider_turns: vec![ProviderTurn {
-                    run_attempt_id: active_attempt_id,
+                    run_attempt_id: Some(active_attempt_id),
                     status: "running".to_string(),
                 }],
             }
@@ -756,7 +755,7 @@ mod tests {
     fn queues_only_automatic_delivery_when_active_runs_provider_turn_is_pending() {
         let mut projection = dispatch_projection(Some(base_capabilities()));
         projection.provider_turns = vec![ProviderTurn {
-            run_attempt_id: "command-policy-active-attempt".to_string(),
+            run_attempt_id: Some("command-policy-active-attempt".to_string()),
             status: "pending".to_string(),
         }];
         assert_eq!(
@@ -773,7 +772,7 @@ mod tests {
     fn queues_only_automatic_delivery_when_active_runs_provider_turn_has_completed() {
         let mut projection = dispatch_projection(Some(base_capabilities()));
         projection.provider_turns = vec![ProviderTurn {
-            run_attempt_id: "command-policy-active-attempt".to_string(),
+            run_attempt_id: Some("command-policy-active-attempt".to_string()),
             status: "completed".to_string(),
         }];
         assert_eq!(
@@ -790,7 +789,7 @@ mod tests {
     fn queues_only_automatic_delivery_when_active_runs_provider_turn_belongs_to_previous_attempt() {
         let mut projection = dispatch_projection(Some(base_capabilities()));
         projection.provider_turns = vec![ProviderTurn {
-            run_attempt_id: "previous-attempt".to_string(),
+            run_attempt_id: Some("previous-attempt".to_string()),
             status: "running".to_string(),
         }];
         assert_eq!(
@@ -800,6 +799,25 @@ mod tests {
                 Some("auto")
             ),
             MessageDispatchMode::QueueAfterActive
+        );
+    }
+
+    /// `null === null` in TypeScript.
+    #[test]
+    fn a_running_turn_without_an_attempt_is_that_of_a_run_without_one() {
+        let mut projection = dispatch_projection(Some(base_capabilities()));
+        projection.runs[0].active_attempt_id = None;
+        let mode = |projection: &OrchestrationV2ThreadProjection| {
+            let requested = MessageDispatchMode::StartImmediately;
+            resolve_message_dispatch_intent(projection, requested, Some("auto"))
+        };
+        assert_eq!(mode(&projection), MessageDispatchMode::QueueAfterActive);
+        projection.provider_turns[0].run_attempt_id = None;
+        assert_eq!(
+            mode(&projection),
+            MessageDispatchMode::SteerActive {
+                target_run_id: "command-policy-active-run".to_string()
+            }
         );
     }
 

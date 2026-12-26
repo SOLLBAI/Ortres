@@ -90,11 +90,9 @@ pub(crate) fn policy_projection(
         provider_turns: projection
             .provider_turns
             .iter()
-            .filter_map(|turn| {
-                Some(ProviderTurn {
-                    run_attempt_id: owned(turn, "runAttemptId")?,
-                    status: required(turn, "status").to_owned(),
-                })
+            .map(|turn| ProviderTurn {
+                run_attempt_id: owned(turn, "runAttemptId"),
+                status: required(turn, "status").to_owned(),
             })
             .collect(),
     })

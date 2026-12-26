@@ -27,6 +27,7 @@ pub mod composer_trigger;
 pub mod connect_auth;
 pub mod database_migration_log;
 pub mod date_parse;
+pub mod date_time;
 pub mod delimited_preview;
 pub mod desktop_app_control;
 pub mod desktop_bootstrap_token;
