@@ -1,6 +1,9 @@
 //! Threads that leave a shared session.
 
+use futures::StreamExt;
+use ortres_provider::provider_adapter_input::ProviderAdapterV2TurnInput;
 use ortres_provider::provider_core::server_id_allocator::{allocate, derive};
+use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2ResumeThreadInput;
 use pretty_assertions::assert_eq;
 
 use super::super::test_fixture::*;
@@ -320,6 +323,202 @@ async fn unloads_an_unattached_native_child_when_its_parent_detaches() {
     assert_eq!(world.unloaded(), ["native-child-thread"]);
 }
 
+fn resume_input(
+    thread_id: &str,
+    provider_thread: &Value,
+    model_selection: ModelSelection,
+    runtime_policy: ProviderAdapterV2RuntimePolicy,
+) -> ProviderAdapterV2ResumeThreadInput {
+    ProviderAdapterV2ResumeThreadInput {
+        provider_thread: provider_thread.clone(),
+        thread_id: Some(thread_id.to_owned()),
+        model_selection: Some(model_selection),
+        runtime_policy: Some(runtime_policy),
+        imported_native_session: None,
+    }
+}
+
+fn with_option(id: &str, value: &str) -> ModelSelection {
+    let selection = with(
+        json!(model_selection()),
+        [("options", json!([{ "id": id, "value": value }]))],
+    );
+    serde_json::from_value(selection).unwrap()
+}
+
+/// `normalizeCodexThreadLoadModelSelection` of `CodexAdapterV2.ts`, which is not ported yet.
+fn normalize_codex_thread_load_model_selection(mut selection: ModelSelection) -> ModelSelection {
+    let mut options = selection.options.take().unwrap_or_default();
+    options.retain(|option| option.id != "reasoningEffort");
+    selection.options = Some(options).filter(|options| !options.is_empty());
+    selection
+}
+
+/// `opens one shared runtime, broadcasts events, and detaches threads independently ($name)`
+async fn shares_one_runtime(normalize: Option<fn(ModelSelection) -> ModelSelection>) {
+    let settings = FakeServerSettings::new(&json!({}));
+    let world = LayerTest {
+        idle_timeout_ms: Some(1000),
+        normalize_thread_load_model_selection: normalize,
+        server_settings: Some(Arc::clone(&settings)),
+        ..LayerTest::default()
+    }
+    .build();
+    let first = "thread:provider-session-manager-shared-runtime-a";
+    let second = "thread:provider-session-manager-shared-runtime-b";
+    let session = derive::provider_session(INSTANCE);
+    world.create_thread(first).await;
+    world.create_thread(second).await;
+    let first_thread = world.provider_thread(first, &session, "native-thread");
+    let second_thread = world.provider_thread(second, &session, "native-thread");
+    world
+        .write(vec![
+            world.event("provider-thread.updated", first, first_thread.clone()),
+            world.running_turn(first, &first_thread, 1, "native-turn-shared-runtime-a"),
+        ])
+        .await;
+    let first_runtime = world.open(first, &session).await;
+    let second_runtime = world.open(second, &session).await;
+    assert!(Arc::ptr_eq(&first_runtime, &second_runtime));
+    assert_eq!(world.provider.state().open_count, 1);
+
+    let resume = async |selection: ModelSelection, policy: ProviderAdapterV2RuntimePolicy| {
+        let input = resume_input(second, &second_thread, selection, policy);
+        second_runtime.resume_thread(input).await.unwrap();
+        world.provider.state().resume_count
+    };
+    let effort = |effort: &str| with_option("reasoningEffort", effort);
+    assert_eq!(resume(effort("medium"), runtime_policy()).await, 1);
+    assert_eq!(resume(effort("medium"), runtime_policy()).await, 1);
+    let mut resume_count = 1;
+    let queue = world.events_of(&session);
+    for (run_ordinal, name) in [(1, "medium"), (2, "high"), (3, "medium")] {
+        resume(effort(name), runtime_policy()).await;
+        let turn = ProviderAdapterV2TurnInput {
+            model_selection: effort(name),
+            ..world.turn_input(second, &second_thread, run_ordinal)
+        };
+        second_runtime.start_turn(turn).await.unwrap();
+        let subscription = second_runtime.subscribe_events().unwrap().await.unwrap();
+        let provider_thread_id = second_thread["id"].as_str().unwrap();
+        let native_turn_id = format!("native-effort-turn-{run_ordinal}");
+        queue.offer(with(
+            world.turn_terminal(provider_thread_id, run_ordinal),
+            [(
+                "providerTurnId",
+                json!(derive::provider_turn(DRIVER, &native_turn_id)),
+            )],
+        ));
+        let mut terminals = subscription.events.filter(|event| {
+            let terminal = matches!(event, Ok(ProviderAdapterV2Event::TurnTerminal(_)));
+            std::future::ready(terminal)
+        });
+        assert!(terminals.next().await.is_some());
+        if normalize.is_none() && run_ordinal > 1 {
+            resume_count += 1;
+        }
+        let resumed = world.provider.state().resume_count;
+        assert_eq!(resumed, resume_count, "{name} effort reload");
+    }
+    let other_model = ModelSelection {
+        model: "gpt-5.4-mini".to_owned(),
+        ..model_selection()
+    };
+    resume_count += 1;
+    assert_eq!(resume(other_model, runtime_policy()).await, resume_count);
+    resume_count += 1;
+    let resumed = resume(effort("medium"), runtime_policy()).await;
+    assert_eq!(resumed, resume_count);
+    // regression: #26722 a Linked environments change reloads only the idle thread's tools.
+    settings.update(&json!({ "linkedEnvironmentsEnabled": true }));
+    resume_count += 1;
+    let resumed = resume(effort("medium"), runtime_policy()).await;
+    assert_eq!(resumed, resume_count);
+    assert_eq!(world.unloaded(), ["native-thread"]);
+
+    let mut first_events = first_runtime.subscribe_events().unwrap().await.unwrap();
+    let mut second_events = first_runtime.subscribe_events().unwrap().await.unwrap();
+    queue.offer(json!({
+        "type": "provider_session.updated",
+        "driver": DRIVER,
+        "providerSession": first_runtime.provider_session(),
+    }));
+    for subscription in [&mut first_events, &mut second_events] {
+        let received = subscription.events.next().await;
+        assert!(matches!(
+            received,
+            Some(Ok(ProviderAdapterV2Event::ProviderSessionUpdated(_)))
+        ));
+    }
+
+    world.detach(&session, second).await;
+    world.open(second, &session).await;
+    resume_count += 1;
+    let resumed = resume(effort("medium"), runtime_policy()).await;
+    assert_eq!(resumed, resume_count);
+    assert_eq!(world.unloaded(), ["native-thread"]);
+
+    let mut plan = runtime_policy();
+    plan.interaction_mode = serde_json::from_value(json!("plan")).unwrap();
+    for (name, selection, policy) in [
+        (
+            "other model options",
+            with_option("serviceTier", "priority"),
+            runtime_policy(),
+        ),
+        ("runtime policy", model_selection(), plan),
+    ] {
+        resume_count += 1;
+        let resumed = resume(selection, policy).await;
+        assert_eq!(resumed, resume_count, "{name} did not reload");
+    }
+
+    world.detach(&session, first).await;
+    assert!(world.get(&session).await.is_some());
+    assert_eq!(world.provider.state().close_count, 0);
+    assert_eq!(world.provider.state().interrupt_count, 1);
+    assert_eq!(world.unloaded(), ["native-thread", "native-thread"]);
+
+    world.detach(&session, second).await;
+    world.clock.adjust(1000).await;
+    assert_eq!(world.provider.state().close_count, 1);
+}
+
+#[tokio::test]
+async fn opens_one_shared_runtime_broadcasts_events_and_detaches_threads_independently_default_load_key()
+ {
+    shares_one_runtime(None).await;
+}
+
+#[tokio::test]
+async fn opens_one_shared_runtime_broadcasts_events_and_detaches_threads_independently_codex_load_key()
+ {
+    shares_one_runtime(Some(normalize_codex_thread_load_model_selection)).await;
+}
+
+#[tokio::test]
+async fn keeps_an_attached_native_child_loaded_when_its_parent_detaches() {
+    let world = shared_world();
+    let (session, runtime, child_thread) = native_child_fixture(&world).await;
+    let resume_child = async || {
+        let input = resume_input(
+            NATIVE_CHILD,
+            &child_thread,
+            model_selection(),
+            runtime_policy(),
+        );
+        runtime.resume_thread(input).await.unwrap();
+    };
+    resume_child().await;
+    world.detach(&session, NATIVE_PARENT).await;
+    assert!(world.unloaded().is_empty());
+    // The child's next turn trusts the manager's loaded cache, so the native thread must still be
+    // loaded for that turn to be heard.
+    resume_child().await;
+    assert_eq!(world.provider.state().resume_count, 1);
+    assert!(world.manager.is_live(&session));
+}
+
 /// The rest checks what the TypeScript suite does not reach.
 #[tokio::test]
 async fn a_detach_leaves_a_replacement_of_its_session_alone() {
@@ -501,4 +700,44 @@ async fn names_the_other_threads_that_still_work_on_the_session() {
     );
     let of_no_session = world.manager.other_working_threads("unknown", "thread-1");
     assert!(of_no_session.await.is_empty());
+}
+
+#[tokio::test]
+async fn only_a_detach_that_revokes_takes_the_credential_of_its_own_thread() {
+    let world = shared_world();
+    let session = derive::provider_session(INSTANCE);
+    for thread_id in ["thread-1", "thread-2"] {
+        world.create_thread(thread_id).await;
+        world.open(thread_id, &session).await;
+    }
+    let credential_ids = || {
+        let id = |thread_id| Some(world.mcp_sessions.read(thread_id)?.provider_session_id);
+        ["thread-1", "thread-2"].map(id)
+    };
+    let recorded = || {
+        let entry = world.manager.manager.sessions.get(&session).unwrap();
+        let ids = entry.mcp_credential_id_by_thread;
+        ["thread-1", "thread-2"].map(|thread_id| ids.get(thread_id).cloned())
+    };
+    let [first, second] = credential_ids();
+    assert!(first.is_some() && second.is_some());
+    assert_eq!(recorded(), [first.clone(), second.clone()]);
+    let revoke = async |thread_id: &str| {
+        let detached = world.manager.detach(DetachProviderSessionInput {
+            revoke_mcp_credential: Some(true),
+            ..detach_input(&session, thread_id)
+        });
+        detached.await.unwrap();
+    };
+
+    revoke("thread-1").await;
+    assert_eq!(credential_ids(), [None, second.clone()]);
+    assert_eq!(recorded(), [None, second.clone()]);
+
+    // A workspace handoff keeps the credential, which a later revocation still finds.
+    world.detach(&session, "thread-2").await;
+    assert_eq!(credential_ids(), [None, second.clone()]);
+    assert_eq!(recorded(), [None, second]);
+    revoke("thread-2").await;
+    assert_eq!(credential_ids(), [None, None]);
 }
