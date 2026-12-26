@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use pretty_assertions::assert_eq;
 
+use super::super::CaptureHeadInput;
 use super::super::test_repository::{TestRepository, error_of};
 use super::*;
 
@@ -584,6 +585,52 @@ async fn starts_a_turn_that_switched_branches_from_the_branch_it_landed_on_commi
 #[tokio::test]
 async fn starts_a_turn_that_switched_branches_from_the_branch_it_landed_on_committed_during() {
     a_switched_turn_starts_on_the_branch_it_landed_on(false).await;
+}
+
+async fn a_turn_that_switched_from_a_clean_folder_starts_where_it_landed(seen_after: bool) {
+    let repository = TestRepository::new();
+    let at = |seconds, args: &[&str]| git_at(&repository, seconds, args);
+    let before = 1_700_000_000;
+    repository.write("f.txt", "base\n");
+    repository.git(&["add", "."]);
+    at(before, &["commit", "-qm", "base"]);
+    repository.git(&["branch", "b"]);
+    at(before, &["checkout", "-qb", "a"]);
+    repository.write("a.txt", "a\n");
+    repository.git(&["add", "."]);
+    at(before, &["commit", "-qm", "a"]);
+    let [first, second] = ["1", "2"].map(|turn| format!("{REF}/{turn}"));
+    let mut seen = CaptureHeadInput {
+        cwd: repository.cwd(),
+        checkpoint_ref: first.clone(),
+        head: repository.git(&["rev-parse", "HEAD"]).trim().to_owned(),
+        seen_at: None,
+    };
+
+    if !seen_after {
+        checkpoints().capture_head_checkpoint(&seen).await.unwrap();
+    }
+    at(1_700_002_000, &["checkout", "-q", "b"]);
+    if seen_after {
+        seen.seen_at = Some(1_700_001_000);
+        checkpoints().capture_head_checkpoint(&seen).await.unwrap();
+    }
+    repository.write("b.txt", "b\n");
+    capture_after(&repository, &first, &second).await;
+
+    let patch = changed_since(&repository, &first, &second);
+    assert!(!patch.contains("a.txt"), "{patch}");
+    assert!(patch.contains("b/b.txt"), "{patch}");
+}
+
+#[tokio::test]
+async fn a_turn_that_switched_from_a_clean_folder_starts_where_it_landed_snapshot_before() {
+    a_turn_that_switched_from_a_clean_folder_starts_where_it_landed(false).await;
+}
+
+#[tokio::test]
+async fn a_turn_that_switched_from_a_clean_folder_starts_where_it_landed_snapshot_after() {
+    a_turn_that_switched_from_a_clean_folder_starts_where_it_landed(true).await;
 }
 
 #[tokio::test]
