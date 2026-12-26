@@ -371,6 +371,133 @@ describe("waking a mentioned member", () => {
   });
 });
 
+describe("answering a message from the manager", () => {
+  const start = (state: AgentsWorkspaceState, turn: ReturnType<typeof inboxTurn>, id: string) =>
+    startGroupRequest(state, { ...turn!, hidden: true, requestId: id, at: AT });
+  /** The manager wrote `@all`; member "two" is woken for it. */
+  const woken = () => {
+    const told = settleGroupRequest(running("lead"), {
+      requestId: "req",
+      succeeded: true,
+      text: "",
+      sends: [{ message: "@all go on with your work, do not build locally" }],
+      at: AT,
+      newId: ids(),
+    });
+    return start(told, inboxTurn(told, "two", "team"), "woken");
+  };
+
+  it("wakes the manager with the member's answer, also when it does not write @manager", () => {
+    const settled = settleGroupRequest(woken(), {
+      requestId: "woken",
+      succeeded: true,
+      text: "#2705 is done: PR 3872. Ready for the next task.",
+      at: AT,
+      newId: ids(),
+    });
+    expect(pending(settled, "lead")).toEqual([
+      expect.objectContaining({
+        fromName: "2",
+        text: "#2705 is done: PR 3872. Ready for the next task.",
+        mention: { depth: 0, report: true },
+      }),
+    ]);
+    const turns = mentionTurns(settled, "woken").filter((turn) => turn.agentId === "lead");
+    expect(turns).toEqual([expect.objectContaining({ depth: 0 })]);
+    expect(turns[0]!.text).toMatch(/^\[@2 answered your message in the team chat\]/);
+    expect(turns[0]!.answersManager).toBeUndefined();
+  });
+
+  it("still wakes the manager when a late reply to a reported round came in with it", () => {
+    const settled = settleGroupRequest(woken(), {
+      requestId: "woken",
+      succeeded: true,
+      text: "#2705 is done: PR 3872.",
+      at: AT,
+      newId: ids(),
+    });
+    const late = {
+      ...settled,
+      tasks: [
+        { id: "old", agentId: "three", title: "Old", status: "completed", assignedBy: "lead" },
+      ] as unknown as AgentsWorkspaceState["tasks"],
+      agents: settled.agents.map((agent) =>
+        agent.id === "lead"
+          ? {
+              ...agent,
+              reportedTaskIds: ["old"],
+              pendingReplies: [...agent.pendingReplies!, { fromName: "3", text: "Late reply" }],
+            }
+          : agent,
+      ),
+    };
+    expect(inboxTurn(late, "lead", "team")?.text).toMatch(/^\[@2 answered your message/);
+  });
+
+  it("tells the manager once when the member also wrote @manager", () => {
+    const settled = settleGroupRequest(woken(), {
+      requestId: "woken",
+      succeeded: true,
+      text: "Reported.",
+      sends: [{ message: "@1 #2705 is done: PR 3872" }],
+      at: AT,
+      newId: ids(),
+    });
+    expect(pending(settled, "lead")).toHaveLength(1);
+    expect(pending(settled, "lead")![0]!.text).toContain("@1 #2705 is done: PR 3872");
+  });
+
+  it("stays quiet when the member had nothing to say", () => {
+    const settled = settleGroupRequest(woken(), {
+      requestId: "woken",
+      succeeded: true,
+      silent: true,
+      text: "",
+      at: AT,
+      newId: ids(),
+    });
+    expect(pending(settled, "lead")).toBeUndefined();
+  });
+
+  it("does not send the manager's own answer back to the members", () => {
+    const answered = settleGroupRequest(woken(), {
+      requestId: "woken",
+      succeeded: true,
+      text: "Done.",
+      at: AT,
+      newId: ids(),
+    });
+    const lead = start(answered, inboxTurn(answered, "lead", "team"), "lead-turn");
+    const settled = settleGroupRequest(lead, {
+      requestId: "lead-turn",
+      succeeded: true,
+      text: "@2 finished; nothing is left.",
+      at: AT,
+      newId: ids(),
+    });
+    expect(mentionTurns(settled, "lead-turn").map((turn) => turn.agentId)).not.toContain("two");
+  });
+
+  it("does not wake the manager for a message from another member", () => {
+    const told = settleGroupRequest(running("two"), {
+      requestId: "req",
+      succeeded: true,
+      text: "",
+      sends: [{ message: "@3 which port does the server use?" }],
+      at: AT,
+      newId: ids(),
+    });
+    const settled = settleGroupRequest(start(told, inboxTurn(told, "three", "team"), "q"), {
+      requestId: "q",
+      succeeded: true,
+      text: "Port 3773.",
+      at: AT,
+      newId: ids(),
+    });
+    expect(pending(settled, "lead")).toBeUndefined();
+  });
+});
+
 describe("handing out work with team_send", () => {
   it("reads one task per @name: line, each with the shared brief", () => {
     expect(

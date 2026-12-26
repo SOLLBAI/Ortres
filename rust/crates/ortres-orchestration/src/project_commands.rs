@@ -125,7 +125,7 @@ pub enum ProjectCommand {
 }
 
 impl ProjectCommand {
-    fn command_type(&self) -> &'static str {
+    pub fn command_type(&self) -> &'static str {
         match self {
             Self::Create(_) => "project.create",
             Self::MetaUpdate(_) => "project.meta.update",
@@ -133,7 +133,7 @@ impl ProjectCommand {
         }
     }
 
-    fn command_id(&self) -> &str {
+    pub fn command_id(&self) -> &str {
         match self {
             Self::Create(command) => &command.command_id,
             Self::MetaUpdate(command) => &command.command_id,
@@ -141,7 +141,7 @@ impl ProjectCommand {
         }
     }
 
-    fn project_id(&self) -> &str {
+    pub fn project_id(&self) -> &str {
         match self {
             Self::Create(command) => &command.project_id,
             Self::MetaUpdate(command) => &command.project_id,

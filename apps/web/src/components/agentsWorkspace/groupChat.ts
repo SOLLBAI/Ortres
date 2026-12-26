@@ -112,6 +112,8 @@ export function startGroupRequest(
     readonly batchedMessageIds?: ReadonlyArray<string>;
     /** Hand-offs between the user's message and this request. */
     readonly depth?: number;
+    /** The manager's @mention started it (see WorkspaceGroupRequest.answersManager). */
+    readonly answersManager?: boolean;
     /** The request's opening message stays in the session (results routed back to an agent). */
     readonly hidden?: boolean;
     /**
@@ -255,6 +257,7 @@ export function startGroupRequest(
         ? {}
         : { handoffTaskId: input.continuesTaskId ?? input.resumesTaskId }),
     ...(input.depth === undefined ? {} : { depth: input.depth }),
+    ...(input.answersManager === true ? { answersManager: true } : {}),
     ...(input.takeover === true ? { takeover: true } : {}),
     ...(input.statusWake === true ? { statusWake: true } : {}),
   };
@@ -681,6 +684,8 @@ export interface InboxTurn {
   readonly text: string;
   readonly depth: number;
   readonly continuesTaskId?: string;
+  /** The manager's @mention woke it, so the manager hears its answer. */
+  readonly answersManager?: boolean;
   /** Members it asked are still working, so the turn can wait for more replies to join it. */
   readonly stillWorking: boolean;
   /**
@@ -710,6 +715,22 @@ export function inboxTurn(
   const pending = agent.pendingReplies ?? [];
   if (pending.every((reply) => reply.mention !== undefined)) {
     const names = [...new Set(pending.map((reply) => `@${reply.fromName}`))].join(", ");
+    if (pending.some((reply) => reply.mention?.report === true)) {
+      return {
+        groupId,
+        agentId,
+        text: [
+          `[${names} answered your message in the team chat]`,
+          ...teamStatusLines(state, groupId, agentId),
+          "Act on it now: hand out the next work, answer a question, or tell the user a result, a blocker or a decision you need. If nothing here needs you or the user, end your turn without writing anything.",
+          queueSummary(state, { groupId, managerId: agentId }),
+        ]
+          .filter((line) => line.length > 0)
+          .join("\n"),
+        depth: Math.max(...pending.map((reply) => reply.mention?.depth ?? 0)),
+        stillWorking: false,
+      };
+    }
     return {
       groupId,
       agentId,
@@ -719,6 +740,9 @@ export function inboxTurn(
       ].join("\n"),
       depth: Math.max(...pending.map((reply) => reply.mention?.depth ?? 0)),
       stillWorking: false,
+      ...(pending.some((reply) => reply.mention?.byManager === true)
+        ? { answersManager: true }
+        : {}),
     };
   }
   // Work is still out while a task, anything handed on from it, or its take-over has not been
@@ -800,7 +824,15 @@ export function inboxTurn(
   const round = handedOut.filter((task) => task.parentTaskId === latest?.parentTaskId);
   const reported = new Set(agent.reportedTaskIds ?? []);
   // The final summary goes out once per round: a late reply after it must not repeat it.
-  if (round.length > 0 && round.every((task) => reported.has(task.id))) return null;
+  if (round.length > 0 && round.every((task) => reported.has(task.id))) {
+    // Messages that came in with that late reply still need an answer.
+    const mentions = pending.filter((reply) => reply.mention !== undefined);
+    if (mentions.length === 0) return null;
+    const agents = state.agents.map((candidate) =>
+      candidate.id === agentId ? { ...candidate, pendingReplies: mentions } : candidate,
+    );
+    return inboxTurn({ ...state, agents }, agentId, groupId, options);
+  }
   // List only what no earlier summary did. A manager asked by the user directly hands out tasks
   // with no parent, so every such task it ever handed out shares one "round": listing them all
   // repeated hundreds of finished tasks each time a few new ones came back.
@@ -2586,7 +2618,12 @@ export function settleGroupRequest(
         };
       })
     : [];
-  const asker = askedBy === null ? undefined : others.find((member) => member.id === askedBy);
+  // Work the manager gave in a message instead of a task has no hand-off to answer: without this
+  // a member that finished it without writing `@manager` left the team standing still.
+  const answersManager =
+    askedBy === null && request.answersManager === true && managerId !== request.agentId;
+  const reportsTo = answersManager ? managerId : askedBy;
+  const asker = reportsTo === null ? undefined : others.find((member) => member.id === reportsTo);
   const reports = sendPosts.filter(
     (post) =>
       post.replyToId === request.messageId ||
@@ -2634,7 +2671,7 @@ export function settleGroupRequest(
     if (post.recipientId != null) targets.add(post.recipientId);
     for (const id of targets) {
       // Whoever asked already hears the report; a member handed a task here gets the task.
-      if (id === request.agentId || (id === askedBy && reports.includes(post))) continue;
+      if (id === request.agentId || (id === reportsTo && reports.includes(post))) continue;
       if (assigned.some((task) => task.agentId === id)) continue;
       if (!others.some((member) => member.id === id)) continue;
       if (!reachableIds.has(id)) {
@@ -2780,7 +2817,7 @@ export function settleGroupRequest(
         };
       }
       if (
-        candidate.id === askedBy &&
+        candidate.id === reportsTo &&
         input.succeeded &&
         assigned.length === 0 &&
         (!silent || reports.length > 0)
@@ -2795,6 +2832,10 @@ export function settleGroupRequest(
               fromName: replier?.name ?? "",
               text: answer,
               ...(reportId === undefined ? {} : { messageId: reportId }),
+              // The manager's own place in the chain: rounds of messages never reach the limit.
+              ...(answersManager
+                ? { mention: { depth: Math.max(0, depth - 2), report: true } }
+                : {}),
             },
           ],
         };
@@ -2810,7 +2851,7 @@ export function settleGroupRequest(
               fromName: replier?.name ?? "",
               text,
               messageId: mention.messageIds[index]!,
-              mention: { depth },
+              mention: { depth, ...(isManager ? { byManager: true } : {}) },
             })),
           ],
         };
@@ -3110,7 +3151,7 @@ function teamRules(input: {
         ? "Hand work out only when it is worth it: small or single tasks (reading the project, answering, a short look, a change to a few files) you do yourself; split work across members only when it is large and its parts can run at the same time. Never bring members in just to keep them busy."
         : "A task you can do yourself, do yourself: hand part of it on only when that part is large and someone you may hand to fits it better. Finished work goes on to the next step your workflow links you to (such as a reviewer) without waiting for the manager to send it there."
     }`,
-    `- To tell members something (a question, a blocker, or finished work for the next step in the workflow), call the team_send tool: @name each member who should get it${input.isDeputy ? ", or @all for every member" : "; you may mention only members you may hand work to, and whoever asked you"}. Set \`reply\` to the id shown in front of the message you answer (such as #m4f2a9c) instead of quoting it.`,
+    `- To tell members something (a question, a blocker, or finished work for the next step in the workflow), call the team_send tool: @name each member who should get it${input.isDeputy ? ", or @all for every member. That only tells them: work you want done, also stopped work to go on with, goes out as a task for each member" : "; you may mention only members you may hand work to, and whoever asked you"}. Set \`reply\` to the id shown in front of the message you answer (such as #m4f2a9c) instead of quoting it.`,
     "- Team work lives on the team's board, never in project tasks or issues: do not use project task or issue tools for it. Work handed out with team_send becomes a card by itself. A card already waiting in To do goes out with team_send `tasks: [{ card: N, to: name }]`, all the cards handed out now in one call; each member gets the card's text and your message.",
     "- Every task is a card on the team's board (card #N in your task list). To hand on, retry or review the work of a card, name it in the task as `card #N`: one member holds a card at a time. Work several members do side by side, such as variants of one thing, is a card each; never name one card for all of them.",
     "- The board follows the chat: finished work you hand with `card #N` to someone who checks it (such as a reviewer) moves the card to Checking. A reviewer approves by answering without handing it on (the card is Done), or sends it back by handing `card #N` to whoever did it, with what to fix (Working again).",

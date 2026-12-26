@@ -1,0 +1,152 @@
+use pretty_assertions::assert_eq;
+
+use super::*;
+
+/// The frame rate. NOT DONE: `bitsPerSecond` (2_500_000 for 30 fps, 3_072_000 for 60 fps at
+/// 1280x800) is computed inside `ServerBrowserPage.recordingEncoderScript`, which is not ported;
+/// `FakeOperations::recording_encoder_script` only receives the frame rate.
+#[tokio::test]
+async fn agent_recordings_encode_at_the_last_reported_frame_rate() {
+    for (reports, frame_rate) in [
+        (vec![], "30"),
+        (vec![Some(30)], "30"),
+        (vec![Some(60)], "60"),
+        (vec![Some(60), None], "60"),
+        (vec![Some(60), Some(30)], "30"),
+    ] {
+        in_time(async {
+            let (harness, tab_id) = Harness::ready().await;
+            let reporter = harness.browser.profile_reporter();
+            for recording_frame_rate in reports {
+                let report = reporter.report(PreviewReportProfilesInput {
+                    profiles: Vec::new(),
+                    default_profile_id: "default".to_owned(),
+                    recording_frame_rate,
+                });
+                report.await;
+            }
+            harness.start_recording(&tab_id).await;
+            assert_eq!(harness.world.state().encoder_frame_rates, [frame_rate]);
+        })
+        .await;
+    }
+}
+
+impl Harness {
+    async fn start_recording(&self, tab_id: &str) {
+        let start = self.call(Operation::RecordingStart, json!({}));
+        start.tab(tab_id).ok().await;
+    }
+
+    fn stop_recording(&self, tab_id: &str) -> Call {
+        self.call(Operation::RecordingStop, json!({})).tab(tab_id)
+    }
+}
+
+/// The session whose screencast feeds the recording.
+fn recording_session(context: &FakeContext) -> Arc<FakeSession> {
+    (0..)
+        .map(|index| context.session(index))
+        .find(|session| !session.calls_of("Page.startScreencast").is_empty())
+        .expect("a recording session")
+}
+
+// Chrome stops sending screencast frames while too many are unacked.
+#[tokio::test]
+async fn recordings_ack_screencast_frames_without_waiting_for_the_encoder_to_decode_them() {
+    in_time(async {
+        let (harness, tab_id) = Harness::ready().await;
+        harness.start_recording(&tab_id).await;
+        let session = recording_session(&harness.world.context(0));
+        let gate = Deferred::new();
+        harness.world.state().decode_gate = Some(Arc::clone(&gate));
+        for session_id in [1, 2, 3] {
+            let data = base64(format!("frame {session_id}").as_bytes());
+            session.emit(
+                "Page.screencastFrame",
+                json!({
+                    "data": data,
+                    "sessionId": session_id,
+                    "metadata": { "deviceWidth": 1280 },
+                }),
+            );
+        }
+        until(|| session.calls_of("Page.screencastFrameAck").len() == 3).await;
+        gate.resolve(());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn saves_a_large_recording_as_a_binary_download_and_removes_its_staged_file() {
+    for truncated in [false, true] {
+        in_time(async {
+            let (harness, tab_id) = Harness::ready().await;
+            let bytes: usize = 8 * 1024 * 1024;
+            harness.world.state().encoder = EncoderScript::Download {
+                bytes: bytes as u64,
+                payload: vec![0x5a; bytes - usize::from(truncated)],
+            };
+            harness.start_recording(&tab_id).await;
+            let stopped = harness.stop_recording(&tab_id).run().await;
+            if truncated {
+                let error = stopped.expect_err("a truncated transfer fails");
+                assert_eq!(error.tag, Tag::PreviewAutomationExecutionError);
+            } else {
+                let artifact = stopped.expect("the recording is saved");
+                assert_eq!(artifact["sizeBytes"], bytes);
+                let path = artifact["path"].as_str().expect("a path");
+                let saved = std::fs::read(path).expect("the recording");
+                assert!(saved == vec![0x5a; bytes]);
+            }
+            let attachments = harness.dir.join("userdata/attachments");
+            let staged = harness
+                .world
+                .state()
+                .recording_download_save_paths
+                .pop()
+                .expect("a staged path");
+            assert!(staged.starts_with(&attachments), "{staged:?}");
+            assert_eq!(
+                staged.extension().and_then(|extension| extension.to_str()),
+                Some("partial"),
+                "{staged:?}"
+            );
+            assert!(!staged.exists(), "{staged:?}");
+            let kept = std::fs::read_dir(attachments).expect("the folder").count();
+            assert_eq!(kept, usize::from(!truncated));
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn saves_the_last_page_state_when_stopping_a_recording() {
+    for (refresh_fails, expected) in [(false, "final frame"), (true, "frame")] {
+        in_time(async {
+            let (harness, tab_id) = Harness::ready().await;
+            harness.start_recording(&tab_id).await;
+            harness
+                .world
+                .context(0)
+                .session(0)
+                .on_send(move |method, _| {
+                    (method == "Page.captureScreenshot").then(|| {
+                        async move {
+                            if refresh_fails {
+                                Err("Page cannot capture a frame".to_owned())
+                            } else {
+                                Ok(json!({ "data": base64(b"final frame") }))
+                            }
+                        }
+                        .boxed()
+                    })
+                });
+            let artifact = harness.stop_recording(&tab_id).ok().await;
+            let path = artifact["path"].as_str().expect("a path");
+            let saved = std::fs::read_to_string(path).expect("the recording");
+            assert_eq!(saved, expected);
+        })
+        .await;
+    }
+}

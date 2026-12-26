@@ -36,6 +36,8 @@ pub mod pull_request_watch;
 pub mod queued_run_order;
 pub mod resource_cleanup_service;
 pub mod restart_background_note;
+pub mod run_execution_service;
+pub mod run_finalization_service;
 pub mod run_interrupt_result;
 pub mod run_output;
 pub mod runtime_policy;

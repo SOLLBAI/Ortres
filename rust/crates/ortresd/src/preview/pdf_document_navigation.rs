@@ -219,7 +219,7 @@ async fn handle_request_paused<C: CdpSession + ?Sized>(
 }
 
 /// `installPdfDocumentNavigation`.
-pub async fn install_pdf_document_navigation<C: CdpSession + 'static>(
+pub async fn install_pdf_document_navigation<C: CdpSession + ?Sized + 'static>(
     cdp: Arc<C>,
 ) -> Result<(), String> {
     let native_viewer = cdp

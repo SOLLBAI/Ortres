@@ -4,6 +4,8 @@
 
 use serde_json::{Map, Value};
 
+use crate::auth_server_secret_store::{SecretStoreError, ServerSecretStore};
+
 pub const CLOUD_MINT_PUBLIC_KEY: &str = "cloud-mint-ed25519-public-key";
 pub const CLOUD_ENDPOINT_RUNTIME_CONFIG: &str = "cloud-endpoint-runtime-config";
 pub const CLOUD_ENDPOINT_CONFIRMED_ORIGIN: &str = "cloud-endpoint-confirmed-origin";
@@ -133,6 +135,33 @@ pub fn decode_confirmed_origin(json: &str) -> Option<ManagedEndpointConfirmedOri
 /// `isAgentActivityPublishingEnabledValue`.
 pub fn is_agent_activity_publishing_enabled_value(value: Option<&str>) -> bool {
     value == Some("true")
+}
+
+/// `readAgentActivityPublishingActive`: false when a secret cannot be read.
+///
+/// Mirrors the per-publish gate in AgentAwarenessRelay, so the descriptor capability never
+/// advertises publishing that the publisher would skip.
+pub fn read_agent_activity_publishing_active(secrets: &ServerSecretStore) -> bool {
+    let read_secret_string = |name: &str| -> Result<Option<String>, SecretStoreError> {
+        Ok(secrets.get(name)?.map(|bytes| {
+            // `new TextDecoder().decode` replaces invalid bytes and drops a leading BOM.
+            let text = String::from_utf8_lossy(&bytes);
+            text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned()
+        }))
+    };
+    let read = || {
+        let enabled = read_secret_string(PUBLISH_AGENT_ACTIVITY_SECRET)?;
+        let url = read_secret_string(RELAY_URL_SECRET)?;
+        let environment_credential = read_secret_string(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)?;
+        // Match the publisher, which treats empty strings as unconfigured.
+        let configured = |value: Option<String>| value.is_some_and(|value| !value.is_empty());
+        Ok::<_, SecretStoreError>(
+            is_agent_activity_publishing_enabled_value(enabled.as_deref())
+                && configured(url)
+                && configured(environment_credential),
+        )
+    };
+    read().unwrap_or(false)
 }
 
 #[cfg(test)]
