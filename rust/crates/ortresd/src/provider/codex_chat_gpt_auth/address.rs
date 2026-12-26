@@ -18,7 +18,7 @@ use ortres_provider::provider_core::server_provider_auth_flow::{
     ProviderAuthInteraction, ProviderAuthMethod, ProviderAuthMethodType, ProviderAuthScope,
     ProviderAuthState, ProviderSetupError, make,
 };
-use ortres_provider::provider_core::server_snapshot_probe::{Sleep, timeout_option};
+use ortres_provider::provider_core::server_snapshot_probe::timeout_option;
 use ortres_shared::codex_auth_handoff::codex_callback_url;
 use ortres_shared::js_text::is_js_space;
 use reqwest::Url;
