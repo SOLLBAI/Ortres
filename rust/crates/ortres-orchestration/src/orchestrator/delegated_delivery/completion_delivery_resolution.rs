@@ -28,7 +28,7 @@ fn run_event(command: &Value, event_type: &str, run: &Value, payload: Value, now
 
 impl Orchestrator {
     /// `dispatchDelegatedTaskCompletionDeliveryResolution`: the parent read a task's result, or
-    /// drops it. Answers the parent run whose wake has to be offered again.
+    /// drops it. Answers the run whose row changes only in its `delegatedCompletion`.
     pub(crate) async fn dispatch_delegated_task_completion_delivery_resolution(
         &self,
         command: &Value,

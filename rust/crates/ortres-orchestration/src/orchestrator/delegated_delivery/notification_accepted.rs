@@ -2,8 +2,8 @@ use crate::orchestrator::delegated_delivery::accept::AcceptDelegatedCompletionDe
 use crate::orchestrator::prelude::*;
 
 impl Orchestrator {
-    /// `dispatchNotificationAccepted`: the provider took the message. Answers the parent run whose
-    /// next wake has to be offered.
+    /// `dispatchNotificationAccepted`: the provider took the message. Answers the run whose
+    /// row changes only in its `delegatedCompletion`.
     pub(crate) async fn dispatch_notification_accepted(
         &self,
         command: &Value,

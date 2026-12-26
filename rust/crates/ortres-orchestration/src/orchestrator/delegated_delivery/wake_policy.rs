@@ -7,7 +7,8 @@ use crate::orchestrator::prelude::*;
 impl Orchestrator {
     /// `dispatchDelegatedTaskWakePolicy`: after blocking waits time out, enable later completions
     /// to wake the parent. Runs under the parent's lock, which finalization shares, so that
-    /// full-row writes are serialized. Answers the parent run whose wake has to be offered.
+    /// full-row writes are serialized. Answers the run whose row changes only
+    /// in its `delegatedCompletion`.
     pub(crate) async fn dispatch_delegated_task_wake_policy(
         &self,
         command: &Value,
