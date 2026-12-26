@@ -659,8 +659,9 @@ impl ProviderTurnControlServiceV2 {
             if ended(context.provider_turn) && ended(context.attempt) {
                 return Ok(());
             }
-            // Lets detached ingestion run; it does not advance a test clock.
-            tokio::task::yield_now().await;
+            // Ingestion commits on another thread; yielding would spend every read before it
+            // does. Not the injected clock, which tests hold still.
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
         Err(call.refused(format!(
             "Provider turn {} did not terminalize before restart.",

@@ -2,6 +2,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures::channel::mpsc;
 use ortres_provider::provider_adapter_input::ProviderAdapterV2AppContextEntry;
@@ -526,7 +527,7 @@ async fn a_released_session_counts_as_stopped_except_for_a_subagent() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_restart_gives_up_on_a_turn_that_never_ends() {
     let harness = Harness::new(context(OLD), FakeRuntime::default());
     let error = harness
@@ -576,4 +577,28 @@ async fn passes_model_and_title_changes_only_to_the_live_session_they_name() {
         .await
         .unwrap();
     assert_eq!(harness.runtime().titles.lock().unwrap()[0].title, "Renamed");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_restart_waits_for_a_turn_that_ends_well_after_the_stop() {
+    let slot: Arc<Mutex<Option<Arc<Projections>>>> = Arc::default();
+    let ingest = slot.clone();
+    let runtime = FakeRuntime {
+        on_interrupt: Some(Box::new(move |_| {
+            let projections = ingest.lock().unwrap().clone().unwrap();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                projections.set_status("interrupted");
+            });
+            Box::pin(async { Ok(()) })
+        })),
+        ..FakeRuntime::default()
+    };
+    let harness = Harness::new(context(OLD), runtime);
+    *slot.lock().unwrap() = Some(harness.projections.clone());
+    harness
+        .service()
+        .interrupt_and_await_terminal(restart_input(REPLACEMENT))
+        .await
+        .unwrap();
 }

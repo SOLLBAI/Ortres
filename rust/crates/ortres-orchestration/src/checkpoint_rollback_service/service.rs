@@ -38,7 +38,7 @@ use super::{
 };
 use crate::checkpoint_restore_safety::{
     CheckpointContext, ProviderSession, RestoreSafetyStores, ShellSnapshot, ThreadRecords,
-    ThreadRecordsFilter, is_checkpoint_restore_isolated,
+    ThreadRecordsFilter, is_checkpoint_restore_isolated, resolve_path,
 };
 use crate::checkpoint_restore_stores::RestoreSafetyStoreError;
 use crate::event_sink::EventSinkWriteError;
@@ -189,6 +189,8 @@ pub trait RollbackCheckpoints: Send + Sync {
 /// The members of `GitWorkflowService` a rollback uses.
 pub trait RollbackGit: Send + Sync {
     fn prune_worktrees(&self, cwd: String) -> Called<'_, ()>;
+    /// Dropping the future must kill and reap the Git child first: the rollback then puts the
+    /// folder it set aside back where the checkout was being written.
     fn create_worktree(&self, cwd: String, ref_name: String, path: String) -> Called<'_, ()>;
 }
 
@@ -302,7 +304,7 @@ impl CheckpointRollbackServiceV2 {
             return execute(input, services).await;
         };
         // Storage cleanup removes worktrees under the same lease.
-        let worktree_path = std::path::absolute(worktree_path)
+        let worktree_path = resolve_path(worktree_path)
             .map_err(|error| failed(input, error.into()))?
             .to_string_lossy()
             .into_owned();
@@ -593,9 +595,14 @@ impl RollbackServices {
         // put it back. Both calls are renames.
         let mut aside = SetAside::open(worktree_path).map_err(RollbackCause::from)?;
         let recreated = recreate.await;
-        // The folder can be large. An interrupt here leaves the blocking task to finish.
-        let succeeded = recreated.is_ok();
-        let _ = tokio::task::spawn_blocking(move || aside.settle(succeeded)).await;
+        if recreated.is_ok() {
+            // The folder can be large, and removing it changes nothing in the worktree.
+            let _ = tokio::task::spawn_blocking(move || aside.settle(true)).await;
+        } else {
+            // Not on the blocking pool: an interrupt would free the lease and the reservation
+            // while the folders are still moving.
+            aside.settle(false);
+        }
         recreated.map_err(RollbackCause::Service)?;
         Ok(())
     }

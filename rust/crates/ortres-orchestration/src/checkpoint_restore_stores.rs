@@ -8,7 +8,7 @@ use ortres_store::checkpoint_context::get_checkpoint_context;
 use ortres_store::control_reads::ControlReadError;
 use ortres_store::control_reads::contexts::get_thread_provider_context;
 use ortres_store::project_store::{ProjectStoreV2Error, get_project};
-use ortres_store::shell_snapshot::get_shell_snapshot;
+use ortres_store::shell_snapshot::read_shell_snapshot;
 use ortres_store::shell_thread_rows::ShellRowOptions;
 use ortres_store::thread_records::records::get_thread_records;
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
@@ -108,8 +108,9 @@ impl RestoreSafetyStores for SqlClient {
 
     async fn get_shell_snapshot(&self) -> Result<ShellSnapshot, Self::Error> {
         let snapshot = self
-            .read(|connection| get_shell_snapshot(connection, &ShellRowOptions::default()))
+            .read(|connection| read_shell_snapshot(connection, &ShellRowOptions::default()))
             .await
+            .and_then(|read| read.decode_ignoring_pull_requests())
             .ok_or(RestoreSafetyStoreError::ShellSnapshot)?;
         let shells = |key: &str| {
             (snapshot[key].as_array().into_iter().flatten())

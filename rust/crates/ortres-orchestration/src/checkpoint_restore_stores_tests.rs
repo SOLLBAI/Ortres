@@ -257,6 +257,25 @@ async fn reads_every_folder_another_thread_can_write_in_from_the_database() {
 }
 
 #[tokio::test]
+async fn a_thread_with_only_a_legacy_pull_request_link_does_not_block_every_restore() {
+    let linked = isolated_beside(|connection, folder, _| {
+        thread(connection, "other", Some(&folder.child("elsewhere")));
+        connection
+            .execute_batch(
+                "UPDATE orchestration_v2_projection_threads
+                   SET payload_json = json_set(
+                     json_remove(payload_json, '$.pullRequests'),
+                     '$.linkedPullRequest',
+                     json('{\"projectId\":\"project\",\"repository\":\"acme/app\",\"number\":1,\"url\":\"https://github.com/acme/app/pull/1\"}')
+                   )
+                   WHERE thread_id = 'other'",
+            )
+            .unwrap();
+    });
+    assert!(linked.await);
+}
+
+#[tokio::test]
 async fn a_thread_without_a_worktree_works_in_its_projects_root() {
     let folder = Folder::new();
     let worktree = folder.child("project/worktree");

@@ -368,9 +368,17 @@ fn nullable(value: &Option<String>) -> Value {
 /// `shellFromState`, encoded with `OrchestrationV2ThreadShell`: keys in the schema's order.
 /// `None` when the thread holds only a legacy `linkedPullRequest`, which
 /// `thread_pull_requests_of` does not turn into a link.
-fn shell_from_state(state: &ShellThreadState, visible_item_count: i64) -> Option<Value> {
+fn shell_from_state(
+    state: &ShellThreadState,
+    visible_item_count: i64,
+    legacy: LegacyLink,
+) -> Option<Value> {
     let thread = &state.thread;
-    let pull_requests = thread_pull_requests_of(thread)?;
+    let pull_requests = match (thread_pull_requests_of(thread), legacy) {
+        (Some(pull_requests), _) => pull_requests,
+        (None, LegacyLink::Omit) => Value::Array(Vec::new()),
+        (None, LegacyLink::Refuse) => return None,
+    };
     let latest = &state.latest;
     let field = |key: &str| thread.get(key).cloned().unwrap_or(Value::Null);
     let or_null = |key: &str| match thread.get(key) {
@@ -567,6 +575,14 @@ fn count_states(states: &[ShellThreadState]) -> HashMap<String, VisibleCountStat
         .collect()
 }
 
+/// What to do with a thread that holds only a legacy `linkedPullRequest`, which
+/// `thread_pull_requests_of` does not turn into a link.
+#[derive(Clone, Copy)]
+enum LegacyLink {
+    Refuse,
+    Omit,
+}
+
 /// The rows of one snapshot, read and not yet decoded.
 pub struct ShellSnapshotRead {
     target_ids: HashSet<String>,
@@ -578,6 +594,16 @@ impl ShellSnapshotRead {
     /// `decodeShellSnapshot`: the `OrchestrationV2ThreadShellSnapshot` JSON, or `None` when a
     /// stored payload does not decode (Node fails the read then).
     pub fn decode(self) -> Option<Value> {
+        self.decode_with(LegacyLink::Refuse)
+    }
+
+    /// [`decode`](Self::decode) for a reader that ignores pull requests: a thread that holds only
+    /// the legacy `linkedPullRequest` gets an empty `pullRequests` instead of failing the read.
+    pub fn decode_ignoring_pull_requests(self) -> Option<Value> {
+        self.decode_with(LegacyLink::Omit)
+    }
+
+    fn decode_with(self, legacy: LegacyLink) -> Option<Value> {
         let states = decode_states(&self.rows)?;
         let counts = count_states(&states);
         let mut threads = Vec::new();
@@ -586,7 +612,8 @@ impl ShellSnapshotRead {
             .iter()
             .filter(|state| self.target_ids.contains(&state.thread_id))
         {
-            let shell = shell_from_state(state, visible_item_count(&state.thread_id, &counts))?;
+            let visible = visible_item_count(&state.thread_id, &counts);
+            let shell = shell_from_state(state, visible, legacy)?;
             if shell.get("archivedAt").is_none_or(Value::is_null) {
                 threads.push(shell);
             } else {
@@ -730,7 +757,10 @@ pub fn get_thread_shell(connection: &Connection, thread_id: &str) -> Option<Opti
     let counts = count_states(&states);
     match states.iter().find(|state| state.thread_id == thread_id) {
         None => Some(None),
-        Some(state) => shell_from_state(state, visible_item_count(thread_id, &counts)).map(Some),
+        Some(state) => {
+            let visible = visible_item_count(thread_id, &counts);
+            shell_from_state(state, visible, LegacyLink::Refuse).map(Some)
+        }
     }
 }
 

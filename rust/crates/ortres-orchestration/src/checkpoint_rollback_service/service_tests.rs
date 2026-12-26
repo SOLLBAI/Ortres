@@ -15,6 +15,7 @@ use ortres_store::project_store::apply_project_event;
 use ortres_store::projection_apply::ProjectionWriter;
 use pretty_assertions::assert_eq;
 use rusqlite::Connection;
+use tokio::sync::Notify;
 
 use super::*;
 use crate::checkpoint_restore_safety::SHARED_WORKSPACE_RESTORE_MESSAGE;
@@ -63,6 +64,8 @@ struct Config {
     unmanaged: bool,
     create_fails: bool,
     create_hangs: bool,
+    /// Holds the only blocking thread from the moment the checkout fails.
+    create_occupies_pool: Option<std::sync::mpsc::Receiver<()>>,
 }
 
 #[derive(Default)]
@@ -72,6 +75,9 @@ struct Fakes {
     restored: Mutex<Vec<(String, i64)>>,
     deleted_refs: Mutex<Vec<String>>,
     discarded: Mutex<Vec<i64>>,
+    /// The folder each lease and reservation was taken for.
+    locked: Mutex<Vec<String>>,
+    restored_scopes: Mutex<Vec<String>>,
     events: Mutex<Vec<Value>>,
     lease: tokio::sync::Mutex<()>,
 }
@@ -97,8 +103,10 @@ impl RollbackCheckpoints for Fakes {
         Box::pin(async move { repositories })
     }
 
-    fn restore(&self, targets: Vec<(Value, Value)>, _: Vec<Value>) -> Called<'_, ()> {
+    fn restore(&self, targets: Vec<(Value, Value)>, scopes: Vec<Value>) -> Called<'_, ()> {
         self.call("files");
+        let scopes = scopes.iter().map(|scope| text(&scope["id"]));
+        self.restored_scopes.lock().unwrap().extend(scopes);
         let error = self.config.lock().unwrap().restore_error.clone();
         self.restored
             .lock()
@@ -140,7 +148,10 @@ impl RollbackGit for Fakes {
     fn create_worktree(&self, _: String, ref_name: String, path: String) -> Called<'_, ()> {
         assert_eq!(ref_name, BRANCH);
         self.call("create");
-        let config = self.config.lock().unwrap();
+        let mut config = self.config.lock().unwrap();
+        if let Some(release) = config.create_occupies_pool.take() {
+            tokio::task::spawn_blocking(move || release.recv());
+        }
         let (fails, hangs) = (config.create_fails, config.create_hangs);
         Box::pin(async move {
             // A task folder's checkout is made up, and nothing looks at it.
@@ -179,7 +190,8 @@ impl RollbackTaskFolders for Fakes {
 }
 
 impl RollbackWorkspace for Fakes {
-    fn with_workspace_lease<'a>(&'a self, _: &'a str, effect: Rollback<'a>) -> Rollback<'a> {
+    fn with_workspace_lease<'a>(&'a self, cwd: &'a str, effect: Rollback<'a>) -> Rollback<'a> {
+        self.locked.lock().unwrap().push(cwd.to_owned());
         Box::pin(async move {
             let _lease = self.lease.lock().await;
             self.call("lease");
@@ -191,9 +203,10 @@ impl RollbackWorkspace for Fakes {
 
     fn with_checkpoint_restore_reservation<'a>(
         &'a self,
-        _: &'a str,
+        cwd: &'a str,
         effect: Rollback<'a>,
     ) -> Rollback<'a> {
+        self.locked.lock().unwrap().push(cwd.to_owned());
         Box::pin(async move {
             self.call("reserve");
             let done = effect.await;
@@ -720,6 +733,13 @@ async fn rolls_back_later_terminal_runs_despite_obsolete_unrelated_payloads() {
     let repository = "SELECT status FROM orchestration_v2_projection_checkpoints
          WHERE scope_id = 'history-repository' ORDER BY ordinal_within_scope";
     assert_eq!(world.texts(repository).await, ["ready", "stale"]);
+    assert_eq!(*world.fakes.restored_scopes.lock().unwrap(), [SCOPE]);
+    let worktree = path_text(&world.worktree);
+    // The reservation, then the lease.
+    assert_eq!(
+        *world.fakes.locked.lock().unwrap(),
+        [worktree.clone(), worktree]
+    );
     assert_eq!(
         world.fakes.calls(),
         [
@@ -1007,6 +1027,10 @@ async fn restores_each_repository_to_how_it_was_before_the_turn() {
         *world.fakes.restored.lock().unwrap(),
         [(REPOSITORY.to_owned(), 2)]
     );
+    assert_eq!(
+        *world.fakes.restored_scopes.lock().unwrap(),
+        [SCOPE, REPOSITORY]
+    );
     let calls = world.fakes.calls();
     assert_eq!(&calls[2..5], ["restore folder", "prune", "create"]);
 }
@@ -1142,4 +1166,85 @@ fn a_mode_above_the_ceiling_keeps_its_own_message() {
     };
     let error = failed(&input(0), RollbackCause::Policy(above.clone()));
     assert_eq!(rollback_failure_client_message(&error), above.to_string());
+}
+
+#[tokio::test]
+async fn locks_the_worktree_under_its_resolved_path() {
+    let world = world();
+    let roundabout = path_text(&world.worktree.join("..").join("feature"));
+    world
+        .sql
+        .run(|connection| {
+            connection
+                .execute(
+                    "UPDATE orchestration_v2_projection_threads
+                       SET payload_json = json_set(payload_json, '$.worktreePath', ?1)",
+                    [&roundabout],
+                )
+                .unwrap()
+        })
+        .await;
+    // The session stand-in expects the stored path, so stop before it.
+    world.fakes.config.lock().unwrap().task_folder = Some(task_folder(true));
+    world.rewind(2).await.unwrap_err();
+    let worktree = path_text(&world.worktree);
+    assert_eq!(
+        *world.fakes.locked.lock().unwrap(),
+        [worktree.clone(), worktree]
+    );
+}
+
+#[test]
+fn puts_a_leftover_folder_back_before_the_lease_can_be_dropped() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let world = world();
+        leftover(&world);
+        let (release, held) = std::sync::mpsc::channel();
+        {
+            let mut config = world.fakes.config.lock().unwrap();
+            config.create_fails = true;
+            config.create_occupies_pool = Some(held);
+        }
+        {
+            let mut rewind = std::pin::pin!(world.rewind(2));
+            let created = || (world.fakes.calls.lock().unwrap()).contains(&"create".to_owned());
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !created() && Instant::now() < deadline {
+                let _ = poll!(rewind.as_mut());
+                tokio::task::yield_now().await;
+            }
+            assert!(created());
+            // Dropped here, as an interrupt would.
+        }
+        let restored = std::fs::read_to_string(world.worktree.join("unsaved.txt"));
+        release.send(()).unwrap();
+        assert_eq!(restored.ok().as_deref(), Some("keep"));
+    });
+}
+
+#[tokio::test]
+async fn writes_the_rollback_under_the_thread_lock() {
+    let world = world();
+    let commands = Arc::clone(&world.service.services.thread_commands);
+    let release = Notify::new();
+    let mut holder = std::pin::pin!(commands.with_lock(THREAD.to_owned(), release.notified()));
+    assert!(poll!(holder.as_mut()).is_pending());
+    let mut rewind = std::pin::pin!(world.rewind(2));
+    let restored = || (world.fakes.calls.lock().unwrap()).contains(&"files".to_owned());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !restored() && Instant::now() < deadline {
+        assert!(poll!(rewind.as_mut()).is_pending());
+        tokio::task::yield_now().await;
+    }
+    assert!(restored());
+    assert!(world.fakes.events.lock().unwrap().is_empty());
+    release.notify_one();
+    let ((), rewound) = tokio::join!(holder, rewind);
+    rewound.unwrap();
+    assert!(!world.fakes.events.lock().unwrap().is_empty());
 }
