@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use crate::context_handoff_service::make_context_handoff_service::ContextHandoffIds;
 use crate::event_sink::write_effect::WriteCause;
 use crate::orchestrator::OrchestratorIds;
-use crate::orchestrator::helpers::{list, text};
+use crate::orchestrator::helpers::{list, spread, text};
 use crate::orchestrator::recorded::counted_ids::CountedIds;
 use crate::orchestrator::services::{
     CheckpointRestoreSafety, LiveSession, LiveSessions, OutputSchemas, TaskFolders,
@@ -167,7 +167,8 @@ impl ProviderAdapterRegistryV2 for WorldAdapters {
 }
 
 /// `ProviderSessionManagerV2.get`, by session id. A state is `{ instanceId, appliesModelSelection?,
-/// backgroundWork? }`, where `backgroundWork` names the provider threads that have some.
+/// backgroundWork?, turns? }`, where `backgroundWork` names the provider threads that have some and
+/// `turns` replaces some of the provider's `capabilities.turns`.
 #[derive(Default)]
 pub struct WorldSessions(Mutex<HashMap<String, Value>>);
 
@@ -191,10 +192,14 @@ impl LiveSessions for WorldSessions {
         let state = self.0.lock().unwrap().get(provider_session_id).cloned();
         let session = state.map(|state| {
             let provider = provider(text(&state, "instanceId").unwrap()).unwrap();
+            let mut capabilities = provider["capabilities"].clone();
+            if let Some(turns) = state.get("turns") {
+                capabilities["turns"] = spread(&capabilities["turns"], turns.clone());
+            }
             Arc::new(WorldSession {
                 id: provider_session_id.to_owned(),
                 provider,
-                session: json!({ "capabilities": provider["capabilities"] }),
+                session: json!({ "capabilities": capabilities }),
                 state,
             }) as LiveSession
         });

@@ -490,6 +490,8 @@ async fn keeps_a_snooze_when_a_live_question_is_cancelled_or_an_approval_is_answ
     for (kind, decision, status) in [
         ("user_input", "cancel", "cancelled"),
         ("command", "accept", "completed"),
+        ("command", "acceptForSession", "completed"),
+        ("command", "acceptAlways", "completed"),
     ] {
         let world = idle().await;
         let snoozed = json!({
@@ -519,12 +521,25 @@ async fn keeps_a_snooze_when_a_live_question_is_cancelled_or_an_approval_is_answ
     }
 }
 
-#[tokio::test]
-async fn refuses_a_limited_callers_answer_to_a_turn_started_above_its_limit() {
+/// A turn of thread `a` that asks for the approval `question`, and the thread's mode lowered since.
+/// The `startedModes` of the turn's attempt are null for one from before they were stored.
+async fn asked_by_a_turn(started_modes: Value) -> World {
     let world = idle().await;
     world.dispatch(&message("a", "1", json!({}))).await.unwrap();
     world.attached("a", 1, json!({})).await;
     let run = world.running("a", 1).await;
+    if !started_modes.is_null() {
+        let attempt_id = text(&run, "activeAttemptId").unwrap();
+        let attempt = stored(&world, "attempts", attempt_id).await;
+        let event = json!({
+            "type": "run-attempt.updated",
+            "threadId": "a",
+            "runId": run["id"],
+            "nodeId": run["rootNodeId"],
+            "payload": spread(&attempt, json!({"startedModes": started_modes})),
+        });
+        world.write(vec![event]).await;
+    }
     attach(&world).await;
     let fields = json!({
         "nodeId": run["rootNodeId"],
@@ -533,22 +548,44 @@ async fn refuses_a_limited_callers_answer_to_a_turn_started_above_its_limit() {
     });
     request(&world, "question", fields).await;
     change_thread(&world, json!({"runtimeMode": "approval-required"})).await;
+    world
+}
 
+#[tokio::test]
+async fn refuses_a_limited_callers_answer_to_a_turn_started_above_its_limit() {
     let supervised = json!({"runtimeMode": "approval-required", "interactionMode": "default"});
-    let answer = respond("limited", "question", json!({"decision": "accept"}));
-    let refused = world.dispatch_limited(&supervised, &answer).await;
-    let OrchestratorError::ThreadAboveModeLimit { runtime_mode, .. } = refused.unwrap_err() else {
-        panic!("the turn that asked has full access");
-    };
-    assert_eq!(json!(runtime_mode), "full-access");
-    let pending = stored(&world, "runtimeRequests", "question").await;
-    assert_eq!(pending["status"], "pending");
-    assert_eq!(world.effects("answer:limited").await.len(), 0);
+    let full_access = json!({"runtimeMode": "full-access", "interactionMode": "default"});
+    for started_modes in [Value::Null, full_access] {
+        let world = asked_by_a_turn(started_modes).await;
+        let answer = respond("limited", "question", json!({"decision": "accept"}));
+        let refused = world.dispatch_limited(&supervised, &answer).await;
+        let OrchestratorError::ThreadAboveModeLimit { runtime_mode, .. } = refused.unwrap_err()
+        else {
+            panic!("the turn that asked has full access");
+        };
+        assert_eq!(json!(runtime_mode), "full-access");
+        let pending = stored(&world, "runtimeRequests", "question").await;
+        assert_eq!(pending["status"], "pending");
+        assert_eq!(world.effects("answer:limited").await.len(), 0);
 
-    let answer = respond("owner", "question", json!({"decision": "accept"}));
-    world.dispatch(&answer).await.unwrap();
+        let answer = respond("owner", "question", json!({"decision": "accept"}));
+        world.dispatch(&answer).await.unwrap();
+        let resolved = stored(&world, "runtimeRequests", "question").await;
+        assert_eq!(resolved["status"], "resolved");
+    }
+}
+
+#[tokio::test]
+async fn a_limited_caller_answers_a_turn_that_started_within_its_limit() {
+    let supervised = json!({"runtimeMode": "approval-required", "interactionMode": "default"});
+    let world = asked_by_a_turn(supervised.clone()).await;
+    let answer = respond("limited", "question", json!({"decision": "accept"}));
+    world.dispatch_limited(&supervised, &answer).await.unwrap();
     let resolved = stored(&world, "runtimeRequests", "question").await;
     assert_eq!(resolved["status"], "resolved");
+    let delivered = requests(&world, "answer:limited").await;
+    assert_eq!(delivered.len(), 1);
+    assert_eq!(delivered[0]["decision"], "accept");
 }
 
 #[tokio::test]
@@ -655,6 +692,12 @@ async fn an_answer_goes_into_the_running_turn_only_when_its_provider_takes_input
         mode(&world).await,
         json!({"type": "steer_active", "targetRunId": run["id"]})
     );
+    let without_steering = json!({
+        "instanceId": "codex",
+        "turns": {"supportsActiveSteering": false},
+    });
+    world.sessions.set(&session_id, &without_steering);
+    assert_eq!(mode(&world).await, behind);
     world.sessions.set(&session_id, &Value::Null);
     assert_eq!(mode(&world).await, behind);
 }
