@@ -145,7 +145,7 @@ export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment[
   );
 
 /** The renamed launcher beside `t3.cmd`: `ortres` is the main command, `t3` stays as its alias. */
-export const aliasLauncherPath = (environment: DesktopEnvironment.DesktopEnvironment["Service"]) =>
+const aliasLauncherPath = (environment: DesktopEnvironment.DesktopEnvironment["Service"]) =>
   environment.path.join(
     environment.baseDir,
     "bin",
