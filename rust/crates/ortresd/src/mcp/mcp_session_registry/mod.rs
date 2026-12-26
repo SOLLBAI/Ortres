@@ -8,7 +8,6 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use futures::future::BoxFuture;
 use ortres_provider::provider_core::server_inference_gateway::{CredentialLease, ThreadOf};
 use ortres_provider::provider_failure::encode_uri_component;
 use ortres_provider::server_mcp_session::{InferenceGatewayCredential, McpProviderSessionConfig};
@@ -28,19 +27,40 @@ pub struct McpCredentialRequest {
     pub inference_server: Option<PinnedInferenceServer>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct PinnedInferenceServer {
     pub id: String,
     pub config: Value,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+impl std::fmt::Debug for PinnedInferenceServer {
+    /// Leaves out `config`, which holds the server's API key.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PinnedInferenceServer")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq)]
 pub struct InferenceCaller {
     pub server_id: String,
     pub pinned: Value,
     pub thread_id: Option<String>,
     pub provider_session_id: Option<String>,
     pub provider_instance_id: Option<String>,
+}
+
+impl std::fmt::Debug for InferenceCaller {
+    /// Leaves out `pinned`, which holds the server's API key.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InferenceCaller")
+            .field("server_id", &self.server_id)
+            .field("thread_id", &self.thread_id)
+            .field("provider_session_id", &self.provider_session_id)
+            .field("provider_instance_id", &self.provider_instance_id)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone)]
@@ -540,11 +560,10 @@ impl McpSessionRegistryShape for McpSessionRegistry {
             expires_at,
         });
         let inner = Arc::clone(&self.inner);
+        // Revoked here, not in the future: a dropped lease only spawns the future.
         let lease = CredentialLease::new(move || {
-            let future: BoxFuture<'static, ()> = Box::pin(async move {
-                let _ = lock(&inner.state).records.remove(&token_hash);
-            });
-            future
+            let _ = lock(&inner.state).records.remove(&token_hash);
+            Box::pin(std::future::ready(()))
         });
         (
             InferenceGatewayCredential {
@@ -574,24 +593,14 @@ impl McpSessionRegistryShape for McpSessionRegistry {
         }
         let inner = Arc::clone(&self.inner);
         CredentialLease::new(move || {
-            let release = Arc::clone(&thread_of);
-            let future: BoxFuture<'static, ()> = Box::pin(async move {
-                let mut sessions = lock(&inner.harness_sessions);
-                let mut empty = false;
-                if let Some(held) = sessions.get_mut(&instance) {
-                    if let Some(index) = held
-                        .iter()
-                        .position(|registered| Arc::ptr_eq(registered, &release))
-                    {
-                        let _ = held.remove(index);
-                    }
-                    empty = held.is_empty();
-                }
-                if empty {
+            let mut sessions = lock(&inner.harness_sessions);
+            if let Some(held) = sessions.get_mut(&instance) {
+                held.retain(|registered| !Arc::ptr_eq(registered, &thread_of));
+                if held.is_empty() {
                     let _ = sessions.remove(&instance);
                 }
-            });
-            future
+            }
+            Box::pin(std::future::ready(()))
         })
     }
 
@@ -600,13 +609,11 @@ impl McpSessionRegistryShape for McpSessionRegistry {
         provider_instance_id: &str,
         harness_session_id: &str,
     ) -> Option<String> {
-        let sessions = lock(&self.inner.harness_sessions);
-        for thread_of in sessions.get(provider_instance_id)? {
-            if let Some(thread_id) = thread_of(harness_session_id) {
-                return Some(thread_id);
-            }
-        }
-        None
+        let held = lock(&self.inner.harness_sessions)
+            .get(provider_instance_id)?
+            .clone();
+        held.iter()
+            .find_map(|thread_of| thread_of(harness_session_id))
     }
 
     fn touch(&self, thread_id: &str) {
@@ -657,16 +664,15 @@ pub fn make(
     *lock(&ACTIVE_MCP_SESSION_REGISTRY) = Some(registry.clone());
     let inner = Arc::clone(&registry.inner);
     let lease = CredentialLease::new(move || {
-        let future: BoxFuture<'static, ()> = Box::pin(async move {
-            let mut active = lock(&ACTIVE_MCP_SESSION_REGISTRY);
-            let matches = active
-                .as_ref()
-                .is_some_and(|registry| Arc::ptr_eq(&registry.inner, &inner));
-            if matches {
-                *active = None;
-            }
-        });
-        future
+        let mut active = lock(&ACTIVE_MCP_SESSION_REGISTRY);
+        if active
+            .as_ref()
+            .is_some_and(|registry| Arc::ptr_eq(&registry.inner, &inner))
+        {
+            *active = None;
+        }
+        drop(active);
+        Box::pin(std::future::ready(()))
     });
     (registry, lease)
 }
@@ -1200,6 +1206,42 @@ mod tests {
         instance_lease.release().await;
         assert!(registry.resolve_inference(&instance.token).is_none());
         drop(lingering_lease);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_lease_revokes_at_once() {
+        let (_, now) = fixed_clock(1_000.0);
+        let registry = make_registry(Some(now), fake_http_server(), 100.0);
+        let server = PinnedInferenceServer {
+            id: "rtx".to_owned(),
+            config: pinned(),
+        };
+        let (credential, lease) = registry.issue_background_inference(&server, None);
+        assert!(registry.resolve_inference(&credential.token).is_some());
+        drop(lease);
+        assert!(registry.resolve_inference(&credential.token).is_none());
+    }
+
+    #[test]
+    fn debug_output_leaves_out_the_inference_servers_key() {
+        let config = json!({ "baseUrl": "http://127.0.0.1:1", "apiKey": "sk-secret" });
+        let request = McpCredentialRequest {
+            inference_server: Some(PinnedInferenceServer {
+                id: "rtx".to_owned(),
+                config: config.clone(),
+            }),
+            ..McpCredentialRequest::default()
+        };
+        let caller = InferenceCaller {
+            server_id: "rtx".to_owned(),
+            pinned: config,
+            thread_id: None,
+            provider_session_id: None,
+            provider_instance_id: None,
+        };
+        let shown = format!("{request:?} {caller:?}");
+        assert!(shown.contains("rtx"), "{shown}");
+        assert!(!shown.contains("sk-secret"), "{shown}");
     }
 
     #[tokio::test]
