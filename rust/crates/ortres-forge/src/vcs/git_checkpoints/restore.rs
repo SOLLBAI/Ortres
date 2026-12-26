@@ -1,0 +1,1 @@
+//! `restoreCheckpoint`, `hasCheckpointRef` and `deleteCheckpointRefs`.
