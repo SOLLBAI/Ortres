@@ -2,8 +2,8 @@ name: Rust workspace
 
 # Builds, tests, lints and formats the rust/ Cargo workspace (ortresd and its crates).
 # The `rust` job in ci.yml covers only the standalone native/* crates.
-# Tests and the release build run at the same time, each on its own machine. macOS is in
-# rust-macos.yml.
+# The two halves of the tests and the release build run at the same time, each on its own machine:
+# one after the other they took 40 minutes on Windows. macOS is in rust-macos.yml.
 
 on:
   pull_request:
@@ -38,11 +38,19 @@ jobs:
           - os: ubuntu-24.04
             part: workspace
             lint: true
+            packages: --workspace --exclude ortresd --exclude ortres-types
+          - os: ubuntu-24.04
+            part: ortresd
+            packages: -p ortresd
           - os: ubuntu-24.04
             part: release
             scenarios: true
           - os: windows-latest
             part: workspace
+            packages: --workspace --exclude ortresd --exclude ortres-types
+          - os: windows-latest
+            part: ortresd
+            packages: -p ortresd
           - os: windows-latest
             part: release
     steps:
@@ -62,12 +70,14 @@ jobs:
           components: rustfmt, clippy
 
       # Only main saves: the caches of pull requests filled the repository's 10 GB, and GitHub then
-      # deletes the ones everybody uses. rust-branch-check.yml reads the one without a key.
+      # deletes the ones everybody uses. rust-branch-check.yml reads those of the tests. The quick
+      # release build of a pull request has other settings than main's and cannot use its cache.
       - name: Cache rust/target
+        if: ${{ matrix.part != 'release' || github.event_name != 'pull_request' }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
-          key: ${{ matrix.part == 'release' && 'release' || '' }}
+          key: ${{ matrix.part != 'workspace' && matrix.part || '' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check formatting
@@ -84,9 +94,9 @@ jobs:
       # Without this step Cargo builds ortresd and its unit tests at once, which
       # takes 14 GB. The Linux runner has 16 GB and was shut down.
       - name: Build unit tests
-        if: ${{ matrix.part == 'workspace' }}
+        if: ${{ matrix.part == 'ortresd' }}
         working-directory: rust
-        run: cargo test --locked --workspace --exclude ortres-types --bins --no-run
+        run: cargo test --locked ${{ matrix.packages }} --bins --no-run
 
       # ortres-types is generated code (~9 MB of Rust), split into features so
       # other crates compile only the part they use. Its one round-trip test
@@ -98,17 +108,27 @@ jobs:
       # and tests that compare a temp path with its canonical form fail. The
       # runner's own temp directory has no short-name segment.
       - name: Test
-        if: ${{ matrix.part == 'workspace' }}
+        if: ${{ matrix.part != 'release' }}
         working-directory: rust
         env:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
-        run: cargo test --locked --workspace --exclude ortres-types
+        run: cargo test --locked ${{ matrix.packages }}
 
+      # main builds with the settings we ship. A pull request leaves link-time optimization out, which
+      # alone takes five minutes: a fault that only shows with it is found on main.
       - name: Build ortresd (release)
         if: ${{ matrix.part == 'release' }}
         working-directory: rust
-        run: cargo build --locked --release -p ortresd
+        shell: bash
+        env:
+          QUICK: ${{ github.event_name == 'pull_request' && '1' || '' }}
+        run: |
+          if [ -n "$QUICK" ]; then
+            cargo build --locked --release -p ortresd --config 'profile.release.lto="off"' --config 'profile.release.codegen-units=16'
+          else
+            cargo build --locked --release -p ortresd
+          fi
 
       - name: Setup Vite+
         if: ${{ matrix.scenarios }}

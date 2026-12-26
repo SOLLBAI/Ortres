@@ -22,7 +22,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # rust-cache puts the job's id in its key: this one shares the cache that main saves.
+  # rust-cache puts the job's id in its key: this one shares the caches that main saves, the one of
+  # ortresd's tests under a key of its own.
   rust-workspace:
     name: Rust branch check (${{ matrix.check }})
     runs-on: ubuntu-24.04
@@ -54,6 +55,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
+          key: ${{ matrix.check == 'test' && (inputs.package == '' || inputs.package == 'ortresd') && 'ortresd' || '' }}
           save-if: false
 
       - name: Check formatting

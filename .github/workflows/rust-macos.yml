@@ -1,15 +1,10 @@
 name: Rust macOS
 
-# Builds ortresd on macOS. Its own workflow, because GitHub often has no macOS machine and cancels
-# the job after 15 minutes: only a finished run can be started again, and this one does not have to
-# wait for Windows. macOS minutes cost ten Linux minutes on this plan, so macOS only builds.
+# Builds ortresd on macOS once a change is on main. Pull requests do not wait for it: GitHub often has
+# no macOS machine and cancels the job after 15 minutes. A maintainer builds them on a Mac before the
+# merge and the pull request shows it as "macOS build".
 
 on:
-  pull_request:
-    paths:
-      - "rust/**"
-      - ".cargo/config.toml"
-      - ".github/workflows/rust-macos.yml"
   push:
     branches:
       - main
@@ -17,13 +12,10 @@ on:
       - "rust/**"
       - ".cargo/config.toml"
       - ".github/workflows/rust-macos.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: rust-macos-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   rust-workspace:
@@ -45,12 +37,10 @@ jobs:
         with:
           toolchain: stable
 
-      # Only main saves, as in rust-workspace.yml.
       - name: Cache rust/target
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
-          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build ortresd (release)
         working-directory: rust
