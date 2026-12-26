@@ -226,3 +226,102 @@ async fn archiving_ends_watches() {
     world.dispatch(&unarchive).await.unwrap();
     assert_eq!(watch_of(&world).await, Value::Null);
 }
+
+/// "watching a dismissed stack layer again keeps what its last watch told".
+#[tokio::test]
+async fn watching_a_dismissed_layer_again_keeps_what_was_told() {
+    let world = world().await;
+    let fields = json!({"url": URL, "source": "stack"});
+    let link = command("thread.pull-request.link", "link", fields);
+    world.dispatch(&link).await.unwrap();
+    world
+        .dispatch(&agent_watch("start", json!({})))
+        .await
+        .unwrap();
+    let started = watch_of(&world).await;
+    let told = json!({"headSha": "abc1234def", "passed": true, "passedChecks": ["lint"]});
+    let sync = record("told", &started, spread(&started, told));
+    world.dispatch(&sync).await.unwrap();
+    let unlink = command("thread.pull-request.unlink", "unlink", json!({}));
+    world.dispatch(&unlink).await.unwrap();
+
+    world
+        .dispatch(&agent_watch("again", json!({})))
+        .await
+        .unwrap();
+
+    let again = watch_of(&world).await;
+    assert_eq!(again["headSha"], "abc1234def");
+    assert_eq!(again["passed"], true);
+    let end = command(
+        "thread.pull-request.watch",
+        "end",
+        json!({"watching": false}),
+    );
+    world.dispatch(&end).await.unwrap();
+}
+
+/// "persists only the changed PR link and replays it without losing other links".
+#[tokio::test]
+async fn stores_only_the_link_a_sync_changed() {
+    let world = world().await;
+    let web_url = "https://github.com/pingdotgg/t3code/pull/2";
+    for number in [1, 2] {
+        let url = format!("https://github.com/pingdotgg/t3code/pull/{number}");
+        let mut fields = json!({"number": number, "url": url, "source": "manual"});
+        if number == 2 {
+            fields["repositoryWebUrl"] = json!(web_url);
+        }
+        let id = format!("link-{number}");
+        let link = command("thread.pull-request.link", &id, fields);
+        world.dispatch(&link).await.unwrap();
+    }
+    let watched = json!({
+        "url": "https://github.com/pingdotgg/t3code/pull/3",
+        "repositoryWebUrl": "https://github.com/pingdotgg/t3code/pull/3",
+        "source": "manual",
+    });
+    let new = json!({"number": 3, "link": watched});
+    world.dispatch(&watch("new", new)).await.unwrap();
+    let existing = json!({"number": 2});
+    world.dispatch(&watch("existing", existing)).await.unwrap();
+    let before = world.shell("a").await.unwrap()["pullRequests"].clone();
+
+    let snapshot = json!({
+        "state": "open",
+        "title": "Updated PR",
+        "headBranch": "feature/pr",
+        "baseBranch": "main",
+        "isDraft": false,
+        "updatedAt": null,
+        "syncedAt": "2026-10-13T12:00:00.000Z",
+    });
+    let stack = json!({
+        "kind": "native",
+        "id": "updated",
+        "number": 2,
+        "url": web_url,
+        "base": "main",
+        "layers": [],
+    });
+    let fields = json!({"number": 2, "snapshot": snapshot, "stack": stack});
+    let sync = command("thread.pull-request-link.sync", "sync", fields);
+    let result = world.dispatch(&sync).await.unwrap();
+
+    assert_eq!(
+        World::event_types(&result),
+        ["thread.pull-request-link-updated"]
+    );
+    let payload = &result.stored_events[0]["event"]["payload"];
+    assert_eq!(payload["number"], 2);
+    assert!(payload.get("pullRequests").is_none());
+    let after = world.shell("a").await.unwrap()["pullRequests"].clone();
+    assert_eq!(after.as_array().unwrap().len(), 3);
+    assert_eq!(after[0], before[0]);
+    assert_eq!(after[2], before[2]);
+    assert_eq!(after[1]["stack"]["id"], "updated");
+    assert_eq!(after[1]["repositoryWebUrl"], web_url);
+    for (key, value) in watched.as_object().unwrap() {
+        assert_eq!(&after[2][key], value, "{key}");
+    }
+}
