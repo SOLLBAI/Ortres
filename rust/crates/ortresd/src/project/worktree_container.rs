@@ -11,8 +11,9 @@ use ortres_shared::host_process;
 use ortres_shared::js_text::js_trim;
 
 use crate::project::repository_identity::{
-    GIT_MAX_OUTPUT_BYTES, GIT_TIMEOUT, ProcessInput, Run, git_env, process_runner,
+    GIT_MAX_OUTPUT_BYTES, GIT_TIMEOUT, ProcessInput, Run, process_runner,
 };
+use crate::vcs_process::git_env;
 use crate::workspace_paths::{path_is_absolute, path_relative, path_resolve};
 
 fn parse_gitfile_target(contents: &str) -> Option<String> {

@@ -2,27 +2,13 @@
 //! output matches Node's: the same executable (Node resolves it, see sidecar.ts),
 //! inherited repository selectors removed, `LANGUAGE=C`, and the server's git config.
 
+use std::io;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 
-/// Removed so git finds the repository from its working directory.
-const REPOSITORY_SELECTORS: &[&str] = &[
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_COMMON_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-];
-
-/// `SERVER_GIT_CONFIG` in VcsProcess.ts.
-const SERVER_GIT_CONFIG: &[(&str, &str)] = &[
-    ("safe.bareRepository", "explicit"),
-    ("maintenance.auto", "false"),
-    ("gc.auto", "0"),
-];
+use crate::vcs_process::{REPOSITORY_SELECTORS, SERVER_GIT_CONFIG};
 
 /// How long a run that is stopped has to end by itself. On SIGTERM git deletes the worktree it was
 /// making and gives its registration and locks up; killed before that, the registration stays
@@ -481,23 +467,12 @@ pub async fn exited(
     finished.ok().flatten()
 }
 
-fn spawn(
-    git: &str,
-    args: &[&str],
-    cwd: &str,
-    env: &[(&str, &str)],
-    piped_stdin: bool,
-) -> Option<Child> {
-    if std::env::vars_os().any(|(key, _)| {
-        key.to_str()
-            .is_some_and(|key| key.eq_ignore_ascii_case("GIT_CONFIG_COUNT"))
-    }) {
-        return None;
-    }
+/// `git <args>` with its output piped, in English and without the inherited repository selectors.
+/// The folder and the rest of the environment are for the caller to set.
+pub(crate) fn command(git: &str, args: &[&str], piped_stdin: bool) -> Command {
     let mut command = Command::new(git);
     command
         .args(args)
-        .current_dir(cwd)
         .stdin(if piped_stdin {
             Stdio::piped()
         } else {
@@ -506,19 +481,9 @@ fn spawn(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
-        .env("LANGUAGE", "C")
-        .env("GIT_CONFIG_COUNT", SERVER_GIT_CONFIG.len().to_string());
-    // Removed before the command's own env, which may set them, as Node spreads it.
+        .env("LANGUAGE", "C");
     for name in REPOSITORY_SELECTORS {
         command.env_remove(name);
-    }
-    for (key, value) in env {
-        command.env(key, value);
-    }
-    for (index, (key, value)) in SERVER_GIT_CONFIG.iter().enumerate() {
-        command
-            .env(format!("GIT_CONFIG_KEY_{index}"), key)
-            .env(format!("GIT_CONFIG_VALUE_{index}"), value);
     }
     // A group of its own makes what git started reachable: hooks, filters, other gits.
     #[cfg(unix)]
@@ -530,7 +495,48 @@ fn spawn(
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    command.spawn().ok()
+    command
+}
+
+/// `None`: Node has to run this one, which reads an inherited `GIT_CONFIG_COUNT`.
+fn configured(
+    git: &str,
+    args: &[&str],
+    cwd: &str,
+    env: &[(&str, &str)],
+    piped_stdin: bool,
+) -> Option<Command> {
+    if std::env::vars_os().any(|(key, _)| {
+        key.to_str()
+            .is_some_and(|key| key.eq_ignore_ascii_case("GIT_CONFIG_COUNT"))
+    }) {
+        return None;
+    }
+    let mut command = command(git, args, piped_stdin);
+    command
+        .current_dir(cwd)
+        .env("GIT_CONFIG_COUNT", SERVER_GIT_CONFIG.len().to_string());
+    // The selectors are removed before the command's own env, which may set them, as Node spreads
+    // it.
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    for (index, (key, value)) in SERVER_GIT_CONFIG.iter().enumerate() {
+        command
+            .env(format!("GIT_CONFIG_KEY_{index}"), key)
+            .env(format!("GIT_CONFIG_VALUE_{index}"), value);
+    }
+    Some(command)
+}
+
+fn spawn(
+    git: &str,
+    args: &[&str],
+    cwd: &str,
+    env: &[(&str, &str)],
+    piped_stdin: bool,
+) -> Option<Child> {
+    configured(git, args, cwd, env, piped_stdin)?.spawn().ok()
 }
 
 fn is_ended_on_drop() -> bool {
@@ -544,6 +550,8 @@ pub struct Collected {
     pub stderr: Vec<u8>,
     pub stdout_truncated: bool,
     pub stderr_truncated: bool,
+    /// Git closed its stdin before it had all of it.
+    pub(crate) stdin_error: Option<io::Error>,
 }
 
 pub enum Collect {
@@ -561,15 +569,40 @@ pub enum Collect {
     ReadFailed,
 }
 
+/// Why a run has no output, with what a `VcsError` says about it.
+pub(crate) enum RunFailure {
+    Spawn(io::Error),
+    TimedOut,
+    OutputLimit {
+        stream: &'static str,
+        observed: usize,
+    },
+    Read {
+        stream: &'static str,
+        error: io::Error,
+    },
+}
+
+/// What the caller of a run is told while it goes on.
+#[derive(Default)]
+pub(crate) struct Watch<'a> {
+    /// Git has started, and from here on it may have changed something.
+    pub on_spawn: Option<&'a (dyn Fn() + Send + Sync)>,
+    /// Every chunk of stdout, also what is over `max_output` when the first bytes are kept.
+    pub on_stdout_chunk: Option<&'a mut (dyn FnMut(&[u8]) + Send)>,
+}
+
 /// What a stream held, and whether it was cut.
 type Kept = (Vec<u8>, bool);
 
 /// An error is the answer of the whole run, which is then of no more use.
 async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
+    stream: &'static str,
     mut pipe: R,
     max_output: usize,
     keep_first: bool,
-) -> Result<Kept, Collect> {
+    mut on_chunk: Option<&mut (dyn FnMut(&[u8]) + Send)>,
+) -> Result<Kept, RunFailure> {
     let mut buffer = vec![0u8; 64 * 1024];
     let mut kept: Vec<u8> = Vec::new();
     let mut truncated = false;
@@ -577,31 +610,28 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
         let read = match pipe.read(&mut buffer).await {
             Ok(0) => return Ok((kept, truncated)),
             Ok(read) => read,
-            Err(_) => return Err(Collect::ReadFailed),
+            Err(error) => return Err(RunFailure::Read { stream, error }),
         };
         let chunk = buffer.get(..read).unwrap_or(&[]);
+        if let Some(on_chunk) = &mut on_chunk {
+            on_chunk(chunk);
+        }
         let next = kept.len().saturating_add(chunk.len());
-        if !keep_first && next > max_output {
-            return Err(Collect::OutputExceeded { observed: next });
-        }
-        if keep_first {
-            if next > max_output {
-                truncated = true;
-                let room = max_output.saturating_sub(kept.len());
-                let take = room.min(chunk.len());
-                if let Some(part) = chunk.get(..take) {
-                    kept.extend_from_slice(part);
-                }
-            } else {
-                kept.extend_from_slice(chunk);
+        if next > max_output {
+            if !keep_first {
+                return Err(RunFailure::OutputLimit {
+                    stream,
+                    observed: next,
+                });
             }
-        } else {
-            kept.extend_from_slice(chunk);
+            truncated = true;
         }
+        let room = max_output.saturating_sub(kept.len()).min(chunk.len());
+        kept.extend_from_slice(chunk.get(..room).unwrap_or(&[]));
     }
 }
 
-/// Runs `git <args>` in `cwd` with `env` (see `spawn`), writing `stdin` first when given.
+/// Runs `git <args>` in `cwd` with `env` (see `configured`), writing `stdin` first when given.
 /// `timeout` `None` = no deadline. `keep_first` = Node's `appendTruncationMarker`.
 #[allow(clippy::too_many_arguments)]
 pub async fn collect(
@@ -614,27 +644,52 @@ pub async fn collect(
     max_output: usize,
     keep_first: bool,
 ) -> Collect {
-    let Some(child) = spawn(git, args, cwd, env, stdin.is_some()) else {
+    let Some(command) = configured(git, args, cwd, env, stdin.is_some()) else {
         return Collect::SpawnFailed;
     };
+    let stdin = stdin.as_deref();
+    let watch = Watch::default();
+    match collect_command(command, stdin, timeout, max_output, keep_first, watch).await {
+        Ok(collected) => Collect::Done(collected),
+        Err(RunFailure::Spawn(_)) => Collect::SpawnFailed,
+        Err(RunFailure::TimedOut) => Collect::TimedOut,
+        Err(RunFailure::OutputLimit { observed, .. }) => Collect::OutputExceeded { observed },
+        Err(RunFailure::Read { .. }) => Collect::ReadFailed,
+    }
+}
+
+/// [`collect`] for a [`command`] that the caller made, and with `watch`. `stdin` needs a command
+/// with a piped one.
+pub(crate) async fn collect_command(
+    mut command: Command,
+    stdin: Option<&[u8]>,
+    timeout: Option<Duration>,
+    max_output: usize,
+    keep_first: bool,
+    watch: Watch<'_>,
+) -> Result<Collected, RunFailure> {
+    let child = command.spawn().map_err(RunFailure::Spawn)?;
+    if let Some(on_spawn) = watch.on_spawn {
+        on_spawn();
+    }
     let leader = child.id().filter(|_| is_ended_on_drop());
     let mut running = Running { child, leader };
     let collected = {
-        let work = collect_output(&mut running.child, stdin, max_output, keep_first);
+        let on_chunk = watch.on_stdout_chunk;
+        let work = collect_output(&mut running.child, stdin, max_output, keep_first, on_chunk);
         match timeout {
             // A zero deadline expires before the work is polled (Node kills on
             // timeoutMs: 0 immediately); racing it lets fast commands win.
-            Some(duration) if duration.is_zero() => Collect::TimedOut,
-            Some(duration) => match tokio::time::timeout(duration, work).await {
-                Ok(collected) => collected,
-                Err(_) => Collect::TimedOut,
-            },
+            Some(duration) if duration.is_zero() => Err(RunFailure::TimedOut),
+            Some(duration) => {
+                (tokio::time::timeout(duration, work).await).unwrap_or(Err(RunFailure::TimedOut))
+            }
             None => work.await,
         }
     };
     let cut_off = matches!(
         collected,
-        Collect::OutputExceeded { .. } | Collect::ReadFailed
+        Err(RunFailure::OutputLimit { .. } | RunFailure::Read { .. })
     );
     if cut_off && running.leader.is_none() {
         running.close_streams().await;
@@ -649,41 +704,42 @@ pub async fn collect(
 /// full one.
 async fn collect_output(
     child: &mut Child,
-    stdin: Option<Vec<u8>>,
+    stdin: Option<&[u8]>,
     max_output: usize,
     keep_first: bool,
-) -> Collect {
+    on_stdout_chunk: Option<&mut (dyn FnMut(&[u8]) + Send)>,
+) -> Result<Collected, RunFailure> {
     let input = child.stdin.take();
     let (Some(stdout), Some(stderr)) = (child.stdout.as_mut(), child.stderr.as_mut()) else {
-        return Collect::SpawnFailed;
+        return Err(RunFailure::Spawn(io::Error::other(
+            "the output is not piped",
+        )));
     };
     let write = async {
-        if let (Some(mut pipe), Some(bytes)) = (input, stdin) {
-            use tokio::io::AsyncWriteExt;
-            // git may exit before reading its input; Node ignores that too.
-            let _ = pipe.write_all(&bytes).await;
-        }
-        Ok(())
+        let (Some(mut pipe), Some(bytes)) = (input, stdin) else {
+            return Ok(None);
+        };
+        use tokio::io::AsyncWriteExt;
+        // git may exit before reading its input, and what it says about that is the better answer.
+        Ok(pipe.write_all(bytes).await.err())
     };
-    let read = tokio::try_join!(
+    let (stdin_error, (stdout, stdout_truncated), (stderr, stderr_truncated)) = tokio::try_join!(
         write,
-        read_stream(stdout, max_output, keep_first),
-        read_stream(stderr, max_output, keep_first),
-    );
-    let ((), (stdout, stdout_truncated), (stderr, stderr_truncated)) = match read {
-        Ok(read) => read,
-        Err(failed) => return failed,
-    };
-    match child.wait().await {
-        Ok(status) => Collect::Done(Collected {
-            code: status.code(),
-            stdout,
-            stderr,
-            stdout_truncated,
-            stderr_truncated,
-        }),
-        Err(_) => Collect::ReadFailed,
-    }
+        read_stream("stdout", stdout, max_output, keep_first, on_stdout_chunk),
+        read_stream("stderr", stderr, max_output, keep_first, None),
+    )?;
+    let status = child.wait().await.map_err(|error| RunFailure::Read {
+        stream: "exitCode",
+        error,
+    })?;
+    Ok(Collected {
+        code: status.code(),
+        stdout,
+        stderr,
+        stdout_truncated,
+        stderr_truncated,
+        stdin_error,
+    })
 }
 
 #[cfg(all(test, unix))]

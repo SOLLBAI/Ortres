@@ -20,6 +20,11 @@ mod test_repository;
 mod turn_start;
 
 use checkpoint_untracked_blobs::UntrackedBlobs;
+use clean_head::UnflaggedIndexes;
+use ortres_shared::host_process;
+use tokio::sync::Semaphore;
+
+use crate::vcs_process::VCS_PROCESS_CONCURRENCY;
 
 /// `VcsProcess.CHECKPOINT_CAPTURE_OPERATION`.
 const CAPTURE_OPERATION: &str = "GitVcsDriver.checkpoints.captureCheckpoint";
@@ -28,7 +33,11 @@ const WORKSPACE_FILES_MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 /// `checkpoints` of one Git driver.
 pub struct GitCheckpoints {
     git: String,
+    /// `process.platform`.
+    platform: &'static str,
+    processes: Semaphore,
     untracked_blobs: UntrackedBlobs,
+    unflagged_indexes: UnflaggedIndexes,
     /// Milliseconds since 1970 (`Clock.currentTimeMillis`).
     now_ms: Box<dyn Fn() -> i64 + Send + Sync>,
 }
@@ -38,7 +47,10 @@ impl GitCheckpoints {
     pub fn new(git: &str) -> Self {
         Self {
             git: git.to_owned(),
+            platform: host_process::platform(),
+            processes: Semaphore::new(VCS_PROCESS_CONCURRENCY),
             untracked_blobs: UntrackedBlobs::default(),
+            unflagged_indexes: UnflaggedIndexes::default(),
             now_ms: Box::new(now_ms),
         }
     }
