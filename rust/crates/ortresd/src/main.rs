@@ -57,8 +57,6 @@ mod environment {
 mod agent_profiles {
     pub mod agent_profile_service;
 }
-mod active_shell_index;
-mod active_threads;
 #[path = "project/agent_session_json.rs"]
 mod agent_session_json;
 mod agent_sessions;
@@ -119,7 +117,7 @@ mod cloud {
     pub mod user_manager_oom;
 }
 mod checkpoint_authored_paths;
-mod checkpoint_context;
+use ortres_store::checkpoint_context;
 mod checkpoint_diff;
 mod checkpoint_turn_range;
 mod claude_model_options;
@@ -204,7 +202,7 @@ mod no_copy_on_write;
 pub(crate) use ortres_forge::node_calls;
 #[path = "process/non_blocking_spawner.rs"]
 mod non_blocking_spawner;
-mod older_settled;
+use ortres_store::older_settled;
 mod orchestration_get_native_child_work;
 mod orchestration_get_worktree_thread_ids;
 mod orchestration_subscribe_prompt_suggestion;
@@ -502,7 +500,7 @@ mod test_git_workflow;
 mod test_program;
 mod thread_projection_rpcs;
 mod thread_search_rpcs;
-mod thread_titles;
+use ortres_store::thread_titles;
 mod turn_diff;
 mod turn_diff_authored;
 mod turn_diff_repositories;

@@ -1,11 +1,13 @@
 #![allow(dead_code)]
 
-//! Part of `apps/server/src/orchestration-v2/CheckpointRollbackService.ts`: the order of a
-//! rollback's steps and every reason it is refused for before anything changes. #2751 ports the
-//! steps behind [`RollbackSteps`], the workspace lease and restore reservation that must surround
-//! [`execute`], and `rollbackFailureClientMessage`.
+//! Port of `apps/server/src/orchestration-v2/CheckpointRollbackService.ts`. This module holds the
+//! order of a rollback's steps and every reason it is refused for before anything changes;
+//! [`service`] holds the steps and the workspace lease and restore reservation around them.
 
 use std::future::Future;
+
+use ortres_store::control_reads::rollback_context::CheckpointRollbackContext;
+use serde_json::Value;
 
 use crate::checkpoint_restore_safety::{
     RestoreSafetyStores, SHARED_WORKSPACE_RESTORE_MESSAGE, is_checkpoint_restore_isolated,
@@ -109,6 +111,8 @@ pub struct RollbackCheckpoint {
     pub reference: String,
     pub ordinal_within_scope: i64,
     pub app_run_ordinal: Option<i64>,
+    /// The stored record.
+    pub record: Value,
 }
 
 /// `OrchestrationV2CheckpointScope` subset.
@@ -117,6 +121,8 @@ pub struct RollbackScope {
     pub id: String,
     pub cwd: String,
     pub repository_path: Option<String>,
+    /// The stored record.
+    pub record: Value,
 }
 
 /// `ProjectionCheckpointRollbackContext` subset.
@@ -128,6 +134,8 @@ pub struct RollbackContext {
     pub scope: Option<RollbackScope>,
     /// Ids of `runsToRollback`.
     pub runs_to_rollback: Vec<String>,
+    /// Everything the context was read from.
+    pub records: CheckpointRollbackContext,
 }
 
 /// `TaskFolder` subset.
@@ -136,6 +144,8 @@ pub struct RollbackTaskFolder {
     pub project_is_worktree: bool,
     /// `repositories[].worktreePath`.
     pub repository_worktree_paths: Vec<String>,
+    /// The folder as `taskFolders.find` answered it.
+    pub record: Value,
 }
 
 /// One entry of `checkpoints.restore`'s `targets`.
@@ -150,6 +160,8 @@ pub struct RestoreTarget {
 pub struct RepositoryRestore {
     pub scopes: Vec<RollbackScope>,
     pub targets: Vec<RestoreTarget>,
+    /// Changed by a discarded run, with no snapshot of how they were before: left as they are.
+    pub unrestorable: Vec<RollbackScope>,
 }
 
 /// What [`execute`] needs done, in the order it asks for it.
@@ -217,6 +229,7 @@ pub trait RollbackSteps: RestoreSafetyStores + Sync {
         input: &RollbackInput,
         context: &RollbackContext,
         snapshot: Option<Self::Snapshot>,
+        unrestorable: &[RollbackScope],
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
@@ -341,9 +354,13 @@ async fn run<S: RollbackSteps>(
         scopes.extend(repositories.scopes);
         steps.restore(&restore_targets, &scopes).await?;
     }
-    steps.record_rollback(input, &context, snapshot).await?;
+    steps
+        .record_rollback(input, &context, snapshot, &repositories.unrestorable)
+        .await?;
     Ok(())
 }
+
+pub mod service;
 
 #[cfg(test)]
 mod tests;

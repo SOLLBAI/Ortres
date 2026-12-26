@@ -140,7 +140,7 @@ fn is_provider_native_subagent_thread(thread: &ThreadShell) -> bool {
 }
 
 /// `path.resolve`.
-fn resolve_path(value: &str) -> io::Result<PathBuf> {
+pub(crate) fn resolve_path(value: &str) -> io::Result<PathBuf> {
     let mut resolved = PathBuf::new();
     for component in std::path::absolute(value)?.components() {
         match component {

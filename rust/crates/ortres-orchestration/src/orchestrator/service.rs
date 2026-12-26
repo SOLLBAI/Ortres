@@ -5,11 +5,18 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
+use ortres_store::active_shell_index::{self, ShellIndexEntry};
+use ortres_store::active_threads::{self, ActiveThread};
+use ortres_store::checkpoint_context::{CheckpointContext, get_checkpoint_context};
 use ortres_store::control_reads::{
     ControlReadError, ReadCause, control_read_error, single_records,
 };
+use ortres_store::older_settled;
+use ortres_store::pull_request_thread_snapshot::get_pull_request_snapshot;
 use ortres_store::run_checks;
-use ortres_store::shell_snapshot::get_shell_snapshot;
+use ortres_store::shell_snapshot::{
+    get_agent_awareness_snapshot, get_shell_snapshot, read_shell_snapshot,
+};
 use ortres_store::shell_thread_rows::ShellRowOptions;
 use ortres_store::thread_history_page::{
     HistoryWorkMode, ThreadHistoryPageRead, ThreadHistoryPageRequest, get_thread_history_page,
@@ -19,9 +26,11 @@ use ortres_store::thread_projection_window::{
     SnapshotWindowOptions, ThreadSnapshotWindow, ThreadSnapshotWindowRead,
     get_thread_snapshot_window,
 };
+use ortres_store::thread_titles::{link_metadata_answer, titles_answer};
 use ortres_store::timeline_page::{
     TimelinePage, TimelinePageOptions, TimelinePageRead, get_timeline_page,
 };
+use rusqlite::Connection;
 
 use super::prelude::*;
 use super::projection_store::{Read, SHELL};
@@ -370,6 +379,18 @@ impl OrchestratorV2 {
         projection.map_err(projection_error(thread_id))
     }
 
+    /// `getCheckpointContext`.
+    pub async fn get_checkpoint_context(
+        &self,
+        thread_id: &str,
+    ) -> Result<CheckpointContext, OrchestratorError> {
+        self.orchestrator
+            .projection_store
+            .read(|connection| get_checkpoint_context(connection, thread_id))
+            .await
+            .map_err(projection_error(thread_id))
+    }
+
     /// `getThreadSnapshot`: `{ schemaVersion, snapshotSequence, projection }`.
     pub async fn get_thread_snapshot(&self, thread_id: &str) -> Result<Value, OrchestratorError> {
         self.orchestrator
@@ -406,17 +427,35 @@ impl OrchestratorV2 {
         snapshot.map_err(projection_error(thread_id))
     }
 
+    /// `getPullRequestSnapshot`.
+    pub async fn get_pull_request_snapshot(
+        &self,
+        thread_id: Option<&str>,
+        unsettled_only: bool,
+    ) -> Result<Value, OrchestratorError> {
+        let hosts = self.orchestrator.services.change_request_hosts.as_ref();
+        self.shell_rows(|connection| {
+            get_pull_request_snapshot(connection, thread_id, unsettled_only, hosts)
+        })
+        .await
+    }
+
+    /// `getAgentAwarenessSnapshot`.
+    pub async fn get_agent_awareness_snapshot(
+        &self,
+        thread_id: Option<&str>,
+    ) -> Result<Value, OrchestratorError> {
+        self.shell_rows(|connection| get_agent_awareness_snapshot(connection, thread_id))
+            .await
+    }
+
     /// `getShellSnapshot`.
     pub async fn get_shell_snapshot(
         &self,
         options: &ShellRowOptions,
     ) -> Result<Value, OrchestratorError> {
-        self.orchestrator
-            .projection_store
-            .read(|connection| get_shell_snapshot(connection, options))
+        self.shell_rows(|connection| get_shell_snapshot(connection, options))
             .await
-            .ok_or_else(|| unreadable(SHELL, ReadCause::HandBack))
-            .map_err(projection_error(SHELL))
     }
 
     /// `listActiveSubagentThreadIds`.
@@ -428,6 +467,40 @@ impl OrchestratorV2 {
     /// `countThreads`.
     pub async fn count_threads(&self) -> Result<i64, OrchestratorError> {
         shell_read(self.orchestrator.projection_store.count_threads().await)
+    }
+
+    /// `listActiveShellIndex`.
+    pub async fn list_active_shell_index(&self) -> Result<Vec<ShellIndexEntry>, OrchestratorError> {
+        self.shell_rows(active_shell_index::list).await
+    }
+
+    /// `listActiveThreads`.
+    pub async fn list_active_threads(
+        &self,
+        project_id: Option<&str>,
+    ) -> Result<Vec<ActiveThread>, OrchestratorError> {
+        self.shell_rows(|connection| active_threads::list(connection, project_id))
+            .await
+    }
+
+    /// `listOlderSettledThreads`.
+    pub async fn list_older_settled_threads(
+        &self,
+        query: &older_settled::Query,
+    ) -> Result<older_settled::Listing, OrchestratorError> {
+        self.shell_rows(|connection| older_settled::list(connection, query))
+            .await
+    }
+
+    /// `readShellSnapshot`: the result decodes the rows after the connection is free again.
+    pub async fn read_shell_snapshot(
+        &self,
+        options: &ShellRowOptions,
+    ) -> Result<impl FnOnce() -> Result<Value, OrchestratorError> + use<>, OrchestratorError> {
+        let rows = self
+            .shell_rows(|connection| read_shell_snapshot(connection, options))
+            .await?;
+        Ok(move || shell_answer(rows.decode()))
     }
 
     /// `getThreadShell`.
@@ -449,6 +522,24 @@ impl OrchestratorV2 {
         shell_read(store.find_guest_share_thread_id(share_id).await)
     }
 
+    /// `getThreadLinkMetadata`: `{ threadId: { title, projectId } }`.
+    pub async fn get_thread_link_metadata(
+        &self,
+        thread_ids: &[String],
+    ) -> Result<Value, OrchestratorError> {
+        self.shell_rows(|connection| link_metadata_answer(connection, thread_ids))
+            .await
+    }
+
+    /// `getThreadTitles`: `{ threadId: title }`.
+    pub async fn get_thread_titles(
+        &self,
+        thread_ids: &[String],
+    ) -> Result<Value, OrchestratorError> {
+        self.shell_rows(|connection| titles_answer(connection, thread_ids))
+            .await
+    }
+
     /// `getThreadEventSequence`.
     pub async fn get_thread_event_sequence(
         &self,
@@ -457,6 +548,13 @@ impl OrchestratorV2 {
         let event_sink = &self.orchestrator.services.event_sink;
         let latest = event_sink.latest_sequence(Some(thread_id.to_owned())).await;
         latest.map_err(projection_error(thread_id))
+    }
+
+    async fn shell_rows<T>(
+        &self,
+        statements: impl FnOnce(&Connection) -> Option<T>,
+    ) -> Result<T, OrchestratorError> {
+        shell_answer(self.orchestrator.projection_store.read(statements).await)
     }
 
     fn stream(
@@ -513,6 +611,11 @@ impl OrchestratorV2 {
 /// `shellProjectionError`.
 fn shell_read<T>(read: Read<T>) -> Result<T, OrchestratorError> {
     read.map_err(projection_error(SHELL))
+}
+
+/// A read of `ortres-store` that answers `None` for rows Node would reject.
+fn shell_answer<T>(answer: Option<T>) -> Result<T, OrchestratorError> {
+    shell_read(answer.ok_or_else(|| unreadable(SHELL, ReadCause::HandBack)))
 }
 
 fn stream_error(cause: EventSinkStreamError) -> OrchestratorError {
