@@ -152,9 +152,9 @@ impl Manager {
         let runtime = match self.open_session(&input, &*adapter, interrupt).await {
             Ok(runtime) => runtime,
             Err(stopped) => {
-                let (mcp_credential_id, issued) = prepared.give_up();
-                if issued {
-                    self.clear_mcp_session(&input.thread_id, mcp_credential_id.as_deref())
+                // Whoever issued it: an open that reused it can be the last one that has it.
+                if let (Some(mcp_credential_id), _) = prepared.give_up() {
+                    self.revoke_unless_used(&input.thread_id, &mcp_credential_id)
                         .await;
                 }
                 return Err(match stopped {

@@ -5,7 +5,9 @@ use std::sync::Mutex;
 
 use futures::future::BoxFuture;
 use ortres_provider::provider_core::server_id_allocator::{allocate, derive};
-use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2ResumeThreadInput;
+use ortres_provider::provider_core::server_provider_adapter::{
+    ProviderAdapterV2ResumeThreadInput, ProviderAdapterV2SessionRuntime,
+};
 use ortres_provider::server_mcp_session::McpProviderSessionConfig;
 use ortres_shared::server_settings::ServerSettings;
 
@@ -1425,4 +1427,103 @@ async fn an_exclusive_session_reopens_only_when_nothing_would_be_lost() {
         reopen_exclusive(LayerTest::default(), background_task).await,
         1
     );
+}
+
+/// Two opens of "thread-1" in their handshakes; the second one reused the first one's credential.
+struct TwoOpens {
+    world: World,
+    openings: [tokio::task::JoinHandle<
+        ProviderSessionManagerV2Result<Arc<dyn ProviderAdapterV2SessionRuntime>>,
+    >; 2],
+    finish: [Latch; 2],
+    config: McpProviderSessionConfig,
+}
+
+async fn two_opens() -> TwoOpens {
+    let gates: Arc<Mutex<Vec<(Latch, Latch)>>> = Arc::default();
+    let world = LayerTest {
+        idle_timeout_ms: Some(60_000),
+        // The provider reads its credential before the handshake.
+        spawn_before_open: true,
+        before_open: Some(before_open({
+            let gates = Arc::clone(&gates);
+            move |_| {
+                let (reached, go_on) = (Latch::default(), Latch::default());
+                gates.lock().unwrap().push((reached.clone(), go_on.clone()));
+                async move {
+                    reached.open();
+                    go_on.wait().await;
+                }
+            }
+        })),
+        ..LayerTest::default()
+    }
+    .build();
+    let first = world.create_thread("thread-1").await;
+    let second = allocate::provider_session(INSTANCE, "thread-1");
+    let first = tokio::spawn(world.opening("thread-1", &first));
+    settle().await;
+    let second = tokio::spawn(world.opening("thread-1", &second));
+    settle().await;
+    let finish = std::array::from_fn(|index| {
+        let (reached, go_on) = gates.lock().unwrap()[index].clone();
+        assert!(reached.is_open());
+        go_on
+    });
+    let configs = world.provider.mcp_configs();
+    let config = configs[0].clone().unwrap();
+    assert_eq!(token(configs[1].as_ref().unwrap()), token(&config));
+    TwoOpens {
+        world,
+        openings: [first, second],
+        finish,
+        config,
+    }
+}
+
+#[tokio::test]
+async fn a_stopped_open_keeps_a_credential_that_another_open_reserved() {
+    let TwoOpens {
+        world,
+        openings: [first, second],
+        finish,
+        config,
+    } = two_opens().await;
+    first.abort();
+    settle().await;
+    assert!(world.is_reserved(&config));
+    finish[1].open();
+    second.await.unwrap().unwrap();
+    assert!(world.resolve(token(&config)).await.is_some());
+}
+
+#[tokio::test]
+async fn a_stopped_open_keeps_a_credential_that_a_live_session_took() {
+    let TwoOpens {
+        world,
+        openings: [first, second],
+        finish,
+        config,
+    } = two_opens().await;
+    finish[1].open();
+    second.await.unwrap().unwrap();
+    world.interrupt(first).await;
+    assert!(!world.is_reserved(&config));
+    assert!(world.resolve(token(&config)).await.is_some());
+}
+
+#[tokio::test]
+async fn the_last_stopped_open_revokes_the_credential_that_both_had() {
+    let TwoOpens {
+        world,
+        openings: [first, second],
+        config,
+        ..
+    } = two_opens().await;
+    first.abort();
+    settle().await;
+    assert!(world.resolve(token(&config)).await.is_some());
+    world.interrupt(second).await;
+    assert_eq!(world.resolve(token(&config)).await, None);
+    assert!(world.mcp_sessions.read("thread-1").is_none());
 }

@@ -457,6 +457,19 @@ impl Manager {
         }
     }
 
+    /// Revokes a credential whose taker gave up, unless another open or a live session uses it.
+    pub(super) async fn revoke_unless_used(&self, thread_id: &str, mcp_credential_id: &str) {
+        let used = self.mcp.is_reserved(thread_id, mcp_credential_id)
+            || self.sessions.values().iter().any(|entry| {
+                let held = entry.mcp_credential_id_by_thread.get(thread_id);
+                held.is_some_and(|held| held == mcp_credential_id)
+            });
+        if !used {
+            self.clear_mcp_session(thread_id, Some(mcp_credential_id))
+                .await;
+        }
+    }
+
     /// The cause of a read that `agentAccessSettings` logs.
     pub(super) fn log_agent_access_failure(thread_id: &str, cause: &Cause) {
         tracing::warn!(
