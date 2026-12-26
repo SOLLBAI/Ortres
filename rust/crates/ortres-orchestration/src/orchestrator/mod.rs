@@ -5,12 +5,16 @@
 //! A command that answers `unported(…)` is one function in one file. Port it there and leave its
 //! signature, the arm in `dispatch_once` and the frame as they are.
 //!
-//! - Start from `use crate::orchestrator::prelude::*;`. Read through `self.projection_store`, and
-//!   the services in `self.services`. The small TypeScript functions are in `helpers`, in
-//!   snake_case; look there and in `ortres-provider` before you write one.
+//! - Start from `use crate::orchestrator::prelude::*;`. Read through `self.projection_store`. The
+//!   small TypeScript functions are in `helpers`, in snake_case, and what the orchestrator takes in
+//!   is in `self.services`. Look there and in `ortres-provider` before you write one.
 //! - Plan only: push to `events` with `self.emit(events, command, json!({…}))`, and to `effects`.
-//!   Never write to the store. The caller commits both with the receipt, or none of them.
-//! - To see your own events, read with `get_projection_with_pending_events`.
+//!   Never write to the store. The caller commits both with the receipt, or none of them. To see
+//!   your own events, read with `get_projection_with_pending_events`.
+//! - In `thread_mutation/`, emit with `emit_updated_thread` and refuse with `refuse_archived`.
+//!   `self.emit` alone misses what TypeScript does after each of these commands: it frees the files
+//!   of a guest share that ended, and tells the provider a new title. Such a command sees one
+//!   thread; `dispatch_once.rs` and `thread_archive.rs` send an archive on to the side chats.
 //! - Change a record with `spread(record, json!({…}))`, never field by field. An absent key is
 //!   `undefined`, and `null` is `null`. Records are in their stored form: the wake source that
 //!   TypeScript calls `command` is `background_command`, and `subagent` is `background_task` with
@@ -23,8 +27,10 @@
 //! - A part that belongs to another issue stays `unported(command, "tsName")`.
 //! - End your file with `#[cfg(test)] mod tests;`, and put the TypeScript cases in
 //!   `<your file>/tests.rs`. They run on `world::World`; `thread_create/tests.rs` is an example.
-//! - `world::tests` replays what Node recorded. It lists by lot what each sequence waits for, and
-//!   compares it once that is there: `cargo test … recorded_sequences -- --nocapture`.
+//!   Store what a command without a port would leave behind with `world.write(vec![event])`.
+//! - `world/waiting.txt` says how far each recorded sequence does what Node did, and what it waits
+//!   for. After a port, run `UPDATE_WAITING=1 cargo test … recorded_sequences` and commit the list.
+//!   Its lines go or their numbers grow. If a merge touched the list, run it again.
 
 #![allow(dead_code)]
 

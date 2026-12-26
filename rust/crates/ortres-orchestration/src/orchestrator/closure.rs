@@ -222,17 +222,33 @@ pub(crate) fn is_unported(error: &OrchestratorError) -> bool {
     false
 }
 
+/// The open functions that a test reached, also those of a reaction, whose errors are only logged.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reached {
+    /// The first of them.
+    pub function: &'static str,
+    /// Whether the test's own call reached one, and not only a reaction.
+    pub by_call: bool,
+}
+
 #[cfg(test)]
 thread_local! {
-    /// The last function that a test needed and that is not ported, also when a reaction needed
-    /// it, whose errors are only logged.
-    pub(crate) static LAST_UNPORTED: std::cell::Cell<Option<&'static str>> =
+    pub(crate) static REACHED: std::cell::Cell<Option<Reached>> =
         const { std::cell::Cell::new(None) };
 }
 
 fn missing(function: &'static str) -> Unported {
     #[cfg(test)]
-    LAST_UNPORTED.set(Some(function));
+    {
+        let first = REACHED.get();
+        // A reaction runs in a task of its own, and a test does not.
+        let by_call = tokio::task::try_id().is_none();
+        REACHED.set(Some(Reached {
+            function: first.map_or(function, |first| first.function),
+            by_call: by_call || first.is_some_and(|first| first.by_call),
+        }));
+    }
     Unported(function)
 }
 

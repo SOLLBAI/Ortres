@@ -4,10 +4,11 @@ use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
 use super::fixture::{Operation, Recording, Sequence, read};
-use super::tables::{self, Tables, difference, first_difference};
+use super::tables::{self, Tables, difference, event_difference, first_difference};
 use crate::effect_outbox::{EffectOutboxError, EffectOutboxV2Shape};
 use crate::event_sink::sql_context::SqlEventSink;
 use crate::event_sink::write_effect::{CommitProjectCommandInput, WriteWithEffectsInput};
+use crate::orchestrator::closure::Reached;
 
 /// `START` of `world.mts`.
 pub const START: i64 = 1_777_593_600_000;
@@ -38,16 +39,28 @@ pub trait Service: Sync {
     ) -> BoxFuture<'a, Result<Value, Value>>;
     /// Resolves once every reaction to what is stored has run.
     fn settled(&self) -> BoxFuture<'_, ()>;
+    /// The functions without a port that were reached since the last call.
+    fn take_reached(&self) -> Option<Reached>;
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// Every operation did what Node did.
     Same,
-    /// The same up to a command that is not ported: its number and type.
-    Waits(usize, String),
+    /// The same up to an operation that reached a function without a port.
+    Waits(Waits),
     /// The operation's number, what it was, and the first difference.
     Differs(String),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Waits {
+    /// How many operations did all that Node did.
+    pub compared: usize,
+    /// The operation after them.
+    pub operation: String,
+    /// The first function without a port that it reached.
+    pub function: &'static str,
 }
 
 pub fn sequences() -> Recording {
@@ -155,41 +168,71 @@ fn describe(operation: &Operation) -> String {
     }
 }
 
-/// Replays `sequence` on `service`, whose database is new.
+/// The first difference in what the operation itself answered and stored, whatever the reactions to
+/// it did.
+fn own_difference(
+    operation: &Operation,
+    outcome: &Result<Value, Value>,
+    node: &Tables,
+    rust: &Tables,
+) -> Option<String> {
+    let line = &operation.line;
+    let own = line["result"].get("events").unwrap_or(&line["result"]);
+    let events = own.as_array().map_or(&[][..], Vec::as_slice);
+    difference("error", line.get("error"), outcome.as_ref().err())
+        .or_else(|| difference("result", line.get("result"), outcome.as_ref().ok()))
+        .or_else(|| event_difference(node, rust, events))
+}
+
+/// Replays `sequence` on `service`, whose database is new. The first operation that reaches a
+/// function without a port is the last one: what it did itself still counts, unless it reached the
+/// function itself, and what the reactions left behind does not.
 pub async fn replay(sequence: &Sequence, service: &dyn Service) -> Outcome {
     let mut node = dump(service);
+    let mut compared = 0;
     for (index, operation) in sequence.operations.iter().enumerate() {
         let line = &operation.line;
-        let number = index + 1;
         if line["op"] == "session" {
             service.set_session(line["providerSessionId"].as_str().unwrap(), &line["state"]);
             continue;
         }
         service.set_now(START + line["at"].as_i64().unwrap());
+        service.take_reached();
         let outcome = perform(service, operation).await;
         service.settled().await;
-        if is_unsupported(&outcome) {
-            return Outcome::Waits(number, describe(operation));
-        }
+        let reached = service.take_reached();
         tables::apply(&mut node, &operation.changes);
-        let (result, error) = match &outcome {
-            Ok(result) => (Some(result), None),
-            Err(error) => (None, Some(error)),
-        };
+        let rust = dump(service);
         let continuations = json!(service.take_continuations());
-        let offered = line.get("continuations").cloned();
-        let found = difference("error", line.get("error"), error)
-            .or_else(|| difference("result", line.get("result"), result))
-            .or_else(|| first_difference(&node, &dump(service)))
-            .or_else(|| {
-                let offered = offered.unwrap_or_else(|| json!([]));
-                difference("continuations", Some(&offered), Some(&continuations))
-            });
+        let found = match reached {
+            // A dispatch that answers committed its plan, and only what it starts then is missing.
+            Some(reached)
+                if is_unsupported(&outcome) || (reached.by_call && line["op"] == "call") =>
+            {
+                None
+            }
+            Some(_) => own_difference(operation, &outcome, &node, &rust),
+            None => own_difference(operation, &outcome, &node, &rust)
+                .or_else(|| first_difference(&node, &rust))
+                .or_else(|| {
+                    let offered = line.get("continuations").cloned();
+                    let offered = offered.unwrap_or_else(|| json!([]));
+                    difference("continuations", Some(&offered), Some(&continuations))
+                }),
+        };
         if let Some(found) = found {
-            let name = &sequence.name;
+            let (name, number) = (&sequence.name, index + 1);
             let what = describe(operation);
             return Outcome::Differs(format!("{name}: operation {number} ({what})\n  {found}"));
         }
+        if let Some(reached) = reached {
+            return Outcome::Waits(Waits {
+                compared,
+                operation: describe(operation),
+                function: reached.function,
+            });
+        }
+        compared += 1;
     }
     Outcome::Same
 }

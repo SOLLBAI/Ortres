@@ -1,12 +1,11 @@
-use std::io::Write as _;
 use std::sync::atomic::Ordering;
 
 use serde_json::json;
 
 use super::{World, WorldOptions};
-use crate::orchestrator::closure::LAST_UNPORTED;
+use crate::orchestrator::closure::{REACHED, Reached, unported_system};
 use crate::orchestrator::helpers::legacy_pull_request_link;
-use crate::orchestrator::recorded::{Outcome, Sequence, replay, sequences};
+use crate::orchestrator::recorded::{Outcome, Sequence, Waits, replay, sequences};
 
 /// The services that a pull request command and a checkpoint rollback take.
 #[tokio::test]
@@ -35,17 +34,25 @@ async fn the_services_parse_pull_requests_and_judge_a_restore() {
     assert!(!isolated(Some("/work/tree")).await.unwrap());
 }
 
-/// Every sequence whose commands are all ported does what Node did. The others are counted.
+/// The error of an open function is lost in a reaction, so the replay reads it here.
+#[tokio::test]
+async fn the_first_open_function_is_kept_and_whether_the_call_reached_one() {
+    let reaction = tokio::spawn(async { unported_system("a reaction's") });
+    reaction.await.unwrap();
+    let mut reached = Reached {
+        function: "a reaction's",
+        by_call: false,
+    };
+    assert_eq!(REACHED.get(), Some(reached));
+    unported_system("the call's");
+    reached.by_call = true;
+    assert_eq!(REACHED.take(), Some(reached));
+}
+
+/// Every sequence does what Node did, up to where `waiting.txt` says that it waits.
 #[tokio::test]
 async fn recorded_sequences_do_what_node_did() {
-    let (same, waiting) = replay_all(false).await;
-    let mut report = std::io::stderr().lock();
-    let (count, waiting) = (waiting.len(), waiting.join("\n  "));
-    writeln!(
-        report,
-        "{same} sequences replayed, {count} wait:\n  {waiting}"
-    )
-    .unwrap();
+    replay_all(false).await;
 }
 
 /// On a server the reads have a connection of their own, which must see every commit in time.
@@ -54,35 +61,64 @@ async fn recorded_sequences_do_what_node_did_when_reads_have_their_own_connectio
     replay_all(true).await;
 }
 
-/// The number of sequences that are the same, and the function that each other one needs, by lot.
-async fn replay_all(reader: bool) -> (usize, Vec<String>) {
+async fn replay_all(reader: bool) {
     let recording = sequences();
-    let (mut same, mut waiting, mut different) = (0, Vec::new(), Vec::new());
+    let (mut waiting, mut different) = (Vec::new(), Vec::new());
     for sequence in &recording.sequences {
         let world = World::with(WorldOptions {
             reader,
             ..options(sequence)
         })
         .await;
-        LAST_UNPORTED.set(None);
-        let outcome = replay(sequence, &world).await;
-        let (lot, name) = (&sequence.lot, &sequence.name);
-        match (outcome, LAST_UNPORTED.get()) {
-            (Outcome::Same, _) => same += 1,
-            (Outcome::Waits(number, what), missing) => {
-                let missing = missing.unwrap();
-                waiting.push(format!("[{lot}] {name}: {number} ({what}) needs {missing}"));
+        match replay(sequence, &world).await {
+            Outcome::Same => {}
+            Outcome::Waits(waits) => {
+                let (lot, name) = (&sequence.lot, &sequence.name);
+                let Waits {
+                    compared,
+                    operation,
+                    function,
+                } = waits;
+                waiting.push(format!(
+                    "[{lot}] {name}: {compared} the same, then {function} ({operation})"
+                ));
             }
-            // A reaction needed it, so the commands so far may well be right.
-            (Outcome::Differs(_), Some(missing)) => {
-                waiting.push(format!("[{lot}] {name}: a reaction needs {missing}"));
-            }
-            (Outcome::Differs(found), None) => different.push(found),
+            Outcome::Differs(found) => different.push(found),
         }
     }
     assert!(different.is_empty(), "{}", different.join("\n\n"));
     waiting.sort();
-    (same, waiting)
+    compare_with_list(&waiting);
+}
+
+/// `waiting.txt` has a line for each sequence that waits, so that none waits earlier unnoticed.
+fn compare_with_list(waiting: &[String]) {
+    if std::env::var_os("UPDATE_WAITING").is_some() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/orchestrator/world/waiting.txt"
+        );
+        let lines: String = waiting.iter().map(|line| format!("{line}\n")).collect();
+        std::fs::write(path, lines).unwrap();
+        return;
+    }
+    let listed: Vec<&str> = include_str!("waiting.txt").lines().collect();
+    let gone = listed
+        .iter()
+        .filter(|line| !waiting.iter().any(|now| now == *line));
+    let new = waiting
+        .iter()
+        .filter(|line| !listed.contains(&line.as_str()));
+    let changes: Vec<String> = gone
+        .map(|line| format!("- {line}"))
+        .chain(new.map(|line| format!("+ {line}")))
+        .collect();
+    assert!(
+        listed == waiting,
+        "waiting.txt is not what waits now. If this is progress, run this test with \
+         UPDATE_WAITING=1 and commit the file.\n{}",
+        changes.join("\n")
+    );
 }
 
 fn options(sequence: &Sequence) -> WorldOptions {

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::fixture::{Cells, Operation};
 use super::replay::START;
-use super::{Outcome, Sequence, Service, replay, sequences};
+use super::{Outcome, Sequence, Service, Waits, replay, sequences};
 use crate::effect_outbox::PendingOrchestrationEffectV2;
 use crate::event_sink::sql_context::{EventSinkOptions, SqlEventSink, layer};
 use crate::event_sink::test_fixture::{NoHosts, database};
@@ -17,6 +17,7 @@ use crate::event_sink::write_effect::{
     CancelUnsettledEffects, CommitCommandInput, CommitNoopCommandInput, CommitRejectedCommandInput,
     WriteWithEffectsInput,
 };
+use crate::orchestrator::closure::Reached;
 use crate::sql_client::SqlClient;
 
 /// The effects that a stop cancels before they ran.
@@ -30,6 +31,9 @@ struct Stored {
     operations: Vec<Operation>,
     done: AtomicUsize,
     continuations: Mutex<Vec<Value>>,
+    /// The number of an operation, and the function without a port that it reaches.
+    reaches: Option<(usize, Reached)>,
+    reached: Mutex<Option<Reached>>,
 }
 
 impl Stored {
@@ -55,6 +59,8 @@ impl Stored {
                 .collect(),
             done: AtomicUsize::new(0),
             continuations: Mutex::default(),
+            reaches: None,
+            reached: Mutex::default(),
         }
     }
 
@@ -221,9 +227,18 @@ impl Service for Stored {
             if operation.line["op"] == "write" {
                 self.commit(operation).await;
             }
-            self.done.fetch_add(1, Ordering::SeqCst);
+            let done = self.done.fetch_add(1, Ordering::SeqCst) + 1;
+            if let Some((number, reached)) = self.reaches
+                && number == done
+            {
+                *self.reached.lock().unwrap() = Some(reached);
+            }
         }
         .boxed()
+    }
+
+    fn take_reached(&self) -> Option<Reached> {
+        self.reached.lock().unwrap().take()
     }
 }
 
@@ -286,12 +301,84 @@ async fn an_answer_that_differs_is_found_although_the_rows_agree() {
     }
 }
 
+const BY_THE_CALL: Reached = Reached {
+    function: "dispatchX",
+    by_call: true,
+};
+const BY_A_REACTION: Reached = Reached {
+    function: "reactionX",
+    by_call: false,
+};
+
+fn waits(compared: usize, operation: &str, function: &'static str) -> Outcome {
+    Outcome::Waits(Waits {
+        compared,
+        operation: operation.to_owned(),
+        function,
+    })
+}
+
 #[tokio::test]
 async fn a_command_without_a_port_makes_its_sequence_wait() {
     let sequence = named("creates a thread");
     let mut service = Stored::new(&sequence);
+    service.reaches = Some((2, BY_THE_CALL));
     service.operations[1].line["error"] =
         json!({ "_tag": "OrchestratorDispatchError", "message": "", "commandType": "x" });
-    let waits = Outcome::Waits(2, "thread.create create:a".to_owned());
-    assert_eq!(replay(&sequence, &service).await, waits);
+    let expected = waits(1, "thread.create create:a", "dispatchX");
+    assert_eq!(replay(&sequence, &service).await, expected);
+}
+
+/// The function was reached before the sequence began, so it explains nothing in it.
+#[tokio::test]
+async fn what_an_earlier_operation_reached_excuses_nothing() {
+    let sequence = named("creates a thread");
+    let service = Stored::new(&sequence);
+    *service.reached.lock().unwrap() = Some(BY_THE_CALL);
+    assert_eq!(replay(&sequence, &service).await, Outcome::Same);
+}
+
+#[tokio::test]
+async fn a_difference_before_the_first_open_function_is_found() {
+    let mut sequence = named("creates a thread");
+    let mut service = Stored::new(&sequence);
+    service.reaches = Some((3, BY_THE_CALL));
+    let tables = &mut sequence.operations[1].changes;
+    let threads = tables.get_mut("orchestration_v2_projection_threads");
+    let thread = threads.unwrap().values_mut().next().unwrap().as_mut();
+    thread.unwrap()["payload_json"]["title"] = "Other".into();
+    let Outcome::Differs(found) = replay(&sequence, &service).await else {
+        panic!("the difference was not found");
+    };
+    assert!(found.starts_with("creates a thread: operation 2 "));
+}
+
+/// A reaction without a port leaves rows out, but the command it follows did its own part.
+#[tokio::test]
+async fn a_reaction_without_a_port_excuses_only_what_the_command_did_not_do() {
+    let create = "thread.create create:a";
+    let changed = |table: &'static str| {
+        let mut sequence = named("creates a thread");
+        let mut service = Stored::new(&sequence);
+        service.reaches = Some((2, BY_A_REACTION));
+        let rows = sequence.operations[1].changes.get_mut(table).unwrap();
+        let row = rows.values_mut().next().unwrap().as_mut().unwrap();
+        row["payload_json"]["title"] = "Other".into();
+        async move { replay(&sequence, &service).await }
+    };
+    let later = changed("orchestration_v2_projection_threads").await;
+    assert_eq!(later, waits(1, create, "reactionX"));
+    let own_event = changed("orchestration_events").await;
+    assert!(matches!(own_event, Outcome::Differs(_)), "{own_event:?}");
+    for (field, node) in [
+        ("result", json!({ "sequence": 9, "events": [2] })),
+        ("error", json!({ "_tag": "X" })),
+    ] {
+        let mut sequence = named("creates a thread");
+        let mut service = Stored::new(&sequence);
+        service.reaches = Some((2, BY_A_REACTION));
+        sequence.operations[1].line[field] = node;
+        let outcome = replay(&sequence, &service).await;
+        assert!(matches!(outcome, Outcome::Differs(_)), "{outcome:?}");
+    }
 }
