@@ -3,13 +3,17 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+use futures::StreamExt;
+use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
 use ortres_provider::provider_core::server_id_allocator::{allocate, derive};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
 use super::super::test_fixture::*;
 use super::*;
 use crate::event_sink::sql_context::SqlEventSink;
 use crate::event_sink::write_effect::WriteWithEffectsInput;
+use crate::provider_event_ingestor::normalize::with;
 
 /// Stores one event of a thread at a fixed time, from a hook or a case.
 #[derive(Clone)]
@@ -409,4 +413,356 @@ async fn a_close_ends_the_work_of_its_process() {
     );
     assert_eq!(command.cut_off_node_status(&world).await, "interrupted");
     assert_eq!(command.native_subagent_status(&world).await, "interrupted");
+}
+
+impl BackgroundCommand {
+    /// `eventSink.latestSequence`
+    async fn latest_sequence(&self, world: &World) -> i64 {
+        let latest = "SELECT COALESCE(MAX(sequence), 0) FROM orchestration_events";
+        let read = |connection: &Connection| connection.query_row(latest, [], |row| row.get(0));
+        world.projections.run(read).await.unwrap()
+    }
+
+    /// Waits until `count` events after `after_sequence` match `condition` on their payload.
+    async fn wait_for_events(
+        &self,
+        world: &World,
+        after_sequence: i64,
+        event_type: &str,
+        condition: &str,
+        count: i64,
+    ) {
+        let query = format!(
+            "SELECT COUNT(*) FROM orchestration_events
+             WHERE sequence > ?1 AND stream_id = ?2 AND event_type = ?3 AND {condition}"
+        );
+        for _ in 0..100 {
+            let read = |connection: &Connection| {
+                let bound = params![after_sequence, self.thread_id, event_type];
+                connection.query_row(&query, bound, |row| row.get::<_, i64>(0))
+            };
+            if world.projections.run(read).await.unwrap() >= count {
+                return;
+            }
+            settle().await;
+        }
+        panic!("fewer than {count} {event_type} events where {condition}");
+    }
+
+    /// `interrupts(count)` of the cut-off call.
+    async fn wait_for_interrupts(&self, world: &World, after_sequence: i64, count: i64) {
+        let id = self.seeded_tool_calls.cut_off["id"].as_str().unwrap();
+        let condition = format!(
+            "json_extract(payload_json, '$.id') = '{id}'
+             AND json_extract(payload_json, '$.status') = 'interrupted'"
+        );
+        self.wait_for_events(
+            world,
+            after_sequence,
+            "turn-item.updated",
+            &condition,
+            count,
+        )
+        .await;
+    }
+
+    fn detach_input(&self) -> DetachProviderSessionInput {
+        DetachProviderSessionInput {
+            provider_session_id: self.provider_session_id.clone(),
+            thread_id: self.thread_id.clone(),
+            detail: Some("Workspace changed.".to_owned()),
+            ..DetachProviderSessionInput::default()
+        }
+    }
+}
+
+/// A world whose sessions hold one provider thread each.
+fn exclusive_world() -> World {
+    LayerTest {
+        idle_timeout_ms: Some(60_000),
+        capabilities: Some(exclusive_capabilities()),
+        ..LayerTest::default()
+    }
+    .build()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Release {
+    Detach,
+    StreamFailure,
+    ProviderStop,
+    EarlyClose,
+}
+
+async fn clears_background_work_after_queued_events_drain_on(release: Release) {
+    let world = exclusive_world();
+    let command = BackgroundCommand::open(&world, "provider-session-manager-detach-roster").await;
+    let runtime = world.get(&command.provider_session_id).await.unwrap();
+    let subscription = runtime.subscribe_events().unwrap().await.unwrap();
+    let (consuming, resume) = (Latch::default(), Latch::default());
+    let consumer = tokio::spawn({
+        let (consuming, resume) = (consuming.clone(), resume.clone());
+        let writer = command.writer.clone();
+        let cut_off = command.seeded_tool_calls.cut_off.clone();
+        async move {
+            let mut events = subscription.events;
+            while let Some(event) = events.next().await {
+                event?;
+                consuming.open();
+                resume.wait().await;
+                writer.tool_call(&cut_off).await;
+                if release == Release::EarlyClose {
+                    break;
+                }
+            }
+            Ok::<(), ProviderAdapterV2Error>(())
+        }
+    });
+    let queue = world.events_of(&command.provider_session_id);
+    let session_updated = |provider_session: Value| {
+        json!({
+            "type": "provider_session.updated",
+            "driver": DRIVER,
+            "providerSession": provider_session,
+        })
+    };
+    queue.offer(session_updated(runtime.provider_session().clone()));
+    consuming.wait().await;
+    assert_eq!(
+        command.rosters(&world).await,
+        [["dev-server"], ["dev-server"]]
+    );
+
+    let after_sequence = command.latest_sequence(&world).await;
+    if matches!(release, Release::Detach | Release::EarlyClose) {
+        world.manager.detach(command.detach_input()).await.unwrap();
+    } else {
+        if release == Release::ProviderStop {
+            let stopped = [("status", json!("stopped"))];
+            queue.offer(session_updated(with(
+                runtime.provider_session().clone(),
+                stopped,
+            )));
+        }
+        queue.end();
+    }
+    command.wait_for_interrupts(&world, after_sequence, 1).await;
+    resume.open();
+    let consumed = consumer.await.unwrap();
+    assert_eq!(
+        consumed.is_err(),
+        release != Release::ProviderStop && release != Release::EarlyClose
+    );
+    if let Err(error) = consumed {
+        // regression: #22971 only a detach names its thread, so a handoff run can settle on it.
+        // A run ends the work it tracks only when the adapter reported its runtime failing.
+        let ProviderAdapterV2Error::EventStream {
+            detached_thread_id,
+            raised_by_t3,
+            ..
+        } = error
+        else {
+            panic!("not an event stream failure: {error:?}");
+        };
+        let detached = (release == Release::Detach).then(|| command.thread_id.clone());
+        assert_eq!(detached_thread_id, detached);
+        assert_eq!(raised_by_t3, Some(true));
+    }
+    command.wait_for_interrupts(&world, after_sequence, 2).await;
+
+    assert!(world.get(&command.provider_session_id).await.is_none());
+    assert_eq!(
+        command.rosters(&world).await,
+        [vec![], vec!["dev-server".to_owned()]]
+    );
+    assert_eq!(
+        command.tool_calls(&world).await,
+        ["interrupted", "completed", "running", "running"]
+    );
+    assert_eq!(command.cut_off_node_status(&world).await, "interrupted");
+    // regression: #36548 a native subagent the dead process ran stayed running after its run
+    // completed
+    let subagent = command.native_subagent_status(&world).await;
+    assert!(!["pending", "running", "waiting"].contains(&subagent.as_str().unwrap()));
+}
+
+#[tokio::test]
+async fn clears_background_work_after_queued_events_drain_on_detach() {
+    clears_background_work_after_queued_events_drain_on(Release::Detach).await;
+}
+
+#[tokio::test]
+async fn clears_background_work_after_queued_events_drain_on_stream_failure() {
+    clears_background_work_after_queued_events_drain_on(Release::StreamFailure).await;
+}
+
+#[tokio::test]
+async fn clears_background_work_after_queued_events_drain_on_provider_stop() {
+    clears_background_work_after_queued_events_drain_on(Release::ProviderStop).await;
+}
+
+#[tokio::test]
+async fn clears_background_work_after_queued_events_drain_on_early_close() {
+    clears_background_work_after_queued_events_drain_on(Release::EarlyClose).await;
+}
+
+/// regression: #40147 a provider process exit lost settled runs' background work with no note or
+/// wake
+async fn notes_and_wakes_the_run_whose_background_work_a_release_cancels(release: Release) {
+    let world = exclusive_world();
+    let command = BackgroundCommand::open(&world, "provider-session-manager-exit-note").await;
+    let now = world.now();
+    let thread_id = &command.thread_id;
+    let run_id = derive::run(thread_id, 1);
+    let root_node_id = derive::root_node(&run_id);
+    let mut created = world.event(
+        "run.created",
+        thread_id,
+        json!({
+            "id": run_id,
+            "threadId": thread_id,
+            "ordinal": 1,
+            "providerInstanceId": INSTANCE,
+            "modelSelection": model_selection(),
+            "providerThreadId": command.provider_threads[0]["id"],
+            "userMessageId": "message:provider-session-manager-exit-note",
+            "rootNodeId": root_node_id,
+            "activeAttemptId": null,
+            "status": "completed",
+            "requestedAt": now,
+            "startedAt": now,
+            "completedAt": now,
+            "checkpointId": null,
+            "contextHandoffId": null,
+        }),
+    );
+    created["runId"] = json!(run_id);
+    created["nodeId"] = json!(root_node_id);
+    created["driver"] = json!(DRIVER);
+    world.write(vec![created]).await;
+    let after_sequence = command.latest_sequence(&world).await;
+    let expected_work = json!([
+        {
+            "kind": "shell",
+            "label": "python3 -m http.server (id dev-server)",
+            "id": "dev-server",
+        },
+        {
+            "kind": "task",
+            "label": "mcp__t3-code__t3_worktree_handoff",
+            "id": command.seeded_tool_calls.cut_off["id"],
+        },
+    ]);
+    let continuation = async || {
+        let id = format!("effect:restart-continuation:{run_id}");
+        let stored = "SELECT payload_json FROM orchestration_v2_effect_outbox WHERE effect_id = ?1";
+        let read = |connection: &Connection| {
+            let payload = connection.query_row(stored, [&id], |row| row.get::<_, String>(0));
+            payload.optional()
+        };
+        let payload = world.projections.run(read).await.unwrap();
+        payload.map(|payload| serde_json::from_str::<Value>(&payload).unwrap())
+    };
+    if release == Release::Detach {
+        world.manager.detach(command.detach_input()).await.unwrap();
+        assert_eq!(continuation().await, None);
+    } else {
+        world.events_of(&command.provider_session_id).end();
+        let condition = "json_array_length(payload_json, '$.restartCancelledBackgroundWork') = 2";
+        command
+            .wait_for_events(
+                &world,
+                after_sequence,
+                "run.background-work-cancelled",
+                condition,
+                1,
+            )
+            .await;
+        assert_eq!(
+            continuation().await,
+            Some(json!({
+                "type": "provider-runtime.continue",
+                "sourceRunId": run_id,
+                "cause": "provider_exit",
+            }))
+        );
+    }
+    let projection = world.projection(thread_id).await;
+    let runs = projection["runs"].as_array().unwrap();
+    let run = runs
+        .iter()
+        .find(|run| run["id"] == run_id.as_str())
+        .unwrap();
+    let expected = (release != Release::Detach).then_some(&expected_work);
+    assert_eq!(run.get("restartCancelledBackgroundWork"), expected);
+}
+
+#[tokio::test]
+async fn notes_and_wakes_the_run_whose_background_work_a_stream_failure_cancels() {
+    notes_and_wakes_the_run_whose_background_work_a_release_cancels(Release::StreamFailure).await;
+}
+
+#[tokio::test]
+async fn notes_and_wakes_the_run_whose_background_work_a_detach_cancels() {
+    notes_and_wakes_the_run_whose_background_work_a_release_cancels(Release::Detach).await;
+}
+
+/// The TypeScript suite only releases subagents that have no thread of their own, or one that is
+/// read elsewhere.
+#[tokio::test]
+async fn a_close_ends_the_runless_turn_of_a_subagents_own_thread() {
+    let world = LayerTest {
+        idle_timeout_ms: Some(60_000),
+        ..LayerTest::default()
+    }
+    .build();
+    let command = BackgroundCommand::open(&world, "provider-session-manager-child-roster").await;
+    let child_thread_id = "thread:provider-session-manager-child-of-roster";
+    let gone_thread_id = "thread:provider-session-manager-gone-child";
+    world.create_thread(child_thread_id).await;
+    let node_id = derive::node_from_provider_item(DRIVER, "child-turn");
+    let node = json!({
+        "id": node_id,
+        "threadId": child_thread_id,
+        "runId": null,
+        "parentNodeId": null,
+        "rootNodeId": node_id,
+        "kind": "root_turn",
+        "status": "running",
+        "countsForRun": false,
+        "providerThreadId": null,
+        "providerTurnId": null,
+        "nativeItemRef": null,
+        "runtimeRequestId": null,
+        "checkpointScopeId": null,
+        "startedAt": world.now(),
+        "completedAt": null,
+    });
+    let stored = world.event("node.updated", child_thread_id, node);
+    world
+        .write(vec![with(stored, [("nodeId", json!(node_id))])])
+        .await;
+    let projection = world.projection(&command.thread_id).await;
+    let seeded = projection["subagents"][0].clone();
+    let of_child = with(seeded.clone(), [("childThreadId", json!(child_thread_id))]);
+    // A child thread that is gone must not keep its task open.
+    let gone_id = derive::node_from_provider_item(DRIVER, "gone-agent");
+    let of_gone = with(
+        seeded,
+        [
+            ("id", json!(gone_id)),
+            ("childThreadId", json!(gone_thread_id)),
+        ],
+    );
+    for subagent in [of_child, of_gone] {
+        command.writer.write("subagent.updated", subagent).await;
+    }
+
+    world.close(&command.provider_session_id).await.unwrap();
+
+    let child = world.projection(child_thread_id).await;
+    assert_eq!(statuses(&child["nodes"])(&node_id), "interrupted");
+    assert_eq!(command.native_subagent_status(&world).await, "interrupted");
+    let projection = world.projection(&command.thread_id).await;
+    assert_eq!(statuses(&projection["subagents"])(&gone_id), "interrupted");
 }
