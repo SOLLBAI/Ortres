@@ -12,7 +12,7 @@ pub(crate) use serde_json::{Value, json};
 
 pub(crate) use super::closure::{
     Dispatched, Effects, Events, Orchestrator, Plan, command_id, command_type, dispatch_error,
-    dispatch_unsupported, map_delegated_completion_error, map_dispatch_error, optional,
+    dispatch_unsupported, map_delegated_completion_error, map_dispatch_error, optional, or_die,
     projection_error, required, strings, thread_id, unported, unported_system,
 };
 pub(crate) use super::errors::OrchestratorError;

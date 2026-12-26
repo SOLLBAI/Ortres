@@ -1,6 +1,6 @@
 //! The queue of a thread: starting its next run, and the runs that wait.
 
-use super::closure::is_unported;
+use super::closure::{Defect, is_unported};
 use super::prelude::*;
 use crate::command_policy::CommandPolicyCapabilityUnsupportedError;
 
@@ -31,6 +31,9 @@ pub(crate) struct StartNextQueuedRun {
 pub(crate) enum QueuedRunStartError {
     Orchestrator(OrchestratorError),
     CapabilityUnsupported(CommandPolicyCapabilityUnsupportedError),
+    /// What `Effect.orDie` ends, such as a failed read of the settings. The run stays queued, so
+    /// `failQueuedRunStart` never gets one.
+    Defect(WriteCause),
 }
 
 impl From<OrchestratorError> for QueuedRunStartError {
@@ -65,12 +68,27 @@ impl Orchestrator {
         thread_id: &str,
         options: StartNextQueuedRun,
     ) -> Dispatched<bool> {
-        match self.start_if_queued(thread_id, &options).await {
+        let started = self.start_if_queued(thread_id, &options).await;
+        self.catch_failed_start(thread_id, started, options.queued_run_id.as_deref())
+            .await
+    }
+
+    /// The `Effect.catch` around `startNextQueuedRunOnce`.
+    async fn catch_failed_start(
+        &self,
+        thread_id: &str,
+        started: Result<bool, QueuedRunStartError>,
+        queued_run_id: Option<&str>,
+    ) -> Dispatched<bool> {
+        match started {
             Ok(wake_left_unheld) => Ok(wake_left_unheld),
+            Err(QueuedRunStartError::Defect(cause)) => {
+                Err(projection_error(thread_id)(Defect(cause)))
+            }
             // A function without a port is no failed run. This arm goes with `unported`.
             Err(QueuedRunStartError::Orchestrator(cause)) if is_unported(&cause) => Err(cause),
             Err(cause) => {
-                self.fail_queued_run_start(thread_id, &cause, options.queued_run_id.as_deref())
+                self.fail_queued_run_start(thread_id, &cause, queued_run_id)
                     .await?;
                 Ok(false)
             }
@@ -101,3 +119,6 @@ impl Orchestrator {
         self.start_queued_run(projection, options).await
     }
 }
+
+#[cfg(test)]
+mod tests;
