@@ -11,10 +11,10 @@ use super::{World, caller_limit};
 use crate::event_sink::sql_context::SqlEventSink;
 use crate::event_sink::write_effect::WriteCause;
 use crate::orchestrator::errors::{CeilingRefusal, OrchestratorError};
-use crate::orchestrator::helpers::{spread, text};
+use crate::orchestrator::helpers::{list, spread, text};
 use crate::orchestrator::mode_limit::with_dispatch_mode_limit;
 use crate::orchestrator::recorded::Service;
-use crate::orchestrator::service::AutoArmLimitRecovery;
+use crate::orchestrator::service::{AutoArmLimitRecovery, CancelDelegatedTaskInput};
 use crate::orchestrator::{OrchestratorV2DispatchResult, Unported};
 use crate::provider_adapter_registry::ProviderAdapterRegistryV2Error;
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequest;
@@ -258,6 +258,23 @@ impl Service for World {
                         text(&options, "completedRunId"),
                     );
                     recovered.await.map(|()| Value::Null)
+                }
+                "cancelDelegatedTask" => {
+                    let descendants = list(&args[0], "stopDescendants").to_vec();
+                    let cancelled = orchestrator.cancel_delegated_task(CancelDelegatedTaskInput {
+                        parent_thread_id: text(&args[0], "parentThreadId").unwrap(),
+                        task_id: text(&args[0], "taskId").unwrap(),
+                        command: &args[0]["command"],
+                        stop_descendants: Box::new(move |dispatch| {
+                            Box::pin(async move {
+                                for command in descendants {
+                                    dispatch(command).await?;
+                                }
+                                Ok(())
+                            })
+                        }),
+                    });
+                    cancelled.await.map(|()| Value::Null)
                 }
                 "delegatedTaskResultPending" => {
                     let pending = orchestrator.delegated_task_result_pending(

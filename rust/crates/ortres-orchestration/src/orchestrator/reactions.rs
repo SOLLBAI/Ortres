@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use futures::future::poll_immediate;
+use ortres_shared::agent_awareness::background_work_holds_completion;
 use ortres_shared::keyed_lock::{self, KeyedLock};
 use ortres_shared::orchestration_timing::is_orchestration_v2_work_active;
 
@@ -104,10 +105,6 @@ fn is_reacted_run_update(stored: &Value) -> bool {
             ))
 }
 
-fn holds_completion(task: &&Value) -> bool {
-    task["awaited"] == true || matches!(text(task, "kind"), Some("subagent" | "background_task"))
-}
-
 impl Reacting {
     async fn react(self: &Arc<Self>, stored: StreamEvent) {
         let event = &stored["event"];
@@ -172,7 +169,7 @@ impl Reacting {
         }
         let holding: HashSet<String> = list(payload, "pendingBackgroundTasks")
             .iter()
-            .filter(holds_completion)
+            .filter(|task| background_work_holds_completion(std::slice::from_ref(task)))
             .map(|task| required(task, "taskId").to_owned())
             .collect();
         let provider_thread_id = required(payload, "id");

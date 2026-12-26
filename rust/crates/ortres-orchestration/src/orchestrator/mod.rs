@@ -12,11 +12,14 @@
 //!   Never write to the store. The caller commits both with the receipt, or none of them.
 //! - To see your own events, read with `get_projection_with_pending_events`.
 //! - Change a record with `spread(record, json!({…}))`, never field by field. An absent key is
-//!   `undefined`, and `null` is `null`.
+//!   `undefined`, and `null` is `null`. Records are in their stored form: the wake source that
+//!   TypeScript calls `command` is `background_command`, and `subagent` is `background_task` with
+//!   `work: "subagent"`. A command may still have the short names. The sink stores the long ones.
 //! - The time is `self.now()`, the ids come from `self.services.id_allocator` or `derive`.
 //! - Refuse with `dispatch_error(command, "text")`, map a failed read with `projection_error(id)`
 //!   and any other failure with `map_dispatch_error(command)`. The texts are TypeScript's.
 //! - The locks are held already, see `dispatch`. Taking one here waits for ever.
+//! - Filter a list before you decode its items, so that one unknown item fails nothing.
 //! - A part that belongs to another issue stays `unported(command, "tsName")`.
 //! - End your file with `#[cfg(test)] mod tests;`, and put the TypeScript cases in
 //!   `<your file>/tests.rs`. They run on `world::World`; `thread_create/tests.rs` is an example.
