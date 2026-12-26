@@ -7,9 +7,6 @@ name: Rust branch check
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - ci/rust-branch-check
 
 permissions:
   contents: read
