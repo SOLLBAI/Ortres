@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex as AsyncMutex, watch};
 
-const VERSION: &str = "158.0.8127.88";
+pub const VERSION: &str = "158.0.8127.88";
 
 struct Archive {
     bytes: u64,

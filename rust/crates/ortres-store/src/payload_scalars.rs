@@ -136,7 +136,8 @@ fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
 }
 
 pub fn iso_millis(text: &str) -> Option<i64> {
-    if text.is_empty() {
+    // The slices below are by byte, and would panic inside a longer character.
+    if text.is_empty() || !text.is_ascii() {
         return None;
     }
     if text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}') != text {
@@ -376,6 +377,21 @@ mod tests {
             );
         }
         assert_eq!(iso_time(&json!(5)), None);
+        for input in [
+            "202é-01-01",
+            "+00202é-01-01",
+            "2026-0é-01",
+            "2026-01-0é",
+            "2026-01-01é00:00:00Z",
+            "2026-01-01T0é:00:00Z",
+            "2026-01-01T00:0é:00Z",
+            "2026-01-01T00:00:0éZ",
+            "2026-01-01T00:00:00.é",
+            "2026-01-01T00:00:00+0é:00",
+            "２０２６-01-01",
+        ] {
+            assert_eq!(iso_time(&json!(input)), None, "{input}");
+        }
         assert_eq!(iso_millis("1970-01-01T00:00:01.000Z"), Some(1000));
         assert_eq!(iso_millis("1969-12-31T23:59:59.999Z"), Some(-1));
         assert_eq!(format_iso_millis(-1), "1969-12-31T23:59:59.999Z");

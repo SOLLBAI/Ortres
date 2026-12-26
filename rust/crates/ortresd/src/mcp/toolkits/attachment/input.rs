@@ -9,7 +9,7 @@
 use serde_json::Value;
 
 const PROVIDER_SEND_TURN_MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
-const PROVIDER_SEND_TURN_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
+pub(crate) const PROVIDER_SEND_TURN_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 const CHAT_ATTACHMENT_ID_MAX_CHARS: usize = 128;
 const NAME_MAX_CHARS: usize = 255;
 const MIME_TYPE_MAX_CHARS: usize = 100;
