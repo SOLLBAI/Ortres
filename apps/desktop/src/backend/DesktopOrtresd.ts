@@ -65,8 +65,8 @@ export const VERSION_FILE = "ortresd-version.json";
 
 /**
  * Next to the binary: `{"defaultOn":<bool>,"forceOff":<bool>}`, written by
- * scripts/build-desktop-artifact.ts. defaultOn is true for preview builds only;
- * forceOff (`--ortresd-force-off`) keeps ortresd off whatever else is set.
+ * scripts/build-desktop-artifact.ts. A release turns ortresd on; forceOff
+ * (`--ortresd-force-off`) keeps it off whatever else is set.
  */
 export const POLICY_FILE = "policy.json";
 
