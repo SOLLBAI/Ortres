@@ -2,10 +2,12 @@
 
 use serde_json::{Value, json};
 
+use crate::orchestrator::OrchestratorError;
 use crate::orchestrator::helpers::{list, spread, text};
 use crate::orchestrator::stop::test_fixture::{
-    asked, command_item, delegated, finished, interrupt, items, native, native_thread, nested,
-    queued, record, requests, runs, started, status, stored, task, watch, watched, working,
+    CODEX_SESSION, Fault, asked, break_session, command_item, delegated, finished, interrupt,
+    items, native, native_thread, nested, queued, record, requests, runs, started, status, stored,
+    task, watch, watched, working,
 };
 use crate::orchestrator::world::{World, create, message, on};
 
@@ -441,4 +443,31 @@ async fn a_nested_subagent_ends_by_the_item_that_it_left_open() {
     assert_eq!(status(&thread, "nodes", &root), "interrupted");
     // The run had ended.
     assert_eq!(runs(&world, "a").await, ["completed"]);
+}
+
+/// A session that cannot be looked up may be at work, so its run is not reported as interrupted.
+#[tokio::test]
+async fn a_failed_session_lookup_is_not_a_session_that_is_gone() {
+    let mut world = World::new().await;
+    let run = working(&world, "a").await;
+    queued(&world, "a", json!({})).await;
+    break_session(&mut world, CODEX_SESSION, Fault::Lookup).await;
+    let sequence = world.sequence("a").await;
+    let error = world.refused(&stop(&run, json!({}))).await;
+    assert!(
+        matches!(&error, OrchestratorError::ProviderAdapter { provider_instance_id, .. }
+            if provider_instance_id == "codex"),
+        "{error:?}"
+    );
+    assert_eq!(world.sequence("a").await, sequence);
+    assert_eq!(runs(&world, "a").await, ["running", "queued"]);
+
+    world
+        .dispatch(&on("a", "thread.stop", json!({})))
+        .await
+        .unwrap();
+    assert_eq!(runs(&world, "a").await, ["running", "queued:held"]);
+    let after = world.projection("a").await;
+    assert_eq!(items(&after, "run_interrupt_request").len(), 1);
+    assert!(items(&after, "run_interrupt_result").is_empty());
 }

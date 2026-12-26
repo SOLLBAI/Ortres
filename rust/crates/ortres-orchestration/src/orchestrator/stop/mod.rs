@@ -30,7 +30,8 @@ const BACKGROUND_ITEM_TYPES: [&str; 3] = ["command_execution", "dynamic_tool", "
 const ACTIVE_STATUSES: [&str; 3] = ["pending", "running", "waiting"];
 
 /// Whether `derivePendingBackgroundWork` answers a task when it is given no pull requests. It reads
-/// the records as they are, so that no item a decoder refuses can fail a Stop.
+/// the records as they are, so an item that a decoder refuses does not fail this check. A later step
+/// of the Stop can still fail on it.
 fn has_pending_background_work(projection: &ThreadRecords, latest_run: Option<&Value>) -> bool {
     let settled = latest_run.is_some_and(|run| {
         matches!(

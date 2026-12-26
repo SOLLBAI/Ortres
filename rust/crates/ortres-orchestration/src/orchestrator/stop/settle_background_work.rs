@@ -1,10 +1,8 @@
 use std::collections::HashMap;
-use std::panic::AssertUnwindSafe;
-
-use futures::FutureExt;
 
 use super::end_native_subagent_trees::dying_native_subagent;
 use crate::orchestrator::prelude::*;
+use crate::orchestrator::sessions::still_works;
 
 /// `command` is a `run.interrupt` or a `thread.background-work.settle`.
 pub(crate) struct SettleBackgroundWork<'a> {
@@ -48,8 +46,7 @@ impl Orchestrator {
         let probe = session.has_pending_background_work_for_thread(provider_thread.clone(), None);
         match probe {
             None => false,
-            // A failed probe cannot confirm that the work ended.
-            Some(probe) => AssertUnwindSafe(probe).catch_unwind().await.unwrap_or(true),
+            Some(probe) => still_works(probe).await,
         }
     }
 
