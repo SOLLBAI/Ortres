@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::checkpoint_restore_safety::is_checkpoint_restore_isolated;
 use crate::event_sink::test_fixture::NoHosts;
+use crate::event_sink::write_effect::WriteCause;
 
 const NOW: &str = "2026-10-06T14:00:00.000Z";
 
@@ -201,6 +202,17 @@ fn codex_capabilities() -> Value {
         },
         "runtimePolicy": { "enforcement": "native" },
     })
+}
+
+/// What makes [`SqlClient`] the `checkpoint_restore_safety` of the orchestrator's services.
+#[test]
+fn serves_as_the_restore_safety_of_the_orchestrator() {
+    fn takes<Stores: RestoreSafetyStores + Send + Sync>()
+    where
+        Stores::Error: Into<WriteCause>,
+    {
+    }
+    takes::<SqlClient>();
 }
 
 async fn isolated(sql: &SqlClient, worktree: &str) -> bool {
