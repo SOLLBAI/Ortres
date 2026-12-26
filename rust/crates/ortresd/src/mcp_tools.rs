@@ -297,7 +297,7 @@ mod tests {
             .expect("tools array");
         let listed = listed_tools();
         assert_eq!(listed.len(), tools.len());
-        assert_eq!(listed.len(), 116);
+        assert_eq!(listed.len(), 118);
         let theme = listed
             .iter()
             .find(|tool| tool.name == "t3_theme_read")

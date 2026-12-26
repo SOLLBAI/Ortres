@@ -1200,6 +1200,49 @@ export function handoffTargetRefusal(
   return `Not sent: ${busy.join(", ")} still ${busy.length === 1 ? "works" : "work"} on a task, and a member takes one task at a time. Nothing was handed out. If this was new work for ${busy.length === 1 ? "that member" : "those members"}, hand it out when the reply comes back. If you meant to correct work ${busy.length === 1 ? "that member is" : "those members are"} running, you cannot queue a correction behind it: use team_cancel to stop the run first, and on a free member the correction goes out at once.`;
 }
 
+/** Why team_queue_remove would leave cards on the board, or null when all of them can go. */
+export function removeRefusal(
+  doc: TeamDocument,
+  group: TeamDocumentGroup,
+  keys: ReadonlyArray<string>,
+  promised: ReadonlyMap<number, string>,
+): string | null {
+  const plain = (key: string) => key.trim().toLowerCase();
+  const promisedKeys = new Set([...promised.values()].map(plain));
+  const unknown: Array<string> = [];
+  const working: Array<string> = [];
+  for (const key of new Set(keys)) {
+    const keyed = doc.tasks.findLast(
+      (task) => task.queue?.groupId === group.id && plain(task.queue.key) === plain(key),
+    );
+    const card = cardOfKey(key) ?? keyed?.card ?? null;
+    const tasks =
+      card === null ? (keyed === undefined ? [] : [keyed]) : cardTasks(doc, group, card);
+    if (tasks.length === 0) {
+      if (!promisedKeys.has(plain(key)) && (card === null || !promised.has(card))) {
+        unknown.push(key);
+      }
+      continue;
+    }
+    // A waiting task can go even while a member works on earlier work of the same card.
+    if (tasks.some((task) => task.queue !== undefined && task.status === "queued")) continue;
+    if (tasks.some((task) => task.status === "running" || task.status === "queued")) {
+      working.push(key);
+    }
+  }
+  if (unknown.length === 0 && working.length === 0) return null;
+  return [
+    "Nothing was removed.",
+    ...(unknown.length === 0 ? [] : [`Not on the team's board: ${unknown.join(", ")}.`]),
+    ...(working.length === 0
+      ? []
+      : [
+          `A member is still working on: ${working.join(", ")}. Stop it with team_cancel, then remove the card in your next turn.`,
+        ]),
+    "Call it again with the other cards only.",
+  ].join(" ");
+}
+
 /** The web's limit on a team's rules (teamUserRules.ts), so a refused rule is refused here too. */
 const TEAM_RULE_LIMIT = 20;
 
@@ -1216,4 +1259,50 @@ export function ruleAddRefusal(group: TeamDocumentGroup, rule: string): string |
   return rules.length >= TEAM_RULE_LIMIT
     ? `Not added: the team already has ${TEAM_RULE_LIMIT} rules. The user must remove one first.`
     : null;
+}
+
+const RULES_LOCKED =
+  "Not changed: the user turned off changing rules from the chat. They can change them under Rules in the team panel.";
+
+const ruleKey = (text: string) =>
+  text
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^[-*] /, "")
+    .toLowerCase();
+
+function unknownRules(group: TeamDocumentGroup, rules: ReadonlyArray<string>): string | null {
+  const known = new Set((group.rules ?? []).map((rule) => ruleKey(rule.text)));
+  const unknown = rules.filter((rule) => !known.has(ruleKey(rule)));
+  if (unknown.length === 0) return null;
+  const list = (group.rules ?? []).map((rule) => `- ${rule.text}`).join("\n");
+  return `Nothing was changed: the team has no rule ${unknown.map((rule) => `"${rule}"`).join(", ")}. ${
+    list === "" ? "It has no rules." : `Give a rule word for word. The team's rules:\n${list}`
+  }`;
+}
+
+/** Why team_rule_update would not change this rule, or null when it would. */
+export function ruleUpdateRefusal(
+  group: TeamDocumentGroup,
+  rule: string,
+  newRule: string,
+): string | null {
+  if (group.rulesFromChat === false) return RULES_LOCKED;
+  const unknown = unknownRules(group, [rule]);
+  if (unknown !== null) return unknown;
+  const taken = (group.rules ?? []).some(
+    (existing) =>
+      ruleKey(existing.text) === ruleKey(newRule) && ruleKey(existing.text) !== ruleKey(rule),
+  );
+  return taken
+    ? "Nothing was changed: another rule already says that. Remove this one with team_rule_remove instead."
+    : null;
+}
+
+/** Why team_rule_remove would not remove these rules, or null when it would. */
+export function ruleRemoveRefusal(
+  group: TeamDocumentGroup,
+  rules: ReadonlyArray<string>,
+): string | null {
+  return group.rulesFromChat === false ? RULES_LOCKED : unknownRules(group, rules);
 }

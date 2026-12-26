@@ -463,17 +463,38 @@ export function applyQueueOps(
     const index = waiting(op.key);
     const current = tasks[index];
     if (current?.queue === undefined) {
-      const card = op.kind === "remove" ? cardOfKey(op.key) : null;
-      const resting = card === null ? undefined : restingCard(tasks, (task) => onCard(task, card));
-      if (resting !== undefined && card !== null) {
-        tasks = tasks.filter((task) => !onCard(task, card));
-        continue;
+      if (op.kind === "remove") {
+        const card =
+          cardOfKey(op.key) ??
+          tasks.findLast(
+            (task) => task.queue?.groupId === input.groupId && sameKey(task.queue.key, op.key),
+          )?.card;
+        const held = card === undefined ? [] : tasks.filter((task) => onCard(task, card));
+        if (held.some(isInHand)) {
+          notes.push(
+            msg("Not removed: a member is still working on card #{card}.", { card: card! }),
+          );
+          continue;
+        }
+        if (held.length > 0) {
+          tasks = tasks.filter((task) => !held.includes(task));
+          continue;
+        }
       }
       notes.push(msg("No task called {key} is waiting in the queue.", { key: op.key }));
       continue;
     }
     if (op.kind === "remove") {
-      tasks = tasks.filter((_, at) => at !== index);
+      const rest = tasks.filter(
+        (task) => task !== current && current.card !== undefined && onCard(task, current.card),
+      );
+      // Earlier work stands on its own when it finished; what was taken back leaves with the card.
+      const keepsCard = rest.some((task) => isInHand(task) || task.status === "completed");
+      const gone = new Set([
+        current,
+        ...rest.filter((task) => !keepsCard || task.returned === true),
+      ]);
+      tasks = tasks.filter((task) => !gone.has(task));
       continue;
     }
     if (op.kind === "reorder") {
@@ -651,16 +672,9 @@ export function placeInQueue(
   return rest;
 }
 
-/** The newest task on a card that was cancelled and nobody took over: it rests in Working. */
-function restingCard(
-  tasks: ReadonlyArray<WorkspaceTask>,
-  onCard: (task: WorkspaceTask) => boolean,
-): WorkspaceTask | undefined {
-  const latest = tasks.findLast(onCard);
-  return latest?.status === "stopped" && latest.cancelled === true && latest.returned !== true
-    ? latest
-    : undefined;
-}
+/** Whether a member has this task now, running or about to start. */
+const isInHand = (task: WorkspaceTask): boolean =>
+  task.status === "running" || (task.status === "queued" && !isWaitingInQueue(task));
 
 /** The waiting tasks of a team, in the order they are given out. */
 export function queuedTasks(

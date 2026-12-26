@@ -74,6 +74,22 @@ export function latestTakeovers<T extends Pick<WorkspaceTask, "id" | "supersedes
   return tasks.filter((task) => !takenOver.has(task.id));
 }
 
+/** Keeps each card's newest task, so a card shows once however many tasks it went through. */
+function onePerCard<T extends Pick<WorkspaceTask, "id" | "card">>(
+  tasks: ReadonlyArray<T>,
+): ReadonlyArray<T> {
+  const newest = new Map<number, string>();
+  for (const task of tasks) if (task.card !== undefined) newest.set(task.card, task.id);
+  return tasks.filter((task) => task.card === undefined || newest.get(task.card) === task.id);
+}
+
+/** The tasks a team's board shows, one per card. Every count of a team's tasks counts these. */
+export function boardTasks<
+  T extends Pick<WorkspaceTask, "id" | "supersedes" | "card" | "assignedBy">,
+>(tasks: ReadonlyArray<T>): ReadonlyArray<T> {
+  return onePerCard(latestTakeovers(tasks.filter((task) => task.assignedBy !== undefined)));
+}
+
 /**
  * A title's issue number (`#123`) to show first on its card, and the title without it. A title
  * with no number comes back whole.

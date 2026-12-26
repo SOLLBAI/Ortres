@@ -689,7 +689,10 @@ it("a change is seen at once by the next action, before any render", async () =>
 });
 
 /** The team with the member (and the manager, for Stop all) running a request each. */
-async function withRunningTeam(projectId: string) {
+async function withRunningTeam(
+  projectId: string,
+  tasks: ReadonlyArray<Partial<WorkspaceTask>> = [],
+) {
   mock.interruptTurn.mockReset();
   mock.interruptTurn.mockResolvedValue({ _tag: "Success", value: undefined });
   const request = (agentId: string) => ({
@@ -705,7 +708,7 @@ async function withRunningTeam(projectId: string) {
   });
   const state = {
     ...workspace("Task", AT),
-    tasks: [],
+    tasks,
     agents: [
       { ...manager, threadId: "thread-manager" },
       { ...member, threadId: "thread-member" },
@@ -779,6 +782,35 @@ it("continues a member by itself when the server died under its run, once the te
   expect(turn.input.threadId).toBe("thread-member");
   expect(team.requestOf("member")?.interrupted).toBeUndefined();
   expect(team.requestOf("member")?.status).toBe("running");
+});
+
+it("a member that stays silent about its task fails it instead of finishing it", async () => {
+  resetTeamMocks();
+  const team = await withRunningTeam("project-no-report", [
+    { ...STRANDED, id: "handed", status: "running", card: 1 },
+  ]);
+  await using _screen = team.screen;
+  const silent = () =>
+    team.api().settleGroupSessionRequest("req-member", {
+      succeeded: true,
+      noReport: true,
+      silent: false,
+      text: "Member finished without a written answer.",
+      turnMessageId: team.requestOf("member")!.turnMessageId!,
+    });
+  releasedThisSession("project-no-report");
+  silent();
+  // Told to continue first.
+  await vi.waitFor(() => expect(mock.startTurn).toHaveBeenCalledTimes(1));
+  expect(team.requestOf("member")?.status).toBe("running");
+  await vi.waitFor(() => {
+    silent();
+    expect(team.requestOf("member")?.status).toBe("failed");
+  });
+  // The queue gives it nothing more until someone looks.
+  expect(team.requestOf("member")?.failedOn).toBeDefined();
+  const task = team.api().state.tasks.find((entry) => entry.agentId === "member");
+  expect(task?.status).toBe("failed");
 });
 
 it("one member's Stop ends its run as stopped and tells the manager, with no Continue", async () => {

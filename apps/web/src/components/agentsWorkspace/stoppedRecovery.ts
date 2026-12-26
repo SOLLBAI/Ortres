@@ -94,6 +94,18 @@ const withoutRequestId = (message: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** A handed-out task whose member ended its turns without writing or sending anything. */
+export const NO_REPORT_FAILURE = "no_report";
+
+export function noReportFailure(name: string): RunFailure {
+  return {
+    class: NO_REPORT_FAILURE,
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to the agent
+    message: `${name} ended its turn without writing anything, so nobody knows what it did`,
+    code: null,
+  };
+}
+
 /** A failure with its request id left out, so the same failure twice compares equal. */
 export function failureKey(failure: RunFailure): string {
   return `${failure.class}|${failure.code ?? ""}|${withoutRequestId(failure.message)}`;

@@ -29,11 +29,13 @@ import { boardCards, withTaskCards } from "./taskCards";
 import { applyTeamCancels } from "./teamCancel";
 import { arriveReturnedCards, returnTeamCards } from "./teamReturn";
 import type { TeamSend } from "./teamSend";
+import { boardTasks } from "./teamTaskBoard";
 import type {
   AgentsWorkspaceState,
   WorkspaceAgent,
   WorkspaceGroup,
   WorkspaceGroupRequest,
+  WorkspaceTask,
 } from "./types";
 
 // The queue's own hand-out is switched off for now; these tests keep it working for when it is
@@ -1332,6 +1334,43 @@ describe("handing out and returning cards by number", () => {
     const removed = queue(cancelled, [{ kind: "remove", key: "card #1" }]);
     expect(removed.notes).toEqual([]);
     expect(boardCards(removed.state, "team").has(1)).toBe(false);
+  });
+
+  it("removes a finished or stopped card, and one taken back leaves nothing behind", () => {
+    const { task, state } = running();
+    const remove: ReadonlyArray<QueueOp> = [{ kind: "remove", key: "card #1" }];
+    const refused = queue(state, remove);
+    expect(refused.state.tasks).toEqual(state.tasks);
+    expect(refused.notes).toHaveLength(1);
+
+    for (const ended of [endRun(state, task.id, true), endRun(state, task.id)]) {
+      const removed = queue(ended, remove);
+      expect(removed.notes).toEqual([]);
+      expect(boardTasks(removed.state.tasks)).toEqual([]);
+    }
+
+    const returned = endRun(takeBack(state), task.id);
+    expect(stage(returned)).toBe("todo");
+    const removed = queue(returned, remove);
+    expect(removed.notes).toEqual([]);
+    expect(boardTasks(removed.state.tasks)).toEqual([]);
+  });
+
+  it("takes back the stopped hand-off the board shows, not a later answer about the card", () => {
+    const { task, state } = running();
+    const stopped = endRun(state, task.id);
+    const answer: WorkspaceTask = {
+      ...stopped.tasks.find((entry) => entry.id === task.id)!,
+      id: "answer",
+      status: "completed",
+      assignedBy: undefined,
+    } as never;
+    const withAnswer = { ...stopped, tasks: [...stopped.tasks, answer] };
+    expect(boardTasks(withAnswer.tasks).map((entry) => entry.id)).toEqual([task.id]);
+    const back = takeBack(withAnswer);
+    expect(boardTasks(back.tasks)).toEqual([
+      expect.objectContaining({ card: 1, status: "queued" }),
+    ]);
   });
 
   it("hands out a card in the turn that made it, by the number the server answered", () => {

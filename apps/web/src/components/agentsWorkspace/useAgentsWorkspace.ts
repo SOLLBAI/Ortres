@@ -160,6 +160,7 @@ import {
   continuesAfterProcessLoss,
   holdInterruptedRequest,
   joinUnfinishedReply,
+  noReportFailure,
   recoveryStep,
   resumeStoppedRequest,
   shouldNudgeCutOff,
@@ -209,7 +210,8 @@ import {
   type WorkspaceSaveScheduler,
 } from "./workspaceSave";
 import { applyTeamCancels, type TeamCancel } from "./teamCancel";
-import { addRulesFromChat } from "./teamUserRules";
+import { applyRuleChanges, type TeamRuleChange } from "./teamUserRules";
+import { keepStoppedTurnChanges } from "./stoppedTurnChanges";
 import {
   TEAM_CARD_RETURNED_REASON,
   arriveReturnedCards,
@@ -507,7 +509,18 @@ export function useAgentsWorkspace(input: {
   const releaseTeamRef = useRef<(groupId: string) => void>(() => undefined);
   // The latest settle, for runs a manager's cancel ends from inside a settle.
   const settleGroupSessionRequestRef = useRef<
-    (requestId: string, outcome: { succeeded: boolean; text: string; status?: string }) => void
+    (
+      requestId: string,
+      outcome: {
+        succeeded: boolean;
+        text: string;
+        status?: string;
+        turnMessageId?: string;
+        failure?: RunFailure;
+        worktreePath?: string | null;
+        worktreeBranch?: string | null;
+      },
+    ) => void
   >(() => undefined);
   const deleteThread = useOrchestrationCommand(threadEnvironment.delete, {
     reportFailure: false,
@@ -2753,15 +2766,18 @@ export function useAgentsWorkspace(input: {
         /** The run wrote nothing, so its turn stays out of the team chat. */
         silent?: boolean;
         mark?: TeamTaskMark | undefined;
+        /** It wrote and sent nothing about a task handed to it, and may have called a tool. */
         unanswered?: boolean;
-        /** The run's team_queue_* calls. */
+        /** A member was handed the task and wrote, sent and called nothing about it. */
+        noReport?: boolean;
+        /** The run's team_queue_* calls; of a stopped run, only its removals. */
         queueOps?: ReadonlyArray<QueueOp>;
         /** The run's team_cancel calls. */
         cancels?: ReadonlyArray<TeamCancel>;
         /** The run's team_task_return calls. */
         returns?: ReadonlyArray<TeamReturn>;
-        /** Rules the run was asked to remember for the team. */
-        rules?: ReadonlyArray<string>;
+        /** Changes to the team's rules the run was asked for. */
+        rules?: ReadonlyArray<TeamRuleChange>;
         /** The run's team_send messages. */
         sends?: ReadonlyArray<TeamSend>;
         /** A take-over turn edited files or committed instead of handing the work on. */
@@ -2780,7 +2796,7 @@ export function useAgentsWorkspace(input: {
       },
       harness?: { readonly id: string; readonly label: string; readonly model: string } | null,
     ) => {
-      const current = stateRef.current;
+      let current = stateRef.current;
       if (outcome.stopRun === true) {
         const looping = (current.groupRequests ?? []).find(
           (candidate) => candidate.id === requestId && candidate.status === "running",
@@ -2824,6 +2840,22 @@ export function useAgentsWorkspace(input: {
       // An interrupted run waiting for Continue keeps waiting; the user continues or stops it.
       if (running?.interrupted !== undefined && running.stopRequested !== true) {
         if (!outcome.succeeded) return;
+      }
+      if (!outcome.succeeded && running !== undefined && running.interrupted === undefined) {
+        const removals = outcome.queueOps ?? [];
+        const rules = outcome.rules ?? [];
+        if (removals.length > 0 || rules.length > 0) {
+          current = keepStoppedTurnChanges(current, {
+            request: running,
+            removals,
+            rules,
+            at: nowIso(),
+            newId,
+          });
+          stateRef.current = current;
+          writeState.current(current);
+          current = stateRef.current;
+        }
       }
       // A member that stopped mid-run is first told to continue, or moved to a backup model.
       const stoppedAgent = current.agents.find((agent) => agent.id === running?.agentId);
@@ -2961,7 +2993,10 @@ export function useAgentsWorkspace(input: {
         // Its team_send messages are part of the answer ("pushed", the PR link).
         const reason = unfinishedReason({
           task: running.text,
-          reply: [outcome.text, ...(outcome.sends ?? []).map((send) => send.message)].join("\n\n"),
+          reply:
+            outcome.noReport === true
+              ? ""
+              : [outcome.text, ...(outcome.sends ?? []).map((send) => send.message)].join("\n\n"),
         });
         const shouldNudge =
           reason !== null &&
@@ -2976,6 +3011,18 @@ export function useAgentsWorkspace(input: {
           );
           return;
         }
+      }
+      // Told to continue and still silent: nobody can call that task done.
+      if (outcome.noReport === true && running !== undefined) {
+        settleGroupSessionRequestRef.current(requestId, {
+          succeeded: false,
+          text: outcome.text,
+          failure: noReportFailure(stoppedAgent?.name ?? ""),
+          ...(outcome.turnMessageId === undefined ? {} : { turnMessageId: outcome.turnMessageId }),
+          worktreePath: outcome.worktreePath ?? null,
+          worktreeBranch: outcome.worktreeBranch ?? null,
+        });
+        return;
       }
       // The manager's team_cancel calls end those members' runs now that its turn is over. They
       // apply first, so work it cancels and queues again in one reply is not refused as running.
@@ -3039,10 +3086,10 @@ export function useAgentsWorkspace(input: {
       if (settled === cancelled.state) return;
       const next =
         outcome.succeeded && running !== undefined && (outcome.rules ?? []).length > 0
-          ? addRulesFromChat(settled, {
+          ? applyRuleChanges(settled, {
               groupId: running.groupId,
               agentId: running.agentId,
-              rules: outcome.rules ?? [],
+              changes: outcome.rules ?? [],
               at: nowIso(),
               newId,
             })

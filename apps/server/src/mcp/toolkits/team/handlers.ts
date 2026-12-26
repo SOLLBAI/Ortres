@@ -25,7 +25,10 @@ import {
   numberNewCards,
   returnRefusal,
   unknownMemberRefusal,
+  removeRefusal,
   ruleAddRefusal,
+  ruleRemoveRefusal,
+  ruleUpdateRefusal,
   handoffTargetRefusal,
   managerIdOf,
   memberForThread,
@@ -391,15 +394,6 @@ const queueRefusal = Effect.fn("team.queueRefusal")(function* () {
   }).pipe(Effect.orElseSucceed(() => "Only the team manager can queue tasks."));
 });
 
-const queue =
-  <A>(describe: (input: A) => string) =>
-  (input: A) =>
-    Effect.gen(function* () {
-      const refusal = yield* queueRefusal();
-      if (refusal !== null) return yield* invalid(refusal);
-      return { message: queued(describe(input)) };
-    });
-
 /** The manager's team, for calls that check cards; the failure says why the call did nothing. */
 const managerTeam = Effect.fn("team.managerTeam")(function* () {
   const refusal = yield* queueRefusal();
@@ -726,6 +720,39 @@ const ruleAdd = Effect.fn("team.ruleAdd")(function* (input: { readonly rule: str
   };
 });
 
+const ruleUpdate = Effect.fn("team.ruleUpdate")(function* (input: {
+  readonly rule: string;
+  readonly newRule: string;
+}) {
+  const { group } = yield* loadTeam({});
+  const refusal = ruleUpdateRefusal(group, input.rule, input.newRule);
+  if (refusal !== null) return yield* invalid(refusal);
+  return {
+    message:
+      "The rule changes when your turn ends; every member gets it with their next message. The chat shows the user the change with Undo.",
+  };
+});
+
+const ruleRemove = Effect.fn("team.ruleRemove")(function* (input: {
+  readonly rules: ReadonlyArray<string>;
+}) {
+  const { group } = yield* loadTeam({});
+  const refusal = ruleRemoveRefusal(group, input.rules);
+  if (refusal !== null) return yield* invalid(refusal);
+  return {
+    message: `${input.rules.length} rule(s) leave the team's list when your turn ends. The chat shows the user what was removed, with Undo.`,
+  };
+});
+
+const queueRemove = Effect.fn("team.queueRemove")(function* (input: {
+  readonly keys: ReadonlyArray<string>;
+}) {
+  const { doc, group, promised } = yield* managerTeam();
+  const refusal = removeRefusal(doc, group, input.keys, promised);
+  if (refusal !== null) return yield* invalid(refusal);
+  return { message: `${input.keys.length} card(s) leave the board when your turn ends.` };
+});
+
 const ruleRead = Effect.fn("team.ruleRead")(function* (input: { readonly file: string }) {
   const { group } = yield* loadTeam({});
   const files = group.ruleFiles ?? [];
@@ -743,6 +770,8 @@ const ruleRead = Effect.fn("team.ruleRead")(function* (input: { readonly file: s
 
 const handlers = {
   team_rule_add: McpToolAccess.actsAsCaller(ruleAdd),
+  team_rule_update: McpToolAccess.actsAsCaller(ruleUpdate),
+  team_rule_remove: McpToolAccess.actsAsCaller(ruleRemove),
   team_rule_read: McpToolAccess.readsAsCaller(ruleRead),
   team_send: McpToolAccess.actsAsCaller(send),
   team_cancel: McpToolAccess.actsAsCaller(cancel),
@@ -756,12 +785,7 @@ const handlers = {
       (input) => [{ key: input.key }],
     ),
   ),
-  team_queue_remove: McpToolAccess.actsAsCaller(
-    queue(
-      (input: { readonly keys: ReadonlyArray<unknown> }) =>
-        `${input.keys.length} task(s) leave the queue`,
-    ),
-  ),
+  team_queue_remove: McpToolAccess.actsAsCaller(queueRemove),
   team_queue_send: McpToolAccess.actsAsCaller(
     keyedQueue(
       (input: { readonly tasks: ReadonlyArray<{ readonly key: string; readonly to: string }> }) =>

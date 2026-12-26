@@ -351,6 +351,8 @@ export interface WorkspaceMessage {
   readonly workflowApplied?: boolean;
   /** The team rule this system line announces, so the chat can undo or edit it. */
   readonly ruleId?: string;
+  /** What that rule said before it was changed or removed; absent for a rule just added. */
+  readonly ruleWas?: string;
   /** Waiting, with the user's other messages to the same agent, to be sent as one request. */
   readonly pending?: boolean;
 }
