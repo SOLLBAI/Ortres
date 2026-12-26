@@ -168,7 +168,8 @@ pub struct ProjectCloneStartResult {
     pub repository: Option<SourceControlRepositoryInfo>,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PreparedProjectClone {
     pub destination_path: String,
     pub remote_url: String,
@@ -903,6 +904,27 @@ impl ProjectCloneTracker {
             .prepare_clone(input.clone())
             .await
             .map_err(ProjectCloneStartError::Repository)?;
+        self.claim(action, input, prepared, hooks).await
+    }
+
+    /// `start` with a clone Node prepared.
+    pub async fn start_prepared(
+        &self,
+        input: ProjectCloneStartInput,
+        prepared: PreparedProjectClone,
+        hooks: Arc<dyn ProjectCloneHooks>,
+    ) -> Result<ProjectCloneStartResult, ProjectCloneStartError> {
+        let action = self.action().await;
+        self.claim(action, input, prepared, hooks).await
+    }
+
+    async fn claim(
+        &self,
+        action: OwnedMutexGuard<()>,
+        input: ProjectCloneStartInput,
+        prepared: PreparedProjectClone,
+        hooks: Arc<dyn ProjectCloneHooks>,
+    ) -> Result<ProjectCloneStartResult, ProjectCloneStartError> {
         let started_at = self.inner.clock.now_iso();
 
         let claim = {

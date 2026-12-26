@@ -10,6 +10,7 @@ use crate::net::{SIDECAR_HEADER, secret_matches};
 use crate::node_calls::NodeCalls;
 use crate::orchestration_worker_schedule::{Outcome, Schedule};
 use crate::owned_tables::{Caller, OwnedTables};
+use crate::project::project_clone_host;
 use crate::proxy::status;
 use crate::server_lifecycle_events::ServerLifecycleEvents;
 use crate::task_input::{Source, TaskWrite};
@@ -322,6 +323,7 @@ fn router(
     });
     let router = router.stream(devices::INTERNAL_STREAM, |_, _| devices::internal_stream());
     let router = crate::preview::port_scanner::rpc::routes(router);
+    let router = project_clone_host::routes(router, &project_clone_host::PROJECT_CLONES);
     router
         .stream(SCHEDULE_EFFECT_WORK, move |_, _| attempts.start())
         .unary(FINISH_EFFECT_ATTEMPT, move |payload, _| {

@@ -3,7 +3,6 @@
 //!
 //! A payload the contract schema would reject, or would rewrite by trimming, goes back to Node,
 //! which answers with its own schema error.
-#![allow(dead_code)]
 
 use std::sync::Arc;
 
@@ -17,7 +16,8 @@ use serde_json::{Value, json};
 
 use crate::methods::hand_back;
 use crate::project::project_clone_tracker::{
-    ProjectCloneHooks, ProjectCloneStartError, ProjectCloneStartInput, ProjectCloneTracker,
+    ProjectCloneHooks, ProjectCloneStartError, ProjectCloneStartInput, ProjectCloneStartResult,
+    ProjectCloneTracker,
 };
 use crate::source_control::source_control_rpc::repository_failure;
 
@@ -30,10 +30,6 @@ pub const METHODS: [(&str, &str); 4] = [
     ("projectClone.start", "source-control:write"),
     (SUBSCRIBE, "orchestration:read"),
 ];
-
-/// The method Node calls on ortresd's internal socket when it deletes a project: it stops the
-/// project's clone and removes what it wrote. Node's own `clones.discard`.
-pub const DISCARD: &str = "internal.projectClones.discard";
 
 fn is_trimmed(text: &str) -> bool {
     let edge = |c: char| c.is_whitespace() || c == '\u{feff}';
@@ -87,7 +83,7 @@ pub fn is_valid_input(method: &str, payload: &Value) -> bool {
 
 /// The action has already run, so an answer that cannot be encoded is a defect rather than a
 /// hand-back that would run it twice.
-fn encode<T: Serialize>(value: &T) -> Result<Value, Failure> {
+pub fn encode<T: Serialize>(value: &T) -> Result<Value, Failure> {
     serde_json::to_value(value)
         .map_err(|error| Failure::Die(json!({ "name": "Error", "message": error.to_string() })))
 }
@@ -96,6 +92,20 @@ fn encode<T: Serialize>(value: &T) -> Result<Value, Failure> {
 // all reserves the stack for every one of them at once, and the main thread has 1 MiB on Windows.
 type Answer<'a> = BoxFuture<'a, Result<Value, Failure>>;
 
+/// What a start answers, whoever prepared it.
+pub fn started(
+    result: Result<ProjectCloneStartResult, ProjectCloneStartError>,
+) -> Result<Value, Failure> {
+    match result {
+        Ok(result) => encode(&result),
+        Err(ProjectCloneStartError::Repository(error)) => Err(repository_failure(error)),
+        Err(ProjectCloneStartError::Dispatch(message)) => Err(Failure::Fail(json!({
+            "_tag": "OrchestrationDispatchCommandError",
+            "message": message,
+        }))),
+    }
+}
+
 fn start(
     payload: Value,
     tracker: &ProjectCloneTracker,
@@ -103,14 +113,7 @@ fn start(
 ) -> Answer<'_> {
     Box::pin(async move {
         let input = input::<ProjectCloneStartInput>(payload)?;
-        match tracker.start(input, hooks).await {
-            Ok(result) => encode(&result),
-            Err(ProjectCloneStartError::Repository(error)) => Err(repository_failure(error)),
-            Err(ProjectCloneStartError::Dispatch(message)) => Err(Failure::Fail(json!({
-                "_tag": "OrchestrationDispatchCommandError",
-                "message": message,
-            }))),
-        }
+        started(tracker.start(input, hooks).await)
     })
 }
 
@@ -129,15 +132,6 @@ fn retry(payload: Value, tracker: &ProjectCloneTracker) -> Answer<'_> {
             Ok(applied) => Ok(json!({ "applied": applied })),
             Err(error) => Err(repository_failure(error)),
         }
-    })
-}
-
-/// Answers [`DISCARD`] with `null`, once the clone's git has ended.
-pub fn discard(payload: Value, tracker: &ProjectCloneTracker) -> Answer<'_> {
-    Box::pin(async move {
-        let input: ActionInput = input(payload)?;
-        tracker.discard(&input.project_id).await;
-        Ok(Value::Null)
     })
 }
 
@@ -173,4 +167,4 @@ pub fn subscribe(tracker: &ProjectCloneTracker) -> BoxStream<'static, Result<Vec
 
 #[cfg(test)]
 #[path = "project_clone_rpc_tests.rs"]
-mod tests;
+pub(crate) mod tests;

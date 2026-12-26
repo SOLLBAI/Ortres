@@ -1,0 +1,191 @@
+[
+  {
+    "name": "subscribe/ok/no-clones",
+    "method": "subscribeProjectClones",
+    "payload": {}
+  },
+  {
+    "name": "start/ok/local",
+    "method": "projectClone.start",
+    "payload": {
+      "projectId": "p-local",
+      "title": "Copy",
+      "createdAt": "2026-12-01T00:00:00.000Z",
+      "remoteUrl": "<ROOT>/files/owner/ok.git",
+      "destinationPath": "<ROOT>/clones/local"
+    }
+  },
+  {
+    "name": "subscribe/ok/done",
+    "method": "subscribeProjectClones",
+    "payload": {},
+    "waitFor": {
+      "p-local": "done"
+    }
+  },
+  {
+    "name": "cancel/ok/already-done",
+    "method": "projectClone.cancel",
+    "payload": {
+      "projectId": "p-local"
+    }
+  },
+  {
+    "name": "retry/ok/already-done",
+    "method": "projectClone.retry",
+    "payload": {
+      "projectId": "p-local"
+    }
+  },
+  {
+    "name": "start/bad/occupied",
+    "method": "projectClone.start",
+    "payload": {
+      "projectId": "p-occupied",
+      "title": "Copy",
+      "createdAt": "2026-12-01T00:00:00.000Z",
+      "remoteUrl": "<ROOT>/files/owner/ok.git",
+      "destinationPath": "<ROOT>/clones/local"
+    }
+  },
+  {
+    "name": "start/bad/no-target",
+    "method": "projectClone.start",
+    "payload": {
+      "projectId": "p-none",
+      "title": "Copy",
+      "createdAt": "2026-12-01T00:00:00.000Z",
+      "destinationPath": "<ROOT>/clones/none"
+    }
+  },
+  {
+    "name": "cancel/ok/unknown",
+    "method": "projectClone.cancel",
+    "payload": {
+      "projectId": "p-none"
+    }
+  },
+  {
+    "name": "retry/ok/unknown",
+    "method": "projectClone.retry",
+    "payload": {
+      "projectId": "p-none"
+    }
+  },
+  {
+    "name": "start/ok/silent-host",
+    "method": "projectClone.start",
+    "payload": {
+      "projectId": "p-silent",
+      "title": "Copy",
+      "createdAt": "2026-12-01T00:00:00.000Z",
+      "remoteUrl": "git://127.0.0.1:<PORT>/repository",
+      "destinationPath": "<ROOT>/clones/silent",
+      "protocol": "https"
+    }
+  },
+  {
+    "name": "subscribe/ok/running",
+    "method": "subscribeProjectClones",
+    "payload": {},
+    "waitFor": {
+      "p-silent": "running"
+    }
+  },
+  {
+    "name": "start/bad/still-cloning",
+    "method": "projectClone.start",
+    "payload": {
+      "projectId": "p-silent",
+      "title": "Copy",
+      "createdAt": "2026-12-01T00:00:00.000Z",
+      "remoteUrl": "<ROOT>/files/owner/ok.git",
+      "destinationPath": "<ROOT>/clones/elsewhere"
+    }
+  },
+  {
+    "name": "start/bad/destination-in-use",
+    "method": "projectClone.start",
+    "payload": {
+      "projectId": "p-second",
+      "title": "Copy",
+      "createdAt": "2026-12-01T00:00:00.000Z",
+      "remoteUrl": "git://127.0.0.1:<PORT>/repository",
+      "destinationPath": "<ROOT>/clones/silent"
+    }
+  },
+  {
+    "name": "retry/ok/running",
+    "method": "projectClone.retry",
+    "payload": {
+      "projectId": "p-silent"
+    }
+  },
+  {
+    "name": "cancel/ok/running",
+    "method": "projectClone.cancel",
+    "payload": {
+      "projectId": "p-silent"
+    }
+  },
+  {
+    "name": "subscribe/ok/cancelled",
+    "method": "subscribeProjectClones",
+    "payload": {},
+    "waitFor": {
+      "p-silent": "cancelled"
+    }
+  },
+  {
+    "name": "retry/ok/cancelled",
+    "method": "projectClone.retry",
+    "payload": {
+      "projectId": "p-silent"
+    }
+  },
+  {
+    "name": "cancel/ok/retried",
+    "method": "projectClone.cancel",
+    "payload": {
+      "projectId": "p-silent"
+    }
+  },
+  {
+    "name": "start/ok/missing-repository",
+    "method": "projectClone.start",
+    "payload": {
+      "projectId": "p-missing",
+      "title": "Copy",
+      "createdAt": "2026-12-01T00:00:00.000Z",
+      "remoteUrl": "<ROOT>/files/owner/missing.git",
+      "destinationPath": "<ROOT>/clones/missing"
+    }
+  },
+  {
+    "name": "subscribe/ok/failed",
+    "method": "subscribeProjectClones",
+    "payload": {},
+    "waitFor": {
+      "p-missing": "failed"
+    }
+  },
+  {
+    "name": "start/ok/folder-of-another-project",
+    "method": "projectClone.start",
+    "payload": {
+      "projectId": "p-other",
+      "title": "Copy",
+      "createdAt": "2026-12-01T00:00:00.000Z",
+      "remoteUrl": "<ROOT>/files/owner/ok.git",
+      "destinationPath": "<ROOT>/clones/missing"
+    }
+  },
+  {
+    "name": "subscribe/ok/cloned-for-the-other-project",
+    "method": "subscribeProjectClones",
+    "payload": {},
+    "waitFor": {
+      "p-missing": "done"
+    }
+  }
+]

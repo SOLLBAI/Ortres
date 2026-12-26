@@ -1,7 +1,6 @@
 //! What only Node can do around a clone or a publish, asked over `nodeRequests`: creating a
 //! project and recording a finished checkout are orchestration writes, and Node keeps its own
 //! repository identity and status caches.
-#![allow(dead_code)]
 
 use std::sync::Arc;
 use std::time::Duration;
