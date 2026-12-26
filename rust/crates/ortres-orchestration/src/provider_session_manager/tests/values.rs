@@ -68,6 +68,19 @@ fn counts_a_delegated_task_as_a_wake_only_while_its_result_can_be_delivered() {
 }
 
 #[test]
+fn workspace_missing_carries_its_code_and_path() {
+    let error = ProviderWorkspaceMissingError {
+        thread_id: "thread-1".to_owned(),
+        cwd: "/work/app".to_owned(),
+    };
+    assert_eq!(error.code(), "workspace_missing");
+    assert_eq!(
+        error.message(),
+        "This thread's workspace folder no longer exists or is not a directory: /work/app. Restore the folder at this path before retrying."
+    );
+}
+
+#[test]
 fn reads_only_positive_numbers_from_the_environment() {
     let read = |raw: &str| positive_env_int(Some(raw));
     assert_eq!(read("1500"), Some(1500));

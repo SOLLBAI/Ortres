@@ -32,14 +32,14 @@ use crate::thread_command_executor;
 mod clock;
 mod provider;
 mod services;
-mod sinks;
+pub(super) mod sinks;
 
 pub(super) use clock::{Latch, Pause, Queue, TestClock, settle};
 pub(super) use provider::{EventQueue, FakeProvider};
 pub(super) use services::{
     FakeHostResources, FakeMcpSessionRegistry, FakeProjects, FakeServerSettings,
 };
-pub(super) use sinks::{FailingReleaseWrites, FlakyReleaseWrites, SinkHook};
+pub(super) use sinks::SinkHook;
 
 pub(super) const DRIVER: &str = "codex";
 pub(super) const INSTANCE: &str = "codex";

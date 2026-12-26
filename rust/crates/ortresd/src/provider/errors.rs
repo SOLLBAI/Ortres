@@ -1,9 +1,8 @@
 #![allow(dead_code)]
-//! Port of `apps/server/src/provider/Errors.ts`.
+//! Port of `apps/server/src/provider/Errors.ts`. `ProviderWorkspaceMissingError` is in
+//! `ortres_orchestration::provider_session_manager`, the only one that raises it.
 
 use std::fmt;
-
-pub use ortres_orchestration::provider_session_manager::ProviderWorkspaceMissingError;
 
 // `ortresd` does not depend on `ortres-provider`, so its file is included directly.
 #[path = "../../../ortres-provider/src/provider_core/server_errors.rs"]
@@ -48,19 +47,6 @@ mod tests {
         assert_eq!(
             error.message(),
             "No provider instance bound to id 'codex-2'"
-        );
-    }
-
-    #[test]
-    fn workspace_missing_carries_its_code_and_path() {
-        let error = ProviderWorkspaceMissingError {
-            thread_id: "thread-1".to_string(),
-            cwd: "/work/app".to_string(),
-        };
-        assert_eq!(error.code(), "workspace_missing");
-        assert_eq!(
-            error.message(),
-            "This thread's workspace folder no longer exists or is not a directory: /work/app. Restore the folder at this path before retrying."
         );
     }
 }
