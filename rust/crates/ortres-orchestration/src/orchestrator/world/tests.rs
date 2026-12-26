@@ -1,10 +1,39 @@
 use std::io::Write as _;
+use std::sync::atomic::Ordering;
 
 use serde_json::json;
 
 use super::{World, WorldOptions};
 use crate::orchestrator::closure::LAST_UNPORTED;
+use crate::orchestrator::helpers::legacy_pull_request_link;
 use crate::orchestrator::recorded::{Outcome, Sequence, replay, sequences};
+
+/// The services that a pull request command and a checkpoint rollback take.
+#[tokio::test]
+async fn the_services_parse_pull_requests_and_judge_a_restore() {
+    let world = World::new().await;
+    let services = &world.orchestrator.orchestrator.services;
+    let link = |url: &str| {
+        let canonical_url = &services.canonicalize_git_cafe_pull_request_url;
+        let hosts = services.change_request_hosts.as_ref();
+        let linked = json!({"url": url, "repository": "A/b", "number": 3});
+        legacy_pull_request_link(hosts, |url| canonical_url(url), &json!({}), &linked, "now")
+    };
+    assert_eq!(
+        link("https://github.com/A/b/pull/3/files")["host"],
+        "github.com"
+    );
+    let git_cafe = link("https://git.cafe/A/b/pull/3/files");
+    assert_eq!(git_cafe["url"], "https://git.cafe/a/b/pulls/3");
+    let isolated = |worktree_path| {
+        let safety = &services.checkpoint_restore_safety;
+        safety.is_checkpoint_restore_isolated("a", worktree_path, "/work/tree", &[])
+    };
+    assert!(isolated(Some("/work/tree")).await.unwrap());
+    assert!(!isolated(None).await.unwrap());
+    world.restore_safety.shared.store(true, Ordering::SeqCst);
+    assert!(!isolated(Some("/work/tree")).await.unwrap());
+}
 
 /// Every sequence whose commands are all ported does what Node did. The others are counted.
 #[tokio::test]

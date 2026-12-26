@@ -210,6 +210,18 @@ impl fmt::Display for Unported {
 
 impl Error for Unported {}
 
+/// Whether the error comes from a function that is not ported, however many errors wrap it.
+pub(crate) fn is_unported(error: &OrchestratorError) -> bool {
+    let mut current: Option<&(dyn Error + 'static)> = Some(error);
+    while let Some(cause) = current {
+        if cause.is::<Unported>() {
+            return true;
+        }
+        current = cause.source();
+    }
+    false
+}
+
 #[cfg(test)]
 thread_local! {
     /// The last function that a test needed and that is not ported, also when a reaction needed

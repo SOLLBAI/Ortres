@@ -1,6 +1,8 @@
 //! The queue of a thread: starting its next run, and the runs that wait.
 
+use super::closure::is_unported;
 use super::prelude::*;
+use crate::command_policy::CommandPolicyCapabilityUnsupportedError;
 
 mod cancel_stale_question_wakes;
 mod fail_queued_run_start;
@@ -21,6 +23,26 @@ pub(crate) struct StartNextQueuedRun {
     /// Treat the latest executed run as the one that just ended, as its run-end handler would.
     pub latest_run_ended: bool,
     pub user_started: bool,
+}
+
+/// Why `startNextQueuedRunOnce` failed. `ensureContextHandoff` fails unwrapped there, and
+/// `failQueuedRunStart` gives that failure a code and a class of its own.
+#[derive(Debug)]
+pub(crate) enum QueuedRunStartError {
+    Orchestrator(OrchestratorError),
+    CapabilityUnsupported(CommandPolicyCapabilityUnsupportedError),
+}
+
+impl From<OrchestratorError> for QueuedRunStartError {
+    fn from(error: OrchestratorError) -> Self {
+        Self::Orchestrator(error)
+    }
+}
+
+impl From<CommandPolicyCapabilityUnsupportedError> for QueuedRunStartError {
+    fn from(error: CommandPolicyCapabilityUnsupportedError) -> Self {
+        Self::CapabilityUnsupported(error)
+    }
 }
 
 impl Orchestrator {
@@ -45,6 +67,8 @@ impl Orchestrator {
     ) -> Dispatched<bool> {
         match self.start_if_queued(thread_id, &options).await {
             Ok(wake_left_unheld) => Ok(wake_left_unheld),
+            // A function without a port is no failed run. This arm goes with `unported`.
+            Err(QueuedRunStartError::Orchestrator(cause)) if is_unported(&cause) => Err(cause),
             Err(cause) => {
                 self.fail_queued_run_start(thread_id, &cause, options.queued_run_id.as_deref())
                     .await?;
@@ -57,7 +81,7 @@ impl Orchestrator {
         &self,
         thread_id: &str,
         options: &StartNextQueuedRun,
-    ) -> Dispatched<bool> {
+    ) -> Result<bool, QueuedRunStartError> {
         let can_start = self.projection_store.can_start_queued_run(thread_id).await;
         if !can_start.map_err(projection_error(thread_id))? {
             return Ok(false);

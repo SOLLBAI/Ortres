@@ -1,6 +1,7 @@
 //! What the orchestrator takes in, answered by the test.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use futures::future::BoxFuture;
@@ -16,6 +17,7 @@ use ortres_provider::provider_core::server_id_allocator::allocate::{self, EventI
 use ortres_provider::provider_core::server_provider_adapter::*;
 use ortres_shared::server_settings::ServerSettings;
 use ortres_store::project_store;
+use ortres_store::thread_pull_requests::{ChangeRequestHosts, ChangeRequestLink};
 use serde_json::{Value, json};
 
 use crate::context_handoff_service::make_context_handoff_service::ContextHandoffIds;
@@ -23,7 +25,9 @@ use crate::event_sink::write_effect::WriteCause;
 use crate::orchestrator::OrchestratorIds;
 use crate::orchestrator::helpers::{list, text};
 use crate::orchestrator::recorded::counted_ids::CountedIds;
-use crate::orchestrator::services::{LiveSession, LiveSessions, OutputSchemas, TaskFolders};
+use crate::orchestrator::services::{
+    CheckpointRestoreSafety, LiveSession, LiveSessions, OutputSchemas, TaskFolders,
+};
 use crate::provider_adapter_registry::{ProviderAdapterRegistryV2, ProviderAdapterRegistryV2Error};
 use crate::provider_commit_batch::BoxError;
 use crate::run_execution_service::RunExecutionServerSettings;
@@ -312,6 +316,63 @@ impl ProviderAdapterV2SessionRuntime for WorldSession {
         _input: ProviderAdapterV2ForkThreadInput,
     ) -> Answer<OrchestrationV2ProviderThread> {
         never()
+    }
+}
+
+/// The source control definitions, of which it knows GitHub.
+pub struct WorldHosts;
+
+impl ChangeRequestHosts for WorldHosts {
+    fn parse_change_request_url(&self, url: &str) -> Option<ChangeRequestLink> {
+        let (repository, number) = url
+            .strip_prefix("https://github.com/")?
+            .split_once("/pull/")?;
+        Some(ChangeRequestLink {
+            host: "github.com".to_owned(),
+            repository: repository.to_lowercase(),
+            number: number.split('/').next()?.parse().ok()?,
+            authority: None,
+        })
+    }
+
+    fn canonical_repository_key(&self, key: &str) -> String {
+        key.to_lowercase()
+    }
+
+    fn has_repository_key(&self, key: &str) -> bool {
+        key.starts_with("github.com/")
+    }
+}
+
+/// `canonicalizeGitCafePullRequestUrl`, which leaves every other host's URL alone.
+pub fn canonicalize_git_cafe_pull_request_url(url: &str) -> String {
+    let parts = url.strip_prefix("https://git.cafe/");
+    let Some((repository, number)) = parts.and_then(|path| path.split_once("/pull/")) else {
+        return url.to_owned();
+    };
+    let number = number.split('/').next().unwrap();
+    format!(
+        "https://git.cafe/{}/pulls/{number}",
+        repository.to_lowercase()
+    )
+}
+
+/// `isCheckpointRestoreIsolated`: true for a thread with a worktree, until the test shares it.
+#[derive(Default)]
+pub struct WorldRestoreSafety {
+    pub shared: AtomicBool,
+}
+
+impl CheckpointRestoreSafety for WorldRestoreSafety {
+    fn is_checkpoint_restore_isolated<'a>(
+        &'a self,
+        _thread_id: &'a str,
+        worktree_path: Option<&'a str>,
+        _scope_cwd: &'a str,
+        _repository_worktree_paths: &'a [String],
+    ) -> BoxFuture<'a, Result<bool, WriteCause>> {
+        let isolated = worktree_path.is_some() && !self.shared.load(Ordering::SeqCst);
+        Box::pin(async move { Ok(isolated) })
     }
 }
 

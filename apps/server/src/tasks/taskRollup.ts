@@ -44,7 +44,11 @@ export function buildTaskRollups(
   return rollups;
 }
 
-/** Attach the derived rollup to every parent; leaves ad-hoc work untouched. */
+/**
+ * Attach the derived rollup to every parent; leaves ad-hoc work untouched.
+ *
+ * @public
+ */
 export function withTaskRollups<T extends RollupSource>(tasks: ReadonlyArray<T>): ReadonlyArray<T> {
   const rollups = buildTaskRollups(tasks);
   return tasks.map((task) => {
