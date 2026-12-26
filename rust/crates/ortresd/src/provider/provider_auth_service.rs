@@ -3,9 +3,6 @@
 //!
 //! What the service asks of the provider instance registry, the projection store and the provider
 //! session manager comes in as the narrow traits below.
-//!
-//! Open: Cursor's `start` takes a synchronous `stop_sessions`, which must become async before this
-//! service can be wired to it.
 
 use std::collections::HashSet;
 use std::future::Future;
@@ -23,6 +20,7 @@ use ortres_provider::provider_core::server_provider_auth_flow::{
     Controller, CredentialBinding, ProviderAuthRespondInput, ProviderAuthStartOptions,
     ProviderAuthState, ProviderSetupError,
 };
+use ortres_provider::provider_cursor::server_auth::ProviderAuthController as CursorController;
 use ortres_store::recovery_thread_ids::RecoveryKind;
 use serde_json::Value;
 use tokio::sync::{OwnedMutexGuard, broadcast};
@@ -170,6 +168,53 @@ impl ProviderAuthController for Controller {
 
     fn subscribe(&self, owner_session_id: &str) -> BoxStream<'static, ProviderAuthState> {
         Controller::subscribe(self, owner_session_id).boxed()
+    }
+}
+
+impl ProviderAuthController for CursorController {
+    fn credential_binding(&self) -> Option<CredentialBinding> {
+        Some(CursorController::credential_binding(self))
+    }
+
+    fn is_changing_credentials(&self) -> Option<BoxFuture<'static, bool>> {
+        let controller = self.clone();
+        Some(async move { CursorController::is_changing_credentials(&controller) }.boxed())
+    }
+
+    fn is_logout_prompt(&self, text: &str, has_attachments: bool) -> bool {
+        CursorController::is_logout_prompt(self, text, has_attachments)
+    }
+
+    fn start(&self, owner_session_id: String, options: ProviderAuthStartOptions) -> SetupFuture {
+        let controller = self.clone();
+        async move {
+            CursorController::start(&controller, &owner_session_id, options.stop_sessions).await
+        }
+        .boxed()
+    }
+
+    fn complete(
+        &self,
+        owner_session_id: String,
+        _flow_id: String,
+        _callback_url: String,
+    ) -> SetupFuture {
+        std::future::ready(CursorController::complete(self, &owner_session_id)).boxed()
+    }
+
+    fn cancel(&self, owner_session_id: String, flow_id: String) -> SetupFuture {
+        let controller = self.clone();
+        async move { CursorController::cancel(&controller, &owner_session_id, &flow_id).await }
+            .boxed()
+    }
+
+    fn logout(&self, stop_sessions: SetupFuture<()>) -> SetupFuture {
+        let controller = self.clone();
+        async move { CursorController::logout(&controller, || stop_sessions).await }.boxed()
+    }
+
+    fn subscribe(&self, owner_session_id: &str) -> BoxStream<'static, ProviderAuthState> {
+        CursorController::subscribe(self, owner_session_id).boxed()
     }
 }
 

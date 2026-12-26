@@ -357,7 +357,9 @@ async fn exit<T>(work: impl Future<Output = SetupResult<T>>) -> Result<T, Failur
 }
 
 /// `Effect.uninterruptible`: runs to its end even if the caller is dropped.
-async fn uninterruptible<T: Send + 'static>(work: impl Future<Output = T> + Send + 'static) -> T {
+pub(crate) async fn uninterruptible<T: Send + 'static>(
+    work: impl Future<Output = T> + Send + 'static,
+) -> T {
     match tokio::spawn(work).await {
         Ok(value) => value,
         Err(error) => match error.try_into_panic() {

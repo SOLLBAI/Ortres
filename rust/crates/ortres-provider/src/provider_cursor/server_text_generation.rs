@@ -624,12 +624,16 @@ impl CursorTextGeneration {
         let Some(auth) = &self.options.auth else {
             return scoped.await;
         };
-        auth.with_access(move |_session| scoped)
+        let (session, result) = auth
+            .with_access(move |session| async move { scoped.await.map(|result| (session, result)) })
             .await
             .map_err(|error| match error.downcast::<TextGenerationError>() {
                 Ok(error) => *error,
                 Err(error) => Self::unexpected(operation, error.as_ref()),
-            })
+            })?;
+        // Not inside `with_access`, which reads a closed session as a sign-out.
+        session.close().await;
+        Ok(result)
     }
 }
 
