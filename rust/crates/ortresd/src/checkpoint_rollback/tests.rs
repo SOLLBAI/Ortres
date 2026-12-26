@@ -1170,6 +1170,41 @@ async fn a_sparse_checkout_dropped_between_its_steps_leaves_no_folder_that_looks
     assert_eq!(read(&left_out), None);
 }
 
+/// Holds the first step after the checkout. The program is a shell script, which Windows does not
+/// run as `git`.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_checkout_dropped_after_its_files_are_there_is_kept() {
+    let (_folder, root) = temp_directory("rollback-made-");
+    let path = |relative: &str| native(format!("{root}/{relative}"));
+    let (project, worktree, after) = (path("project"), path("worktree"), path("after"));
+    repository(&project);
+    git(&project, &["branch", BRANCH]);
+    let program = path("git");
+    let script = format!(
+        "#!/bin/sh
+case \"$*\" in *HEAD:.gitmodules*)
+  : > '{after}'; while [ -e \"$0\" ]; do sleep 0.01; done; exit 1;;
+esac
+exec git \"$@\"
+"
+    );
+    crate::test_program::write_program(&program, script);
+    let service = RollbackGitWorkflow {
+        git: program,
+        ..Arc::into_inner(git_workflow()).unwrap()
+    };
+    let mut checkout = service.create_worktree(project, BRANCH.to_owned(), worktree);
+    tokio::select! {
+        done = &mut checkout => panic!("the checkout is held: {done:?}"),
+        () = until(|| Path::new(&after).exists()) => {}
+    }
+    write(&path("worktree/mine.txt"), "mine\n");
+    drop(checkout);
+    assert_eq!(read(&path("worktree/mine.txt")).as_deref(), Some("mine\n"));
+    assert!(read(&path("worktree/README.md")).is_some());
+}
+
 #[tokio::test]
 async fn a_dropped_checkout_takes_away_only_what_was_made_since_it_began() {
     let (_folder, root) = temp_directory("rollback-place-");

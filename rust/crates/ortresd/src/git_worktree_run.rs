@@ -69,7 +69,7 @@ pub struct CreateWorktreeInput<'a> {
 }
 
 /// `CreateWorktreeOptions` as `GitManager.createWorktree` fills them, without `progress`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct CreateWorktreeOptions<'a> {
     /// `settings.worktreesDirectory` (`""` = the default folder).
     pub worktrees_directory: &'a str,
@@ -81,6 +81,8 @@ pub struct CreateWorktreeOptions<'a> {
     pub submodules: Option<&'a str>,
     /// `settings.fastWorktreeCheckout`.
     pub fast_checkout: bool,
+    /// Called once the files are checked out. What follows only adds to a worktree that is in use.
+    pub on_checked_out: Option<&'a (dyn Fn() + Sync)>,
 }
 
 /// The repository's shared-config lock (`withSharedConfigLock` in `GitVcsDriverCore.ts`),
@@ -632,6 +634,9 @@ pub async fn create_worktree_locked<L: ConfigLock>(
         let _ = release_worktree_registration(git, cwd, reason, false).await;
     }
     checked_out?;
+    if let Some(on_checked_out) = options.on_checked_out {
+        on_checked_out();
+    }
 
     let submodules = options.submodules.map(str::to_string).unwrap_or_else(|| {
         file.as_ref()
@@ -1513,6 +1518,7 @@ mod tests {
             home: "",
             submodules: None,
             fast_checkout: false,
+            on_checked_out: None,
         }
     }
 

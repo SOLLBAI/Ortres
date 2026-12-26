@@ -5,6 +5,9 @@
 //!
 //! The steps of a restore that change files run on the caller's thread, not on the blocking pool:
 //! a pool thread would go on after a dropped restore gave its lease up.
+//!
+//! Dropping a restore, and so `restore_missing_worktree`, blocks its thread until Git and the
+//! project's layout command have ended: see [`crate::git::ended_on_drop`].
 
 use std::collections::HashSet;
 use std::path::Path;

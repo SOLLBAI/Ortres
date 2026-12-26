@@ -14,6 +14,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::future::BoxFuture;
 use ortres_orchestration::checkpoint_rollback_service::RollbackTaskFolder;
@@ -81,11 +82,13 @@ impl RollbackGitWorkflow {
 }
 
 /// The place of a worktree that is being made. Dropped before [`Self::keep`], it takes away what was
-/// made there, as Node does on an interrupt. Git itself leaves a sparse checkout that is
-/// interrupted between its steps, and a folder with a `.git` counts as complete on the next resume.
+/// made there, as a folder with a `.git` counts as complete on the next resume. An interrupted
+/// `git worktree add` does so itself, but not the steps after it that fill a sparse checkout: there
+/// Node removes the worktree.
 struct HalfMade {
     path: PathBuf,
     before: Before,
+    kept: AtomicBool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,14 +108,19 @@ impl HalfMade {
             Ok(entry) if entry.is_dir() && is_empty(&path) => Before::Empty,
             _ => Before::Other,
         };
-        Self { path, before }
+        Self {
+            path,
+            before,
+            kept: AtomicBool::new(false),
+        }
     }
 
-    fn keep(mut self) {
-        self.before = Before::Other;
+    fn keep(&self) {
+        self.kept.store(true, Ordering::Relaxed);
     }
 
-    /// An empty folder that was there stays, as Git leaves it: it can be the cwd of a terminal.
+    /// An empty folder that was there is emptied, not removed: it can be the cwd of a terminal.
+    /// `git worktree add` does remove it on SIGTERM, so it stays only if Git left it.
     fn take_away(&self) -> std::io::Result<()> {
         match self.before {
             Before::Other => {}
@@ -134,7 +142,8 @@ impl HalfMade {
 
 impl Drop for HalfMade {
     fn drop(&mut self) {
-        if let Err(error) = self.take_away()
+        if !*self.kept.get_mut()
+            && let Err(error) = self.take_away()
             && error.kind() != ErrorKind::NotFound
         {
             tracing::warn!(path = %self.path.display(), %error, "A half-made worktree is left");
@@ -167,8 +176,8 @@ impl RollbackGit for RollbackGitWorkflow {
         })
     }
 
-    /// Dropping this ends the checkout and takes away what it made, before the drop returns: a
-    /// rollback moves the folder that was there back right after.
+    /// Dropping this ends Git, and takes away a checkout that is not done, before the drop returns:
+    /// a rollback moves the folder that was there back right after.
     fn create_worktree(
         &self,
         cwd: String,
@@ -190,6 +199,7 @@ impl RollbackGit for RollbackGitWorkflow {
                 base_ref_name: None,
                 path: Some(&path),
             };
+            let keep = || half_made.keep();
             // The folders are for a worktree without a path of its own.
             let options = CreateWorktreeOptions {
                 worktrees_directory: "",
@@ -197,6 +207,8 @@ impl RollbackGit for RollbackGitWorkflow {
                 home: "",
                 submodules: submodules.as_deref(),
                 fast_checkout: false,
+                // From then on someone can work in it. Submodules and the index refresh follow.
+                on_checked_out: Some(&keep),
             };
             let created = ended_on_drop(create_worktree(&self.git, input, options)).await;
             // What a failure leaves is Git's decision: a failed hook keeps its worktree.

@@ -24,7 +24,7 @@ const SERVER_GIT_CONFIG: &[(&str, &str)] = &[
     ("gc.auto", "0"),
 ];
 
-/// How long a drop waits for a run to end by itself. On SIGTERM git deletes the worktree it was
+/// How long a run that is stopped has to end by itself. On SIGTERM git deletes the worktree it was
 /// making and gives its registration and locks up; killed before that, the registration stays
 /// locked, and the worktree cannot be made again.
 const END_GRACE: Duration = Duration::from_secs(10);
@@ -56,6 +56,14 @@ struct Running {
 }
 
 impl Running {
+    /// Lets a run that is cut off end by itself: on SIGPIPE git gives its locks up, and killed it
+    /// leaves `index.lock`, which stops every later checkout. The drop kills one that goes on.
+    async fn close_streams(&mut self) {
+        drop(self.child.stdout.take());
+        drop(self.child.stderr.take());
+        let _ = tokio::time::timeout(END_GRACE, self.child.wait()).await;
+    }
+
     /// Ends the run and what it started, also what a finished run left, as Node does when its
     /// scope closes. The thread is free meanwhile; a drop takes over.
     #[cfg(unix)]
@@ -619,13 +627,21 @@ pub async fn collect(
             None => work.await,
         }
     };
+    let cut_off = matches!(
+        collected,
+        Collect::OutputExceeded { .. } | Collect::ReadFailed
+    );
+    if cut_off && running.leader.is_none() {
+        running.close_streams().await;
+    }
     running.end().await;
     collected
 }
 
-/// The streams stay open until the caller has ended the run: SIGPIPE would kill one that still has
-/// something to say before it cleaned up. So the first stream that fails is the answer: waiting for
-/// the other could take for ever, as the run waits for someone to read the full one.
+/// The streams stay open for the caller, which asks a run in the scope to end first: SIGPIPE would
+/// kill one that still has something to say before it cleaned up. So the first stream that fails is
+/// the answer: waiting for the other could take for ever, as the run waits for someone to read the
+/// full one.
 async fn collect_output(
     child: &mut Child,
     stdin: Option<Vec<u8>>,

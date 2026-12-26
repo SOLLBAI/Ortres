@@ -158,28 +158,79 @@ fn a_command_that_hangs_is_given_up() {
     assert!(started.elapsed() < limit);
 }
 
-/// Prints to `stream` for ever, a closed pipe or not.
-fn printing(stream: &str) -> Program {
+/// Prints to `stream` for ever, and does `closed` when nothing reads it any more.
+fn printing(stream: &str, closed: &str) -> Program {
     program(&format!(
-        "trap '' PIPE\necho $$ > pid.new; mv pid.new pid\nwhile [ -e \"$0\" ]; do echo 0123456789; done >&{stream}"
+        "trap '{closed}' PIPE\n: > made; echo $$ > pid.new; mv pid.new pid
+while [ -e \"$0\" ]; do echo 0123456789; done >&{stream}"
     ))
 }
 
 #[tokio::test]
-async fn a_run_that_prints_too_much_is_killed_at_once() {
+async fn a_run_outside_the_scope_that_prints_too_much_cleans_up_before_the_answer() {
     for stream in ["1", "2"] {
-        let program = printing(stream);
-        let run = tokio::time::timeout(Duration::from_secs(20), program.collect(false));
-        let Ok(Collect::OutputExceeded { observed }) = run.await else {
+        let program = printing(stream, "rm made; exit 1");
+        let Collect::OutputExceeded { observed } = program.collect(false).await else {
             panic!("stream {stream} is over the limit");
         };
         assert!(observed > 1_000, "{observed}");
-        let gone = async {
-            while is_running(&program.file("pid")) {
-                tokio::time::sleep(Duration::from_millis(1)).await;
-            }
-        };
-        let gone = tokio::time::timeout(Duration::from_secs(20), gone);
-        gone.await.expect("the program is killed");
+        assert!(!program.file("made").exists(), "{stream}");
     }
+}
+
+#[tokio::test]
+async fn a_run_outside_the_scope_that_goes_on_printing_is_killed_after_the_grace_time() {
+    let program = printing("1", "");
+    // The clock jumps to the next deadline as soon as nothing else is left to do.
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    let run = program.collect(false).await;
+    let waited = started.elapsed();
+    tokio::time::resume();
+    assert!(matches!(run, Collect::OutputExceeded { .. }));
+    assert!(
+        (END_GRACE..END_GRACE + KILL_GRACE).contains(&waited),
+        "{waited:?}"
+    );
+    let gone = async {
+        while is_running(&program.file("pid")) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let gone = tokio::time::timeout(Duration::from_secs(20), gone);
+    gone.await.expect("the program is killed");
+}
+
+#[tokio::test]
+async fn a_checkout_that_prints_too_much_leaves_no_lock() {
+    let folder = tempfile::tempdir().unwrap();
+    let cwd = folder.path().to_str().unwrap();
+    let env = [
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let git = async |args: &[&str]| collect("git", args, cwd, &env, None, None, 1_000, false).await;
+    let done = async |args: &[&str]| {
+        let run = git(args).await;
+        assert!(
+            matches!(run, Collect::Done(done) if done.code == Some(0)),
+            "{args:?}"
+        );
+    };
+    done(&["init", "-q", "-b", "main"]).await;
+    std::fs::write(folder.path().join(".gitattributes"), "*.loud filter=loud\n").unwrap();
+    std::fs::write(folder.path().join("a.loud"), "loud\n").unwrap();
+    done(&["add", "."]).await;
+    let user = ["-c", "user.name=T", "-c", "user.email=t@example.test"];
+    done(&[&user[..], &["commit", "-q", "-m", "init"]].concat()).await;
+
+    let smudge = "while [ -e .git/index.lock ]; do echo 0123456789 >&2; done; cat";
+    done(&["config", "filter.loud.smudge", smudge]).await;
+    std::fs::remove_file(folder.path().join("a.loud")).unwrap();
+    let checkout = ["checkout", "-q", "-f", "main"];
+    let loud = git(&checkout).await;
+    assert!(matches!(loud, Collect::OutputExceeded { .. }));
+    assert!(!folder.path().join(".git/index.lock").exists());
+    done(&["config", "--unset", "filter.loud.smudge"]).await;
+    done(&checkout).await;
 }
