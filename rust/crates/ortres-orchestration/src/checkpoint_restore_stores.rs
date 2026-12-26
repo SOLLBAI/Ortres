@@ -110,7 +110,7 @@ impl RestoreSafetyStores for SqlClient {
         let snapshot = self
             .read(|connection| read_shell_snapshot(connection, &ShellRowOptions::default()))
             .await
-            .and_then(|read| read.decode_ignoring_pull_requests())
+            .and_then(|read| read.by_value().decode_ignoring_pull_requests())
             .ok_or(RestoreSafetyStoreError::ShellSnapshot)?;
         let shells = |key: &str| {
             (snapshot[key].as_array().into_iter().flatten())

@@ -18,6 +18,7 @@ pub mod legacy_message_payload;
 pub mod message_search_index;
 pub mod migrations;
 pub mod model_selection;
+pub(crate) mod node_text;
 pub mod older_settled;
 pub mod orchestration_command_receipts;
 pub mod orchestration_event_store;

@@ -1222,24 +1222,6 @@ async fn page_back(store: &Store) -> Vec<Vec<HistoryRow>> {
             &rows, &current, sequence, None, None, None, None, None,
         )
         .unwrap();
-        // The store decides before the byte budget cuts the page.
-        let free = |_: &HistoryRow| 0;
-        let uncut = select_history_page_from_cursor(
-            &rows,
-            &current,
-            sequence,
-            None,
-            Some(&free),
-            None,
-            None,
-            None,
-        )
-        .unwrap();
-        let has_large_row = (uncut.items.iter()).any(|row| {
-            row.item["text"]
-                .as_str()
-                .is_some_and(|text| text.len() > 200_000)
-        });
         match store.read_history(&current, None, false).await {
             ThreadHistoryPageRead::Page(read) => assert_eq!(
                 read,
@@ -1250,7 +1232,6 @@ async fn page_back(store: &Store) -> Vec<Vec<HistoryRow>> {
                     "hasMoreHistory": page.has_more_history,
                 })
             ),
-            ThreadHistoryPageRead::HandBack => assert!(has_large_row),
             other => panic!("{other:?}"),
         }
         cursor = page.next_cursor;

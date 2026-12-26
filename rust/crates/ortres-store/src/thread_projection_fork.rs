@@ -159,16 +159,16 @@ pub(crate) fn fork_inherited_run_ordinals(
 /// ordinals cut the history instead), except that one with a cancelled attempt counts as
 /// cancelled, so input it never delivered stays hidden.
 pub(crate) fn create_inherited_turn_item_visibility(
-    source: &CanonicalProjection,
+    source_runs: &[Value],
+    source_attempts: &[Value],
+    source_items: &[Value],
 ) -> TurnItemVisibility {
-    let cancelled_run_ids: HashSet<&str> = source
-        .attempts
+    let cancelled_run_ids: HashSet<&str> = source_attempts
         .iter()
         .filter(|attempt| str_field(attempt, "status") == Some("cancelled"))
         .filter_map(|attempt| str_field(attempt, "runId"))
         .collect();
-    let runs: Vec<Value> = source
-        .runs
+    let runs: Vec<Value> = source_runs
         .iter()
         .filter_map(|run| {
             if str_field(run, "status") != Some("rolled_back") {
@@ -184,7 +184,7 @@ pub(crate) fn create_inherited_turn_item_visibility(
             })
         })
         .collect();
-    TurnItemVisibility::new(&runs, &source.attempts, &source.turn_items)
+    TurnItemVisibility::new(&runs, source_attempts, source_items)
 }
 
 /// `isTurnItemAtOrBeforeRun`: runless items only come with a v1 import's history.
@@ -219,7 +219,11 @@ fn visible_turn_items_through_run(
     let source_run_ordinal = number_field(source_run, "ordinal")?;
     let fork_created_at = iso_millis(fork_created_at)?;
     let run_ordinal_by_id = fork_inherited_run_ordinals(&projection.runs, fork_created_at)?;
-    let visibility = create_inherited_turn_item_visibility(projection);
+    let visibility = create_inherited_turn_item_visibility(
+        &projection.runs,
+        &projection.attempts,
+        &projection.turn_items,
+    );
     let source_thread_id = str_field(&projection.thread, "id");
 
     // The source's own inherited rows and markers; its local rows come from its items below.

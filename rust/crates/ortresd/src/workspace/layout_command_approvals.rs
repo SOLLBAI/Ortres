@@ -3,7 +3,7 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 /// `TaskFolderError` from `@ortres/contracts` (`operation`, `detail`, optional `cause`; its
@@ -18,6 +18,19 @@ pub struct TaskFolderError {
 impl TaskFolderError {
     pub fn message(&self) -> String {
         self.detail.clone()
+    }
+
+    /// The error as it goes over the wire.
+    pub fn to_json(&self) -> Value {
+        let mut error = json!({
+            "_tag": "TaskFolderError",
+            "operation": self.operation,
+            "detail": self.detail,
+        });
+        if let Some(cause) = &self.cause {
+            error["cause"] = cause.clone();
+        }
+        error
     }
 }
 
@@ -75,17 +88,36 @@ pub struct LayoutCommandApprovals {
     connection: Connection,
 }
 
-impl LayoutCommandApprovals {
-    fn find_hash(&self, project_id: &str, kind: &str) -> Result<Option<String>, rusqlite::Error> {
-        self.connection
-            .prepare(
-                "SELECT command_hash AS \"commandHash\" FROM layout_command_approvals
-                 WHERE project_id = ?1 AND kind = ?2",
-            )?
-            .query_row(params![project_id, kind], |row| row.get::<_, String>(0))
-            .optional()
-    }
+fn find_hash(
+    connection: &Connection,
+    project_id: &str,
+    kind: &str,
+) -> Result<Option<String>, rusqlite::Error> {
+    connection
+        .prepare(
+            "SELECT command_hash AS \"commandHash\" FROM layout_command_approvals
+             WHERE project_id = ?1 AND kind = ?2",
+        )?
+        .query_row(params![project_id, kind], |row| row.get::<_, String>(0))
+        .optional()
+}
 
+/// [`LayoutCommandApprovals::is_approved`] over a connection of the caller's.
+pub fn is_approved(
+    connection: &Connection,
+    project_id: &str,
+    kind: WorktreeLayoutCommandKind,
+    command: &str,
+) -> Result<bool, TaskFolderError> {
+    let approved = find_hash(connection, project_id, kind.as_str())
+        .map_err(|error| failed(Value::String(error.to_string())))?;
+    let Some(command_hash_stored) = approved else {
+        return Ok(false);
+    };
+    Ok(command_hash_stored == command_hash(command)?)
+}
+
+impl LayoutCommandApprovals {
     /// `isApproved`: whether the exact command text was approved for this project and kind. A
     /// missing approval is `false`; any read failure is `failed(cause)`.
     pub fn is_approved(
@@ -94,13 +126,7 @@ impl LayoutCommandApprovals {
         kind: WorktreeLayoutCommandKind,
         command: &str,
     ) -> Result<bool, TaskFolderError> {
-        let approved = self
-            .find_hash(project_id, kind.as_str())
-            .map_err(|error| failed(Value::String(error.to_string())))?;
-        let Some(command_hash_stored) = approved else {
-            return Ok(false);
-        };
-        Ok(command_hash_stored == command_hash(command)?)
+        is_approved(&self.connection, project_id, kind, command)
     }
 }
 
@@ -119,7 +145,6 @@ mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
 
     use pretty_assertions::assert_eq;
-    use serde_json::json;
 
     use super::*;
 

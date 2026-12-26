@@ -1,3 +1,4 @@
+use ortres_shared::js_json;
 use serde_json::{Map, Value};
 
 use crate::model_selection::normalize_model_selection;
@@ -95,7 +96,7 @@ pub fn decode_pull_request_thread(payload_json: &str) -> Option<Value> {
         "branchPullRequest",
         "pullRequests",
     ];
-    let stored: Value = serde_json::from_str(payload_json).ok()?;
+    let stored = js_json::parse(payload_json)?;
     let stored = stored.as_object()?;
     // The other required fields of a thread, so that only these fields can fail the decode.
     let mut thread = serde_json::json!({

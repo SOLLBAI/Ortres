@@ -44,7 +44,11 @@ fn replaced(object: &Value, key: &str, value: Value) -> Option<Value> {
 fn projected_event(event: &Value) -> Option<Option<Value>> {
     let payload = || event.get("payload");
     let payload = match str_of(event, "type")? {
-        "turn-item.updated" => project_turn_item(payload()?)?.value,
+        "turn-item.updated" => {
+            project_turn_item(payload()?)
+                .filter(|item| !item.by_value)?
+                .value
+        }
         "context-handoff.updated" => project_context_handoff(payload()?)?,
         "checkpoint.captured" => cap_checkpoint_files(payload()?, CHECKPOINT_FIELDS)?,
         _ => return Some(None),
@@ -388,6 +392,35 @@ mod tests {
             project_domain_event_for_wire(&projected).unwrap(),
             projected
         );
+    }
+
+    /// Node sends the half that is left as `\ud83d`, which a `Value` cannot hold.
+    #[test]
+    fn hands_back_a_render_title_cut_inside_an_emoji() {
+        let rendered = |title: String| {
+            domain_event(
+                "render",
+                "turn-item.updated",
+                base(json!({
+                    "output": {
+                        "htmlRender": {
+                            "attachmentId": "t-0123abcd-4567-89ab-cdef-0123456789ab",
+                            "title": title,
+                            "height": 300,
+                        },
+                    },
+                })),
+            )
+        };
+        let whole = project_domain_event_for_wire(&rendered("a".repeat(198) + "😀")).unwrap();
+        assert_eq!(
+            whole["payload"]["output"]["htmlRender"]["title"],
+            "a".repeat(198) + "😀"
+        );
+        let cut = rendered("a".repeat(199) + "😀");
+        assert_eq!(project_domain_event_for_wire(&cut), None);
+        let stored = json!({ "sequence": 1, "commandId": null, "event": &*cut });
+        assert_eq!(project_stored_event_for_wire(&Arc::new(stored)), None);
     }
 
     /// `WireProjection.test.ts` 413. Without the global cache, one projection is one call.
