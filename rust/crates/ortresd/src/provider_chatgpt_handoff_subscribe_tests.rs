@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 use ortres_protocol::{Exit, FromServer, Router, Session};
 use pretty_assertions::assert_eq;
 use reqwest::Url;
+use tokio::io::AsyncReadExt as _;
+use tokio::net::TcpStream;
 use tokio::sync::oneshot;
 
 use super::*;
@@ -140,12 +142,21 @@ fn returns_to(h: &Harness, address: &Url) -> Url {
     Url::parse_with_params(&param(address, "redirect_uri").unwrap(), query).unwrap()
 }
 
-async fn is_listening(address: &Url) -> bool {
+async fn connect(address: &Url) -> std::io::Result<TcpStream> {
     let callback = Url::parse(&param(address, "redirect_uri").unwrap()).unwrap();
-    let port = callback.port().unwrap();
-    tokio::net::TcpStream::connect(("127.0.0.1", port))
-        .await
-        .is_ok()
+    TcpStream::connect(("127.0.0.1", callback.port().unwrap())).await
+}
+
+/// Waits until the sign-in's port is closed. It can outlast the sign-in's memory for a moment, and
+/// so can the copy that a child process of another test holds until it runs its own program. A
+/// listener that stays never ends the silent connection, and that fails the test.
+async fn port_closed(address: &Url) {
+    within(async {
+        while let Ok(mut connection) = connect(address).await {
+            let _ = connection.read(&mut [0_u8; 1]).await;
+        }
+    })
+    .await;
 }
 
 fn golden(name: &str) -> String {
@@ -367,7 +378,7 @@ async fn a_finished_handoff_sends_the_tokens_once_and_leaves_nothing_behind() {
         }
     }
     all_gone(gone).await;
-    assert!(!is_listening(&address).await);
+    port_closed(&address).await;
     assert_eq!(h.storage.len(), 0);
 }
 
@@ -391,7 +402,7 @@ async fn a_failed_handoff_shows_the_id_token_hint_only_in_the_sign_in_address() 
         assert!(!shown.contains(secret), "{shown}");
     }
     all_gone(gone).await;
-    assert!(!is_listening(&address).await);
+    port_closed(&address).await;
 }
 
 #[tokio::test]
@@ -400,10 +411,10 @@ async fn a_client_that_disconnects_while_the_browser_is_open_leaves_nothing_behi
     let mut client = Connection::open();
     let gone = client.start(&h, "1", &input(Value::Null));
     let address = client.waiting("1").await;
-    assert!(is_listening(&address).await);
+    assert!(connect(&address).await.is_ok());
     drop(client);
     all_gone(gone).await;
-    assert!(!is_listening(&address).await);
+    port_closed(&address).await;
     assert_eq!(h.storage.len(), 0);
 }
 
@@ -423,7 +434,7 @@ async fn a_client_that_disconnects_while_the_code_is_exchanged_leaves_nothing_be
     pause.release.notify_one();
     let page = within(browser).await.unwrap().unwrap();
     assert!(!page.body.contains("authorization-code"));
-    assert!(!is_listening(&address).await);
+    port_closed(&address).await;
     assert_eq!(h.storage.len(), 0);
 }
 
@@ -444,8 +455,8 @@ async fn cancelling_one_of_two_handoffs_leaves_the_other_to_finish() {
     let replies = client.session.handle_value(&interrupt);
     assert!(matches!(replies.as_slice(), [FromServer::Exit { .. }]));
     all_gone(first_gone).await;
-    assert!(!is_listening(&first).await);
-    assert!(is_listening(&second).await);
+    port_closed(&first).await;
+    assert!(connect(&second).await.is_ok());
 
     let callback = returns_to(&h, &second);
     let browser = tokio::spawn(async move { fetch(&callback).await.is_ok() });
