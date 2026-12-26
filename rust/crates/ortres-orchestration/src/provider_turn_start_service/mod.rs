@@ -25,7 +25,15 @@ use crate::orchestrator::helpers::{is_delivered_provider_turn, number, text};
 use crate::run_execution_service::RunExecutionCause;
 use crate::runtime_policy::RuntimePolicyV2Error;
 
+mod deliver;
+mod delivery_session;
+mod has_pending_work;
+mod inline_delivered_handoffs;
 mod inputs;
+mod legacy_input_run_ids;
+mod run_controls;
+mod select_inherited_background_items;
+mod service;
 
 pub use inputs::{
     ProviderTurnStartAuth, ProviderTurnStartInferenceServers, ProviderTurnStartLeases,
@@ -35,6 +43,7 @@ pub use inputs::{
     RecreatedWorktree, ServedContextWindow, SetupScriptCompletion, SetupScriptInput,
     StartedSetupScript, TryHandlePromptCommandInput, TurnStartContext,
 };
+pub use service::{ProviderTurnStartServiceV2, layer};
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]

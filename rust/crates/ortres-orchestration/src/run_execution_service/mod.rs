@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::provider_event_ingestor::normalize::{text, with};
 
 mod agent_turns_settled;
-mod interrupt_lost_tool_calls;
+pub(crate) mod interrupt_lost_tool_calls;
 mod make_failed_terminal_event;
 mod run_baseline_input;
 mod touch_mcp_credential;
