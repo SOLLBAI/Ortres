@@ -488,6 +488,7 @@ fn failed_stream(
         provider_session_id: "session:exited".to_owned(),
         detached_thread_id: detached_thread_id.map(str::to_owned),
         raised_by_t3,
+        cause: None,
     })])
     .boxed()
 }

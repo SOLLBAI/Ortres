@@ -34,7 +34,7 @@ use crate::assistant_streaming::{
     ASSISTANT_IDLE_FLUSH_MS, AssistantStreamingFilter, ProviderEvent, StreamedMessage,
     make_assistant_streaming_filter,
 };
-use crate::provider_commit_batch::{BoxError, StreamPriority, is_interrupt_error};
+use crate::provider_commit_batch::{BoxError, StreamPriority, interrupt_error, is_interrupt_error};
 use crate::provider_event_ingestor::ProviderEventIngestInput;
 use crate::provider_event_ingestor::normalize::{text, with};
 use crate::user_facing_errors::user_facing_database_error_message;
@@ -211,6 +211,7 @@ fn with_idle_flush_ticks(
             Some(at) = ticks.recv() => Ok(json!({ "type": "idle_flush", "at": at })),
             event = events.next() => match event? {
                 Ok(event) => serde_json::to_value(event).map_err(|error| Arc::new(error) as BoxError),
+                Err(ProviderAdapterV2Error::Interrupted) => Err(interrupt_error()),
                 Err(error) => Err(Arc::new(error)),
             },
         };
@@ -718,10 +719,11 @@ impl RootRunIngestion {
             provider_session_id: input.provider_session_id.clone(),
             detached_thread_id: None,
             raised_by_t3: Some(true),
+            cause: Some(Box::new(json!(
+                "Provider event stream ended without a root terminal."
+            ))),
         };
-        let reason = json!("Provider event stream ended without a root terminal.");
-        let cause = with(error.to_cause(), [("cause", reason)]);
-        Err(self.root.ingest_error(RunExecutionCause(cause)))
+        Err(self.root.ingest_error(error.into()))
     }
 
     /// Settles the run after its events stopped with `error`.

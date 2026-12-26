@@ -27,7 +27,8 @@ fn js_trim(value: &str) -> &str {
     value.trim_matches(is_js_space)
 }
 
-fn js_number(raw: &str) -> Option<f64> {
+/// `Number(text)` of a trimmed text.
+pub fn js_number(raw: &str) -> Option<f64> {
     let (sign, body) = if let Some(rest) = raw.strip_prefix('+') {
         (1.0, rest)
     } else if let Some(rest) = raw.strip_prefix('-') {

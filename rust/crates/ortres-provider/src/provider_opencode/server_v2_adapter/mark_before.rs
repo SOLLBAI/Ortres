@@ -162,6 +162,7 @@ impl OpenCode2Session {
             provider_session_id: self.input.provider_session_id.clone(),
             detached_thread_id: None,
             raised_by_t3: None,
+            cause: None,
         };
         error.into()
     }

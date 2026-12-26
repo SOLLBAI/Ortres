@@ -779,6 +779,19 @@ async fn leaves_the_run_to_restart_recovery_when_shutdown_interrupts_its_event_s
     assert!(!world.is_active(&world.ids.thread));
 }
 
+/// How the session manager ends a subscription at shutdown.
+#[tokio::test(start_paused = true)]
+async fn leaves_the_run_to_restart_recovery_when_its_session_interrupts_the_subscription() {
+    let ids = scenario_ids("shutdown-subscription");
+    let interrupted = stream::iter([Err(ProviderAdapterV2Error::Interrupted)]);
+    let provider_events = events([ids.root_turn("running", None)])
+        .chain(interrupted)
+        .boxed();
+    let world = terminate("shutdown-subscription", Mocks::default(), provider_events).await;
+    assert_eq!(world.final_events(), Vec::<Value>::new());
+    assert_eq!(world.observed(), NOTHING);
+}
+
 #[tokio::test(start_paused = true)]
 async fn does_not_start_a_turn_whose_run_settled_during_the_app_context_read() {
     let (reading, failed) = (Latch::new(), Latch::new());
