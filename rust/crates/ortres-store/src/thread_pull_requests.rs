@@ -28,11 +28,45 @@ pub trait ChangeRequestHosts {
     fn has_repository_key(&self, key: &str) -> bool;
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct ThreadPullRequestKey {
-    host: String,
-    repository: String,
-    number: u64,
+/// `ThreadPullRequestKey`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ThreadPullRequestKey {
+    pub host: String,
+    pub repository: String,
+    pub number: u64,
+}
+
+/// `ThreadPullRequestKeySource`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThreadPullRequestKeySource {
+    pub host: String,
+    pub repository: String,
+    pub number: u64,
+    pub authority: Option<String>,
+    pub url: Option<String>,
+}
+
+impl From<&Value> for ThreadPullRequestKeySource {
+    fn from(link: &Value) -> Self {
+        let owned = |key: &str| link.get(key).and_then(Value::as_str).map(str::to_owned);
+        Self {
+            host: owned("host").unwrap_or_default(),
+            repository: owned("repository").unwrap_or_default(),
+            number: number(link),
+            authority: owned("authority"),
+            url: owned("url"),
+        }
+    }
+}
+
+/// `visibleThreadPullRequests` (`packages/shared/src/threadPullRequests.ts`). Tombstones prevent
+/// sync from re-adding hidden members.
+pub fn visible_thread_pull_requests(links: &[Value]) -> Vec<Value> {
+    links
+        .iter()
+        .filter(|link| link["source"] != "stack-dismissed")
+        .cloned()
+        .collect()
 }
 
 fn lower(text: &str) -> String {
@@ -65,19 +99,28 @@ fn canonical_key(
     }
 }
 
-/// `normalizeThreadPullRequestKey` for a stored link, which always has a URL.
+/// `normalizeThreadPullRequestKey`.
+pub fn normalize_thread_pull_request_key(
+    hosts: &dyn ChangeRequestHosts,
+    key: &ThreadPullRequestKeySource,
+) -> ThreadPullRequestKey {
+    let repository = js_trim(&key.repository);
+    let authority = key.authority.clone().or_else(|| {
+        let parsed = hosts.parse_change_request_url(key.url.as_deref()?)?;
+        (parsed.repository == canonical_repository_path(repository) && parsed.number == key.number)
+            .then_some(parsed.authority)?
+    });
+    let host = authority.as_deref().unwrap_or(&key.host);
+    canonical_key(hosts, host, repository, key.number)
+}
+
+/// [`normalize_thread_pull_request_key`] for a stored link, whose own `authority` it ignores.
 fn key_of(hosts: &dyn ChangeRequestHosts, link: &Value) -> ThreadPullRequestKey {
-    let repository = text(link, "repository");
-    let number = number(link);
-    let authority = hosts
-        .parse_change_request_url(text(link, "url"))
-        .filter(|parsed| {
-            parsed.repository == canonical_repository_path(js_trim(repository))
-                && parsed.number == number
-        })
-        .and_then(|parsed| parsed.authority);
-    let host = authority.as_deref().unwrap_or(text(link, "host"));
-    canonical_key(hosts, host, repository, number)
+    let source = ThreadPullRequestKeySource {
+        authority: None,
+        ..ThreadPullRequestKeySource::from(link)
+    };
+    normalize_thread_pull_request_key(hosts, &source)
 }
 
 /// `threadPullRequestKeysEqual` for two stored links.

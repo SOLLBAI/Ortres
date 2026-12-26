@@ -1,3 +1,4 @@
+use super::shared::{UpdatedThread, refuse_archived};
 use crate::orchestrator::prelude::*;
 
 impl Orchestrator {
@@ -9,7 +10,40 @@ impl Orchestrator {
         events: &mut Events,
         effects: &mut Effects,
     ) -> Dispatched {
-        let _ = (thread, events, effects);
-        Err(unported(command, "dispatchThreadMutation"))
+        refuse_archived(command, thread)?;
+        let now = self.now();
+        let already_pinned = !thread["pinnedAt"].is_null();
+        let settled = text(thread, "settledOverride") == Some("settled");
+        let snoozed = !thread["snoozedUntil"].is_null();
+        let mut updated = spread(thread, json!({"snoozedUntil": null, "snoozedAt": null}));
+        if !already_pinned {
+            updated["pinnedAt"] = json!(now);
+            if let Some(order_key) = command.get("orderKey") {
+                updated["pinOrderKey"] = order_key.clone();
+            }
+        }
+        if settled {
+            let changes =
+                json!({"settledOverride": "active", "settledAt": null, "unsettledAt": now});
+            updated = spread(&updated, changes);
+        }
+        if snoozed {
+            updated["lastSnoozeWakeAt"] = json!(now);
+        }
+        if !already_pinned || settled || snoozed {
+            updated["updatedAt"] = json!(now);
+        }
+        self.emit_updated_thread(
+            command,
+            &UpdatedThread {
+                event_type: "thread.pinned",
+                thread,
+                updated: &updated,
+                now: &now,
+            },
+            events,
+            effects,
+        );
+        Ok(())
     }
 }

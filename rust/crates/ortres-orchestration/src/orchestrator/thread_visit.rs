@@ -1,4 +1,4 @@
-use ortres_shared::date_parse::date_parse;
+use ortres_shared::date_time::date_time_make;
 use ortres_shared::palette_search::{ThreadOpenPick, ThreadOpenStats, record_thread_open};
 use ortres_store::payload_scalars::format_iso_millis;
 
@@ -65,7 +65,7 @@ impl Orchestrator {
             ));
         }
         let visited = required(command, "visitedAt");
-        let Some(visited_at) = date_parse(visited) else {
+        let Some(visited_at) = date_time_make(visited) else {
             return Err(dispatch_error(
                 command,
                 format!("Thread {thread_id} visit time {visited} is not a valid timestamp."),

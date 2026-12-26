@@ -1,3 +1,4 @@
+use super::shared::{UpdatedThread, refuse_archived};
 use crate::orchestrator::prelude::*;
 
 impl Orchestrator {
@@ -9,7 +10,26 @@ impl Orchestrator {
         events: &mut Events,
         effects: &mut Effects,
     ) -> Dispatched {
-        let _ = (thread, events, effects);
-        Err(unported(command, "dispatchThreadMutation"))
+        refuse_archived(command, thread)?;
+        let now = self.now();
+        let mut updated = spread(thread, json!({"snoozedUntil": null, "snoozedAt": null}));
+        if !thread["snoozedUntil"].is_null() {
+            updated = spread(&updated, json!({"lastSnoozeWakeAt": now, "updatedAt": now}));
+        }
+        self.emit_updated_thread(
+            command,
+            &UpdatedThread {
+                event_type: "thread.unsnoozed",
+                thread,
+                updated: &updated,
+                now: &now,
+            },
+            events,
+            effects,
+        );
+        Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

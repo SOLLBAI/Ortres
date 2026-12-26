@@ -1,3 +1,4 @@
+use super::shared::{UpdatedThread, refuse_archived};
 use crate::orchestrator::prelude::*;
 
 impl Orchestrator {
@@ -9,7 +10,27 @@ impl Orchestrator {
         events: &mut Events,
         effects: &mut Effects,
     ) -> Dispatched {
-        let _ = (thread, events, effects);
-        Err(unported(command, "dispatchThreadMutation"))
+        refuse_archived(command, thread)?;
+        if !thread["pinnedAt"].is_null() || text(thread, "settledOverride") == Some("settled") {
+            let thread_id = required(command, "threadId");
+            return Err(dispatch_error(
+                command,
+                format!("Thread {thread_id} is not active and cannot be reordered."),
+            ));
+        }
+        let now = self.now();
+        let updated = spread(thread, json!({"activeOrderKey": command["orderKey"]}));
+        self.emit_updated_thread(
+            command,
+            &UpdatedThread {
+                event_type: "thread.active-reordered",
+                thread,
+                updated: &updated,
+                now: &now,
+            },
+            events,
+            effects,
+        );
+        Ok(())
     }
 }
