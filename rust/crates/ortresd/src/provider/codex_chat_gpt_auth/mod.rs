@@ -31,6 +31,8 @@ use crate::provider::provider_credential_store::{self, ProviderCredentialStore};
 const RESOURCE: &str = "https://api.openai.com/v1";
 const REQUIRED_SCOPE: &str = "chatgpt.tokens.use.direct";
 const DISCOVERY: &str = "https://auth.openai.com/.well-known/openid-configuration";
+/// `SignInUrl` and each token in `packages/contracts/src/providerSetup.ts`.
+pub const SIGN_IN_TEXT_MAX_LENGTH: usize = 16_384;
 const JWKS_CACHE_TTL_MS: f64 = 10.0 * 60.0 * 1000.0;
 
 /// `isSetupError`.
@@ -546,7 +548,11 @@ fn session_locks() -> &'static SessionLocks {
     SESSION_LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// `sessionLock`. A store that lives in memory has no directory, and is never shared.
 fn session_lock(secrets_directory: &Path, store_key: &str) -> Arc<Semaphore> {
+    if secrets_directory.as_os_str().is_empty() {
+        return Arc::new(Semaphore::new(1));
+    }
     let mut locks = lock(session_locks());
     let environment = locks
         .entry(secrets_directory.to_string_lossy().into_owned())
@@ -581,6 +587,7 @@ impl ChatGptAuthClient {
         let http = ortres_provider::outbound_client::client_builder()
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(300))
+            .user_agent("node")
             .build();
         Self {
             http: http.unwrap_or_else(|_| ortres_provider::outbound_client::client()),
@@ -1420,6 +1427,9 @@ mod tests {
         assert!(std::sync::Arc::ptr_eq(&first, &same));
         assert!(!std::sync::Arc::ptr_eq(&first, &other_key));
         assert!(!std::sync::Arc::ptr_eq(&first, &other_directory));
+        let in_memory = || session_lock(std::path::Path::new(""), "store-key");
+        assert!(!std::sync::Arc::ptr_eq(&in_memory(), &in_memory()));
+        assert!(!lock(session_locks()).contains_key(""));
     }
 
     #[test]

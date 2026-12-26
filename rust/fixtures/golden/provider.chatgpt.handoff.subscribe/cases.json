@@ -1,0 +1,47 @@
+[
+  {
+    "name": "OpenAI cannot be reached",
+    "method": "provider.chatgpt.handoff.subscribe",
+    "payload": {
+      "instanceId": "codex",
+      "environmentId": "environment-remote",
+      "attemptId": "attempt-1",
+      "returnUrl": "http://localhost:7001/settings",
+      "profile": null
+    }
+  },
+  {
+    "name": "OpenAI cannot be reached to reconnect an account",
+    "method": "provider.chatgpt.handoff.subscribe",
+    "payload": {
+      "instanceId": "codex_personal",
+      "environmentId": "environment-remote",
+      "attemptId": "attempt-2",
+      "returnUrl": "http://localhost:7001/settings",
+      "profile": {
+        "clientId": "oaiapp_example",
+        "subject": "user-example",
+        "email": "someone@example.test",
+        "redirectUri": "http://127.0.0.1:51234/auth/callback",
+        "connectionLabel": "Work",
+        "sharingEnabled": true,
+        "idTokenHint": "example-hint"
+      }
+    }
+  },
+  {
+    "name": "OpenAI cannot be reached to finish an account that has only its registration",
+    "method": "provider.chatgpt.handoff.subscribe",
+    "payload": {
+      "instanceId": "codex",
+      "environmentId": "environment-remote",
+      "attemptId": "",
+      "returnUrl": "",
+      "profile": {
+        "clientId": "oaiapp_example",
+        "email": null,
+        "redirectUri": "http://localhost:51234/auth/callback"
+      }
+    }
+  }
+]

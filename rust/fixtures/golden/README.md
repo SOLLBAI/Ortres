@@ -48,3 +48,19 @@ repositories and replays the cases.
 Each is one sequence of requests over all of the group's write methods, recorded on an empty
 database: later cases depend on what earlier ones stored, so record them again as a whole. Times
 and generated update ids are masked when compared.
+
+## `provider.chatgpt.handoff.subscribe`
+
+A valid request makes Node ask OpenAI for its sign-in configuration, so record these cases only on
+a server that cannot reach the network. They hold the sign-in up to its failure there. On macOS,
+start the server through `sandbox-exec -f only-this-machine.sb` with this profile:
+
+```
+(version 1)
+(allow default)
+(deny network-outbound)
+(allow network-outbound (remote ip "localhost:*"))
+(allow process-exec (literal "/bin/ps") (with no-sandbox))
+```
+
+The flow id and the expiry are masked when compared, and a state sent twice in a row counts once.

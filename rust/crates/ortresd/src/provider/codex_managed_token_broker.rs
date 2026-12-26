@@ -100,7 +100,7 @@ async fn signalled(flag: &mut watch::Receiver<bool>) {
     let _ = flag.wait_for(|set| *set).await;
 }
 
-fn is_provider_instance_id(value: &str) -> bool {
+pub(crate) fn is_provider_instance_id(value: &str) -> bool {
     value.len() <= PROVIDER_SLUG_MAX_CHARS
         && value.starts_with(|first: char| first.is_ascii_alphabetic())
         && value

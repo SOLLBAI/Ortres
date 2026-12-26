@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Port of `apps/server/src/provider/CodexChatGptHandoff.ts`: this machine signs in to ChatGPT
 //! for another environment and hands the connection over without saving it.
 
