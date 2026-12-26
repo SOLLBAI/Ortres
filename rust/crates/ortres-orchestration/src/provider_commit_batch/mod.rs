@@ -155,8 +155,13 @@ impl fmt::Display for InterruptError {
 
 impl std::error::Error for InterruptError {}
 
-fn interrupt_error() -> BoxError {
+pub(crate) fn interrupt_error() -> BoxError {
     Arc::new(InterruptError)
+}
+
+/// `Cause.hasInterruptsOnly`, for an error of [`ProviderCommitBatch::consume`].
+pub fn is_interrupt_error(error: &(dyn std::error::Error + 'static)) -> bool {
+    error.downcast_ref::<InterruptError>().is_some()
 }
 
 fn boxed_message(message: impl Into<String>) -> BoxError {
@@ -725,7 +730,10 @@ async fn prepare_snapshot(
     });
     {
         let mut state = lock(&inner.state);
-        if inner.closed.load(Ordering::SeqCst) {
+        // Aborting this task does not stop it before its next await, so its consumer may have
+        // removed the stream already. No worker would ever take a job added after that.
+        let removed = !state.streams.contains_key(&stream.id);
+        if removed || inner.closed.load(Ordering::SeqCst) {
             drop(state);
             inner.cancel_job(&job);
             return Ok(reply_rx);
@@ -1878,6 +1886,55 @@ mod tests {
             run_busy_writer_cancellation(true).await;
         })
         .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_snapshot_read_while_its_consumer_is_cancelled_does_not_block_the_thread() {
+        let recorder = record_batches(None, None);
+        let reading = Deferred::<()>::new();
+        let (cancelled, wait_cancelled) = std::sync::mpsc::channel::<()>();
+        let wait_cancelled = Arc::new(Mutex::new(wait_cancelled));
+        // Blocks its thread instead of awaiting: the reader is running when it is aborted.
+        let read_on: CanBatchFn = {
+            let reading = reading.clone();
+            Arc::new(move || {
+                let (reading, wait_cancelled) = (reading.clone(), wait_cancelled.clone());
+                Box::pin(async move {
+                    reading.succeed(());
+                    let _ = wait_cancelled.lock().unwrap().recv();
+                    Ok(true)
+                })
+            })
+        };
+        let (source_held, source_dropped) = oneshot::channel::<()>();
+        let source =
+            futures::stream::iter([Ok(event(1))]).chain(futures::stream::poll_fn(move |_| {
+                let _held = &source_held;
+                std::task::Poll::Pending
+            }));
+        let consumer = spawn_consume(
+            &recorder.coordinator,
+            Box::pin(source),
+            recorder.process.clone(),
+            after_bool(false),
+            read_on,
+            None,
+        );
+        reading.wait().await;
+        consumer.abort();
+        assert!(consumer.await.unwrap_err().is_cancelled());
+        cancelled.send(()).unwrap();
+        assert!(source_dropped.await.is_err());
+
+        let write = recorder.coordinator.barrier(
+            async { Ok::<_, BoxError>(()) },
+            Some(vec!["single-thread".to_string()]),
+        );
+        let written = tokio::time::timeout(Duration::from_secs(2), write).await;
+        assert!(written.expect("the write hangs").is_ok());
+        let inner = &recorder.coordinator.inner;
+        assert_eq!(inner.backlog.available_permits(), MAX_QUEUED);
+        assert_eq!(recorder.output.size(), 0);
     }
 
     async fn run_busy_commit_control(waiting_on: &str) {

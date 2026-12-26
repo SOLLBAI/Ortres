@@ -1854,6 +1854,8 @@ export function useAgentsWorkspace(input: {
       handoff?: { readonly fromAgentId: string; readonly taskId: string };
       /** Hand-offs between the user's message and this request. */
       depth?: number;
+      /** The manager's @mention started it (see WorkspaceGroupRequest.answersManager). */
+      answersManager?: boolean;
       /** Keeps the opening message in the session (results routed back to an agent). */
       hidden?: boolean;
       /** Waiting messages this request sends together; the last one's id is the request's. */
