@@ -540,3 +540,49 @@ async fn a_provider_that_takes_over_is_told_what_it_has_not_seen() {
     assert!(!told(missed).contains("Prompt 1."));
     assert_eq!(missed["coveredRunOrdinals"], json!({"from": 2, "to": 2}));
 }
+
+#[tokio::test]
+async fn a_provider_that_takes_over_an_imported_thread_reads_its_history() {
+    for status in ["failed", "completed"] {
+        let world = World::new().await;
+        world.dispatch(&create("a", json!({}))).await.unwrap();
+        import_history(&world, "a", "IMPORTED_MARKER").await;
+        switch(&world, 1, &codex()).await;
+        world.attached("a", 1, json!({})).await;
+        world.running("a", 1).await;
+        world.ended("a", 1, status).await;
+        switch(&world, 2, &claude()).await;
+
+        let second = world.projection("a").await;
+        let run = &second["runs"][1];
+        let handoffs = list(&second, "contextHandoffs").iter();
+        let handoffs: Vec<&Value> = handoffs
+            .filter(|handoff| handoff["targetRunId"] == run["id"])
+            .collect();
+        let switched = find(
+            list(&second, "contextHandoffs"),
+            text(run, "contextHandoffId"),
+        );
+        let switched = told(switched.unwrap());
+        assert!(switched.contains("Prompt 1."), "{status}: {switched}");
+        let recovered: Vec<&&Value> = handoffs
+            .iter()
+            .filter(|handoff| handoff["id"] != run["contextHandoffId"])
+            .collect();
+        // A completed run carries the imported history; without one it is handed over by itself.
+        if status == "completed" {
+            assert!(switched.contains("IMPORTED_MARKER"), "{switched}");
+            assert!(recovered.is_empty());
+        } else {
+            assert!(!switched.contains("IMPORTED_MARKER"), "{switched}");
+            let [recovered] = recovered[..] else {
+                panic!("one handoff of the import");
+            };
+            assert!(told(recovered).contains("IMPORTED_MARKER"));
+            assert_eq!(
+                provider_thread_of(&second, run)["handoffIds"],
+                json!([run["contextHandoffId"], recovered["id"]])
+            );
+        }
+    }
+}
