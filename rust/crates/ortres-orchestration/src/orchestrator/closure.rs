@@ -210,16 +210,50 @@ impl fmt::Display for Unported {
 
 impl Error for Unported {}
 
-/// Whether the error comes from a function that is not ported, however many errors wrap it.
-pub(crate) fn is_unported(error: &OrchestratorError) -> bool {
+/// A failure that TypeScript turns into a defect with `Effect.orDie`. `Effect.catch` never sees one:
+/// a command that ends with it stores no rejection, and a queued run stays queued.
+#[derive(Debug)]
+pub struct Defect(pub WriteCause);
+
+impl fmt::Display for Defect {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+impl Error for Defect {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        self.0.source()
+    }
+}
+
+/// `Effect.orDie` in the plan of `command`, for `map_err`.
+pub(crate) fn or_die<Cause: Into<WriteCause>>(
+    command: &Value,
+) -> impl FnOnce(Cause) -> OrchestratorError {
+    let map_defect = map_dispatch_error(command);
+    move |cause| map_defect(Defect(cause.into()))
+}
+
+fn has_cause<Cause: Error + 'static>(error: &OrchestratorError) -> bool {
     let mut current: Option<&(dyn Error + 'static)> = Some(error);
     while let Some(cause) = current {
-        if cause.is::<Unported>() {
+        if cause.is::<Cause>() {
             return true;
         }
         current = cause.source();
     }
     false
+}
+
+/// Whether the error comes from a function that is not ported, however many errors wrap it.
+pub(crate) fn is_unported(error: &OrchestratorError) -> bool {
+    has_cause::<Unported>(error)
+}
+
+/// Whether the error comes from a [`Defect`], however many errors wrap it.
+pub(crate) fn is_defect(error: &OrchestratorError) -> bool {
+    has_cause::<Defect>(error)
 }
 
 /// The open functions that a test reached, also those of a reaction, whose errors are only logged.
