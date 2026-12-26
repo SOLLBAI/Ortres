@@ -2,6 +2,7 @@
 
 use futures::TryStreamExt;
 
+use super::closure::is_defect;
 use super::delegated_delivery::records::is_unobserved_acknowledgement;
 use super::errors::{CeilingRefusal, runtime_policy_ceiling_cause};
 use super::mode_limit::{dispatch_mode_limit, modes};
@@ -182,6 +183,10 @@ impl Orchestrator {
             OrchestratorError::ThreadAboveModeLimit { .. }
                 | OrchestratorError::RuntimeModeAboveCeiling { .. }
         ) {
+            return cause;
+        }
+        // The command may well succeed once the service answers again.
+        if is_defect(&cause) {
             return cause;
         }
         // Resolving a turn's policy refuses the same way, from inside the decision.

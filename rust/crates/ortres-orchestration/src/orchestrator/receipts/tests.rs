@@ -4,6 +4,7 @@ use ortres_store::control_reads::ControlReadError;
 use serde_json::{Value, json};
 
 use crate::orchestrator::OrchestratorError;
+use crate::orchestrator::closure::{dispatch_error, or_die};
 use crate::orchestrator::world::{World, create, message, on};
 
 async fn two_threads() -> World {
@@ -157,4 +158,21 @@ async fn a_command_without_a_port_fails_and_stores_no_event() {
     );
     assert!(refused.cause().is_none());
     assert_eq!(world.sequence("a").await, sequence);
+}
+
+/// TypeScript stores nothing when a command dies, so a retry with the same id runs it again.
+#[tokio::test]
+async fn a_command_that_ends_with_a_defect_stores_no_rejection() {
+    let world = two_threads().await;
+    let orchestrator = &world.orchestrator.orchestrator;
+    let command = visit("a", "visit:1", "2026-05-01T00:00:00.000Z");
+    let receipts = "SELECT command_id FROM orchestration_command_receipts
+                    WHERE command_id = 'visit:1'";
+    for (cause, stored) in [
+        (or_die(&command)("The settings are gone."), 0),
+        (dispatch_error(&command, "No."), 1),
+    ] {
+        orchestrator.reject(&command, cause).await;
+        assert_eq!(world.rows(receipts).await.len(), stored);
+    }
 }

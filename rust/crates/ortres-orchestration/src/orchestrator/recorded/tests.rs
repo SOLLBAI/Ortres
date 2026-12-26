@@ -353,23 +353,33 @@ async fn a_difference_before_the_first_open_function_is_found() {
     assert!(found.starts_with("creates a thread: operation 2 "));
 }
 
+/// Replays a plain message whose reaction reaches a function without a port, after Node's row of
+/// `table` got another `column`.
+async fn with_other_row(table: &str, column: &str) -> Outcome {
+    let mut sequence = named("starts a plain message");
+    let mut service = Stored::new(&sequence);
+    service.reaches = Some((3, BY_A_REACTION));
+    let rows = sequence.operations[2].changes.get_mut(table).unwrap();
+    let row = rows.values_mut().next().unwrap().as_mut().unwrap();
+    row[column] = json!({ "other": true });
+    replay(&sequence, &service).await
+}
+
 /// A reaction without a port leaves rows out, but the command it follows did its own part.
 #[tokio::test]
 async fn a_reaction_without_a_port_excuses_only_what_the_command_did_not_do() {
-    let create = "thread.create create:a";
-    let changed = |table: &'static str| {
-        let mut sequence = named("creates a thread");
-        let mut service = Stored::new(&sequence);
-        service.reaches = Some((2, BY_A_REACTION));
-        let rows = sequence.operations[1].changes.get_mut(table).unwrap();
-        let row = rows.values_mut().next().unwrap().as_mut().unwrap();
-        row["payload_json"]["title"] = "Other".into();
-        async move { replay(&sequence, &service).await }
-    };
-    let later = changed("orchestration_v2_projection_threads").await;
-    assert_eq!(later, waits(1, create, "reactionX"));
-    let own_event = changed("orchestration_events").await;
-    assert!(matches!(own_event, Outcome::Differs(_)), "{own_event:?}");
+    let excused = with_other_row("orchestration_v2_projection_runs", "payload_json").await;
+    assert_eq!(excused, waits(2, "message.dispatch send:1", "reactionX"));
+    for (table, column) in [
+        ("orchestration_events", "payload_json"),
+        ("orchestration_v2_effect_outbox", "payload_json"),
+        ("orchestration_command_receipts", "accepted_at"),
+    ] {
+        let Outcome::Differs(found) = with_other_row(table, column).await else {
+            panic!("the command's own row of {table} was not compared");
+        };
+        assert!(found.contains(table), "{found}");
+    }
     for (field, node) in [
         ("result", json!({ "sequence": 9, "events": [2] })),
         ("error", json!({ "_tag": "X" })),

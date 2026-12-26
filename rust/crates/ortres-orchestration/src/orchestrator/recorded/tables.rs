@@ -156,29 +156,52 @@ fn row_difference(
     })
 }
 
-/// The first cell where one of the events named by `sequences` differs.
-pub fn event_difference(node: &Tables, rust: &Tables, sequences: &[Value]) -> Option<String> {
-    let table = FIRST[0];
-    sequences.iter().find_map(|sequence| {
-        let key = sequence.to_string();
-        row_difference(table, &key, node[table].get(&key), rust[table].get(&key))
+/// The first cell of `table` that differs in the rows that `compares` picks.
+fn table_difference(
+    table: &str,
+    node: &Tables,
+    rust: &Tables,
+    compares: impl Fn(&Cells) -> bool,
+) -> Option<String> {
+    let (node, rust) = (&node[table], &rust[table]);
+    let rows = node.iter().chain(rust).filter(|(_, row)| compares(row));
+    let mut keys: Vec<&String> = rows.map(|(key, _)| key).collect();
+    keys.sort_by_key(|key| (key.parse::<u64>().unwrap_or(u64::MAX), *key));
+    keys.dedup();
+    keys.into_iter()
+        .find_map(|key| row_difference(table, key, node.get(key), rust.get(key)))
+}
+
+/// The first cell that differs in what a command stored itself: the events with these `sequences`,
+/// and the effects and the receipt with its id.
+pub fn own_rows_difference(
+    node: &Tables,
+    rust: &Tables,
+    sequences: &[Value],
+    command_id: Option<&str>,
+) -> Option<String> {
+    let [events, rest @ ..] = FIRST;
+    let is_own_event = |row: &Cells| {
+        let sequence = row.get("sequence");
+        sequence.is_some_and(|sequence| sequences.contains(sequence))
+    };
+    let has_id = |row: &Cells| {
+        let id = row.get("command_id").and_then(Value::as_str);
+        id.is_some() && id == command_id
+    };
+    table_difference(events, node, rust, is_own_event).or_else(|| {
+        let mut tables = rest.into_iter();
+        tables.find_map(|table| table_difference(table, node, rust, has_id))
     })
 }
 
 /// The first cell where the databases differ.
 pub fn first_difference(node: &Tables, rust: &Tables) -> Option<String> {
     let others = node.keys().map(String::as_str);
-    let tables = FIRST
+    let mut tables = FIRST
         .into_iter()
         .chain(others.filter(|table| !FIRST.contains(table)));
-    tables.into_iter().find_map(|table| {
-        let (node, rust) = (&node[table], &rust[table]);
-        let mut keys: Vec<&String> = node.keys().chain(rust.keys()).collect();
-        keys.sort_by_key(|key| (key.parse::<u64>().unwrap_or(u64::MAX), *key));
-        keys.dedup();
-        keys.into_iter()
-            .find_map(|key| row_difference(table, key, node.get(key), rust.get(key)))
-    })
+    tables.find_map(|table| table_difference(table, node, rust, |_| true))
 }
 
 #[cfg(test)]
