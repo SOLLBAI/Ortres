@@ -3,7 +3,8 @@
 use futures::StreamExt;
 use ortres_store::older_settled;
 use ortres_store::shell_thread_rows::ShellRowOptions;
-use serde_json::json;
+use ortres_store::thread_projection_window::SnapshotWindowOptions;
+use serde_json::{Value, json};
 
 use crate::orchestrator::errors::OrchestratorError;
 use crate::orchestrator::world::{PROJECT, World, create, message};
@@ -152,4 +153,32 @@ async fn a_shell_that_does_not_decode_fails_when_it_is_decoded() {
         failed,
         OrchestratorError::Projection { thread_id, .. } if thread_id == "thread:shell"
     ));
+}
+
+#[tokio::test]
+async fn reads_a_thread_with_half_an_emoji() {
+    let world = World::new().await;
+    world.dispatch(&create("a", json!({}))).await.unwrap();
+    let sent = message("a", "1", json!({"text": "needle"}));
+    world.dispatch(&sent).await.unwrap();
+    world
+        .sql(
+            r#"UPDATE orchestration_v2_projection_threads
+               SET payload_json = replace(payload_json, '"title":"', '"title":"\ud83d');
+               UPDATE orchestration_v2_projection_turn_items
+               SET payload_json = replace(payload_json, 'needle', 'needle \ud83d')"#,
+        )
+        .await;
+    let orchestrator = &world.orchestrator;
+    let title = |thread: &Value| thread["title"].as_str().unwrap().starts_with('\u{fffd}');
+    let options = SnapshotWindowOptions::default();
+    let window = orchestrator.get_thread_snapshot_window("a", &options).await;
+    assert!(title(&window.unwrap().projection["thread"]));
+    let options = ShellRowOptions::default();
+    let shells = orchestrator.get_shell_snapshot(&options).await.unwrap();
+    assert!(title(&shells["threads"][0]));
+    let shell = orchestrator.get_thread_shell("a").await.unwrap();
+    assert!(title(&shell.unwrap()));
+    let found = orchestrator.search_thread(search("a", "needle")).await;
+    assert_eq!(found.unwrap().total_matches, 1);
 }
