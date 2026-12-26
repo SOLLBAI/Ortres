@@ -7,7 +7,7 @@ mod awaken;
 mod choose_mode;
 mod delegated_completion;
 pub(crate) mod goal_mode;
-mod handoff;
+pub(crate) mod handoff;
 mod idle_compaction;
 mod manual_continuation;
 mod park_steer;

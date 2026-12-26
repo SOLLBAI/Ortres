@@ -8,122 +8,13 @@ use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
 
 use crate::orchestrator::prelude::*;
 use crate::orchestrator::service;
+use crate::orchestrator::thread_fork::tests::{fork, ran, side_chat};
+use crate::orchestrator::thread_merge_back::tests::merge_back;
 use crate::orchestrator::world::services::{WorldAdapters, provider};
-use crate::orchestrator::world::{World, claude, codex, create, message};
+use crate::orchestrator::world::{World, claude, codex, create, message, on};
 use crate::provider_adapter_registry::{
     ProviderAdapterMetadata, ProviderAdapterRegistryV2, ProviderAdapterRegistryV2Error,
 };
-
-/// Sends `prompt` in `thread` as run `ordinal`, which ends with `status`.
-async fn ran(world: &World, thread: &str, ordinal: i64, prompt: &str, status: &str) {
-    let id = format!("{thread}-{ordinal}");
-    let sent = message(thread, &id, json!({"text": prompt}));
-    world.dispatch(&sent).await.unwrap();
-    world.attached(thread, ordinal, json!({})).await;
-    world.running(thread, ordinal).await;
-    let ends_as = if status == "rolled_back" {
-        "completed"
-    } else {
-        status
-    };
-    let run = world.ended(thread, ordinal, ends_as).await;
-    if status == "rolled_back" {
-        let event = json!({
-            "type": "run.updated",
-            "threadId": thread,
-            "runId": run["id"],
-            "payload": spread(&run, json!({"status": status})),
-        });
-        world.write(vec![event]).await;
-    }
-}
-
-/// What `thread.fork` stores: `target` continues `source` after run `at`. Without a run it is a
-/// side chat that was opened during the first turn.
-async fn fork(world: &World, source: &str, target: &str, at: Option<i64>, side_chat: bool) {
-    let thread = world.thread(source).await;
-    let now = world.iso();
-    let mut lineage = json!({
-        "parentThreadId": source,
-        "relationshipToParent": "fork",
-        "rootThreadId": source,
-    });
-    if side_chat {
-        lineage["sideChat"] = json!(true);
-    }
-    let mut source_point = json!({"threadId": source});
-    let mut forked_from = Value::Null;
-    if let Some(ordinal) = at {
-        let run_id = world.run(source, ordinal).await["id"].take();
-        source_point["runId"] = run_id.clone();
-        forked_from = json!({"type": "run", "threadId": source, "runId": run_id});
-    }
-    let forked = json!({
-        "id": target,
-        "title": format!("Thread {target}"),
-        "activeProviderThreadId": null,
-        "lineage": lineage,
-        "forkedFrom": forked_from,
-        "createdAt": now,
-        "updatedAt": now,
-    });
-    let transfer = json!({
-        "id": format!("fork:{target}"),
-        "type": "fork",
-        "sourceThreadId": source,
-        "targetThreadId": target,
-        "sourcePoint": source_point,
-        "basePoint": null,
-        "sourceProviderInstanceId": thread["providerInstanceId"],
-        "targetProviderInstanceId": null,
-        "targetRunId": null,
-        "status": "pending",
-        "resolution": null,
-        "createdBy": "user",
-        "error": null,
-        "createdAt": now,
-        "updatedAt": now,
-        "consumedAt": null,
-    });
-    let events = [
-        ("thread.created", spread(&thread, forked)),
-        ("context-transfer.created", transfer),
-    ];
-    let events = events.map(
-        |(event_type, payload)| json!({"type": event_type, "threadId": target, "payload": payload}),
-    );
-    world.write(events.into()).await;
-}
-
-/// What `thread.merge_back` stores for the first run of `source`.
-async fn merge_back(world: &World, id: &str, source: &str, target: &str) {
-    let now = world.iso();
-    let point = async |thread: &str| {
-        let run_id = world.run(thread, 1).await["id"].take();
-        json!({"threadId": thread, "runId": run_id})
-    };
-    let transfer = json!({
-        "id": id,
-        "type": "merge_back",
-        "sourceThreadId": source,
-        "targetThreadId": target,
-        "sourcePoint": point(source).await,
-        "basePoint": point(target).await,
-        "sourceProviderInstanceId": "codex",
-        "targetProviderInstanceId": "codex",
-        "targetRunId": null,
-        "status": "pending",
-        "resolution": null,
-        "createdBy": "user",
-        "error": null,
-        "createdAt": now,
-        "updatedAt": now,
-        "consumedAt": null,
-    });
-    let created =
-        json!({"type": "context-transfer.created", "threadId": target, "payload": transfer});
-    world.write(vec![created]).await;
-}
 
 /// Everything a handoff tells the provider.
 fn told(handoff: &Value) -> String {
@@ -138,20 +29,23 @@ fn provider_thread_of<'a>(projection: &'a Value, run: &Value) -> &'a Value {
     find(provider_threads, text(run, "providerThreadId")).unwrap()
 }
 
-/// The TypeScript case, whose forks are stored here.
 #[tokio::test]
 async fn bounds_context_when_continuing_a_fork_of_a_run() {
+    let at = |ordinal: i64, thread: &str| {
+        let run_id = derive::run(thread, ordinal);
+        json!({"sourcePoint": {"type": "run", "runId": run_id}})
+    };
     for (selection, status) in [(codex(), "interrupted"), (claude(), "failed")] {
         let world = World::new().await;
         let on = json!({"modelSelection": selection});
         world.dispatch(&create("g", on)).await.unwrap();
         ran(&world, "g", 1, "ROLLED_BACK_MARKER", "rolled_back").await;
         ran(&world, "g", 2, "GRANDPARENT_MARKER", "completed").await;
-        fork(&world, "g", "a", Some(2), false).await;
+        world.dispatch(&fork("g", "a", at(2, "g"))).await.unwrap();
         ran(&world, "a", 1, "SOURCE_ROLLED_BACK_MARKER", "rolled_back").await;
         ran(&world, "a", 2, "INCLUDED_SOURCE_MARKER", status).await;
         ran(&world, "a", 3, "EXCLUDED_LATER_MARKER", "completed").await;
-        fork(&world, "a", "b", Some(2), false).await;
+        world.dispatch(&fork("a", "b", at(2, "a"))).await.unwrap();
         let sent = message("b", "continue", json!({}));
         world.dispatch(&sent).await.unwrap();
 
@@ -188,7 +82,7 @@ async fn a_native_forks_first_compact_is_not_rejected() {
     let world = World::new().await;
     world.dispatch(&create("a", json!({}))).await.unwrap();
     ran(&world, "a", 1, "Work", "completed").await;
-    fork(&world, "a", "b", Some(1), false).await;
+    world.dispatch(&fork("a", "b", json!({}))).await.unwrap();
     let compact = message("b", "compact", json!({"text": "/compact"}));
     world.dispatch(&compact).await.unwrap();
     let forked = world.projection("b").await;
@@ -212,7 +106,7 @@ async fn a_fresh_send_in_a_fork_that_has_not_run_yet_starts_without_the_forks_co
     let world = World::new().await;
     world.dispatch(&create("a", json!({}))).await.unwrap();
     ran(&world, "a", 1, "Work", "completed").await;
-    fork(&world, "a", "b", Some(1), false).await;
+    world.dispatch(&fork("a", "b", json!({}))).await.unwrap();
     let fresh =
         |id: &str, fields: Value| message("b", id, spread(&json!({"freshContext": true}), fields));
     let scheduled = fresh("scheduled", json!({"scheduledTaskId": "task"}));
@@ -267,13 +161,13 @@ async fn import_history(world: &World, thread: &str, prompt: &str) {
     world.write(events.into()).await;
 }
 
-/// The part of the TypeScript case about the first message.
+/// The TypeScript case, except for the forks that are refused, see `thread_fork`.
 #[tokio::test]
 async fn a_side_chat_opened_during_the_parents_first_turn_starts_from_a_digest() {
     let world = World::new().await;
     world.dispatch(&create("g", json!({}))).await.unwrap();
     ran(&world, "g", 1, "GRANDPARENT_MARKER", "completed").await;
-    fork(&world, "g", "a", Some(1), false).await;
+    world.dispatch(&fork("g", "a", json!({}))).await.unwrap();
     ran(&world, "a", 1, "PARENT_ROLLED_BACK_MARKER", "rolled_back").await;
     let running = message("a", "a-2", json!({"text": "PARENT_RUNNING_MARKER"}));
     world.dispatch(&running).await.unwrap();
@@ -284,7 +178,18 @@ async fn a_side_chat_opened_during_the_parents_first_turn_starts_from_a_digest()
     });
     world.dispatch(&message("a", "a-3", queued)).await.unwrap();
     import_history(&world, "a", "PARENT_IMPORTED_MARKER").await;
-    fork(&world, "a", "side", None, true).await;
+    world.dispatch(&side_chat("a", "side")).await.unwrap();
+    let created = world.projection("side").await;
+    assert_eq!(created["thread"]["lineage"]["sideChat"], true);
+    assert_eq!(created["thread"]["runtimeMode"], "full-access");
+    assert!(created["thread"]["forkedFrom"].is_null());
+    assert_eq!(
+        created["contextTransfers"][0]["sourcePoint"],
+        json!({"threadId": "a"})
+    );
+    let busy = world.refused(&merge_back("side", "a", "busy")).await;
+    let cause = busy.cause().unwrap().to_string();
+    assert!(cause.contains("active work"), "{cause}");
 
     let question = json!({"text": "What is the main thread doing?"});
     world
@@ -317,24 +222,45 @@ async fn a_side_chat_opened_during_the_parents_first_turn_starts_from_a_digest()
     let mut items = list(&started, "turnItems").iter();
     assert!(!items.any(|item| item["type"] == "handoff"));
     assert!(started["runs"][0]["contextHandoffId"].is_null());
+
+    let delete = on("a", "thread.delete", json!({}));
+    world.dispatch(&delete).await.unwrap();
+    assert!(world.thread("side").await["deletedAt"].is_string());
 }
 
-/// The parts of the TypeScript case that send a message.
+/// The parts of the TypeScript case that send a message; the rest is in `thread_merge_back`.
 #[tokio::test]
 async fn merge_back_rejects_a_second_forks_context_until_the_first_is_consumed() {
     let world = World::new().await;
     world.dispatch(&create("a", json!({}))).await.unwrap();
     ran(&world, "a", 1, "Parent work", "completed").await;
-    fork(&world, "a", "b", Some(1), true).await;
+    world.dispatch(&side_chat("a", "b")).await.unwrap();
     ran(&world, "b", 1, "FORK_MARKER", "completed").await;
-    merge_back(&world, "merge:1", "b", "a").await;
+    world
+        .dispatch(&merge_back("b", "a", "merge:1"))
+        .await
+        .unwrap();
     let fresh = message("a", "fresh", json!({"freshContext": true}));
     let refused = world.refused(&fresh).await;
     let cause = refused.cause().unwrap().to_string();
     let expected = "Send a message without /clear to apply the merged context first.";
     assert!(cause.contains(expected), "{cause}");
 
-    merge_back(&world, "merge:2", "b", "a").await;
+    world
+        .dispatch(&merge_back("b", "a", "merge:2"))
+        .await
+        .unwrap();
+    // An older server left both of them pending.
+    let parent = world.projection("a").await;
+    let mut transfers = list(&parent, "contextTransfers").iter();
+    let first = transfers.find(|transfer| transfer["status"] == "superseded");
+    let pending = json!({"status": "pending", "error": null});
+    let event = json!({
+        "type": "context-transfer.updated",
+        "threadId": "a",
+        "payload": spread(first.unwrap(), pending),
+    });
+    world.write(vec![event]).await;
     let sent = message("a", "2", json!({}));
     let result = world.dispatch(&sent).await.unwrap();
     let parent = world.projection("a").await;
@@ -344,14 +270,19 @@ async fn merge_back_rejects_a_second_forks_context_until_the_first_is_consumed()
     let told = told(handoff);
     assert!(told.contains("FORK_MARKER"), "{told}");
     assert!(!told.contains("Parent work"), "{told}");
-    let transfer = |id: &str| find(list(&parent, "contextTransfers"), Some(id)).unwrap();
-    let superseded = transfer("merge:1");
+    let transfers = list(&parent, "contextTransfers").iter();
+    let merges: Vec<&Value> = transfers
+        .filter(|transfer| transfer["type"] == "merge_back")
+        .collect();
+    let [superseded, consumed] = merges[..] else {
+        panic!("two merges: {merges:?}");
+    };
     assert_eq!(superseded["status"], "superseded");
-    assert_eq!(
-        superseded["error"],
-        "Superseded by merge-back transfer merge:2."
+    let error = format!(
+        "Superseded by merge-back transfer {}.",
+        required(consumed, "id")
     );
-    let consumed = transfer("merge:2");
+    assert_eq!(superseded["error"], error);
     assert_eq!(consumed["status"], "consumed");
     assert_eq!(
         consumed["resolution"],
@@ -431,7 +362,7 @@ impl ProviderAdapterRegistryV2 for SharedHome {
     }
 }
 
-async fn with_shared_home() -> World {
+pub(crate) async fn with_shared_home() -> World {
     let mut world = World::new().await;
     let mut services = world.orchestrator.orchestrator.services.clone();
     services.provider_adapters = Arc::new(SharedHome);

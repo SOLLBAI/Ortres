@@ -2,7 +2,7 @@
 
 use crate::orchestrator::message::DispatchMode;
 use crate::orchestrator::message::queue_message::tests::{
-    agent, ask_to_stop, busy, change_turn, records, run_of, set_goal, working,
+    agent, ask_to_stop, busy, change_thread, change_turn, records, set_goal, working,
 };
 use crate::orchestrator::prelude::*;
 use crate::orchestrator::world::{World, codex, queue};
@@ -52,28 +52,51 @@ fn command_finished() -> Value {
     notice(json!({"kind": "command"}), "Background command finished")
 }
 
-/// `{notice, goal, steers}` of the TypeScript case. The steer itself waits for its port.
+/// `{notice, goal, steers}` of the TypeScript case.
 #[tokio::test]
 async fn a_notice_steers_into_the_running_turn() {
-    let world = working(codex()).await;
-    assert!(joins(&world, &question("Delegated task has a question"), None).await);
-    let reads_like_a_command = question("/review is ready");
-    assert!(!joins(&world, &reads_like_a_command, None).await);
-    assert!(!joins(&world, &command_finished(), None).await);
-    set_goal(&world, "active").await;
-    assert!(joins(&world, &command_finished(), None).await);
-    set_goal(&world, "paused").await;
-    assert!(!joins(&world, &command_finished(), None).await);
-
-    world.dispatch(&reads_like_a_command).await.unwrap();
-    let queued = run_of(&world, "notice").await;
-    assert_eq!(queued["status"], "queued");
-    let projection = world.projection("a").await;
-    let message = find(list(&projection, "messages"), Some("message:notice")).unwrap();
-    assert_eq!(
-        message["notification"],
-        reads_like_a_command["notification"]
-    );
+    let composer = json!({
+        "instanceId": "codex",
+        "model": "gpt-5.4",
+        "options": [{"id": "fastMode", "value": false}],
+    });
+    for (notice, goal, steers) in [
+        (question("Delegated task has a question"), None, true),
+        (question("/review is ready"), None, false),
+        (command_finished(), Some("active"), true),
+        (command_finished(), Some("paused"), false),
+        (command_finished(), None, false),
+    ] {
+        let world = working(codex()).await;
+        change_thread(&world, json!({"modelSelection": composer})).await;
+        if let Some(goal) = goal {
+            set_goal(&world, goal).await;
+        }
+        world.dispatch(&notice).await.unwrap();
+        let projection = world.projection("a").await;
+        assert_eq!(projection["thread"]["modelSelection"], composer);
+        let sent = find(list(&projection, "messages"), Some("message:notice")).unwrap();
+        let summary = &notice["notification"]["summary"];
+        assert_eq!(sent["notification"]["summary"], *summary);
+        let runs = list(&projection, "runs");
+        let effects = world.effects("send:notice").await;
+        if !steers {
+            assert_eq!(runs[1]["status"], "queued");
+            assert_eq!(runs[1]["id"], sent["runId"]);
+            assert_eq!(effects.len(), 0);
+            continue;
+        }
+        assert_eq!(runs.len(), 1);
+        assert_eq!(sent["runId"], runs[0]["id"]);
+        let mut items = list(&projection, "turnItems").iter();
+        let shown = items.find(|item| item["type"] == "notification").unwrap();
+        assert_eq!(shown["runId"], runs[0]["id"]);
+        assert_eq!(effects.len(), 1);
+        let request = json!(effects[0].request);
+        assert_eq!(request["type"], "provider-turn.steer");
+        // It says nothing of the model, so the turn keeps the one it runs on.
+        assert!(request.get("modelSelection").is_none(), "{request}");
+    }
 }
 
 /// The TypeScript rows `after delivery` and `settled only`. The world has no provider that steers

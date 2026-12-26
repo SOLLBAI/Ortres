@@ -1,7 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use crate::orchestrator::prelude::*;
-use crate::orchestrator::world::{World, claude, codex, create, message, queue};
+use crate::orchestrator::world::{World, claude, codex, create, message, on, queue};
 
 /// The records of thread `a`, as a message is judged against them.
 pub(in crate::orchestrator::message) async fn records(world: &World) -> ThreadRecords {
@@ -323,66 +323,43 @@ async fn turns_down_a_provider_command_asked_for_a_result() {
     assert_eq!(run_of(&world, "asked").await["outputSchema"], output_schema);
 }
 
-/// Stores `message:<id>` as a steer that the user sent into run 1, `after` items after its prompt.
-async fn steered(world: &World, id: &str, after: i64) {
-    let projection = world.projection("a").await;
-    let sent = find(list(&projection, "messages"), Some("message:1")).unwrap();
-    let mut items = list(&projection, "turnItems").iter();
-    let prompt = items.find(|item| item["type"] == "user_message").unwrap();
-    let message_id = format!("message:{id}");
-    let message = spread(sent, json!({"id": message_id}));
-    let item = spread(
-        prompt,
-        json!({
-            "id": format!("item:{id}"),
-            "messageId": message_id,
-            "ordinal": number(prompt, "ordinal") + after,
-            "inputIntent": "steer",
-        }),
-    );
-    let event = |event_type: &str, payload: Value| {
-        json!({
-            "type": event_type,
-            "threadId": "a",
-            "runId": sent["runId"],
-            "nodeId": sent["nodeId"],
-            "payload": payload,
-        })
-    };
-    let stored = vec![
-        event("message.updated", message),
-        event("turn-item.updated", item),
-    ];
-    world.write(stored).await;
+/// Steers `message:<id>` of the user into run 1.
+pub(in crate::orchestrator::message) async fn steered(world: &World, id: &str, fields: Value) {
+    let mode = json!({
+        "dispatchMode": {"type": "steer_active", "targetRunId": "run:thread:a:ordinal:1"},
+    });
+    let steer = message("a", id, spread(&mode, fields));
+    world.dispatch(&steer).await.unwrap();
 }
 
-/// What steering completion sends for a steer that the turn declined.
-fn declined(id: &str, run: &Value, after_run_ordinal: i64) -> Value {
+/// What the effect worker sends when the turn declined the steer `message:<id>`.
+pub(in crate::orchestrator::message) async fn declined(world: &World, id: &str) -> Value {
+    let effect = &world.effects(&format!("send:{id}")).await[0];
+    let request = json!(effect.request);
     let fields = json!({
-        "commandId": format!("declined:{id}"),
-        "steerFollowUpOfRunId": run["id"],
-        "steerFollowUpAfterRunOrdinal": after_run_ordinal,
+        "commandId": format!("command:steer-follow-up:{}", effect.id),
+        "steerFollowUpOfRunId": "run:thread:a:ordinal:1",
+        "steerFollowUpAfterRunOrdinal": request["steerFollowUpAfterRunOrdinal"],
+        "modelSelection": request["modelSelection"],
     });
     queue("a", id, fields)
 }
 
-/// The TypeScript case `queued-model`, with stored steers.
 #[tokio::test]
 async fn persists_a_declined_steer_without_blocking_the_worker_queued_model() {
     let world = working(codex()).await;
-    steered(&world, "steer-earlier", 1).await;
-    steered(&world, "declined", 2).await;
     let ahead = queue("a", "queued-model", json!({}));
     world.dispatch(&ahead).await.unwrap();
-    for id in ["queued-later", "queued-last"] {
-        world.dispatch(&queue("a", id, json!({}))).await.unwrap();
-    }
-    let source = world.run("a", 1).await;
+    steered(&world, "steer-earlier", json!({})).await;
     let steer_selection = json!({"instanceId": "codex", "model": "steer-model"});
-    let follow_up = spread(
-        &declined("declined", &source, 2),
-        json!({"modelSelection": steer_selection}),
-    );
+    let picks = json!({"modelSelection": steer_selection});
+    steered(&world, "declined", picks).await;
+    let queued = queue("a", "queued-later", json!({}));
+    world.dispatch(&queued).await.unwrap();
+    steered(&world, "steer-later", json!({})).await;
+    let queued = queue("a", "queued-last", json!({}));
+    world.dispatch(&queued).await.unwrap();
+    let follow_up = declined(&world, "declined").await;
     let result = world.dispatch(&follow_up).await.unwrap();
 
     let queued = run_of(&world, "declined").await;
@@ -409,49 +386,104 @@ async fn persists_a_declined_steer_without_blocking_the_worker_queued_model() {
         ]
     );
     let projection = world.projection("a").await;
-    let item = find(list(&projection, "turnItems"), Some("item:declined")).unwrap();
+    let mut items = list(&projection, "turnItems").iter();
+    let item = items.find(|item| item["messageId"] == "message:declined");
+    let item = item.unwrap();
     assert_eq!(item["runId"], queued["id"]);
     assert_eq!(item["inputIntent"], "queued_turn");
     assert_eq!(item["status"], "pending");
 
-    // An earlier steer that is declined later still goes first.
-    let earlier = declined("steer-earlier", &source, 2);
-    world.dispatch(&earlier).await.unwrap();
+    // The other steers go between the messages sent before and after them, whichever the worker
+    // hears about first.
+    for id in ["steer-later", "steer-earlier"] {
+        let follow_up = declined(&world, id).await;
+        world.dispatch(&follow_up).await.unwrap();
+    }
     let expected = [
         "message:queued-model",
         "message:steer-earlier",
         "message:declined",
         "message:queued-later",
+        "message:steer-later",
         "message:queued-last",
     ];
     assert_eq!(queued_messages(&world).await, expected);
 }
 
-/// The TypeScript case `two-steers`, with stored steers.
+/// The TypeScript cases `complete`, `two-steers` and `stop-after-decline`.
 #[tokio::test]
-async fn persists_a_declined_steer_without_blocking_the_worker_two_steers() {
-    let world = working(codex()).await;
-    steered(&world, "declined", 1).await;
-    steered(&world, "second", 2).await;
-    let source = world.run("a", 1).await;
-    for id in ["declined", "second"] {
-        world.dispatch(&declined(id, &source, 1)).await.unwrap();
+async fn persists_a_declined_steer_without_blocking_the_worker() {
+    for stops in [false, true] {
+        let world = working(codex()).await;
+        for id in ["declined", "second"] {
+            steered(&world, id, json!({})).await;
+        }
+        for id in ["declined", "second"] {
+            let follow_up = declined(&world, id).await;
+            world.dispatch(&follow_up).await.unwrap();
+        }
+        assert_eq!(
+            queued_messages(&world).await,
+            ["message:declined", "message:second"]
+        );
+        if stops {
+            let run = json!({"runId": "run:thread:a:ordinal:1", "holdQueue": true});
+            let stop = on("a", "run.interrupt", run);
+            world.dispatch(&stop).await.unwrap();
+            world.ended("a", 1, "interrupted").await;
+            for id in ["declined", "second"] {
+                let run = run_of(&world, id).await;
+                assert_eq!(run["status"], "queued", "{id}");
+                assert_eq!(run["queueHeld"], true, "{id}");
+            }
+            continue;
+        }
+        world.ended("a", 1, "completed").await;
+        assert_eq!(run_of(&world, "declined").await["status"], "starting");
+        assert_eq!(queued_messages(&world).await, ["message:second"]);
     }
+}
+
+#[tokio::test]
+async fn queues_a_delegated_completion_wake_whose_steer_the_provider_declined() {
+    let world = working(codex()).await;
+    let run = world.run("a", 1).await;
+    let task = ("task:declined-wake", "claimed", "always");
+    world
+        .delegated(&run, &["task:declined-wake"], &[task])
+        .await;
+    let fields = json!({
+        "createdBy": "agent",
+        "creationSource": "server",
+        "delegatedCompletion": {
+            "parentRunId": run["id"],
+            "generation": 1,
+            "taskIds": ["task:declined-wake"],
+        },
+    });
+    let wake = queue("a", "delivery", fields.clone());
+    world.dispatch(&wake).await.unwrap();
+    let effects = world.effects("send:delivery").await;
+    assert_eq!(json!(effects[0].request)["type"], "provider-turn.steer");
+    let of_run = json!({"modelSelection": run["modelSelection"]});
+    let follow_up = spread(&declined(&world, "delivery").await, spread(&fields, of_run));
+    world.dispatch(&follow_up).await.unwrap();
+    assert_eq!(run_of(&world, "delivery").await["status"], "queued");
+    world.ended("a", 1, "completed").await;
+    world.resume().await;
     assert_eq!(
-        queued_messages(&world).await,
-        ["message:declined", "message:second"]
+        world.queue_of("a").await,
+        ["1 completed", "delivery starting"]
     );
 }
 
 #[tokio::test]
 async fn a_declined_steer_of_a_cancelled_run_waits_for_a_person() {
     let world = working(codex()).await;
-    steered(&world, "declined", 1).await;
-    let source = world.ended("a", 1, "cancelled").await;
-    world
-        .dispatch(&declined("declined", &source, 1))
-        .await
-        .unwrap();
+    steered(&world, "declined", json!({})).await;
+    world.ended("a", 1, "cancelled").await;
+    let follow_up = declined(&world, "declined").await;
+    world.dispatch(&follow_up).await.unwrap();
     let queued = run_of(&world, "declined").await;
     assert_eq!(queued["status"], "queued");
     assert_eq!(queued["queueHeld"], true);
