@@ -1,3 +1,4 @@
+use super::shared::UpdatedThread;
 use crate::orchestrator::prelude::*;
 
 impl Orchestrator {
@@ -9,7 +10,29 @@ impl Orchestrator {
         events: &mut Events,
         effects: &mut Effects,
     ) -> Dispatched {
-        let _ = (thread, events, effects);
-        Err(unported(command, "dispatchThreadMutation"))
+        if thread["archivedAt"].is_null() {
+            let thread_id = required(command, "threadId");
+            return Err(dispatch_error(
+                command,
+                format!("Thread {thread_id} is not archived."),
+            ));
+        }
+        let now = self.now();
+        let updated = spread(thread, json!({"archivedAt": null, "updatedAt": now}));
+        self.emit_updated_thread(
+            command,
+            &UpdatedThread {
+                event_type: "thread.unarchived",
+                thread,
+                updated: &updated,
+                now: &now,
+            },
+            events,
+            effects,
+        );
+        Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
