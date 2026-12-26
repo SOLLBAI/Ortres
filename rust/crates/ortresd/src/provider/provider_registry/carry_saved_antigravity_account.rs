@@ -395,7 +395,7 @@ fn decode_status(provider: &Value) -> Result<provider_status_cache::ServerProvid
 }
 
 /// `orderProviderSnapshots`. A snapshot that does not decode goes after the others.
-fn in_order(mut providers: Vec<Value>) -> Vec<Value> {
+pub(crate) fn in_order(mut providers: Vec<Value>) -> Vec<Value> {
     let decoded: Vec<_> = providers
         .iter()
         .filter_map(|provider| decode_status(provider).ok())

@@ -76,6 +76,13 @@ jobs:
         working-directory: rust
         run: cargo clippy --locked --workspace --all-targets --keep-going --exclude ortres-types -- -D warnings
 
+      # Without this step Cargo builds ortresd and its unit tests at once, which
+      # takes 14 GB. The Linux runner has 16 GB and was shut down.
+      - name: Build unit tests
+        if: ${{ matrix.test }}
+        working-directory: rust
+        run: cargo test --locked --workspace --exclude ortres-types --bins --no-run
+
       # ortres-types is generated code (~9 MB of Rust), split into features so
       # other crates compile only the part they use. Its one round-trip test
       # needs all of it, and more RAM than a standard runner has: the Linux

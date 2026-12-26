@@ -22,7 +22,7 @@ use crate::project::project_clone_tracker::{
     SourceControlRepositoryError,
 };
 use crate::source_control::source_control_repository_service::{
-    GitCommand, RepositoryGit, SourceControlRepositoryService,
+    GitCommand, RepositoryFailure, RepositoryGit, SourceControlRepositoryService,
 };
 
 const FORCE_KILL_AFTER: Duration = Duration::from_secs(1);
@@ -307,7 +307,7 @@ impl ProjectCloneRepository for TrackedCloneRepository {
     fn prepare_clone(
         &self,
         input: ProjectCloneStartInput,
-    ) -> BoxFuture<'static, Result<PreparedProjectClone, SourceControlRepositoryError>> {
+    ) -> BoxFuture<'static, Result<PreparedProjectClone, RepositoryFailure>> {
         ProjectCloneRepository::prepare_clone(&self.service, input)
     }
 
@@ -322,7 +322,7 @@ impl ProjectCloneRepository for TrackedCloneRepository {
     fn discard_clone(
         &self,
         destination_path: String,
-    ) -> BoxFuture<'static, Result<(), SourceControlRepositoryError>> {
+    ) -> BoxFuture<'static, Result<(), RepositoryFailure>> {
         let git = Arc::clone(&self.git);
         let discard =
             ProjectCloneRepository::discard_clone(&self.service, destination_path.clone());
@@ -330,6 +330,11 @@ impl ProjectCloneRepository for TrackedCloneRepository {
             git.settled(Path::new(&destination_path)).await;
             discard.await
         })
+    }
+
+    fn settled(&self, destination_path: String) -> BoxFuture<'static, ()> {
+        let git = Arc::clone(&self.git);
+        Box::pin(async move { git.settled(Path::new(&destination_path)).await })
     }
 }
 

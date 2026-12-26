@@ -1,6 +1,7 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::result_large_err)]
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -9,10 +10,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use tokio::sync::{Notify, mpsc, watch};
+use serde_json::Value;
+use tokio::sync::{Notify, OwnedMutexGuard, watch};
 use tokio::task::AbortHandle;
 
 use super::git_clone_progress::{GitCloneProgressLine, parse_git_clone_progress_line};
+use crate::source_control::source_control_repository_service::{
+    RepositoryFailure, redact_remote_url,
+};
 
 pub const PROJECT_CLONE_DETAIL_MAX_LENGTH: usize = 200;
 pub const PROJECT_CLONE_ERROR_MAX_LENGTH: usize = 1000;
@@ -125,7 +130,7 @@ pub struct ProjectCloneProgress {
     pub detail: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectCloneStartInput {
     pub project_id: String,
@@ -138,6 +143,22 @@ pub struct ProjectCloneStartInput {
     pub protocol: Option<SourceControlCloneProtocol>,
 }
 
+/// The URL may carry credentials.
+impl fmt::Debug for ProjectCloneStartInput {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        (formatter.debug_struct("ProjectCloneStartInput"))
+            .field("project_id", &self.project_id)
+            .field("provider", &self.provider)
+            .field("repository", &self.repository)
+            .field(
+                "remote_url",
+                &self.remote_url.as_deref().map(redact_remote_url),
+            )
+            .field("destination_path", &self.destination_path)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectCloneStartResult {
@@ -147,19 +168,42 @@ pub struct ProjectCloneStartResult {
     pub repository: Option<SourceControlRepositoryInfo>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PreparedProjectClone {
     pub destination_path: String,
     pub remote_url: String,
+    /// What git is given; may carry credentials and never leaves the server.
     pub clone_url: String,
     pub repository: Option<SourceControlRepositoryInfo>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl fmt::Debug for PreparedProjectClone {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        (formatter.debug_struct("PreparedProjectClone"))
+            .field("destination_path", &self.destination_path)
+            .field("remote_url", &self.remote_url)
+            .field("clone_url", &redact_remote_url(&self.clone_url))
+            .field("repository", &self.repository)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct CloneRepositoryRequest {
+    /// May carry credentials.
     pub remote_url: String,
     pub destination_path: String,
     pub protocol: SourceControlCloneProtocol,
+}
+
+impl fmt::Debug for CloneRepositoryRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        (formatter.debug_struct("CloneRepositoryRequest"))
+            .field("remote_url", &redact_remote_url(&self.remote_url))
+            .field("destination_path", &self.destination_path)
+            .field("protocol", &self.protocol)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,9 +249,9 @@ impl fmt::Display for ProjectCloneCreateError {
 
 impl std::error::Error for ProjectCloneCreateError {}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ProjectCloneStartError {
-    Repository(SourceControlRepositoryError),
+    Repository(RepositoryFailure),
     Dispatch(String),
 }
 
@@ -226,7 +270,7 @@ pub trait ProjectCloneRepository: Send + Sync {
     fn prepare_clone(
         &self,
         input: ProjectCloneStartInput,
-    ) -> BoxFuture<Result<PreparedProjectClone, SourceControlRepositoryError>>;
+    ) -> BoxFuture<Result<PreparedProjectClone, RepositoryFailure>>;
 
     fn clone_repository(
         &self,
@@ -234,10 +278,13 @@ pub trait ProjectCloneRepository: Send + Sync {
         on_progress: ProjectCloneProgressCallback,
     ) -> BoxFuture<Result<CloneRepositoryResult, SourceControlRepositoryError>>;
 
-    fn discard_clone(
-        &self,
-        destination_path: String,
-    ) -> BoxFuture<Result<(), SourceControlRepositoryError>>;
+    fn discard_clone(&self, destination_path: String) -> BoxFuture<Result<(), RepositoryFailure>>;
+
+    /// Resolves once no git writes the destination any more. By default a run ends with its
+    /// future.
+    fn settled(&self, _destination_path: String) -> BoxFuture<()> {
+        Box::pin(std::future::ready(()))
+    }
 }
 
 pub trait ProjectCloneHooks: Send + Sync {
@@ -349,7 +396,7 @@ pub fn progress_from_git_output(output: &str) -> Option<ProjectCloneProgress> {
     parse_git_clone_progress_line(output).and_then(progress_from_git_line)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct TrackedInput {
     clone_url: String,
     destination_path: String,
@@ -357,6 +404,7 @@ struct TrackedInput {
     protocol: SourceControlCloneProtocol,
 }
 
+#[derive(Clone)]
 struct RunHandle {
     cancel_tx: watch::Sender<bool>,
     done_tx: watch::Sender<bool>,
@@ -379,10 +427,12 @@ struct RetentionEntry {
 struct State {
     clones: IndexMap<String, TrackedClone>,
     retention: HashMap<String, RetentionEntry>,
-    subscribers: HashMap<u64, mpsc::UnboundedSender<Vec<ProjectCloneSnapshot>>>,
+    /// The newest list: a slow subscriber skips the ones before it.
+    changes: watch::Sender<Vec<ProjectCloneSnapshot>>,
     sequence: u64,
-    next_subscriber_id: u64,
     next_retention_token: u64,
+    /// No clone starts any more.
+    closed: bool,
 }
 
 impl State {
@@ -390,10 +440,10 @@ impl State {
         Self {
             clones: IndexMap::new(),
             retention: HashMap::new(),
-            subscribers: HashMap::new(),
+            changes: watch::Sender::new(Vec::new()),
             sequence: 0,
-            next_subscriber_id: 0,
             next_retention_token: 0,
+            closed: false,
         }
     }
 
@@ -404,17 +454,17 @@ impl State {
             .collect()
     }
 
-    fn publish(&mut self) -> Vec<ProjectCloneSnapshot> {
-        let snapshots = self.list();
-        self.subscribers
-            .retain(|_, sender| sender.send(snapshots.clone()).is_ok());
-        snapshots
+    fn publish(&self) {
+        if self.changes.receiver_count() > 0 {
+            self.changes.send_replace(self.list());
+        }
     }
 }
 
 struct Inner {
     state: Mutex<State>,
-    action_lock: tokio::sync::Mutex<()>,
+    /// Serializes actions on the shared entry and folder, so that a retry cannot race its clone.
+    action_lock: Arc<tokio::sync::Mutex<()>>,
     repository: Arc<dyn ProjectCloneRepository>,
     clock: Arc<dyn CloneClock>,
     pulse_factory: Arc<dyn ClonePulseFactory>,
@@ -571,9 +621,55 @@ impl Inner {
         }
     }
 
+    /// Creates the project of a claimed clone, then starts git.
+    async fn create_and_launch(
+        self: &Arc<Self>,
+        input: ProjectCloneStartInput,
+        prepared: PreparedProjectClone,
+        hooks: Arc<dyn ProjectCloneHooks>,
+    ) -> Result<ProjectCloneStartResult, ProjectCloneStartError> {
+        let created = hooks.create_project(CreateProjectInput {
+            project_id: input.project_id.clone(),
+            title: input.title,
+            workspace_root: prepared.destination_path.clone(),
+            created_at: input.created_at,
+        });
+        let project_id = match created.await {
+            Ok(()) => input.project_id,
+            // A failed clone's project still owns its empty folder after a restart forgets the
+            // clone; clone for that project instead.
+            Err(ProjectCloneCreateError::Conflict {
+                conflicting_project_id,
+            }) if self.move_claim(&input.project_id, &conflicting_project_id) => {
+                conflicting_project_id
+            }
+            Err(ProjectCloneCreateError::Conflict { .. }) => {
+                self.remove(&input.project_id);
+                return Err(already_in_progress(input.provider.as_deref()));
+            }
+            Err(ProjectCloneCreateError::Other(message)) => {
+                self.remove(&input.project_id);
+                return Err(ProjectCloneStartError::Dispatch(message));
+            }
+        };
+        self.publish();
+        self.launch(&project_id);
+        Ok(ProjectCloneStartResult {
+            project_id,
+            cwd: prepared.destination_path,
+            remote_url: prepared.remote_url,
+            repository: prepared.repository,
+        })
+    }
+
     fn launch(self: &Arc<Self>, project_id: &str) {
         let (hooks, input, checked_out, run) = {
             let mut state = self.lock_state();
+            if state.closed {
+                drop(state);
+                self.finish(project_id, ProjectClonePhase::Cancelled, None);
+                return;
+            }
             let Some(tracked) = state.clones.get_mut(project_id) else {
                 return;
             };
@@ -600,20 +696,6 @@ impl Inner {
             let (cancel_tx, mut cancel_rx, done_tx) = run;
             let _ = cancel_tx;
             let pulse = pulse_factory.create();
-            let watcher_inner = Arc::clone(&inner);
-            let watcher_project_id = project_id.clone();
-            let watcher_pulse = Arc::clone(&pulse);
-            let watcher_clock = Arc::clone(&clock);
-            let watcher = tokio::spawn(async move {
-                watch_for_stall(
-                    watcher_inner,
-                    watcher_project_id,
-                    watcher_pulse,
-                    watcher_clock,
-                )
-                .await;
-            });
-
             let progress_pulse = Arc::clone(&pulse);
             let progress_inner = Arc::clone(&inner);
             let progress_project_id = project_id.clone();
@@ -630,18 +712,16 @@ impl Inner {
             let cloned = if checked_out {
                 CloneOutcome::Done
             } else {
-                let clone_future = repository.clone_repository(request, on_progress);
-                tokio::pin!(clone_future);
                 tokio::select! {
                     biased;
                     _ = cancel_rx.changed() => CloneOutcome::Cancelled,
-                    result = &mut clone_future => match result {
+                    result = repository.clone_repository(request, on_progress) => match result {
                         Ok(_) => CloneOutcome::Done,
                         Err(error) => CloneOutcome::Failed(error.detail),
                     },
+                    never = watch_for_stall(&inner, &project_id, &*pulse, &*clock) => match never {},
                 }
             };
-            watcher.abort();
 
             match cloned {
                 CloneOutcome::Cancelled => {
@@ -681,12 +761,13 @@ enum CloneOutcome {
     Cancelled,
 }
 
+/// Marks the clone stalled once, then waits for git to speak again.
 async fn watch_for_stall(
-    inner: Arc<Inner>,
-    project_id: String,
-    pulse: Arc<dyn ClonePulse>,
-    clock: Arc<dyn CloneClock>,
-) {
+    inner: &Inner,
+    project_id: &str,
+    pulse: &dyn ClonePulse,
+    clock: &dyn CloneClock,
+) -> Infallible {
     loop {
         let spoke = {
             let wait = pulse.wait();
@@ -699,7 +780,7 @@ async fn watch_for_stall(
             }
         };
         if !spoke {
-            inner.mark_stalled(&project_id);
+            inner.mark_stalled(project_id);
             pulse.wait().await;
         }
     }
@@ -714,19 +795,33 @@ async fn stop_run(run: RunHandle) {
     }
 }
 
-fn already_in_progress(provider: Option<&str>) -> SourceControlRepositoryError {
-    SourceControlRepositoryError {
-        provider: provider.unwrap_or("unknown").to_string(),
-        operation: "cloneRepository".to_string(),
-        detail: "A clone into this destination is already in progress.".to_string(),
+fn already_in_progress(provider: Option<&str>) -> ProjectCloneStartError {
+    ProjectCloneStartError::Repository(
+        SourceControlRepositoryError {
+            provider: provider.unwrap_or("unknown").to_string(),
+            operation: "cloneRepository".to_string(),
+            detail: "A clone into this destination is already in progress.".to_string(),
+        }
+        .into(),
+    )
+}
+
+/// `Effect.uninterruptible`: goes on when its caller stops waiting.
+async fn uninterruptible<T: Send + 'static>(work: impl Future<Output = T> + Send + 'static) -> T {
+    match tokio::spawn(work).await {
+        Ok(value) => value,
+        Err(error) => match error.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            // The runtime is shutting down, so nothing polls this again.
+            Err(_) => std::future::pending().await,
+        },
     }
 }
 
+/// The clones as they were, then the newest list after each change.
 pub struct ProjectCloneSubscription {
-    id: u64,
-    weak: std::sync::Weak<Inner>,
     initial: Vec<ProjectCloneSnapshot>,
-    receiver: mpsc::UnboundedReceiver<Vec<ProjectCloneSnapshot>>,
+    receiver: watch::Receiver<Vec<ProjectCloneSnapshot>>,
 }
 
 impl ProjectCloneSubscription {
@@ -738,16 +833,10 @@ impl ProjectCloneSubscription {
         std::mem::take(&mut self.initial)
     }
 
+    /// `None` once the tracker is gone.
     pub async fn recv(&mut self) -> Option<Vec<ProjectCloneSnapshot>> {
-        self.receiver.recv().await
-    }
-}
-
-impl Drop for ProjectCloneSubscription {
-    fn drop(&mut self) {
-        if let Some(inner) = self.weak.upgrade() {
-            inner.lock_state().subscribers.remove(&self.id);
-        }
+        self.receiver.changed().await.ok()?;
+        Some(self.receiver.borrow_and_update().clone())
     }
 }
 
@@ -765,7 +854,7 @@ impl ProjectCloneTracker {
         Self {
             inner: Arc::new(Inner {
                 state: Mutex::new(State::new()),
-                action_lock: tokio::sync::Mutex::new(()),
+                action_lock: Arc::default(),
                 repository,
                 clock,
                 pulse_factory,
@@ -790,19 +879,16 @@ impl ProjectCloneTracker {
     }
 
     pub fn subscribe(&self) -> ProjectCloneSubscription {
-        let mut state = self.inner.lock_state();
-        state.next_subscriber_id += 1;
-        let id = state.next_subscriber_id;
-        let (sender, receiver) = mpsc::unbounded_channel();
-        let initial = state.list();
-        state.subscribers.insert(id, sender);
-        drop(state);
+        // Under one lock, so that no change falls between the list and the changes after it.
+        let state = self.inner.lock_state();
         ProjectCloneSubscription {
-            id,
-            weak: Arc::downgrade(&self.inner),
-            initial,
-            receiver,
+            initial: state.list(),
+            receiver: state.changes.subscribe(),
         }
+    }
+
+    async fn action(&self) -> OwnedMutexGuard<()> {
+        Arc::clone(&self.inner.action_lock).lock_owned().await
     }
 
     pub async fn start(
@@ -810,7 +896,7 @@ impl ProjectCloneTracker {
         input: ProjectCloneStartInput,
         hooks: Arc<dyn ProjectCloneHooks>,
     ) -> Result<ProjectCloneStartResult, ProjectCloneStartError> {
-        let _action = self.inner.action_lock.lock().await;
+        let action = self.action().await;
         let prepared = self
             .inner
             .repository
@@ -838,9 +924,7 @@ impl ProjectCloneTracker {
                     .get(id)
                     .is_some_and(|tracked| tracked.snapshot.phase == ProjectClonePhase::Running)
             }) {
-                return Err(ProjectCloneStartError::Repository(already_in_progress(
-                    input.provider.as_deref(),
-                )));
+                return Err(already_in_progress(input.provider.as_deref()));
             }
             let mut aborts = Vec::new();
             for id in overlapping.iter().chain(std::iter::once(&input.project_id)) {
@@ -888,47 +972,18 @@ impl ProjectCloneTracker {
             self.inner.clear_retention(superseded);
         }
 
-        let create_input = CreateProjectInput {
-            project_id: input.project_id.clone(),
-            title: input.title.clone(),
-            workspace_root: prepared.destination_path.clone(),
-            created_at: input.created_at.clone(),
-        };
-        let project_id = match hooks.create_project(create_input).await {
-            Ok(()) => input.project_id.clone(),
-            Err(ProjectCloneCreateError::Conflict {
-                conflicting_project_id,
-            }) => {
-                if self
-                    .inner
-                    .move_claim(&input.project_id, &conflicting_project_id)
-                {
-                    conflicting_project_id
-                } else {
-                    self.inner.remove(&input.project_id);
-                    return Err(ProjectCloneStartError::Repository(already_in_progress(
-                        input.provider.as_deref(),
-                    )));
-                }
-            }
-            Err(ProjectCloneCreateError::Other(message)) => {
-                self.inner.remove(&input.project_id);
-                return Err(ProjectCloneStartError::Dispatch(message));
-            }
-        };
-
-        self.inner.publish();
-        self.inner.launch(&project_id);
-        Ok(ProjectCloneStartResult {
-            project_id,
-            cwd: prepared.destination_path,
-            remote_url: prepared.remote_url,
-            repository: prepared.repository,
+        // Finishes or releases the claim although the client left: a claim without a run could be
+        // neither cancelled nor retried.
+        let inner = Arc::clone(&self.inner);
+        uninterruptible(async move {
+            let _action = action;
+            inner.create_and_launch(input, prepared, hooks).await
         })
+        .await
     }
 
     pub async fn cancel(&self, project_id: &str) -> bool {
-        let _action = self.inner.action_lock.lock().await;
+        let action = self.action().await;
         let (run, destination) = {
             let state = self.inner.lock_state();
             let Some(tracked) = state.clones.get(project_id) else {
@@ -937,30 +992,31 @@ impl ProjectCloneTracker {
             if tracked.snapshot.phase != ProjectClonePhase::Running || tracked.checked_out {
                 return false;
             }
-            let Some(run) = tracked.run.as_ref().map(|run| RunHandle {
-                cancel_tx: run.cancel_tx.clone(),
-                done_tx: run.done_tx.clone(),
-            }) else {
+            let Some(run) = tracked.run.clone() else {
                 return false;
             };
             (run, tracked.input.destination_path.clone())
         };
-        stop_run(run).await;
-        let phase = self.inner.get(project_id).map(|snapshot| snapshot.phase);
-        if phase == Some(ProjectClonePhase::Running) {
-            self.inner
-                .finish(project_id, ProjectClonePhase::Cancelled, None);
-        }
-        // The clone may have finished while the cancel was on its way.
-        if self.inner.checked_out(project_id) {
-            return false;
-        }
-        let _ = self.inner.repository.discard_clone(destination).await;
-        true
+        // Finishes although the client left: git would be gone, but what it wrote would stay.
+        let (inner, project_id) = (Arc::clone(&self.inner), project_id.to_owned());
+        uninterruptible(async move {
+            let _action = action;
+            stop_run(run).await;
+            let phase = inner.get(&project_id).map(|snapshot| snapshot.phase);
+            if phase == Some(ProjectClonePhase::Running) {
+                inner.finish(&project_id, ProjectClonePhase::Cancelled, None);
+            }
+            // The clone may have finished while the cancel was on its way.
+            if !inner.checked_out(&project_id) {
+                let _ = inner.repository.discard_clone(destination).await;
+            }
+            true
+        })
+        .await
     }
 
-    pub async fn retry(&self, project_id: &str) -> Result<bool, SourceControlRepositoryError> {
-        let _action = self.inner.action_lock.lock().await;
+    pub async fn retry(&self, project_id: &str) -> Result<bool, RepositoryFailure> {
+        let _action = self.action().await;
         let (destination, checked_out) = {
             let state = self.inner.lock_state();
             let Some(tracked) = state.clones.get(project_id) else {
@@ -994,33 +1050,76 @@ impl ProjectCloneTracker {
     }
 
     pub async fn discard(&self, project_id: &str) {
-        let _action = self.inner.action_lock.lock().await;
+        let action = self.action().await;
         let (run, destination) = {
             let state = self.inner.lock_state();
             let Some(tracked) = state.clones.get(project_id) else {
                 return;
             };
-            (
-                // A finished checkout has nothing to stop: only its hook may still run.
-                tracked
-                    .run
-                    .as_ref()
-                    .filter(|_| !tracked.checked_out)
-                    .map(|run| RunHandle {
-                        cancel_tx: run.cancel_tx.clone(),
-                        done_tx: run.done_tx.clone(),
-                    }),
-                tracked.input.destination_path.clone(),
-            )
+            // A finished checkout has nothing to stop: only its hook may still run.
+            let run = tracked.run.clone().filter(|_| !tracked.checked_out);
+            (run, tracked.input.destination_path.clone())
         };
-        if let Some(run) = run {
+        let (inner, project_id) = (Arc::clone(&self.inner), project_id.to_owned());
+        uninterruptible(async move {
+            let _action = action;
+            if let Some(run) = run {
+                stop_run(run).await;
+            }
+            if !inner.checked_out(&project_id) {
+                let _ = inner.repository.discard_clone(destination).await;
+            }
+            inner.clear_retention(&project_id);
+            inner.remove(&project_id);
+        })
+        .await;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn subscribers(&self) -> usize {
+        self.inner.lock_state().changes.receiver_count()
+    }
+
+    /// The finalizer of `cloneScope`: stops every clone that is running and waits for its git. A
+    /// checkout that is only being recorded is left alone.
+    pub async fn close(&self) {
+        let running: Vec<_> = {
+            let mut state = self.inner.lock_state();
+            state.closed = true;
+            (state.clones.values())
+                .filter(|tracked| !tracked.checked_out)
+                .filter_map(|tracked| {
+                    Some((tracked.run.clone()?, tracked.input.destination_path.clone()))
+                })
+                .collect()
+        };
+        futures::future::join_all(running.into_iter().map(|(run, destination)| async {
             stop_run(run).await;
+            self.inner.repository.settled(destination).await;
+        }))
+        .await;
+    }
+}
+
+/// Every dispatch transport runs this before normalizing, so that no client can start a thread on
+/// an empty tree, and no attachment is copied for a command that is about to be refused. Fails
+/// with the message of an `OrchestrationDispatchCommandError`.
+pub fn reject_commands_during_clone(
+    tracker: &ProjectCloneTracker,
+    command: &Value,
+) -> Result<(), &'static str> {
+    let project_id = match command["type"].as_str() {
+        Some("thread.create") => &command["projectId"],
+        Some("thread.turn.start") => &command["bootstrap"]["createThread"]["projectId"],
+        _ => return Ok(()),
+    };
+    let clone = project_id.as_str().and_then(|id| tracker.get(id));
+    match clone.map(|clone| clone.phase) {
+        None | Some(ProjectClonePhase::Done) => Ok(()),
+        Some(ProjectClonePhase::Running) => Err("The repository is still being cloned."),
+        Some(ProjectClonePhase::Failed | ProjectClonePhase::Cancelled) => {
+            Err("The repository was not cloned. Retry the clone first.")
         }
-        if !self.inner.checked_out(project_id) {
-            let _ = self.inner.repository.discard_clone(destination).await;
-        }
-        self.inner.clear_retention(project_id);
-        self.inner.remove(project_id);
     }
 }
 
@@ -1030,7 +1129,8 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use pretty_assertions::assert_eq;
-    use tokio::sync::Semaphore;
+    use serde_json::json;
+    use tokio::sync::{Semaphore, mpsc};
 
     use super::*;
 
@@ -1109,9 +1209,7 @@ mod tests {
     }
 
     type PrepareFn = Box<
-        dyn Fn(
-                ProjectCloneStartInput,
-            ) -> BoxFuture<Result<PreparedProjectClone, SourceControlRepositoryError>>
+        dyn Fn(ProjectCloneStartInput) -> BoxFuture<Result<PreparedProjectClone, RepositoryFailure>>
             + Send
             + Sync,
     >;
@@ -1124,8 +1222,7 @@ mod tests {
             + Send
             + Sync,
     >;
-    type DiscardFn =
-        Box<dyn Fn(String) -> BoxFuture<Result<(), SourceControlRepositoryError>> + Send + Sync>;
+    type DiscardFn = Box<dyn Fn(String) -> BoxFuture<Result<(), RepositoryFailure>> + Send + Sync>;
     type CreateFn = Box<
         dyn Fn(CreateProjectInput) -> BoxFuture<Result<(), ProjectCloneCreateError>> + Send + Sync,
     >;
@@ -1208,7 +1305,7 @@ mod tests {
         fn prepare_clone(
             &self,
             input: ProjectCloneStartInput,
-        ) -> BoxFuture<Result<PreparedProjectClone, SourceControlRepositoryError>> {
+        ) -> BoxFuture<Result<PreparedProjectClone, RepositoryFailure>> {
             (self.prepare)(input)
         }
 
@@ -1223,7 +1320,7 @@ mod tests {
         fn discard_clone(
             &self,
             destination_path: String,
-        ) -> BoxFuture<Result<(), SourceControlRepositoryError>> {
+        ) -> BoxFuture<Result<(), RepositoryFailure>> {
             (self.discard)(destination_path)
         }
     }
@@ -1766,6 +1863,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_cancel_that_git_beats_to_the_end_succeeds_and_keeps_the_checkout() {
+        let (cloning, finish) = (Gate::new(), Gate::new());
+        let gates = (cloning.clone(), finish.clone());
+        let harness = Harness::build(move |_shared, repository, _hooks| {
+            repository.clone = Box::new(move |request, _on_progress| {
+                let (cloning, finish) = gates.clone();
+                Box::pin(async move {
+                    cloning.open();
+                    finish.wait().await;
+                    ok_result(&request)
+                })
+            });
+        });
+        let started = harness
+            .tracker
+            .start(start_input("project-1"), harness.hooks());
+        started.await.expect("clone should start");
+        cloning.wait().await;
+
+        // Wakes git before the cancel is sent.
+        finish.open();
+        assert!(harness.tracker.cancel("project-1").await);
+        assert_eq!(harness.discarded(), Vec::<String>::new());
+        let phase = harness.tracker.get("project-1").map(|clone| clone.phase);
+        assert_eq!(phase, Some(ProjectClonePhase::Done));
+    }
+
+    #[tokio::test]
     async fn a_failed_hook_fails_the_clone_and_a_retry_only_runs_the_hook_again() {
         let attempts = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&attempts);
@@ -2046,7 +2171,7 @@ mod tests {
         assert!(matches!(
             error,
             ProjectCloneStartError::Repository(ref repository)
-                if repository.detail.contains("already in progress")
+                if repository.error.detail.contains("already in progress")
         ));
         assert_eq!(
             harness
@@ -2062,9 +2187,7 @@ mod tests {
         let harness = Harness::build(|_shared, repository, _hooks| {
             repository.prepare = Box::new(|_input| {
                 Box::pin(async move {
-                    Err(unknown_error(
-                        "Destination path already exists and is not empty.",
-                    ))
+                    Err(unknown_error("Destination path already exists and is not empty.").into())
                 })
             });
         });
@@ -2077,7 +2200,7 @@ mod tests {
         assert!(matches!(
             error,
             ProjectCloneStartError::Repository(ref repository)
-                if repository.detail.contains("not empty")
+                if repository.error.detail.contains("not empty")
         ));
         assert!(harness.created().is_empty());
         assert_eq!(harness.tracker.get("project-1"), None);
@@ -2150,11 +2273,18 @@ mod tests {
 
     #[tokio::test]
     async fn publishes_snapshots_with_increasing_sequence_numbers() {
-        let mut harness = Harness::build(|_shared, repository, _hooks| {
-            repository.clone = Box::new(|request, on_progress| {
+        // A subscriber only keeps the newest list, so git goes on once each one was read.
+        let read = Gate::new();
+        let was_read = read.clone();
+        let mut harness = Harness::build(move |_shared, repository, _hooks| {
+            repository.clone = Box::new(move |request, on_progress| {
+                let read = was_read.clone();
                 Box::pin(async move {
-                    on_progress(progress(ProjectCloneStage::Receiving, Some(10), None));
-                    on_progress(progress(ProjectCloneStage::Receiving, Some(20), None));
+                    for percent in [10, 20] {
+                        read.wait().await;
+                        on_progress(progress(ProjectCloneStage::Receiving, Some(percent), None));
+                    }
+                    read.wait().await;
                     ok_result(&request)
                 })
             });
@@ -2181,6 +2311,7 @@ mod tests {
                 continue;
             };
             snapshots.push(snapshot.clone());
+            read.open();
             if snapshot.phase == ProjectClonePhase::Done {
                 break;
             }
@@ -2194,5 +2325,283 @@ mod tests {
         assert_eq!(snapshots[2].percent, Some(20));
         assert_eq!(snapshots[3].phase, ProjectClonePhase::Done);
         assert_eq!(snapshots[3].percent, Some(100));
+    }
+
+    #[tokio::test]
+    async fn a_start_whose_client_left_still_clones_for_its_project() {
+        let (entered, release) = (Gate::new(), Gate::new());
+        let (creating, created) = (entered.clone(), release.clone());
+        let mut harness = Harness::build(move |_shared, _repository, hooks| {
+            hooks.create = Box::new(move |_input| {
+                let (creating, created) = (creating.clone(), created.clone());
+                Box::pin(async move {
+                    creating.open();
+                    created.wait().await;
+                    Ok(())
+                })
+            });
+        });
+        tokio::select! {
+            _ = harness.tracker.start(start_input("project-1"), harness.hooks()) => {
+                panic!("the project was not created yet")
+            }
+            () = entered.wait() => {}
+        }
+        release.open();
+        assert_eq!(harness.wait_cloned().await, "project-1");
+        let done = harness
+            .wait_snapshot("project-1", |snapshot| snapshot.phase.is_terminal())
+            .await;
+        assert_eq!(done.phase, ProjectClonePhase::Done);
+    }
+
+    #[tokio::test]
+    async fn a_start_whose_client_left_releases_a_claim_without_a_project() {
+        let (entered, release) = (Gate::new(), Gate::new());
+        let (creating, refused) = (entered.clone(), release.clone());
+        let mut harness = Harness::build(move |_shared, _repository, hooks| {
+            hooks.create = Box::new(move |_input| {
+                let (creating, refused) = (creating.clone(), refused.clone());
+                Box::pin(async move {
+                    creating.open();
+                    refused.wait().await;
+                    Err(ProjectCloneCreateError::Other("no project".to_string()))
+                })
+            });
+        });
+        tokio::select! {
+            _ = harness.tracker.start(start_input("project-1"), harness.hooks()) => {
+                panic!("the project was not refused yet")
+            }
+            () = entered.wait() => {}
+        }
+        assert!(harness.tracker.get("project-1").is_some());
+        release.open();
+        harness.wait_gone("project-1").await;
+        assert_eq!(harness.events(), ["prepare"]);
+    }
+
+    #[tokio::test]
+    async fn a_cancel_whose_client_left_still_removes_the_partial_checkout() {
+        let (entered, release) = (Gate::new(), Gate::new());
+        let (discarding, discard) = (entered.clone(), release.clone());
+        let harness = Harness::build(move |shared, repository, _hooks| {
+            repository.clone = Box::new(|_request, _on_progress| never());
+            let shared = Arc::clone(shared);
+            repository.discard = Box::new(move |path| {
+                let (discarding, discard) = (discarding.clone(), discard.clone());
+                let shared = Arc::clone(&shared);
+                Box::pin(async move {
+                    discarding.open();
+                    discard.wait().await;
+                    lock_shared(&shared).discarded.push(path);
+                    Ok(())
+                })
+            });
+        });
+        let started = harness
+            .tracker
+            .start(start_input("project-1"), harness.hooks());
+        started.await.expect("clone should start");
+        tokio::select! {
+            _ = harness.tracker.cancel("project-1") => panic!("nothing was discarded yet"),
+            () = entered.wait() => {}
+        }
+        // A retry waits for the cancel to end, although nobody else does.
+        let mut retry = Box::pin(harness.tracker.retry("project-1"));
+        assert!(futures::poll!(&mut retry).is_pending());
+        release.open();
+        release.open();
+        assert!(retry.await.expect("retry"));
+        assert_eq!(
+            harness.discarded(),
+            ["/workspace/t3code", "/workspace/t3code"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_slow_subscriber_sees_the_clones_there_were_and_then_the_newest_list() {
+        let release = Gate::new();
+        let clone_release = release.clone();
+        let mut harness = Harness::build(move |_shared, repository, _hooks| {
+            repository.clone = Box::new(move |_request, on_progress| {
+                let release = clone_release.clone();
+                Box::pin(async move {
+                    release.wait().await;
+                    for percent in 1..=50 {
+                        on_progress(progress(ProjectCloneStage::Receiving, Some(percent), None));
+                    }
+                    never().await
+                })
+            });
+        });
+        let started = harness
+            .tracker
+            .start(start_input("project-1"), harness.hooks());
+        started.await.expect("clone should start");
+
+        let mut late = harness.tracker.subscribe();
+        assert_eq!(late.initial().len(), 1);
+        assert_eq!(late.initial()[0].percent, None);
+        assert!(futures::poll!(Box::pin(late.recv())).is_pending());
+        release.open();
+        harness
+            .wait_snapshot("project-1", |snapshot| snapshot.percent == Some(50))
+            .await;
+        let newest = late.recv().await.expect("the tracker is there");
+        assert_eq!(newest[0].percent, Some(50));
+        assert!(futures::poll!(Box::pin(late.recv())).is_pending());
+    }
+
+    #[tokio::test]
+    async fn a_clone_that_failed_is_not_marked_stalled_afterwards() {
+        let mut harness = Harness::build(|_shared, repository, _hooks| {
+            repository.clone = Box::new(|_request, _on_progress| {
+                Box::pin(async { Err(unknown_error("no network")) })
+            });
+        });
+        let started = harness
+            .tracker
+            .start(start_input("project-1"), harness.hooks());
+        started.await.expect("clone should start");
+        let failed = harness
+            .wait_snapshot("project-1", |snapshot| snapshot.phase.is_terminal())
+            .await;
+        harness.clock.advance(STALL_AFTER);
+        tokio::task::yield_now().await;
+        assert_eq!(harness.tracker.get("project-1"), Some(failed));
+    }
+
+    #[tokio::test]
+    async fn close_stops_every_running_clone_and_keeps_the_others() {
+        let harness = Harness::build(|_shared, repository, _hooks| {
+            repository.clone = Box::new(|request, _on_progress| {
+                if request.destination_path.ends_with("done") {
+                    return Box::pin(async move { ok_result(&request) });
+                }
+                never()
+            });
+        });
+        for name in ["one", "two", "done"] {
+            let mut input = start_input(name);
+            input.destination_path = format!("/workspace/{name}");
+            let started = harness.tracker.start(input, harness.hooks());
+            started.await.expect("clone should start");
+        }
+        let mut harness = harness;
+        assert_eq!(harness.wait_cloned().await, "done");
+        harness.tracker.close().await;
+        let phase = |id: &str| harness.tracker.get(id).map(|snapshot| snapshot.phase);
+        assert_eq!(phase("one"), Some(ProjectClonePhase::Cancelled));
+        assert_eq!(phase("two"), Some(ProjectClonePhase::Cancelled));
+        assert_eq!(phase("done"), Some(ProjectClonePhase::Done));
+        // What a stopped clone wrote is left for the next start.
+        assert_eq!(harness.discarded(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn a_clone_whose_project_is_created_during_close_is_cancelled() {
+        let (creating, created) = (Gate::new(), Gate::new());
+        let gates = (creating.clone(), created.clone());
+        let harness = Harness::build(move |_shared, _repository, hooks| {
+            hooks.create = Box::new(move |_input| {
+                let (creating, created) = gates.clone();
+                Box::pin(async move {
+                    creating.open();
+                    created.wait().await;
+                    Ok(())
+                })
+            });
+        });
+        let start = harness
+            .tracker
+            .start(start_input("project-1"), harness.hooks());
+        let close = async {
+            creating.wait().await;
+            harness.tracker.close().await;
+            created.open();
+        };
+        let (started, ()) = tokio::join!(start, close);
+        started.expect("the project was created");
+        let phase = harness.tracker.get("project-1").map(|clone| clone.phase);
+        assert_eq!(phase, Some(ProjectClonePhase::Cancelled));
+        assert_eq!(harness.clone_requests(), Vec::new());
+    }
+
+    #[tokio::test]
+    async fn refuses_threads_until_the_repository_is_there() {
+        let mut harness = Harness::build(|_shared, repository, _hooks| {
+            repository.clone = Box::new(|request, _on_progress| {
+                if request.destination_path.ends_with("done") {
+                    return Box::pin(async move { ok_result(&request) });
+                }
+                never()
+            });
+        });
+        for name in ["running", "cancelled", "done"] {
+            let mut input = start_input(name);
+            input.destination_path = format!("/workspace/{name}");
+            let started = harness.tracker.start(input, harness.hooks());
+            started.await.expect("clone should start");
+        }
+        assert!(harness.tracker.cancel("cancelled").await);
+        assert_eq!(harness.wait_cloned().await, "done");
+        harness
+            .wait_snapshot("done", |snapshot| snapshot.phase == ProjectClonePhase::Done)
+            .await;
+
+        let check = |command: Value| reject_commands_during_clone(&harness.tracker, &command);
+        for (project_id, expected) in [
+            ("running", Err("The repository is still being cloned.")),
+            (
+                "cancelled",
+                Err("The repository was not cloned. Retry the clone first."),
+            ),
+            ("done", Ok(())),
+            ("unknown", Ok(())),
+        ] {
+            let create = json!({ "type": "thread.create", "projectId": project_id });
+            assert_eq!(check(create), expected, "{project_id}");
+            let bootstrap = json!({ "createThread": { "projectId": project_id } });
+            let turn = json!({ "type": "thread.turn.start", "bootstrap": bootstrap });
+            assert_eq!(check(turn), expected, "{project_id}");
+        }
+        for command in [
+            json!({ "type": "thread.turn.start", "projectId": "running" }),
+            json!({ "type": "thread.turn.start", "bootstrap": null }),
+            json!({ "type": "thread.create" }),
+            json!({ "type": "project.delete", "projectId": "running" }),
+        ] {
+            assert_eq!(check(command), Ok(()));
+        }
+    }
+
+    #[test]
+    fn debug_output_hides_the_credentials_of_a_clone_url() {
+        let url = "https://octocat:s3cret@github.com/octocat/t3code.git?token=s3cret";
+        let mut input = start_input("project-1");
+        input.remote_url = Some(url.to_string());
+        let prepared = PreparedProjectClone {
+            destination_path: "/workspace/t3code".to_string(),
+            remote_url: redact_remote_url(url),
+            clone_url: url.to_string(),
+            repository: None,
+        };
+        let request = CloneRepositoryRequest {
+            remote_url: url.to_string(),
+            destination_path: "/workspace/t3code".to_string(),
+            protocol: SourceControlCloneProtocol::Auto,
+        };
+        for text in [
+            format!("{input:?}"),
+            format!("{prepared:?}"),
+            format!("{request:?}"),
+        ] {
+            assert!(!text.contains("s3cret"), "{text}");
+            assert!(
+                text.contains("https://github.com/octocat/t3code.git"),
+                "{text}"
+            );
+        }
     }
 }

@@ -484,7 +484,7 @@ impl CodexManagedTokenBroker {
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -499,12 +499,12 @@ mod tests {
     const ENVIRONMENT: &str = "00000000-0000-4000-8000-000000000001";
 
     #[cfg(windows)]
-    type Client = tokio::net::windows::named_pipe::NamedPipeClient;
+    pub(crate) type Client = tokio::net::windows::named_pipe::NamedPipeClient;
     #[cfg(unix)]
-    type Client = tokio::net::UnixStream;
+    pub(crate) type Client = tokio::net::UnixStream;
 
     #[cfg(windows)]
-    async fn connect(endpoint: &str) -> Client {
+    pub(crate) async fn connect(endpoint: &str) -> Client {
         const ERROR_PIPE_BUSY: i32 = 231;
         loop {
             match tokio::net::windows::named_pipe::ClientOptions::new().open(endpoint) {
@@ -517,7 +517,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    async fn connect(endpoint: &str) -> Client {
+    pub(crate) async fn connect(endpoint: &str) -> Client {
         Client::connect(endpoint).await.expect("connect")
     }
 
@@ -538,7 +538,7 @@ mod tests {
         String::from_utf8(bytes).expect("utf-8 answer")
     }
 
-    async fn ask(endpoint: &str, request: &str) -> String {
+    pub(crate) async fn ask(endpoint: &str, request: &str) -> String {
         let mut client = connect(endpoint).await;
         client
             .write_all(format!("{request}\n").as_bytes())
