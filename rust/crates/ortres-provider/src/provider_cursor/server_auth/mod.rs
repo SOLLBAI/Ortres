@@ -16,7 +16,7 @@ use tokio::task::JoinHandle;
 
 use crate::provider_core::server_provider_auth_flow::{
     CredentialBinding, ProviderAuthInteraction, ProviderAuthMethod, ProviderAuthMethodType,
-    ProviderAuthState, ProviderSetupError,
+    ProviderAuthState, ProviderSetupError, uninterruptible,
 };
 use crate::provider_cursor::server_sdk::{
     CursorSdkError, CursorSdkErrorKind, is_cursor_sdk_error, load_cursor_sdk,
@@ -586,7 +586,7 @@ impl ProviderAuthController {
     pub async fn start(
         &self,
         owner: &str,
-        stop_sessions: Option<Box<dyn FnOnce() -> Result<(), ProviderSetupError> + Send>>,
+        stop_sessions: Option<BoxFuture<'static, Result<(), ProviderSetupError>>>,
     ) -> Result<ProviderAuthState, ProviderSetupError> {
         let inner = &self.inner;
         let _gate = inner.gate.lock().await;
@@ -686,6 +686,15 @@ impl ProviderAuthController {
         owner: &str,
         id: &str,
     ) -> Result<ProviderAuthState, ProviderSetupError> {
+        let (controller, owner, id) = (self.clone(), owner.to_owned(), id.to_owned());
+        uninterruptible(async move { controller.cancel_flow(&owner, &id).await }).await
+    }
+
+    async fn cancel_flow(
+        &self,
+        owner: &str,
+        id: &str,
+    ) -> Result<ProviderAuthState, ProviderSetupError> {
         let inner = &self.inner;
         let flow = {
             let _gate = inner.gate.lock().await;
@@ -728,7 +737,10 @@ impl ProviderAuthController {
         flow.signal.abort();
         if let Some(fiber) = flow.fiber {
             fiber.abort();
+            let _ = fiber.await;
         }
+        // The sign-in may have ended while it waited for `stop_sessions`, before it closed these.
+        inner.close_all_sessions().await;
         let cancelled_state = {
             let mut state = inner
                 .state
@@ -741,6 +753,18 @@ impl ProviderAuthController {
     }
 
     pub async fn logout<F, Fut>(
+        &self,
+        stop_sessions: F,
+    ) -> Result<ProviderAuthState, ProviderSetupError>
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: Future<Output = Result<(), ProviderSetupError>> + Send,
+    {
+        let controller = self.clone();
+        uninterruptible(async move { controller.clear_credentials(stop_sessions).await }).await
+    }
+
+    async fn clear_credentials<F, Fut>(
         &self,
         stop_sessions: F,
     ) -> Result<ProviderAuthState, ProviderSetupError>
@@ -900,7 +924,7 @@ async fn run_login(
     flow_id: String,
     owner: String,
     signal: AbortSignal,
-    stop_sessions: Option<Box<dyn FnOnce() -> Result<(), ProviderSetupError> + Send>>,
+    stop_sessions: Option<BoxFuture<'static, Result<(), ProviderSetupError>>>,
 ) {
     let result = run_login_inner(&inner, &flow_id, &owner, &signal, stop_sessions).await;
     if let Err(error) = result {
@@ -933,12 +957,21 @@ async fn run_login_inner(
     flow_id: &str,
     owner: &str,
     signal: &AbortSignal,
-    stop_sessions: Option<Box<dyn FnOnce() -> Result<(), ProviderSetupError> + Send>>,
+    stop_sessions: Option<BoxFuture<'static, Result<(), ProviderSetupError>>>,
 ) -> Result<LoginOutcome, ProviderSetupError> {
-    let stop_result = if let Some(stop_sessions) = stop_sessions {
-        stop_sessions()
-    } else {
-        Ok(())
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(AUTH_TIMEOUT_MS);
+    let expired = || {
+        setup_error(
+            inner,
+            "start",
+            "Cursor sign-in expired. Start sign-in again.",
+        )
+    };
+    let stop_result = match stop_sessions {
+        Some(stop_sessions) => tokio::time::timeout_at(deadline, stop_sessions)
+            .await
+            .unwrap_or_else(|_| Err(expired())),
+        None => Ok(()),
     };
     inner.close_all_sessions().await;
     if let Err(error) = stop_result {
@@ -990,7 +1023,6 @@ async fn run_login_inner(
     };
     let login_future = login_fn(login_options);
     let mut login_handle = tokio::spawn(login_future);
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(AUTH_TIMEOUT_MS);
     drop(url_sender);
     loop {
         if signal.is_aborted() {
@@ -1037,11 +1069,7 @@ async fn run_login_inner(
                 }
             }
             _ = tokio::time::sleep_until(deadline) => {
-                let error = setup_error(
-                    inner,
-                    "start",
-                    "Cursor sign-in expired. Start sign-in again.",
-                );
+                let error = expired();
                 log_login_failure(inner, &error.detail);
                 return Err(error);
             }
@@ -1420,10 +1448,14 @@ mod tests {
             .controller
             .start(
                 "owner-client",
-                Some(Box::new(move || {
-                    stopped_for_start.store(true, Ordering::SeqCst);
-                    Ok(())
-                })),
+                Some(
+                    async move {
+                        tokio::task::yield_now().await;
+                        stopped_for_start.store(true, Ordering::SeqCst);
+                        Ok(())
+                    }
+                    .boxed(),
+                ),
             )
             .await
             .unwrap();
@@ -1545,6 +1577,97 @@ mod tests {
         assert_eq!(harness.auth.read_api_key().await.unwrap(), None);
         assert!(harness.changes.lock().unwrap().is_empty());
         assert!(warnings.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn closes_sdk_sessions_when_a_sign_in_is_cancelled_while_sessions_stop() {
+        let harness = make_harness(HarnessOverrides::default());
+        harness
+            .store
+            .save(harness.credentials.clone())
+            .await
+            .unwrap();
+        let closed = Arc::new(AtomicBool::new(false));
+        let closed_for_session = Arc::clone(&closed);
+        harness
+            .auth
+            .with_access(move |session| {
+                let closed = Arc::clone(&closed_for_session);
+                session.on_close(move || closed.store(true, Ordering::SeqCst));
+                async move { Ok::<&str, ProviderSetupError>("session") }
+            })
+            .await
+            .unwrap();
+        let stopping = Arc::new(Notify::new());
+        let stopping_for_start = Arc::clone(&stopping);
+        let starting = harness
+            .auth
+            .controller
+            .start(
+                "owner-client",
+                Some(
+                    async move {
+                        stopping_for_start.notify_one();
+                        std::future::pending().await
+                    }
+                    .boxed(),
+                ),
+            )
+            .await
+            .unwrap();
+        stopping.notified().await;
+        assert!(!closed.load(Ordering::SeqCst));
+        harness
+            .auth
+            .controller
+            .cancel("owner-client", starting.flow_id.as_deref().unwrap())
+            .await
+            .unwrap();
+        assert!(closed.load(Ordering::SeqCst));
+        assert!(!harness.auth.controller.is_changing_credentials());
+        assert!(harness.login_options.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_sign_out_whose_caller_goes_away_still_ends() {
+        let harness = make_harness(HarnessOverrides::default());
+        harness
+            .store
+            .save(harness.credentials.clone())
+            .await
+            .unwrap();
+        let (stopped, stopping) = tokio::sync::oneshot::channel::<()>();
+        let mut leaving = Box::pin(harness.auth.controller.logout(|| async {
+            let _ = stopping.await;
+            Ok(())
+        }));
+        assert!(futures::poll!(&mut leaving).is_pending());
+        tokio::task::yield_now().await;
+        assert!(harness.auth.controller.is_changing_credentials());
+        drop(leaving);
+        stopped.send(()).unwrap();
+        wait_phase(&harness.auth, "idle", "owner-client").await;
+        while harness.auth.controller.is_changing_credentials() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(harness.auth.read_api_key().await.unwrap(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sign_in_whose_sessions_never_stop_expires() {
+        let harness = make_harness(HarnessOverrides::default());
+        harness
+            .auth
+            .controller
+            .start("owner-client", Some(std::future::pending().boxed()))
+            .await
+            .unwrap();
+        let failed = wait_phase(&harness.auth, "failed", "owner-client").await;
+        assert_eq!(
+            failed.message.as_deref(),
+            Some("Cursor sign-in expired. Start sign-in again.")
+        );
+        assert!(!harness.auth.controller.is_changing_credentials());
     }
 
     #[tokio::test(flavor = "multi_thread")]
