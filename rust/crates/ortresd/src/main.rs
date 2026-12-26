@@ -277,6 +277,8 @@ mod provider {
     pub mod claude_usage_limits;
     #[path = "codex_auth_callback_page.rs"]
     pub mod codex_auth_callback_page;
+    #[path = "codex_chat_gpt_auth/mod.rs"]
+    pub mod codex_chat_gpt_auth;
     #[path = "codex_managed_token_protocol.rs"]
     pub mod codex_managed_token_protocol;
     #[path = "codex_model_catalog.rs"]
@@ -431,6 +433,8 @@ mod speech {
 mod checkout_cloner;
 #[path = "usage/codex_usage_history.rs"]
 mod codex_usage_history;
+#[path = "environment/direct_endpoints.rs"]
+mod direct_endpoints;
 #[path = "vcs/remove_empty_directory.rs"]
 mod remove_empty_directory;
 #[path = "environment/server_environment_label.rs"]
@@ -1140,6 +1144,10 @@ pub(crate) use ortres_forge::server_secret_resolver;
 mod service_launcher;
 #[path = "triage/triage_prompt.rs"]
 mod triage_prompt;
+#[path = "triage/triage_service.rs"]
+mod triage_service;
+#[path = "triage/triage_session.rs"]
+mod triage_session;
 mod usage;
 #[path = "scheduled_tasks/webhook_filter.rs"]
 mod webhook_filter;
@@ -1159,6 +1167,7 @@ mod text_generation {
     #[path = "text_generator_drivers.rs"]
     pub mod text_generator_drivers;
     pub mod text_generators;
+    pub mod thread_title_links;
 }
 
 #[cfg(test)]

@@ -168,6 +168,14 @@ pub struct WorldState {
     pub encoder: EncoderScript,
     pub decode_gate: Option<Arc<Deferred<()>>>,
     pub cleared_profiles: Vec<String>,
+    /// The time each simulated `keyboard.type` piece takes.
+    pub type_delay_ms: f64,
+    /// The pieces the simulated `keyboard.type` was asked to type.
+    pub typed: Vec<String>,
+    /// The paths `saveAs` was called with for the recording download.
+    pub recording_download_save_paths: Vec<PathBuf>,
+    /// An error the simulated page locator throws on click, as Playwright's strict-mode errors do.
+    pub locator_error: Option<String>,
 }
 
 /// What the recorder page answers with.
@@ -985,7 +993,25 @@ impl BrowserPage for FakePage {
         let EncoderScript::Download { payload, .. } = world.state().encoder.clone() else {
             return futures::future::pending().boxed();
         };
-        done(FakeDownload::of("recording.webm", "blob:recording", payload) as Arc<dyn Download>)
+        let save_world = Arc::clone(&world);
+        let download = Arc::new(FakeDownload {
+            file_name: "recording.webm".to_owned(),
+            url: "blob:recording".to_owned(),
+            save_as: Arc::new(move |path| {
+                let payload = payload.clone();
+                let world = Arc::clone(&save_world);
+                async move {
+                    world
+                        .state()
+                        .recording_download_save_paths
+                        .push(path.clone());
+                    std::fs::write(path, payload)
+                }
+                .boxed()
+            }),
+            delete: Arc::new(|| done(())),
+        });
+        done(download as Arc<dyn Download>)
     }
 
     fn close(&self, run_before_unload: bool) -> PageResult<()> {
@@ -1522,6 +1548,10 @@ impl FakeOperations {
         {
             return async move { Err(Arc::new(stale) as SharedError) }.boxed();
         }
+        if let Some(message) = self.world.state().locator_error.clone() {
+            let error = js_failure("Error", message);
+            return async move { Err(Arc::new(error) as SharedError) }.boxed();
+        }
         let recorded = self.record(operation, input);
         async move {
             pointer((30.0, 40.0), "click").await;
@@ -1611,7 +1641,57 @@ impl ServerBrowserPageOperations for FakeOperations {
         _: Arc<dyn BrowserPage>,
         input: Value,
     ) -> BoxFuture<'static, OperationResult> {
-        self.record("type", input)
+        lock(&self.calls).push(("type", input.clone()));
+        let world = Arc::clone(&self.world);
+        async move {
+            let text = input
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let timeout_ms = input
+                .get("timeoutMs")
+                .and_then(Value::as_f64)
+                .unwrap_or(15_000.0);
+            let deadline = world.clock.performance_now() + timeout_ms;
+            let delay = world.state().type_delay_ms;
+            let mut typed = 0usize;
+            let mut pieces = Vec::new();
+            let mut rest = text.as_str();
+            while !rest.is_empty() {
+                let mut end = rest.len().min(64);
+                while !rest.is_char_boundary(end) {
+                    end -= 1;
+                }
+                pieces.push(rest[..end].to_owned());
+                rest = &rest[end..];
+            }
+            for piece in pieces {
+                if world.clock.performance_now() >= deadline {
+                    let reason = format!(
+                        "Typing stopped after {typed} of {} characters, which the field now holds. \
+                         Type the rest in another call or raise timeoutMs.",
+                        text.len()
+                    );
+                    let timeout = timeout_ms as u64;
+                    return Err(Arc::new(
+                        crate::preview::server_browser_page::ServerBrowserOperationError {
+                            tag: "PreviewAutomationTimeoutError".to_owned(),
+                            message: reason.clone(),
+                            detail: Some(json!({ "timeoutMs": timeout, "reason": reason })),
+                            cause: None,
+                        },
+                    ) as SharedError);
+                }
+                typed += piece.len();
+                world.state().typed.push(piece);
+                if delay > 0.0 {
+                    world.clock.advance(delay);
+                }
+            }
+            Ok(None)
+        }
+        .boxed()
     }
 
     fn press(&self, _: Arc<dyn BrowserPage>, input: Value) -> BoxFuture<'static, OperationResult> {

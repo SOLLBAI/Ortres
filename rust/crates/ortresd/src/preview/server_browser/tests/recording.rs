@@ -2,7 +2,9 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 
-/// The rate only: the bitrate comes from the encoder script, which is not ported.
+/// The frame rate. NOT DONE: `bitsPerSecond` (2_500_000 for 30 fps, 3_072_000 for 60 fps at
+/// 1280x800) is computed inside `ServerBrowserPage.recordingEncoderScript`, which is not ported;
+/// `FakeOperations::recording_encoder_script` only receives the frame rate.
 #[tokio::test]
 async fn agent_recordings_encode_at_the_last_reported_frame_rate() {
     for (reports, frame_rate) in [
@@ -98,6 +100,19 @@ async fn saves_a_large_recording_as_a_binary_download_and_removes_its_staged_fil
                 assert!(saved == vec![0x5a; bytes]);
             }
             let attachments = harness.dir.join("userdata/attachments");
+            let staged = harness
+                .world
+                .state()
+                .recording_download_save_paths
+                .pop()
+                .expect("a staged path");
+            assert!(staged.starts_with(&attachments), "{staged:?}");
+            assert_eq!(
+                staged.extension().and_then(|extension| extension.to_str()),
+                Some("partial"),
+                "{staged:?}"
+            );
+            assert!(!staged.exists(), "{staged:?}");
             let kept = std::fs::read_dir(attachments).expect("the folder").count();
             assert_eq!(kept, usize::from(!truncated));
         })
