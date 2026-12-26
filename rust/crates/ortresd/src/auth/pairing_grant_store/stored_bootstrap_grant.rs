@@ -72,7 +72,7 @@ const PAIRING_TOKEN_REJECTION_LIMIT: usize =
     256 / PAIRING_CODE_ALPHABET.len() * PAIRING_CODE_ALPHABET.len();
 
 /// `AuthAdministrativeClientScopes` of `packages/contracts/src/auth.ts`.
-fn administrative_client_scopes() -> Vec<String> {
+pub(crate) fn administrative_client_scopes() -> Vec<String> {
     AUTH_STANDARD_CLIENT_SCOPES
         .into_iter()
         .chain([AUTH_RELAY_CONFIGURE_SCOPE])
@@ -80,7 +80,7 @@ fn administrative_client_scopes() -> Vec<String> {
         .collect()
 }
 
-fn standard_client_scopes() -> Vec<String> {
+pub(crate) fn standard_client_scopes() -> Vec<String> {
     AUTH_STANDARD_CLIENT_SCOPES.map(str::to_owned).to_vec()
 }
 
@@ -110,15 +110,9 @@ fn is_pairing_token(token: &str) -> bool {
 /// The code as issued from `parseMcpApprovalCode`, or `None` for any other code.
 fn parse_mcp_approval_code(code: &str) -> Option<String> {
     let (prefix, token) = js_trim(code).split_once('-')?;
-    let access = [
-        AuthMcpClientAccess::ReadOnly,
-        AuthMcpClientAccess::ApprovalRequired,
-        AuthMcpClientAccess::AutoAcceptEdits,
-        AuthMcpClientAccess::Auto,
-        AuthMcpClientAccess::FullAccess,
-    ]
-    .into_iter()
-    .find(|access| mcp_approval_code_prefix(*access).eq_ignore_ascii_case(prefix))?;
+    let access = AuthMcpClientAccess::ALL
+        .into_iter()
+        .find(|access| mcp_approval_code_prefix(*access).eq_ignore_ascii_case(prefix))?;
     is_pairing_token(token).then(|| mcp_approval_code(access, &token.to_ascii_uppercase()))
 }
 

@@ -68,6 +68,18 @@ pub struct StoredPeerLink {
     pub last_error: Option<String>,
 }
 
+impl From<StoredPeerLink> for PeerLink {
+    fn from(link: StoredPeerLink) -> Self {
+        Self {
+            environment_id: link.environment_id,
+            label: link.label,
+            urls: link.urls,
+            access: link.access,
+            expires_at: link.expires_at,
+        }
+    }
+}
+
 /// `PeerLinkCreateInput` without `expectedEnvironmentId` and `expectedLabel`.
 #[derive(Clone)]
 pub struct PeerLinkCreateInput {
@@ -94,6 +106,10 @@ struct Capabilities {
     link_fence: Option<bool>,
     #[serde(rename = "linkThreadStream", default)]
     link_thread_stream: Option<bool>,
+    #[serde(rename = "linkClientPairing", default)]
+    link_client_pairing: Option<bool>,
+    #[serde(rename = "linkPairingForLink", default)]
+    link_pairing_for_link: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -755,14 +771,12 @@ impl PeerLinksService {
         }
         let link = self.with_label(link, peer.label);
         Ok(ResolvedPeerLink {
-            link: PeerLink {
-                environment_id: link.environment_id,
-                label: link.label,
-                expires_at: link.expires_at,
-            },
+            link: link.into(),
             url,
             token: String::from_utf8_lossy(&stored).into_owned(),
             link_thread_stream: peer.capabilities.link_thread_stream == Some(true),
+            link_client_pairing: peer.capabilities.link_client_pairing == Some(true),
+            link_pairing_for_link: peer.capabilities.link_pairing_for_link == Some(true),
         })
     }
 }
@@ -776,13 +790,9 @@ impl PeerLinks for PeerLinksService {
         &'a self,
         environment_id: &'a str,
     ) -> BoxFuture<'a, Result<Option<PeerLink>, PeerLinkError>> {
-        let found = self.stored(environment_id).map(|link| {
-            link.map(|link| PeerLink {
-                environment_id: link.environment_id,
-                label: link.label,
-                expires_at: link.expires_at,
-            })
-        });
+        let found = self
+            .stored(environment_id)
+            .map(|link| link.map(PeerLink::from));
         async move { found }.boxed()
     }
 
@@ -1006,6 +1016,21 @@ pub(crate) mod tests {
     }
 
     pub fn linking(peer: &Arc<Peer>) -> Linking {
+        let now = peer.now.clone();
+        linking_from(
+            "environment-a",
+            "A",
+            network(peer),
+            Arc::new(move || *now.lock().unwrap()),
+        )
+    }
+
+    pub fn linking_from(
+        environment_id: &'static str,
+        label: &'static str,
+        http_client: Arc<dyn PeerHttp>,
+        now: Arc<dyn Fn() -> i64 + Send + Sync>,
+    ) -> Linking {
         let connection = Connection::open_in_memory().unwrap();
         connection
             .execute_batch(
@@ -1018,16 +1043,16 @@ pub(crate) mod tests {
             .unwrap();
         let secrets = TempDir::new().unwrap();
         let enabled = Arc::new(Mutex::new(true));
-        let (on, now) = (enabled.clone(), peer.now.clone());
+        let on = enabled.clone();
         let links = make(PeerLinksDependencies {
             database: Arc::new(Mutex::new(connection)),
             secrets: Arc::new(ServerSecretStore::open(secrets.path().join("secrets")).unwrap()),
-            http_client: network(peer),
-            environment: Arc::new(|| {
-                async {
+            http_client,
+            environment: Arc::new(move || {
+                async move {
                     SelfEnvironment {
-                        environment_id: "environment-a".to_owned(),
-                        label: "A".to_owned(),
+                        environment_id: environment_id.to_owned(),
+                        label: label.to_owned(),
                     }
                 }
                 .boxed()
@@ -1036,7 +1061,7 @@ pub(crate) mod tests {
                 let on = *on.lock().unwrap();
                 async move { on }.boxed()
             }),
-            now: Arc::new(move || *now.lock().unwrap()),
+            now,
             // Nothing here stalls, so no limit ever ends.
             sleep: Arc::new(|_| futures::future::pending().boxed()),
         });

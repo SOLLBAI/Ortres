@@ -13,14 +13,15 @@ use std::time::Duration;
 use futures::stream::BoxStream;
 use jiff::Timestamp;
 use ortres_store::auth_pairing_links::AuthPairingLinkMethod;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// `ServerAuthBootstrapMethod`.
 pub type ServerAuthBootstrapMethod = AuthPairingLinkMethod;
 
 /// `AuthMcpClientAccess` from `packages/contracts/src/auth.ts`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum AuthMcpClientAccess {
     ReadOnly,
     ApprovalRequired,
@@ -30,6 +31,20 @@ pub enum AuthMcpClientAccess {
 }
 
 impl AuthMcpClientAccess {
+    pub const ALL: [Self; 5] = [
+        Self::ReadOnly,
+        Self::ApprovalRequired,
+        Self::AutoAcceptEdits,
+        Self::Auto,
+        Self::FullAccess,
+    ];
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|access| access.as_str() == value)
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ReadOnly => "read-only",

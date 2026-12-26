@@ -1,8 +1,9 @@
 #![allow(dead_code)]
 
-//! `EnvironmentAuthPolicy`, ported from `apps/server/src/auth/EnvironmentAuthPolicy.ts`
-//! (#1137): the auth policy a server runs under and the `ServerAuthDescriptor` it advertises.
+//! Port of `apps/server/src/auth/EnvironmentAuthPolicy.ts`: the auth policy a server runs
+//! under and the `ServerAuthDescriptor` it advertises.
 
+use ortres_store::auth_sessions::SESSION_METHODS;
 use serde_json::{Value, json};
 
 use crate::auth_utils::{is_remote_reachable_host, resolve_session_cookie_name};
@@ -54,13 +55,6 @@ pub fn bootstrap_methods(mode: &str, policy: ServerAuthPolicy) -> &'static [&'st
     }
 }
 
-/// `ServerAuthSessionMethod`s, all always on.
-pub const SESSION_METHODS: [&str; 3] = [
-    "browser-session-cookie",
-    "bearer-access-token",
-    "dpop-access-token",
-];
-
 /// The `ServerConfig` fields the descriptor reads.
 #[derive(Clone, Copy, Debug)]
 pub struct AuthPolicyConfig<'a> {
@@ -74,8 +68,27 @@ pub struct AuthPolicyConfig<'a> {
     pub development: bool,
 }
 
-/// `EnvironmentAuthPolicy.getDescriptor()`, with Node's key order.
-pub fn server_auth_descriptor(config: &AuthPolicyConfig<'_>) -> Value {
+/// `EnvironmentAuthPolicy`.
+#[derive(Clone, Debug)]
+pub struct EnvironmentAuthPolicy {
+    descriptor: Value,
+}
+
+impl EnvironmentAuthPolicy {
+    /// The `ServerAuthDescriptor`, with Node's key order.
+    pub fn get_descriptor(&self) -> &Value {
+        &self.descriptor
+    }
+}
+
+/// `make`: the policy is fixed for as long as the server runs.
+pub fn make(config: &AuthPolicyConfig<'_>) -> EnvironmentAuthPolicy {
+    EnvironmentAuthPolicy {
+        descriptor: server_auth_descriptor(config),
+    }
+}
+
+fn server_auth_descriptor(config: &AuthPolicyConfig<'_>) -> Value {
     let policy = resolve_server_auth_policy(config.mode, config.host);
     json!({
         "policy": policy.as_str(),
@@ -115,7 +128,7 @@ mod tests {
                 case["resolved"].as_str().unwrap_or(""),
                 "{case}"
             );
-            let descriptor = server_auth_descriptor(&AuthPolicyConfig {
+            let policy = make(&AuthPolicyConfig {
                 mode,
                 host,
                 port,
@@ -123,13 +136,59 @@ mod tests {
                 environment_id: case["environmentId"].as_str().unwrap_or(""),
                 development: case["development"] == true,
             });
-            assert_eq!(descriptor, case["descriptor"], "{case}");
+            let descriptor = policy.get_descriptor();
+            assert_eq!(*descriptor, case["descriptor"], "{case}");
             // Same key order as Node, so the serialized JSON is byte-identical.
             assert_eq!(
-                serde_json::to_string(&descriptor).unwrap_or_default(),
+                serde_json::to_string(descriptor).unwrap_or_default(),
                 serde_json::to_string(&case["descriptor"]).unwrap_or_default(),
                 "{case}"
             );
         }
+    }
+    fn descriptor(mode: &str, host: Option<&str>, port: u16) -> Value {
+        make(&AuthPolicyConfig {
+            mode,
+            host,
+            port,
+            state_dir: "/tmp/t3-auth-policy-test/userdata",
+            environment_id: "environment-1",
+            development: false,
+        })
+        .get_descriptor()
+        .clone()
+    }
+
+    #[test]
+    fn keeps_desktop_cookies_port_scoped_on_the_port_a_second_instance_lands_on() {
+        let descriptor = descriptor("desktop", None, 3774);
+        assert_eq!(descriptor["sessionCookieName"], "t3_session_3774");
+    }
+
+    #[test]
+    fn uses_remote_reachable_policy_for_desktop_mode_when_bound_beyond_loopback() {
+        let descriptor = descriptor("desktop", Some("0.0.0.0"), 0);
+        assert_eq!(descriptor["policy"], "remote-reachable");
+        assert_eq!(
+            descriptor["bootstrapMethods"],
+            json!(["desktop-bootstrap", "one-time-token"])
+        );
+    }
+
+    #[test]
+    fn uses_loopback_browser_policy_for_loopback_web_hosts() {
+        let descriptor = descriptor("web", Some("127.0.0.1"), 3773);
+        assert_eq!(descriptor["policy"], "loopback-browser");
+        assert_eq!(descriptor["bootstrapMethods"], json!(["one-time-token"]));
+        assert_eq!(descriptor["serverUpdateScope"], "environment:maintain");
+        let cookie = descriptor["sessionCookieName"].as_str().unwrap_or_default();
+        let instance = cookie.strip_prefix("t3_session_3773_").unwrap_or_default();
+        assert!(
+            instance.len() == 12
+                && instance
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')),
+            "{cookie}"
+        );
     }
 }

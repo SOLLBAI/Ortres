@@ -162,18 +162,18 @@ pub struct AuthPairingLinkRawDbRow {
     pub requested_client: Value,
 }
 
-fn schema_error(expected: &str) -> Value {
+pub(crate) fn schema_error(expected: &str) -> Value {
     json!({ "issue": { "_tag": "Type", "expected": expected } })
 }
 
-fn string_field(value: &Value) -> Result<String, Value> {
+pub(crate) fn string_field(value: &Value) -> Result<String, Value> {
     value
         .as_str()
         .map(str::to_owned)
         .ok_or_else(|| schema_error("string"))
 }
 
-fn optional_string_field(value: &Value) -> Result<Option<String>, Value> {
+pub(crate) fn optional_string_field(value: &Value) -> Result<Option<String>, Value> {
     if value.is_null() {
         Ok(None)
     } else {
@@ -267,7 +267,7 @@ pub fn to_persistence_sql_or_decode_error(
 
 pub mod get_active_by_id;
 
-fn sqlite_value_to_json(value: rusqlite::types::Value) -> Value {
+pub(crate) fn sqlite_value_to_json(value: rusqlite::types::Value) -> Value {
     match value {
         rusqlite::types::Value::Null => Value::Null,
         rusqlite::types::Value::Integer(number) => json!(number),
@@ -296,7 +296,7 @@ fn raw_row_from_row(row: &Row<'_>) -> rusqlite::Result<AuthPairingLinkRawDbRow> 
     })
 }
 
-fn scopes_json(scopes: &[String]) -> rusqlite::Result<String> {
+pub(crate) fn scopes_json(scopes: &[String]) -> rusqlite::Result<String> {
     serde_json::to_string(scopes)
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
 }
