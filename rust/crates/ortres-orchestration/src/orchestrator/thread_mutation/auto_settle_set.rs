@@ -1,3 +1,4 @@
+use super::shared::{UpdatedThread, refuse_archived};
 use crate::orchestrator::prelude::*;
 
 impl Orchestrator {
@@ -9,7 +10,37 @@ impl Orchestrator {
         events: &mut Events,
         effects: &mut Effects,
     ) -> Dispatched {
-        let _ = (thread, events, effects);
-        Err(unported(command, "dispatchThreadMutation"))
+        refuse_archived(command, thread)?;
+        let now = self.now();
+        let enabled = command["enabled"] == true;
+        let disabled_at = &thread["autoSettleDisabledAt"];
+        let mut updated = spread(
+            thread,
+            json!({"autoSettleDisabledAt": if enabled {
+                Value::Null
+            } else if disabled_at.is_null() {
+                json!(now)
+            } else {
+                disabled_at.clone()
+            }}),
+        );
+        if enabled != disabled_at.is_null() {
+            updated["updatedAt"] = json!(now);
+        }
+        self.emit_updated_thread(
+            command,
+            &UpdatedThread {
+                event_type: "thread.auto-settle-set",
+                thread,
+                updated: &updated,
+                now: &now,
+            },
+            events,
+            effects,
+        );
+        Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

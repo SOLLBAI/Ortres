@@ -1,4 +1,100 @@
+use super::shared::{UpdatedThread, encoded_time, refuse_archived};
 use crate::orchestrator::prelude::*;
+
+impl Orchestrator {
+    /// The wake time of a `thread.snooze`, after every refusal of one.
+    async fn snooze_wake_time(&self, command: &Value, now: &str) -> Dispatched<String> {
+        use ProjectionRecordField as Field;
+        let thread_id = required(command, "threadId");
+        let projection = self
+            .load_projection_for_command(
+                command,
+                &[Field::Runs, Field::RuntimeRequests],
+                ProjectionRecordFilter {
+                    turn_item_types: strings(&[]),
+                    ..ProjectionRecordFilter::default()
+                },
+            )
+            .await?;
+        let asked = required(command, "snoozedUntil");
+        // Both are in the stored form, whose text sorts as its time does.
+        let Some(snoozed_until) = encoded_time(asked).filter(|until| until.as_str() > now) else {
+            return Err(dispatch_error(
+                command,
+                format!("Thread {thread_id} snooze wake time {asked} is not in the future."),
+            ));
+        };
+        if projection.runtime_requests.iter().any(|request| {
+            text(request, "status") == Some("pending")
+                && text(request, "kind") != Some("user_input")
+        }) {
+            return Err(dispatch_error(
+                command,
+                format!("Thread {thread_id} has a pending approval and cannot be snoozed."),
+            ));
+        }
+        let queued: Vec<&Value> = projection
+            .runs
+            .iter()
+            .filter(|run| text(run, "status") == Some("queued"))
+            .collect();
+        if queued.is_empty() {
+            return Ok(snoozed_until);
+        }
+        let message_ids = queued
+            .iter()
+            .map(|run| required(run, "userMessageId").to_owned())
+            .collect();
+        let messages = self
+            .load_projection_for_command(
+                command,
+                &[Field::Messages],
+                ProjectionRecordFilter {
+                    message_ids: Some(message_ids),
+                    ..ProjectionRecordFilter::default()
+                },
+            )
+            .await?
+            .messages;
+        let automatic = |run: &Value| {
+            messages.iter().any(|message| {
+                message["id"] == run["userMessageId"]
+                    && (message.get("notification").is_some()
+                        || message.get("delegatedCompletion").is_some())
+            })
+        };
+        let user_runs: Vec<&Value> = queued.into_iter().filter(|run| !automatic(run)).collect();
+        if user_runs.is_empty() {
+            return Ok(snoozed_until);
+        }
+        // User work waiting behind a usage limit cannot start until the reset or the user acts.
+        let failed = latest_executed_run(&projection.runs)
+            .filter(|run| text(run, "status") == Some("failed"));
+        if let Some(latest) = failed {
+            let mut records = self
+                .load_projection_for_command(
+                    command,
+                    &[Field::TurnItems, Field::ProviderSessions],
+                    ProjectionRecordFilter {
+                        turn_item_types: strings(&["error"]),
+                        turn_item_run_ids: Some(vec![text(latest, "id").map(str::to_owned)]),
+                        ..ProjectionRecordFilter::default()
+                    },
+                )
+                .await?;
+            records.runs.clone_from(&projection.runs);
+            if user_runs.iter().all(|run| {
+                usage_limit_holds_queue(&records, required(run, "providerInstanceId"), None)
+            }) {
+                return Ok(snoozed_until);
+            }
+        }
+        Err(dispatch_error(
+            command,
+            format!("Thread {thread_id} has a queued run and cannot be snoozed."),
+        ))
+    }
+}
 
 impl Orchestrator {
     /// `thread.snooze` of `dispatchThreadMutation`.
@@ -9,7 +105,36 @@ impl Orchestrator {
         events: &mut Events,
         effects: &mut Effects,
     ) -> Dispatched {
-        let _ = (thread, events, effects);
-        Err(unported(command, "dispatchThreadMutation"))
+        refuse_archived(command, thread)?;
+        let now = self.now();
+        let snoozed_until = self.snooze_wake_time(command, &now).await?;
+        let limit_recovery = if thread["limitRecovery"].is_null() {
+            Value::Null
+        } else {
+            spread(&thread["limitRecovery"], json!({"snooze": false}))
+        };
+        let changes = json!({
+            "snoozedUntil": snoozed_until,
+            "limitRecovery": limit_recovery,
+            "snoozedAt": now,
+            "updatedAt": now,
+        });
+        // Snoozing again acknowledges the latest wake even at the same time.
+        let updated = spread(thread, changes);
+        self.emit_updated_thread(
+            command,
+            &UpdatedThread {
+                event_type: "thread.snoozed",
+                thread,
+                updated: &updated,
+                now: &now,
+            },
+            events,
+            effects,
+        );
+        Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
