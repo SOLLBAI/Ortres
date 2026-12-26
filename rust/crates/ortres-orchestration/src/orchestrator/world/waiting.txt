@@ -1,8 +1,6 @@
 [delegation] a task in a linked environment ends there: 5 the same, then dispatchRemoteDelegatedTaskRequest (delegated_task.remote.request remote:x)
 [delegation] a task in a linked environment is stopped: 5 the same, then dispatchRemoteDelegatedTaskRequest (delegated_task.remote.request remote:x)
 [delegation] delegates tasks: 5 the same, then dispatchDelegatedTaskRequest (delegated_task.request task:same)
-[delegation] records a thread that an agent created: 8 the same, then dispatchCreatedThreadRecord (thread.created.record created:b)
-[delegation] records the cards that ask for a secret or a link: 5 the same, then dispatchSecretRequestRecord (secret_request.record secret_request.record:a:asks)
 [frame] narrows a caller's limit to the ceiling: 2 the same, then dispatchThreadMutation (thread.runtime-mode.set mode:a:full-access)
 [frame] refuses a limited command on a raised thread: 2 the same, then dispatchThreadMutation (thread.runtime-mode.set mode:a:full-access)
 [frame] refuses modes above the ceiling: 3 the same, then dispatchThreadMutation (thread.runtime-mode.set mode:a:auto)

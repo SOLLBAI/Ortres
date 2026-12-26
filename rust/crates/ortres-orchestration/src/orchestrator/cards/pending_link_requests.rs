@@ -29,26 +29,7 @@ impl Orchestrator {
             {
                 continue;
             }
-            let mut event = json!({"type": "turn-item.updated", "threadId": thread_id});
-            for field in ["runId", "nodeId"] {
-                if !item[field].is_null() {
-                    event[field] = item[field].clone();
-                }
-            }
-            let cancelled = json!({
-                "status": "cancelled",
-                "linkStatus": "cancelled",
-                "completedAt": now,
-                "updatedAt": now,
-            });
-            self.emit(
-                events,
-                command,
-                spread(
-                    &event,
-                    json!({"occurredAt": now, "payload": spread(item, cancelled)}),
-                ),
-            );
+            self.cancel_link_request(command, events, item, now);
         }
         Ok(())
     }
