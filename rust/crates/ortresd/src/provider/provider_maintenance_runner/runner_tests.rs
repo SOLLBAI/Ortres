@@ -1093,8 +1093,8 @@ fn logged(
     })
 }
 
-// providerMaintenanceRunner.test.ts:1049. The `TextGeneration` service that enters the gate around
-// each call has no Rust port yet; this enters the gate the way it does.
+// providerMaintenanceRunner.test.ts:1049. `TextGeneration` enters the gate around each call; this
+// enters it the same way.
 #[tokio::test]
 async fn holds_text_generation_for_an_instance_until_its_update_finishes() {
     let log = Arc::new(Mutex::new(Vec::new()));
