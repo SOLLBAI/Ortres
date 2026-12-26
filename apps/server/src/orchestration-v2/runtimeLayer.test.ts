@@ -40,6 +40,8 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
+  LOCAL_DEVICE_HOST_ID,
+  type DeviceSession,
 } from "@ortres/contracts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -99,7 +101,6 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
-import * as DeviceHost from "../device/DeviceHost.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -412,59 +413,46 @@ const layerScheduledTasksTest = ScheduledTaskService.layer.pipe(
     ),
   ),
 );
-const bootedSimulatorReady: DeviceHost.DeviceHostAgentReady = {
-  nodePath: process.execPath,
-  hub: { origin: "http://device.test" },
-  agentDevice: null,
-  helpers: { serveSimAxSettings: null, serveSimCli: null },
-  run: () => Effect.die("Thread cleanup must not run host commands"),
-  releaseAgentSession: () => Effect.void,
-  devices: {
-    list: Effect.succeed({
-      devices: [
-        {
-          id: "phone",
-          name: "iPhone",
-          platform: "ios",
-          version: "26",
-          booted: true,
-          physical: false,
-        },
-      ],
-      detail: undefined,
-    }),
-    boot: () => Effect.die("The simulator is already booted"),
-    attach: () => Effect.void,
-    shutdown: () => Effect.die("Thread cleanup must keep the simulator booted"),
-    screenshot: () => Effect.die("unused screenshot"),
-  },
-};
-const bootedSimulatorHost = DeviceHost.DeviceHost.of({
-  id: "local",
-  label: "Local",
-  summary: Effect.succeed({
-    id: "local",
-    label: "Local",
-    kind: "local",
-    hubInstalled: true,
-    agentDeviceInstalled: true,
-    platforms: [{ platform: "ios", available: true }],
+/** One booted simulator. Thread cleanup may release it, and dies if it does anything else. */
+const layerBootedSimulator = Layer.effect(
+  DeviceService.DeviceService,
+  Effect.gen(function* () {
+    const sessions = yield* Ref.make<ReadonlyArray<DeviceSession>>([]);
+    return {
+      ...(yield* DeviceService.DeviceService),
+      open: ({ threadId, deviceId, platform }) => {
+        const session = {
+          threadId,
+          hostId: LOCAL_DEVICE_HOST_ID,
+          deviceId,
+          platform,
+          openedAt: "2026-01-01T00:00:00.000Z",
+        };
+        return Effect.as(
+          Ref.update(sessions, (open) => [...open, session]),
+          session,
+        );
+      },
+      close: (input) =>
+        input.shutdown
+          ? Effect.die("Thread cleanup must keep the simulator booted")
+          : Ref.update(sessions, (open) =>
+              open.filter(
+                (session) =>
+                  session.threadId !== input.threadId ||
+                  (input.deviceId !== undefined && session.deviceId !== input.deviceId),
+              ),
+            ),
+      sessionsForThread: (threadId) =>
+        Effect.map(Ref.get(sessions), (open) =>
+          open.filter((session) => session.threadId === threadId),
+        ),
+    };
   }),
-  platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
-  ensureReady: () => Effect.succeed(bootedSimulatorReady),
-  ensureAgentReady: () => Effect.succeed(bootedSimulatorReady),
-  current: Effect.succeed(bootedSimulatorReady),
-  stopAgent: Effect.void,
-  stop: Effect.void,
-});
+).pipe(Layer.provide(Layer.mock(DeviceService.DeviceService)({})));
 const layerResourceCleanupTest = ResourceCleanupService.layer.pipe(
   Layer.provideMerge(layerScheduledTasksTest),
-  Layer.provideMerge(
-    Layer.effect(
-      DeviceService.DeviceService,
-      DeviceService.makeWithHosts(new Map([[bootedSimulatorHost.id, bootedSimulatorHost]])),
-    ),
-  ),
+  Layer.provideMerge(layerBootedSimulator),
   Layer.provide(
     Layer.mergeAll(
       Layer.mock(PreviewManager.PreviewManager)({ close: () => Effect.void }),
@@ -650,7 +638,6 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const devices = yield* DeviceService.DeviceService;
-        yield* devices.configure({ enabled: true, agentAccessEnabled: true });
         const projectId = ProjectId.make(`device-cleanup-project:${lifecycle}`);
         const threadId = ThreadId.make(`device-cleanup-thread:${lifecycle}`);
         const otherThreadId = ThreadId.make(`device-surviving-thread:${lifecycle}`);
@@ -693,7 +680,6 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
 
         assert.deepEqual(yield* devices.sessionsForThread(threadId), []);
         assert.deepEqual(yield* devices.sessionsForThread(otherThreadId), otherSessions);
-        assert.isTrue((yield* devices.state).devices[0]?.booted);
       }),
   );
 

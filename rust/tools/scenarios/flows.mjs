@@ -503,6 +503,8 @@ export const flows = [
   },
   {
     name: "terminal-command",
+    // A Node server running alone has no terminals.
+    ortresdOnly: true,
     async run(context, record) {
       const ids = makeIds();
       const workspace =

@@ -10,7 +10,6 @@ import { RpcClientDefect, RpcClientError } from "effect/rpc/RpcClientError";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as DesktopHostChannel from "../resourceMonitor/DesktopHostChannel.ts";
-import * as NativeMonitorClient from "../resourceMonitor/NativeMonitorClient.ts";
 import * as ResourceAttribution from "../resourceMonitor/ResourceAttribution.ts";
 import * as ResourceMonitor from "../resourceMonitor/ResourceMonitor.ts";
 import * as ResourceMonitorBinary from "../resourceMonitor/ResourceMonitorBinary.ts";
@@ -30,34 +29,13 @@ const fakeClient = (answers: Partial<Record<keyof Client, unknown>>) =>
     "internal.resources.refresh": () => unreachable,
     "internal.resources.history": () => unreachable,
     "internal.resources.retry": () => unreachable,
-    "internal.resources.processTable": () => unreachable,
     "internal.resources.attribute": () => Effect.succeed(null),
     "internal.resources.desktop": () => Effect.succeed(null),
     ...answers,
   } as unknown as Client);
 
-/** The sampler this server would run itself. */
-const local = (built: { value: boolean }) =>
-  Layer.effectDiscard(Effect.sync(() => (built.value = true))).pipe(
-    Layer.merge(
-      ResourceMonitor.layer.pipe(
-        Layer.provideMerge(
-          NativeMonitorClient.layerTest({
-            processTable: Effect.succeed([{ pid: 1, ppid: 0, name: "local" }]),
-          }),
-        ),
-        Layer.provide(DesktopHostChannel.layerTest()),
-        Layer.provide(ResourceAttribution.layer),
-      ),
-    ),
-  );
-
-const services = (
-  answers: Partial<Record<keyof Client, unknown>>,
-  built = { value: false },
-  demanded: Array<boolean> = [],
-) =>
-  OrtresdResourceMonitor.layerRemote(local(built)).pipe(
+const services = (answers: Partial<Record<keyof Client, unknown>>, demanded: Array<boolean> = []) =>
+  OrtresdResourceMonitor.layerRemote.pipe(
     Layer.provide(fakeClient(answers)),
     Layer.provideMerge(ResourceAttribution.layer),
     Layer.provide(
@@ -77,58 +55,65 @@ const services = (
     ),
   );
 
-const processNames = Effect.flatMap(NativeMonitorClient.NativeMonitorClient, (client) =>
-  Effect.map(client.processTable, (processes) => processes.map((process) => process.name)),
-);
+const latest = Effect.flatMap(ResourceMonitor.ResourceMonitor, (monitor) => monitor.latest);
+const nativeError = Effect.map(latest, ({ health }) => Option.getOrNull(health.native.lastError));
 
-it.effect("has ortresd sample this process, and starts no sampler of its own", () =>
+it.effect("has ortresd sample this process", () =>
   Effect.gen(function* () {
-    const built = { value: false };
     const started = yield* Deferred.make<unknown>();
-    const names = yield* processNames.pipe(
+    const snapshot = yield* latest.pipe(
       Effect.provide(
-        services(
-          {
-            "internal.resources.run": (input: unknown) =>
-              Stream.fromEffect(Deferred.succeed(started, input)).pipe(
-                Stream.map(() => ({ ready: true })),
-                Stream.concat(Stream.never),
-              ),
-            "internal.resources.processTable": () =>
-              Effect.succeed({ processes: [{ pid: 2, ppid: 1, name: "ortresd's" }] }),
-          },
-          built,
-        ),
+        services({
+          "internal.resources.run": (input: unknown) =>
+            Stream.fromEffect(Deferred.succeed(started, input)).pipe(
+              Stream.map(() => ({ ready: true })),
+              Stream.concat(Stream.never),
+            ),
+          "internal.resources.latest": () => Effect.succeed({ sampleIntervalMs: 7 }),
+        }),
       ),
     );
-    assert.deepStrictEqual(names, ["ortresd's"]);
+    assert.strictEqual(snapshot.sampleIntervalMs, 7);
     assert.deepStrictEqual(yield* Deferred.await(started), {
       rootPid: process.pid,
       binaryPath: "/monitor",
       desktopHealth: { status: "stopped", lastSampleAt: null, lastError: "no desktop" },
     });
-    assert.isFalse(built.value);
   }),
 );
 
-it.effect("uses its own sampler while ortresd cannot run one", () =>
+it.effect("is unavailable, and says why, while ortresd cannot sample or be reached", () =>
   Effect.gen(function* () {
-    const names = yield* processNames.pipe(
+    const refused = yield* nativeError.pipe(
       Effect.provide(
         services({ "internal.resources.run": () => Stream.die("Unknown request tag") }),
       ),
     );
-    assert.deepStrictEqual(names, ["local"]);
+    assert.strictEqual(refused, "ortresd cannot sample resources");
+    const silent = yield* nativeError.pipe(Effect.provide(services({})));
+    assert.strictEqual(silent, "ortresd is not reachable");
   }),
 );
 
-it.effect("is unavailable for a request that does not reach ortresd", () =>
+it.effect("is unavailable without ortresd", () =>
   Effect.gen(function* () {
-    const built = { value: false };
-    const error = yield* Effect.flip(processNames.pipe(Effect.provide(services({}, built))));
-    assert.strictEqual(error._tag, "NativeMonitorUnavailable");
-    assert.isFalse(built.value);
-  }),
+    const monitor = yield* ResourceMonitor.ResourceMonitor;
+    const snapshot = yield* monitor.latest;
+    assert.strictEqual(snapshot.health.native.status, "unavailable");
+    assert.deepStrictEqual(snapshot.processes, []);
+    assert.deepStrictEqual(
+      snapshot.health.native.lastError,
+      Option.some("Resource monitoring needs Ortres's Rust server, which is not running here."),
+    );
+    assert.strictEqual((yield* Effect.flip(monitor.refresh))._tag, "ResourceMonitorRefreshFailed");
+    assert.isFalse((yield* monitor.retry).accepted);
+  }).pipe(
+    Effect.provide(
+      OrtresdResourceMonitor.layerUnavailable.pipe(
+        Layer.provide(Layer.merge(DesktopHostChannel.layerTest(), ResourceAttribution.layer)),
+      ),
+    ),
+  ),
 );
 
 it.effect("sends ortresd what was recorded since the last send", () =>
@@ -198,7 +183,6 @@ it.effect("asks the desktop for samples while ortresd's monitor is streamed", ()
             "internal.resources.subscribe": () =>
               Stream.make({ sampleIntervalMs: 7 }, { sampleIntervalMs: 8 }),
           },
-          { value: false },
           demanded,
         ),
       ),
@@ -226,40 +210,32 @@ const droppable = Effect.gen(function* () {
   return { run, runs, drop: Deferred.fail(drop, disconnected), count: () => count };
 });
 
-it.effect("starts no sampler of its own when the connection drops", () =>
+it.effect("comes back after the connection drops", () =>
   Effect.gen(function* () {
-    const built = { value: false };
     const connection = yield* droppable;
     let up = true;
     yield* Effect.gen(function* () {
       yield* Queue.take(connection.runs);
-      assert.deepStrictEqual(yield* processNames, ["ortresd's"]);
+      assert.strictEqual((yield* latest).sampleIntervalMs, 7);
       up = false;
       yield* connection.drop;
-      const error = yield* Effect.flip(processNames);
-      assert.strictEqual(error._tag, "NativeMonitorUnavailable");
+      assert.strictEqual(yield* nativeError, "ortresd is not reachable");
       up = true;
       yield* TestClock.adjust("5 seconds");
       assert.strictEqual(yield* Queue.take(connection.runs), 2);
       yield* TestClock.adjust("1 second");
-      assert.deepStrictEqual(yield* processNames, ["ortresd's"]);
+      assert.strictEqual((yield* latest).sampleIntervalMs, 7);
     }).pipe(
       Effect.provide(
-        services(
-          {
-            "internal.resources.run": connection.run,
-            "internal.resources.processTable": () =>
-              Effect.suspend(() =>
-                up
-                  ? Effect.succeed({ processes: [{ pid: 2, ppid: 1, name: "ortresd's" }] })
-                  : Effect.fail(disconnected),
-              ),
-          },
-          built,
-        ),
+        services({
+          "internal.resources.run": connection.run,
+          "internal.resources.latest": () =>
+            Effect.suspend(() =>
+              up ? Effect.succeed({ sampleIntervalMs: 7 }) : Effect.fail(disconnected),
+            ),
+        }),
       ),
     );
-    assert.isFalse(built.value);
   }),
 );
 
@@ -296,7 +272,6 @@ it.effect("keeps a subscription across a dropped connection", () =>
 
 it.effect("does not wait for ever on an ortresd that does not answer", () =>
   Effect.gen(function* () {
-    const built = { value: false };
     const asked = yield* Deferred.make<void>();
     yield* Effect.gen(function* () {
       const monitor = yield* ResourceMonitor.ResourceMonitor;
@@ -306,15 +281,11 @@ it.effect("does not wait for ever on an ortresd that does not answer", () =>
       assert.strictEqual((yield* Fiber.join(latest)).health.native.status, "unavailable");
     }).pipe(
       Effect.provide(
-        services(
-          {
-            "internal.resources.latest": () =>
-              Effect.andThen(Deferred.succeed(asked, undefined), Effect.never),
-          },
-          built,
-        ),
+        services({
+          "internal.resources.latest": () =>
+            Effect.andThen(Deferred.succeed(asked, undefined), Effect.never),
+        }),
       ),
     );
-    assert.isFalse(built.value);
   }),
 );

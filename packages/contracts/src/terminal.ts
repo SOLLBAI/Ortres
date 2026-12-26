@@ -520,6 +520,18 @@ export class TerminalResizeError extends Schema.TaggedError<TerminalResizeError>
   }
 }
 
+/** The server cannot run terminals at all, so none can be opened. */
+export class TerminalsUnavailableError extends Schema.TaggedError<TerminalsUnavailableError>()(
+  "TerminalsUnavailableError",
+  {
+    reason: Schema.String,
+  },
+) {
+  override get message() {
+    return this.reason;
+  }
+}
+
 export const TerminalError = Schema.Union([
   TerminalCwdError,
   TerminalHistoryError,
@@ -529,5 +541,6 @@ export const TerminalError = Schema.Union([
   TerminalNotRunningError,
   TerminalWriteError,
   TerminalResizeError,
+  TerminalsUnavailableError,
 ]);
 export type TerminalError = typeof TerminalError.Type;

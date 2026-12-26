@@ -18,24 +18,26 @@ methods to Rust while Node still runs the service creates two independent states
   catalog behind `preview.reportProfiles` and `preview.clearProfile`.
 - `DeviceService` backs the device MCP toolkit, the authenticated `/api/device-hub` proxy and
   resource cleanup. Its toolchain deliberately runs npm/Node tools (`expo-device-hub`,
-  `agent-device`); Rust should orchestrate those tools, not replace them.
+  `agent-device`); Rust orchestrates those tools and does not replace them. It exists only in
+  ortresd: a Node server running alone reports the devices as failed.
 - `LocalEngineManager` owns spawned engine processes and log rings, and `saveConfig` writes
   server settings. It exists only in ortresd: a Node server running alone answers
   `localEngines.*` with an error.
 - `ResourceMonitor` merges the native monitor child with the desktop host channel and is read by
-  terminal subprocess inspection, diagnostics, provider attribution and background power policy.
+  terminal subprocess inspection, diagnostics, provider attribution and background power policy. It
+  exists only in ortresd: a Node server running alone reports it as unavailable.
 - `PeerLinks`, `PeerThreadRelay`, `PeerLinkRequests` and the pairing issuer depend on the secret
   store, auth sessions, orchestration turn items/notifications and the MCP OAuth endpoint.
 - `RelayClient` status/install is part of the same lifecycle as `CloudLink` and
   `RelayClientLedger`; installing or resolving the relay client without the tunnel owner leaves
   the two disagreeing about which process is active.
 
-Terminals moved as a whole. When ortresd started Node and has pseudo terminals, it owns every
-shell and history file, and Node's `TerminalManager` is a proxy over the internal channel
-([OrtresdTerminals.ts](../../apps/server/src/ortresd/OrtresdTerminals.ts)). A call ortresd does
-not answer fails there: a shell started in Node instead would have a second owner. Node keeps
-the workspace lease, the restore of a missing worktree, the provider environments with their
-secrets and the port scanner, and ortresd asks for them. `withWorkspaceLease` is not a
+Terminals moved as a whole. ortresd owns every shell and history file, and Node's `TerminalManager`
+is a proxy over the internal channel
+([OrtresdTerminals.ts](../../apps/server/src/ortresd/OrtresdTerminals.ts)). Node starts no shell:
+without an ortresd that has pseudo terminals, opening one fails and says why. Node keeps the
+workspace lease, the restore of a missing worktree and the provider environments with their
+secrets, and ortresd asks for them. `withWorkspaceLease` is not a
 cross-process lock, so ortresd holds Node's while a shell starts, and gives it back before Node
 restores a worktree. The thread's turn is kept meanwhile, so no other launch or close of the thread
 comes between the restore and the start.
@@ -96,19 +98,15 @@ from the runtime that emits `PreviewEvent`s.
 
 ## Porting order constraints
 
-Pure pieces port independently and should land first: terminal history/wire/sequence/process
-helpers, preview session/page helpers, device action/hub helpers, local engine adapters, resource
-monitor model/binary/native monitor client. Service migrations follow dependencies that already
+Pure pieces port independently and should land first, such as preview session/page helpers. Service migrations follow dependencies that already
 freeze state ownership:
 
-| Service          | Must follow                                                                            |
-| ---------------- | -------------------------------------------------------------------------------------- |
-| Resource monitor | native monitor client and model/history ports; desktop channel design for headless     |
-| Local engines    | settings write ownership (C16)                                                         |
-| Preview          | CDP decision; PortDiscovery needs terminal/agent process registration                  |
-| Devices          | secret resolution (C15), settings (C16), MCP device toolkit (C23)                      |
-| Peer links       | auth/session and secret store (C15), orchestration writes (C3/C18), MCP endpoint (C23) |
-| Cloud relay      | relay client, ledger and `CloudLink` lifecycle moved together                          |
+| Service       | Must follow                                                                            |
+| ------------- | -------------------------------------------------------------------------------------- |
+| Local engines | settings write ownership (C16)                                                         |
+| Preview       | CDP decision                                                                           |
+| Peer links    | auth/session and secret store (C15), orchestration writes (C3/C18), MCP endpoint (C23) |
+| Cloud relay   | relay client, ledger and `CloudLink` lifecycle moved together                          |
 
 The per-method R issues are the implementation checklist once a service's owner is settled; they
 are not safe to hand out before that decision.

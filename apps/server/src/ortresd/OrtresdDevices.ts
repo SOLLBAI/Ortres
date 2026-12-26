@@ -20,15 +20,11 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
-import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -36,7 +32,6 @@ import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import { readRepairedEnvironment } from "../os-jank.ts";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
-import * as ServerOwnership from "../serverOwnership.ts";
 import * as Settings from "../serverSettings.ts";
 import type { HubAccess, LocateError } from "./OrtresdDevicesRpcs.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
@@ -427,29 +422,7 @@ const layerInOrtresd = layerProxy.pipe(
   Layer.provide(SecretResolverLayer.layer),
 );
 
-/** As ortresd says it (`device_service/live.rs`). */
-const STILL_ENDING = "Another Ortres server is still ending its devices. Try again shortly.";
-const NOT_STARTED = "Device support could not start. Try again.";
-
-/**
- * Takes the devices of this state directory, or says why not. The lock of the server ends with its
- * Node, while its ortresd can still be ending paid sessions and writing their ledgers.
- */
-const ownDevices = Effect.gen(function* () {
-  const { stateDir } = yield* ServerConfig.ServerConfig;
-  const path = yield* Path.Path;
-  yield* ServerOwnership.holdServerOwnershipLock(
-    path.join(stateDir, "device", "server-runtime.json"),
-  );
-}).pipe(
-  Effect.catchTags({
-    ServerAlreadyRunningError: () => Effect.fail(STILL_ENDING),
-    ServerOwnershipError: (cause) =>
-      Effect.logWarning("Could not lock the devices of this server", { cause }).pipe(
-        Effect.andThen(Effect.fail(NOT_STARTED)),
-      ),
-  }),
-);
+const NO_ORTRESD = "Devices need Ortres's Rust server, which is not running here.";
 
 const LOCAL_HOST = {
   id: LOCAL_DEVICE_HOST_ID,
@@ -460,213 +433,82 @@ const LOCAL_HOST = {
   agentDeviceInstalled: false,
 } as const;
 
-/** The service here while another process has the devices: each use tries again to start `there`. */
-const layerStartedLater = (there: typeof DeviceService.layer) =>
-  Layer.effect(
-    DeviceService.DeviceService,
-    Effect.gen(function* () {
-      const settings = yield* Settings.ServerSettingsService;
-      const scope = yield* Effect.scope;
-      const starting = yield* Semaphore.make(1);
-      const changes = yield* PubSub.unbounded<DeviceServiceState>();
-      const context = yield* Effect.context<
-        Layer.Services<typeof there> | ServerConfig.ServerConfig | Path.Path
-      >();
-      let service: DeviceService.DeviceService["Service"] | null = null;
+/** Without ortresd nothing runs a device: the panel says why, and agents start without its tools. */
+export const layerUnavailable = Layer.effect(
+  DeviceService.DeviceService,
+  Effect.gen(function* () {
+    const settings = yield* Settings.ServerSettingsService;
+    const changes = yield* PubSub.unbounded<DeviceServiceState>();
 
-      const start = Effect.gen(function* () {
-        const own = yield* Scope.fork(scope);
-        const built = yield* ownDevices.pipe(
-          Effect.andThen(Layer.buildWithScope(there, own)),
-          Effect.map(Context.get(DeviceService.DeviceService)),
-          Effect.catchCause((cause) => {
-            if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt;
-            const reason = Option.filter(Cause.findErrorOption(cause), Predicate.isString);
-            return Option.isSome(reason)
-              ? Effect.fail(reason.value)
-              : Effect.logWarning("Device support did not start", { cause }).pipe(
-                  Effect.andThen(Effect.fail(NOT_STARTED)),
-                );
-          }),
-          Scope.provide(own),
-          Effect.onError((cause) => Scope.close(own, Exit.failCause(cause))),
-        );
-        service = built;
-        const subscription = yield* Scope.provide(built.subscribe, own);
-        yield* PubSub.publish(changes, yield* built.state);
-        yield* PubSub.take(subscription).pipe(
-          Effect.flatMap((state) => PubSub.publish(changes, state)),
-          Effect.forever,
-          Effect.forkIn(own),
-        );
-        return built;
-      }).pipe(Effect.provideContext(context));
-      const started = Effect.suspend(() =>
-        service === null ? start : Effect.succeed(service),
-      ).pipe(starting.withPermits(1));
-
-      const use = <A, Failure>(
-        method: (service: DeviceService.DeviceService["Service"]) => Effect.Effect<A, Failure>,
-      ) =>
-        started.pipe(
-          Effect.mapError(
-            (reason) =>
-              new DeviceHostUnavailableError({
-                hostId: LOCAL_DEVICE_HOST_ID,
-                hostLabel: LOCAL_DEVICE_HOST_LABEL,
-                reason,
-              }),
-          ),
-          Effect.flatMap(method),
-        );
-      /** `orElse` is what a service with nothing open answers. */
-      const useOr = <A, Failure, B, Other = never>(
-        method: (service: DeviceService.DeviceService["Service"]) => Effect.Effect<A, Failure>,
-        orElse: (reason: string) => Effect.Effect<B, Other>,
-      ) => Effect.matchEffect(started, { onFailure: orElse, onSuccess: method });
-
-      const settingsNow = settings.getSettings.pipe(
-        Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
-      );
-      const unavailableState = (reason: string) =>
-        Effect.map(settingsNow, (current): DeviceServiceState => ({
-          supportsHostRetry: true,
-          supportsToolUpdate: true,
-          supportsToolInspection: true,
-          supportsEasHosts: true,
-          supportsSimlockHosts: true,
-          hosts: [LOCAL_HOST],
-          ...(current.enableDeviceSupport
-            ? {
-                hostStatus: "failed",
-                hostStatusDetail: reason,
-                hostStatuses: { [LOCAL_DEVICE_HOST_ID]: { status: "failed", detail: reason } },
-              }
-            : { hostStatus: "disabled", hostStatuses: {} }),
-          devices: [],
-          sessions: [],
-          onboardingCompleted: current.deviceOnboardingCompleted,
-          agentAccessEnabled: current.enableAgentDeviceAccess,
-          hubBasePath: DeviceService.DEVICE_HUB_ROUTE_PREFIX,
-          revision: 0,
-        }));
-      /** Without device support an agent starts without device tools, and does not fail. */
-      const useIfEnabled = <A, Failure>(
-        method: (service: DeviceService.DeviceService["Service"]) => Effect.Effect<A, Failure>,
-      ) =>
-        Effect.flatMap(settingsNow, ({ enableDeviceSupport }) =>
-          enableDeviceSupport ? use(method) : Effect.succeed(null),
-        );
-
-      yield* started.pipe(Effect.retry(RETRY), Effect.ignore, Effect.forkIn(scope));
-
-      return DeviceService.DeviceService.of({
-        testHost: Effect.fn("OrtresdDevices.testHost")((config) =>
-          use((live) => live.testHost(config)),
-        ),
-        easAccount: Effect.fn("OrtresdDevices.easAccount")((input) =>
-          useOr(
-            (live) => live.easAccount(input),
-            (reason) => Effect.fail(new DeviceEasAccountError({ reason })),
-          ),
-        ),
-        simlockIdentity: Effect.fn("OrtresdDevices.simlockIdentity")((input) =>
-          useOr(
-            (live) => live.simlockIdentity(input),
-            (reason) => Effect.fail(new DeviceSimlockIdentityError({ reason })),
-          ),
-        ),
-        agentTarget: Effect.fn("OrtresdDevices.agentTarget")((input) =>
-          use((live) => live.agentTarget(input)),
-        ),
-        agentLauncher: Effect.fn("OrtresdDevices.agentLauncher")((input) =>
-          use((live) => live.agentLauncher(input)),
-        ),
-        state: useOr((live) => live.state, unavailableState),
-        subscribe: PubSub.subscribe(changes),
-        configure: Effect.fn("OrtresdDevices.configure")((input) =>
-          use((live) => live.configure(input)),
-        ),
-        list: use((live) => live.list),
-        updateTool: Effect.fn("OrtresdDevices.updateTool")((tool) =>
-          use((live) => live.updateTool(tool)),
-        ),
-        inspect: useOr((live) => live.inspect, unavailableState),
-        retryHost: Effect.fn("OrtresdDevices.retryHost")((hostId) =>
-          use((live) => live.retryHost(hostId)),
-        ),
-        open: Effect.fn("OrtresdDevices.open")((input, context) =>
-          use((live) => live.open(input, context)),
-        ),
-        close: Effect.fn("OrtresdDevices.close")((input) => use((live) => live.close(input))),
-        shutdown: Effect.fn("OrtresdDevices.shutdown")((input) =>
-          use((live) => live.shutdown(input)),
-        ),
-        detail: Effect.fn("OrtresdDevices.detail")((input) => use((live) => live.detail(input))),
-        action: Effect.fn("OrtresdDevices.action")((input) => use((live) => live.action(input))),
-        screenshot: Effect.fn("OrtresdDevices.screenshot")((input) =>
-          use((live) => live.screenshot(input)),
-        ),
-        locateDevice: Effect.fn("OrtresdDevices.locateDevice")((input) =>
-          useOr(
-            (live) => live.locateDevice(input),
-            () => Effect.succeedNone,
-          ),
-        ),
-        locateSession: Effect.fn("OrtresdDevices.locateSession")((input) =>
-          useOr(
-            (live) => live.locateSession(input),
-            () => Effect.succeedNone,
-          ),
-        ),
-        readiness: Effect.fn("OrtresdDevices.readiness")((hostId) =>
-          use((live) => live.readiness(hostId)),
-        ),
-        readinessIfSupported: Effect.fn("OrtresdDevices.readinessIfSupported")((hostId) =>
-          useIfEnabled((live) => live.readinessIfSupported(hostId)),
-        ),
-        agentReadinessIfSupported: Effect.fn("OrtresdDevices.agentReadinessIfSupported")((hostId) =>
-          useIfEnabled((live) => live.agentReadinessIfSupported(hostId)),
-        ),
-        currentReadiness: Effect.fn("OrtresdDevices.currentReadiness")((hostId) =>
-          useOr(
-            (live) => live.currentReadiness(hostId),
-            () => Effect.succeed(null),
-          ),
-        ),
-        sessionsForThread: Effect.fn("OrtresdDevices.sessionsForThread")((threadId) =>
-          useOr(
-            (live) => live.sessionsForThread(threadId),
-            () => Effect.succeed([]),
-          ),
-        ),
-      });
-    }),
-  );
-
-/** `there` once no other process has the devices of this server, which starts in any case. */
-export const layerOwning = (there: typeof DeviceService.layer) =>
-  Layer.unwrap(
-    ownDevices.pipe(
-      Effect.match({
-        onSuccess: () => there,
-        onFailure: () => layerStartedLater(there),
+    const refused = Effect.fail(
+      new DeviceHostUnavailableError({
+        hostId: LOCAL_DEVICE_HOST_ID,
+        hostLabel: LOCAL_DEVICE_HOST_LABEL,
+        reason: NO_ORTRESD,
       }),
-    ),
-  );
+    );
+    const refuse = () => refused;
+    const answer =
+      <A>(value: A) =>
+      () =>
+        Effect.succeed(value);
+    const refuseWith =
+      <E>(error: E) =>
+      () =>
+        Effect.fail(error);
+    const state = settings.getSettings.pipe(
+      Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
+      Effect.map((current): DeviceServiceState => ({
+        hosts: [LOCAL_HOST],
+        ...(current.enableDeviceSupport
+          ? {
+              hostStatus: "failed",
+              hostStatusDetail: NO_ORTRESD,
+              hostStatuses: { [LOCAL_DEVICE_HOST_ID]: { status: "failed", detail: NO_ORTRESD } },
+            }
+          : { hostStatus: "disabled", hostStatuses: {} }),
+        devices: [],
+        sessions: [],
+        onboardingCompleted: current.deviceOnboardingCompleted,
+        agentAccessEnabled: current.enableAgentDeviceAccess,
+        hubBasePath: DeviceService.DEVICE_HUB_ROUTE_PREFIX,
+        revision: 0,
+      })),
+    );
 
-const layerHere = layerOwning(DeviceService.layer);
+    return DeviceService.DeviceService.of({
+      testHost: refuse,
+      easAccount: refuseWith(new DeviceEasAccountError({ reason: NO_ORTRESD })),
+      simlockIdentity: refuseWith(new DeviceSimlockIdentityError({ reason: NO_ORTRESD })),
+      agentTarget: refuse,
+      agentLauncher: refuse,
+      state,
+      subscribe: PubSub.subscribe(changes),
+      configure: refuse,
+      list: state,
+      updateTool: refuse,
+      inspect: state,
+      retryHost: refuse,
+      open: refuse,
+      close: answer(undefined),
+      shutdown: refuse,
+      detail: refuse,
+      action: refuse,
+      screenshot: refuse,
+      locateDevice: answer(Option.none()),
+      locateSession: answer(Option.none()),
+      readiness: refuse,
+      readinessIfSupported: answer(null),
+      agentReadinessIfSupported: answer(null),
+      currentReadiness: answer(null),
+      sessionsForThread: answer([]),
+    });
+  }),
+);
 
-/** The device service in ortresd when it started this server, and here otherwise. */
 export const layerDevice = Layer.unwrap(
   Effect.map(
     OrtresdInternal.OrtresdInternalConfig,
-    (
-      config,
-    ): Layer.Layer<
-      DeviceService.DeviceService,
-      Layer.Error<typeof layerHere | typeof layerInOrtresd>,
-      Layer.Services<typeof layerHere | typeof layerInOrtresd>
-    > => (Option.isNone(config) ? layerHere : layerInOrtresd),
+    Option.match({ onNone: () => layerUnavailable, onSome: () => layerInOrtresd }),
   ),
 );

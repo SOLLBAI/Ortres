@@ -5,7 +5,6 @@ import {
   ResourceMonitorHistory,
   ResourceMonitorHistoryBucket,
   ResourceMonitorHistoryInput,
-  ResourceMonitorProcessTableEntry,
   ResourceMonitorRetryResult,
   ResourceMonitorSnapshot,
   ResourceMonitorSourceStatus,
@@ -51,12 +50,6 @@ export class OrtresdResourceRpcs extends RpcGroup.make(
     }),
   }),
   Rpc.make("internal.resources.retry", { success: ResourceMonitorRetryResult }),
-  Rpc.make("internal.resources.processTable", {
-    success: Schema.Union([
-      Schema.Struct({ processes: Schema.Array(ResourceMonitorProcessTableEntry) }),
-      Schema.Struct({ error: Schema.String }),
-    ]),
-  }),
   Rpc.make("internal.resources.attribute", {
     payload: { entries: Schema.Array(AttributionDelta) },
     success: Schema.Null,
