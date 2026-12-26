@@ -18,7 +18,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures::FutureExt;
 use futures::future::{join, join_all};
+use ortres_store::control_reads::ControlReadError;
 use ortres_store::payload_scalars::format_iso_millis;
+use rusqlite::Connection;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
@@ -38,6 +40,7 @@ use crate::provider_session_manager::ProviderSessionClock;
 use crate::runtime_policy::{self, ManagedRuntimeCeiling};
 use crate::sql_client::SqlClient;
 use crate::thread_command_executor::{self, ThreadCommandExecutor};
+use crate::thread_find::{FindIndexRow, ThreadFind};
 use ortres_provider::provider_core::server_provider_continuation_requests::{
     self, ProviderContinuationRequest, ProviderContinuationRequests,
 };
@@ -99,6 +102,29 @@ pub struct World {
     seeded: AtomicU64,
 }
 
+/// The timeline index of a thread that no other thread shows items in.
+fn find_index(
+    connection: &Connection,
+    thread_id: &str,
+) -> Result<Vec<FindIndexRow>, ControlReadError> {
+    let mut statement = connection
+        .prepare(
+            "SELECT thread_id, turn_item_id, type, run_id
+             FROM orchestration_v2_projection_turn_items
+             WHERE thread_id = ? ORDER BY ordinal, turn_item_id",
+        )
+        .unwrap();
+    let rows = statement.query_map([thread_id], |row| {
+        Ok(FindIndexRow {
+            source_thread_id: row.get(0)?,
+            source_item_id: row.get(1)?,
+            item_type: row.get(2)?,
+            run_id: row.get(3)?,
+        })
+    });
+    Ok(rows.unwrap().collect::<Result<_, _>>().unwrap())
+}
+
 impl World {
     pub async fn new() -> Self {
         Self::with(WorldOptions::default()).await
@@ -149,6 +175,7 @@ impl World {
             change_request_hosts: Arc::new(NoHosts),
             clock: clock.clone(),
             render_attachment_ids: Arc::new(|_, _| Vec::new()),
+            thread_find: ThreadFind::new(sql.clone(), Arc::new(find_index)),
             cwd: "/server".to_owned(),
         })
         .await

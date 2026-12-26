@@ -20,6 +20,7 @@ use crate::run_output::OutputRejection;
 use crate::runtime_policy::{ManagedRuntimeCeiling, RuntimePolicyV2};
 use crate::sql_client::SqlClient;
 use crate::thread_command_executor::ThreadCommandExecutor;
+use crate::thread_find::ThreadFind;
 
 /// A live provider session: its capabilities, and what it answers about its background work.
 pub type LiveSession = Arc<dyn ProviderAdapterV2SessionRuntime>;
@@ -82,6 +83,8 @@ pub struct OrchestratorServices {
     pub change_request_hosts: Arc<dyn ChangeRequestHosts + Send + Sync>,
     pub clock: Arc<dyn ProviderSessionClock>,
     pub render_attachment_ids: RenderAttachmentIds,
+    /// Its connection may be one that only reads.
+    pub thread_find: ThreadFind,
     /// `process.cwd()`.
     pub cwd: String,
 }

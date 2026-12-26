@@ -30,6 +30,7 @@ use super::services::OrchestratorServices;
 use crate::effect_outbox::EffectOutboxV2Shape;
 use crate::event_sink::EventSinkStreamError;
 use crate::event_sink::stream::{StreamEvent, StreamInput};
+use crate::thread_find::{OrchestrationV2SearchThreadInput, OrchestrationV2SearchThreadResult};
 
 /// The input of `autoArmLimitRecovery`.
 #[derive(Debug, Clone, PartialEq)]
@@ -192,6 +193,30 @@ impl OrchestratorV2 {
             Ok(())
         };
         orchestrator.with_thread_lock(thread_id, arm).await
+    }
+
+    /// `searchThreadStream`: at most two frames, the first match and then the counted result.
+    pub fn search_thread_stream(
+        &self,
+        input: OrchestrationV2SearchThreadInput,
+    ) -> BoxStream<'static, Result<OrchestrationV2SearchThreadResult, OrchestratorError>> {
+        let thread_id = input.thread_id.clone();
+        let thread_find = &self.orchestrator.services.thread_find;
+        thread_find
+            .search_thread_stream(input)
+            .map(move |frame| frame.map_err(projection_error(&thread_id)))
+            .boxed()
+    }
+
+    /// `searchThread`.
+    pub async fn search_thread(
+        &self,
+        input: OrchestrationV2SearchThreadInput,
+    ) -> Result<OrchestrationV2SearchThreadResult, OrchestratorError> {
+        let thread_id = input.thread_id.clone();
+        let thread_find = &self.orchestrator.services.thread_find;
+        let found = thread_find.search_thread(input).await;
+        found.map_err(projection_error(&thread_id))
     }
 
     /// `getThreadHistoryPage`.
