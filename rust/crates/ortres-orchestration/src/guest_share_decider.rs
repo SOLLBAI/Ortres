@@ -442,7 +442,7 @@ pub fn without_guest_attribution(command: &Value) -> Value {
         return command.clone();
     }
     let mut next_context = context.clone();
-    next_context.remove("guest");
+    next_context.shift_remove("guest");
     let mut next_command = command_object.clone();
     next_command.insert("context".to_owned(), Value::Object(next_context));
     Value::Object(next_command)
@@ -997,6 +997,11 @@ mod tests {
                 "text": "hi",
                 "context": {"projectId": "p1"}
             })
+        );
+        let first = json!({"context": {"guest": {}, "version": 1, "records": [], "links": []}});
+        assert_eq!(
+            without_guest_attribution(&first).to_string(),
+            r#"{"context":{"version":1,"records":[],"links":[]}}"#
         );
         let null_guest = json!({"context": {"guest": null, "projectId": "p1"}});
         assert_eq!(

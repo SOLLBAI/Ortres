@@ -1,7 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use crate::orchestrator::message::queue_message::tests::{
-    agent, ask_to_stop, busy, change_run, change_thread, run_of, working,
+    agent, ask_to_stop, busy, change_run, change_thread, change_turn, run_of, working,
 };
 use crate::orchestrator::prelude::*;
 use crate::orchestrator::world::{World, codex, message, queue};
@@ -176,4 +176,24 @@ async fn a_thread_that_changed_since_the_restart_is_not_continued() {
     let continued = continuation("continued", SOURCE);
     world.dispatch(&continued).await.unwrap();
     assert_eq!(run_count(&world).await, 2);
+}
+
+/// A turn without an attempt took the prompt of a continuation without one, so there is nothing
+/// left to send.
+#[tokio::test]
+async fn a_turn_without_an_attempt_belongs_to_a_continuation_without_one() {
+    for (attempt_id, runs) in [(Value::Null, 1), (json!("attempt:other"), 2)] {
+        let world = working(codex()).await;
+        change_turn(&world, json!({"runAttemptId": attempt_id})).await;
+        let failed = json!({
+            "status": "failed",
+            "activeAttemptId": null,
+            "completedAt": world.iso(),
+            "restartContinuationOfRunId": "run:before",
+        });
+        change_run(&world, 1, failed).await;
+        let retry = continuation("retry", SOURCE);
+        world.dispatch(&retry).await.unwrap();
+        assert_eq!(run_count(&world).await, runs, "{attempt_id}");
+    }
 }

@@ -7,7 +7,7 @@ use crate::orchestrator::message::{DispatchMode, QueuedRunStop};
 use crate::orchestrator::prelude::*;
 
 /// `goalCommandStopsActiveRun(goalCommand, goal?.status ?? null)`.
-fn stops_active_run(goal_command: &Value, goal: &Value) -> bool {
+pub(crate) fn stops_active_run(goal_command: &Value, goal: &Value) -> bool {
     let type_ = match required(goal_command, "type") {
         "set" => GoalCommandType::Set,
         "resume" => GoalCommandType::Resume,

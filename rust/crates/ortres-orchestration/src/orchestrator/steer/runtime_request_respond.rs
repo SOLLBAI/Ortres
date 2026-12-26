@@ -7,21 +7,6 @@ use crate::orchestrator::prelude::*;
 
 const ANSWER_EACH_QUESTION: &str = "Answer each question before sending.";
 
-/// `Object.entries(object)`: JavaScript lists integer-like keys first, in rising order.
-fn object_entries(object: Option<&Value>) -> Vec<(&String, &Value)> {
-    let index = |key: &str| {
-        let index = key.parse::<u32>().ok().filter(|index| *index != u32::MAX)?;
-        (index.to_string() == key).then_some(index)
-    };
-    let entries = object.and_then(Value::as_object).into_iter().flatten();
-    let mut entries: Vec<_> = entries.collect();
-    entries.sort_by_key(|(key, _)| {
-        let index = index(key);
-        (index.is_none(), index)
-    });
-    entries
-}
-
 /// What the `SchemaError` of `decodeUserInputAnswers` says about the first unusable answer.
 fn unusable_answer(answers: &Value) -> String {
     let element = |values: &[Value], path: String| {
