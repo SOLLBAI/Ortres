@@ -140,6 +140,7 @@ impl RollbackSteps for Steps {
         _: &RollbackInput,
         _: &RollbackContext,
         _: Option<()>,
+        _: &[RollbackScope],
     ) -> io::Result<()> {
         Ok(())
     }
@@ -178,8 +179,10 @@ async fn preserves_overlapping_workspace_files(owner: &str) {
                 id: "restore-scope".to_owned(),
                 cwd: text(&cwd),
                 repository_path: None,
+                ..RollbackScope::default()
             }),
             runs_to_rollback: vec!["later-run".to_owned()],
+            ..RollbackContext::default()
         },
         other_thread: ThreadShell {
             id: "restore-other".to_owned(),

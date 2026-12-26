@@ -45,6 +45,8 @@ pub(crate) struct FakeRuntime {
     pub(crate) on_interrupt: Option<Hook<ProviderAdapterV2InterruptInput, ()>>,
     pub(crate) on_stop_subagent:
         Option<Hook<ProviderAdapterV2StopSubagentInput, Option<ProviderAdapterV2SubagentOutcome>>>,
+    pub(crate) on_rollback:
+        Option<Hook<ProviderAdapterV2RollbackThreadInput, ProviderAdapterV2ThreadSnapshot>>,
 }
 
 impl ProviderAdapterV2SessionRuntime for FakeRuntime {
@@ -135,9 +137,9 @@ impl ProviderAdapterV2SessionRuntime for FakeRuntime {
 
     fn rollback_thread(
         &self,
-        _input: ProviderAdapterV2RollbackThreadInput,
+        input: ProviderAdapterV2RollbackThreadInput,
     ) -> Answer<ProviderAdapterV2ThreadSnapshot> {
-        panic!("unused rollbackThread")
+        (self.on_rollback.as_ref()).expect("unused rollbackThread")(input)
     }
 
     fn fork_thread(&self, _input: ProviderAdapterV2ForkThreadInput) -> Answer<Value> {
@@ -145,11 +147,16 @@ impl ProviderAdapterV2SessionRuntime for FakeRuntime {
     }
 }
 
+/// Runs on each `open`, which then answers the live runtime.
+pub(crate) type OpenHook =
+    Box<dyn Fn(&OpenProviderSessionInput) -> ProviderSessionManagerV2Result<()> + Send>;
+
 /// A session manager that holds one live session.
 pub(crate) struct FakeSessions {
     pub(crate) live_session_id: String,
     pub(crate) runtime: Arc<FakeRuntime>,
     pub(crate) lookups: Mutex<Vec<String>>,
+    pub(crate) on_open: Mutex<Option<OpenHook>>,
 }
 
 impl FakeSessions {
@@ -158,6 +165,7 @@ impl FakeSessions {
             live_session_id: live_session_id.to_owned(),
             runtime: Arc::new(runtime),
             lookups: Mutex::default(),
+            on_open: Mutex::default(),
         })
     }
 }
@@ -169,10 +177,13 @@ impl ProviderSessionManagerV2Shape for FakeSessions {
 
     fn open(
         &self,
-        _input: OpenProviderSessionInput,
+        input: OpenProviderSessionInput,
     ) -> BoxFuture<'static, ProviderSessionManagerV2Result<Arc<dyn ProviderAdapterV2SessionRuntime>>>
     {
-        panic!("unused open")
+        let hook = self.on_open.lock().unwrap();
+        let opened = (hook.as_ref()).expect("unused open")(&input);
+        let runtime = Arc::clone(&self.runtime) as Arc<dyn ProviderAdapterV2SessionRuntime>;
+        Box::pin(async move { opened.map(|()| runtime) })
     }
 
     fn get(
