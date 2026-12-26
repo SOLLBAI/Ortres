@@ -81,6 +81,16 @@ pub struct CaptureInput {
     pub exclude_paths: Vec<String>,
 }
 
+/// `RestoreCheckpointInput`.
+#[derive(Debug, Clone, Default)]
+pub struct RestoreInput {
+    pub cwd: String,
+    pub checkpoint_ref: String,
+    pub fallback_to_head: bool,
+    /// Folders below `cwd` the restore leaves as they are, as in a capture.
+    pub exclude_paths: Vec<String>,
+}
+
 /// One capture while it runs. `env` is `commitEnv`: the scratch index at `index` and the private
 /// object store. Every command that reads or writes that index takes it.
 struct Capture<'a> {
