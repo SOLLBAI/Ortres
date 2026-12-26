@@ -106,8 +106,15 @@ impl Manager {
                     &mut prepared,
                 )
                 .await;
-            if attached.is_err() {
-                self.undo_attach(&runtime, thread_id, prepared).await;
+            let credential = prepared.map(PreparedMcpCredential::give_up);
+            let live = self.sessions.get(provider_session_id);
+            if !live.is_some_and(|live| live.is_same_session(&runtime)) {
+                // The release did not see this credential, or left it because it was reserved.
+                if let Some((Some(mcp_credential_id), _)) = credential {
+                    self.revoke_unless_used(thread_id, &mcp_credential_id).await;
+                }
+            } else if attached.is_err() {
+                self.undo_attach(&runtime, thread_id, credential).await;
             }
             attached
         };
@@ -150,13 +157,12 @@ impl Manager {
         &self,
         runtime: &Arc<SessionRuntime>,
         thread_id: &str,
-        prepared: Option<PreparedMcpCredential>,
+        credential: Option<(Option<String>, bool)>,
     ) {
         self.remove_thread_attachment(runtime, thread_id);
-        let Some(prepared) = prepared else {
+        let Some((mcp_credential_id, issued)) = credential else {
             return;
         };
-        let (mcp_credential_id, issued) = prepared.give_up();
         // Other live processes hold reused MCP credentials; revocation would break their clients.
         if !issued {
             return;

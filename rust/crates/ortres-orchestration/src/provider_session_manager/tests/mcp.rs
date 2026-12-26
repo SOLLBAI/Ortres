@@ -1429,6 +1429,66 @@ async fn an_exclusive_session_reopens_only_when_nothing_would_be_lost() {
     );
 }
 
+/// `(reached, go_on)` of the next reading of the settings.
+type Gate = Arc<Mutex<Option<(Latch, Latch)>>>;
+
+struct GatedSettings(Gate);
+
+impl RunExecutionServerSettings for GatedSettings {
+    fn get_settings(&self) -> BoxFuture<'_, Result<ServerSettings, BoxError>> {
+        let gate = self.0.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some((reached, go_on)) = gate {
+                reached.open();
+                go_on.wait().await;
+            }
+            Ok(ServerSettings::default())
+        })
+    }
+}
+
+fn world_with_gated_settings() -> (World, Gate) {
+    let gate = Gate::default();
+    let world = LayerTest::default().build().with_services(|services| {
+        services.server_settings = Some(Arc::new(GatedSettings(Arc::clone(&gate))));
+    });
+    (world, gate)
+}
+
+/// Closes the shared session of "thread-owner" while "thread-1" attaches to it.
+async fn release_during_an_attach(world: &World, gate: &Gate) {
+    let session = world.create_thread("thread-owner").await;
+    let runtime = world.open("thread-owner", &session).await;
+    let provider_thread = world.provider_thread("thread-1", &session, "native-1");
+    let (reached, go_on) = (Latch::default(), Latch::default());
+    *gate.lock().unwrap() = Some((reached.clone(), go_on.clone()));
+    let resuming = tokio::spawn(runtime.resume_thread(resume_input(provider_thread)));
+    reached.wait().await;
+    world.close(&session).await.unwrap();
+    go_on.open();
+    assert!(resuming.await.unwrap().is_err());
+    world.manager.manager.owned.settled().await;
+}
+
+#[tokio::test]
+async fn a_session_released_while_a_thread_attaches_leaves_no_credential() {
+    let (world, gate) = world_with_gated_settings();
+    world.create_thread("thread-1").await;
+    release_during_an_attach(&world, &gate).await;
+    assert!(world.mcp_sessions.read("thread-1").is_none());
+}
+
+#[tokio::test]
+async fn a_session_released_while_a_thread_attaches_leaves_the_credential_of_another_one() {
+    let (world, gate) = world_with_gated_settings();
+    let own = world.create_thread("thread-1").await;
+    world.open("thread-1", &own).await;
+    let config = world.last_mcp_config();
+    release_during_an_attach(&world, &gate).await;
+    assert!(!world.is_reserved(&config));
+    assert!(world.resolve(token(&config)).await.is_some());
+}
+
 /// Two opens of "thread-1" in their handshakes; the second one reused the first one's credential.
 struct TwoOpens {
     world: World,
