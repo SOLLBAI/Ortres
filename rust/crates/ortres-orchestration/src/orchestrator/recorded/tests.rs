@@ -4,18 +4,23 @@ use std::sync::{Arc, Mutex};
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use ortres_provider::provider_core::server_id_allocator::derive;
 use serde_json::{Value, json};
 
-use super::fixture::{Cells, Operation, domain_event};
+use super::fixture::{Cells, Operation};
 use super::replay::START;
 use super::{Outcome, Sequence, Service, replay, sequences};
 use crate::effect_outbox::PendingOrchestrationEffectV2;
 use crate::event_sink::sql_context::{EventSinkOptions, SqlEventSink, layer};
 use crate::event_sink::test_fixture::{NoHosts, database};
 use crate::event_sink::write_effect::{
-    CommitCommandInput, CommitNoopCommandInput, CommitRejectedCommandInput, WriteWithEffectsInput,
+    CancelUnsettledEffects, CommitCommandInput, CommitNoopCommandInput, CommitRejectedCommandInput,
+    WriteWithEffectsInput,
 };
 use crate::sql_client::SqlClient;
+
+/// The effects that a stop cancels before they ran.
+const STARTS: [&str; 2] = ["provider-turn.start", "provider-turn.restart"];
 
 /// Commits what Node's orchestrator committed for each command and in reaction to each write, so
 /// that a replay of it proves the reader, the comparison and the store below the orchestrator.
@@ -57,8 +62,21 @@ impl Stored {
         &self.operations[self.done.load(Ordering::SeqCst)]
     }
 
+    async fn perform(&self) -> Result<Value, Value> {
+        let operation = self.operation();
+        let line = &operation.line;
+        self.commit(operation).await;
+        match line.get("error") {
+            Some(error) => Err(error.clone()),
+            None => Ok(line["result"].clone()),
+        }
+    }
+
     /// Commits the operation's rows, except the events that a `write` stored itself.
-    async fn commit(&self, Operation { line, changes }: &Operation) {
+    async fn commit(&self, operation: &Operation) {
+        let Operation { line, changes, .. } = operation;
+        let offered = line["continuations"].as_array().cloned();
+        *self.continuations.lock().unwrap() = offered.unwrap_or_default();
         let written = line["result"].as_array();
         let rows = |table: &str| -> Vec<&Cells> {
             let rows = changes.get(table).map(BTreeMap::values);
@@ -73,11 +91,23 @@ impl Stored {
         let command_of = |row: &Cells| row.get("command_id").map(text);
         // Effects of a side chat or of a queued run's start have a command id that no event has.
         let named = |id: &Option<String>| events.iter().any(|row| command_of(row) == *id);
+        let (new_effects, old_effects): (Vec<_>, Vec<_>) = rows("orchestration_v2_effect_outbox")
+            .into_iter()
+            .partition(|row| row.contains_key("command_id"));
+        // The reason names a run, whose id says which thread's starts were cancelled.
+        let cancelled = |thread_id: &str| {
+            let runs = derive::run(thread_id, 0);
+            let mut reasons = old_effects.iter().filter_map(|row| row.get("last_error"));
+            let reason = reasons.find(|reason| text(reason).contains(runs.trim_end_matches('0')));
+            reason.map(|reason| CancelUnsettledEffects {
+                effect_types: STARTS.map(str::to_owned).to_vec(),
+                reason: text(reason),
+            })
+        };
         let has_reaction = named(&None);
         for group in events.chunk_by(|left, right| command_of(left) == command_of(right)) {
             let command_id = command_of(group[0]);
-            let effects = rows("orchestration_v2_effect_outbox").into_iter();
-            let effects = effects.filter(|row| {
+            let effects = new_effects.iter().filter(|row| {
                 let id = command_of(row);
                 id == command_id || (!named(&id) && command_id.is_none() == has_reaction)
             });
@@ -88,7 +118,10 @@ impl Stored {
                 request: serde_json::from_value(row["payload_json"].clone()).unwrap(),
                 available_at: Some(text(&row["available_at"])),
             });
-            let events = group.iter().map(|row| domain_event(row)).collect();
+            let events = group
+                .iter()
+                .map(|row| operation.domain_event(row))
+                .collect();
             let effects = effects.collect();
             let receipt = receipts.iter().find(|row| command_of(row) == command_id);
             let writes = &self.sink.writes;
@@ -109,6 +142,7 @@ impl Stored {
                 accepted_at: text(&receipt["accepted_at"]),
                 events,
                 effects,
+                cancel_unsettled_effects: cancelled(&text(&receipt["aggregate_id"])),
                 ..Default::default()
             };
             writes.commit_command_effect(input).await.unwrap();
@@ -166,16 +200,8 @@ impl Service for Stored {
         _limit: Option<&'a Value>,
     ) -> BoxFuture<'a, Result<Value, Value>> {
         async move {
-            let operation = self.operation();
-            let line = &operation.line;
-            assert_eq!(&line["command"], command);
-            self.commit(operation).await;
-            let offered = line["continuations"].as_array().cloned();
-            *self.continuations.lock().unwrap() = offered.unwrap_or_default();
-            match line.get("error") {
-                Some(error) => Err(error.clone()),
-                None => Ok(line["result"].clone()),
-            }
+            assert_eq!(&self.operation().line["command"], command);
+            self.perform().await
         }
         .boxed()
     }
@@ -185,7 +211,8 @@ impl Service for Stored {
         method: &'a str,
         _args: &'a [Value],
     ) -> BoxFuture<'a, Result<Value, Value>> {
-        panic!("{method} is not a commit")
+        assert_eq!(self.operation().line["method"], method);
+        self.perform().boxed()
     }
 
     fn settled(&self) -> BoxFuture<'_, ()> {
