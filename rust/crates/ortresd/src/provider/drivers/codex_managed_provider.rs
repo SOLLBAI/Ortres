@@ -24,7 +24,6 @@ use ortres_provider::provider_core::server_text_generation_operations::{
 };
 use ortres_provider::provider_core::server_text_generation_utils::TextGenerationError;
 use ortres_shared::js_text::js_trim;
-use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::codex_driver::{
@@ -33,6 +32,7 @@ use super::codex_driver::{
 };
 use super::codex_home_layout::ensure_shadow_auth_is_private::codex_continuation_identity;
 use super::codex_home_layout::{CodexHomeLayout, CodexHomeMode};
+use crate::provider::codex_chat_gpt_auth::CodexChatGptCredentials;
 use crate::provider::codex_gateway::{
     CodexGatewaySource, make_codex_gateway_source, with_codex_gateway_status,
 };
@@ -46,24 +46,6 @@ use crate::text_generation::codex_text_generation::{
 };
 
 const REQUIRED_SCOPE: &str = "chatgpt.tokens.use.direct";
-
-/// `CodexChatGptCredentials`. It holds tokens, so it has no `Debug`.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CodexChatGptCredentials {
-    pub client_id: String,
-    pub access_token: String,
-    pub refresh_token: Option<String>,
-    pub expires_at: f64,
-    pub earliest_refresh_at: Option<f64>,
-    pub scopes: Vec<String>,
-    pub subject: String,
-    pub email: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id_token: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub issuer: Option<String>,
-}
 
 impl CodexChatGptCredentials {
     fn shares_tokens(&self) -> bool {
@@ -135,10 +117,10 @@ pub type MakeCodexManagedRuntime = Arc<
 >;
 
 /// `Effect.scoped`: closes the scope however its user ends.
-struct Scoped(ProviderAuthScope);
+pub(crate) struct Scoped(pub(crate) ProviderAuthScope);
 
 impl Scoped {
-    fn make() -> Self {
+    pub(crate) fn make() -> Self {
         Self(ProviderAuthScope::make())
     }
 }

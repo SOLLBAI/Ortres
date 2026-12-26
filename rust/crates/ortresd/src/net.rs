@@ -3,6 +3,7 @@
 //! for `--lan`, the private-network filter (apps/server/src/startupAccess.ts).
 
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
+use ortres_shared::host_classification::{format_host_for_url, is_wildcard_host};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 pub const SIDECAR_HEADER: &str = "x-ortres-sidecar";
@@ -112,10 +113,37 @@ pub fn accepts_private_network_connection(local: SocketAddr, peer: SocketAddr) -
     is_private_network_address(local.ip()) && is_private_network_address(peer.ip())
 }
 
+/// `resolveLocalOrigin`: the origin a browser on this machine uses to reach a server bound to
+/// `host`. It names an address: `localhost` can resolve to the family the server is not on.
+#[allow(dead_code)]
+pub fn resolve_local_origin(host: Option<&str>, port: u16) -> String {
+    let bare = |host: &str| {
+        let inner = host
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'));
+        inner.unwrap_or(host).to_owned()
+    };
+    let address = match host.filter(|host| !host.is_empty()) {
+        Some(host) if !is_wildcard_host(Some(host)) => bare(host),
+        Some(host) if bare(host) == "::" => "::1".to_owned(),
+        _ => "127.0.0.1".to_owned(),
+    };
+    format!("http://{}:{port}", format_host_for_url(&address))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn local_origins_name_the_loopback_address_the_server_bound() {
+        let origin = |host| resolve_local_origin(host, 3773);
+        assert_eq!(origin(None), "http://127.0.0.1:3773");
+        assert_eq!(origin(Some("0.0.0.0")), "http://127.0.0.1:3773");
+        assert_eq!(origin(Some("[::]")), "http://[::1]:3773");
+        assert_eq!(origin(Some("192.168.1.42")), "http://192.168.1.42:3773");
+    }
 
     fn ip(text: &str) -> IpAddr {
         text.parse().unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))

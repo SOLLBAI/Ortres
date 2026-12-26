@@ -314,10 +314,12 @@ mod provider {
     pub mod claude_code_model_routes;
     pub mod claude_provider;
     pub mod codex_app_server_client_factory;
+    pub mod codex_chat_gpt_handoff;
     pub mod codex_fallback_instructions;
     pub mod codex_gateway;
     pub mod codex_installation;
     pub mod codex_managed_home;
+    pub mod codex_managed_runtime;
     pub mod codex_managed_token_broker;
     pub mod codex_provider;
     pub mod codex_usage_limits;
