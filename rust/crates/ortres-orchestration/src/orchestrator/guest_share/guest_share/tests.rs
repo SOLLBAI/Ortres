@@ -142,3 +142,19 @@ async fn a_guest_request_brings_a_settled_thread_back() {
     assert_eq!(thread["settledOverride"], Value::Null);
     assert_eq!(thread["settledAt"], Value::Null);
 }
+
+#[tokio::test]
+async fn refuses_to_share_a_deleted_thread() {
+    let world = shared_thread().await;
+    world
+        .dispatch(&on("a", "thread.delete", json!({})))
+        .await
+        .unwrap();
+
+    let refused = world.refused(&redeem("late")).await;
+
+    assert_eq!(
+        refused.cause().map(ToString::to_string),
+        Some("Thread a is deleted.".to_owned())
+    );
+}

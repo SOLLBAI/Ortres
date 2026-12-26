@@ -254,4 +254,6 @@ impl Orchestrator {
 }
 
 #[cfg(test)]
+mod limit_recovery_tests;
+#[cfg(test)]
 mod tests;

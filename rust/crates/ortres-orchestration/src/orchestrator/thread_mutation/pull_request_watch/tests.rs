@@ -537,3 +537,20 @@ async fn an_agents_watch_stays_when_its_run_completes() {
         Value::Null
     );
 }
+
+#[tokio::test]
+async fn a_subagent_thread_cannot_watch() {
+    let world = world().await;
+    let mut thread = world.thread("a").await;
+    thread["lineage"]["relationshipToParent"] = json!("subagent");
+    let event = json!({"type": "thread.metadata-updated", "threadId": "a", "payload": thread});
+    world.write(vec![event]).await;
+
+    let refused = world.refused(&watch("watch", json!({}))).await;
+
+    let refused = refused.cause().map(ToString::to_string).unwrap_or_default();
+    assert!(
+        refused.ends_with("is a subagent; its parent thread watches pull requests."),
+        "{refused}"
+    );
+}

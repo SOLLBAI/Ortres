@@ -511,3 +511,41 @@ async fn applies_lifecycle_commands_idempotently() {
     assert!(thread["archivedAt"].is_string());
     assert!(thread["deletedAt"].is_string());
 }
+
+#[tokio::test]
+async fn refuses_to_settle_over_a_pending_approval() {
+    let world = world().await;
+    let now = world.iso();
+    let request = json!({
+        "id": "request:one",
+        "nodeId": "node:one",
+        "providerTurnId": null,
+        "nativeRequestRef": null,
+        "kind": "command",
+        "status": "pending",
+        "responseCapability": {"type": "message"},
+        "createdAt": now,
+        "resolvedAt": null,
+    });
+    let event = json!({"type": "runtime-request.updated", "threadId": "a", "payload": request});
+    world.write(vec![event]).await;
+
+    let refused = cause(&world, &settle("blocked")).await;
+
+    assert!(
+        refused.ends_with("is waiting on an approval or question. Answer it before settling."),
+        "{refused}"
+    );
+}
+
+#[tokio::test]
+async fn refuses_to_restore_an_anchor_that_is_no_time() {
+    let world = world().await;
+    world.dispatch(&settle("settle")).await.unwrap();
+    let restore = unsettle("restore", json!({"restoreUnsettledAt": "soon"}));
+
+    assert_eq!(
+        cause(&world, &restore).await,
+        "Thread a unsettle anchor soon is not a valid time."
+    );
+}
