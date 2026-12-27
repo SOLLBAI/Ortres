@@ -1267,6 +1267,17 @@ mod tests {
                 names.insert(place, (recorded.to_owned(), path.to_owned()));
             }
             let expected = match case["exit"].get("err") {
+                // Recorded on macOS. On Windows Node looks for changes itself before Git does.
+                Some(_) if cfg!(windows) && name == "worktree.remove.dirty" => {
+                    let path = payload["path"].as_str().expect("path");
+                    Err(json!({
+                        "_tag": "GitCommandError",
+                        "operation": "GitVcsDriver.removeWorktree",
+                        "command": "git worktree remove",
+                        "cwd": payload["cwd"],
+                        "detail": crate::git_worktree_remove::modified_detail(path),
+                    }))
+                }
                 Some(cause) => Err(placed(&cause["reasons"][0]["error"], &names)),
                 None => Ok(placed(&case["exit"]["ok"], &names)),
             };

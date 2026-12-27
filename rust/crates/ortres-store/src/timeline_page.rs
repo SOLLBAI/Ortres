@@ -1001,6 +1001,51 @@ fn read_timeline_index(
     }))
 }
 
+/// A row of `readTimelineIndex(threadId).visible`, as find-in-thread reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VisibleIndexRow {
+    pub source_thread_id: String,
+    pub source_item_id: String,
+    pub item_type: String,
+    pub run_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VisibleIndexRead {
+    Rows(Vec<VisibleIndexRow>),
+    ThreadNotFound(String),
+    ReadError(String),
+    HandBack,
+}
+
+/// The visible timeline index of a thread with its inherited fork history, in timeline order.
+/// It reads no payloads, and makes no transaction of its own.
+pub fn read_visible_index(
+    connection: &Connection,
+    thread_id: &str,
+) -> rusqlite::Result<VisibleIndexRead> {
+    let index = match read_timeline_index(connection, thread_id, &[])? {
+        Lookup::Found(index) => index,
+        Lookup::NotFound(id) => return Ok(VisibleIndexRead::ThreadNotFound(id)),
+        Lookup::ReadError(id) => return Ok(VisibleIndexRead::ReadError(id)),
+        Lookup::HandBack => return Ok(VisibleIndexRead::HandBack),
+    };
+    let rows = index.visible.iter().map(|row| {
+        let item = row.get("item").unwrap_or(&Value::Null);
+        VisibleIndexRow {
+            source_thread_id: str_field(row, "sourceThreadId")
+                .unwrap_or_default()
+                .to_owned(),
+            source_item_id: str_field(row, "sourceItemId")
+                .unwrap_or_default()
+                .to_owned(),
+            item_type: str_field(item, "type").unwrap_or_default().to_owned(),
+            run_id: str_field(item, "runId").map(str::to_owned),
+        }
+    });
+    Ok(VisibleIndexRead::Rows(rows.collect()))
+}
+
 const ATTACHMENT_OWNERS_SQL: &str = "SELECT item.thread_id, item.turn_item_id
 FROM orchestration_v2_projection_turn_items AS item,
   json_each(item.payload_json, '$.attachments') AS attachment
@@ -1283,6 +1328,53 @@ mod tests {
         let connection = open();
         check(&connection, "missing", "nosuch-thread");
         check(&connection, "fork_source_missing", "tfmissing");
+    }
+
+    /// The whole activity page, whose rows the goldens compare with Node, holds every visible row.
+    #[test]
+    fn visible_index_lists_the_rows_of_the_whole_activity_page() {
+        let connection = open();
+        let options = TimelinePageOptions {
+            view: Some(TimelineView::Activity),
+            limit: 1_000_000.0,
+            ..TimelinePageOptions::default()
+        };
+        for thread_id in ["tl", "tf2"] {
+            let TimelinePageRead::Page(page) =
+                get_timeline_page(&connection, thread_id, &options).unwrap()
+            else {
+                panic!("no page of {thread_id}");
+            };
+            let want: Vec<VisibleIndexRow> = page
+                .items
+                .iter()
+                .map(|row| VisibleIndexRow {
+                    source_thread_id: str_field(row, "sourceThreadId").unwrap().to_owned(),
+                    source_item_id: str_field(row, "sourceItemId").unwrap().to_owned(),
+                    item_type: str_field(&row["item"], "type").unwrap().to_owned(),
+                    run_id: str_field(&row["item"], "runId").map(str::to_owned),
+                })
+                .collect();
+            assert!(!want.is_empty(), "{thread_id}");
+            assert_eq!(
+                read_visible_index(&connection, thread_id).unwrap(),
+                VisibleIndexRead::Rows(want),
+                "{thread_id}"
+            );
+        }
+    }
+
+    #[test]
+    fn visible_index_of_a_missing_thread_and_a_missing_fork_source() {
+        let connection = open();
+        assert_eq!(
+            read_visible_index(&connection, "nosuch-thread").unwrap(),
+            VisibleIndexRead::ThreadNotFound("nosuch-thread".to_owned())
+        );
+        assert!(matches!(
+            read_visible_index(&connection, "tfmissing").unwrap(),
+            VisibleIndexRead::ThreadNotFound(_)
+        ));
     }
 
     #[test]

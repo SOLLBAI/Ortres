@@ -202,7 +202,7 @@ async fn the_status_is_read_again_after_a_task_folder_is_made_or_removed() {
     let permitted = || ProjectCommands::Permitted.into();
     let status = |cwd: &str| vcs.owner().cached_local(cwd);
 
-    let mut input = ProjectFolderWorktree {
+    let input = ProjectFolderWorktree {
         cwd: shop.clone(),
         ref_name: "main".to_owned(),
         new_ref_name: Some("topic".to_owned()),
@@ -223,17 +223,38 @@ async fn the_status_is_read_again_after_a_task_folder_is_made_or_removed() {
     let removed = remove_worktree(&vcs, &world.service, &removal, permitted()).await;
     assert_eq!(removed, Ok(true));
     until(|| status(&path).is_some_and(|status| status["isRepo"] == false)).await;
+}
 
-    // The caller makes or removes a single worktree, and reads its status then. A refresh starts
-    // with forgetting the refs.
-    input.new_ref_name = None;
-    let idle = vcs_state();
-    idle.status_caches().remember_common_dir(&shop, "common");
+/// The caller makes or removes a single worktree, and reads its status then. A refresh starts with
+/// forgetting the refs.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_status_is_left_alone_where_the_caller_makes_or_removes_the_worktree() {
+    let vcs = vcs_state();
+    let world = World::over_server_git(&vcs);
+    let shop = world.repository("shop");
+    let library = world.repository("library");
+    world.set_project(&shop, &[&library]).await;
+    let permitted = || ProjectCommands::Permitted.into();
     let main = Some("main".to_owned());
-    (idle.status_caches()).remember_default_branch("common", main.clone());
-    let left = create_worktree(&idle, &world.service, &input, permitted()).await;
+    vcs.status_caches().remember_common_dir(&shop, "common");
+    (vcs.status_caches()).remember_default_branch("common", main.clone());
+
+    let input = ProjectFolderWorktree {
+        cwd: shop.clone(),
+        ref_name: "main".to_owned(),
+        new_ref_name: None,
+        base_ref_name: None,
+        path: None,
+    };
+    let left = create_worktree(&vcs, &world.service, &input, permitted()).await;
     assert_eq!(left, Ok(None));
-    let left = remove_worktree(&idle, &world.service, &removal, permitted()).await;
+    let removal = RemoveWorktree {
+        cwd: shop,
+        path: world.path("single"),
+        force: false,
+    };
+    let left = remove_worktree(&vcs, &world.service, &removal, permitted()).await;
     assert_eq!(left, Ok(false));
-    assert_eq!(idle.status_caches().default_branch("common"), Some(main));
+    assert_eq!(vcs.status_caches().default_branch("common"), Some(main));
 }
