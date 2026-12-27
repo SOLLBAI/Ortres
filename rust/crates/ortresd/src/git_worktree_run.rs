@@ -564,6 +564,24 @@ pub async fn create_worktree_locked<L: ConfigLock>(
     options: CreateWorktreeOptions<'_>,
     config_lock: &L,
 ) -> Result<Value, GitFailure> {
+    let unclaimed = None::<fn(String) -> std::future::Ready<()>>;
+    create_worktree_claimed(git, input, options, config_lock, unclaimed).await
+}
+
+/// `create_worktree_locked` with Node's `progress.onWorktreeClaimed`, awaited once the files are
+/// checked out and before submodules. Node makes it uninterruptible: `claim` must see to that.
+pub async fn create_worktree_claimed<L, C, F>(
+    git: &str,
+    input: CreateWorktreeInput<'_>,
+    options: CreateWorktreeOptions<'_>,
+    config_lock: &L,
+    claim: Option<C>,
+) -> Result<Value, GitFailure>
+where
+    L: ConfigLock,
+    C: FnOnce(String) -> F + Send,
+    F: Future<Output = ()> + Send,
+{
     let cwd = input.cwd;
     if let Err(detail) = check_ref_names(input.ref_name, input.new_ref_name) {
         debug_assert_eq!(detail, OPTION_LIKE_REF_DETAIL);
@@ -753,6 +771,9 @@ pub async fn create_worktree_locked<L: ConfigLock>(
     checked_out?;
     if let Some(on_checked_out) = options.on_checked_out {
         on_checked_out();
+    }
+    if let Some(claim) = claim {
+        claim(worktree_path.clone()).await;
     }
 
     let submodules = options.submodules.map(str::to_string).unwrap_or_else(|| {

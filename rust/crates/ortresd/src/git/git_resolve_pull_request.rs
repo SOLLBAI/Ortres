@@ -54,7 +54,7 @@ pub async fn unresolved_repository(vcs: &VcsDriverRegistry, cwd: &str) -> Result
     }
 }
 
-fn normalize_pull_request_reference(reference: &str) -> &str {
+pub(crate) fn normalize_pull_request_reference(reference: &str) -> &str {
     let trimmed = js_trim(reference);
     let number = trimmed.strip_prefix('#');
     number
@@ -63,7 +63,7 @@ fn normalize_pull_request_reference(reference: &str) -> &str {
 }
 
 /// `GitResolvedPullRequest`, whose encoding trims the title and the branches.
-fn to_resolved_pull_request(pull_request: &ChangeRequest) -> Value {
+pub(crate) fn to_resolved_pull_request(pull_request: &ChangeRequest) -> Value {
     json!({
         "number": pull_request.number,
         "title": js_trim(&pull_request.title),
@@ -74,7 +74,7 @@ fn to_resolved_pull_request(pull_request: &ChangeRequest) -> Value {
     })
 }
 
-fn provider_failure(error: SourceControlProviderError) -> Failure {
+pub(crate) fn provider_failure(error: SourceControlProviderError) -> Failure {
     let cause = error.cause.clone().map(Value::String);
     let Ok(mut told) = serde_json::to_value(&error) else {
         return hand_back_because(HandBack::Unsupported);

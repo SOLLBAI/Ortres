@@ -423,7 +423,7 @@ fn gate() -> Failure {
     hand_back_because(HandBack::Gate)
 }
 
-fn failure(error: GitFailure) -> Failure {
+pub(crate) fn failure(error: GitFailure) -> Failure {
     match error {
         GitFailure::Error(error) => Failure::Fail(error),
         GitFailure::HandBack => hand_back_because(HandBack::Unsupported),

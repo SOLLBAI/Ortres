@@ -1,0 +1,1074 @@
+#![allow(dead_code)]
+
+//! `git.preparePullRequestThread`: the handler of `apps/server/src/ws.ts`, `ensureGit` and the
+//! checkout lease of `GitWorkflowService.ts`, and `preparePullRequestThread` of `GitManager.ts`.
+//! It makes branches and worktrees in the user's repository, so no route reaches it yet.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+use futures::future::BoxFuture;
+use ortres_protocol::Failure;
+use ortres_protocol::message::error_defect;
+use ortres_shared::branch_names::sanitize_branch_fragment;
+use ortres_shared::js_text::js_trim;
+use regex::Regex;
+use serde_json::{Value, json};
+
+use crate::forge::source_control_core::server_source_control_rate_limit::interactively;
+use crate::forge::source_control_core::shared_definition::http_url::SourceControlDefinitionRegistry;
+use crate::forge::source_control_github::server_git_hub_repository_resolution::is_ssh_remote_url;
+use crate::git_command_error::{context_error, exit_error};
+use crate::git_execute::GitRun;
+use crate::git_resolve_pull_request::{
+    normalize_pull_request_reference, provider_failure, to_resolved_pull_request,
+    unresolved_repository,
+};
+use crate::git_worktree_run::{
+    CreateWorktreeInput, CreateWorktreeOptions, create_worktree_claimed,
+};
+use crate::list_refs::{has_project_vcs_config, trim_ascii};
+use crate::methods::{HandBack, hand_back_because};
+use crate::nested_defect::{caused_by, defect};
+use crate::pull_request::pull_request_review_guide_service::change_request_head_ref;
+use crate::server_source_control_host::SourceControlGitRemoteBranch;
+use crate::server_source_control_provider::{
+    ChangeRequest, CheckoutChangeRequestInput, GetChangeRequestInput, GetRepositoryCloneUrlsInput,
+    SourceControlProviderError,
+};
+use crate::source_control::server_source_control_host::git::HostGit;
+use crate::source_control::source_control_provider_registry::SourceControlProviderRegistry;
+use crate::vcs_driver_registry::VcsDriverRegistry;
+use crate::workspace::workspace_lease::outlive;
+
+const OPERATION: &str = "preparePullRequestThread";
+const WORKFLOW_OPERATION: &str = "GitWorkflowService.preparePullRequestThread";
+const CHECKED_OUT_HERE: &str = "This PR branch is already checked out in the main repo. Use Local, or switch the main repo off that branch before creating a worktree thread.";
+
+static HEAD_SHA: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new("(?i)^[0-9a-f]{7,64}$").ok());
+
+/// `GitPreparePullRequestThreadInput`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparePullRequestThreadInput {
+    pub cwd: String,
+    pub reference: String,
+    pub local: bool,
+    pub thread_id: Option<String>,
+}
+
+impl PreparePullRequestThreadInput {
+    /// `None` is a payload Node refuses.
+    pub fn read(payload: &Value) -> Option<Self> {
+        let trimmed = |value: &Value| {
+            let text = js_trim(value.as_str()?);
+            (!text.is_empty()).then(|| text.to_owned())
+        };
+        Some(Self {
+            cwd: trimmed(payload.get("cwd")?)?,
+            reference: trimmed(payload.get("reference")?)?,
+            local: match payload.get("mode")?.as_str()? {
+                "local" => true,
+                "worktree" => false,
+                _ => return None,
+            },
+            thread_id: match payload.get("threadId") {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(trimmed(value)?),
+            },
+        })
+    }
+}
+
+/// `worktreeCreationOptions`, with the folders `createWorktree` of the driver knows itself.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PullRequestWorktreePlan {
+    pub worktrees_directory: String,
+    pub default_worktrees_dir: String,
+    pub home: String,
+    pub submodules: Option<String>,
+    pub fast_checkout: bool,
+}
+
+/// What Node still owns around this method.
+pub trait PreparePullRequestInputs: Send + Sync {
+    /// `assertCheckoutIdle` of `sharedCheckoutGuard.ts`.
+    fn assert_checkout_idle<'a>(
+        &'a self,
+        operation: &'a str,
+        cwd: &'a str,
+    ) -> BoxFuture<'a, Result<(), Failure>>;
+
+    /// `withCheckoutLease` on the root of `cwd`'s repository; dropping the answer gives it up.
+    fn with_checkout_lease<'a>(
+        &'a self,
+        cwd: &'a str,
+    ) -> BoxFuture<'a, Result<Box<dyn Send>, Failure>>;
+
+    /// `refreshStatusUpstream` of `statusDetails`; its failures are only logged.
+    fn refresh_status_upstream<'a>(&'a self, cwd: &'a str) -> BoxFuture<'a, ()>;
+
+    fn worktree_creation_options<'a>(
+        &'a self,
+        cwd: &'a str,
+        thread_id: Option<&'a str>,
+    ) -> BoxFuture<'a, PullRequestWorktreePlan>;
+
+    /// `ProjectSetupScriptRunner.runForThread`, its failure as text.
+    fn run_for_thread<'a>(
+        &'a self,
+        thread_id: &'a str,
+        project_cwd: &'a str,
+        worktree_path: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>>;
+
+    /// `GitManager.invalidateStatus`. Not async: it also runs when the request is dropped.
+    fn invalidate_status(&self, cwd: &str);
+
+    /// `refreshGitStatus` of `ws.ts`.
+    fn refresh_git_status<'a>(&'a self, cwd: &'a str) -> BoxFuture<'a, ()>;
+}
+
+#[derive(Clone)]
+pub struct PreparePullRequestServices {
+    pub vcs: Arc<VcsDriverRegistry>,
+    pub providers: Arc<SourceControlProviderRegistry>,
+    pub definitions: Arc<SourceControlDefinitionRegistry>,
+    pub git: Arc<HostGit>,
+    pub inputs: Arc<dyn PreparePullRequestInputs>,
+}
+
+/// A failure of one step, kept so that it can also be the cause of a later one.
+#[derive(Debug)]
+enum Fault {
+    /// An encoded `GitCommandError`, `GitManagerError` or `GitPullRequestMaterializationError`.
+    Git(Value),
+    Provider(Box<SourceControlProviderError>),
+}
+
+impl From<Value> for Fault {
+    fn from(error: Value) -> Self {
+        Self::Git(error)
+    }
+}
+
+impl From<SourceControlProviderError> for Fault {
+    fn from(error: SourceControlProviderError) -> Self {
+        Self::Provider(Box::new(error))
+    }
+}
+
+impl From<Fault> for Failure {
+    fn from(fault: Fault) -> Self {
+        match fault {
+            Fault::Git(error) => Failure::Fail(error),
+            Fault::Provider(error) => provider_failure(*error),
+        }
+    }
+}
+
+impl Fault {
+    fn defect(&self) -> Value {
+        match self {
+            Self::Git(error) if error["_tag"] == "GitManagerError" => {
+                let message = format!(
+                    "Git manager failed in {}: {}",
+                    error["operation"].as_str().unwrap_or_default(),
+                    error["detail"].as_str().unwrap_or_default()
+                );
+                error_defect("GitManagerError", &message)
+            }
+            Self::Git(error) => defect(error),
+            Self::Provider(error) => match &error.cause {
+                Some(cause) => caused_by(
+                    error.tag(),
+                    &error.message(),
+                    defect(&Value::String(cause.clone())),
+                ),
+                None => error_defect(error.tag(), &error.message()),
+            },
+        }
+    }
+}
+
+fn manager_error(operation: &str, cwd: &str, detail: &str) -> Value {
+    json!({ "_tag": "GitManagerError", "operation": operation, "cwd": cwd, "detail": detail })
+}
+
+fn strings(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| (*value).to_owned()).collect()
+}
+
+fn canonicalize_existing_path(value: &str) -> String {
+    ortres_fs::read_file::node_realpath(value).unwrap_or_else(|_| value.to_owned())
+}
+
+/// The head repository's `owner/name`; `None` when the host did not name it.
+fn head_repository(pull_request: &ChangeRequest) -> Option<&str> {
+    let name = js_trim(
+        pull_request
+            .head_repository_name_with_owner
+            .as_ref()?
+            .as_deref()?,
+    );
+    (!name.is_empty()).then_some(name)
+}
+
+fn worktree_local_branch_name(
+    pull_request: &ChangeRequest,
+    local_branches: &HashSet<String>,
+) -> String {
+    if pull_request.is_cross_repository != Some(true) {
+        return pull_request.head_ref_name.clone();
+    }
+    let sanitized = sanitize_branch_fragment(&pull_request.head_ref_name);
+    let suffix = match js_trim(&sanitized) {
+        "" => "head",
+        suffix => suffix,
+    };
+    // Git cannot create a ref whose path is a parent or a child of an existing one.
+    let is_creatable = |name: &str| {
+        let below = format!("{name}/");
+        !name
+            .match_indices('/')
+            .any(|(index, _)| local_branches.contains(&name[..index]))
+            && !local_branches
+                .iter()
+                .any(|branch| branch.starts_with(&below))
+    };
+    let number = pull_request.number;
+    let preferred = format!("ortres/pr-{number}/{suffix}");
+    if is_creatable(&preferred) {
+        return preferred;
+    }
+    let flat = format!("ortres-pr-{number}-{}", suffix.replace('/', "-"));
+    let mut candidate = flat.clone();
+    let mut attempt = 1u64;
+    while !is_creatable(&candidate) {
+        attempt += 1;
+        candidate = format!("{flat}-{attempt}");
+    }
+    candidate
+}
+
+struct LocalRef {
+    name: String,
+    worktree_path: Option<String>,
+}
+
+/// What `materialize` and `configure_upstream` need of a repository the head lives in.
+struct ForkRemote {
+    name: String,
+}
+
+struct Invalidate<'a> {
+    inputs: &'a dyn PreparePullRequestInputs,
+    cwd: &'a str,
+}
+
+impl Drop for Invalidate<'_> {
+    fn drop(&mut self) {
+        self.inputs.invalidate_status(self.cwd);
+    }
+}
+
+struct Prepared {
+    branch: String,
+    worktree_path: Option<String>,
+    on_head: bool,
+}
+
+#[derive(Clone)]
+struct Request {
+    services: PreparePullRequestServices,
+    input: PreparePullRequestThreadInput,
+    pull_request: ChangeRequest,
+    /// `localPullRequestBranch`, set for a worktree only.
+    local_branch: String,
+    /// Read for a worktree only.
+    plan: PullRequestWorktreePlan,
+}
+
+impl Request {
+    fn git(&self) -> &HostGit {
+        &self.services.git
+    }
+
+    async fn read_remote_url(&self, cwd: &str, remote: &str) -> Result<Option<String>, Value> {
+        let key = format!("remote.{remote}.url");
+        let mut run = GitRun::new(
+            "GitManager.readRemoteUrl",
+            cwd,
+            strings(&["config", "--get-all", &key]),
+        );
+        run.allow_non_zero_exit = true;
+        // Git fetches from a remote's first URL.
+        let stdout = self.git().run(run).await?.stdout;
+        let first = js_trim(stdout.split('\n').next().unwrap_or_default());
+        Ok((!first.is_empty()).then(|| first.to_owned()))
+    }
+
+    /// The remote of the repository the head lives in, added when missing.
+    async fn fork_remote(&self, cwd: &str, repository: &str) -> Result<ForkRemote, Fault> {
+        let provider = self.services.providers.resolve(cwd).await?;
+        // `URL.parse(url)?.host`, which keeps a port.
+        let host = reqwest::Url::parse(&self.pull_request.url)
+            .ok()
+            .and_then(|url| {
+                let host = url.host_str().filter(|host| !host.is_empty())?;
+                Some(match url.port() {
+                    Some(port) => format!("{host}:{port}"),
+                    None => host.to_owned(),
+                })
+            });
+        let urls = provider
+            .get_repository_clone_urls(GetRepositoryCloneUrlsInput {
+                cwd: cwd.to_owned(),
+                context: None,
+                repository: repository.to_owned(),
+                host,
+            })
+            .await?;
+        let origin = self.read_remote_url(cwd, "origin").await?;
+        let url = if origin.as_deref().is_some_and(is_ssh_remote_url) {
+            urls.ssh_url
+        } else {
+            urls.url
+        };
+        let owner = self
+            .pull_request
+            .head_repository_owner_login
+            .as_ref()
+            .and_then(Option::as_deref)
+            .map(js_trim)
+            .filter(|owner| !owner.is_empty());
+        let preferred = owner
+            .or_else(|| {
+                repository
+                    .split('/')
+                    .next()
+                    .map(js_trim)
+                    .filter(|owner| !owner.is_empty())
+            })
+            .unwrap_or("fork");
+        let name = self.git().ensure_remote(cwd, preferred, &url).await?;
+        Ok(ForkRemote { name })
+    }
+
+    fn remote_branch(&self, cwd: &str, remote: &str) -> SourceControlGitRemoteBranch {
+        SourceControlGitRemoteBranch {
+            cwd: cwd.to_owned(),
+            remote_name: remote.to_owned(),
+            remote_branch: self.pull_request.head_ref_name.clone(),
+        }
+    }
+
+    async fn try_configure_upstream(&self, cwd: &str, branch: &str) -> Result<(), Fault> {
+        let remote = match head_repository(&self.pull_request) {
+            Some(repository) => self.fork_remote(cwd, repository).await?.name,
+            None if self.pull_request.is_cross_repository == Some(true) => return Ok(()),
+            None => self.git().resolve_primary_remote_name(cwd).await?,
+        };
+        let remote = self.remote_branch(cwd, &remote);
+        self.git().fetch_remote_tracking_branch(&remote).await?;
+        self.git().set_branch_upstream(&remote, branch).await?;
+        Ok(())
+    }
+
+    /// `configurePullRequestHeadUpstream`: best effort.
+    async fn configure_upstream(&self, cwd: &str, branch: &str) {
+        if let Err(cause) = self.try_configure_upstream(cwd, branch).await {
+            tracing::warn!(
+                cwd,
+                local_branch = branch,
+                head_branch = %self.pull_request.head_ref_name,
+                cause = %cause.defect(),
+                "GitManager.configurePullRequestHeadUpstream failed"
+            );
+        }
+    }
+
+    async fn change_request_head_ref(&self, cwd: &str) -> Result<String, Fault> {
+        let provider = self.services.providers.resolve(cwd).await?;
+        let number = i64::try_from(self.pull_request.number).unwrap_or(-1);
+        change_request_head_ref(provider.kind(), number).ok_or_else(|| {
+            Fault::Git(manager_error(
+                "changeRequestHeadRef",
+                cwd,
+                "This host publishes no ref for a change request's head.",
+            ))
+        })
+    }
+
+    async fn fetch_head_into_branch(&self, cwd: &str) -> Result<(), Fault> {
+        let git_ref = self.change_request_head_ref(cwd).await?;
+        self.git()
+            .fetch_ref_into_branch(cwd, &git_ref, &self.local_branch)
+            .await?;
+        Ok(())
+    }
+
+    async fn try_materialize(&self) -> Result<(), Fault> {
+        let cwd = self.input.cwd.as_str();
+        if let Some(repository) = head_repository(&self.pull_request) {
+            let remote = self.fork_remote(cwd, repository).await?.name;
+            let remote = self.remote_branch(cwd, &remote);
+            self.git()
+                .fetch_remote_branch(&remote, &self.local_branch)
+                .await?;
+            self.git()
+                .set_branch_upstream(&remote, &self.local_branch)
+                .await?;
+            return Ok(());
+        }
+        let Err(cause) = self.fetch_head_into_branch(cwd).await else {
+            return Ok(());
+        };
+        // Only an open pull request of the primary remote's own repository: a host can resolve a
+        // number from another one, and a closed one's branch may have moved on.
+        if self.pull_request.is_cross_repository == Some(true) || self.pull_request.state != "open"
+        {
+            return Err(cause);
+        }
+        let name = self.git().resolve_primary_remote_name(cwd).await?;
+        let url = self.read_remote_url(cwd, &name).await?;
+        let definitions = &self.services.definitions;
+        let key = definitions
+            .parse_change_request_url(&self.pull_request.url)
+            .map(|parsed| definitions.repository_key_from_remote(&parsed.link.repository_url));
+        let same = url.zip(key).is_some_and(|(url, key)| {
+            definitions.canonical_repository_key(&key)
+                == definitions
+                    .canonical_repository_key(&definitions.repository_key_from_remote(&url))
+        });
+        if !same {
+            return Err(cause);
+        }
+        self.git()
+            .fetch_remote_branch(&self.remote_branch(cwd, &name), &self.local_branch)
+            .await?;
+        Ok(())
+    }
+
+    /// `materializePullRequestHeadBranch`.
+    async fn materialize(&self) -> Result<(), Fault> {
+        let Err(primary) = self.try_materialize().await else {
+            return Ok(());
+        };
+        if self.fetch_head_into_branch(&self.input.cwd).await.is_ok() {
+            return Ok(());
+        }
+        let message = format!(
+            "Repository-head and pull-request-ref fetches both failed for pull request #{}.",
+            self.pull_request.number
+        );
+        Err(Fault::Git(json!({
+            "_tag": "GitPullRequestMaterializationError",
+            "cwd": self.input.cwd,
+            "pullRequestNumber": self.pull_request.number,
+            "headRepository": head_repository(&self.pull_request),
+            "headBranch": trim_ascii(&self.pull_request.head_ref_name),
+            "localBranch": trim_ascii(&self.local_branch),
+            "cause": caused_by("AggregateError", &message, primary.defect()),
+        })))
+    }
+
+    /// The branch and upstream of `statusDetails`, which fails where Git's index is locked.
+    async fn status_details(&self, cwd: &str) -> Result<(Option<String>, Option<String>), Value> {
+        self.services.inputs.refresh_status_upstream(cwd).await;
+        let mut index = GitRun::new(
+            "GitVcsDriver.statusDetails.indexPath",
+            cwd,
+            strings(&["rev-parse", "--git-path", "index"]),
+        );
+        index.allow_non_zero_exit = true;
+        index.env = vec![("LANGUAGE".to_owned(), "C".to_owned())];
+        let index = self.git().run(index).await?;
+        if index.exit_code != Some(0) && index.stderr.contains("not a git repository") {
+            return Ok((None, None));
+        }
+        let index_path = index.stdout.trim_end_matches(['\r', '\n']);
+        if index.exit_code == Some(0) && Path::new(cwd).join(format!("{index_path}.lock")).exists()
+        {
+            let mut error = context_error(
+                "GitVcsDriver.statusDetails.indexPath",
+                cwd,
+                &[],
+                "Git index is locked. Status will resume when the index lock is removed.",
+            );
+            if let Some(error) = error.as_object_mut() {
+                error.remove("argumentCount");
+            }
+            return Err(error);
+        }
+        let args = strings(&["status", "--porcelain=2", "--branch"]);
+        let mut status = GitRun::new("GitVcsDriver.statusDetails.status", cwd, args.clone());
+        status.allow_non_zero_exit = true;
+        status.env = vec![("LANGUAGE".to_owned(), "C".to_owned())];
+        status.max_output = 16 * 1024 * 1024;
+        let status = self.git().run(status).await?;
+        if status.exit_code != Some(0) {
+            if status.stderr.contains("not a git repository") {
+                return Ok((None, None));
+            }
+            return Err(exit_error(
+                "GitVcsDriver.statusDetails.status",
+                cwd,
+                &args,
+                status.exit_code,
+                &status.stdout,
+                &status.stderr,
+                Some("Git status failed."),
+            ));
+        }
+        let (mut branch, mut upstream) = (None, None);
+        let (mut upstream_exists, mut unborn) = (false, false);
+        for line in status.stdout.lines() {
+            if line == "# branch.oid (initial)" {
+                unborn = true;
+            } else if let Some(head) = line.strip_prefix("# branch.head ") {
+                let head = trim_ascii(head);
+                branch = (head != "(detached)" && head != "(unknown)").then(|| head.to_owned());
+            } else if let Some(name) = line.strip_prefix("# branch.upstream ") {
+                let name = trim_ascii(name);
+                upstream = (!name.is_empty()).then(|| name.to_owned());
+            } else if line.starts_with("# branch.ab ") {
+                upstream_exists = true;
+            }
+        }
+        // Git still names an upstream that is gone.
+        if !upstream_exists && !unborn {
+            upstream = None;
+        }
+        Ok((branch, upstream))
+    }
+
+    async fn ensure_no_tracked_changes(&self) -> Result<(), Value> {
+        let cwd = self.input.cwd.as_str();
+        let run = GitRun::new(
+            "GitManager.preparePullRequestThread.trackedChanges",
+            cwd,
+            strings(&["status", "--porcelain", "--untracked-files=no"]),
+        );
+        if js_trim(&self.git().run(run).await?.stdout).is_empty() {
+            return Ok(());
+        }
+        let number = self.pull_request.number;
+        Err(manager_error(
+            OPERATION,
+            cwd,
+            &format!(
+                "This repository has uncommitted changes. Commit or stash them before checking out pull request #{number} here, or check it out in its own folder."
+            ),
+        ))
+    }
+
+    /// Some hosts only switch branches on checkout, so the branch is then moved without loss.
+    async fn move_to_head(&self) -> bool {
+        let cwd = self.input.cwd.as_str();
+        let Some(head) = self.pull_request.head_sha.as_deref().filter(|head| {
+            HEAD_SHA
+                .as_ref()
+                .is_some_and(|pattern| pattern.is_match(head))
+        }) else {
+            return false;
+        };
+        let Ok(commit) = self.git().resolve_commit(cwd, head).await else {
+            return false;
+        };
+        self.git()
+            .refresh_checked_out_branch(cwd, &commit, None)
+            .await
+            .is_ok_and(|refreshed| refreshed.on_target)
+    }
+
+    async fn local_checkout(&self) -> Result<Prepared, Failure> {
+        let cwd = self.input.cwd.as_str();
+        self.ensure_no_tracked_changes().await.map_err(Fault::Git)?;
+        let provider = (self.services.providers.resolve(cwd).await).map_err(Fault::from)?;
+        provider
+            .checkout_change_request(CheckoutChangeRequestInput {
+                cwd: cwd.to_owned(),
+                context: None,
+                reference: normalize_pull_request_reference(&self.input.reference).to_owned(),
+                force: None,
+            })
+            .await
+            .map_err(Fault::from)?;
+        let (branch, _) = self.status_details(cwd).await.map_err(Fault::Git)?;
+        let branch = branch.unwrap_or_else(|| self.pull_request.head_ref_name.clone());
+        self.configure_upstream(cwd, &branch).await;
+        Ok(Prepared {
+            branch,
+            worktree_path: None,
+            on_head: self.move_to_head().await,
+        })
+    }
+
+    async fn configure_worktree_upstream(&self, worktree_path: &str) -> Result<(), Value> {
+        let (branch, _) = self.status_details(worktree_path).await?;
+        let branch = branch.unwrap_or_else(|| self.pull_request.head_ref_name.clone());
+        self.configure_upstream(worktree_path, &branch).await;
+        Ok(())
+    }
+
+    async fn run_setup_script(&self, worktree_path: &str) {
+        let Some(thread_id) = self.input.thread_id.as_deref() else {
+            return;
+        };
+        let ran = self
+            .services
+            .inputs
+            .run_for_thread(thread_id, &self.input.cwd, worktree_path);
+        if let Err(cause) = ran.await {
+            tracing::warn!(
+                thread_id,
+                worktree_path,
+                cause,
+                "GitManager.preparePullRequestThread setup script failed"
+            );
+        }
+    }
+
+    async fn reused_head(&self, worktree_path: &str) -> Result<String, Fault> {
+        let fetched = async {
+            let git_ref = self.change_request_head_ref(worktree_path).await?;
+            let commit = self.git().fetch_ref_commit(worktree_path, &git_ref).await?;
+            Ok::<_, Fault>(commit)
+        };
+        if let Ok(commit) = fetched.await {
+            return Ok(commit);
+        }
+        // Without a head ref, the remote-tracking branch, only where it is the head branch's own
+        // and not whatever the checkout was cut from.
+        let (_, upstream) = self.status_details(worktree_path).await?;
+        let own = format!("/{}", self.pull_request.head_ref_name);
+        match upstream.filter(|upstream| upstream.ends_with(&own)) {
+            Some(upstream) => Ok(self.git().resolve_commit(worktree_path, &upstream).await?),
+            None => Err(Fault::Git(manager_error(
+                OPERATION,
+                worktree_path,
+                "The pull request head could not be resolved for this checkout.",
+            ))),
+        }
+    }
+
+    /// Git refuses to move a checked-out branch, so a reused checkout is moved from inside it.
+    async fn reuse_worktree(
+        &self,
+        worktree_path: String,
+        checked_out: &str,
+    ) -> Result<Prepared, Failure> {
+        let prepared = |on_head| Prepared {
+            branch: self.local_branch.clone(),
+            worktree_path: Some(worktree_path.clone()),
+            on_head,
+        };
+        // A bare-name match may be an unrelated branch of the user's: left as it is.
+        if checked_out != self.local_branch {
+            return Ok(prepared(false));
+        }
+        // Read before the forced fetch, to tell a rewritten head from local commits.
+        let upstream_before = self
+            .git()
+            .resolve_commit(&worktree_path, "@{upstream}")
+            .await
+            .ok();
+        self.configure_worktree_upstream(&worktree_path)
+            .await
+            .map_err(Fault::Git)?;
+        let refreshed = async {
+            let target = self.reused_head(&worktree_path).await?;
+            let refreshed = self
+                .git()
+                .refresh_checked_out_branch(&worktree_path, &target, upstream_before.as_deref())
+                .await?;
+            Ok::<_, Fault>(refreshed)
+        };
+        let (moved, on_target) = match refreshed.await {
+            Ok(refreshed) => (refreshed.moved, refreshed.on_target),
+            Err(cause) => {
+                tracing::warn!(
+                    worktree_path,
+                    local_branch = %self.local_branch,
+                    cause = %cause.defect(),
+                    "GitManager.preparePullRequestThread reused worktree refresh failed"
+                );
+                (false, false)
+            }
+        };
+        // The script can disturb other threads there, so only after a move.
+        if moved {
+            self.run_setup_script(&worktree_path).await;
+        }
+        Ok(prepared(on_target))
+    }
+
+    async fn find_local_head_branch(&self, root: &str) -> Result<Option<LocalRef>, Failure> {
+        let mut names = vec![self.local_branch.as_str()];
+        if self.pull_request.head_ref_name != self.local_branch {
+            names.push(&self.pull_request.head_ref_name);
+        }
+        for name in names {
+            let mut cursor = None::<u64>;
+            loop {
+                let mut payload =
+                    json!({ "cwd": self.input.cwd, "refKind": "local", "query": name });
+                if let Some(cursor) = cursor {
+                    payload["cursor"] = json!(cursor);
+                }
+                let listed = crate::list_refs::answer(self.git().executable(), &payload).await;
+                let Some(Ok(listed)) = listed else {
+                    return Err(hand_back_because(HandBack::Unsupported));
+                };
+                for branch in listed["refs"].as_array().into_iter().flatten() {
+                    if branch["name"] != name {
+                        continue;
+                    }
+                    let worktree_path = branch["worktreePath"].as_str();
+                    let elsewhere =
+                        worktree_path.is_some_and(|path| canonicalize_existing_path(path) != root);
+                    if name == self.local_branch || elsewhere {
+                        return Ok(Some(LocalRef {
+                            name: name.to_owned(),
+                            worktree_path: worktree_path.map(str::to_owned),
+                        }));
+                    }
+                }
+                cursor = listed["nextCursor"].as_u64();
+                if cursor.is_none() {
+                    break;
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// The found branch's checkout: reused elsewhere, refused in the main repository.
+    async fn answer_for_checkout(
+        &self,
+        branch: Option<&LocalRef>,
+        root: &str,
+    ) -> Result<Option<Prepared>, Failure> {
+        let Some((name, path)) =
+            branch.and_then(|branch| Some((&branch.name, branch.worktree_path.as_ref()?)))
+        else {
+            return Ok(None);
+        };
+        if canonicalize_existing_path(path) == root {
+            return Err(
+                Fault::Git(manager_error(OPERATION, &self.input.cwd, CHECKED_OUT_HERE)).into(),
+            );
+        }
+        self.reuse_worktree(path.clone(), name).await.map(Some)
+    }
+
+    async fn create_worktree<C, F>(&self, claim: Option<C>) -> Result<(String, String), Failure>
+    where
+        C: FnOnce(String) -> F + Send,
+        F: Future<Output = ()> + Send,
+    {
+        let cwd = self.input.cwd.as_str();
+        let plan = &self.plan;
+        let input = CreateWorktreeInput {
+            cwd,
+            ref_name: &self.local_branch,
+            new_ref_name: None,
+            base_ref_name: None,
+            path: None,
+        };
+        let options = CreateWorktreeOptions {
+            worktrees_directory: &plan.worktrees_directory,
+            default_worktrees_dir: &plan.default_worktrees_dir,
+            home: &plan.home,
+            submodules: plan.submodules.as_deref(),
+            fast_checkout: plan.fast_checkout,
+            on_checked_out: None,
+        };
+        let lock = self.git().config_lock(cwd);
+        let created =
+            create_worktree_claimed(self.git().executable(), input, options, &lock, claim)
+                .await
+                .map_err(crate::vcs_write::failure)?;
+        let text = |key: &str| {
+            created["worktree"][key]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        Ok((text("path"), text("refName")))
+    }
+
+    async fn try_refresh_new_worktree(&self, cwd: &str) -> Result<bool, Fault> {
+        let git = self.git();
+        let upstream_before = git.resolve_commit(cwd, "@{upstream}").await.ok();
+        self.configure_upstream(cwd, &self.local_branch).await;
+        let head_sha = self.pull_request.head_sha.as_deref();
+        let fetched = async {
+            let git_ref = self.change_request_head_ref(cwd).await?;
+            let commit = git.fetch_ref_commit(cwd, &git_ref).await?;
+            Ok::<_, Fault>(commit)
+        };
+        let target = match fetched.await {
+            Ok(commit) if head_sha.is_none_or(|head| head == commit) => commit,
+            _ => {
+                let commit = git.resolve_commit(cwd, "@{upstream}").await?;
+                if Some(commit.as_str()) != head_sha {
+                    return Err(Fault::Git(manager_error(
+                        OPERATION,
+                        cwd,
+                        "The configured upstream does not match the pull request head.",
+                    )));
+                }
+                commit
+            }
+        };
+        let head = git.resolve_commit(cwd, "HEAD").await?;
+        // A head that was ever published loses nothing when reset.
+        let contained = self
+            .published_lines(cwd, &["for-each-ref", "--contains", &head, "refs/remotes"])
+            .await?;
+        let published = !contained.is_empty()
+            || self
+                .published_lines(
+                    cwd,
+                    &["log", "--walk-reflogs", "--format=%H", "@{upstream}"],
+                )
+                .await?
+                .contains(&head);
+        let reset_when = if published {
+            Some(head.as_str())
+        } else {
+            upstream_before.as_deref()
+        };
+        let refreshed = git
+            .refresh_checked_out_branch(cwd, &target, reset_when)
+            .await?;
+        Ok(refreshed.on_target)
+    }
+
+    async fn published_lines(&self, cwd: &str, args: &[&str]) -> Result<Vec<String>, Value> {
+        let mut run = GitRun::new(
+            "GitManager.preparePullRequestThread.publishedHead",
+            cwd,
+            strings(args),
+        );
+        run.allow_non_zero_exit = true;
+        run.timeout = Some(Duration::from_secs(5));
+        let result = self.git().run(run).await?;
+        if result.exit_code != Some(0) {
+            return Ok(Vec::new());
+        }
+        Ok(result
+            .stdout
+            .split('\n')
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    async fn refresh_new_worktree(&self, cwd: &str) -> bool {
+        self.try_refresh_new_worktree(cwd)
+            .await
+            .unwrap_or_else(|cause| {
+                tracing::warn!(
+                    local_branch = %self.local_branch,
+                    cause = %cause.defect(),
+                    "GitManager.preparePullRequestThread existing branch refresh failed"
+                );
+                false
+            })
+    }
+
+    async fn local_branches(&self) -> Result<HashSet<String>, Value> {
+        if self.pull_request.is_cross_repository != Some(true) {
+            return Ok(HashSet::new());
+        }
+        let mut run = GitRun::new(
+            "GitManager.preparePullRequestThread.localBranches",
+            &self.input.cwd,
+            strings(&["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"]),
+        );
+        run.timeout = Some(Duration::from_secs(5));
+        let stdout = self.git().run(run).await?.stdout;
+        Ok(stdout
+            .split('\n')
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    async fn worktree_checkout(mut self, root: &str) -> Result<Prepared, Failure> {
+        let local_branches = self.local_branches().await.map_err(Fault::Git)?;
+        self.local_branch = worktree_local_branch_name(&self.pull_request, &local_branches);
+
+        let existing = self.find_local_head_branch(root).await?;
+        if let Some(prepared) = self.answer_for_checkout(existing.as_ref(), root).await? {
+            return Ok(prepared);
+        }
+        // Materializing would force an existing branch onto the head.
+        if existing.is_some() {
+            let on_head = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let (request, told) = (self.clone(), Arc::clone(&on_head));
+            // Uninterruptible in Node: a request that goes away lets the refresh finish.
+            let claim = move |path: String| async move {
+                let refresh = outlive(interactively(async move {
+                    let on_head = request.refresh_new_worktree(&path).await;
+                    told.store(on_head, std::sync::atomic::Ordering::SeqCst);
+                }));
+                if let Err(cause) = refresh.await {
+                    tracing::warn!(%cause, "the new worktree's refresh stopped");
+                }
+            };
+            let (path, branch) = self.create_worktree(Some(claim)).await?;
+            self.run_setup_script(&path).await;
+            return Ok(Prepared {
+                branch,
+                worktree_path: Some(path),
+                on_head: on_head.load(std::sync::atomic::Ordering::SeqCst),
+            });
+        }
+
+        self.materialize().await?;
+        let fetched = self.find_local_head_branch(root).await?;
+        if let Some(prepared) = self.answer_for_checkout(fetched.as_ref(), root).await? {
+            return Ok(prepared);
+        }
+        let unclaimed = None::<fn(String) -> std::future::Ready<()>>;
+        let (path, branch) = self.create_worktree(unclaimed).await?;
+        self.configure_worktree_upstream(&path)
+            .await
+            .map_err(Fault::Git)?;
+        self.run_setup_script(&path).await;
+        Ok(Prepared {
+            branch,
+            worktree_path: Some(path),
+            on_head: true,
+        })
+    }
+}
+
+/// `GitManager.preparePullRequestThread`.
+async fn prepare(
+    services: &PreparePullRequestServices,
+    input: PreparePullRequestThreadInput,
+) -> Result<Value, Failure> {
+    let cwd = input.cwd.clone();
+    let _invalidate = Invalidate {
+        inputs: services.inputs.as_ref(),
+        cwd: &cwd,
+    };
+    let root = canonicalize_existing_path(&cwd);
+    let handle = (services.providers.resolve_handle(&cwd, None).await).map_err(provider_failure)?;
+    // As `git.resolvePullRequest`: only what Node remembers of an unclaimed server is current.
+    if (handle.context.as_ref()).is_some_and(|context| context.provider.kind == "unknown") {
+        return Err(hand_back_because(HandBack::Unsupported));
+    }
+    // Asked before anything is written, so Node can still answer the whole request.
+    let mut plan = PullRequestWorktreePlan::default();
+    if !input.local {
+        plan = services
+            .inputs
+            .worktree_creation_options(&cwd, input.thread_id.as_deref())
+            .await;
+        if !ortres_fs::read_file::is_plain_root(&cwd)
+            || has_project_vcs_config(&cwd)
+            || (plan.fast_checkout && cfg!(target_os = "macos"))
+        {
+            return Err(hand_back_because(HandBack::Unsupported));
+        }
+    }
+    let pull_request = handle
+        .provider
+        .get_change_request(GetChangeRequestInput {
+            cwd: cwd.clone(),
+            context: None,
+            reference: normalize_pull_request_reference(&input.reference).to_owned(),
+        })
+        .await
+        .map_err(provider_failure)?;
+    let resolved = to_resolved_pull_request(&pull_request);
+    let url = pull_request.url.clone();
+    let request = Request {
+        services: services.clone(),
+        input,
+        pull_request,
+        local_branch: String::new(),
+        plan,
+    };
+    let prepared = if request.input.local {
+        request.local_checkout().await?
+    } else {
+        request.worktree_checkout(&root).await?
+    };
+    let key = format!("branch.{}.t3-pull-request", prepared.branch);
+    if let Err(cause) = services.git.write_config_value(&cwd, &key, &url).await {
+        tracing::warn!(
+            branch = %prepared.branch,
+            cause = %defect(&cause),
+            "GitManager.preparePullRequestThread could not mark the branch"
+        );
+    }
+    Ok(json!({
+        "pullRequest": resolved,
+        "branch": trim_ascii(&prepared.branch),
+        "worktreePath": prepared.worktree_path,
+        "isOnPullRequestHead": prepared.on_head,
+    }))
+}
+
+/// `git.preparePullRequestThread`.
+pub async fn prepare_pull_request_thread(
+    services: &PreparePullRequestServices,
+    input: PreparePullRequestThreadInput,
+) -> Result<Value, Failure> {
+    let services = services.clone();
+    // A caller who goes away does not stop it: Git or a host's CLI killed half way leaves a
+    // locked worktree, an index.lock or a half-written tree, and frees the lease too early.
+    outlive(async move { run(&services, input).await })
+        .await
+        .unwrap_or_else(|error| {
+            let message = error.to_string();
+            Err(Failure::Die(error_defect("Error", &message)))
+        })
+}
+
+async fn run(
+    services: &PreparePullRequestServices,
+    input: PreparePullRequestThreadInput,
+) -> Result<Value, Failure> {
+    let cwd = input.cwd.clone();
+    if input.local {
+        services
+            .inputs
+            .assert_checkout_idle(WORKFLOW_OPERATION, &cwd)
+            .await?;
+    }
+    unresolved_repository(&services.vcs, &cwd)
+        .await
+        .map_err(|failure| match failure {
+            Failure::Fail(cause) => {
+                let mut error = manager_error(
+                    WORKFLOW_OPERATION,
+                    &cwd,
+                    "Failed to resolve the VCS driver for this Git workflow.",
+                );
+                error["cause"] = cause;
+                Failure::Fail(error)
+            }
+            other => other,
+        })?;
+    let _lease = match input.local {
+        true => Some(services.inputs.with_checkout_lease(&cwd).await?),
+        false => None,
+    };
+    let result = interactively(Box::pin(prepare(services, input))).await?;
+    services.inputs.refresh_git_status(&cwd).await;
+    Ok(result)
+}
+
+#[cfg(test)]
+#[path = "git_prepare_pull_request_thread_tests.rs"]
+mod tests;
