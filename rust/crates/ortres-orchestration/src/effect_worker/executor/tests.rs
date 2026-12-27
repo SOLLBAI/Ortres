@@ -15,7 +15,7 @@ use crate::checkpoint_rollback_service::service::GIT_INDEX_LOCKED_DETAIL;
 use crate::effect_outbox::OrchestrationEffectStatusV2;
 use crate::effect_worker::StartedAttempt;
 use crate::effect_worker::test_support::{FakeSettings, FakeThreads, Recovered, records};
-use crate::provider_adapter_registry::ProviderAdapterRegistryV2Error;
+use crate::orchestrator::world::services::WorldAdapters;
 use crate::provider_session_manager::{
     ForgetLoadedProviderThreadInput, OpenProviderSessionInput, ProviderSessionManagerV2Error,
     ProviderSessionManagerV2Result, ReleaseProviderSessionInput, ReleaseUnlessBusyInput,
@@ -69,6 +69,7 @@ type Rollback = dyn Fn() -> Result<(), RollbackFailure> + Send + Sync;
 struct RecordedThreads {
     inner: Arc<FakeThreads>,
     events: Events,
+    inputs: Events,
 }
 
 impl EffectThreads for RecordedThreads {
@@ -103,6 +104,7 @@ impl EffectThreads for RecordedThreads {
         command_id: &'a str,
         reason: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), ThreadCallError>> {
+        (self.inputs).push(format!("stop {thread_id} {command_id} {reason:?}"));
         self.inner
             .stop_delegated_tasks(thread_id, command_id, reason)
     }
@@ -110,6 +112,7 @@ impl EffectThreads for RecordedThreads {
 
 struct Control {
     events: Events,
+    inputs: Events,
     interrupt: Box<Interrupt>,
     steer: Box<Controlling>,
     await_terminal: Box<Controlling>,
@@ -127,23 +130,26 @@ impl ProviderTurnControlServiceV2Shape for Control {
 
     fn steer(
         &self,
-        _input: ProviderTurnSteerInput,
+        input: ProviderTurnSteerInput,
     ) -> BoxFuture<'_, Result<(), ProviderTurnControlError>> {
+        self.inputs.push(format!("{input:?}"));
         let steered = (self.steer)();
         Box::pin(async move { steered })
     }
 
     fn apply_model_selection(
         &self,
-        _input: ApplyModelSelectionInput,
+        input: ApplyModelSelectionInput,
     ) -> BoxFuture<'_, Result<(), ProviderTurnApplyError>> {
+        self.inputs.push(format!("{input:?}"));
         Box::pin(async { Ok(()) })
     }
 
     fn apply_thread_title(
         &self,
-        _input: ApplyThreadTitleInput,
+        input: ApplyThreadTitleInput,
     ) -> BoxFuture<'_, Result<(), ProviderTurnApplyError>> {
+        self.inputs.push(format!("{input:?}"));
         Box::pin(async { Ok(()) })
     }
 
@@ -151,6 +157,7 @@ impl ProviderTurnControlServiceV2Shape for Control {
         &self,
         input: InterruptAndAwaitTerminalInput,
     ) -> BoxFuture<'_, Result<(), ProviderTurnControlError>> {
+        self.inputs.push(format!("{input:?}"));
         self.events
             .push(match input.replacement_provider_session_id {
                 Some(replacement) => format!("interrupt:{replacement}"),
@@ -163,6 +170,7 @@ impl ProviderTurnControlServiceV2Shape for Control {
 
 struct Sessions {
     events: Events,
+    inputs: Events,
     detach: Box<Detach>,
 }
 
@@ -213,9 +221,7 @@ impl ProviderSessionManagerV2Shape for Sessions {
         &self,
         input: DetachProviderSessionInput,
     ) -> BoxFuture<'static, ProviderSessionManagerV2Result<()>> {
-        assert_eq!(input.thread_id, THREAD);
-        assert_eq!(input.provider_session_id, OLD_SESSION);
-        assert_eq!(input.revoke_mcp_credential, None);
+        self.inputs.push(format!("{input:?}"));
         self.events
             .push(format!("detach:{}", input.detail.unwrap_or_default()));
         let detached = (self.detach)();
@@ -242,12 +248,14 @@ impl ProviderSessionManagerV2Shape for Sessions {
 
 struct Starts {
     events: Events,
+    inputs: Events,
     start: Box<Start>,
     fail: Box<FailStarting>,
 }
 
 impl EffectTurnStarts for Starts {
-    fn start(&self, _input: StartRunInput) -> BoxFuture<'_, Result<(), StartRunExit>> {
+    fn start(&self, input: StartRunInput) -> BoxFuture<'_, Result<(), StartRunExit>> {
+        self.inputs.push(format!("{input:?}"));
         self.events.push("start");
         let started = (self.start)();
         Box::pin(async move { started })
@@ -268,22 +276,30 @@ impl EffectTurnStarts for Starts {
     }
 }
 
-struct Requests(Box<Respond>);
+struct Requests {
+    inputs: Events,
+    respond: Box<Respond>,
+}
 
 impl RuntimeRequestServiceV2Shape for Requests {
     fn respond(
         &self,
-        _input: RuntimeRequestRespondInput,
+        input: RuntimeRequestRespondInput,
     ) -> BoxFuture<'_, Result<(), RuntimeRequestResponseExecutionError>> {
-        (self.0)()
+        self.inputs.push(format!("{input:?}"));
+        (self.respond)()
     }
 }
 
-struct Rollbacks(Box<Rollback>);
+struct Rollbacks {
+    inputs: Events,
+    rollback: Box<Rollback>,
+}
 
 impl EffectRollbacks for Rollbacks {
-    fn execute(&self, _input: RollbackInput) -> BoxFuture<'_, Result<(), RollbackFailure>> {
-        let rolled_back = (self.0)();
+    fn execute(&self, input: RollbackInput) -> BoxFuture<'_, Result<(), RollbackFailure>> {
+        self.inputs.push(format!("{input:?}"));
+        let rolled_back = (self.rollback)();
         Box::pin(async move { rolled_back })
     }
 }
@@ -303,54 +319,40 @@ impl EffectAttachments for Attachments {
     }
 }
 
-struct Unused;
-
-impl ProviderAdapterRegistryV2 for Unused {
-    fn get(
-        &self,
-        instance_id: &str,
-    ) -> BoxFuture<
-        'static,
-        Result<
-            Arc<dyn ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2>,
-            ProviderAdapterRegistryV2Error,
-        >,
-    > {
-        let instance_id = instance_id.to_owned();
-        Box::pin(async move { Err(ProviderAdapterRegistryV2Error::Lookup { instance_id }) })
-    }
-
-    fn list(&self) -> BoxFuture<'static, Vec<String>> {
-        Box::pin(async { Vec::new() })
-    }
-}
-
-impl EffectNativeThreads for Unused {
+impl EffectNativeThreads for Events {
     fn delete_native_thread<'a>(
         &'a self,
-        _provider_instance_id: &'a str,
-        _native_thread_id: &'a str,
+        provider_instance_id: &'a str,
+        native_thread_id: &'a str,
     ) -> BoxFuture<'a, Result<(), RunExecutionCause>> {
-        panic!("unused deleteNativeThread")
-    }
-}
-
-impl EffectRunFinalization for Unused {
-    fn finalize(
-        &self,
-        _input: CaptureExecuteInput,
-    ) -> BoxFuture<'_, Result<(), RunFinalizationError>> {
+        self.push(format!("delete {provider_instance_id} {native_thread_id}"));
         Box::pin(async { Ok(()) })
     }
 }
 
-impl EffectThreadTitles for Unused {
+impl EffectRunFinalization for Events {
+    fn finalize(
+        &self,
+        input: CaptureExecuteInput,
+    ) -> BoxFuture<'_, Result<(), RunFinalizationError>> {
+        let CaptureExecuteInput {
+            thread_id,
+            run_id,
+            scope_id,
+        } = input;
+        self.push(format!("finalize {thread_id} {run_id} {scope_id}"));
+        Box::pin(async { Ok(()) })
+    }
+}
+
+impl EffectThreadTitles for Events {
     fn execute<'a>(
         &'a self,
-        _thread_id: &'a str,
-        _request_id: &'a str,
-        _kind: &'a Value,
+        thread_id: &'a str,
+        request_id: &'a str,
+        kind: &'a Value,
     ) -> BoxFuture<'a, Result<(), RunExecutionCause>> {
+        self.push(format!("title {thread_id} {request_id} {kind}"));
         Box::pin(async { Ok(()) })
     }
 }
@@ -358,6 +360,8 @@ impl EffectThreadTitles for Unused {
 /// `layerExecutorFor`: a case changes the fields it needs, then builds the executor.
 struct Fixture {
     events: Events,
+    /// Every input that a service was called with.
+    inputs: Events,
     threads: Arc<FakeThreads>,
     settings: FakeSettings,
     interrupt: Box<Interrupt>,
@@ -376,6 +380,7 @@ impl Fixture {
     fn new() -> Self {
         Self {
             events: Events::default(),
+            inputs: Events::default(),
             threads: Arc::new(FakeThreads::of(records(&json!({})))),
             settings: FakeSettings::of(json!({})),
             interrupt: Box::new(|_: &ProviderTurnInterruptInput| Ok(None)),
@@ -392,39 +397,49 @@ impl Fixture {
     }
 
     fn executor(self) -> OrchestrationEffectExecutorV2 {
-        let events = self.events;
+        let (events, inputs) = (self.events, self.inputs);
         layer_executor(EffectExecutorServices {
             threads: Arc::new(RecordedThreads {
                 inner: self.threads,
                 events: events.clone(),
+                inputs: inputs.clone(),
             }),
             settings: Arc::new(self.settings),
-            provider_adapters: Arc::new(Unused),
-            native_threads: Arc::new(Unused),
+            provider_adapters: Arc::new(WorldAdapters),
+            native_threads: Arc::new(inputs.clone()),
             provider_sessions: Arc::new(Sessions {
                 events: events.clone(),
+                inputs: inputs.clone(),
                 detach: self.detach,
             }),
             provider_turn_control: Arc::new(Control {
                 events: events.clone(),
+                inputs: inputs.clone(),
                 interrupt: self.interrupt,
                 steer: self.steer,
                 await_terminal: self.await_terminal,
             }),
             provider_turn_start: Arc::new(Starts {
                 events: events.clone(),
+                inputs: inputs.clone(),
                 start: self.start,
                 fail: self.fail_starting,
             }),
-            runtime_requests: Arc::new(Requests(self.respond)),
-            checkpoint_rollback: Arc::new(Rollbacks(self.rollback)),
-            run_finalization: Arc::new(Unused),
+            runtime_requests: Arc::new(Requests {
+                inputs: inputs.clone(),
+                respond: self.respond,
+            }),
+            checkpoint_rollback: Arc::new(Rollbacks {
+                inputs: inputs.clone(),
+                rollback: self.rollback,
+            }),
+            run_finalization: Arc::new(inputs.clone()),
             resource_cleanup: self.resource_cleanup,
             attachments: Arc::new(Attachments {
                 events,
                 referenced: self.referenced,
             }),
-            thread_titles: Arc::new(Unused),
+            thread_titles: Arc::new(inputs),
             now: Arc::new(|| NOW),
         })
     }
@@ -552,6 +567,7 @@ async fn reports_a_rollback_blocked_only_after_the_last_attempt() {
         let mut fixture = Fixture::new();
         fixture.rollback = Box::new(move || Err(restore_failure(detail)));
         let threads = fixture.threads.clone();
+        let inputs = fixture.inputs.clone();
         let executor = fixture.executor();
         let rollback = effect(Request::ProviderThreadRollback {
             restore_files: Some(true),
@@ -565,6 +581,16 @@ async fn reports_a_rollback_blocked_only_after_the_last_attempt() {
         );
         assert!(threads.commands().is_empty(), "{name}");
         assert!(executor.execute(rollback, false).await.is_err(), "{name}");
+        let input = RollbackInput {
+            thread_id: THREAD.to_owned(),
+            provider_thread_id: PROVIDER_THREAD.to_owned(),
+            checkpoint_id: "checkpoint:effect-worker-rollback".to_owned(),
+            scope_id: "checkpoint-scope:effect-worker-rollback".to_owned(),
+            restore_files: Some(true),
+            request_id: Some("command:executor".to_owned()),
+        };
+        let input = format!("{input:?}");
+        assert_eq!(inputs.list(), [input.clone(), input], "{name}");
         assert_eq!(
             threads.commands(),
             [json!({
@@ -587,6 +613,30 @@ fn respond_request() -> Request {
         feedback: None,
         answers: Some(json!({ "next": "Ship it" })),
     }
+}
+
+#[tokio::test]
+async fn answers_a_request_with_all_that_the_effect_carries() {
+    let fixture = Fixture::new();
+    let inputs = fixture.inputs.clone();
+    let executor = fixture.executor();
+    let request = Request::RuntimeRequestRespond {
+        provider_session_id: OLD_SESSION.to_owned(),
+        request_id: "runtime-request:effect-worker-interrupted".to_owned(),
+        decision: Some(json!("acceptForSession")),
+        feedback: Some("Not on main".to_owned()),
+        answers: Some(json!({ "next": "Ship it" })),
+    };
+    executor.execute(effect(request), false).await.unwrap();
+    let input = RuntimeRequestRespondInput {
+        thread_id: THREAD.to_owned(),
+        provider_session_id: OLD_SESSION.to_owned(),
+        request_id: "runtime-request:effect-worker-interrupted".to_owned(),
+        decision: Some(serde_json::from_value(json!("acceptForSession")).unwrap()),
+        feedback: Some("Not on main".to_owned()),
+        answers: Some(json!({ "next": "Ship it" })),
+    };
+    assert_eq!(inputs.list(), [format!("{input:?}")]);
 }
 
 fn respond_error() -> RuntimeRequestResponseExecutionError {
@@ -846,14 +896,43 @@ async fn restarts_a_turn_only_after_its_session_is_interrupted_and_detached() {
             "detach:Provider thread handoff replaced this session binding.",
         ),
     ] {
+        let replacement = text(&transition, "replacementProviderSessionId").map(str::to_owned);
         let fixture = Fixture::new();
         let events = fixture.events.clone();
+        let inputs = fixture.inputs.clone();
         let executor = fixture.executor();
         executor
             .execute(effect(restart_request(transition)), false)
             .await
             .unwrap();
         assert_eq!(events.list(), [interrupted, detached, "start"]);
+        let interrupt = InterruptAndAwaitTerminalInput {
+            thread_id: THREAD.to_owned(),
+            provider_session_id: OLD_SESSION.to_owned(),
+            replacement_provider_session_id: replacement,
+            provider_thread_id: PROVIDER_THREAD.to_owned(),
+            provider_turn_id: PROVIDER_TURN.to_owned(),
+            interrupted_attempt_id: ATTEMPT.to_owned(),
+        };
+        let detach = DetachProviderSessionInput {
+            provider_session_id: OLD_SESSION.to_owned(),
+            thread_id: THREAD.to_owned(),
+            detail: detached.strip_prefix("detach:").map(str::to_owned),
+            revoke_mcp_credential: None,
+        };
+        let start = StartRunInput {
+            thread_id: THREAD.to_owned(),
+            run_id: RUN.to_owned(),
+            will_retry: false,
+        };
+        assert_eq!(
+            inputs.list(),
+            [
+                format!("{interrupt:?}"),
+                format!("{detach:?}"),
+                format!("{start:?}")
+            ]
+        );
     }
 }
 
@@ -1133,7 +1212,11 @@ async fn returns_any_other_steer_error_without_a_follow_up() {
 struct FailingOwners(Events);
 
 impl ResourceOwners for FailingOwners {
-    fn delete_scheduled_tasks_for_thread(&self, _: String) -> BoxFuture<'_, Result<(), Value>> {
+    fn delete_scheduled_tasks_for_thread(
+        &self,
+        thread_id: String,
+    ) -> BoxFuture<'_, Result<(), Value>> {
+        self.0.push(format!("scheduled tasks {thread_id}"));
         Box::pin(async { Ok(()) })
     }
 
@@ -1142,7 +1225,8 @@ impl ResourceOwners for FailingOwners {
         Box::pin(async { Err(json!({ "message": "terminal broke" })) })
     }
 
-    fn close_previews(&self, _: String) -> BoxFuture<'_, Result<(), Value>> {
+    fn close_previews(&self, thread_id: String) -> BoxFuture<'_, Result<(), Value>> {
+        self.0.push(format!("previews {thread_id}"));
         Box::pin(async { Ok(()) })
     }
 
@@ -1226,12 +1310,17 @@ async fn keeps_referenced_attachments_only_when_asked_to() {
 async fn recovers_the_delegated_task_of_a_captured_run() {
     let fixture = Fixture::new();
     let threads = fixture.threads.clone();
+    let inputs = fixture.inputs.clone();
     let executor = fixture.executor();
     let request = Request::CheckpointCapture {
         run_id: RUN.to_owned(),
         scope_id: "checkpoint-scope:capture".to_owned(),
     };
     executor.execute(effect(request), false).await.unwrap();
+    assert_eq!(
+        inputs.list(),
+        [format!("finalize {THREAD} {RUN} checkpoint-scope:capture")]
+    );
     assert_eq!(
         threads.recovered(),
         [Recovered {
@@ -1240,4 +1329,85 @@ async fn recovers_the_delegated_task_of_a_captured_run() {
             completed_run_id: Some(RUN.to_owned()),
         }]
     );
+}
+
+#[tokio::test]
+async fn each_kind_of_one_call_passes_on_what_its_effect_carries() {
+    let selection = json!({ "instanceId": "codex", "model": "gpt-5.4" });
+    let title = json!({ "type": "regenerate" });
+    let detach = DetachProviderSessionInput {
+        provider_session_id: OLD_SESSION.to_owned(),
+        thread_id: THREAD.to_owned(),
+        detail: Some("The thread was archived.".to_owned()),
+        revoke_mcp_credential: Some(true),
+    };
+    let apply_selection = ApplyModelSelectionInput {
+        thread_id: THREAD.to_owned(),
+        provider_session_id: OLD_SESSION.to_owned(),
+        provider_thread_id: PROVIDER_THREAD.to_owned(),
+        model_selection: serde_json::from_value(selection.clone()).unwrap(),
+    };
+    let apply_title = ApplyThreadTitleInput {
+        thread_id: THREAD.to_owned(),
+        title: "Recovery".to_owned(),
+    };
+    for (request, input) in [
+        (
+            Request::ProviderSessionDetach {
+                provider_session_id: OLD_SESSION.to_owned(),
+                detail: detach.detail.clone(),
+                revoke_mcp_credential: Some(true),
+            },
+            format!("{detach:?}"),
+        ),
+        (
+            Request::ProviderThreadDeleteNative {
+                provider_instance_id: "codex".to_owned(),
+                native_thread_id: "native-thread".to_owned(),
+            },
+            "delete codex native-thread".to_owned(),
+        ),
+        (
+            Request::ProviderSessionApplyModelSelection {
+                provider_session_id: OLD_SESSION.to_owned(),
+                provider_thread_id: PROVIDER_THREAD.to_owned(),
+                model_selection: selection,
+            },
+            format!("{apply_selection:?}"),
+        ),
+        (
+            Request::ProviderSessionApplyThreadTitle {
+                title: "Recovery".to_owned(),
+            },
+            format!("{apply_title:?}"),
+        ),
+        (
+            Request::ScheduledTasksCleanup,
+            format!("scheduled tasks {THREAD}"),
+        ),
+        (Request::PreviewCleanup, format!("previews {THREAD}")),
+        (
+            Request::ThreadTitleGenerate {
+                kind: title.clone(),
+            },
+            format!("title {THREAD} command:executor {title}"),
+        ),
+        (
+            Request::DelegatedTasksStop {
+                reason: Some("The user stopped it.".to_owned()),
+            },
+            format!(
+                "stop {THREAD} command:executor {:?}",
+                Some("The user stopped it.")
+            ),
+        ),
+    ] {
+        let kind = request.type_name();
+        let mut fixture = Fixture::new();
+        let inputs = fixture.inputs.clone();
+        fixture.resource_cleanup = layer(Arc::new(FailingOwners(inputs.clone())), String::new());
+        let executor = fixture.executor();
+        executor.execute(effect(request), false).await.unwrap();
+        assert_eq!(inputs.list(), [input], "{kind}");
+    }
 }

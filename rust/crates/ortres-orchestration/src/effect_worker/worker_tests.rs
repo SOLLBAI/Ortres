@@ -12,6 +12,8 @@ use super::*;
 struct FakeOutbox {
     effect: OrchestrationEffectV2,
     claim_fails: bool,
+    /// What a locked write fails with.
+    errcode: i64,
     /// The durable check signals the cancellation, if it was registered before.
     cancels_on_check: bool,
     armed: AtomicBool,
@@ -40,6 +42,7 @@ impl FakeOutbox {
                 last_error: None,
             },
             claim_fails: false,
+            errcode: 5,
             cancels_on_check: false,
             armed: AtomicBool::new(false),
             cancellation: Arc::default(),
@@ -68,7 +71,7 @@ impl FakeOutbox {
             Err(EffectOutboxError {
                 operation: call.to_owned(),
                 effect_id: Some(self.effect.id.clone()),
-                cause: Some(json!({ "errcode": 5 })),
+                cause: Some(json!({ "errcode": self.errcode })),
             })
         })
     }
@@ -240,9 +243,10 @@ fn worker(outbox: &Arc<FakeOutbox>, executor: &Arc<Counting>) -> EffectWorker {
 // apps/server/src/orchestration-v2/EffectWorker.test.ts:488
 #[tokio::test]
 async fn interrupts_settlement_retries_when_the_worker_shuts_down() {
-    for (name, request, write) in [
+    for (name, errcode, request, write) in [
         (
             "requeue",
+            5,
             OrchestrationEffectRequestV2::ProviderRuntimeContinue {
                 source_run_id: "run".to_owned(),
                 process_loss_count: None,
@@ -252,13 +256,17 @@ async fn interrupts_settlement_retries_when_the_worker_shuts_down() {
         ),
         (
             "terminalize",
+            // SQLITE_LOCKED_SHAREDCACHE
+            262,
             OrchestrationEffectRequestV2::ProviderTurnStart {
                 run_id: "run".to_owned(),
             },
             "fail",
         ),
     ] {
-        let outbox = Arc::new(FakeOutbox::new(request));
+        let mut outbox = FakeOutbox::new(request);
+        outbox.errcode = errcode;
+        let outbox = Arc::new(outbox);
         let executor = Arc::new(Counting::default());
         let worker = worker(&outbox, &executor);
         let (stop, shutdown) = watch::channel(false);

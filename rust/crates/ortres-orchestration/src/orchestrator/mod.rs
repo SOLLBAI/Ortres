@@ -86,7 +86,7 @@ mod thread_project_adopt_folder;
 mod thread_visit;
 mod user_facing;
 #[cfg(test)]
-mod world;
+pub(crate) mod world;
 
 pub use closure::Unported;
 pub use errors::{CeilingRefusal, OrchestratorError};

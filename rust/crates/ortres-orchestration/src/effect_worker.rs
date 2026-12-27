@@ -63,6 +63,12 @@ pub struct EffectWorker {
     now: Clock,
 }
 
+/// What `classifySqliteError` calls a lock timeout: `SQLITE_BUSY` and `SQLITE_LOCKED`, with their
+/// extended codes.
+fn is_sqlite_lock(errcode: i64) -> bool {
+    matches!(errcode & 0xff, 5 | 6)
+}
+
 impl EffectWorker {
     pub fn new(
         outbox: Arc<dyn EffectOutboxV2Shape>,
@@ -246,7 +252,7 @@ impl EffectWorker {
                         .cause
                         .as_ref()
                         .and_then(|cause| cause["errcode"].as_i64())
-                        .is_some_and(|code| code & 0xff == 5) =>
+                        .is_some_and(is_sqlite_lock) =>
                 {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
@@ -254,6 +260,7 @@ impl EffectWorker {
             }
         }
     }
+
     async fn was_cancelled(&self, id: &str) -> Result<bool, EffectOutboxError> {
         Ok(self
             .outbox
