@@ -581,8 +581,12 @@ mod usage_records;
 #[path = "usage/usage_scan_cache/mod.rs"]
 mod usage_scan_cache;
 mod usage_service;
+mod usage_state;
 mod usage_summary;
 mod usage_transcript;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod usage_warm_tests;
 #[path = "vcs/vcs_automatic_fetch_interval.rs"]
 mod vcs_automatic_fetch_interval;
 mod vcs_branch;

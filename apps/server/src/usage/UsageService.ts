@@ -72,8 +72,6 @@ import {
 
 const LOCAL_RATES_SOURCE = "local-cache";
 
-const RATES_TTL_MS = 24 * 60 * 60 * 1000;
-
 const RATES_REFRESH_FLOOR_MS = 60 * 1000;
 
 // mtime slack includes writes just before local midnight on the window's first day.
@@ -116,7 +114,6 @@ const RatesCacheFile = Schema.Struct({
   document: Schema.Unknown,
 });
 const decodeRatesCache = Schema.decodeUnknownEffect(Schema.fromJsonString(RatesCacheFile));
-const encodeRatesCache = Schema.encodeEffect(Schema.fromJsonString(RatesCacheFile));
 
 const ScanCacheJson = Schema.fromJsonString(Schema.Unknown);
 const decodeScanCacheFile = Schema.decodeUnknownEffect(ScanCacheJson);
@@ -168,16 +165,6 @@ export class UsageService extends Context.Service<
       localModels?: ReadonlySet<string>,
     ) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
-    /**
-     * For ortresd (apps/server/src/ortresd/OrtresdUsagePlan.ts), which answers only what a cold
-     * service would: whether no scan cache is loaded, saved or being filled. When so, this
-     * service starts its own scan of the same window, so its cache keeps the history of
-     * transcripts deleted later, as if it had answered.
-     */
-    readonly claimColdScan: (
-      input: UsageSummaryInput,
-      localModels: ReadonlySet<string>,
-    ) => Effect.Effect<boolean>;
   }
 >()("ortres/usage/UsageService") {}
 
@@ -269,7 +256,6 @@ export const make = Effect.gen(function* () {
     ));
   let rates: RateTable = new Map();
   let ratesFetchedAtMs: number | null = null;
-  let ratesLastFailedAtMs: number | null = null;
   let ratesStatus: UsagePricing["status"] = "unavailable";
   const ratesLock = yield* Semaphore.make(1);
 
@@ -303,8 +289,7 @@ export const make = Effect.gen(function* () {
 
   const ensureRates = (force: boolean) => ratesLock.withPermit(loadRates(force));
 
-  // Rates are kept for RATES_TTL_MS, so a model released after the table was fetched would stay unpriced
-  // that long. A scan that meets a model the table does not list refetches early: once per model against
+  // A scan that meets a model the saved table does not list reloads it: once per model against
   // a fresh table, with loadRates keeping RATES_REFRESH_FLOOR_MS between attempts.
   const checkedUnlistedModels = new Set<string>();
   const refreshForUnlistedModels = Effect.fn("UsageService.refreshForUnlistedModels")(function* (
@@ -1273,21 +1258,7 @@ export const make = Effect.gen(function* () {
     return yield* Deferred.await(deferred);
   });
 
-  const claimColdScan = Effect.fn("UsageService.claimColdScan")(function* (
-    input: UsageSummaryInput,
-    localModels: ReadonlySet<string>,
-  ) {
-    yield* ensureScanCacheLoaded;
-    const cold =
-      fileCache.size === 0 &&
-      sourceCache.size === 0 &&
-      coveredSince.size === 0 &&
-      inflightScans.size === 0;
-    if (cold) yield* readSummary(input, localModels).pipe(Effect.ignore, Effect.forkDetach);
-    return cold;
-  });
-
-  return { readSummary, refreshRates, claimColdScan, awaitPersisted } as const;
+  return { readSummary, refreshRates, awaitPersisted } as const;
 });
 
 export const layer = Layer.effect(UsageService, make);
