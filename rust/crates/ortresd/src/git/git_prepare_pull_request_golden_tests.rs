@@ -21,8 +21,9 @@ const RECORDED: &str =
 
 /// The worktree folder's name ends in a hash of the repository's path.
 fn masked(mut exit: Value) -> Value {
-    let path = &mut exit["ok"]["worktreePath"];
-    if let Some((stem, _)) = path.as_str().and_then(|path| path.rsplit_once('-')) {
+    if let Some(path) = exit.pointer_mut("/ok/worktreePath")
+        && let Some((stem, _)) = path.as_str().and_then(|path| path.rsplit_once('-'))
+    {
         *path = json!(format!("{stem}-<hash>"));
     }
     exit

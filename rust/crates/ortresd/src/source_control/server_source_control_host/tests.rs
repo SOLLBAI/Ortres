@@ -686,8 +686,11 @@ async fn a_merge_that_times_out_leaves_no_index_lock() {
     let path = Path::new(&repo);
     git(path, &["config", "filter.slow.smudge", "sleep 3; cat"]);
     git(path, &["config", "filter.slow.clean", "cat"]);
-    git(path, &["checkout", "-q", "-b", "topic"]);
+    // Committed first: the slow file is then all the merge writes, so a stopped one leaves nothing.
     std::fs::write(path.join(".gitattributes"), "*.slow filter=slow\n").expect("attributes");
+    git(path, &["add", ".gitattributes"]);
+    git(path, &["commit", "-q", "-m", "filter"]);
+    git(path, &["checkout", "-q", "-b", "topic"]);
     std::fs::write(path.join("x.slow"), "x\n").expect("x.slow");
     git(path, &["add", "."]);
     git(path, &["commit", "-q", "-m", "slow"]);
