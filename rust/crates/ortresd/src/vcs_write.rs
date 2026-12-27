@@ -1860,7 +1860,7 @@ mod tests {
             assert_eq!(actual, expected, "{name}");
             compared += 1;
         }
-        assert_eq!(compared, 28);
+        assert_eq!(compared, 29);
         let log = node.log.lock().unwrap().clone();
         let leases = log.iter().filter(|(tag, _)| tag == WRITE_LEASE).count();
         let releases = log.iter().filter(|(tag, _)| tag == WRITE_RELEASE).count();
