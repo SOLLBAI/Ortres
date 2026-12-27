@@ -29,7 +29,7 @@ const GUEST_PENDING_MESSAGE_LIMIT: usize = 3;
 const GUEST_RESOLVED_MESSAGE_LIMIT: usize = 20;
 const GUEST_PENDING_ATTACHMENT_BYTES_LIMIT: f64 = 20.0 * 1024.0 * 1024.0;
 
-fn failure(name: &str) -> &'static str {
+pub fn failure(name: &str) -> &'static str {
     for (entry, message) in GUEST_FAILURE {
         if entry == name {
             return message;

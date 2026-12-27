@@ -67,7 +67,13 @@ impl GitCafeApiError {
 
     /// The error as another error's `cause`.
     pub fn to_cause(&self) -> String {
-        serde_json::to_string(self).unwrap_or_else(|_| self.message())
+        match serde_json::to_value(self) {
+            Ok(mut cause) => {
+                cause["message"] = Value::from(self.message());
+                cause.to_string()
+            }
+            Err(_) => self.message(),
+        }
     }
 }
 

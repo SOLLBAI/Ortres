@@ -307,6 +307,52 @@ pub(crate) fn path_relative(from: &str, to: &str) -> String {
     relative_of_resolved(&path_resolve(&[from]), &path_resolve(&[to]), cfg!(windows))
 }
 
+fn is_host_separator(c: char) -> bool {
+    c == '/' || (cfg!(windows) && c == '\\')
+}
+
+/// `path.normalize` on this host.
+pub(crate) fn path_normalize(path: &str) -> String {
+    if cfg!(windows) {
+        ortres_paths::normalize_win32_path(path)
+    } else {
+        ortres_paths::normalize_posix_path(path)
+    }
+}
+
+/// `path.join(base, child)` on this host, for two parts that are not empty.
+pub(crate) fn path_join(base: &str, child: &str) -> String {
+    path_normalize(&format!("{base}/{child}"))
+}
+
+/// `path.basename` of a normalized path on this host.
+pub(crate) fn path_basename(path: &str) -> &str {
+    let trimmed = path.trim_end_matches(is_host_separator);
+    trimmed.rsplit(is_host_separator).next().unwrap_or(trimmed)
+}
+
+/// `path.dirname` of a normalized relative path on this host.
+pub(crate) fn path_dirname(path: &str) -> &str {
+    match path
+        .trim_end_matches(is_host_separator)
+        .rfind(is_host_separator)
+    {
+        None => ".",
+        Some(0) => &path[..1],
+        Some(index) => &path[..index],
+    }
+}
+
+/// `path.extname` on this host.
+pub(crate) fn path_extname(path: &str) -> &str {
+    let base = path_basename(path);
+    match base.rfind('.') {
+        None | Some(0) => "",
+        Some(_) if base == ".." => "",
+        Some(index) => &base[index..],
+    }
+}
+
 // ---- `WorkspacePaths` ----
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -471,6 +517,27 @@ mod tests {
 
     fn text(path: &std::path::Path) -> String {
         path.to_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn reads_names_off_paths_like_node() {
+        for (path, base, extension) in [
+            ("a/b.tar.gz", "b.tar.gz", ".gz"),
+            ("a/.bashrc", ".bashrc", ""),
+            ("a.d/file", "file", ""),
+            ("a/file.", "file.", "."),
+            ("..", "..", ""),
+            ("a/b.html/", "b.html", ".html"),
+        ] {
+            assert_eq!(path_basename(path), base, "{path}");
+            assert_eq!(path_extname(path), extension, "{path}");
+        }
+        assert_eq!(path_dirname("page.html"), ".");
+        assert_eq!(path_dirname("a/b/page.html"), "a/b");
+        assert_eq!(path_dirname("/page.html"), "/");
+        let joined = path_join("a/b", "../c.css");
+        assert_eq!(joined.replace('\\', "/"), "a/c.css");
+        assert_eq!(path_join(".", "../c.css").replace('\\', "/"), "../c.css");
     }
 
     fn win32(root: &str, relative: &str) -> Option<(String, String)> {

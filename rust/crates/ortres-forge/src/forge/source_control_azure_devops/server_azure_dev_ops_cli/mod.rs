@@ -398,6 +398,20 @@ impl AzureDevOpsCliError {
             Self::RepositoryDecode(_) => "AzureDevOpsRepositoryDecodeError",
         }
     }
+
+    pub fn cause(&self) -> Option<&str> {
+        let cause = match self {
+            Self::Unavailable(error) => &error.context.cause,
+            Self::Authentication(error) => &error.context.cause,
+            Self::RateLimit(error) => &error.context.cause,
+            Self::NotFound(error) => &error.context.cause,
+            Self::CommandFailed(error) => &error.context.cause,
+            Self::PullRequestListDecode(error) => &error.context.cause,
+            Self::PullRequestDecode(error) => &error.context.cause,
+            Self::RepositoryDecode(error) => &error.context.cause,
+        };
+        cause.as_deref()
+    }
 }
 
 impl std::fmt::Display for AzureDevOpsCliError {

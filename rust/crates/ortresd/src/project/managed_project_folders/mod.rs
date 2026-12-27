@@ -13,6 +13,7 @@ use futures::future::{BoxFuture, WeakShared};
 use ortres_fs::read_file::node_realpath;
 use ortres_orchestration::project_commands::ProjectIconOverride;
 use ortres_orchestration::sql_client::Clock;
+use ortres_protocol::message::error_defect;
 use ortres_provider::provider_core::server_random_uuid::random_uuid_v4;
 use ortres_shared::branch_names::{fold_latin_diacritics, new_project_folder_name};
 use ortres_shared::js_text::js_trim;
@@ -26,8 +27,10 @@ use super::project_service::{
 };
 use crate::git_execute::{GitResult, GitRun};
 use crate::git_workflow_service::GitWorkflow;
+use crate::nested_defect::{caused_by, defect, file_system_defect, git_command_error_message};
 use crate::workspace_paths::path_resolve;
 
+pub mod rpc;
 #[cfg(test)]
 mod tests;
 
@@ -52,7 +55,8 @@ impl ScratchUnavailableError {
 #[derive(Debug)]
 pub struct ScratchFolderError {
     pub folder: String,
-    pub cause: String,
+    /// The `PlatformError`, as `Schema.Defect` sends it.
+    pub cause: Value,
 }
 
 impl ScratchFolderError {
@@ -92,6 +96,16 @@ impl ScratchError {
             }
         }
     }
+
+    /// As `Schema.Defect` sends it.
+    pub fn to_defect(&self) -> Value {
+        let cause = match self {
+            Self::Unavailable(_) => return error_defect(self.tag(), &self.message()),
+            Self::Folder(error) => error.cause.clone(),
+            Self::Project(error) => error.cause.to_defect(),
+        };
+        caused_by(self.tag(), &self.message(), cause)
+    }
 }
 
 impl From<ScratchFolderError> for ScratchError {
@@ -112,7 +126,7 @@ fn is_missing_executable(cause: &Value) -> bool {
 #[derive(Debug)]
 pub struct NamedProjectFolderError {
     pub folder: String,
-    /// A `GitCommandError` as JSON, or what else went wrong as text.
+    /// A `GitCommandError` as JSON, a `PlatformError` as `Schema.Defect` sends it, or a text.
     pub cause: Value,
 }
 
@@ -150,6 +164,16 @@ impl NamedProjectError {
             Self::Folder(_) => "Failed to create the project folder.".to_owned(),
             Self::Create(_) => "Failed to create the project.".to_owned(),
         }
+    }
+
+    /// As `Schema.Defect` sends it.
+    pub fn to_defect(&self) -> Value {
+        let cause = match self {
+            Self::Folder(error) if error.cause.is_string() => error.cause.clone(),
+            Self::Folder(error) => defect(&error.cause),
+            Self::Create(error) => error.cause.to_defect(),
+        };
+        caused_by(self.tag(), &self.message(), cause)
     }
 }
 
@@ -268,18 +292,6 @@ fn is_git_missing(error: &Value) -> bool {
     error["_tag"] == "GitManagerError"
         && error["cause"]["_tag"] == "VcsProcessSpawnError"
         && is_missing_executable(&error["cause"]["cause"])
-}
-
-/// `error.message` of a `GitCommandError`.
-fn git_command_error_message(error: &Value) -> String {
-    let field = |name: &str| error[name].as_str().unwrap_or_default();
-    let reason = (error["reason"].as_str()).map_or_else(String::new, |it| format!(" ({it})"));
-    format!(
-        "Git command failed in {} ({}): {}{reason}",
-        field("operation"),
-        field("cwd"),
-        field("detail")
-    )
 }
 
 const REMOVE_ATTEMPTS: usize = 3;
@@ -481,7 +493,7 @@ impl ManagedProjectFolders {
             .await
             .map_err(|cause| ScratchFolderError {
                 folder: folder.to_owned(),
-                cause: cause.to_string(),
+                cause: file_system_defect("makeDirectory", folder, &cause),
             })
     }
 
@@ -585,8 +597,8 @@ impl ManagedProjectFolders {
                 })
             },
             |folder, cause| ScratchFolderError {
+                cause: file_system_defect("makeDirectory", &folder, &cause),
                 folder,
-                cause: cause.to_string(),
             },
         );
         Ok(claimed.await?.map(ClaimedFolder::keep))
@@ -598,8 +610,8 @@ impl ManagedProjectFolders {
     ) -> Result<ClaimedFolder, NamedProjectFolderError> {
         let root = &self.named_projects_root;
         let failed = |folder: String, cause: std::io::Error| NamedProjectFolderError {
+            cause: file_system_defect("makeDirectory", &folder, &cause),
             folder,
-            cause: Value::String(cause.to_string()),
         };
         make_directory(root)
             .await

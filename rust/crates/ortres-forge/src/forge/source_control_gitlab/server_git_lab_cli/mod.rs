@@ -332,6 +332,22 @@ impl GitLabCliError {
             Self::BodyRead(_) => "GitLabMergeRequestBodyReadError",
         }
     }
+
+    pub fn cause(&self) -> Option<&str> {
+        let cause = match self {
+            Self::Unavailable(error) => &error.context.cause,
+            Self::Authentication(error) => &error.context.cause,
+            Self::RateLimit(error) => &error.context.cause,
+            Self::NotFound(error) => &error.context.cause,
+            Self::Command(error) => &error.context.cause,
+            Self::ListDecode(error) => &error.context.cause,
+            Self::MergeRequestDecode(error) => &error.context.cause,
+            Self::RepositoryDecode(error) => &error.context.cause,
+            Self::NamespaceDecode(error) => &error.context.cause,
+            Self::BodyRead(error) => &error.context.cause,
+        };
+        cause.as_deref()
+    }
 }
 
 impl std::fmt::Display for GitLabCliError {

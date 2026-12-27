@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 
 mod admission;
 mod detach;
-mod errors;
+pub(crate) mod errors;
 mod event_pump;
 mod event_subscribers;
 mod exposed_runtime;

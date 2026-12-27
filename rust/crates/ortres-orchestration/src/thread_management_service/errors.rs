@@ -5,6 +5,8 @@ use std::error::Error;
 use std::fmt;
 
 use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
+use ortres_store::control_reads::{ControlReadError, ReadCause};
+use ortres_store::errors::sqlite_error_cause;
 use serde_json::{Map, Value, json};
 
 use super::ThreadManagementSendMode;
@@ -448,6 +450,11 @@ fn defect(error: &(dyn Error + 'static)) -> Value {
         error.tag()
     } else if let Some(error) = error.downcast_ref::<ProviderAdapterV2Error>() {
         error.tag()
+    } else if let Some(error) = error.downcast_ref::<ControlReadError>() {
+        match error {
+            ControlReadError::ThreadNotFound(_) => "ProjectionStoreThreadNotFoundError",
+            ControlReadError::Read(_) => "ProjectionStoreReadError",
+        }
     } else if error.is::<TimeoutError>() {
         "TimeoutError"
     } else {
@@ -456,8 +463,23 @@ fn defect(error: &(dyn Error + 'static)) -> Value {
     let mut fields = Map::new();
     fields.insert("name".to_owned(), json!(name));
     fields.insert("message".to_owned(), json!(error.to_string()));
-    if let Some(cause) = error.source() {
-        fields.insert("cause".to_owned(), defect(cause));
+    if let Some(cause) = error
+        .source()
+        .map(defect)
+        .or_else(|| failed_statement(error))
+    {
+        fields.insert("cause".to_owned(), cause);
     }
     Value::Object(fields)
+}
+
+/// SQLite's own error under a failed read, without the `SqlError` that Effect puts around it.
+fn failed_statement(error: &(dyn Error + 'static)) -> Option<Value> {
+    let ControlReadError::Read(error) = error.downcast_ref()? else {
+        return None;
+    };
+    let ReadCause::Sql(cause) = &error.cause else {
+        return None;
+    };
+    Some(json!({ "name": "Error", "message": sqlite_error_cause(cause)["message"] }))
 }

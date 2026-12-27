@@ -3,7 +3,9 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
-use super::fixture::{FakeEvents, FakeOrchestrator, Threads, over, records, rows, turns};
+use super::fixture::{
+    FakeEvents, FakeOrchestrator, Threads, over, records, rows, signalled, turns,
+};
 use crate::thread_management_service::{
     ThreadManagementError, ThreadManagementWaitInput, ThreadManagementWaitResult,
 };
@@ -42,12 +44,10 @@ fn fork(threads: &Threads, input: ThreadManagementWaitInput) -> JoinHandle<Waite
     tokio::spawn(async move { threads.wait_for_thread(&input).await })
 }
 
-/// Until the wait listens. One that returned early fails here instead of hanging.
+/// Until the wait listens.
 async fn subscribed(threads: &Threads, waiting: &mut JoinHandle<Waited>) {
-    tokio::select! {
-        () = threads.services.orchestrator.events.subscribed.notified() => {}
-        early = waiting => panic!("the wait returned early: {early:?}"),
-    }
+    let orchestrator = &threads.services.orchestrator;
+    signalled(&orchestrator.events.subscribed, waiting).await;
 }
 
 #[tokio::test]

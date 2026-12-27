@@ -88,7 +88,7 @@ fn has_colors(file: &EnvironmentThemeFile) -> bool {
 }
 
 /// `EnvironmentThemeId`: `^(?!(?:system|light|dark)$)[a-z0-9][a-z0-9-]{0,47}$`.
-fn is_environment_theme_id(id: &str) -> bool {
+pub(crate) fn is_environment_theme_id(id: &str) -> bool {
     let plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
     !["system", "light", "dark"].contains(&id)
         && id.len() <= 48

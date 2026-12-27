@@ -198,6 +198,8 @@ pub mod forge {
     pub mod source_control_definitions;
 }
 pub mod git;
+#[path = "vcs/git_checkpoints/mod.rs"]
+pub mod git_checkpoints;
 pub mod git_command_error;
 pub mod git_execute;
 pub mod git_failure_detail;
@@ -278,4 +280,6 @@ pub mod sse;
 #[cfg(test)]
 #[path = "../../ortres-shared/src/test_program.rs"]
 mod test_program;
+#[path = "vcs/vcs_process.rs"]
+pub mod vcs_process;
 pub mod yaml;

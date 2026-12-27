@@ -116,7 +116,7 @@ pub fn self_invocation_args(invocation: &SelfInvocation, args: &[String]) -> Vec
 }
 
 /// `fs.realPath`, without the verbatim prefix `canonicalize` adds on Windows.
-fn real_path(value: &str) -> std::io::Result<String> {
+pub fn real_path(value: &str) -> std::io::Result<String> {
     let text = std::fs::canonicalize(value)?.to_string_lossy().into_owned();
     if !cfg!(windows) {
         return Ok(text);

@@ -150,6 +150,8 @@ pub(crate) use ortres_forge::git_failure_reason;
 mod git_pull;
 mod git_pull_run;
 mod git_ref_run;
+#[path = "git/git_resolve_pull_request.rs"]
+mod git_resolve_pull_request;
 mod git_switch_ref;
 mod git_switch_ref_run;
 #[path = "git/git_workflow_service.rs"]
@@ -159,6 +161,8 @@ mod git_worktree_remove;
 mod git_worktree_run;
 #[path = "guest/guest_attachments.rs"]
 mod guest_attachments;
+#[path = "guest/guest_share_service/mod.rs"]
+mod guest_share_service;
 #[path = "guest/guest_view.rs"]
 mod guest_view;
 mod http_cors;
@@ -201,6 +205,7 @@ mod external_launcher;
 mod mcp_attachment_input;
 mod mcp_tools;
 mod methods;
+mod nested_defect;
 mod net;
 mod no_copy_on_write;
 pub(crate) use ortres_forge::node_calls;
@@ -228,6 +233,7 @@ mod server_browser_contexts;
 #[path = "process/spawn_worker/mod.rs"]
 mod spawn_worker;
 mod project {
+    pub mod agent_session_importer;
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
     pub mod managed_project_folders;
@@ -538,10 +544,14 @@ mod usage_transcript;
 #[path = "vcs/vcs_automatic_fetch_interval.rs"]
 mod vcs_automatic_fetch_interval;
 mod vcs_branch;
+#[path = "vcs/checkpoint_store.rs"]
+mod vcs_checkpoint_store;
 #[path = "vcs/driver_registry.rs"]
 mod vcs_driver_registry;
 #[path = "vcs/vcs_project_config.rs"]
 mod vcs_project_config;
+#[path = "vcs/vcs_pull.rs"]
+mod vcs_pull;
 mod vcs_status;
 mod vcs_write;
 mod watch_directory_replacements;
@@ -567,8 +577,6 @@ mod workflows {
     #[allow(clippy::module_inception)]
     pub mod workflows;
 }
-#[path = "workspace/host_drive_path.rs"]
-mod host_drive_path;
 #[path = "workspace/known_workspaces.rs"]
 mod known_workspaces;
 mod workspace;
@@ -1137,8 +1145,6 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
 }
 #[path = "provider/acp/antigravity_child_work/mod.rs"]
 mod antigravity_child_work;
-#[path = "vcs/checkpoint_untracked_blobs/mod.rs"]
-mod checkpoint_untracked_blobs;
 mod cli;
 mod environment_theme;
 mod keybindings_file;
@@ -1164,6 +1170,7 @@ pub(crate) use ortres_forge::server_diff_file_revisions;
 pub(crate) use ortres_forge::server_issue_tracker;
 pub(crate) use ortres_forge::server_pull_request_provider;
 pub(crate) use ortres_forge::server_secret_resolver;
+pub(crate) use ortres_forge::vcs_process;
 #[path = "service_launcher/mod.rs"]
 mod service_launcher;
 #[path = "triage/triage_prompt.rs"]

@@ -6,7 +6,6 @@
 )]
 
 //! `CheckpointRollbackService.taskFolder.test.ts` on real Git, over the services of this server.
-//! The checkpoint store is a small one of these tests: the product has none yet.
 
 use std::path::Path;
 use std::pin::pin;
@@ -17,7 +16,7 @@ use futures::poll;
 use futures::stream::BoxStream;
 use ortres_orchestration::checkpoint_rollback_service::service::{
     CheckpointRollbackServiceV2, RollbackCause, RollbackCheckpoints, RollbackServices, layer,
-    recreate_checkout,
+    recreate_checkout, rollback_failure_client_message,
 };
 use ortres_orchestration::checkpoint_rollback_service::{
     CheckpointRollbackExecutionError, RollbackFailureReason, RollbackInput,
@@ -57,12 +56,12 @@ use crate::checkpoint_service::{
     CheckpointFolder, CheckpointService, CheckpointServiceDeps, CheckpointStore,
 };
 use crate::checkpoint_turn_range::checkpoint_ref_for_scope_ordinal;
-use crate::git_execute::{GitResult, GitRun};
 use crate::project::project_service::test_fixture::{
     Fixture, NoHosts, git, native, temp_directory, until,
 };
-use crate::test_git_workflow::execute;
+use crate::vcs_checkpoint_store::VcsCheckpointStore;
 use crate::vcs_driver_registry;
+use crate::vcs_process::GIT_INDEX_LOCKED_DETAIL;
 use crate::workspace::task_folders::TaskFolderServiceDeps;
 use crate::workspace::task_folders::store::TaskFolderStore;
 use crate::workspace::workspace_folders::{
@@ -94,9 +93,9 @@ fn repository(folder: &str) {
 
 // ---- The checkpoint store ----
 
-struct GitCheckpoints {
-    indexes: tempfile::TempDir,
-    next_index: AtomicUsize,
+/// The product's store, whose restores a test can hold.
+struct HeldStore {
+    store: VcsCheckpointStore,
     /// The folder whose rewind stops before Git runs, and tells `held`.
     hold: Mutex<Option<String>>,
     held: Notify,
@@ -105,105 +104,36 @@ struct GitCheckpoints {
     put_back: Semaphore,
 }
 
-impl GitCheckpoints {
-    async fn git(
-        &self,
-        cwd: &str,
-        env: &[(&str, &str)],
-        args: &[&str],
-        exclude: &[String],
-    ) -> Result<GitResult, Value> {
-        let mut args: Vec<_> = args.iter().map(|arg| (*arg).to_owned()).collect();
-        args.extend(
-            exclude
-                .iter()
-                .map(|path| format!(":(exclude,literal){path}")),
-        );
-        let mut run = GitRun::new("GitCheckpoints", cwd, args);
-        run.env = (env.iter())
-            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-            .collect();
-        ended_on_drop(execute("git", run)).await
-    }
-
-    async fn has(&self, cwd: &str, checkpoint_ref: &str) -> Result<bool, Value> {
-        let listed = ["for-each-ref", "--format=%(refname)", checkpoint_ref];
-        let listed = self.git(cwd, &[], &listed, &[]).await?;
-        Ok(listed.stdout.trim() == checkpoint_ref)
-    }
-
-    async fn capture(&self, folder: &CheckpointFolder) -> Result<(), Value> {
-        let name = self.next_index.fetch_add(1, Ordering::Relaxed).to_string();
-        let index = self.indexes.path().join(name);
-        let env = [
-            ("GIT_INDEX_FILE", index.to_str().unwrap()),
-            ("GIT_AUTHOR_NAME", "t"),
-            ("GIT_AUTHOR_EMAIL", "t@t"),
-            ("GIT_COMMITTER_NAME", "t"),
-            ("GIT_COMMITTER_EMAIL", "t@t"),
-        ];
-        let cwd = &folder.cwd;
-        self.git(cwd, &env, &["read-tree", "HEAD"], &[]).await?;
-        let add = ["add", "-A", "--", "."];
-        self.git(cwd, &env, &add, &folder.exclude_paths).await?;
-        let tree = self.git(cwd, &env, &["write-tree"], &[]).await?.stdout;
-        let commit = ["commit-tree", tree.trim(), "-m", "checkpoint"];
-        let commit = self.git(cwd, &env, &commit, &[]).await?.stdout;
-        let update = ["update-ref", &folder.checkpoint_ref, commit.trim()];
-        self.git(cwd, &env, &update, &[]).await?;
-        Ok(())
-    }
-
-    async fn restore(&self, folder: &CheckpointFolder) -> Result<bool, Value> {
-        if folder.checkpoint_ref.ends_with("/pre-rewind") {
-            self.putting_back.notify_one();
-            let _permit = self.put_back.acquire().await.unwrap();
-        } else if self.hold.lock().unwrap().as_ref() == Some(&folder.cwd) {
-            self.held.notify_one();
-            std::future::pending::<()>().await;
-        }
-        if !self.has(&folder.cwd, &folder.checkpoint_ref).await? {
-            return Ok(false);
-        }
-        let source = format!("--source={}", folder.checkpoint_ref);
-        let restore = ["restore", &source, "--staged", "--worktree", "--", "."];
-        let exclude = &folder.exclude_paths;
-        self.git(&folder.cwd, &[], &restore, exclude).await?;
-        let clean = ["clean", "-fdq", "--", "."];
-        self.git(&folder.cwd, &[], &clean, exclude).await?;
-        Ok(true)
-    }
-
-    async fn delete(&self, cwd: &str, checkpoint_refs: &[String]) -> Result<(), Value> {
-        for checkpoint_ref in checkpoint_refs {
-            let delete = ["update-ref", "-d", checkpoint_ref];
-            self.git(cwd, &[], &delete, &[]).await?;
-        }
-        Ok(())
-    }
-}
-
-impl CheckpointStore for GitCheckpoints {
+impl CheckpointStore for HeldStore {
     fn has_checkpoint_ref<'a>(
         &'a self,
         cwd: &'a str,
         checkpoint_ref: &'a str,
     ) -> BoxFuture<'a, Result<bool, Value>> {
-        Box::pin(self.has(cwd, checkpoint_ref))
+        self.store.has_checkpoint_ref(cwd, checkpoint_ref)
     }
 
     fn capture_checkpoint<'a>(
         &'a self,
         folder: &'a CheckpointFolder,
     ) -> BoxFuture<'a, Result<(), Value>> {
-        Box::pin(self.capture(folder))
+        self.store.capture_checkpoint(folder)
     }
 
     fn restore_checkpoint<'a>(
         &'a self,
         folder: &'a CheckpointFolder,
     ) -> BoxFuture<'a, Result<bool, Value>> {
-        Box::pin(self.restore(folder))
+        Box::pin(async move {
+            if folder.checkpoint_ref.ends_with("/pre-rewind") {
+                self.putting_back.notify_one();
+                let _permit = self.put_back.acquire().await.unwrap();
+            } else if self.hold.lock().unwrap().as_ref() == Some(&folder.cwd) {
+                self.held.notify_one();
+                std::future::pending::<()>().await;
+            }
+            self.store.restore_checkpoint(folder).await
+        })
     }
 
     fn delete_checkpoint_refs<'a>(
@@ -211,7 +141,7 @@ impl CheckpointStore for GitCheckpoints {
         cwd: &'a str,
         checkpoint_refs: &'a [String],
     ) -> BoxFuture<'a, Result<(), Value>> {
-        Box::pin(self.delete(cwd, checkpoint_refs))
+        self.store.delete_checkpoint_refs(cwd, checkpoint_refs)
     }
 }
 
@@ -393,7 +323,7 @@ impl RuntimePolicyV2 for Policy {
 /// project folder and `web` beside it.
 struct World {
     fixture: Fixture,
-    store: Arc<GitCheckpoints>,
+    store: Arc<HeldStore>,
     checkpoints: CheckpointService,
     git: Arc<RollbackGitWorkflow>,
     task_folders: Arc<TaskFolderService>,
@@ -640,9 +570,9 @@ impl World {
             layout_commands_off_by: None,
         }));
         task_folders.store().put(&task_folder).await.unwrap();
-        let store = Arc::new(GitCheckpoints {
-            indexes: tempfile::tempdir().unwrap(),
-            next_index: AtomicUsize::new(0),
+        let git = git_workflow();
+        let store = Arc::new(HeldStore {
+            store: VcsCheckpointStore::new(Arc::clone(&git.registry), &git.git),
             hold: Mutex::default(),
             held: Notify::new(),
             putting_back: Notify::new(),
@@ -674,7 +604,6 @@ impl World {
                 Arc::new(move |scope_id| forgotten.lock().unwrap().push(scope_id.to_owned()))
             },
         });
-        let git = git_workflow();
         let event_ids = AtomicUsize::new(0);
         let rollbacks = layer(RollbackServices {
             sql: sql.clone(),
@@ -770,7 +699,7 @@ impl World {
             _ => Vec::new(),
         };
         self.store
-            .capture(&CheckpointFolder {
+            .capture_checkpoint(&CheckpointFolder {
                 cwd: self.cwd(name).to_owned(),
                 checkpoint_ref: checkpoint_ref.clone(),
                 exclude_paths,
@@ -949,6 +878,8 @@ async fn puts_restored_folders_back_when_a_later_folders_restore_fails() {
     let failed = world.rewind(1).await.expect_err("the last folder fails");
 
     assert_eq!(failed.reason, RollbackFailureReason::UnexpectedFailure);
+    let message = rollback_failure_client_message(&failed);
+    assert_eq!(message, GIT_INDEX_LOCKED_DETAIL);
     let Some(RollbackCause::Restore(RunExecutionCause(cause))) = failed.cause else {
         panic!("the restore failed: {:?}", failed.cause);
     };

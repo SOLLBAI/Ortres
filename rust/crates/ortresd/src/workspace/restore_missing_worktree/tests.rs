@@ -23,10 +23,13 @@ struct TestTaskFolders {
     folder: Option<Result<TaskFolder, Value>>,
     restore_fails: Option<Value>,
     restored: Mutex<Vec<(String, ProjectCommands)>>,
+    /// Every path a restore asked about, which is the first thing it does.
+    asked: Mutex<Vec<String>>,
 }
 
 impl TaskFolders for TestTaskFolders {
-    fn find<'a>(&'a self, _target: &'a str) -> BoxFuture<'a, Result<Option<TaskFolder>, Value>> {
+    fn find<'a>(&'a self, target: &'a str) -> BoxFuture<'a, Result<Option<TaskFolder>, Value>> {
+        self.asked.lock().unwrap().push(target.to_owned());
         Box::pin(async { self.folder.clone().transpose() })
     }
 
@@ -341,6 +344,36 @@ async fn leaves_a_managed_path_that_a_symlink_leads_out_of_alone() {
     std::os::unix::fs::symlink(&outside, native(format!("{managed}/project"))).unwrap();
     assert_eq!(harness.restore(&harness.thread()).await, Ok(None));
     assert_eq!(read_directory(&outside), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn leaves_dot_dot_after_a_symlink_inside_the_managed_folder_alone() {
+    let harness = harness().await;
+    let managed = dirname(&dirname(&harness.worktree));
+    let heads = format!("{}/.git/refs/heads", harness.project);
+    std::fs::create_dir_all(format!("{managed}/project/x")).unwrap();
+    std::os::unix::fs::symlink(&heads, format!("{managed}/project/x/link")).unwrap();
+    // Git follows `link` before it applies `..`, so this is a folder in the project's `.git`.
+    let path = format!("{managed}/project/x/link/../../new-worktree");
+    assert_eq!(harness.restore(&harness.thread_at(&path)).await, Ok(None));
+    assert_eq!(harness.calls(), Vec::<&str>::new());
+    assert!(!is_there(&format!("{}/.git/new-worktree", harness.project)));
+    assert_eq!(read_directory(&format!("{managed}/project")), ["x"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn recreates_a_worktree_at_the_real_path_of_a_symlinked_managed_folder() {
+    let harness = harness().await;
+    let managed = dirname(&dirname(&harness.worktree));
+    let real = format!("{}/real-worktrees", harness.root);
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &managed).unwrap();
+    let path = format!("{real}/project/feature");
+    let recreated = harness.restore(&harness.thread_at(&path)).await;
+    assert_eq!(recreated.unwrap().unwrap().worktree_path, path);
+    assert!(is_there(&format!("{path}/README.md")));
 }
 
 #[tokio::test]
@@ -776,6 +809,25 @@ async fn goes_on_as_a_plain_worktree_when_task_folders_cannot_be_read() {
     };
     let harness = harness_with(task_folders, None).await;
     harness.recreated_at().await;
+}
+
+#[tokio::test]
+async fn restores_a_missing_worktree_before_a_send_only_under_the_workspace_lease() {
+    let harness = harness().await;
+    let service = layer_thread_worktree_restore(Arc::clone(&harness.restore));
+    let thread = harness.thread();
+    let mut restoring = std::pin::pin!(service.restore(&thread));
+    let asked = || harness.task_folders.asked.lock().unwrap().len();
+    let holds = async {
+        assert!(futures::poll!(restoring.as_mut()).is_pending());
+        assert_eq!(asked(), 0);
+    };
+    with_workspace_lease(&path_resolve(&[&harness.worktree]), holds).await;
+    assert_eq!(restoring.await, Ok(()));
+    assert_eq!(asked(), 1);
+    let recreated = service.take_recreated("thread").unwrap();
+    assert_eq!(recreated.worktree_path, harness.worktree);
+    assert_eq!(service.take_recreated("thread"), None);
 }
 
 #[tokio::test]
