@@ -1,16 +1,23 @@
 //! Fakes that the tests of the effects, the restart continuation and the recovery share.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
 use ortres_shared::server_settings::ServerSettings;
-use ortres_store::thread_records::records::ThreadRecords;
+use ortres_store::thread_records::records::{ThreadRecords, get_thread_records};
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::{Value, json};
 
 use super::inputs::{EffectThreads, ThreadCallError};
+use super::{EffectExecutionError, EffectExecutor, EffectWorker};
+use crate::effect_outbox::sql::SqlEffectOutbox;
+use crate::effect_outbox::{OrchestrationEffectRequestV2, OrchestrationEffectV2};
 use crate::provider_commit_batch::BoxError;
-use crate::run_execution_service::RunExecutionServerSettings;
+use crate::restart_continuation::{
+    ContinueRestartedRunInput, RestartContinuationServices, continue_restarted_run,
+};
+use crate::run_execution_service::{RunExecutionCause, RunExecutionServerSettings};
+use crate::sql_client::{Clock, SqlClient};
 
 type Read = dyn Fn(
         &str,
@@ -140,6 +147,64 @@ impl RunExecutionServerSettings for FakeSettings {
     fn get_settings(&self) -> BoxFuture<'_, Result<ServerSettings, BoxError>> {
         Box::pin(async { Ok(self.0.clone()) })
     }
+}
+
+/// The worker's part in a restart continuation, with settings that allow it. Every other effect
+/// just succeeds.
+struct Continuations {
+    threads: Arc<FakeThreads>,
+    now: Clock,
+}
+
+impl EffectExecutor for Continuations {
+    fn execute(
+        &self,
+        effect: OrchestrationEffectV2,
+        _will_retry: bool,
+    ) -> BoxFuture<'_, Result<(), EffectExecutionError>> {
+        Box::pin(async move {
+            let OrchestrationEffectRequestV2::ProviderRuntimeContinue {
+                source_run_id,
+                process_loss_count,
+                ..
+            } = &effect.request
+            else {
+                return Ok(());
+            };
+            let settings = FakeSettings::continuing(true);
+            let services = RestartContinuationServices {
+                threads: self.threads.as_ref(),
+                settings: &settings,
+                now: &self.now,
+            };
+            let input = ContinueRestartedRunInput {
+                thread_id: &effect.thread_id,
+                source_run_id,
+                process_loss_count: *process_loss_count,
+                cause: None,
+            };
+            let continued = continue_restarted_run(services, input).await;
+            continued.map_err(|error| EffectExecutionError::Retry(format!("{error:?}")))
+        })
+    }
+}
+
+/// Lets a worker do all that waits in the outbox of `sql`. Answers the commands that continue runs,
+/// which nobody has dispatched.
+pub(crate) async fn worked(sql: SqlClient, outbox: Arc<SqlEffectOutbox>, now: Clock) -> Vec<Value> {
+    let threads = Arc::new(FakeThreads::reading(move |thread_id, fields, filter| {
+        let connection = sql.connection();
+        let connection = connection.lock().unwrap();
+        get_thread_records(&connection, thread_id, fields, filter)
+            .map_err(|error| ThreadCallError::Failed(RunExecutionCause(json!(error.to_string()))))
+    }));
+    let executor = Continuations {
+        threads: threads.clone(),
+        now: now.clone(),
+    };
+    let worker = EffectWorker::new(outbox, Arc::new(executor), "worker".to_owned(), now);
+    worker.drain(100).await.unwrap();
+    threads.commands()
 }
 
 /// A projection written as the encoded contract JSON; a collection it leaves out is empty.

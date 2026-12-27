@@ -492,88 +492,10 @@ mod tests {
     }
 
     fn session(id: &str) -> Value {
-        let all = |names: &[&str]| -> Value {
-            names
-                .iter()
-                .map(|&name| (name.to_owned(), json!(true)))
-                .collect::<serde_json::Map<_, _>>()
-                .into()
-        };
-        json!({
-            "id": id,
-            "driver": "codex",
-            "providerInstanceId": "codex",
-            "status": "error",
-            "cwd": "/workspace",
-            "model": "gpt-5.4",
-            "capabilities": {
-                "sessions": all(&[
-                    "supportsMultipleProviderThreadsPerSession", "supportsModelSwitchInSession",
-                    "supportsProviderSwitchingViaHandoff", "supportsRuntimeModeSwitchInSession",
-                    "pendingRequestsSurviveRestart",
-                ]),
-                "threads": all(&[
-                    "canCreateEmptyThread", "canReadThreadSnapshot", "canRollbackThread",
-                    "canForkThread", "canForkFromTurn", "canForkWhileSourceRunning",
-                    "canForkFromSubagentThread", "exposesNativeThreadId",
-                ]),
-                "turns": with(
-                    all(&[
-                        "exposesNativeTurnId", "emitsTurnStarted", "emitsTurnCompleted",
-                        "supportsInterrupt", "supportsNativeResume", "supportsActiveSteering",
-                        "activeSteeringDuringCompaction", "supportsSteeringByInterruptRestart",
-                        "supportsQueuedMessages",
-                    ]),
-                    json!({ "terminalStatusQuality": "strong" }),
-                ),
-                "streaming": all(&[
-                    "streamsAssistantText", "streamsReasoning", "streamsToolOutput",
-                    "streamsPlanText", "emitsMessageCompleted",
-                ]),
-                "tools": all(&[
-                    "exposesToolItemIds", "emitsToolStarted", "emitsToolCompleted",
-                    "emitsToolOutput", "supportsMcpTools", "supportsDynamicToolCallbacks",
-                ]),
-                "approvals": all(&[
-                    "supportsCommandApproval", "supportsFileReadApproval",
-                    "supportsFileChangeApproval", "supportsApplyPatchApproval",
-                    "approvalsHaveNativeRequestIds", "approvalCallbacksAreLiveOnly",
-                    "approvalsCanOriginateFromSubagents",
-                ]),
-                "planning": all(&[
-                    "emitsPlanUpdated", "emitsTodoList", "emitsProposedPlan",
-                    "supportsStructuredQuestions", "planDeltasHaveItemIds",
-                ]),
-                "subagents": all(&[
-                    "supportsSubagents", "exposesSubagentThreadIds", "emitsSubagentLifecycle",
-                    "canWaitForSubagents", "canCloseSubagents", "canForkSubagentThread",
-                ]),
-                "context": with(
-                    all(&[
-                        "acceptsSystemContext", "acceptsDeveloperContext",
-                        "acceptsSyntheticUserContext", "canGenerateSummaries",
-                        "canConsumeHandoffSummaries", "supportsDeltaHandoff",
-                        "supportsFullThreadHandoff",
-                    ]),
-                    json!({ "maxRecommendedHandoffChars": null }),
-                ),
-                "checkpointing": all(&[
-                    "appCanCheckpointFilesystem", "supportsNestedCheckpointScopes",
-                    "providerCanRollbackConversation", "providerRollbackReturnsSnapshot",
-                    "providerCanReadConversationSnapshot",
-                ]),
-                "identity": {
-                    "nativeThreadIds": "strong",
-                    "nativeTurnIds": "strong",
-                    "nativeItemIds": "strong",
-                    "nativeRequestIds": "strong",
-                },
-                "runtimePolicy": { "enforcement": "native" },
-            },
-            "createdAt": NOW,
-            "updatedAt": NOW,
-            "lastError": "provider process exited",
-        })
+        with(
+            provider_session(id, "error"),
+            json!({ "lastError": "provider process exited" }),
+        )
     }
 
     // ProjectionStore.test.ts:6845 "scopes actionable provider state to the requested bounded

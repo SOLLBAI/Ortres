@@ -16,6 +16,8 @@ struct FakeOutbox {
     errcode: i64,
     /// The durable check signals the cancellation, if it was registered before.
     cancels_on_check: bool,
+    /// The durable check finds the effect cancelled.
+    cancelled_in_store: bool,
     armed: AtomicBool,
     cancellation: Arc<Notify>,
     calls: Mutex<Vec<&'static str>>,
@@ -44,6 +46,7 @@ impl FakeOutbox {
             claim_fails: false,
             errcode: 5,
             cancels_on_check: false,
+            cancelled_in_store: false,
             armed: AtomicBool::new(false),
             cancellation: Arc::default(),
             calls: Mutex::default(),
@@ -100,7 +103,11 @@ impl EffectOutboxV2Shape for FakeOutbox {
         if self.cancels_on_check && self.armed.load(Ordering::SeqCst) {
             self.cancellation.notify_one();
         }
-        Box::pin(async { Ok(Some(self.effect.clone())) })
+        let mut effect = self.effect.clone();
+        if self.cancelled_in_store {
+            effect.status = OrchestrationEffectStatusV2::Cancelled;
+        }
+        Box::pin(async move { Ok(Some(effect)) })
     }
 
     fn list_by_command_id(
@@ -293,6 +300,24 @@ async fn interrupts_settlement_retries_when_the_worker_shuts_down() {
 async fn arms_cancellation_before_the_durable_pre_execution_check() {
     let mut outbox = FakeOutbox::new(OrchestrationEffectRequestV2::TerminalCleanup);
     outbox.cancels_on_check = true;
+    let outbox = Arc::new(outbox);
+    let executor = Arc::new(Counting::default());
+    assert!(
+        worker(&outbox, &executor)
+            .run_once(false, None)
+            .await
+            .unwrap()
+    );
+    assert_eq!(executor.0.load(Ordering::SeqCst), 0);
+    assert_eq!(outbox.calls("succeed"), 0);
+}
+
+#[tokio::test]
+async fn does_not_execute_an_effect_that_was_cancelled_before_its_claim_was_watched() {
+    let mut outbox = FakeOutbox::new(OrchestrationEffectRequestV2::ProviderTurnStart {
+        run_id: "run".to_owned(),
+    });
+    outbox.cancelled_in_store = true;
     let outbox = Arc::new(outbox);
     let executor = Arc::new(Counting::default());
     assert!(
