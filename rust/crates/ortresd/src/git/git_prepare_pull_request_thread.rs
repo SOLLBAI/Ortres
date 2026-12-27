@@ -587,7 +587,7 @@ impl Request {
     async fn local_checkout(&self) -> Result<Prepared, Failure> {
         let cwd = self.input.cwd.as_str();
         self.ensure_no_tracked_changes().await.map_err(Fault::Git)?;
-        let provider = (self.services.providers.resolve(cwd).await).map_err(Fault::Provider)?;
+        let provider = (self.services.providers.resolve(cwd).await).map_err(Fault::from)?;
         provider
             .checkout_change_request(CheckoutChangeRequestInput {
                 cwd: cwd.to_owned(),
@@ -596,7 +596,7 @@ impl Request {
                 force: None,
             })
             .await
-            .map_err(Fault::Provider)?;
+            .map_err(Fault::from)?;
         let (branch, _) = self.status_details(cwd).await.map_err(Fault::Git)?;
         let branch = branch.unwrap_or_else(|| self.pull_request.head_ref_name.clone());
         self.configure_upstream(cwd, &branch).await;
