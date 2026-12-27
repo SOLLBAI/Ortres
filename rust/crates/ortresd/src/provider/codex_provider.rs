@@ -48,6 +48,7 @@ use super::codex_app_server_client_factory::{CodexAppServerSession, codex_app_se
 use super::codex_usage_limits::{
     CodexRateLimitsInput, codex_rate_limits_failure_message, codex_rate_limits_to_limits,
 };
+use super::model_manifest::optional;
 use super::provider_compatibility::package_version;
 use crate::provider::provider_workspace_id::provider_workspace_id_digest;
 
@@ -112,7 +113,11 @@ pub enum CodexSetupMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexSettings {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub setup_mode: Option<CodexSetupMode>,
     #[serde(default)]
     pub enabled: bool,

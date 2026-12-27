@@ -68,20 +68,12 @@ fn deserialize_binary_path<'de, D: Deserializer<'de>>(deserializer: D) -> Result
     })
 }
 
-/// `Schema.Array(CustomModelSetting)`: an entry's slug and name are trimmed, a bare slug is not.
 fn deserialize_custom_models<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<CustomModelSetting>, D::Error> {
     custom_model_setting::deserialize_custom_models(deserializer)?
         .into_iter()
-        .map(|model| {
-            let mut model = serde_json::from_value(model).map_err(serde::de::Error::custom)?;
-            if let CustomModelSetting::Entry(entry) = &mut model {
-                entry.slug = js_trim(&entry.slug).to_owned();
-                entry.name = entry.name.as_deref().map(|name| js_trim(name).to_owned());
-            }
-            Ok(model)
-        })
+        .map(|model| serde_json::from_value(model).map_err(serde::de::Error::custom))
         .collect()
 }
 

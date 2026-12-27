@@ -764,4 +764,4 @@ impl AcpRuntime for DriverRuntime {
 }
 
 #[cfg(test)]
-mod driver_tests;
+pub(crate) mod driver_tests;
