@@ -80,7 +80,7 @@ fn prompt_item(run_id: &str, status: &str) -> Value {
         "inputIntent": "turn_start",
         "status": status,
         "startedAt": EARLIER,
-        "completedAt": null,
+        "completedAt": (status == "completed").then_some(EARLIER),
         "updatedAt": EARLIER,
     })
 }
