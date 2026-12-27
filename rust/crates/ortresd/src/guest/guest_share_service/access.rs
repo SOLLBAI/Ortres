@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::stream::ends_share;
-use super::{ConnectHostname, GuestShareAccessError};
+use super::{ConnectHostname, GuestShareAccessError, ShareHost};
 use crate::auth_server_secret_store::SecretStoreError;
 use crate::auth_utils::{
     base64_url_decode, base64_url_decode_utf8, base64_url_encode, timing_safe_equal_base64_url,
@@ -81,6 +81,55 @@ fn millis(duration: i64) -> Duration {
     Duration::from_millis(u64::try_from(duration).unwrap_or(0))
 }
 
+fn invite_signature(
+    signer: &PayloadSigner<SecretStoreError>,
+    share_id: &str,
+) -> Result<String, SecretStoreError> {
+    let signature = signer.sign(&format!("guest-invite:{share_id}"))?;
+    let mut bytes = base64_url_decode(&signature).unwrap_or_default();
+    bytes.truncate(INVITE_SIGNATURE_BYTES);
+    Ok(base64_url_encode(bytes))
+}
+
+/// An invite: `<shareId>.<signature>`.
+pub fn sign_invite(
+    signer: &PayloadSigner<SecretStoreError>,
+    share_id: &str,
+) -> Result<String, SecretStoreError> {
+    let signature = invite_signature(signer, share_id)?;
+    Ok(format!("{share_id}.{signature}"))
+}
+
+impl ShareHost for Access {
+    fn sharing(&self) -> BoxFuture<'_, bool> {
+        Box::pin(self.sharing_enabled())
+    }
+
+    fn hostname(&self) -> BoxFuture<'_, Option<String>> {
+        (self.connect_hostname)()
+    }
+
+    fn now_millis(&self) -> i64 {
+        self.clock.now()
+    }
+
+    fn open_share<'a>(&'a self, command: &'a Value) -> BoxFuture<'a, bool> {
+        Box::pin(async move { self.orchestrator.dispatch(command).await.is_ok() })
+    }
+
+    fn thread_record<'a>(&'a self, thread_id: &'a str) -> BoxFuture<'a, Option<Value>> {
+        Box::pin(async move {
+            let filter = ProjectionRecordFilter::default();
+            let records = self.orchestrator.get_thread_records(thread_id, &[], filter);
+            records.await.ok().map(|records| records.thread)
+        })
+    }
+
+    fn invite(&self, share_id: &str) -> Option<String> {
+        sign_invite(&self.signer, share_id).ok()
+    }
+}
+
 impl Access {
     /// A beta: while it is off, no link opens and every guest request is refused.
     pub async fn sharing_enabled(&self) -> bool {
@@ -88,16 +137,9 @@ impl Access {
         settings.is_some_and(|settings| settings["guestSharingEnabled"] == true)
     }
 
-    fn invite_signature(&self, share_id: &str) -> Result<String, SecretStoreError> {
-        let signature = self.signer.sign(&format!("guest-invite:{share_id}"))?;
-        let mut bytes = base64_url_decode(&signature).unwrap_or_default();
-        bytes.truncate(INVITE_SIGNATURE_BYTES);
-        Ok(base64_url_encode(bytes))
-    }
-
+    #[cfg(test)]
     pub fn sign_invite(&self, share_id: &str) -> Result<String, SecretStoreError> {
-        let signature = self.invite_signature(share_id)?;
-        Ok(format!("{share_id}.{signature}"))
+        sign_invite(&self.signer, share_id)
     }
 
     pub fn sign_session(
@@ -119,7 +161,7 @@ impl Access {
         let Some((share_id, signature)) = split_token(token) else {
             return Ok(None);
         };
-        let expected = self.invite_signature(share_id);
+        let expected = invite_signature(&self.signer, share_id);
         let expected = expected.map_err(|_| GuestShareAccessError::Rejected)?;
         if !timing_safe_equal_base64_url(signature, &expected) {
             return Ok(None);

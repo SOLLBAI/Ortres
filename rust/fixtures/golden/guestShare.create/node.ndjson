@@ -1,0 +1,2 @@
+{"name":"create.disabled","method":"guestShare.create","payload":{"threadId":"thread-1"},"exit":{"err":{"_id":"Cause","reasons":[{"_tag":"Fail","error":{"_tag":"GuestShareCreateError","reason":"disabled"}}]}}}
+{"name":"create.noConnect","method":"guestShare.create","payload":{"threadId":"thread-1"},"exit":{"err":{"_id":"Cause","reasons":[{"_tag":"Fail","error":{"_tag":"GuestShareCreateError","reason":"connect_unavailable"}}]}}}

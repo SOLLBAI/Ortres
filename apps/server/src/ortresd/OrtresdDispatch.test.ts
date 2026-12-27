@@ -7,6 +7,8 @@ import * as Schema from "effect/Schema";
 
 import fixture from "../../../../rust/fixtures/scheduled_dispatch.json" with { type: "json" };
 
+import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -31,6 +33,10 @@ const services = Layer.mergeAll(
   }),
   Layer.mock(ThreadManagementService.ThreadManagementService)({}),
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+  Layer.mock(Orchestrator.OrchestratorV2)({}),
+  Layer.mock(CloudManagedEndpointRuntime.CloudManagedEndpointRuntime)({
+    inspectConnector: Effect.succeed(null),
+  }),
   Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
 );
 
@@ -44,6 +50,10 @@ describe("OrtresdDispatch", () => {
       const registry = yield* OrtresdDispatch.OrtresdDispatch;
       yield* registry.register(yield* OrtresdDispatch.make);
       assert.deepEqual(yield* handlers.orchestrationDispatch({ op: "ready" }), { ok: null });
+
+      assert.deepEqual(yield* handlers.orchestrationDispatch({ op: "connectHostname" }), {
+        ok: null,
+      });
 
       const refused = yield* handlers.orchestrationDispatch(request);
       assert.isTrue("error" in refused);
