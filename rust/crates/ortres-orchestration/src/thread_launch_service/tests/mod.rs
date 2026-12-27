@@ -5,6 +5,7 @@ mod cancel;
 mod claim;
 mod endings;
 mod fixture;
+mod intake;
 mod managed_folders;
 mod messages;
 mod prepared_run;

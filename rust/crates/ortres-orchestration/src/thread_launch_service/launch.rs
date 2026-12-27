@@ -28,10 +28,10 @@ fn defined<const N: usize>(fields: [(&str, Option<Value>); N]) -> Value {
     Value::Object(fields.collect::<Map<_, _>>())
 }
 
-fn stored_event<'a>(
-    dispatched: &'a OrchestratorV2DispatchResult,
+fn stored_event(
+    dispatched: &OrchestratorV2DispatchResult,
     is_wanted: impl Fn(&str) -> bool,
-) -> Option<&'a Value> {
+) -> Option<&Value> {
     let mut events = (dispatched.stored_events.iter()).map(|stored| &stored["event"]);
     events.find(|event| text(event, "type").is_some_and(&is_wanted))
 }

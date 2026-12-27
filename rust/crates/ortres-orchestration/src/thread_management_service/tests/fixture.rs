@@ -39,7 +39,7 @@ use crate::provider_session_manager::{
 use crate::sql_client::SqlClient;
 use crate::thread_command_executor;
 use crate::thread_management_service::{
-    LegacyTranscripts, ThreadManagementOrchestrator, ThreadManagementService,
+    LegacyTranscripts, ThreadManagement, ThreadManagementOrchestrator, ThreadManagementService,
     ThreadManagementServices, ThreadWorktreeRestore, layer,
 };
 
@@ -594,6 +594,11 @@ pub(crate) fn over_world(
         clock: Arc::clone(&world.clock) as _,
         project_turn_item_for_detail: Arc::new(|item| item),
     })
+}
+
+/// What [`crate::thread_message_intake`] takes of the service.
+pub(crate) fn management_of(threads: &ThreadManagementService) -> Arc<ThreadManagement> {
+    Arc::clone(&threads.management)
 }
 
 #[derive(Default)]

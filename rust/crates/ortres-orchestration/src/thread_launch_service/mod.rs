@@ -27,6 +27,7 @@ use crate::worktree_setup_tracker::WorktreeSetupTracker;
 mod branch_name;
 mod errors;
 mod inputs;
+mod intake;
 mod launch;
 mod prepare;
 mod prepare_run;

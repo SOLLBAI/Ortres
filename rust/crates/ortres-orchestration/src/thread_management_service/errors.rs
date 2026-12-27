@@ -181,6 +181,15 @@ pub enum ThreadManagementFailure {
 }
 
 impl ThreadManagementFailure {
+    /// The `_tag` of the TypeScript class. A defect has none.
+    pub fn tag(&self) -> &'static str {
+        match self {
+            Self::Management(error) => error.tag(),
+            Self::Orchestrator(error) => error.tag(),
+            Self::Defect(_) => "",
+        }
+    }
+
     /// Whether `Effect.catch` leaves it alone.
     pub(crate) fn is_defect(&self) -> bool {
         match self {

@@ -65,6 +65,11 @@ type CreateWorktree = dyn Fn(
     ) -> BoxFuture<'static, Result<CreatedWorktree, CreateWorktreeError>>
     + Send
     + Sync;
+/// Answers a question about a `cwd`.
+type AboutFolder<T> = dyn Fn(&str) -> Reply<T> + Send + Sync;
+type FetchBase =
+    dyn Fn(&str, &WorktreeBaseRemote) -> Reply<Option<WorktreeBaseCommit>> + Send + Sync;
+type Rename = dyn Fn(RenameBranchInput) -> Reply<String> + Send + Sync;
 /// Answers a question about `(cwd, name)`.
 type Named<T> = dyn Fn(&str, &str) -> Reply<T> + Send + Sync;
 type Intercept =
@@ -126,22 +131,21 @@ pub struct Calls {
 
 /// `Layer.mock(GitWorkflowService)`. The first parameter of a question is always the `cwd`.
 pub struct FakeGit {
-    pub repository_root: Box<dyn Fn(&str) -> Reply<Option<String>> + Send + Sync>,
+    pub repository_root: Box<AboutFolder<Option<String>>>,
     pub has_commit: Box<Named<bool>>,
     pub has_ref_named: Box<Named<bool>>,
-    pub local_branch_names: Box<dyn Fn(&str) -> Reply<Vec<String>> + Send + Sync>,
-    pub current_branch: Box<dyn Fn(&str) -> Reply<Option<String>> + Send + Sync>,
-    pub primary_remote_name: Box<dyn Fn(&str) -> Reply<String> + Send + Sync>,
+    pub local_branch_names: Box<AboutFolder<Vec<String>>>,
+    pub current_branch: Box<AboutFolder<Option<String>>>,
+    pub primary_remote_name: Box<AboutFolder<String>>,
     pub default_branch_name: Box<Named<Option<String>>>,
     pub worktree_base_remote: Box<Named<Option<WorktreeBaseRemote>>>,
     /// Takes the ref name and the remote.
-    pub fetch_worktree_base_commit:
-        Box<dyn Fn(&str, &WorktreeBaseRemote) -> Reply<Option<WorktreeBaseCommit>> + Send + Sync>,
+    pub fetch_worktree_base_commit: Box<FetchBase>,
     pub create_worktree: Box<CreateWorktree>,
     pub remove_worktree: Box<Named<()>>,
     pub delete_local_branch: Box<Named<()>>,
-    pub rename_branch: Box<dyn Fn(RenameBranchInput) -> Reply<String> + Send + Sync>,
-    pub is_git_repository: Box<dyn Fn(&str) -> Reply<bool> + Send + Sync>,
+    pub rename_branch: Box<Rename>,
+    pub is_git_repository: Box<AboutFolder<bool>>,
 }
 
 /// The worktree that `createWorktree` answers with, on the branch it was asked for.
@@ -377,7 +381,7 @@ type RemoveFolder =
 pub struct FakeTaskFolders {
     /// Takes the repositories of the strategy.
     pub plan: Box<Plan>,
-    pub rename_branch: Box<dyn Fn(RenameBranchInput) -> Reply<String> + Send + Sync>,
+    pub rename_branch: Box<Rename>,
     /// Takes the root, the branch to delete, and whether the project's commands may run.
     pub remove: Box<RemoveFolder>,
 }

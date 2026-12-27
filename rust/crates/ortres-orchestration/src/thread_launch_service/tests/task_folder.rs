@@ -301,7 +301,7 @@ async fn an_agent_s_launch_leaves_a_project_s_layout_command_unrun_when_the_thre
 #[tokio::test]
 async fn launches_into_a_task_folder_and_leaves_nothing_behind_when_its_setup_is_cancelled() {
     let entered = Arc::new(Notify::new());
-    let removed: Arc<Mutex<Vec<(String, Option<String>)>>> = Arc::default();
+    let removed = Arc::new(Mutex::new(Vec::<(String, Option<String>)>::new()));
     let harness = Harness::with(Options {
         task_folders: FakeTaskFolders {
             // A project folder that is not a repository, holding two that are.
