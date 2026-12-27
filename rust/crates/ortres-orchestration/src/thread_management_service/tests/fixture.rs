@@ -30,7 +30,7 @@ use crate::orchestrator::prelude::text;
 use crate::orchestrator::world::World as OrchestratorWorld;
 use crate::orchestrator::world::clock::WorldClock;
 use crate::orchestrator::world::services::{WorldHosts, WorldOutputSchemas, WorldSettings};
-use crate::orchestrator::{OrchestratorError, OrchestratorV2DispatchResult};
+use crate::orchestrator::{OrchestratorError, OrchestratorV2DispatchResult, OutputSchemas};
 use crate::provider_session_manager::{
     DetachProviderSessionInput, ForgetLoadedProviderThreadInput, OpenProviderSessionInput,
     ProviderSessionManagerV2Result, ProviderSessionManagerV2Shape, ReleaseProviderSessionInput,
