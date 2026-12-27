@@ -1,0 +1,2447 @@
+[
+  {
+    "name": "plain png",
+    "fileName": "file.png",
+    "content": "PNG fake",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "plain txt",
+    "fileName": "file.txt",
+    "content": "hello\n",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "plain css",
+    "fileName": "file.css",
+    "content": "body{}\n",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "plain js",
+    "fileName": "file.js",
+    "content": "export{}\n",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "plain svg",
+    "fileName": "file.svg",
+    "content": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "plain xml",
+    "fileName": "file.xml",
+    "content": "<a/>",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "plain xhtml",
+    "fileName": "file.xhtml",
+    "content": "<html/>",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "plain htm",
+    "fileName": "file.htm",
+    "content": "<!doctype html><html><head></head><body>☃</body></html>",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "plain json",
+    "fileName": "file.json",
+    "content": "{}",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "plain upper-case SVG extension",
+    "fileName": "FILE.SVG",
+    "content": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "html plain",
+    "fileName": "page.html",
+    "content": "<!doctype html><html><head></head><body>☃</body></html>",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "html mcp-app",
+    "fileName": "page.html",
+    "content": "<!doctype html><html><head></head><body>☃</body></html>",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "renderIntent": "mcp-app"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "html mcp-app HEAD",
+    "fileName": "page.html",
+    "content": "<!doctype html><html><head></head><body>☃</body></html>",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "renderIntent": "mcp-app"
+    },
+    "request": {
+      "method": "HEAD",
+      "headers": {}
+    }
+  },
+  {
+    "name": "html mcp-app ignores range",
+    "fileName": "page.html",
+    "content": "<!doctype html><html><head></head><body>☃</body></html>",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "renderIntent": "mcp-app"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=0-1"
+      }
+    }
+  },
+  {
+    "name": "html mcp-app gzip",
+    "fileName": "page.html",
+    "content": "<!doctype html><html><head></head><body>☃</body></html>",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "renderIntent": "mcp-app"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "html mcp-app download",
+    "fileName": "page.html",
+    "content": "<!doctype html><html><head></head><body>☃</body></html>",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "renderIntent": "mcp-app",
+      "download": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "html file-preview",
+    "fileName": "page.html",
+    "content": "<!doctype html><html><head></head><body>☃</body></html>",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "renderIntent": "file-preview"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "html file-preview HEAD",
+    "fileName": "page.html",
+    "content": "<!doctype html><html><head></head><body>☃</body></html>",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "renderIntent": "file-preview"
+    },
+    "request": {
+      "method": "HEAD",
+      "headers": {}
+    }
+  },
+  {
+    "name": "css file-preview",
+    "fileName": "a.css",
+    "content": "body{}",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "renderIntent": "file-preview"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "mimeType text/html with params",
+    "fileName": "snapshot",
+    "content": "<!doctype html><html><head></head><body>☃</body></html>",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "mimeType": "Text/HTML; charset=latin1"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "html over preview limit mcp-app",
+    "fileName": "huge.html",
+    "contentRepeat": {
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "times": 5300
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "renderIntent": "mcp-app"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "html over preview limit file-preview",
+    "fileName": "huge.html",
+    "contentRepeat": {
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "times": 5300
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "renderIntent": "file-preview"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "html over 1 MiB plain gzip",
+    "fileName": "huge.html",
+    "contentRepeat": {
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "times": 1200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "pdf by mimeType",
+    "fileName": "doc",
+    "content": "%PDF-1.4\n",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "mimeType": "application/pdf"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "pdf by mimeType upper case",
+    "fileName": "doc.bin",
+    "content": "%PDF-1.4\n",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "mimeType": "Application/PDF"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "pdf by extension",
+    "fileName": "doc.pdf",
+    "content": "%PDF-1.4\n",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "video by mimeType",
+    "fileName": "clip",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "mimeType": "video/mp4"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "video by mimeType opened",
+    "fileName": "clip",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "mimeType": "video/mp4",
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "audio by mimeType with params opened",
+    "fileName": "clip.bin",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "mimeType": "audio/ogg; codecs=opus",
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "video by extension only",
+    "fileName": "clip.mp4",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "video by extension only opened",
+    "fileName": "clip.mp4",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "image mimeType is ignored inline",
+    "fileName": "pic",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "mimeType": "image/png"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "svg mimeType on txt is ignored",
+    "fileName": "a.txt",
+    "content": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "mimeType": "image/svg+xml"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "video mimeType on svg path keeps CSP",
+    "fileName": "a.svg",
+    "content": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "mimeType": "video/mp4"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "download safe mimeType",
+    "fileName": "a.bin",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "download": true,
+      "mimeType": "text/plain",
+      "fileName": "notes.txt"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "download mimeType with params",
+    "fileName": "a.bin",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "download": true,
+      "mimeType": "text/plain; charset=utf-8",
+      "fileName": "notes.txt"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "download text/html mimeType",
+    "fileName": "a.html",
+    "content": "<!doctype html><html><head></head><body>☃</body></html>",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "download": true,
+      "mimeType": "text/html",
+      "fileName": "a.html"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "download svg mimeType",
+    "fileName": "a.svg",
+    "content": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "download": true,
+      "mimeType": "image/svg+xml",
+      "fileName": "a.svg"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "download application/xml mimeType",
+    "fileName": "a.xml",
+    "content": "<a/>",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "download": true,
+      "mimeType": "application/xml"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "download malformed mimeType",
+    "fileName": "a.bin",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "download": true,
+      "mimeType": "nonsense"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "download no mimeType no name",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "download": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "download odd file name",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "download": true,
+      "fileName": "báo cáo \"q\"\t\n\u0001\\ (1)*'.txt"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "download non-ASCII name",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "download": true,
+      "fileName": "日本 😀.txt"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "download empty name",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "download": true,
+      "fileName": ""
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "download video opened",
+    "fileName": "c.mp4",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "download": true,
+      "mimeType": "video/mp4",
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "unknown extension",
+    "fileName": "file.zzz",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "unknown extension opened",
+    "fileName": "file.zzz",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "no extension",
+    "fileName": "file",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "no extension opened",
+    "fileName": "file",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "opened png",
+    "fileName": "a.png",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "opened txt",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "opened css gzip big",
+    "fileName": "a.css",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "opened svg",
+    "fileName": "a.svg",
+    "content": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "opened svg big br",
+    "fileName": "a.svg",
+    "contentRepeat": {
+      "text": "<!--x-->",
+      "times": 300
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "br"
+      }
+    }
+  },
+  {
+    "name": "opened html",
+    "fileName": "a.html",
+    "content": "<!doctype html><html><head></head><body>☃</body></html>",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "empty plain",
+    "fileName": "empty.txt",
+    "content": "",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "empty opened",
+    "fileName": "empty.txt",
+    "content": "",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "empty no extension",
+    "fileName": "empty",
+    "content": "",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "empty HEAD",
+    "fileName": "empty.txt",
+    "content": "",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "HEAD",
+      "headers": {}
+    }
+  },
+  {
+    "name": "range first-last",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=2-5"
+      }
+    }
+  },
+  {
+    "name": "range first-",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=7-"
+      }
+    }
+  },
+  {
+    "name": "range -suffix",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=-3"
+      }
+    }
+  },
+  {
+    "name": "range suffix over size",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=-100"
+      }
+    }
+  },
+  {
+    "name": "range last over size",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=5-100"
+      }
+    }
+  },
+  {
+    "name": "range whole",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=0-9"
+      }
+    }
+  },
+  {
+    "name": "range -0",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=-0"
+      }
+    }
+  },
+  {
+    "name": "range first at size",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=10-"
+      }
+    }
+  },
+  {
+    "name": "range first beyond size",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=50-60"
+      }
+    }
+  },
+  {
+    "name": "range last before first",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=5-2"
+      }
+    }
+  },
+  {
+    "name": "range both empty",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=-"
+      }
+    }
+  },
+  {
+    "name": "range multiple",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=0-1,3-4"
+      }
+    }
+  },
+  {
+    "name": "range wrong unit",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "items=0-1"
+      }
+    }
+  },
+  {
+    "name": "range garbage",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "nonsense"
+      }
+    }
+  },
+  {
+    "name": "range upper-case unit and spaces",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "  BYTES=1-2  "
+      }
+    }
+  },
+  {
+    "name": "range huge number",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=99999999999999999999-"
+      }
+    }
+  },
+  {
+    "name": "range huge last",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=0-99999999999999999999"
+      }
+    }
+  },
+  {
+    "name": "range first-last on empty",
+    "fileName": "e.txt",
+    "content": "",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=0-1"
+      }
+    }
+  },
+  {
+    "name": "range first- on empty",
+    "fileName": "e.txt",
+    "content": "",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=0-"
+      }
+    }
+  },
+  {
+    "name": "range -suffix on empty",
+    "fileName": "e.txt",
+    "content": "",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=-3"
+      }
+    }
+  },
+  {
+    "name": "range -0 on empty",
+    "fileName": "e.txt",
+    "content": "",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=-0"
+      }
+    }
+  },
+  {
+    "name": "range with If-Range",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=0-1",
+        "if-range": "W/\"x\""
+      }
+    }
+  },
+  {
+    "name": "range on HEAD",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "HEAD",
+      "headers": {
+        "range": "bytes=0-1"
+      }
+    }
+  },
+  {
+    "name": "range first-last opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=2-5"
+      }
+    }
+  },
+  {
+    "name": "range first- opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=7-"
+      }
+    }
+  },
+  {
+    "name": "range -suffix opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=-3"
+      }
+    }
+  },
+  {
+    "name": "range suffix over size opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=-100"
+      }
+    }
+  },
+  {
+    "name": "range last over size opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=5-100"
+      }
+    }
+  },
+  {
+    "name": "range whole opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=0-9"
+      }
+    }
+  },
+  {
+    "name": "range -0 opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=-0"
+      }
+    }
+  },
+  {
+    "name": "range first at size opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=10-"
+      }
+    }
+  },
+  {
+    "name": "range first beyond size opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=50-60"
+      }
+    }
+  },
+  {
+    "name": "range last before first opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=5-2"
+      }
+    }
+  },
+  {
+    "name": "range both empty opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=-"
+      }
+    }
+  },
+  {
+    "name": "range multiple opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=0-1,3-4"
+      }
+    }
+  },
+  {
+    "name": "range wrong unit opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "items=0-1"
+      }
+    }
+  },
+  {
+    "name": "range garbage opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "nonsense"
+      }
+    }
+  },
+  {
+    "name": "range upper-case unit and spaces opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "  BYTES=1-2  "
+      }
+    }
+  },
+  {
+    "name": "range huge number opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=99999999999999999999-"
+      }
+    }
+  },
+  {
+    "name": "range huge last opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=0-99999999999999999999"
+      }
+    }
+  },
+  {
+    "name": "range first-last on empty opened",
+    "fileName": "e.txt",
+    "content": "",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=0-1"
+      }
+    }
+  },
+  {
+    "name": "range first- on empty opened",
+    "fileName": "e.txt",
+    "content": "",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=0-"
+      }
+    }
+  },
+  {
+    "name": "range -suffix on empty opened",
+    "fileName": "e.txt",
+    "content": "",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=-3"
+      }
+    }
+  },
+  {
+    "name": "range -0 on empty opened",
+    "fileName": "e.txt",
+    "content": "",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=-0"
+      }
+    }
+  },
+  {
+    "name": "range with If-Range opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=0-1",
+        "if-range": "W/\"x\""
+      }
+    }
+  },
+  {
+    "name": "range on HEAD opened",
+    "fileName": "r.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "HEAD",
+      "headers": {
+        "range": "bytes=0-1"
+      }
+    }
+  },
+  {
+    "name": "range video opened",
+    "fileName": "c.mp4",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "mimeType": "video/mp4",
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=2-5"
+      }
+    }
+  },
+  {
+    "name": "range video unsatisfiable",
+    "fileName": "c.mp4",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "mimeType": "video/mp4",
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=20-"
+      }
+    }
+  },
+  {
+    "name": "range big with gzip",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=0-1999",
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "range svg",
+    "fileName": "a.svg",
+    "content": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=0-3"
+      }
+    }
+  },
+  {
+    "name": "if-none-match is not honoured",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "if-none-match": "*"
+      }
+    }
+  },
+  {
+    "name": "HEAD small",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "HEAD",
+      "headers": {}
+    }
+  },
+  {
+    "name": "HEAD big gzip",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "HEAD",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding gzip small",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding br small",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "br"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding deflate small",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "deflate"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding gzip deflate br small",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip, deflate, br"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding zstd small",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "zstd"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding identity small",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "identity"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding absent small",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "accept-encoding gzip q=0 small",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip;q=0"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding star small",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "*"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding gzip big",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding br big",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "br"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding deflate big",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "deflate"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding gzip deflate br big",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip, deflate, br"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding zstd big",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "zstd"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding identity big",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "identity"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding absent big",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "accept-encoding gzip q=0 big",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip;q=0"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding star big",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "*"
+      }
+    }
+  },
+  {
+    "name": "HEAD small opened",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "HEAD",
+      "headers": {}
+    }
+  },
+  {
+    "name": "HEAD big gzip opened",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "HEAD",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding gzip small opened",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding br small opened",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "br"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding deflate small opened",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "deflate"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding gzip deflate br small opened",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip, deflate, br"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding zstd small opened",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "zstd"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding identity small opened",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "identity"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding absent small opened",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "accept-encoding gzip q=0 small opened",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip;q=0"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding star small opened",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "*"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding gzip big opened",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding br big opened",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "br"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding deflate big opened",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "deflate"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding gzip deflate br big opened",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip, deflate, br"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding zstd big opened",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "zstd"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding identity big opened",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "identity"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding absent big opened",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "accept-encoding gzip q=0 big opened",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip;q=0"
+      }
+    }
+  },
+  {
+    "name": "accept-encoding star big opened",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "*"
+      }
+    }
+  },
+  {
+    "name": "gzip at 1023 bytes",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "x",
+      "times": 1023
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "gzip at 1024 bytes",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "x",
+      "times": 1024
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "gzip big png",
+    "fileName": "a.png",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "gzip big unknown extension",
+    "fileName": "a.zzz",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "gzip big no extension opened",
+    "fileName": "a",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "gzip big pdf",
+    "fileName": "a.pdf",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "gzip big download",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "download": true,
+      "mimeType": "text/plain"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "gzip big video",
+    "fileName": "c",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "mimeType": "video/mp4",
+      "opened": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "gzip big file-preview",
+    "fileName": "a.html",
+    "contentRepeat": {
+      "text": "<p>hi</p>",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "renderIntent": "file-preview"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "origin header",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "origin": "https://app.t3.codes"
+      }
+    }
+  },
+  {
+    "name": "origin header gzip big",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "origin": "https://app.t3.codes",
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "origin header 416",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "origin": "https://app.t3.codes",
+        "range": "bytes=20-"
+      }
+    }
+  },
+  {
+    "name": "OPTIONS preflight",
+    "fileName": "a.txt",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "OPTIONS",
+      "headers": {
+        "origin": "https://app.t3.codes",
+        "access-control-request-method": "GET",
+        "access-control-request-headers": "range"
+      }
+    }
+  },
+  {
+    "name": "bytes asset",
+    "fileName": "a.png",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "bytes": true,
+      "mimeType": "image/png"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "bytes asset gzip big text",
+    "fileName": "a.txt",
+    "contentRepeat": {
+      "text": "abcdefghij\n",
+      "times": 200
+    },
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "bytes": true,
+      "mimeType": "text/plain"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "accept-encoding": "gzip"
+      }
+    }
+  },
+  {
+    "name": "bytes asset ignores range",
+    "fileName": "a.png",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "bytes": true,
+      "mimeType": "image/png"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=0-1"
+      }
+    }
+  },
+  {
+    "name": "bytes asset HEAD",
+    "fileName": "a.png",
+    "content": "0123456789",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "bytes": true,
+      "mimeType": "image/png"
+    },
+    "request": {
+      "method": "HEAD",
+      "headers": {}
+    }
+  },
+  {
+    "name": "not found",
+    "fileName": "a.txt",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "notFound": true
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "not found HEAD",
+    "fileName": "a.txt",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "notFound": true
+    },
+    "request": {
+      "method": "HEAD",
+      "headers": {}
+    }
+  },
+  {
+    "name": "file gone",
+    "fileName": "a.txt",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  },
+  {
+    "name": "file gone with range",
+    "fileName": "a.txt",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "GET",
+      "headers": {
+        "range": "bytes=0-1"
+      }
+    }
+  },
+  {
+    "name": "file gone HEAD",
+    "fileName": "a.txt",
+    "mtimeMs": 1767225600123,
+    "asset": {},
+    "request": {
+      "method": "HEAD",
+      "headers": {}
+    }
+  },
+  {
+    "name": "file gone mcp-app",
+    "fileName": "a.html",
+    "mtimeMs": 1767225600123,
+    "asset": {
+      "renderIntent": "mcp-app"
+    },
+    "request": {
+      "method": "GET",
+      "headers": {}
+    }
+  }
+]
