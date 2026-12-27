@@ -24,6 +24,7 @@ use crate::scheduling::scheduler::Scheduler;
 
 mod deliveries;
 mod inputs;
+mod rpc;
 mod run;
 mod scope;
 mod store;
