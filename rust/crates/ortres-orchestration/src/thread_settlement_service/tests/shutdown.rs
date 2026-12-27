@@ -110,3 +110,41 @@ async fn a_panic_in_one_lookup_leaves_the_other_threads_and_the_next_sweep_runni
     assert_eq!(harness.world.settled_ids(), ["healthy", "healthy"]);
     assert_eq!(panics.load(Ordering::SeqCst), 2);
 }
+
+#[tokio::test]
+async fn events_during_a_threads_sweep_sweep_it_once_more() {
+    let (started, release) = (Latch::default(), Latch::default());
+    let branch_pull_request: BranchHook = {
+        let (started, release) = (started.clone(), release.clone());
+        Arc::new(move |_: BranchCall| {
+            started.open();
+            let released = release.wait();
+            async move {
+                released.await;
+                Ok(None)
+            }
+            .boxed()
+        })
+    };
+    let harness = Harness::started(Options {
+        settings: Some(settings(json!({ "sidebarAutoSettleAfterDays": null }))),
+        branch_pull_request: Some(branch_pull_request),
+        ..at_now(Vec::new())
+    })
+    .await;
+    let world = &harness.world;
+    world.set_threads(vec![make_thread("busy", json!({ "branch": "feature" }))]);
+    world.publish_event(background_ended("event:1", "busy", "run:busy"));
+    started.wait().await;
+    for event_id in ["event:2", "event:3"] {
+        world.publish_event(background_ended(event_id, "busy", "run:busy"));
+    }
+    settle().await;
+    let reads = || world.candidate_reads.lock().unwrap().clone();
+    let busy = Some("busy".to_owned());
+    assert_eq!(reads(), [None, busy.clone()]);
+    release.open();
+    settle().await;
+    harness.service.drain().await;
+    assert_eq!(reads(), [None, busy.clone(), busy]);
+}

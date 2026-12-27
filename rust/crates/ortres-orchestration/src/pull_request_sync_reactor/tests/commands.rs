@@ -9,6 +9,7 @@ use super::fixture::{
     merging_threads, run_updated, sorted_numbers, summary_in, synced_link, with,
 };
 use crate::orchestrator::helpers::spread;
+use crate::provider_session_manager::test_fixture::clock::settle;
 
 /// `[number, snapshot.state]` of each command.
 fn synced_states(commands: &[Value]) -> Vec<(Value, Value)> {
@@ -145,6 +146,30 @@ async fn reads_links_fresh_as_soon_as_a_merge_command_ends_before_its_run_ends()
         let merged = [(json!(7), json!("merged"))];
         assert_eq!(synced_states(&world.synced()), merged, "{initial}");
     }
+}
+
+/// Not in the TypeScript cases: a restart or a re-projection can store the same item twice.
+#[tokio::test]
+async fn reads_open_links_once_for_a_merge_command_that_settles_twice() {
+    let threads = vec![make_thread("agent", vec![synced_link(7, json!({}))])];
+    let harness = Harness::started(with(threads)).await;
+    let world = &harness.world;
+    for _ in 0..2 {
+        world.publish(command_ran("agent", "gh pr merge 7", "merge"));
+    }
+    harness.next_reaction().await;
+    settle().await;
+    harness.reactor.drain().await;
+    assert_eq!(world.invalidated_numbers(), [7]);
+    assert!(world.snapshot_reads.take_all().is_empty());
+    // The run's end asks once more, whatever the command answered.
+    world.publish(run_updated("agent", "completed"));
+    world.publish(run_updated("agent", "completed"));
+    harness.next_reaction().await;
+    settle().await;
+    harness.reactor.drain().await;
+    assert_eq!(world.invalidated_numbers(), [7, 7]);
+    assert!(world.snapshot_reads.take_all().is_empty());
 }
 
 const PULL_120: &str = "https://github.com/owner/repository/pull/120";
