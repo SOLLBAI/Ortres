@@ -91,6 +91,7 @@ const UNINSTALL_ACP_BINARY: &str = "server.uninstallAcpRegistryManagedBinary";
 const MARKETPLACE_LIST: &str = "marketplace.list";
 const MARKETPLACE_SUBSCRIBE: &str = crate::marketplace::manager::rpc::MARKETPLACE_SUBSCRIBE;
 const PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE: &str = "provider.chatgpt.handoff.subscribe";
+use crate::provider_chatgpt_reconnect_profile::PROVIDER_CHATGPT_RECONNECT_PROFILE;
 const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
 const ATTACHMENTS_CREATE_UPLOAD_URL: &str = "attachments.createUploadUrl";
 const ATTACHMENTS_DELETE: &str = "attachments.delete";
@@ -158,6 +159,8 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(crate::acp_registry_catalog::is_valid_prepare)
                     }
                     Some(REPORT_CLIENT_ACTIVITY) => payload.is_some(),
+                    Some(PROVIDER_CHATGPT_RECONNECT_PROFILE) => payload
+                        .is_some_and(crate::provider_chatgpt_reconnect_profile::is_valid_input),
                     Some(LIST_TEXT_GENERATOR_MODELS) => payload
                         .is_some_and(crate::server_list_text_generator_models::is_valid_input),
                     Some(UNINSTALL_ACP_BINARY) => {
@@ -753,6 +756,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | ASSETS_PERSIST_CHAT_ATTACHMENTS
             | GET_SETTINGS
             | LIST_TEXT_GENERATOR_MODELS
+            | PROVIDER_CHATGPT_RECONNECT_PROFILE
             | SUBSCRIBE_VCS_BRANCH
             | SUBSCRIBE_VCS_STATUS
             | VCS_REFRESH_STATUS
@@ -2503,6 +2507,23 @@ fn with_environment_tools(
                 settings.managed_policy,
             );
             service.handle(&payload).await
+        }
+        .boxed()
+    });
+    let reconnect_scopes = scopes.clone();
+    let (settings, files) = (state.settings.clone(), state.files.clone());
+    router = router.unary(PROVIDER_CHATGPT_RECONNECT_PROFILE, move |payload, _| {
+        let scopes = reconnect_scopes.clone();
+        let (settings, files) = (settings.clone(), files.clone());
+        async move {
+            require_scope(&scopes, "providers:manage")?;
+            crate::provider_chatgpt_reconnect_profile::answer(
+                payload,
+                settings.path.clone(),
+                files.server.secrets_dir.clone().into(),
+                settings.managed_policy,
+            )
+            .await
         }
         .boxed()
     });
