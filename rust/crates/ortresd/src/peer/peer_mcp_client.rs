@@ -348,7 +348,7 @@ fn response_json(content_type: Option<&str>, text: String) -> String {
 }
 
 /// JavaScript's `encodeURIComponent`.
-fn encode_uri_component(value: &str) -> String {
+pub(super) fn encode_uri_component(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {

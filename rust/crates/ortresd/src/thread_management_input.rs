@@ -74,3 +74,15 @@ pub fn is_terminal_run_status(status: &str) -> bool {
         "completed" | "failed" | "cancelled" | "interrupted" | "rolled_back"
     )
 }
+
+/// `latestActiveRun` of `ThreadManagementService.ts`.
+pub fn latest_active_run(runs: &[Value]) -> Option<&Value> {
+    runs.iter()
+        .filter(|run| {
+            matches!(
+                run.get("status").and_then(Value::as_str),
+                Some("preparing" | "starting" | "running" | "waiting")
+            )
+        })
+        .max_by_key(|run| run.get("ordinal").and_then(Value::as_i64))
+}
