@@ -191,7 +191,7 @@ fn a_folder_nobody_may_read_is_denied_access() {
 
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().to_str().unwrap();
-    std::fs::set_permissions(path, PermissionsExt::from_mode(0)).unwrap();
+    std::fs::set_permissions(path, PermissionsExt::from_mode(0o000)).unwrap();
     let error = std::fs::read_dir(path).unwrap_err();
     std::fs::set_permissions(path, PermissionsExt::from_mode(0o700)).unwrap();
     assert_eq!(

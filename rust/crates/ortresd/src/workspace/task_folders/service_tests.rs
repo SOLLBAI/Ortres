@@ -329,12 +329,10 @@ async fn puts_a_clone_the_project_ignores_inside_the_projects_worktree() {
 // The hook is written for `sh`.
 #[cfg(unix)]
 fn post_checkout(world: &World, repository: &str, script: &str) {
-    use std::os::unix::fs::PermissionsExt;
-
     let hooks = world.path("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
     let hook = at(&hooks, "post-checkout");
-    write(&hook, &format!("#!/bin/sh\n{script}\n"));
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&hook, format!("#!/bin/sh\n{script}\n"));
     world.run(repository, &["config", "core.hooksPath", &hooks]);
 }
 
