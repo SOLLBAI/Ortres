@@ -75,7 +75,7 @@ impl SourceControlHost for ProbeHost {
         &self,
         _: String,
     ) -> Pin<Box<dyn Future<Output = Result<Value, Value>> + Send + '_>> {
-        Box::pin(std::future::pending())
+        self.get()
     }
 
     fn update(&self, _: Value) -> Pin<Box<dyn Future<Output = Result<Value, Value>> + Send + '_>> {

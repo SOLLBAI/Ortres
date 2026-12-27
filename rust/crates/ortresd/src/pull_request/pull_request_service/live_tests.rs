@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 use futures::StreamExt;
 use ortres_protocol::Exit;
@@ -45,15 +46,31 @@ fn answered(request: &HttpRequest) -> (String, String) {
         } else if body.contains("query PullRequestSubject") {
             let answer = json!({ "data": {
                 "repository": { "pullRequest": { "id": "PR_7" } },
-                "node": { "id": "T1", "pullRequest": { "id": "PR_7" } },
+                "node": {
+                    "__typename": "PullRequestReviewThread",
+                    "id": "T1",
+                    "threadPullRequest": { "id": "PR_7" },
+                },
             }});
             ("subject", answer.to_string())
         } else if body.contains("resolveReviewThread") {
-            ("resolve", json!({ "data": {} }).to_string())
+            let thread = json!({ "thread": { "isResolved": true } });
+            (
+                "resolve",
+                json!({ "data": { "resolveReviewThread": thread } }).to_string(),
+            )
         } else {
             let permissions = json!({
+                "mergeCommitAllowed": true,
+                "squashMergeAllowed": true,
+                "rebaseMergeAllowed": true,
+                "autoMergeAllowed": false,
                 "viewerPermission": "WRITE",
-                "pullRequest": { "viewerCanUpdate": true, "viewerDidAuthor": false },
+                "pullRequest": {
+                    "viewerCanUpdate": true,
+                    "viewerDidAuthor": false,
+                    "headRepository": null,
+                },
             });
             ("permissions", pull(permissions))
         };
@@ -97,7 +114,7 @@ fn fake_git_hub(asked: Asked) -> HttpClient {
         lock(&asked).push(name);
         std::future::ready(Ok(HttpResponse {
             status: 200,
-            headers: HashMap::new(),
+            headers: HashMap::from([("content-type".to_owned(), "application/json".to_owned())]),
             body: futures::stream::iter([Ok(body.into_bytes())]).boxed(),
         }))
         .boxed()
@@ -123,6 +140,13 @@ fn fake_node(epochs: Arc<Mutex<Value>>, told: Asked) -> Arc<NodeCalls> {
         }
     });
     node
+}
+
+/// A fake that never answers must fail the test, not hang the run.
+async fn within<T>(call: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(20), call)
+        .await
+        .expect("no answer within 20 s")
 }
 
 struct Server {
@@ -224,9 +248,7 @@ impl Server {
         for (key, value) in changes.as_object().unwrap() {
             payload[key] = value.clone();
         }
-        Arc::clone(&self.live)
-            .call(&format!("pullRequests.{method}"), payload)
-            .await
+        within(Arc::clone(&self.live).call(&format!("pullRequests.{method}"), payload)).await
     }
 
     fn count(&self, name: &str) -> usize {
