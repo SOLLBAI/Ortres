@@ -70,6 +70,25 @@ impl Scope {
         }
     }
 
+    /// Closes to new tasks and lets those under way end, until `given_up`.
+    pub(super) async fn drain(&self, given_up: impl Future<Output = ()>) {
+        let Some(mut tasks) = self.taken() else {
+            return;
+        };
+        let ended = tokio::select! {
+            biased;
+            () = async { while tasks.join_next().await.is_some() {} } => true,
+            () = given_up => false,
+        };
+        if !ended {
+            tracing::warn!(
+                left = tasks.len(),
+                "Workflow steps still under way are given up; they run again"
+            );
+            tasks.shutdown().await;
+        }
+    }
+
     /// Dropping the set aborts what is in it.
     pub(super) fn abort(&self) {
         drop(self.taken());

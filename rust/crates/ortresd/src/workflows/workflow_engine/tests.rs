@@ -29,10 +29,10 @@ use crate::workflows::workflows::{
 type Def = Arc<WorkflowDefinition<Value, Value>>;
 type Running = (Arc<dyn RunningEngine>, Arc<dyn WorkflowsService>);
 
-struct Agents {
+pub(crate) struct Agents {
     /// What every turn ends with, once there is something.
-    answer: watch::Sender<Option<Result<AgentResult, WorkflowAgentError>>>,
-    interrupted: Mutex<Vec<String>>,
+    pub(crate) answer: watch::Sender<Option<Result<AgentResult, WorkflowAgentError>>>,
+    pub(crate) interrupted: Mutex<Vec<String>>,
 }
 
 impl WorkflowAgents for Agents {
@@ -87,7 +87,7 @@ impl WorkflowAgents for Agents {
     }
 }
 
-struct Schemas;
+pub(crate) struct Schemas;
 
 impl OutputSchemas for Schemas {
     fn compile(&self, _schema: &Value) -> bool {
@@ -341,6 +341,71 @@ fn signal_id(id: &str) -> SignalOptions {
     }
 }
 
+/// Closes over a step that does not end, which `close` waits fifteen seconds for.
+async fn close_past_the_step(rig: &Rig, engine: Arc<dyn RunningEngine>) {
+    let closing = tokio::spawn(engine.close());
+    spin().await;
+    rig.advance(Duration::from_secs(14));
+    spin().await;
+    assert!(!closing.is_finished());
+    rig.advance(Duration::from_secs(1));
+    closing.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_reload_in_the_middle_of_a_step_runs_it_once() {
+    let rig = Rig::new();
+    let tries = counter();
+    let open = gate(false);
+    let flow: Def = Arc::new(one_step("w", gated(&tries, &open)));
+    let (engine, service) = rig.build(vec![Arc::clone(&flow)]).await;
+    let id = started(&service, "w", "k").await;
+    spin().await;
+    let closing = tokio::spawn(engine.close());
+    spin().await;
+    assert!(!closing.is_finished());
+    open.send_replace(true);
+    closing.await.unwrap();
+
+    let (_engine, service) = rig.build(vec![flow]).await;
+    reached(&service, &id, "completed").await;
+    assert_eq!(count(&tries), 1);
+}
+
+/// A run another engine started and that did no step: only its row.
+async fn row_only(rig: &Rig, key: &str) -> String {
+    let run_id = execution_id("w@1", key);
+    let row = workflow_store::RunStarted {
+        run_id: run_id.clone(),
+        workflow: "w".to_owned(),
+        version: 1,
+        engine_tag: "w@1".to_owned(),
+        idempotency_key: key.to_owned(),
+        input: json!({}),
+        parent: None,
+    };
+    rig.fixture.store.run_started(&row).await.unwrap();
+    run_id
+}
+
+#[tokio::test]
+async fn a_run_of_another_engine_that_did_no_step_is_run_here() {
+    let rig = Rig::new();
+    let going = row_only(&rig, "going").await;
+    let paused = row_only(&rig, "paused").await;
+    let store = &rig.fixture.store;
+    store.run_paused(&paused, "stopped", None).await.unwrap();
+    let tries = counter();
+    let flow: Def = Arc::new(one_step("w", failing(&tries, 0)));
+    let (_engine, service) = rig.build(vec![flow]).await;
+    reached(&service, &going, "completed").await;
+    assert_eq!(count(&tries), 1);
+
+    service.resume(&paused).await.unwrap();
+    reached(&service, &paused, "completed").await;
+    assert_eq!(count(&tries), 2);
+}
+
 #[tokio::test]
 async fn a_recorded_step_never_runs_again_and_a_half_done_one_does() {
     let rig = Rig::new();
@@ -359,7 +424,7 @@ async fn a_recorded_step_never_runs_again_and_a_half_done_one_does() {
     let id = started(&service, "w", "k").await;
     spin().await;
     assert_eq!(count(&half), 1);
-    engine.close().await;
+    close_past_the_step(&rig, engine).await;
 
     let (_engine, service) = rig.build(vec![flow]).await;
     spin().await;
@@ -388,7 +453,7 @@ async fn close_and_drop_wait_for_nothing_write_nothing_and_cancel_no_run() {
         if dropped {
             drop(engine);
         } else {
-            engine.close().await;
+            close_past_the_step(&rig, engine).await;
         }
         open.send_replace(true);
         spin().await;

@@ -14,7 +14,7 @@ mod scope;
 mod service;
 mod sweep;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub mod turns;
 
 use std::collections::{HashMap, HashSet};
@@ -200,6 +200,8 @@ struct Core {
     journal: Journal,
     runs: runs::Runs,
     scope: Scope,
+    /// Activities apart: closing lets them end and keep their results.
+    activities: Scope,
     forge: WorkflowForge,
     hosts: ThreadPullRequests,
     agents: Arc<dyn WorkflowAgents>,
@@ -491,10 +493,11 @@ async fn make(options: EngineOptions, registered: Vec<Registered>) -> Done<Arc<C
         }
     }
     let serves = !registered.is_empty();
-    let (mut to_go_on, mut strays) = (Vec::new(), Vec::new());
+    let (mut to_go_on, mut strays, mut unstarted) = (Vec::new(), Vec::new(), Vec::new());
     if serves {
         strays = journal.strays().await?;
         to_go_on = journal.to_go_on().await?;
+        unstarted = journal.unstarted().await?;
     }
     let core = Arc::new(Core {
         registered,
@@ -507,6 +510,7 @@ async fn make(options: EngineOptions, registered: Vec<Registered>) -> Done<Arc<C
         journal,
         runs: runs::Runs::default(),
         scope: Scope::default(),
+        activities: Scope::default(),
         forge: forge.unwrap_or_else(unavailable),
         hosts: thread_pull_requests().map_err(|error| Fault::Broke(error.to_string()))?,
         agents,
@@ -535,10 +539,34 @@ async fn make(options: EngineOptions, registered: Vec<Registered>) -> Done<Arc<C
     for run_id in to_go_on {
         runs::kick(&core, &run_id);
     }
+    // Runs that did no step yet and are not in the journal: Node runs their body again too.
+    for run_id in unstarted {
+        if let Some(row) = core.store.run(&run_id).await? {
+            start_over(&core, &row).await?;
+        }
+    }
     if serves {
         sweep::every(&core);
     }
     Ok(core)
+}
+
+/// Executes a run from the start with the input its row holds.
+async fn start_over(core: &Arc<Core>, row: &RunRow) -> Done<()> {
+    let Some(input) = &row.input_json else {
+        return Ok(());
+    };
+    let input = workflow_store::json_value(input)?;
+    runs::execute(
+        core,
+        &row.workflow,
+        row.version,
+        &row.run_id,
+        &row.idempotency_key,
+        &input,
+    )
+    .await?;
+    Ok(())
 }
 
 /// `layer`.
@@ -575,7 +603,11 @@ impl<D: Definition + EngineDefinition> Engine<D> for WorkflowEngine {
     }
 }
 
-/// A built engine and its scope. Dropping it closes it.
+/// The cluster's `entityTerminationTimeout`: how long `close` waits for activities under way.
+const TERMINATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// A built engine and its scope. Dropping it ends everything at once; `close` waits for the
+/// activities.
 struct Built {
     core: Arc<Core>,
 }
@@ -589,7 +621,10 @@ impl RunningEngine for Built {
         let core = Arc::clone(&self.core);
         async move {
             core.link.set_current(None);
+            // Drivers, timers and the sweep first, so no activity starts from here on.
             core.scope.close().await;
+            let given_up = (core.sleep)(TERMINATION_TIMEOUT);
+            core.activities.drain(given_up).await;
         }
         .boxed()
     }
@@ -599,5 +634,6 @@ impl Drop for Built {
     fn drop(&mut self) {
         self.core.link.set_current(None);
         self.core.scope.abort();
+        self.core.activities.abort();
     }
 }

@@ -263,6 +263,11 @@ impl Default for World {
     }
 }
 
+/// Services that no case of another module calls on.
+pub(crate) fn idle_services() -> WorkflowAgentThreadsServices<impl PeerCalls + 'static> {
+    World::default().make().agents.0
+}
+
 struct Made {
     agents: WorkflowAgentThreads<Peer>,
     threads: Arc<Threads>,

@@ -422,7 +422,8 @@ impl Core {
         if row.ended_at.is_some() {
             return Ok(());
         }
-        if runs::is_stray(self, run_id).await? && !self.store.steps(run_id).await?.is_empty() {
+        let stray = runs::is_stray(self, run_id).await?;
+        if stray && !self.store.steps(run_id).await?.is_empty() {
             return Err(Fault::input(NOT_OUR_RUN));
         }
         let resuming = hold(&self.resuming, run_id);
@@ -439,17 +440,22 @@ impl Core {
                 return Ok(());
             }
         }
-        // The step marks its run paused from inside the engine, a moment before the engine records
-        // the failure. Resuming in that moment would do nothing, so the record is waited for.
-        for look in 0..=RESUME_LOOKS {
-            if look > 0 {
-                (self.sleep)(RESUME_LOOK_EVERY).await;
+        if stray {
+            // Never executed here and nothing done yet: there is nothing to resume.
+            super::start_over(self, &row).await?;
+        } else {
+            // The step marks its run paused from inside the engine, a moment before the engine records
+            // the failure. Resuming in that moment would do nothing, so the record is waited for.
+            for look in 0..=RESUME_LOOKS {
+                if look > 0 {
+                    (self.sleep)(RESUME_LOOK_EVERY).await;
+                }
+                if matches!(runs::poll(self, run_id).await?, runs::Poll::Suspended(_)) {
+                    break;
+                }
             }
-            if matches!(runs::poll(self, run_id).await?, runs::Poll::Suspended(_)) {
-                break;
-            }
+            runs::resume(self, run_id).await?;
         }
-        runs::resume(self, run_id).await?;
         self.store.run_unheld(run_id).await?;
         drop(resuming);
         // Read once `resuming` is clear, so a wake held back meanwhile is among them.

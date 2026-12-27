@@ -778,4 +778,4 @@ impl<P: PeerCalls + Send + Sync + 'static> WorkflowAgents for WorkflowAgentThrea
 
 #[cfg(test)]
 #[path = "workflow_agent_threads_tests.rs"]
-mod tests;
+pub(crate) mod tests;

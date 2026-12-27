@@ -137,6 +137,22 @@ impl Journal {
         .await
     }
 
+    /// Runs that go on by their row, are not journaled here and did no step.
+    pub(super) async fn unstarted(&self) -> rusqlite::Result<Vec<String>> {
+        self.run_ids(
+            "
+      SELECT r.run_id FROM workflow_runs r
+      WHERE r.ended_at IS NULL AND r.status != 'paused'
+        AND NOT EXISTS (SELECT 1 FROM workflow_steps s WHERE s.run_id = r.run_id)
+        AND NOT EXISTS (
+          SELECT 1 FROM workflow_engine_journal j WHERE j.run_id = r.run_id AND j.kind = 'run'
+        )
+      ORDER BY r.started_at
+    ",
+        )
+        .await
+    }
+
     /// Runs that did something which is not journaled here: another engine ran them.
     pub(super) async fn strays(&self) -> rusqlite::Result<Vec<String>> {
         self.run_ids(

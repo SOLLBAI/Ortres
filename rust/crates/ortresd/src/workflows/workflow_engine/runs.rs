@@ -366,7 +366,7 @@ impl WorkflowInstance for Instance {
                     let (ending, ended) = watch::channel(None);
                     memory.running.insert(name.to_owned(), ended.clone());
                     // In a closed scope it never starts, and whoever waits is being ended too.
-                    self.core.scope.fork(run_activity(
+                    self.core.activities.fork(run_activity(
                         Arc::clone(&self.core),
                         Arc::clone(&self.memory),
                         self.run_id.clone(),
