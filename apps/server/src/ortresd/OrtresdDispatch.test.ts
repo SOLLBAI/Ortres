@@ -4,6 +4,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 
+import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -27,6 +29,10 @@ const services = Layer.mergeAll(
   }),
   Layer.mock(ThreadManagementService.ThreadManagementService)({}),
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+  Layer.mock(Orchestrator.OrchestratorV2)({}),
+  Layer.mock(CloudManagedEndpointRuntime.CloudManagedEndpointRuntime)({
+    inspectConnector: Effect.succeed(null),
+  }),
 );
 
 describe("OrtresdDispatch", () => {
@@ -39,6 +45,10 @@ describe("OrtresdDispatch", () => {
       const registry = yield* OrtresdDispatch.OrtresdDispatch;
       yield* registry.register(yield* OrtresdDispatch.make);
       assert.deepEqual(yield* handlers.orchestrationDispatch({ op: "ready" }), { ok: null });
+
+      assert.deepEqual(yield* handlers.orchestrationDispatch({ op: "connectHostname" }), {
+        ok: null,
+      });
 
       const refused = yield* handlers.orchestrationDispatch(request);
       assert.isTrue("error" in refused);
