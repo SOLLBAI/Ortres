@@ -747,11 +747,13 @@ async fn a_folder_that_cannot_be_made_is_told_with_the_systems_error_behind_it()
     let folders = &harness.folders;
     let blocked = |folder: &str| {
         std::fs::write(folder, "a file").unwrap();
-        let error = std::fs::create_dir_all(folder).unwrap_err();
         json!({
             "name": "PlatformError",
             "message": format!("AlreadyExists: FileSystem.makeDirectory ({folder})"),
-            "cause": { "name": "Error", "message": error.to_string() },
+            "cause": {
+                "name": "Error",
+                "message": format!("EEXIST: file already exists, mkdir '{folder}'"),
+            },
         })
     };
     let expected = blocked(&native(format!("{}/scratch", harness.base_dir)));

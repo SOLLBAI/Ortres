@@ -114,15 +114,88 @@ fn a_process_error_has_the_message_of_its_class_and_none_of_its_other_fields() {
 
 #[test]
 fn an_error_that_is_encoded_already_stays_as_it_is() {
-    let error = Error::from(ErrorKind::PermissionDenied);
+    let error = Error::from(ErrorKind::NotFound);
     let encoded = file_system_defect("makeDirectory", "/data", &error);
     assert_eq!(
         encoded,
         json!({
             "name": "PlatformError",
-            "message": "PermissionDenied: FileSystem.makeDirectory (/data)",
-            "cause": { "name": "Error", "message": error.to_string() },
+            "message": "NotFound: FileSystem.makeDirectory (/data)",
+            "cause": {
+                "name": "Error",
+                "message": "ENOENT: no such file or directory, mkdir '/data'",
+            },
         })
     );
     assert_eq!(defect(&encoded), encoded);
+}
+
+// Recorded from Node 26 on macOS.
+#[test]
+fn a_file_system_error_is_worded_as_node_words_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().to_str().unwrap();
+    let (file, gone) = (format!("{root}/file"), format!("{root}/gone"));
+    std::fs::write(&file, "").unwrap();
+    let told = |defect: Value| {
+        let text = |value: &Value| value["message"].as_str().unwrap().replace(root, "<root>");
+        [text(&defect), text(&defect["cause"])]
+    };
+    let error = std::fs::read_dir(&gone).unwrap_err();
+    assert_eq!(
+        told(file_system_defect("readDirectory", &gone, &error)),
+        [
+            "NotFound: FileSystem.readDirectory (<root>/gone)",
+            "ENOENT: no such file or directory, scandir '<root>/gone'",
+        ]
+    );
+    let error = std::fs::read_dir(&file).unwrap_err();
+    assert_eq!(
+        told(file_system_defect("readDirectory", &file, &error)),
+        [
+            "BadResource: FileSystem.readDirectory (<root>/file)",
+            "ENOTDIR: not a directory, scandir '<root>/file'",
+        ]
+    );
+    let error = std::fs::create_dir_all(&file).unwrap_err();
+    assert_eq!(
+        told(file_system_defect("makeDirectory", &file, &error)),
+        [
+            "AlreadyExists: FileSystem.makeDirectory (<root>/file)",
+            "EEXIST: file already exists, mkdir '<root>/file'",
+        ]
+    );
+    let refused = Error::from_raw_os_error(if cfg!(windows) { 1314 } else { 1 });
+    assert_eq!(
+        told(symlink_defect(&file, &gone, &refused)),
+        [
+            "PermissionDenied: FileSystem.symlink (<root>/file)",
+            "EPERM: operation not permitted, symlink '<root>/file' -> '<root>/gone'",
+        ]
+    );
+    // The system's own words where libuv's are not known here.
+    let other = Error::other("odd");
+    assert_eq!(
+        told(file_system_defect("stat", &file, &other)),
+        [
+            "Unknown: FileSystem.stat (<root>/file)",
+            "odd, stat '<root>/file'"
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_nobody_may_read_is_denied_access() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().to_str().unwrap();
+    std::fs::set_permissions(path, PermissionsExt::from_mode(0)).unwrap();
+    let error = std::fs::read_dir(path).unwrap_err();
+    std::fs::set_permissions(path, PermissionsExt::from_mode(0o700)).unwrap();
+    assert_eq!(
+        file_system_defect("readDirectory", path, &error)["cause"]["message"],
+        format!("EACCES: permission denied, scandir '{path}'")
+    );
 }
