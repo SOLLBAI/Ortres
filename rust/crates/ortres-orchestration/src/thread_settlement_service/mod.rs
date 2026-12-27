@@ -23,7 +23,7 @@ mod full_sweeps;
 mod inputs;
 
 pub use auto_settlement_settings_key::auto_settlement_settings_key;
-pub use full_sweeps::ThreadSettlementServiceV2;
+pub use full_sweeps::{ThreadSettlementServiceV2, turn_item_update_can_end_background_work};
 pub use inputs::*;
 
 #[cfg(test)]
