@@ -179,6 +179,8 @@ mod keybinding_when;
 mod keybindings_config;
 mod legacy_server_owner;
 mod lenient_json;
+#[path = "git/link_created_pull_request.rs"]
+mod link_created_pull_request;
 mod linked_threads;
 mod list_delta;
 mod list_entries;
@@ -230,6 +232,7 @@ mod server_browser_contexts;
 #[path = "process/spawn_worker/mod.rs"]
 mod spawn_worker;
 mod project {
+    pub mod agent_session_importer;
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
     pub mod managed_project_folders;
