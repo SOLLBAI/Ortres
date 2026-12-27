@@ -5,4 +5,5 @@ mod decisions;
 mod fixture;
 mod lookups;
 mod pull_requests;
+mod shutdown;
 mod worker;
