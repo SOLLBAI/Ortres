@@ -20,20 +20,18 @@ const change = { success: Schema.Null, error: ScheduledTaskError };
 
 /** `WebhookTriggerResult` of ScheduledTaskService.ts, as ortresd answers it. */
 const WebhookResult = Schema.Union([
-  Schema.Struct({
-    _tag: Schema.Literal("accepted"),
+  Schema.TaggedStruct("accepted", {
     deliveryId: ScheduledTaskWebhookDeliveryId,
     outcome: Schema.Literals(["accepted", "duplicate", "coalesced", "prompt_too_long", "filtered"]),
   }),
-  Schema.Struct({
-    _tag: Schema.Literal("rate_limited"),
+  Schema.TaggedStruct("rate_limited", {
     outcome: Schema.Literals(["rate_limited", "queue_full"]),
   }),
-  Schema.Struct({ _tag: Schema.Literal("not_found") }),
-  Schema.Struct({ _tag: Schema.Literal("rejected_signature") }),
-  Schema.Struct({ _tag: Schema.Literal("disabled") }),
-  Schema.Struct({ _tag: Schema.Literal("blocked_by_policy") }),
-  Schema.Struct({ _tag: Schema.Literal("expired") }),
+  Schema.TaggedStruct("not_found", {}),
+  Schema.TaggedStruct("rejected_signature", {}),
+  Schema.TaggedStruct("disabled", {}),
+  Schema.TaggedStruct("blocked_by_policy", {}),
+  Schema.TaggedStruct("expired", {}),
 ]);
 
 /** The scheduled tasks ortresd runs and writes: see OrtresdScheduledTasks.ts. */

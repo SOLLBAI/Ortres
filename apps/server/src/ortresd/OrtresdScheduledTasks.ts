@@ -172,9 +172,7 @@ const layerProxy = (owned: Deferred.Deferred<boolean>) =>
         taskId: ScheduledTaskId | undefined,
       ): Effect.Effect<A, ScheduledTaskError> =>
         write.pipe(
-          Effect.catch((error) =>
-            Effect.fail(isUnanswered(error) ? unanswered(taskId, error) : error),
-          ),
+          Effect.mapError((error) => (isUnanswered(error) ? unanswered(taskId, error) : error)),
         );
 
       const change = <A>(
@@ -214,22 +212,25 @@ const layerProxy = (owned: Deferred.Deferred<boolean>) =>
                 : here.subscribeList(),
             ),
           ),
-        upsert: (input) =>
+        upsert: Effect.fn("OrtresdScheduledTasks.upsert")((input) =>
           byOwner(
             change(ortresd["internal.scheduledTasks.upsert"](wireInput(input)), input.id),
             here.upsert(input),
           ),
-        setEnabled: (input) =>
+        ),
+        setEnabled: Effect.fn("OrtresdScheduledTasks.setEnabled")((input) =>
           byOwner(
             change(ortresd["internal.scheduledTasks.setEnabled"](input), input.id),
             here.setEnabled(input),
           ),
-        delete: (input) =>
+        ),
+        delete: Effect.fn("OrtresdScheduledTasks.delete")((input) =>
           byOwner(
             change(ortresd["internal.scheduledTasks.delete"](input), input.id),
             here.delete(input),
           ),
-        deleteForThread: (threadId) =>
+        ),
+        deleteForThread: Effect.fn("OrtresdScheduledTasks.deleteForThread")((threadId) =>
           byOwner(
             change(
               ortresd["internal.scheduledTasks.deleteForThread"]({ threadId }),
@@ -237,24 +238,28 @@ const layerProxy = (owned: Deferred.Deferred<boolean>) =>
             ).pipe(Effect.asVoid),
             here.deleteForThread(threadId),
           ),
-        moveThreadTasks: (input) =>
+        ),
+        moveThreadTasks: Effect.fn("OrtresdScheduledTasks.moveThreadTasks")((input) =>
           byOwner(
             change(ortresd["internal.scheduledTasks.moveThreadTasks"](input), undefined).pipe(
               Effect.asVoid,
             ),
             here.moveThreadTasks(input),
           ),
-        runNow: (input) =>
+        ),
+        runNow: Effect.fn("OrtresdScheduledTasks.runNow")((input) =>
           byOwner(
             answered(ortresd["internal.scheduledTasks.runNow"](input), input.id),
             here.runNow(input),
           ),
-        rotateWebhookToken: (input) =>
+        ),
+        rotateWebhookToken: Effect.fn("OrtresdScheduledTasks.rotateWebhookToken")((input) =>
           byOwner(
             change(ortresd["internal.scheduledTasks.rotateWebhookToken"](input), input.id),
             here.rotateWebhookToken(input),
           ),
-        triggerWebhook: (request) =>
+        ),
+        triggerWebhook: Effect.fn("OrtresdScheduledTasks.triggerWebhook")((request) =>
           byOwner(
             change(
               ortresd["internal.scheduledTasks.triggerWebhook"]({
@@ -275,6 +280,7 @@ const layerProxy = (owned: Deferred.Deferred<boolean>) =>
             ),
             here.triggerWebhook(request),
           ),
+        ),
       });
     }),
   );
