@@ -49,9 +49,11 @@ pub const PNG: [u8; 12] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0,
 /// 2026-05-01T00:00:00.000Z.
 const START: i64 = 1_777_593_600_000;
 
-/// `TestClock`.
+type Sleeper = (i64, oneshot::Sender<()>);
+
+/// `TestClock`: the time, and who waits for which.
 #[derive(Default)]
-pub struct TestClock(Mutex<(i64, Vec<(i64, oneshot::Sender<()>)>)>);
+pub struct TestClock(Mutex<(i64, Vec<Sleeper>)>);
 
 impl TestClock {
     pub fn advance(&self, millis: i64) {

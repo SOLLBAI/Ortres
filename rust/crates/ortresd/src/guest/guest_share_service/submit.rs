@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use ortres_fs::metadata::namespaced_path;
 use serde_json::json;
 use tokio::io::AsyncReadExt;
 use uuid::Uuid;
@@ -28,7 +29,8 @@ pub struct GuestSubmitRequest {
 
 /// The size and first bytes of a regular file; a pipe or a device could keep the read waiting.
 pub(super) async fn inspect_file(path: &str) -> std::io::Result<(u64, Vec<u8>)> {
-    if !tokio::fs::metadata(path).await?.is_file() {
+    let path = namespaced_path(path);
+    if !tokio::fs::metadata(&path).await?.is_file() {
         return Err(std::io::ErrorKind::InvalidInput.into());
     }
     let file = tokio::fs::File::open(path).await?;
