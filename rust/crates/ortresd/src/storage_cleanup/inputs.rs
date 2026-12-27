@@ -98,10 +98,12 @@ pub trait StorageCleanupInputs: Send + Sync {
     /// `GitVcsDriver.listWorktreePaths`.
     fn list_worktree_paths<'a>(&'a self, cwd: &'a str) -> Answer<'a, Vec<String>>;
     /// `removeLinkedWorktree`, run by `cleanupGit`.
+    /// Nothing more is removed or pruned once `lease` is no longer held.
     fn remove_linked_worktree<'a>(
         &'a self,
         repository: &'a str,
         worktree_path: &'a str,
         force: bool,
+        lease: &'a dyn CleanupLease,
     ) -> Answer<'a, ()>;
 }

@@ -48,6 +48,8 @@ use crate::git_worktree_remove::{
     remove_args, replace_failed_detail, status_args, trash_name,
 };
 use crate::list_refs::{remote_names, trim_ascii};
+use crate::project::project_service::blocking;
+use crate::workspace::workspace_lease::outlive;
 
 const CREATE_OPERATION: &str = "GitVcsDriver.createWorktree";
 const REMOVE_OPERATION: &str = "GitVcsDriver.removeWorktree";
@@ -1365,12 +1367,16 @@ async fn run_removal(git: &str, cwd: &str, args: Vec<String>) -> Result<Removal,
     })
 }
 
+/// Whether the caller's lease on the workspace still holds.
+pub(crate) type StillHeld<'a> = &'a (dyn Fn() -> bool + Send + Sync);
+
 /// `removeLinkedWorktree`.
 async fn remove_linked_worktree(
     git: &str,
     cwd: &str,
     worktree_path: &str,
     force: bool,
+    still_held: StillHeld<'_>,
 ) -> Result<Removal, GitFailure> {
     let git_file = join(worktree_path, ".git");
     let annexed = annexed_admin_dir(worktree_path);
@@ -1381,6 +1387,7 @@ async fn remove_linked_worktree(
         &git_file,
         force,
         annexed.as_deref(),
+        still_held,
     )
     .await;
     if let Some(admin_dir) = &annexed {
@@ -1396,6 +1403,7 @@ async fn remove_linked_worktree_inner(
     git_file: &str,
     force: bool,
     annexed: Option<&str>,
+    still_held: StillHeld<'_>,
 ) -> Result<Removal, GitFailure> {
     stop_index_refresh(worktree_path).await;
     let wrote = annexed.is_some();
@@ -1500,7 +1508,13 @@ async fn remove_linked_worktree_inner(
         return Err(refuse(cwd, &busy_detail(worktree_path)));
     }
     // `remove_dir_all` unlinks symlinks and NTFS junctions without following them.
-    let deleted = std::fs::remove_dir_all(&trash);
+    let doomed = trash.clone();
+    let deleted = outlive(blocking(move || std::fs::remove_dir_all(&doomed))).await;
+    let deleted = matches!(deleted, Ok(Ok(())));
+    // Deleting takes time, and Node may have given the workspace to someone else meanwhile.
+    if !still_held() {
+        return Err(refuse(cwd, "The workspace lease was lost."));
+    }
     let args = final_remove_args(worktree_path);
     let removal = match run_removal(git, cwd, args.clone()).await {
         Err(GitFailure::HandBack) => Err(GitFailure::Error(context_error(
@@ -1511,7 +1525,7 @@ async fn remove_linked_worktree_inner(
         ))),
         other => other,
     }?;
-    if deleted.is_err() {
+    if !deleted {
         return Err(refuse(cwd, &delete_failed_detail(&trash)));
     }
     Ok(removal)
@@ -1555,8 +1569,10 @@ pub(crate) async fn remove_linked_worktree_for_cleanup(
     cwd: &str,
     worktree_path: &str,
     force: bool,
+    still_held: StillHeld<'_>,
 ) -> Result<(), GitFailure> {
-    let Removal { result, .. } = remove_linked_worktree(git, cwd, worktree_path, force).await?;
+    let removed = remove_linked_worktree(git, cwd, worktree_path, force, still_held);
+    let Removal { result, .. } = removed.await?;
     if result.exit_code == Some(0) {
         return Ok(());
     }
@@ -1583,7 +1599,9 @@ pub async fn remove_worktree(
     force: bool,
 ) -> Result<(), GitFailure> {
     let target = resolve_in(cwd, path).ok_or(GitFailure::HandBack)?;
-    let Removal { result, args } = remove_linked_worktree(git, cwd, &target, force).await?;
+    // The caller holds no lease of its own to lose.
+    let removed = remove_linked_worktree(git, cwd, &target, force, &|| true);
+    let Removal { result, args } = removed.await?;
     if result.exit_code == Some(0) {
         // Git for Windows reports success without removing NTFS junctions or their parents.
         if exists(&target) {

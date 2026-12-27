@@ -119,6 +119,7 @@ impl StorageCleanupInputs for Fake {
         _repository: &'a str,
         _worktree_path: &'a str,
         _force: bool,
+        _lease: &'a dyn CleanupLease,
     ) -> Answer<'a, ()> {
         unused()
     }

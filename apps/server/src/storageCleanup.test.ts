@@ -4913,6 +4913,21 @@ describe("storage cleanup under ortresd", () => {
     ),
   );
 
+  it.live("sweeps here when ortresd hands the sweep back", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const ortresd = OrtresdStorageCleanup.make(
+          Option.some(() => Effect.die({ _tag: "OrtresdDefer", reason: "db" })),
+        );
+        const { service, snapshotReads } = yield* cleanupFixture().pipe(
+          Effect.provideService(OrtresdStorageCleanup.OrtresdStorageCleanup, ortresd),
+        );
+        expect((yield* service.runNow).trigger).toBe("manual");
+        expect(snapshotReads()).toBeGreaterThan(0);
+      }),
+    ),
+  );
+
   it.live("fails when ortresd does not answer and does not sweep here instead", () =>
     runCleanupTest(
       Effect.gen(function* () {

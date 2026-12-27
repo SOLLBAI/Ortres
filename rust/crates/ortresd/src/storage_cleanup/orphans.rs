@@ -367,7 +367,7 @@ impl Cleanup {
             let admin_dir = worktree_admin_dir(inputs, worktree_path).await?;
             held(&*lease)?;
             if let Err(error) = inputs
-                .remove_linked_worktree(&repository, worktree_path, false)
+                .remove_linked_worktree(&repository, worktree_path, false, &*lease)
                 .await
             {
                 note_leftover(&self.leftovers_path(), &admin_dir, entry).await;

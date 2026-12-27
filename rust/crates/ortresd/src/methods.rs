@@ -2376,14 +2376,22 @@ fn with_storage_cleanup(
     vcs: &Arc<crate::vcs_branch::VcsState>,
     tables: &Arc<OwnedTables>,
 ) -> Router {
-    let report_scopes = scopes.clone();
-    let router = router.stream(
-        SERVER_GET_STORAGE_CLEANUP_REPORT,
-        move |_, _| match require_scope(&report_scopes, "orchestration:read") {
-            Ok(()) => crate::server_get_storage_cleanup_report::subscribe(),
-            Err(failure) => futures::stream::once(async { Err(failure) }).boxed(),
-        },
-    );
+    let (report_scopes, report_tables) = (scopes.clone(), tables.clone());
+    let router = router.stream(SERVER_GET_STORAGE_CLEANUP_REPORT, move |_, _| {
+        let allowed = require_scope(&report_scopes, "orchestration:read");
+        let tables = report_tables.clone();
+        let checked = async move {
+            allowed?;
+            crate::storage_cleanup::live::ensure_ours(&tables, Caller::Client).await
+        };
+        stream::once(checked)
+            .map(|checked| match checked {
+                Ok(()) => crate::server_get_storage_cleanup_report::subscribe(),
+                Err(failure) => stream::once(async { Err(failure) }).boxed(),
+            })
+            .flatten()
+            .boxed()
+    });
     let (scopes, vcs, tables) = (scopes.clone(), vcs.clone(), tables.clone());
     router.unary(SERVER_RUN_STORAGE_CLEANUP, move |_, _| {
         let (scopes, vcs, tables) = (scopes.clone(), vcs.clone(), tables.clone());

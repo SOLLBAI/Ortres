@@ -181,6 +181,10 @@ async fn removes_an_idle_no_project_threads_scratch_folder_past_the_retention() 
     f.set_policy(json!({ "worktreeKeepWhen": "tracked-changes" }));
     f.set_threads(vec![scratch_thread(&folder)]);
     store(&f, &[]).await;
+    f.fake.leases_lost.store(true, Ordering::SeqCst);
+    f.run().await;
+    assert!(f.exists(&folder), "removed without a lease");
+    f.fake.leases_lost.store(false, Ordering::SeqCst);
     let report = f.run().await;
     assert_eq!(report.entries.len(), 1, "{report:?}");
     assert_eq!(report.entries[0].path.as_deref(), Some(folder.as_str()));

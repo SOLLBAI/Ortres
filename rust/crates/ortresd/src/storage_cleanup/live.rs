@@ -20,7 +20,7 @@ use crate::forge::source_control_definitions::registry::built_in_source_control_
 use crate::git_execute::{GitFailure, GitResult, GitRun};
 use crate::git_worktree_remove::{listed_worktree_paths, normalize_fallback_list};
 use crate::node_calls::NodeCalls;
-use crate::owned_tables::OwnedTables;
+use crate::owned_tables::{Caller, OwnedTables};
 use crate::project_shells;
 use crate::server_get_storage_cleanup_report::encode_report;
 use crate::server_source_control_host::SourceControlGitRemoteBranch;
@@ -139,11 +139,63 @@ pub async fn sweep(
         Some("manual") => Trigger::Manual,
         _ => return Err(Failure::Die(json!("Expected a trigger"))),
     };
+    ensure_ours(tables, Caller::Node).await?;
     let service = cleanup(vcs, tables).await.map_err(die)?;
     let report = service.run(trigger).await.map_err(die)?;
     let report = encode_report(&report).map_err(|error| die(failed(error)))?;
     let (waiting, kept) = service.waiting();
     Ok(json!({ "report": report, "waiting": waiting, "kept": kept }))
+}
+
+/// Only a clear `false` lets go.
+pub(super) async fn is_live_of(node: &Arc<NodeCalls>, provider_session_id: &str) -> bool {
+    let payload = json!({ "providerSessionId": provider_session_id });
+    let answer = ask(node, IS_LIVE, payload, SLOW_CALL_TIMEOUT).await;
+    answer.ok() != Some(Value::Bool(false))
+}
+
+/// A lookup Node did not answer is an error, never "no pull request".
+pub(super) async fn pull_request_of(
+    node: &Arc<NodeCalls>,
+    cwd: &str,
+    branch: &str,
+) -> Result<Option<BranchPullRequest>, CleanupError> {
+    let payload = json!({ "cwd": cwd, "branch": branch });
+    let answer = ask(node, PULL_REQUEST, payload, SLOW_CALL_TIMEOUT).await?;
+    if answer.is_null() {
+        return Ok(None);
+    }
+    let text = |key: &str| {
+        let value = answer[key].as_str().map(str::to_owned);
+        value.ok_or_else(|| failed("Node gave no pull request"))
+    };
+    Ok(Some(BranchPullRequest {
+        state: text("state")?,
+        head_ref: text("headRef")?,
+        base_ref: text("baseRef")?,
+        head_sha: answer["headSha"].as_str().map(str::to_owned),
+    }))
+}
+
+pub(super) async fn node_lease(
+    node: &Arc<NodeCalls>,
+    path: &str,
+) -> Result<Box<dyn CleanupLease>, CleanupError> {
+    let lease = WriteLease::acquire(node, path, WriteLock::Workspace).await;
+    let lease = lease.ok_or_else(|| failed("The workspace is in use"))?;
+    Ok(Box::new(Lease(lease)))
+}
+
+/// Fails with `OrtresdDefer` when the sweep and its report are Node's: the database is newer than
+/// this build, or there is no Git or no terminals here to check against.
+pub async fn ensure_ours(tables: &OwnedTables, caller: Caller) -> Result<(), Failure> {
+    tables.ensure_owned(caller).await?;
+    if GIT.get().is_none() || !crate::terminal_rpc::TERMINALS.are_here() {
+        return Err(Failure::Die(
+            json!({ "_tag": "OrtresdDefer", "reason": "gate" }),
+        ));
+    }
+    Ok(())
 }
 
 struct Lease(WriteLease);
@@ -275,12 +327,7 @@ impl StorageCleanupInputs for LiveInputs {
     }
 
     fn is_live<'a>(&'a self, provider_session_id: &'a str) -> BoxFuture<'a, bool> {
-        Box::pin(async move {
-            let payload = json!({ "providerSessionId": provider_session_id });
-            let answer = ask(self.vcs.node(), IS_LIVE, payload, SLOW_CALL_TIMEOUT).await;
-            // Only a clear `false` lets go.
-            answer.ok() != Some(Value::Bool(false))
-        })
+        Box::pin(is_live_of(self.vcs.node(), provider_session_id))
     }
 
     fn branch_pull_request<'a>(
@@ -288,23 +335,7 @@ impl StorageCleanupInputs for LiveInputs {
         cwd: &'a str,
         branch: &'a str,
     ) -> Answer<'a, Option<BranchPullRequest>> {
-        Box::pin(async move {
-            let payload = json!({ "cwd": cwd, "branch": branch });
-            let answer = ask(self.vcs.node(), PULL_REQUEST, payload, SLOW_CALL_TIMEOUT).await?;
-            if answer.is_null() {
-                return Ok(None);
-            }
-            let text = |key: &str| {
-                let value = answer[key].as_str().map(str::to_owned);
-                value.ok_or_else(|| failed("Node gave no pull request"))
-            };
-            Ok(Some(BranchPullRequest {
-                state: text("state")?,
-                head_ref: text("headRef")?,
-                base_ref: text("baseRef")?,
-                head_sha: answer["headSha"].as_str().map(str::to_owned),
-            }))
-        })
+        Box::pin(pull_request_of(self.vcs.node(), cwd, branch))
     }
 
     fn invalidate_status<'a>(&'a self, cwd: &'a str) -> BoxFuture<'a, ()> {
@@ -344,11 +375,7 @@ impl StorageCleanupInputs for LiveInputs {
     }
 
     fn workspace_lease<'a>(&'a self, path: &'a str) -> Answer<'a, Box<dyn CleanupLease>> {
-        Box::pin(async move {
-            let lease = WriteLease::acquire(self.vcs.node(), path, WriteLock::Workspace).await;
-            let lease = lease.ok_or_else(|| failed("The workspace is in use"))?;
-            Ok(Box::new(Lease(lease)) as Box<dyn CleanupLease>)
-        })
+        Box::pin(node_lease(self.vcs.node(), path))
     }
 
     fn find_task_folder<'a>(&'a self, target: &'a str) -> Answer<'a, Option<TaskFolder>> {
@@ -465,13 +492,16 @@ impl StorageCleanupInputs for LiveInputs {
         repository: &'a str,
         worktree_path: &'a str,
         force: bool,
+        lease: &'a dyn CleanupLease,
     ) -> Answer<'a, ()> {
         Box::pin(async move {
+            let still_held = || lease.is_held();
             self.git_result(crate::git_worktree_run::remove_linked_worktree_for_cleanup(
                 &self.git,
                 repository,
                 worktree_path,
                 force,
+                &still_held,
             ))
             .await
         })

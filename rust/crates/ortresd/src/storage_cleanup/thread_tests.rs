@@ -590,6 +590,11 @@ async fn ownership_removes_a_subagent_worktree_shipped_through_its_parents_pull_
             "lineage": subagent_of("thread-1"),
         }));
         fixture.set_threads(vec![child, parent]);
+        // A lookup Node does not answer is never "no pull request": everything stays.
+        *fixture.fake.questions.lock().unwrap() = Some(Arc::default());
+        fixture.run().await;
+        assert_eq!((strategy, fixture.exists(worktree)), (strategy, true));
+        *fixture.fake.questions.lock().unwrap() = None;
 
         let report = fixture.run().await;
         let outcome = (report.entries.iter())
@@ -1286,4 +1291,18 @@ async fn keeps_a_worktree_without_nodes_lease_and_under_one_that_was_lost() {
         assert!(fixture.exists(&fixture.worktree), "lost: {lost}");
         assert_eq!(report.counts.removed, 0, "lost: {lost}");
     }
+}
+
+#[tokio::test]
+async fn keeps_a_worktree_while_node_does_not_answer_whether_its_session_lives() {
+    let fixture = deletion_fixture().await;
+    delete_owner(&fixture).await;
+    open_session(&fixture, &fixture.worktree).await;
+    fixture.state().live_sessions = false;
+    *fixture.fake.questions.lock().unwrap() = Some(Arc::default());
+    fixture.run().await;
+    assert!(fixture.exists(&fixture.worktree));
+    *fixture.fake.questions.lock().unwrap() = None;
+    fixture.run().await;
+    assert!(!fixture.exists(&fixture.worktree));
 }

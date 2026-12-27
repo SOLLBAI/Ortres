@@ -9,9 +9,11 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use futures::StreamExt as _;
 use futures::future::BoxFuture;
 use ortres_fs::read_file::node_realpath;
 use ortres_orchestration::sql_client::SqlClient;
+use ortres_protocol::{CauseReason, Exit};
 use ortres_shared::server_settings::ServerSettings;
 use ortres_store::migrations::{RunMigrationsOptions, run_migration_module, run_migrations};
 use ortres_store::payload_scalars::format_iso_millis;
@@ -20,12 +22,15 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::inputs::{Answer, CleanupLease, CleanupProject, StorageCleanupInputs};
+use super::live::{is_live_of, node_lease, pull_request_of};
 use super::records::{clean_deleted_thread_harness_state, purge_deleted_thread_content};
 use super::service::{CleanupConfig, StorageCleanup};
 use super::{BranchPullRequest, CleanupError, DAY_MS, Report, ReportEntry};
 use crate::git_execute::{GitFailure, GitResult, GitRun, execute_git};
 use crate::git_failure_detail::fetch_failure_detail;
+use crate::node_calls::NodeCalls;
 use crate::server_settings_codec::default_server_settings;
+use crate::vcs_write::{WRITE_LEASE, WRITE_LEASE_RENEW};
 use crate::workspace::task_folders::{RemoveTaskFolder, TaskFolderRemoval};
 use crate::workspace::workspace_folders::TaskFolder;
 
@@ -249,17 +254,44 @@ pub struct Fake {
     /// Set once: a removal borrows it for as long as the fake.
     pub task_folders: OnceLock<Arc<dyn FakeTaskFolders>>,
     sql: SqlClient,
-    /// What the lease says of itself, and whether it is given.
+    /// Lets the real lease say it was lost, after Node gave it.
     pub leases_lost: Arc<AtomicBool>,
-    pub leases_refused: AtomicBool,
+    pub leases_refused: Arc<AtomicBool>,
+    node: OnceLock<Arc<NodeCalls>>,
+    /// When set, liveness and pull requests are asked of this Node instead of read here.
+    pub questions: Mutex<Option<Arc<NodeCalls>>>,
 }
 
-struct FakeLease(Arc<AtomicBool>);
+/// The server's own lease, which a test can declare lost.
+struct FakeLease(Box<dyn CleanupLease>, Arc<AtomicBool>);
 
 impl CleanupLease for FakeLease {
     fn is_held(&self) -> bool {
-        !self.0.load(Ordering::SeqCst)
+        self.0.is_held() && !self.1.load(Ordering::SeqCst)
     }
+}
+
+/// Answers the lease requests as Node does.
+fn lease_node(refused: Arc<AtomicBool>) -> Arc<NodeCalls> {
+    let node = Arc::new(NodeCalls::default());
+    let mut requests = node.subscribe();
+    let answering = Arc::clone(&node);
+    tokio::spawn(async move {
+        while let Some(Ok(batch)) = requests.next().await {
+            for request in batch {
+                let id = request["id"].as_u64().unwrap();
+                let exit = match request["tag"].as_str().unwrap() {
+                    WRITE_LEASE if refused.load(Ordering::SeqCst) => {
+                        Exit::Failure(vec![CauseReason::Die(json!("refused"))])
+                    }
+                    WRITE_LEASE_RENEW => Exit::Success(Value::Bool(true)),
+                    _ => Exit::Success(Value::Null),
+                };
+                answering.answer(id, exit);
+            }
+        }
+    });
+    node
 }
 
 fn git_failure(failure: GitFailure) -> CleanupError {
@@ -285,12 +317,13 @@ impl Fake {
 }
 
 impl StorageCleanupInputs for Fake {
-    fn workspace_lease<'a>(&'a self, _path: &'a str) -> Answer<'a, Box<dyn CleanupLease>> {
-        Box::pin(async {
-            if self.leases_refused.load(Ordering::SeqCst) {
-                return Err(CleanupError::Failed("The workspace is in use".to_owned()));
-            }
-            Ok(Box::new(FakeLease(Arc::clone(&self.leases_lost))) as Box<dyn CleanupLease>)
+    fn workspace_lease<'a>(&'a self, path: &'a str) -> Answer<'a, Box<dyn CleanupLease>> {
+        Box::pin(async move {
+            let refused = Arc::clone(&self.leases_refused);
+            let node = self.node.get_or_init(|| lease_node(refused));
+            let lease = node_lease(node, path).await?;
+            let lost = Arc::clone(&self.leases_lost);
+            Ok(Box::new(FakeLease(lease, lost)) as Box<dyn CleanupLease>)
         })
     }
     fn clean_thread_records(&self) -> Answer<'_, ()> {
@@ -344,8 +377,12 @@ impl StorageCleanupInputs for Fake {
                 .cloned())
         })
     }
-    fn is_live<'a>(&'a self, _provider_session_id: &'a str) -> BoxFuture<'a, bool> {
+    fn is_live<'a>(&'a self, provider_session_id: &'a str) -> BoxFuture<'a, bool> {
         Box::pin(async {
+            let node = locked(&self.questions).clone();
+            if let Some(node) = node {
+                return is_live_of(&node, provider_session_id).await;
+            }
             self.counts
                 .session_live_checks
                 .fetch_add(1, Ordering::SeqCst);
@@ -361,10 +398,16 @@ impl StorageCleanupInputs for Fake {
     }
     fn branch_pull_request<'a>(
         &'a self,
-        _cwd: &'a str,
+        cwd: &'a str,
         branch: &'a str,
     ) -> Answer<'a, Option<BranchPullRequest>> {
-        Box::pin(async move { Ok(locked(&self.state).pull_requests.get(branch).cloned()) })
+        Box::pin(async move {
+            let node = locked(&self.questions).clone();
+            if let Some(node) = node {
+                return pull_request_of(&node, cwd, branch).await;
+            }
+            Ok(locked(&self.state).pull_requests.get(branch).cloned())
+        })
     }
     fn invalidate_status<'a>(&'a self, _cwd: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async {})
@@ -500,6 +543,7 @@ impl StorageCleanupInputs for Fake {
         repository: &'a str,
         worktree_path: &'a str,
         force: bool,
+        _lease: &'a dyn CleanupLease,
     ) -> Answer<'a, ()> {
         Box::pin(async move {
             self.late_edit();
@@ -587,7 +631,9 @@ pub async fn fixture_with(policy: Value) -> Fixture {
         task_folders: OnceLock::new(),
         sql: sql.clone(),
         leases_lost: Arc::default(),
-        leases_refused: AtomicBool::new(false),
+        leases_refused: Arc::default(),
+        node: OnceLock::new(),
+        questions: Mutex::default(),
     });
     insert_project(&sql, "project-1", &repo).await;
     let now = Arc::new(AtomicI64::new(NOW_MS));

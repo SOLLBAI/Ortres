@@ -926,6 +926,7 @@ async fn serve(
     rpc_log::start(std::path::Path::new(&listen.state_dir));
     let vcs = prepared.vcs.clone();
     vcs.set_git(listen.git_command.clone());
+    storage_cleanup::live::set_git(listen.git_command.as_deref());
     let collation_ported = ortres_fs::collation::set_node_locale(&listen.collation_locale);
     vcs.set_collation_ported(collation_ported);
     prepared
@@ -1039,7 +1040,6 @@ async fn serve(
         })
         .flatten()
         .map(Arc::new);
-    storage_cleanup::live::set_git(listen.git_command.as_deref());
     let state = Arc::new(AppState {
         assets,
         upstream_port: prepared.internal_port,

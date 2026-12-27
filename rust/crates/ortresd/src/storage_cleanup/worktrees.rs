@@ -21,7 +21,7 @@ use super::git_checks::{
     worktree_admin_dir, worktree_repository,
 };
 use super::inputs::CleanupProject;
-use super::inputs::held;
+use super::inputs::{CleanupLease, held};
 use super::leftovers::{note_leftover, remove_recursively};
 use super::measure::{InspectRepositories, measure_worktree, measure_worktree_bounded};
 use super::orphans::{OrphanRun, is_linked_worktree};
@@ -381,6 +381,7 @@ impl Cleanup {
         sweep: &Sweep<'_>,
         judged: &Judged<'_>,
         checkout: &str,
+        lease: &dyn CleanupLease,
     ) -> (Verdict, Option<u64>) {
         let inputs = self.inputs.as_ref();
         let rules = &judged.rules;
@@ -418,6 +419,7 @@ impl Cleanup {
                 return Ok((verdict(submodules.reason, submodules.force), bytes));
             }
             if rules.worktree_keep_when == "tracked-changes" && !submodules.force {
+                held(lease)?;
                 cleanup_git(inputs, checkout, &["clean", "-ffdx"], "git clean").await?;
             }
             let keep = if submodules.force {
@@ -729,7 +731,8 @@ impl Cleanup {
                     if let Ok(admin_dir) = worktree_admin_dir(self.inputs.as_ref(), &path).await {
                         locked(admin_dirs).insert(path.clone(), admin_dir);
                     }
-                    let (mut verdict, bytes) = self.inspect_checkout(sweep, judged, &path).await;
+                    let (mut verdict, bytes) =
+                        self.inspect_checkout(sweep, judged, &path, lease).await;
                     if let Err(error) = held(lease) {
                         verdict.keep = Some(error.reason());
                     }
@@ -1321,7 +1324,7 @@ impl Cleanup {
             // removal atomic.
             held(&*lease)?;
             if let Err(error) = inputs
-                .remove_linked_worktree(&repository, worktree_path, submodules.force)
+                .remove_linked_worktree(&repository, worktree_path, submodules.force, &*lease)
                 .await
             {
                 note_leftover(&self.leftovers_path(), &admin_dir, &judged.entry).await;

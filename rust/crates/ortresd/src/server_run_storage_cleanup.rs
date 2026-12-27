@@ -6,7 +6,7 @@ use std::sync::Arc;
 use ortres_protocol::Failure;
 use serde_json::{Value, json};
 
-use crate::owned_tables::OwnedTables;
+use crate::owned_tables::{Caller, OwnedTables};
 use crate::server_get_storage_cleanup_report::encode_report;
 use crate::storage_cleanup::CleanupError;
 use crate::storage_cleanup::live;
@@ -17,6 +17,7 @@ pub fn is_valid_input(payload: &Value) -> bool {
 }
 
 pub async fn handler(vcs: &Arc<VcsState>, tables: &Arc<OwnedTables>) -> Result<Value, Failure> {
+    live::ensure_ours(tables, Caller::Client).await?;
     let cleanup = live::cleanup(vcs, tables).await.map_err(failure)?;
     let report = cleanup.run_now().await.map_err(failure)?;
     encode_report(&report).map_err(|_| {

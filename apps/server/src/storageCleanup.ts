@@ -45,6 +45,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { parse as parseYaml } from "yaml";
 
 import * as ServerConfig from "./config.ts";
+import * as OrtresdInternal from "./ortresd/OrtresdInternal.ts";
 import * as OrtresdStorageCleanup from "./ortresd/OrtresdStorageCleanup.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
@@ -2612,7 +2613,13 @@ const make = Effect.gen(function* () {
     trigger: StorageCleanupReport["trigger"],
   ) {
     const deletionsAtStart = deletions;
-    const { report, waiting, kept } = yield* run(trigger);
+    const swept = yield* Effect.exit(run(trigger));
+    if (Exit.isFailure(swept)) {
+      // ortresd handed the sweep back before it looked at anything: it is this server's.
+      if (OrtresdInternal.isDeferral(swept.cause)) return yield* sweep(trigger);
+      return yield* Effect.die(Cause.squash(swept.cause));
+    }
+    const { report, waiting, kept } = swept.value;
     deletedWorktreeWaits = waiting;
     keptDeletedWorktrees = kept;
     sweptDeletions = deletionsAtStart;
