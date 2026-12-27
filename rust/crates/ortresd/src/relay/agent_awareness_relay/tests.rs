@@ -14,7 +14,6 @@ use ortres_shared::date_time::date_time_make;
 use ortres_store::active_shell_index::ShellIndexEntry;
 use ortres_store::projection_apply::ProjectionWriter;
 use ortres_store::shell_snapshot::get_agent_awareness_snapshot;
-use ortres_store::thread_pull_requests::ChangeRequestHosts;
 
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::cloud::config::{
@@ -22,7 +21,7 @@ use crate::cloud::config::{
     RELAY_URL_SECRET,
 };
 use crate::cloud::environment_keys;
-use crate::project::project_service::test_fixture::database;
+use crate::project::project_service::test_fixture::{NoHosts, database};
 
 use super::*;
 
@@ -1105,14 +1104,6 @@ async fn keeps_settled_live_work_until_its_awaited_monitor_finishes() {
     world.publish().await;
     world.adjust(5 * SECOND).await;
     assert_eq!(world.phases(), phases(&[Some("running"), None]));
-}
-
-struct NoHosts;
-
-impl ChangeRequestHosts for NoHosts {
-    fn has_repository_key(&self, _key: &str) -> bool {
-        false
-    }
 }
 
 #[tokio::test]

@@ -16,7 +16,7 @@ use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use serde_json::{Map, Value, json};
 
-use ortres_orchestration::thread_management_service::ThreadManagementService;
+use ortres_orchestration::thread_management_service::{ThreadManagement, ThreadManagementService};
 use ortres_orchestration::thread_settlement_service::turn_item_update_can_end_background_work;
 use ortres_shared::agent_awareness::{AgentAwarenessState, turn_item_can_change_user_wait};
 use ortres_shared::drainable_worker::{DrainableWorker, make_drainable_worker};
@@ -71,21 +71,27 @@ pub trait AgentAwarenessRelayThreads: Send + Sync {
     fn stream_domain_events(&self) -> BoxStream<'static, Result<Value, String>>;
 }
 
+/// The methods are those of [`ThreadManagement`], which the service derefs to: naming them through
+/// the service would call this trait again.
 impl AgentAwarenessRelayThreads for ThreadManagementService {
     fn get_agent_awareness_snapshot<'a>(
         &'a self,
         thread_id: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Value, String>> {
+        let management: &ThreadManagement = self;
         Box::pin(async move {
-            ThreadManagementService::get_agent_awareness_snapshot(self, thread_id)
+            management
+                .get_agent_awareness_snapshot(thread_id)
                 .await
                 .map_err(|error| error.to_string())
         })
     }
 
     fn list_active_shell_index(&self) -> BoxFuture<'_, Result<Vec<ShellIndexEntry>, String>> {
+        let management: &ThreadManagement = self;
         Box::pin(async move {
-            ThreadManagementService::list_active_shell_index(self)
+            management
+                .list_active_shell_index()
                 .await
                 .map_err(|error| error.to_string())
         })
@@ -93,7 +99,9 @@ impl AgentAwarenessRelayThreads for ThreadManagementService {
 
     fn stream_domain_events(&self) -> BoxStream<'static, Result<Value, String>> {
         use futures::StreamExt;
-        ThreadManagementService::stream_domain_events(self)
+        let management: &ThreadManagement = self;
+        management
+            .stream_domain_events()
             .map(|event| event.map_err(|error| error.to_string()))
             .boxed()
     }
