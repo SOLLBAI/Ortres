@@ -74,6 +74,9 @@ fn message(name: &str, error: &Value) -> String {
             error["observedBytes"],
             error["maxBytes"]
         ),
+        "VcsProcessMissingExitCodeError" => {
+            format!("VCS process completed without an exit code in {place}")
+        }
         // An error class without a message of its own, like `ForgejoCliError`, has an empty one.
         _ => String::new(),
     }

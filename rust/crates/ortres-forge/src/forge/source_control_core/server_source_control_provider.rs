@@ -177,9 +177,22 @@ impl SourceControlProviderError {
 /// The `cause` of a [`SourceControlProviderError`]: an error as JSON text, `cause` being what it
 /// was caused by, which may be such a text again.
 pub fn error_cause(tag: &str, message: &str, cause: Option<&Value>) -> String {
+    explained_error_cause(tag, message, cause, None)
+}
+
+/// [`error_cause`] with the text [`user_facing_source_control_detail`] reads back.
+pub fn explained_error_cause(
+    tag: &str,
+    message: &str,
+    cause: Option<&Value>,
+    user_facing_detail: Option<&str>,
+) -> String {
     let mut error = json!({ "_tag": tag, "message": message });
     if let Some(cause) = cause {
         error["cause"] = cause.clone();
+    }
+    if let Some(detail) = user_facing_detail {
+        error["userFacingDetail"] = Value::from(detail);
     }
     error.to_string()
 }
