@@ -1,0 +1,59 @@
+[
+  {
+    "name": "off-answer",
+    "method": "workflows.answer",
+    "payload": {
+      "runId": "run-unknown",
+      "name": "approve",
+      "choice": "yes"
+    }
+  },
+  {
+    "name": "off-answer-with-reason",
+    "method": "workflows.answer",
+    "payload": {
+      "runId": "run-unknown",
+      "name": "approve",
+      "choice": "no",
+      "reason": "Not yet"
+    }
+  },
+  {
+    "name": "empty-answer",
+    "method": "workflows.answer",
+    "payload": {
+      "runId": "run-unknown",
+      "name": "approve",
+      "choice": "yes"
+    }
+  },
+  {
+    "name": "empty-answer-with-reason",
+    "method": "workflows.answer",
+    "payload": {
+      "runId": "run-unknown",
+      "name": "approve",
+      "choice": "no",
+      "reason": "Not yet"
+    }
+  },
+  {
+    "name": "loaded-answer",
+    "method": "workflows.answer",
+    "payload": {
+      "runId": "run-unknown",
+      "name": "approve",
+      "choice": "yes"
+    }
+  },
+  {
+    "name": "loaded-answer-with-reason",
+    "method": "workflows.answer",
+    "payload": {
+      "runId": "run-unknown",
+      "name": "approve",
+      "choice": "no",
+      "reason": "Not yet"
+    }
+  }
+]
