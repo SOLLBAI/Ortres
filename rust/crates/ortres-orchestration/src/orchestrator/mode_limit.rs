@@ -29,7 +29,8 @@ pub async fn with_dispatch_mode_limit<T>(
     DISPATCH_MODE_LIMIT.scope(limit, dispatch).await
 }
 
-pub(crate) fn dispatch_mode_limit() -> Option<DispatchModeLimitValue> {
+/// The limit of the caller, to carry into a task, which does not inherit it.
+pub fn dispatch_mode_limit() -> Option<DispatchModeLimitValue> {
     DISPATCH_MODE_LIMIT.try_with(Clone::clone).ok()
 }
 

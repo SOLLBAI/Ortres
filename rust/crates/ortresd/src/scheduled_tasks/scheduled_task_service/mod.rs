@@ -812,7 +812,11 @@ impl ScheduledTaskService {
                 scheduler
                     .register("scheduled-tasks", move || {
                         let inner = Arc::clone(&due);
-                        async move { inner.run_due_tasks().await }
+                        async move {
+                            inner.run_due_tasks().await.inspect_err(|cause| {
+                                tracing::warn!(?cause, "Scheduled task tick failed");
+                            })
+                        }
                     })
                     .await,
             ));
@@ -821,7 +825,14 @@ impl ScheduledTaskService {
                 scheduler
                     .register("webhook-coalescing", move || {
                         let inner = Arc::clone(&pending);
-                        async move { inner.dispatch_pending_webhooks().await }
+                        async move {
+                            inner
+                                .dispatch_pending_webhooks()
+                                .await
+                                .inspect_err(|cause| {
+                                    tracing::warn!(?cause, "Scheduled task tick failed");
+                                })
+                        }
                     })
                     .await,
             ));
@@ -941,6 +952,12 @@ impl ScheduledTaskService {
     /// One tick of `webhook-coalescing`.
     pub async fn dispatch_pending_webhooks(&self) -> Result<(), ScheduledTaskError> {
         self.inner.dispatch_pending_webhooks().await
+    }
+
+    /// To call before the service is dropped: takes no more webhooks and lets the admissions and
+    /// runs under way write their records.
+    pub async fn close(&self) {
+        self.scope.close().await;
     }
 
     /// Waits until the work the service started has ended.

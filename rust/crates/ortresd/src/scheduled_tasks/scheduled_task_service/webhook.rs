@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -16,7 +17,7 @@ use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::deliveries::{Delivery, PROMPT_TOO_LONG, dedupe_error, logged_prompt, replace_request};
-use super::run::{RunError, Trigger, WebhookRun};
+use super::run::{RunError, Trigger, WebhookRun, panic_message};
 use super::{Inner, ScheduledTask, ScheduledTaskError, format_iso, lock, store};
 use crate::scheduled_tasks::schedule::{ScheduledTaskSchedule, WebhookSignature};
 use crate::scheduled_tasks::webhook_dedupe::{
@@ -456,7 +457,7 @@ impl Inner {
         };
         let stopped =
             ScheduledTaskError::new("Could not record webhook delivery.").task(&arrival.task.id);
-        let Some(scope) = self.scope.upgrade() else {
+        let Some(scope) = self.scope.upgrade().filter(|scope| !scope.is_closed()) else {
             return Err(stopped);
         };
         // From the claim until the run is forked nothing may interrupt: a request dropped in
@@ -464,7 +465,7 @@ impl Inner {
         // never runs, or a queue slot that is never released.
         let (answer, answered) = tokio::sync::oneshot::channel();
         let inner = Arc::clone(self);
-        scope.spawn(async move {
+        scope.spawn_critical(async move {
             let stale = PendingStale(Arc::clone(&inner));
             let result = inner.admit(arrival).await;
             drop(stale);
@@ -481,7 +482,17 @@ impl Inner {
         arrival: Arrival,
     ) -> Result<WebhookTriggerResult, ScheduledTaskError> {
         let mut claim = Claim { acquired: false };
-        let result = self.admit_claimed(&arrival, &mut claim).await;
+        // A panic too gives the claim back, or the relay's retry would be called a duplicate.
+        let result = AssertUnwindSafe(self.admit_claimed(&arrival, &mut claim))
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|panic| {
+                Err(
+                    ScheduledTaskError::new("Could not record webhook delivery.")
+                        .task(&arrival.task.id)
+                        .cause(panic_message(panic.as_ref())),
+                )
+            });
         if result.is_err() {
             self.release_claim(&arrival, &claim).await;
             if arrival.request.relay_delivery_id.is_none() || claim.acquired {
@@ -843,7 +854,7 @@ impl Inner {
         let prompt = rendered.prompt;
         if let Some(scope) = self.scope.upgrade() {
             let delivery_id = delivery_id.clone();
-            scope.spawn(async move {
+            scope.spawn_critical(async move {
                 let _slot = slot;
                 let Some(_permit) = turn.await else {
                     return;
@@ -1001,7 +1012,7 @@ impl Inner {
             };
             let turn = line_up(lock(&self.memory).permit(&task_id));
             let inner = Arc::clone(self);
-            scope.spawn(async move {
+            scope.spawn_critical(async move {
                 let _worker = worker;
                 let Some(_permit) = turn.await else {
                     return;
@@ -1043,10 +1054,22 @@ impl Inner {
                 self.remove_pending(&delivery_id).await?;
                 continue;
             }
-            let Some((task, task_json, request)) = self
-                .prepare_pending(task_id, &state, &task_json, &request_json)
-                .await
-            else {
+            // A panic here must not leave the row `dispatching`, ahead of the task's later rows.
+            let prepared = AssertUnwindSafe(async {
+                let (task, task_json, request) = self
+                    .prepare_pending(task_id, &state, &task_json, &request_json)
+                    .await?;
+                let mut frame = [0_u8; 6];
+                getrandom::fill(&mut frame).ok()?;
+                let rendered =
+                    render_webhook_prompt(&task.prompt, &request, &hex::encode(frame), false);
+                Some((task, task_json, rendered))
+            })
+            .catch_unwind()
+            .await
+            .ok()
+            .flatten();
+            let Some((task, task_json, rendered)) = prepared else {
                 self.mark_delivery_failed(
                     &delivery_id,
                     "The pending webhook payload could not be prepared.",
@@ -1056,10 +1079,6 @@ impl Inner {
                 self.remove_pending(&delivery_id).await?;
                 continue;
             };
-            let mut frame = [0_u8; 6];
-            getrandom::fill(&mut frame).map_err(dedupe_error)?;
-            let rendered =
-                render_webhook_prompt(&task.prompt, &request, &hex::encode(frame), false);
             if utf16_len(js_trim(&rendered.prompt)) > PROVIDER_SEND_TURN_MAX_INPUT_CHARS {
                 self.mark_delivery_failed(&delivery_id, PROMPT_TOO_LONG)
                     .await;

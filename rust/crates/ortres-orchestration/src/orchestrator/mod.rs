@@ -93,7 +93,7 @@ pub use errors::{CeilingRefusal, OrchestratorError};
 pub use helpers::{OrchestratorV2DispatchResult, thread_has_unfinished_work};
 pub use ids::OrchestratorIds;
 pub use inputs::{DispatchDescendant, StopDescendants};
-pub use mode_limit::with_dispatch_mode_limit;
+pub use mode_limit::{dispatch_mode_limit, with_dispatch_mode_limit};
 pub use service::{AutoArmLimitRecovery, CancelDelegatedTaskInput, OrchestratorV2, layer};
 pub use services::{
     LiveSession, LiveSessions, OrchestratorServices, OutputSchemas, RenderAttachmentIds,

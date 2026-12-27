@@ -3,7 +3,12 @@
 use std::sync::atomic::Ordering;
 
 use futures::StreamExt;
-use ortres_orchestration::orchestrator::OrchestratorError;
+use ortres_orchestration::dispatch_mode_limit::{
+    DispatchModeLimitValue, ProviderInteractionMode, RuntimeMode,
+};
+use ortres_orchestration::orchestrator::{
+    OrchestratorError, dispatch_mode_limit, with_dispatch_mode_limit,
+};
 use ortres_orchestration::thread_management_service::ThreadManagementFailure;
 use ortres_shared::date_parse::date_parse;
 
@@ -34,6 +39,8 @@ struct Hooked {
     /// Answers for the next shell reads; then the fixture's.
     shell_queue: Mutex<VecDeque<Value>>,
     turn: Option<Turn>,
+    /// Where a launch writes the mode limit it was sent under.
+    seen_limit: Option<Arc<Mutex<Option<RuntimeMode>>>>,
 }
 
 impl Hooked {
@@ -62,7 +69,13 @@ impl Hooked {
 
 impl ScheduledTaskThreads for Hooked {
     fn launch(&self, input: ThreadLaunchInput) -> BoxFuture<'_, Result<String, String>> {
-        self.fake.launch(input)
+        async move {
+            if let Some(seen) = &self.seen_limit {
+                *seen.lock().unwrap() = dispatch_mode_limit().map(|limit| limit.runtime_mode);
+            }
+            self.fake.launch(input).await
+        }
+        .boxed()
     }
 
     fn is_non_git_project<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, bool> {
@@ -1165,4 +1178,208 @@ async fn a_run_interrupted_right_after_it_reserves_the_task_does_not_block_the_n
     let second = service.run_now(&task.id).await.unwrap();
     assert!(second.thread_id.is_some());
     service.settle().await;
+}
+
+/// Panics at the warning with this message, to put a defect in the middle of an admission.
+struct PanicsAtWarning(&'static str);
+
+impl tracing::Subscriber for PanicsAtWarning {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut fields = Fields::default();
+        event.record(&mut fields);
+        let message = fields.0.get("message");
+        assert!(
+            message.is_none_or(|message| message != self.0),
+            "injected defect"
+        );
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+fn hook_request(task: &ScheduledTask, relay: &str) -> WebhookTriggerRequest {
+    let path = &task.webhook.as_ref().unwrap().path;
+    let token = path.rsplit('/').next().unwrap().to_owned();
+    WebhookTriggerRequest {
+        request: crate::webhook_template::WebhookRequest {
+            method: "POST".to_owned(),
+            path: path.clone(),
+            query: String::new(),
+            headers: Vec::new(),
+            body_text: "{}".to_owned(),
+        },
+        hook_id: task.id.clone(),
+        token,
+        body: b"{}".to_vec(),
+        relay_delivery_id: Some(relay.to_owned()),
+        received_at: None,
+    }
+}
+
+#[tokio::test]
+async fn a_defect_during_admission_gives_the_relay_claim_back() {
+    let world = World::new();
+    let service = world.service().await;
+    let task = service
+        .upsert(input(json!({"schedule": {"type": "webhook"}})))
+        .await
+        .unwrap();
+    // Trimming this old claim fails, which warns after the new claim is committed.
+    world
+        .execute(
+            "INSERT INTO scheduled_task_webhook_relay_deliveries \
+             (relay_delivery_id, task_id, seen_at) VALUES ('old', 'x', '2000-01-01')",
+        )
+        .await;
+    world
+        .execute(
+            "CREATE TRIGGER keep_old BEFORE DELETE ON scheduled_task_webhook_relay_deliveries \
+             WHEN OLD.relay_delivery_id = 'old' BEGIN SELECT RAISE(FAIL, 'kept'); END",
+        )
+        .await;
+
+    let failed = {
+        let _subscriber = tracing::subscriber::set_default(PanicsAtWarning(
+            "Could not trim webhook relay claims",
+        ));
+        service.trigger_webhook(hook_request(&task, "new")).await
+    };
+
+    assert_eq!(
+        failed.unwrap_err().message,
+        "Could not record webhook delivery."
+    );
+    assert_eq!(
+        world
+            .value("SELECT COUNT(*) FROM scheduled_task_webhook_relay_deliveries")
+            .await,
+        json!(1)
+    );
+}
+
+#[tokio::test]
+async fn a_defect_while_preparing_a_window_drops_it_instead_of_blocking_the_task() {
+    let world = World::new();
+    let defect = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let origin = Arc::clone(&defect);
+    let now = Arc::clone(&world.now);
+    let service = ScheduledTaskService::layer(ScheduledTaskServices {
+        sql: world.sql.clone(),
+        threads: Arc::new(hooked(&world)),
+        folders: Arc::clone(&world.folders) as Arc<dyn ScheduledTaskFolders>,
+        secrets: Arc::clone(&world.secrets) as Arc<dyn ScheduledTaskSecrets>,
+        scheduler: None,
+        policy: world.managed_policy(),
+        webhook_origin: Arc::new(move || {
+            assert!(!origin.load(Ordering::SeqCst), "injected defect");
+            async { None }.boxed()
+        }),
+        clock: Arc::new(move || now.load(Ordering::SeqCst)),
+        time_zone: world.time_zone.clone(),
+    })
+    .await;
+    let task = service
+        .upsert(input(json!({"schedule": {"type": "webhook", "dedupe": {
+            "coalesceKey": "one", "coalesceWindowSeconds": 10}}})))
+        .await
+        .unwrap();
+    service
+        .trigger_webhook(hook_request(&task, "window"))
+        .await
+        .unwrap();
+    world.adjust(10_000);
+    defect.store(true, Ordering::SeqCst);
+    service.dispatch_pending_webhooks().await.unwrap();
+    service.settle().await;
+
+    assert_eq!(
+        world
+            .value("SELECT COUNT(*) FROM scheduled_task_webhook_pending")
+            .await,
+        json!(0)
+    );
+    assert_eq!(
+        world
+            .value("SELECT error FROM scheduled_task_webhook_deliveries")
+            .await,
+        json!("The pending webhook payload could not be prepared.")
+    );
+}
+
+#[tokio::test]
+async fn a_run_keeps_the_callers_mode_limit() {
+    let world = World::new();
+    let seen = Arc::new(Mutex::new(None));
+    let service = service_with(
+        &world,
+        Hooked {
+            seen_limit: Some(Arc::clone(&seen)),
+            ..hooked(&world)
+        },
+    )
+    .await;
+    let task = service
+        .upsert(input(every_minute("task:limited", json!({}))))
+        .await
+        .unwrap();
+    let limit = DispatchModeLimitValue {
+        runtime_mode: RuntimeMode::ApprovalRequired,
+        interaction_mode: ProviderInteractionMode::Default,
+        refused: None,
+    };
+    with_dispatch_mode_limit(limit, service.run_now(&task.id))
+        .await
+        .unwrap();
+    service.settle().await;
+
+    assert_eq!(*seen.lock().unwrap(), Some(RuntimeMode::ApprovalRequired));
+}
+
+#[tokio::test]
+async fn close_waits_for_a_run_but_not_for_its_outcome() {
+    let world = World::new();
+    let gate = Arc::new(Semaphore::new(0));
+    *world.threads.launch_gate.lock().unwrap() = Some(Arc::clone(&gate));
+    // A turn that never ends.
+    let ended = Arc::new(Semaphore::new(0));
+    let service = Arc::new(
+        service_with(
+            &world,
+            Hooked {
+                turn: Some(completed_turn(&ended)),
+                ..hooked(&world)
+            },
+        )
+        .await,
+    );
+    let task = service
+        .upsert(input(every_minute("task:closing", json!({}))))
+        .await
+        .unwrap();
+    let run = {
+        let service = Arc::clone(&service);
+        let id = task.id.clone();
+        tokio::spawn(async move { service.run_now(&id).await })
+    };
+    until_launched(&world, 1).await;
+    let mut closing = Box::pin(service.close());
+    assert!((&mut closing).now_or_never().is_none());
+
+    gate.add_permits(1);
+    closing.await;
+    run.await.unwrap().unwrap();
 }

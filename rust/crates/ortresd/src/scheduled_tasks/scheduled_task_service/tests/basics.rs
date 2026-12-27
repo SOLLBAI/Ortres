@@ -70,6 +70,8 @@ async fn refuses_a_second_run_of_a_task_that_is_running() {
     while world.launches().is_empty() {
         tokio::task::yield_now().await;
     }
+    // A second run that is wrongly let through must fail the test, not wait at the gate.
+    *world.threads.launch_gate.lock().unwrap() = None;
     let second = service.run_now(&task.id).await.unwrap_err();
     gate.add_permits(1);
     first.await.unwrap().unwrap();

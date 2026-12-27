@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::FutureExt;
+use ortres_orchestration::orchestrator::{dispatch_mode_limit, with_dispatch_mode_limit};
 use ortres_orchestration::restart_background_note::{
     ErrorTurnItemRef, Run, latest_root_provider_failure,
 };
@@ -109,7 +110,7 @@ impl Drop for Reservation {
     }
 }
 
-fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
+pub(super) fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
     panic
         .downcast_ref::<&str>()
         .map(|message| (*message).to_owned())
@@ -916,9 +917,16 @@ impl Inner {
         let failure = stopped();
         let (answer, answered) = tokio::sync::oneshot::channel();
         let inner = Arc::clone(self);
-        scope.spawn(async move {
+        let limit = dispatch_mode_limit();
+        scope.spawn_critical(async move {
+            // A task does not inherit the caller's limit, which the dispatch must be held to.
+            let run = inner.run_owned(task, trigger, webhook);
+            let result = match limit {
+                Some(limit) => with_dispatch_mode_limit(limit, run).await,
+                None => run.await,
+            };
             // Nobody left to tell is not an error: the record is written.
-            let _ = answer.send(inner.run_owned(task, trigger, webhook).await);
+            let _ = answer.send(result);
         });
         drop(scope);
         answered.await.unwrap_or_else(|_| Err(failure.into()))
@@ -997,6 +1005,9 @@ impl Inner {
 
     /// `runDueTasks`.
     pub(super) async fn run_due_tasks(self: &Arc<Self>) -> Result<(), ScheduledTaskError> {
+        if self.scope.upgrade().is_none_or(|scope| scope.is_closed()) {
+            return Ok(());
+        }
         let now = self.now();
         let read_version = {
             let hint = lock(&self.due_tasks);
