@@ -89,6 +89,16 @@ fn renamed(value: &Value, names: &[(String, String)]) -> Value {
     }
 }
 
+/// Repositories are recorded as their checkouts end, which can be in any order.
+#[cfg(unix)]
+fn in_order(mut answer: Option<Value>) -> Option<Value> {
+    let repositories = answer.as_mut()?.get_mut("repositories");
+    if let Some(repositories) = repositories.and_then(Value::as_array_mut) {
+        repositories.sort_by_key(|repository| repository["name"].to_string());
+    }
+    answer
+}
+
 // The recorded paths are POSIX ones.
 #[cfg(unix)]
 #[tokio::test]
@@ -160,7 +170,7 @@ async fn answers_what_node_was_recorded_to_answer() {
             Some(cause) => Err(Failure::Fail(cause["reasons"][0]["error"].clone())),
             None => Ok(Some(exit.get("ok").cloned().unwrap_or_default())),
         };
-        assert_eq!(answer, expected, "{name}");
+        assert_eq!(answer.map(in_order), expected.map(in_order), "{name}");
         answered += 1;
     }
     assert_eq!(answered, 13);

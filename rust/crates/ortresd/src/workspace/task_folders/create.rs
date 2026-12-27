@@ -29,8 +29,7 @@ use crate::known_workspaces::is_within_root;
 use crate::layout_command_approvals::{TaskFolderError, WorktreeLayoutCommandKind};
 use crate::workspace::restore_missing_worktree::TaskFolderCheckout;
 use crate::workspace::workspace_folders::{TaskFolder, TaskFolderRepository};
-use crate::workspace_paths::path_relative;
-use crate::worktrees_directory::{basename, dirname, join};
+use crate::worktrees_directory::{basename, dirname};
 
 const COULD_NOT_CREATE: &str = "Could not create the worktrees";
 const COULD_NOT_LIST: &str = "Could not list branches";

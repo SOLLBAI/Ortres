@@ -268,7 +268,7 @@ pub async fn rename_branch_exactly(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::project::project_service::test_fixture::{git, temp_directory};

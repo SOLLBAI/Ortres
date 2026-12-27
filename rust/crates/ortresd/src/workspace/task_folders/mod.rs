@@ -42,7 +42,7 @@ use crate::worktrees_directory::{dirname, join};
 mod change;
 mod create;
 mod interrupt;
-mod layout_command;
+pub mod layout_command;
 mod links;
 mod plan;
 mod remove;
@@ -56,7 +56,6 @@ mod testkit;
 mod tests;
 mod types;
 
-pub use layout_command::project_commands_for_agent;
 pub use types::*;
 
 use layout_command::{LayoutCommand, LayoutRun};
