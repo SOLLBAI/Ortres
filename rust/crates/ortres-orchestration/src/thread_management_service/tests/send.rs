@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::fixture::{FakeOrchestrator, Setup, accepted, over, records};
+use super::fixture::{FakeOrchestrator, Setup, World, accepted, records};
 use crate::orchestrator::OrchestratorV2DispatchResult;
 use crate::thread_management_service::{
     SendDelivery, ThreadManagementError, ThreadManagementFailure, ThreadManagementSendInput,
@@ -51,13 +51,19 @@ fn thread(running: bool) -> FakeOrchestrator {
     })))
 }
 
-async fn send_with_a_missing_worktree(running: bool) -> (&'static str, Vec<String>) {
-    let world = Setup {
-        orchestrator: thread(running),
-        worktree_restore_fails: true,
+/// Codex is off until a user turns it on, so a send needs the setting.
+fn codex_enabled(orchestrator: FakeOrchestrator, worktree_restore_fails: bool) -> World {
+    Setup {
+        orchestrator,
+        settings: json!({ "providerInstances": { "codex": { "driver": "codex", "enabled": true } } }),
+        worktree_restore_fails,
         ..Setup::default()
     }
-    .build();
+    .build()
+}
+
+async fn send_with_a_missing_worktree(running: bool) -> (&'static str, Vec<String>) {
+    let world = codex_enabled(thread(running), true);
     let error = world.threads.send_to_thread(&send(Mode::Auto)).await;
     let Err(ThreadManagementFailure::Management(error)) = error else {
         panic!("{error:?}")
@@ -165,7 +171,7 @@ async fn a_send_reports_how_its_message_was_delivered() {
             }),
             ..thread(running)
         };
-        let world = over(orchestrator);
+        let world = codex_enabled(orchestrator, false);
         let input = ThreadManagementSendInput {
             fresh_context: fresh,
             ..send(mode)
@@ -206,7 +212,7 @@ async fn a_restart_that_became_the_next_turn_is_told_from_a_start() {
         }),
         ..thread(true)
     };
-    let world = over(orchestrator);
+    let world = codex_enabled(orchestrator, false);
     let sent = world.threads.send_to_thread(&send(Mode::Restart)).await;
     let sent = sent.unwrap();
     assert_eq!(sent.delivery, SendDelivery::Restarted);
@@ -216,7 +222,7 @@ async fn a_restart_that_became_the_next_turn_is_told_from_a_start() {
 #[tokio::test]
 async fn an_explicit_steer_needs_a_running_turn() {
     for (mode, done) in [(Mode::Steer, "steered"), (Mode::Restart, "restarted")] {
-        let world = over(thread(false));
+        let world = codex_enabled(thread(false), false);
         let error = world.threads.send_to_thread(&send(mode)).await.unwrap_err();
         assert!(matches!(
             error,

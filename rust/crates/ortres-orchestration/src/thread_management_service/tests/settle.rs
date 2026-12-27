@@ -242,6 +242,7 @@ fn settle(by_own_agent: bool) -> SettleThreadInput {
 #[tokio::test]
 async fn an_agent_settles_its_own_thread_once_its_turn_ends() {
     let mut orchestrator = thread("running", "none");
+    orchestrator.events = FakeEvents::of(Some("run.updated"));
     orchestrator.shell = Some(json!({
         "id": THREAD,
         "projectId": PROJECT,
