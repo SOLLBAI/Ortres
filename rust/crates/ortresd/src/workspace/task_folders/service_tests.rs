@@ -1599,10 +1599,13 @@ async fn a_server_that_stops_waits_until_a_running_creation_is_put_back() {
     assert_eq!(branches(&world, &project), ["main"]);
     assert_eq!(world.service.store().list().await.unwrap(), []);
     running.await.unwrap().unwrap_err();
-    // Nothing new is started.
-    creation().await.unwrap_err();
+    // Nothing new is started, with or without a command.
+    std::fs::remove_file(at(&project, "t3.json")).unwrap();
+    let library = world.repository("library");
+    world.set_project(&project, &[&library]).await;
+    world.try_create("two", None, None).await.unwrap_err();
     assert_eq!(world.service.store().list().await.unwrap(), []);
-    assert_eq!(branches(&world, &project), ["main"]);
+    assert_eq!(branches(&world, &library), ["main"]);
 }
 
 // Not a case of `TaskFolders.test.ts`.

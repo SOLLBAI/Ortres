@@ -1092,10 +1092,6 @@ pub fn router(
     let create_worktree_vcs = state.vcs.clone();
     let create_worktree_git = git.clone();
     let create_worktree_tables = state.tables.clone();
-    let add_repository_scopes = scopes.clone();
-    let add_repository_vcs = state.vcs.clone();
-    let add_repository_git = git.clone();
-    let add_repository_tables = state.tables.clone();
     let remove_worktree_scopes = scopes.clone();
     let remove_worktree_vcs = state.vcs.clone();
     let remove_worktree_git = git.clone();
@@ -1229,25 +1225,6 @@ pub fn router(
                     .as_deref()
                     .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
                 crate::vcs_write::remove_worktree(&vcs, git, &payload, &tables, &scopes).await
-            }
-            .boxed()
-        })
-        .unary(WORKSPACE_ADD_TASK_FOLDER_REPOSITORY, move |payload, _| {
-            let scopes = add_repository_scopes.clone();
-            let vcs = add_repository_vcs.clone();
-            let git = add_repository_git.clone();
-            let tables = add_repository_tables.clone();
-            async move {
-                require_scope(&scopes, "source-control:write")?;
-                let git = git
-                    .as_deref()
-                    .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
-                let input = AddRepository::read(&payload)
-                    .ok_or_else(|| hand_back_because(HandBack::Gate))?;
-                LiveTaskFolders::open(&vcs, &tables, git)
-                    .await?
-                    .add(input)
-                    .await
             }
             .boxed()
         })
@@ -2293,7 +2270,33 @@ fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppS
             .boxed()
         });
     }
+    router = with_task_folder_additions(router, scopes, &state.vcs, &state.git, &state.tables);
     with_layout_approvals(router, scopes, &state.tables)
+}
+
+fn with_task_folder_additions(
+    router: Router,
+    scopes: &Arc<Vec<String>>,
+    vcs: &Arc<crate::vcs_branch::VcsState>,
+    git: &Arc<Option<String>>,
+    tables: &Arc<OwnedTables>,
+) -> Router {
+    let (scopes, vcs) = (scopes.clone(), vcs.clone());
+    let (git, tables) = (git.clone(), tables.clone());
+    router.unary(WORKSPACE_ADD_TASK_FOLDER_REPOSITORY, move |payload, _| {
+        let (scopes, vcs) = (scopes.clone(), vcs.clone());
+        let (git, tables) = (git.clone(), tables.clone());
+        async move {
+            require_scope(&scopes, "source-control:write")?;
+            let git = git
+                .as_deref()
+                .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
+            let input = AddRepository::read(&payload).ok_or_else(gate)?;
+            let task_folders = LiveTaskFolders::open(&vcs, &tables, git).await?;
+            task_folders.add(input).await
+        }
+        .boxed()
+    })
 }
 
 fn with_layout_approvals(
@@ -2709,6 +2712,30 @@ mod tests {
         assert_eq!(error["requiredPermission"], "terminal:operate");
         // No database is open yet, so Node still answers.
         let handed_back = answer(&["terminal:operate"]).await;
+        assert_eq!(handed_back["exit"]["cause"][0]["defect"]["_tag"], DEFER_TAG);
+    }
+
+    #[tokio::test]
+    async fn adding_to_a_task_folder_needs_the_scope_that_writes_to_git() {
+        let answer = |scopes: &[&str]| {
+            let scopes = Arc::new(scopes.iter().map(|scope| (*scope).to_owned()).collect());
+            let (vcs, git, tables) = (Arc::default(), Arc::default(), Arc::default());
+            let router = with_task_folder_additions(Router::new(), &scopes, &vcs, &git, &tables);
+            async move {
+                let mut session = Session::new(Arc::new(router), Vec::new());
+                session.handle_value(&json!({
+                    "_tag": "Request", "id": "1", "tag": WORKSPACE_ADD_TASK_FOLDER_REPOSITORY,
+                    "headers": [], "payload": { "threadId": "t", "repositoryPath": "/repo" },
+                }));
+                session.next().await.encode()
+            }
+        };
+        let refused = answer(&["orchestration:operate", "source-control:read"]).await;
+        let error = &refused["exit"]["cause"][0]["error"];
+        assert_eq!(error["_tag"], "EnvironmentAuthorizationError", "{refused}");
+        assert_eq!(error["requiredPermission"], "source-control:write");
+        // No Git was found, so Node still answers.
+        let handed_back = answer(&["source-control:write"]).await;
         assert_eq!(handed_back["exit"]["cause"][0]["defect"]["_tag"], DEFER_TAG);
     }
 

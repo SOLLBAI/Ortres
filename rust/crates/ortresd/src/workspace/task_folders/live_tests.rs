@@ -10,6 +10,8 @@ use super::*;
 use crate::owned_tables::testing::HEAD;
 use crate::server_git_workflow::testkit::vcs_state;
 use crate::workspace::task_folders::testkit::{World, answer_as_node, exists, write};
+#[cfg(unix)]
+use crate::workspace::task_folders::testkit::{record_project, record_thread};
 
 /// A project that tracks a repository, in a database file as ortresd opens it.
 struct Product {
@@ -69,7 +71,10 @@ impl Product {
 
     fn answer(&self, fast_checkout: bool) {
         *self.context.lock().unwrap() = Some(json!({
-            "settings": { "fastWorktreeCheckout": fast_checkout },
+            "settings": {
+                "fastWorktreeCheckout": fast_checkout,
+                "newWorktreesStartFromOrigin": false,
+            },
             "worktreesDir": self.world.worktrees_dir,
             "home": "/nonexistent",
             "layoutCommandsOffBy": null,
@@ -128,6 +133,7 @@ impl Product {
 }
 
 const PERMITTED: ProjectCommands = ProjectCommands::Permitted;
+const LAYOUT: &str = r#"{ "worktreeLayout": { "create": "true" } }"#;
 
 #[tokio::test]
 async fn a_database_node_owns_hands_back_and_writes_nothing() {
@@ -155,8 +161,7 @@ async fn no_context_from_node_hands_back_and_writes_nothing() {
 #[tokio::test]
 async fn a_project_with_a_layout_is_left_to_node() {
     let product = Product::new(HEAD).await;
-    let layout = r#"{ "worktreeLayout": { "create": "true" } }"#;
-    write(&product.world.path("shop/t3.json"), layout);
+    write(&product.world.path("shop/t3.json"), LAYOUT);
     let live = product.open().await.unwrap();
     let created = live.create(&product.input(), PERMITTED).await;
     assert_eq!(created, Err(hand_back_because(HandBack::Unsupported)));
@@ -191,4 +196,41 @@ async fn makes_a_task_folder_and_removes_it_with_fast_checkout_on() {
     assert_eq!(removed, Ok(true));
     assert_eq!(product.rows(), 0);
     assert!(!exists(&path));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn adds_to_a_task_folder_and_leaves_one_with_a_layout_to_node() {
+    let product = Product::new(HEAD).await;
+    let live = product.open().await.unwrap();
+    let made = live.create(&product.input(), PERMITTED).await;
+    let made = made.unwrap().unwrap();
+    let path = made["worktree"]["path"].as_str().unwrap().to_owned();
+    let late = product.world.repository("late");
+    let sql = SqlClient::new(Connection::open(&product.database).unwrap());
+    record_project(&sql, &product.shop, &[&product.library, &late]).await;
+    record_thread(&sql, "one", Some((&path, "topic"))).await;
+    let addition = || AddRepository {
+        thread_id: "one".to_owned(),
+        repository_path: late.clone(),
+        start_from_origin: None,
+    };
+
+    let project_file = product.world.path("shop/t3.json");
+    write(&project_file, LAYOUT);
+    let refused = hand_back_because(HandBack::Unsupported);
+    assert_eq!(live.add(addition()).await, Err(refused.clone()));
+    let removed = live.remove(&product.removal(&path), PERMITTED).await;
+    assert_eq!(removed, Err(refused));
+    assert!(exists(&path));
+    assert_eq!(product.world.worktree_count(&late), 1);
+
+    std::fs::remove_file(&project_file).unwrap();
+    let added = live.add(addition()).await.unwrap();
+    assert_eq!(added["repositories"].as_array().unwrap().len(), 2);
+    assert_eq!(product.world.worktree_count(&late), 2);
+    let removed = live.remove(&product.removal(&path), PERMITTED).await;
+    assert_eq!(removed, Ok(true));
+    assert_eq!(product.world.worktree_count(&late), 1);
+    assert_eq!(product.rows(), 0);
 }
