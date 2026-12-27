@@ -1,0 +1,30 @@
+[
+  {
+    "url": "https://relay.example.test/base/v1/environments/relay-environment/threads/thread%3Arelay%20%C3%A9%2F1/agent-activity",
+    "authorization": "Bearer credential-1",
+    "state": "{\"environmentId\":\"relay-environment\",\"threadId\":\"thread:relay é/1\",\"projectTitle\":\"Project\",\"threadTitle\":\"Thread 😀 \\\"q\\\"\",\"phase\":\"running\",\"headline\":\"Agent is working\",\"modelTitle\":\"test-model\",\"updatedAt\":\"2026-09-04T12:00:00.000Z\",\"deepLink\":\"/threads/relay-environment/thread%3Arelay%20%C3%A9%2F1\"}",
+    "header": "{\"alg\":\"EdDSA\",\"typ\":\"t3-env-activity+jwt\"}",
+    "claims": "{\"iss\":\"t3-env:relay-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"relay-environment\",\"jti\":\"89d51758-b5f7-4cfd-aa8a-a5792a62aa58\",\"iat\":1788523200,\"exp\":1788523500,\"environmentId\":\"relay-environment\",\"threadId\":\"thread:relay é/1\",\"state\":{\"environmentId\":\"relay-environment\",\"threadId\":\"thread:relay é/1\",\"projectTitle\":\"Project\",\"threadTitle\":\"  Thread 😀 \\\"q\\\" \",\"phase\":\"running\",\"headline\":\"Agent is working\",\"modelTitle\":\"test-model\",\"updatedAt\":\"2026-09-04T12:00:00.000Z\",\"deepLink\":\"/threads/relay-environment/thread%3Arelay%20%C3%A9%2F1\"}}"
+  },
+  {
+    "url": "https://relay.example.test/base/v1/environments/relay-environment/threads/thread%3Arelay%20%C3%A9%2F1/agent-activity",
+    "authorization": "Bearer credential-1",
+    "state": "{\"environmentId\":\"relay-environment\",\"threadId\":\"thread:relay é/1\",\"projectTitle\":\"Project\",\"threadTitle\":\"F\",\"phase\":\"failed\",\"headline\":\"Agent failed\",\"detail\":\"The agent run failed.\",\"modelTitle\":\"test-model\",\"updatedAt\":\"2026-09-04T12:00:00.000Z\",\"deepLink\":\"/threads/relay-environment/thread%3Arelay%20%C3%A9%2F1\"}",
+    "header": "{\"alg\":\"EdDSA\",\"typ\":\"t3-env-activity+jwt\"}",
+    "claims": "{\"iss\":\"t3-env:relay-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"relay-environment\",\"jti\":\"881c4657-b5e3-4a82-9a02-b76caf9c09c8\",\"iat\":1788523200,\"exp\":1788523500,\"environmentId\":\"relay-environment\",\"threadId\":\"thread:relay é/1\",\"state\":{\"environmentId\":\"relay-environment\",\"threadId\":\"thread:relay é/1\",\"projectTitle\":\"Project\",\"threadTitle\":\"F\",\"phase\":\"failed\",\"headline\":\"Agent failed\",\"modelTitle\":\"test-model\",\"updatedAt\":\"2026-09-04T12:00:00.000Z\",\"deepLink\":\"/threads/relay-environment/thread%3Arelay%20%C3%A9%2F1\",\"detail\":\"The agent run failed.\"}}"
+  },
+  {
+    "url": "https://relay.example.test/base/v1/environments/relay-environment/threads/thread%3Arelay%20%C3%A9%2F1/agent-activity",
+    "authorization": "Bearer credential-1",
+    "state": "{\"environmentId\":\"relay-environment\",\"threadId\":\"thread:relay é/1\",\"projectTitle\":\"Project\",\"threadTitle\":\"C\",\"phase\":\"completed\",\"headline\":\"Agent finished\",\"detail\":\"Review the completed task.\",\"modelTitle\":\"test-model\",\"updatedAt\":\"2026-09-04T12:00:00.000Z\",\"deepLink\":\"/threads/relay-environment/thread%3Arelay%20%C3%A9%2F1\"}",
+    "header": "{\"alg\":\"EdDSA\",\"typ\":\"t3-env-activity+jwt\"}",
+    "claims": "{\"iss\":\"t3-env:relay-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"relay-environment\",\"jti\":\"1c22cf18-66bc-46d7-ba7d-e6d07c394611\",\"iat\":1788523205,\"exp\":1788523505,\"environmentId\":\"relay-environment\",\"threadId\":\"thread:relay é/1\",\"state\":{\"environmentId\":\"relay-environment\",\"threadId\":\"thread:relay é/1\",\"projectTitle\":\"Project\",\"threadTitle\":\"C\",\"phase\":\"completed\",\"headline\":\"Agent finished\",\"modelTitle\":\"test-model\",\"updatedAt\":\"2026-09-04T12:00:00.000Z\",\"deepLink\":\"/threads/relay-environment/thread%3Arelay%20%C3%A9%2F1\",\"detail\":\"Review the completed task.\"}}"
+  },
+  {
+    "url": "https://relay.example.test/base/v1/environments/relay-environment/threads/thread%3Arelay%20%C3%A9%2F1/agent-activity",
+    "authorization": "Bearer credential-1",
+    "state": "null",
+    "header": "{\"alg\":\"EdDSA\",\"typ\":\"t3-env-activity+jwt\"}",
+    "claims": "{\"iss\":\"t3-env:relay-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"relay-environment\",\"jti\":\"b2ff7963-92e1-4b3b-b66e-9948628b67d2\",\"iat\":1788523210,\"exp\":1788523510,\"environmentId\":\"relay-environment\",\"threadId\":\"thread:relay é/1\",\"state\":null}"
+  }
+]
