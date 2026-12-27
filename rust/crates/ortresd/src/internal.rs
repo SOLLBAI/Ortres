@@ -359,6 +359,7 @@ fn router(
     let router = crate::preview::port_scanner::rpc::routes(router);
     let router = crate::provider_install::internal_routes(router);
     let router = project_clone_host::routes(router, &project_clone_host::PROJECT_CLONES);
+    let router = crate::scheduled_tasks::host::routes(router, &tables, vcs.node());
     router
         .stream(SCHEDULE_EFFECT_WORK, move |_, _| attempts.start())
         .unary(FINISH_EFFECT_ATTEMPT, move |payload, _| {

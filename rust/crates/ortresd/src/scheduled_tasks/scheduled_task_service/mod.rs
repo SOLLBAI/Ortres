@@ -24,7 +24,7 @@ use crate::scheduling::scheduler::Scheduler;
 
 mod deliveries;
 mod inputs;
-mod rpc;
+pub mod rpc;
 mod run;
 mod scope;
 mod store;
@@ -338,7 +338,12 @@ impl Inner {
         // A ref, when given, is the only source: a plain secret sent alongside it must not
         // replace what a replayed save stored.
         let provided = match reference {
-            Some(reference) => match self.services.secrets.consume(reference, &input.project_id) {
+            Some(reference) => match self
+                .services
+                .secrets
+                .consume(reference, &input.project_id)
+                .await
+            {
                 Ok(secret) => Some(secret),
                 Err(_) if replay => None,
                 Err(message) => return Err(ScheduledTaskError::new(message).task(id)),
@@ -442,18 +447,26 @@ impl Inner {
         if matches!(
             workspace_strategy,
             ThreadLaunchWorkspaceStrategy::Worktree { .. }
-        ) && (self
-            .services
-            .folders
-            .is_scratch_project(&input.project_id)
-            .await
-            || self
-                .services
-                .threads
-                .is_non_git_project(&input.project_id)
-                .await)
-        {
-            workspace_strategy = ThreadLaunchWorkspaceStrategy::Root { branch: None };
+        ) {
+            let unread = |cause: String| {
+                ScheduledTaskError::new("Could not read the project's folder.")
+                    .task(&id)
+                    .cause(cause)
+            };
+            let folders = &self.services.folders;
+            if folders
+                .is_scratch_project(&input.project_id)
+                .await
+                .map_err(unread)?
+                || self
+                    .services
+                    .threads
+                    .is_non_git_project(&input.project_id)
+                    .await
+                    .map_err(unread)?
+            {
+                workspace_strategy = ThreadLaunchWorkspaceStrategy::Root { branch: None };
+            }
         }
         // Editing a title or prompt must not postpone (or resurrect) a due run: only schedule and
         // enabled changes restart the clock.
@@ -865,6 +878,18 @@ impl ScheduledTaskService {
                 Some((list, (inner, changes, false)))
             },
         )
+        .boxed()
+    }
+
+    /// One value now, then one after each change.
+    pub fn changes(&self) -> BoxStream<'static, ()> {
+        let changes = self.inner.changes.subscribe();
+        stream::unfold((changes, true), |(mut changes, first)| async move {
+            if !first && changes.changed().await.is_err() {
+                return None;
+            }
+            Some(((), (changes, false)))
+        })
         .boxed()
     }
 

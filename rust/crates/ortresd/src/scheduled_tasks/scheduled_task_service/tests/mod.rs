@@ -81,8 +81,11 @@ impl ScheduledTaskThreads for FakeThreads {
         .boxed()
     }
 
-    fn is_non_git_project<'a>(&'a self, _project_id: &'a str) -> BoxFuture<'a, bool> {
-        async move { *self.non_git.lock().unwrap() }.boxed()
+    fn is_non_git_project<'a>(
+        &'a self,
+        _project_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, String>> {
+        async move { Ok(*self.non_git.lock().unwrap()) }.boxed()
     }
 
     fn send_to_thread(
@@ -146,8 +149,11 @@ impl ScheduledTaskThreads for FakeThreads {
 pub(super) struct FakeFolders(pub Mutex<Vec<String>>);
 
 impl ScheduledTaskFolders for FakeFolders {
-    fn is_scratch_project<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, bool> {
-        async move { self.0.lock().unwrap().iter().any(|id| id == project_id) }.boxed()
+    fn is_scratch_project<'a>(
+        &'a self,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, String>> {
+        async move { Ok(self.0.lock().unwrap().iter().any(|id| id == project_id)) }.boxed()
     }
 }
 
@@ -156,12 +162,18 @@ impl ScheduledTaskFolders for FakeFolders {
 pub(super) struct FakeSecrets(pub Mutex<HashMap<(String, String), String>>);
 
 impl ScheduledTaskSecrets for FakeSecrets {
-    fn consume(&self, reference: &str, project_id: &str) -> Result<String, String> {
-        self.0
+    fn consume<'a>(
+        &'a self,
+        reference: &'a str,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        let consumed = self
+            .0
             .lock()
             .unwrap()
             .remove(&(reference.to_owned(), project_id.to_owned()))
-            .ok_or_else(|| "Secret reference not found.".to_owned())
+            .ok_or_else(|| "Secret reference not found.".to_owned());
+        futures::future::ready(consumed).boxed()
     }
 }
 
