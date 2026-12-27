@@ -176,6 +176,25 @@ async fn moves_an_html_preview_s_revision_only_for_the_page_and_the_files_it_req
     assert_eq!(mint("a.html").await.file_revision, overlapping[0]);
 }
 
+/// On Windows, only looking at `\\host\share` signs in to that host.
+#[tokio::test]
+async fn a_page_cannot_have_a_file_outside_its_project_watched() {
+    let fixture = fixture();
+    let (folder, outside) = (Folder::new(), Folder::new());
+    let page = folder.write("index.html", "<h1>Page</h1>");
+    let style = outside.write("x.css", "body { color: red; }");
+    set_modified(&style, 1_000);
+    let mint = || fixture.issue(input_in(workspace(&page), &folder.root()));
+    let opened = mint().await;
+    let encoded = style.replace('\\', "%5C").replace('/', "%2F");
+    let token = parts(&opened.relative_url).0;
+    assert!(fixture.is_refused(token, &encoded).await);
+    assert_eq!(mint().await.file_revision, opened.file_revision);
+    outside.write("x.css", "body { color: blue }");
+    set_modified(&style, 2_000);
+    assert_eq!(mint().await.file_revision, opened.file_revision);
+}
+
 #[tokio::test]
 async fn rejects_workspace_files_outside_the_authorized_root() {
     let fixture = fixture();

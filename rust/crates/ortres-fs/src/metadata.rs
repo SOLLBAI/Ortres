@@ -141,7 +141,7 @@ fn extname_is_empty(path: &str) -> bool {
 
 /// Git Bash, which runs Claude Code's Bash tool on Windows, prints `C:\x` as `/c/x`.
 #[cfg(windows)]
-pub(crate) fn to_host_drive_path(requested: &str) -> String {
+pub fn to_host_drive_path(requested: &str) -> String {
     let bytes = requested.as_bytes();
     let is_drive = bytes.len() >= 2
         && bytes[0] == b'/'
@@ -156,39 +156,13 @@ pub(crate) fn to_host_drive_path(requested: &str) -> String {
 
 /// WSL mounts Windows drives under a configurable automount root, so only `wslpath` knows where.
 #[cfg(target_os = "linux")]
-pub(crate) fn to_host_drive_path(requested: &str) -> String {
-    use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
-
+pub fn to_host_drive_path(requested: &str) -> String {
     if !ortres_paths::is_windows_drive_path(requested) || requested.contains('\0') {
         return requested.to_string();
     }
-    let Ok(mut child) = Command::new("wslpath")
-        .args(["-u", requested])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return requested.to_string();
-    };
-    let deadline = Instant::now() + Duration::from_secs(1);
-    let exited = loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break true,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
-            _ => break false,
-        }
-    };
-    if !exited {
-        let _ = child.kill();
-        let _ = child.wait();
-        return requested.to_string();
-    }
-    let mut output = String::new();
-    if let Some(mut stdout) = child.stdout.take() {
-        let _ = stdout.read_to_string(&mut output);
-    }
+    let mut wslpath = std::process::Command::new("wslpath");
+    wslpath.args(["-u", requested]);
+    let output = output_within(wslpath, std::time::Duration::from_secs(1)).unwrap_or_default();
     let linux_path = output.strip_suffix('\n').unwrap_or(&output);
     if linux_path.starts_with('/') {
         linux_path.to_string()
@@ -197,8 +171,37 @@ pub(crate) fn to_host_drive_path(requested: &str) -> String {
     }
 }
 
+/// What a command prints, or `None` when it cannot start or runs longer; then it is killed.
+#[cfg(target_os = "linux")]
+fn output_within(mut command: std::process::Command, limit: std::time::Duration) -> Option<String> {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let mut output = String::new();
+    child.stdout.take()?.read_to_string(&mut output).ok()?;
+    Some(output)
+}
+
 #[cfg(not(any(windows, target_os = "linux")))]
-pub(crate) fn to_host_drive_path(requested: &str) -> String {
+pub fn to_host_drive_path(requested: &str) -> String {
     requested.to_string()
 }
 
@@ -299,6 +302,23 @@ mod tests {
         assert_eq!(to_host_drive_path("/c:"), "/c:");
         assert_eq!(to_host_drive_path("/cd/x"), "/cd/x");
         assert_eq!(to_host_drive_path("C:\\x"), "C:\\x");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stops_a_drive_path_conversion_that_hangs() {
+        use std::process::Command;
+        use std::time::{Duration, Instant};
+
+        let started = Instant::now();
+        let mut hangs = Command::new("sleep");
+        hangs.arg("60");
+        assert_eq!(output_within(hangs, Duration::from_millis(50)), None);
+        assert!(started.elapsed() < Duration::from_secs(30));
+        let mut prints = Command::new("echo");
+        prints.arg("/mnt/c/x");
+        let output = output_within(prints, Duration::from_secs(30));
+        assert_eq!(output.as_deref(), Some("/mnt/c/x\n"));
     }
 
     #[test]

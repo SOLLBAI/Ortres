@@ -4,33 +4,52 @@
 //! `AssetAccessError`, or in the log when a signed URL is opened.
 
 use std::io::ErrorKind;
-use std::path::Path;
 use std::sync::Arc;
 
-use ortres_fs::metadata::{ServerDirs, is_server_internal_path};
+use ortres_fs::metadata::{ServerDirs, is_server_internal_path, namespaced_path};
 use serde_json::{Value, json};
 
 use super::is_preview_dependency_path;
-use crate::assets::media_file::realpath_walk;
+use crate::assets::media_file::RealPathError;
+#[cfg(not(windows))]
+use crate::assets::media_file::realpath_walk as host_real_path;
 use crate::list_entries::node_fs_error;
 use crate::workspace_paths::{
     path_is_absolute, path_join, path_relative, resolve_relative_path_within_root,
 };
 
-type PathCall<T> = Box<dyn Fn(&str) -> std::io::Result<T> + Send + Sync>;
+type PathCall<T, E> = Box<dyn Fn(&str) -> Result<T, E> + Send + Sync>;
 
 /// The file lookups that decide what a URL may name, so that a test can swap a file between two.
 pub struct AssetFileSystem {
-    pub real_path: PathCall<String>,
+    pub real_path: PathCall<String, RealPathError>,
     /// `stat(path).type === "File"`.
-    pub is_file: PathCall<bool>,
+    pub is_file: PathCall<bool, std::io::Error>,
+}
+
+/// `FileSystem.realPath`, which is `fs.realpath.native` on Windows: it spells out letter case and 8.3
+/// names, so `SSH~1` cannot stand for the hidden `.ssh`.
+#[cfg(windows)]
+fn host_real_path(path: &str) -> Result<String, RealPathError> {
+    let resolved =
+        std::fs::canonicalize(namespaced_path(&crate::workspace_paths::path_resolve(&[
+            path,
+        ])));
+    let resolved = resolved.map_err(|cause| RealPathError {
+        syscall: "realpath",
+        path: path.to_owned(),
+        cause,
+    })?;
+    Ok(ortres_fs::metadata::strip_verbatim(
+        &resolved.to_string_lossy(),
+    ))
 }
 
 impl AssetFileSystem {
     pub fn node() -> Self {
         Self {
-            real_path: Box::new(realpath_walk),
-            is_file: Box::new(|path| Ok(std::fs::metadata(path)?.is_file())),
+            real_path: Box::new(host_real_path),
+            is_file: Box::new(|path| Ok(std::fs::metadata(namespaced_path(path))?.is_file())),
         }
     }
 }
@@ -46,11 +65,32 @@ fn is_link_loop(error: &std::io::Error) -> bool {
     error.raw_os_error() == Some(code)
 }
 
+/// What libuv answers `ENOENT` to.
+fn is_missing(error: &std::io::Error) -> bool {
+    // ERROR_INVALID_NAME, as for `a?.png`.
+    error.kind() == ErrorKind::NotFound || (cfg!(windows) && error.raw_os_error() == Some(123))
+}
+
 /// A `PlatformError` of effect's `FileSystem`, as `Schema.Defect` encodes it.
 pub(super) fn platform_error(
     method: &str,
     syscall: &str,
     path: &str,
+    error: &std::io::Error,
+) -> Value {
+    platform_error_at(method, path, syscall, path, error)
+}
+
+fn real_path_error(path: &str, error: &RealPathError) -> Value {
+    platform_error_at("realPath", path, error.syscall, &error.path, &error.cause)
+}
+
+/// `path` is what the caller asked for, `failing` what the failed lookup was on.
+fn platform_error_at(
+    method: &str,
+    path: &str,
+    syscall: &str,
+    failing: &str,
     error: &std::io::Error,
 ) -> Value {
     if path.contains('\0') {
@@ -76,30 +116,16 @@ pub(super) fn platform_error(
     let cause = if is_loop {
         json!({
             "name": "Error",
-            "message": format!("ELOOP: too many symbolic links encountered, {syscall} '{path}'"),
+            "message": format!("ELOOP: too many symbolic links encountered, {syscall} '{failing}'"),
         })
     } else {
-        node_fs_error(error, syscall, path)
+        node_fs_error(error, syscall, failing)
     };
     json!({
         "name": "PlatformError",
         "message": format!("{tag}: FileSystem.{method} ({path})"),
         "cause": cause,
     })
-}
-
-/// `ProjectFaviconResolver.optionOnNotFound`.
-fn option_on_not_found<T>(
-    result: std::io::Result<T>,
-    method: &str,
-    syscall: &str,
-    path: &str,
-) -> Result<Option<T>, Value> {
-    match result {
-        Ok(value) => Ok(Some(value)),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(platform_error(method, syscall, path, &error)),
-    }
 }
 
 /// What the lookups below read from: the host's files, less the server's own.
@@ -118,24 +144,22 @@ pub(super) struct WorkspaceFileRequest {
 
 impl AssetFiles {
     fn real_path(&self, path: &str) -> Result<Option<String>, Value> {
-        option_on_not_found(
-            (self.file_system.real_path)(path),
-            "realPath",
-            "lstat",
-            path,
-        )
+        match (self.file_system.real_path)(path) {
+            Ok(real_path) => Ok(Some(real_path)),
+            Err(error) if is_missing(&error.cause) => Ok(None),
+            Err(error) => Err(real_path_error(path, &error)),
+        }
     }
 
     /// `canonical_file` itself when it is a file that the server does not keep for itself.
     fn servable_file(&self, canonical_file: String) -> Result<Option<String>, Value> {
-        let is_file = option_on_not_found(
-            (self.file_system.is_file)(&canonical_file),
-            "stat",
-            "stat",
-            &canonical_file,
-        )?;
-        let is_servable = is_file == Some(true)
-            && !is_server_internal_path(Path::new(&canonical_file), &self.server_dirs);
+        let is_file = match (self.file_system.is_file)(&canonical_file) {
+            Ok(is_file) => is_file,
+            Err(error) if is_missing(&error) => false,
+            Err(error) => return Err(platform_error("stat", "stat", &canonical_file, &error)),
+        };
+        let is_servable = is_file
+            && !is_server_internal_path(&namespaced_path(&canonical_file), &self.server_dirs);
         Ok(is_servable.then_some(canonical_file))
     }
 
@@ -192,8 +216,7 @@ async fn off_the_runtime<T: Send + 'static>(
 pub(super) async fn real_path(files: &Arc<AssetFiles>, path: &str) -> Result<String, Value> {
     let (files, path) = (Arc::clone(files), path.to_owned());
     off_the_runtime(move || {
-        (files.file_system.real_path)(&path)
-            .map_err(|error| platform_error("realPath", "lstat", &path, &error))
+        (files.file_system.real_path)(&path).map_err(|error| real_path_error(&path, &error))
     })
     .await
 }

@@ -4,7 +4,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ortres_fs::metadata::strip_verbatim;
+use ortres_fs::metadata::{namespaced_path, strip_verbatim};
 
 use crate::workspace_paths::path_resolve;
 
@@ -135,21 +135,57 @@ fn make_bigint_stats(meta: &std::fs::Metadata, is_file: bool) -> BigIntStats {
     }
 }
 
-/// `fs.realpath`, which effect's `FileSystem.realPath` calls. Its walk keeps the letter case and the
-/// 8.3 names it was given, unlike `canonicalize`, and a signed URL compares these paths as text.
-pub async fn realpath_like_file_system(file_path: &str) -> std::io::Result<String> {
-    let file_path = file_path.to_owned();
-    tokio::task::spawn_blocking(move || realpath_walk(&file_path))
-        .await
-        .map_err(std::io::Error::other)?
+/// Which lookup of a real path failed, and on what: Node's error names both.
+#[derive(Debug)]
+pub(crate) struct RealPathError {
+    pub syscall: &'static str,
+    pub path: String,
+    pub cause: std::io::Error,
 }
 
-pub(crate) fn realpath_walk(file_path: &str) -> std::io::Result<String> {
+impl From<RealPathError> for std::io::Error {
+    fn from(error: RealPathError) -> Self {
+        error.cause
+    }
+}
+
+/// `realpathLikeFileSystem`: `fs.realpath`, whose walk keeps the letter case and the 8.3 names it was
+/// given, unlike `canonicalize`.
+pub async fn realpath_like_file_system(file_path: &str) -> std::io::Result<String> {
+    let file_path = file_path.to_owned();
+    let walked = tokio::task::spawn_blocking(move || realpath_walk(&file_path)).await;
+    Ok(walked.map_err(std::io::Error::other)??)
+}
+
+/// What a link holds, as libuv reads it. `None` for a volume mounted in a folder
+/// (`\\?\Volume{…}\`), which libuv takes for the folder.
+fn link_target(target: &str, windows: bool) -> Option<String> {
+    if !windows {
+        return Some(target.to_owned());
+    }
+    let path = strip_verbatim(target);
+    let is_volume =
+        path != target && !path.starts_with(r"\\") && path.as_bytes().get(1) != Some(&b':');
+    (!is_volume).then_some(path)
+}
+
+pub(crate) fn realpath_walk(file_path: &str) -> Result<String, RealPathError> {
+    fn attempt<T>(
+        syscall: &'static str,
+        path: &str,
+        call: impl FnOnce(PathBuf) -> std::io::Result<T>,
+    ) -> Result<T, RealPathError> {
+        call(namespaced_path(path)).map_err(|cause| RealPathError {
+            syscall,
+            path: path.to_owned(),
+            cause,
+        })
+    }
     let mut path = path_resolve(&[file_path]);
     let mut position = root_length(&path, cfg!(windows));
     let mut known_hard = HashSet::new();
     if cfg!(windows) {
-        std::fs::symlink_metadata(&path[..position])?;
+        attempt("lstat", &path[..position], std::fs::symlink_metadata)?;
     }
     while position < path.len() {
         let previous = path[..position].to_owned();
@@ -160,18 +196,21 @@ pub(crate) fn realpath_walk(file_path: &str) -> std::io::Result<String> {
         if known_hard.contains(&base) {
             continue;
         }
-        if !std::fs::symlink_metadata(&base)?.file_type().is_symlink() {
+        if !attempt("lstat", &base, std::fs::symlink_metadata)?.is_symlink() {
             known_hard.insert(base);
             continue;
         }
         // Fails on a link to nothing and on a loop, which would never end here.
-        std::fs::metadata(&base)?;
-        let target = std::fs::read_link(&base)?;
-        let target = strip_verbatim(&target.to_string_lossy());
+        attempt("stat", &base, std::fs::metadata)?;
+        let target = attempt("readlink", &base, std::fs::read_link)?;
+        let Some(target) = link_target(&target.to_string_lossy(), cfg!(windows)) else {
+            known_hard.insert(base);
+            continue;
+        };
         path = path_resolve(&[&previous, &target, &path[position..]]);
         position = root_length(&path, cfg!(windows));
         if cfg!(windows) {
-            std::fs::symlink_metadata(&path[..position])?;
+            attempt("lstat", &path[..position], std::fs::symlink_metadata)?;
         }
     }
     Ok(path)
@@ -269,18 +308,18 @@ fn open_without_following(file_path: &str) -> std::io::Result<std::fs::File> {
     std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(flags)
-        .open(file_path)
+        .open(namespaced_path(file_path))
 }
 
 /// Windows lacks these flags; the descriptor/path identity checks still apply.
 #[cfg(not(unix))]
 fn open_without_following(file_path: &str) -> std::io::Result<std::fs::File> {
-    std::fs::File::open(file_path)
+    std::fs::File::open(namespaced_path(file_path))
 }
 
 #[cfg(not(windows))]
 fn lstat(file_path: &str) -> std::io::Result<BigIntStats> {
-    let info = std::fs::symlink_metadata(file_path)?;
+    let info = std::fs::symlink_metadata(namespaced_path(file_path))?;
     Ok(make_bigint_stats(&info, info.is_file()))
 }
 
@@ -292,7 +331,7 @@ fn lstat(file_path: &str) -> std::io::Result<BigIntStats> {
     let file = std::fs::OpenOptions::new()
         .access_mode(0)
         .custom_flags(0x0200_0000 | 0x0020_0000)
-        .open(file_path)?;
+        .open(namespaced_path(file_path))?;
     file_stats(&file)
 }
 
@@ -320,7 +359,7 @@ pub fn media_file_revision(info: &BigIntStats) -> String {
 }
 
 pub async fn read_file_revision(file_path: &str) -> Option<String> {
-    let meta = tokio::fs::metadata(file_path).await.ok()?;
+    let meta = tokio::fs::metadata(namespaced_path(file_path)).await.ok()?;
     let big = make_bigint_stats(&meta, meta.is_file());
     Some(media_file_revision(&big))
 }
@@ -751,6 +790,21 @@ mod tests {
             (r"\\?\C:\a", true, r"\\?\C:\"),
         ] {
             assert_eq!(&path[..root_length(path, windows)], root, "{path}");
+        }
+    }
+
+    #[test]
+    fn reads_a_link_as_libuv_does() {
+        let volume = r"\\?\Volume{0b1b3c2a-0000-0000-0000-100000000000}\";
+        for (target, expected) in [
+            (r"..\shots", Some(r"..\shots")),
+            (r"C:\shots", Some(r"C:\shots")),
+            (r"\\?\C:\shots.", Some(r"C:\shots.")),
+            (r"\\?\UNC\nas\share", Some(r"\\nas\share")),
+            (volume, None),
+        ] {
+            assert_eq!(link_target(target, true).as_deref(), expected);
+            assert_eq!(link_target(target, false).as_deref(), Some(target));
         }
     }
 

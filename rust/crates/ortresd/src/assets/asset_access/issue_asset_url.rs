@@ -24,9 +24,9 @@ use super::resolve_canonical_file::{
     resolve_canonical_workspace_file,
 };
 use super::{
-    ASSET_ROUTE_PREFIX, ASSET_TOKEN_TTL_MS, AssetAccess, HOST_DRIVE_PATH_TIMEOUT,
-    HTML_ATTACHMENT_TOKEN_BUCKET_MS, PROJECT_FAVICON_TOKEN_BUCKET_MS,
-    read_image_dimensions_from_header, read_image_dimensions_from_open_file,
+    ASSET_ROUTE_PREFIX, ASSET_TOKEN_TTL_MS, AssetAccess, HTML_ATTACHMENT_TOKEN_BUCKET_MS,
+    PROJECT_FAVICON_TOKEN_BUCKET_MS, read_image_dimensions_from_header,
+    read_image_dimensions_from_open_file,
 };
 use crate::assets::attachment_upload::{
     parse_attachment_file_extension, resolve_attachment_path_by_id,
@@ -170,10 +170,9 @@ impl AssetAccess {
             requested_path.to_owned(),
         );
         let converted = tokio::task::spawn_blocking(move || convert(&path));
-        match tokio::time::timeout(HOST_DRIVE_PATH_TIMEOUT, converted).await {
-            Ok(Ok(converted)) => converted,
-            _ => requested_path.to_owned(),
-        }
+        converted
+            .await
+            .unwrap_or_else(|_| requested_path.to_owned())
     }
 
     async fn normalize_workspace_root(

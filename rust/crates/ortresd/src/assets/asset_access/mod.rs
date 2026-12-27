@@ -12,7 +12,6 @@ pub mod resolve_asset;
 pub mod resolve_canonical_file;
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use futures::future::BoxFuture;
 use ortres_provider::tool_output::{MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, tool_output_images};
@@ -38,7 +37,6 @@ pub const ASSET_ROUTE_PREFIX: &str = "/api/assets";
 const ASSET_TOKEN_TTL_MS: i64 = 60 * 60 * 1000;
 const PROJECT_FAVICON_TOKEN_BUCKET_MS: i64 = 30 * 60 * 1000;
 const HTML_ATTACHMENT_TOKEN_BUCKET_MS: i64 = 30 * 60 * 1000;
-const HOST_DRIVE_PATH_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Beside `WORKSPACE_BROWSER_PREVIEW_EXTENSIONS`. Keeps HTML dependency grants independent of
 /// newly supported file viewers.
@@ -77,7 +75,8 @@ pub struct AssetAccess {
     pub preview_revisions: Arc<WorkspacePreviewRevisions>,
     pub source_control_definitions: Arc<SourceControlDefinitionRegistry>,
     pub get_turn_item: GetTurnItem,
-    /// `toHostDrivePath`, which may start `wslpath` and block on it.
+    /// `ortres_fs::metadata::to_host_drive_path`, which blocks while `wslpath` runs, for a second at
+    /// most.
     pub to_host_drive_path: Arc<dyn Fn(&str) -> String + Send + Sync>,
     /// `Clock.currentTimeMillis`.
     pub now_ms: Arc<dyn Fn() -> i64 + Send + Sync>,

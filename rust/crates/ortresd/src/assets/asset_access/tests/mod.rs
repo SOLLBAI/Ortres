@@ -21,7 +21,7 @@ use super::issue_asset_url::{IssueAssetUrlInput, ProjectCheckout};
 use super::resolve_asset::{RenderIntent, ResolvedAsset, ResolvedFile};
 use super::resolve_canonical_file::AssetFileSystem;
 use super::*;
-use crate::assets::media_file::{realpath_walk, stream_media_file};
+use crate::assets::media_file::stream_media_file;
 use crate::assets::{asset_signer, native_app_icon_resolver, workspace_preview_revisions};
 use crate::project::t3_project_file_loader;
 use crate::source_control::source_control_definitions::source_control_definitions;
@@ -72,7 +72,9 @@ impl Folder {
             .tempdir()
             .unwrap();
         Self {
-            path: realpath_walk(&text(directory.path())).unwrap().into(),
+            path: (AssetFileSystem::node().real_path)(&text(directory.path()))
+                .unwrap()
+                .into(),
             _directory: directory,
         }
     }
@@ -164,7 +166,7 @@ fn fixture() -> Fixture {
                 }
             })
         }),
-        to_host_drive_path: Arc::new(crate::host_drive_path::to_host_drive_path),
+        to_host_drive_path: Arc::new(ortres_fs::metadata::to_host_drive_path),
         now_ms: Arc::new(move || clock.load(Ordering::SeqCst)),
     };
     Fixture { base, now, access }

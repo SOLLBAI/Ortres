@@ -567,8 +567,6 @@ mod workflows {
     #[allow(clippy::module_inception)]
     pub mod workflows;
 }
-#[path = "workspace/host_drive_path.rs"]
-mod host_drive_path;
 #[path = "workspace/known_workspaces.rs"]
 mod known_workspaces;
 mod workspace;

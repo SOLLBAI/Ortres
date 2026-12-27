@@ -3,6 +3,7 @@
 use pretty_assertions::assert_eq;
 
 use super::*;
+use crate::assets::media_file::RealPathError;
 
 #[tokio::test]
 async fn issues_exact_urls_for_media_and_browser_documents_outside_the_workspace() {
@@ -242,22 +243,21 @@ async fn resolves_a_git_bash_drive_media_path_on_windows() {
     opens_the_same_screenshot(&fixture, &requested, &folder.root(), &path).await;
 }
 
+/// Windows opens `notes.txt` for `notes.txt.` unless the path is in its `\\?\` form, and any letter
+/// case. Node uses that form and signs the name the folder has.
+#[cfg(windows)]
 #[tokio::test]
-async fn gives_up_on_a_drive_path_conversion_that_hangs() {
-    let mut fixture = fixture();
+async fn signs_the_name_windows_has_for_a_file() {
+    let fixture = fixture();
     let folder = Folder::new();
-    folder.write("shot.png", screenshot_png());
-    let (release, released) = std::sync::mpsc::channel::<()>();
-    let released = std::sync::Mutex::new(released);
-    fixture.access.to_host_drive_path = Arc::new(move |_| {
-        let _ = released.lock().unwrap().recv();
-        "/never/used.png".to_owned()
-    });
-    let issued = fixture
-        .issue(input_in(media("shot.png"), &folder.root()))
-        .await;
-    assert_eq!(parts(&issued.relative_url).1, "shot.png");
-    drop(release);
+    let path = folder.write("Shot.png", screenshot_png());
+    let issued = fixture.issue(input(media(path.to_uppercase()))).await;
+    assert_eq!(parts(&issued.relative_url).1, "Shot.png");
+    let dotted = input(media_download(format!("{path}.")));
+    assert_eq!(
+        fixture.refuse_tag(dotted).await,
+        "AssetWorkspaceAssetNotFoundError"
+    );
 }
 
 // Resolving `file://attacker.test/share/cat.jpg` from an agent's markdown sent the Windows user's
@@ -270,7 +270,11 @@ async fn never_resolves_a_network_media_path_outside_the_thread_s_project() {
     fixture.with_file_system(AssetFileSystem {
         real_path: Box::new(move |path| {
             calls.lock().unwrap().push(path.to_owned());
-            Err(std::io::ErrorKind::NotFound.into())
+            Err(RealPathError {
+                syscall: "lstat",
+                path: path.to_owned(),
+                cause: std::io::ErrorKind::NotFound.into(),
+            })
         }),
         ..AssetFileSystem::node()
     });

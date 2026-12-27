@@ -20,6 +20,8 @@ use uuid::Uuid;
 use ortres_paths::expand_home_path;
 use ortres_shared::js_text::js_trim;
 
+use crate::workspace_paths::path_join;
+
 pub const ICON_SIZE: u32 = 128;
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 pub const RESOLUTION_CACHE_TTL: Duration = Duration::from_secs(3600);
@@ -301,8 +303,7 @@ async fn resolve_native_app_icon_uncached(
     let resources_path = Path::new(&resources_directory);
     let mut source_icon_candidate: Option<String> = None;
     if let Some(icon_name) = icon_file_name.as_ref() {
-        source_icon_candidate =
-            existing_file(&resources_path.join(icon_name).to_string_lossy()).await?;
+        source_icon_candidate = existing_file(&path_join(&resources_directory, icon_name)).await?;
     }
     if source_icon_candidate.is_none() {
         source_icon_candidate =

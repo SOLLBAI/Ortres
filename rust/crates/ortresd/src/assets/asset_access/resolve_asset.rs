@@ -1,6 +1,7 @@
 //! `resolveAsset`: what a signed URL opens now. A guest holds nothing but the URL, so every refusal
 //! is the same `None`; the reason goes to the log.
 
+use ortres_fs::metadata::namespaced_path;
 use ortres_shared::file_preview::{
     host_preview_mime_type_from_extension, is_project_favicon_path, is_workspace_preview_entry_path,
 };
@@ -68,7 +69,7 @@ async fn project_favicon_asset(file_path: String) -> Option<ResolvedAsset> {
     if !file_path.to_lowercase().ends_with(".icns") {
         return Some(file(file_path));
     }
-    let bytes = tokio::fs::read(&file_path)
+    let bytes = tokio::fs::read(namespaced_path(&file_path))
         .await
         .map_err(|error| {
             let cause = platform_error("readFile", "open", &file_path, &error);

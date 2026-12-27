@@ -242,6 +242,42 @@ async fn refusals_are_worded_as_node_words_them() {
                 },
             })
         );
+        // The cause names the part of the path that failed, and the call.
+        let looping = folder.text("loop.png");
+        symlink("loop.png", &looping);
+        let long = folder.text(&"a".repeat(300));
+        for (requested, tag, cause) in [
+            (
+                format!("{notes}/a/b.png"),
+                "BadResource",
+                format!("ENOTDIR: not a directory, lstat '{notes}/a'"),
+            ),
+            (
+                format!("{looping}/x/y.png"),
+                "BadResource",
+                format!("ELOOP: too many symbolic links encountered, stat '{looping}'"),
+            ),
+            (
+                format!("{long}/b.png"),
+                "Unknown",
+                format!("ENAMETOOLONG: name too long, lstat '{long}'"),
+            ),
+        ] {
+            let error = fixture.refuse(input(media(&requested))).await;
+            assert_eq!(
+                error.to_value()["cause"],
+                json!({
+                    "name": "PlatformError",
+                    "message": format!("{tag}: FileSystem.realPath ({requested})"),
+                    "cause": { "name": "Error", "message": cause },
+                })
+            );
+        }
+        let refused = std::io::Error::from_raw_os_error(13);
+        assert_eq!(
+            crate::list_entries::node_fs_error(&refused, "open", "/a")["message"],
+            "EACCES: permission denied, open '/a'"
+        );
     }
     #[cfg(not(unix))]
     drop(notes);
