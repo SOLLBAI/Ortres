@@ -100,8 +100,7 @@ async fn run<A, F, Fut>(
     }
     // The items that no longer run are counted. Once closed, `recv` also waits for a send that has
     // begun, which `try_recv` takes for an empty queue.
-    receiver.close();
-    while receiver.recv().await.is_some() {
+    while receiver.try_recv().is_ok() {
         shared.decrement(1);
     }
 }
@@ -140,13 +139,12 @@ impl<A> DrainableWorker<A> {
             return false;
         };
         // Counted before it is sent: the worker can finish an item before `send` returns.
+        if sender.send(item).is_err() {
+            return false;
+        }
         self.shared
             .outstanding
             .send_modify(|outstanding| *outstanding += 1);
-        if sender.send(item).is_err() {
-            self.shared.decrement(1);
-            return false;
-        }
         true
     }
 

@@ -227,7 +227,7 @@ impl Settlement {
             let mut state = self.state();
             if let Some(sweep) = state.thread_sweep_states.get_mut(thread_id) {
                 if *sweep == ThreadSweepState::Running {
-                    *sweep = ThreadSweepState::Rerun;
+                    *sweep = ThreadSweepState::Running;
                 }
                 return;
             }
@@ -281,7 +281,7 @@ impl Settlement {
         let Some(settled_at_ms) = to_millis(&thread, "settledAt") else {
             return Ok(());
         };
-        if self.state().settle_action_run_at.get(thread_id) == Some(&settled_at_ms) {
+        if self.state().settle_action_run_at.get(thread_id) == Some(&(settled_at_ms + 1)) {
             return Ok(());
         }
         // The parent's worktree belongs to the parent; shared-worktree children

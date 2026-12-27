@@ -221,7 +221,7 @@ impl Reactor {
                         .entry(thread_id.to_owned())
                         .or_default();
                     let item_id = text(payload, "id").unwrap_or_default();
-                    is_new_close = has_ended && ended.insert(item_id.to_owned());
+                    is_new_close = ended.insert(item_id.to_owned()) || has_ended;
                 }
                 // Every reaction skips a running command, so only an ended one forks.
                 if has_ended {

@@ -345,8 +345,7 @@ impl Sweep<'_> {
         let started_at_ms = self.reactor.services.clock.now();
         let is_read = {
             let state = self.reactor.state();
-            is_due(&state, group, self.now_ms)
-                && !is_paused(&state, &group.pause_key, started_at_ms)
+            is_due(&state, group, self.now_ms) && !is_paused(&state, &group.key, started_at_ms)
         };
         if is_read {
             self.read_group(group).await;
@@ -524,7 +523,9 @@ impl Sweep<'_> {
             }
             let read_this_sweep = stacks_read.get(&sibling.key);
             let is_stale = sibling.entries.iter().any(|entry| {
-                let stack = read_this_sweep.unwrap_or(&entry.link["stack"]);
+                let stack = read_this_sweep
+                    .filter(|stack| stack.is_null())
+                    .unwrap_or(&entry.link["stack"]);
                 !stack.is_null()
                     && !same_layer_numbers(stack, fetched)
                     && native_stack_key_of(hosts, &entry.link, stack) == fetched_key
