@@ -108,7 +108,8 @@ async fn a_panic_in_one_lookup_leaves_the_other_threads_and_the_next_sweep_runni
     assert_eq!(harness.world.settled_ids(), ["healthy"]);
     harness.minute_sweep().await;
     assert_eq!(harness.world.settled_ids(), ["healthy", "healthy"]);
-    assert_eq!(panics.load(Ordering::SeqCst), 2);
+    // A lookup that failed waits its turn like a branch without a pull request.
+    assert_eq!(panics.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

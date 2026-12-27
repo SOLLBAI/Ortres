@@ -1,9 +1,12 @@
 #![allow(dead_code)]
 //! Port of `packages/shared/src/DrainableWorker.ts`.
 
-use std::future::Future;
+use std::future::{Future, poll_fn};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::Poll;
 
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::watch;
@@ -19,7 +22,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Shared {
     outstanding: watch::Sender<usize>,
     closed: AtomicBool,
-    errors: Mutex<Vec<String>>,
 }
 
 impl Shared {
@@ -42,6 +44,29 @@ async fn cancelled(receiver: &mut watch::Receiver<bool>) {
     let _ = receiver.wait_for(|closed| *closed).await;
 }
 
+/// Runs what `process` made of one item. Its failure or panic is logged and ends only the item;
+/// `Err(None)` is an interruption.
+async fn run_item<Fut>(item: std::thread::Result<Fut>)
+where
+    Fut: Future<Output = Result<(), Option<String>>> + Send,
+{
+    let panicked = || Err(Some("the item panicked".to_owned()));
+    let ended = match item {
+        Ok(item) => {
+            let mut item = pin!(item);
+            poll_fn(|context| {
+                let polled = AssertUnwindSafe(|| item.as_mut().poll(context));
+                catch_unwind(polled).unwrap_or_else(|_| Poll::Ready(panicked()))
+            })
+            .await
+        }
+        Err(_) => panicked(),
+    };
+    if let Err(Some(cause)) = ended {
+        tracing::error!(cause, "DrainableWorker item failed");
+    }
+}
+
 async fn run<A, F, Fut>(
     process: F,
     shared: Arc<Shared>,
@@ -60,20 +85,15 @@ async fn run<A, F, Fut>(
                 let Some(item) = item else {
                     break;
                 };
-                let future = process(item);
-                tokio::pin!(future);
-                tokio::select! {
+                let item = catch_unwind(AssertUnwindSafe(|| process(item)));
+                let is_cancelled = tokio::select! {
                     biased;
-                    _ = cancelled(&mut cancel) => {
-                        shared.decrement(1);
-                        break;
-                    }
-                    result = &mut future => {
-                        if let Err(Some(message)) = result {
-                            lock(&shared.errors).push(message);
-                        }
-                        shared.decrement(1);
-                    }
+                    _ = cancelled(&mut cancel) => true,
+                    () = run_item(item) => false,
+                };
+                shared.decrement(1);
+                if is_cancelled {
+                    break;
                 }
             }
         }
@@ -99,7 +119,6 @@ where
     let shared = Arc::new(Shared {
         outstanding,
         closed: AtomicBool::new(false),
-        errors: Mutex::new(Vec::new()),
     });
     let task = tokio::spawn(run(process, Arc::clone(&shared), receiver, cancel_receiver));
     let abort = task.abort_handle();
@@ -136,10 +155,6 @@ impl<A> DrainableWorker<A> {
         let _ = outstanding.wait_for(|count| *count == 0).await;
     }
 
-    fn logged_errors(&self) -> Vec<String> {
-        lock(&self.shared.errors).clone()
-    }
-
     async fn close(&self) {
         if self.shared.closed.swap(true, Ordering::SeqCst) {
             return;
@@ -174,18 +189,68 @@ impl<A> Drop for DrainableWorker<A> {
 mod tests {
     use std::time::Duration;
 
+    use tracing::field::{Field, Visit};
+    use tracing::span;
+
     use super::*;
+
+    /// Far more than a drain needs, so that only one that hangs reaches it.
+    const HANGS_AFTER: Duration = Duration::from_secs(20);
+
+    /// The `cause` of each error logged on this thread.
+    #[derive(Clone, Default)]
+    struct Logged(Arc<Mutex<Vec<String>>>);
+
+    impl Visit for Logged {
+        fn record_str(&mut self, field: &Field, value: &str) {
+            if field.name() == "cause" {
+                lock(&self.0).push(value.to_owned());
+            }
+        }
+
+        fn record_debug(&mut self, _: &Field, _: &dyn std::fmt::Debug) {}
+    }
+
+    impl tracing::Subscriber for Logged {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+
+        fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+            span::Id::from_u64(1)
+        }
+
+        fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+
+        fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+
+        fn event(&self, event: &tracing::Event<'_>) {
+            if *event.metadata().level() == tracing::Level::ERROR {
+                event.record(&mut self.clone());
+            }
+        }
+
+        fn enter(&self, _: &span::Id) {}
+
+        fn exit(&self, _: &span::Id) {}
+    }
 
     #[tokio::test]
     async fn logs_a_failed_or_defective_item_and_keeps_processing_later_items() {
+        let logged = Logged::default();
+        // With one subscriber alive, a log call that another test's thread reaches first is off for
+        // good.
+        let _second = tracing::Dispatch::new(Logged::default());
+        let _logging = tracing::subscriber::set_default(logged.clone());
         let processed = Arc::new(Mutex::new(Vec::<String>::new()));
         let processed_for_worker = Arc::clone(&processed);
         let worker = make_drainable_worker(move |item: String| {
+            assert!(item != "throw", "thrown before there is a future");
             let processed = Arc::clone(&processed_for_worker);
             async move {
                 match item.as_str() {
                     "fail" => Err(Some("typed failure".to_owned())),
-                    "die" => Err(Some("defect".to_owned())),
+                    "die" => panic!("defect"),
                     "interrupt" => Err(None),
                     _ => {
                         lock(&processed).push(item);
@@ -194,20 +259,25 @@ mod tests {
                 }
             }
         });
-        worker.enqueue("fail".to_owned());
-        worker.enqueue("die".to_owned());
-        worker.enqueue("interrupt".to_owned());
-        worker.enqueue("ok".to_owned());
+        for item in ["fail", "die", "throw", "interrupt", "ok"] {
+            assert!(worker.enqueue(item.to_owned()));
+        }
+        tokio::time::timeout(HANGS_AFTER, worker.drain())
+            .await
+            .expect("an item that panics is uncounted");
+        assert_eq!(*lock(&processed), ["ok"]);
+        let panicked = "the item panicked";
+        assert_eq!(*lock(&logged.0), ["typed failure", panicked, panicked]);
+        assert!(worker.enqueue("ok".to_owned()));
         worker.drain().await;
-        assert_eq!(*lock(&processed), vec!["ok".to_owned()]);
-        assert_eq!(
-            worker.logged_errors(),
-            vec!["typed failure".to_owned(), "defect".to_owned()]
-        );
+        assert_eq!(*lock(&processed), ["ok", "ok"]);
     }
 
     #[tokio::test]
     async fn stops_quietly_when_its_scope_closes_during_an_item() {
+        let logged = Logged::default();
+        let _second = tracing::Dispatch::new(Logged::default());
+        let _logging = tracing::subscriber::set_default(logged.clone());
         let processed = Arc::new(Mutex::new(Vec::<String>::new()));
         let processed_for_worker = Arc::clone(&processed);
         let started = Arc::new(tokio::sync::Notify::new());
@@ -226,7 +296,7 @@ mod tests {
         started.notified().await;
         worker.close().await;
         assert_eq!(*lock(&processed), vec!["block".to_owned()]);
-        assert!(worker.logged_errors().is_empty());
+        assert!(lock(&logged.0).is_empty());
         assert!(!worker.enqueue("after close".to_owned()));
         tokio::time::timeout(Duration::from_millis(100), worker.drain())
             .await
@@ -290,9 +360,6 @@ mod tests {
             vec!["first".to_owned(), "second".to_owned()]
         );
     }
-
-    /// Far more than a drain needs, so that only one that hangs reaches it.
-    const HANGS_AFTER: Duration = Duration::from_secs(20);
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn drains_after_many_items_that_end_at_once() {

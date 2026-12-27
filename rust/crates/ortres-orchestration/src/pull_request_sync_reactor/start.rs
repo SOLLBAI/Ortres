@@ -114,22 +114,24 @@ impl PullRequestSyncReactor {
         };
         let reactor = Arc::clone(&self.reactor);
         fork(Box::pin(async move {
-            while let Some(key) = state_changes.next().await {
-                reactor.request_sync(&key);
-            }
+            let handled = async {
+                while let Some(key) = state_changes.next().await {
+                    reactor.request_sync(&key);
+                }
+                Ok(())
+            };
+            log_skipped("pull request state change stream failed", None, handled).await;
         }));
         let reactor = Arc::clone(&self.reactor);
         fork(Box::pin(async move {
             let mut events = reactor.services.orchestrator.stream_domain_events();
-            while let Some(event) = events.next().await {
-                match event {
-                    Ok(event) => reactor.process_event(&event).await,
-                    Err(cause) => {
-                        tracing::warn!(%cause, "pull request sync event stream failed");
-                        return;
-                    }
+            let handled = async {
+                while let Some(event) = events.next().await {
+                    reactor.process_event(&event?).await;
                 }
-            }
+                Ok(())
+            };
+            log_skipped("pull request sync event stream failed", None, handled).await;
         }));
         let reactor = Arc::clone(&self.reactor);
         fork(Box::pin(async move {
@@ -237,9 +239,8 @@ impl Reactor {
             // Settled threads are not swept, so read their links once to settle with fresh status.
             "thread.settled" => self.refresh_in_thread_order(thread_id),
             "run.updated" => {
-                if text(payload, "status").is_some_and(is_terminal_run_status)
-                    && self.state().close_commands.remove(thread_id).is_some()
-                {
+                let has_ended = text(payload, "status").is_some_and(is_terminal_run_status);
+                if has_ended && self.state().close_commands.remove(thread_id).is_some() {
                     self.refresh_in_thread_order(thread_id);
                 }
             }

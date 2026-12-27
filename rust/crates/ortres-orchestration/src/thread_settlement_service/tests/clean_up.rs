@@ -11,6 +11,7 @@ use super::fixture::{
     Harness, NOW, Options, ScriptHook, UnitHook, app_thread, default_project, id_of, make_project,
     merged, settled_event,
 };
+use crate::provider_session_manager::test_fixture::clock::settle;
 use crate::thread_settlement_service::SettleScriptInput;
 
 /// Options of a case that stores only the threads its events name.
@@ -268,4 +269,19 @@ async fn retries_the_settle_script_on_a_re_emitted_settlement_after_a_failed_sta
             "failed-start-thread"
         );
     }
+}
+
+#[tokio::test]
+async fn logs_a_panic_that_ends_the_event_stream() {
+    let warnings = Warnings::default();
+    let _second = tracing::Dispatch::new(Warnings::default());
+    let _logging = tracing::subscriber::set_default(warnings.clone());
+    let harness = Harness::started(Options::default()).await;
+    let world = &harness.world;
+    // The fixture panics on an event without an id.
+    world.publish_event(json!({ "type": "run.updated", "threadId": "any" }));
+    settle().await;
+    let warnings = warnings.0.lock().unwrap().clone();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("Thread settlement event stream failed"));
 }

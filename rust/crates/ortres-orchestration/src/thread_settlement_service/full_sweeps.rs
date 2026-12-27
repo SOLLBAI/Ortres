@@ -155,14 +155,14 @@ impl ThreadSettlementServiceV2 {
         let settlement = Arc::clone(&self.settlement);
         fork(Box::pin(async move {
             let mut events = settlement.services.orchestrator.stream_domain_events();
-            while let Some(event) = events.next().await {
-                match event {
-                    Ok(event) => settlement.process_event(&event).await,
-                    Err(cause) => {
-                        tracing::warn!(%cause, "Thread settlement event stream failed");
-                        return;
-                    }
+            let handled = async {
+                while let Some(event) = events.next().await {
+                    settlement.process_event(&event?).await;
                 }
+                Ok(())
+            };
+            if let Err(cause) = caught(handled).await {
+                tracing::warn!(%cause, "Thread settlement event stream failed");
             }
         }));
         Ok(())

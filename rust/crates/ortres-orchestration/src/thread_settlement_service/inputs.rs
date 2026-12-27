@@ -20,6 +20,19 @@ use crate::run_execution_service::RunExecutionServerSettings;
 /// The parts of `ProjectionStoreV2` that settlement reads.
 pub trait SettlementProjections: PullRequestProjections {
     /// `getSettlementCandidates`: encoded `ProjectionSettlementCandidate` rows.
+    ///
+    /// The service settles what this returns without asking again whether the thread is busy or
+    /// waits for the user, so the query must leave out:
+    /// - deleted, archived and pinned threads, those with a `settledOverride`, and those with
+    ///   `autoSettleDisabledAt`;
+    /// - a thread with a run that is `preparing`, `starting`, `running` or `waiting`;
+    /// - a thread with a `pending` runtime request, which is an open approval or question;
+    /// - a thread with a `waiting` `link_request` item, unless the user wrote after that card;
+    /// - a subagent whose parent exists and is neither deleted, archived nor settled.
+    ///
+    /// `pendingRuntimeRequest`, `activityRunStatus` and `activityRunStartedAt` are therefore always
+    /// `null` in a row and say nothing about the thread. `pendingBackgroundTasks` is filled in, and
+    /// the service checks it.
     fn get_settlement_candidates<'a>(
         &'a self,
         thread_id: Option<&'a str>,
