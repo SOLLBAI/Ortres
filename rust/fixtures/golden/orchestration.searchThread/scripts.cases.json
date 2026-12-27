@@ -1,0 +1,358 @@
+[
+  {
+    "name": "searchThreadStream café",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "café" }
+  },
+  {
+    "name": "searchThread café",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "café" }
+  },
+  {
+    "name": "searchThreadStream cafe",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "cafe" }
+  },
+  {
+    "name": "searchThread cafe",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "cafe" }
+  },
+  {
+    "name": "searchThreadStream CAFÉ",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "CAFÉ" }
+  },
+  {
+    "name": "searchThread CAFÉ",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "CAFÉ" }
+  },
+  {
+    "name": "searchThreadStream café",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "café" }
+  },
+  {
+    "name": "searchThread café",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "café" }
+  },
+  {
+    "name": "searchThreadStream naive",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "naive" }
+  },
+  {
+    "name": "searchThread naive",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "naive" }
+  },
+  {
+    "name": "searchThreadStream résumé",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "résumé" }
+  },
+  {
+    "name": "searchThread résumé",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "résumé" }
+  },
+  {
+    "name": "searchThreadStream ошибка",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "ошибка" }
+  },
+  {
+    "name": "searchThread ошибка",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "ошибка" }
+  },
+  {
+    "name": "searchThreadStream ОШИБКА",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "ОШИБКА" }
+  },
+  {
+    "name": "searchThread ОШИБКА",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "ОШИБКА" }
+  },
+  {
+    "name": "searchThreadStream 数据库",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "数据库" }
+  },
+  {
+    "name": "searchThread 数据库",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "数据库" }
+  },
+  {
+    "name": "searchThreadStream 数据",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "数据" }
+  },
+  {
+    "name": "searchThread 数据",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "数据" }
+  },
+  {
+    "name": "searchThreadStream 据",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "据" }
+  },
+  {
+    "name": "searchThread 据",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "据" }
+  },
+  {
+    "name": "searchThreadStream 🚀",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "🚀" }
+  },
+  {
+    "name": "searchThread 🚀",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "🚀" }
+  },
+  {
+    "name": "searchThreadStream 🚀 rocket",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "🚀 rocket" }
+  },
+  {
+    "name": "searchThread 🚀 rocket",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "🚀 rocket" }
+  },
+  {
+    "name": "searchThreadStream 👩",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "👩" }
+  },
+  {
+    "name": "searchThread 👩",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "👩" }
+  },
+  {
+    "name": "searchThreadStream rocket launch",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "rocket launch" }
+  },
+  {
+    "name": "searchThread rocket launch",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "rocket launch" }
+  },
+  {
+    "name": "searchThreadStream \"rocket launch\"",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "\"rocket launch\"" }
+  },
+  {
+    "name": "searchThread \"rocket launch\"",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "\"rocket launch\"" }
+  },
+  {
+    "name": "searchThreadStream ab",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "ab" }
+  },
+  {
+    "name": "searchThread ab",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "ab" }
+  },
+  {
+    "name": "searchThreadStream a",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "a" }
+  },
+  {
+    "name": "searchThread a",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "a" }
+  },
+  {
+    "name": "searchThreadStream é",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "é" }
+  },
+  {
+    "name": "searchThread é",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "é" }
+  },
+  {
+    "name": "searchThreadStream istanbul",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "istanbul" }
+  },
+  {
+    "name": "searchThread istanbul",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "istanbul" }
+  },
+  {
+    "name": "searchThreadStream İstanbul",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "İstanbul" }
+  },
+  {
+    "name": "searchThread İstanbul",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "İstanbul" }
+  },
+  {
+    "name": "searchThreadStream straße",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "straße" }
+  },
+  {
+    "name": "searchThread straße",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "straße" }
+  },
+  {
+    "name": "searchThreadStream strasse",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "strasse" }
+  },
+  {
+    "name": "searchThread strasse",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "strasse" }
+  },
+  {
+    "name": "searchThreadStream ΟΔΟΣ",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "ΟΔΟΣ" }
+  },
+  {
+    "name": "searchThread ΟΔΟΣ",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "ΟΔΟΣ" }
+  },
+  {
+    "name": "searchThreadStream οδοσ",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "οδοσ" }
+  },
+  {
+    "name": "searchThread οδοσ",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "οδοσ" }
+  },
+  {
+    "name": "searchThreadStream ǆ",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "ǆ" }
+  },
+  {
+    "name": "searchThread ǆ",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "ǆ" }
+  },
+  {
+    "name": "searchThreadStream 𐐨",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "𐐨" }
+  },
+  {
+    "name": "searchThread 𐐨",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "𐐨" }
+  },
+  {
+    "name": "searchThreadStream rust",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "rust" }
+  },
+  {
+    "name": "searchThread rust",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "rust" }
+  },
+  {
+    "name": "searchThreadStream ｒｕｓｔ",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "ｒｕｓｔ" }
+  },
+  {
+    "name": "searchThread ｒｕｓｔ",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "ｒｕｓｔ" }
+  },
+  {
+    "name": "searchThreadStream {\"query\": \"café\", \"index\": 3}",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "café", "index": 3 }
+  },
+  {
+    "name": "searchThread {\"query\": \"café\", \"index\": 3}",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "café", "index": 3 }
+  },
+  {
+    "name": "searchThreadStream {\"query\": \"ошибка\", \"offset\": -1}",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "ошибка", "offset": -1 }
+  },
+  {
+    "name": "searchThread {\"query\": \"ошибка\", \"offset\": -1}",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "ошибка", "offset": -1 }
+  },
+  {
+    "name": "searchThreadStream {\"query\": \"数据\", \"offset\": 2}",
+    "method": "orchestration.searchThreadStream",
+    "payload": { "threadId": "tl", "query": "数据", "offset": 2 }
+  },
+  {
+    "name": "searchThread {\"query\": \"数据\", \"offset\": 2}",
+    "method": "orchestration.searchThread",
+    "payload": { "threadId": "tl", "query": "数据", "offset": 2 }
+  },
+  {
+    "name": "searchThreadStream {\"query\": \"café\", \"start\": {\"entryId\": \"entry:item-tl-15\", \"occurrence\": 1}}",
+    "method": "orchestration.searchThreadStream",
+    "payload": {
+      "threadId": "tl",
+      "query": "café",
+      "start": { "entryId": "entry:item-tl-15", "occurrence": 1 }
+    }
+  },
+  {
+    "name": "searchThread {\"query\": \"café\", \"start\": {\"entryId\": \"entry:item-tl-15\", \"occurrence\": 1}}",
+    "method": "orchestration.searchThread",
+    "payload": {
+      "threadId": "tl",
+      "query": "café",
+      "start": { "entryId": "entry:item-tl-15", "occurrence": 1 }
+    }
+  },
+  {
+    "name": "searchThreadStream {\"query\": \"🚀\", \"start\": {\"entryId\": \"entry:item-tl-09\", \"occurrence\": 0}}",
+    "method": "orchestration.searchThreadStream",
+    "payload": {
+      "threadId": "tl",
+      "query": "🚀",
+      "start": { "entryId": "entry:item-tl-09", "occurrence": 0 }
+    }
+  },
+  {
+    "name": "searchThread {\"query\": \"🚀\", \"start\": {\"entryId\": \"entry:item-tl-09\", \"occurrence\": 0}}",
+    "method": "orchestration.searchThread",
+    "payload": {
+      "threadId": "tl",
+      "query": "🚀",
+      "start": { "entryId": "entry:item-tl-09", "occurrence": 0 }
+    }
+  }
+]
