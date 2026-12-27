@@ -1,0 +1,36 @@
+[
+  {
+    "name": "first match",
+    "method": "orchestration.searchThread",
+    "payload": {
+      "threadId": "tf2",
+      "query": "hello"
+    }
+  },
+  {
+    "name": "a later match",
+    "method": "orchestration.searchThread",
+    "payload": {
+      "threadId": "tf2",
+      "query": "answer",
+      "index": 2
+    }
+  },
+  {
+    "name": "after an entry",
+    "method": "orchestration.searchThread",
+    "payload": {
+      "threadId": "tl",
+      "query": "ans",
+      "offset": 1
+    }
+  },
+  {
+    "name": "nothing",
+    "method": "orchestration.searchThread",
+    "payload": {
+      "threadId": "tl",
+      "query": "zzz-nothing"
+    }
+  }
+]

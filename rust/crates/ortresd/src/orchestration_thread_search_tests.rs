@@ -3,6 +3,8 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use ortres_orchestration::sql_client::SqlClient;
+use ortres_orchestration::thread_find::ThreadFind;
 use pretty_assertions::assert_eq;
 use rusqlite::Connection;
 
@@ -221,4 +223,113 @@ fn the_index_lists_the_stored_timeline() {
         read(&connection, "nosuch-thread"),
         Err(ControlReadError::ThreadNotFound(_))
     ));
+}
+
+/// The real search over a recorded world, without the service that hydrates transcripts.
+struct Stored(ThreadFind);
+
+impl ThreadSearches for Stored {
+    fn search_thread(&self, input: OrchestrationV2SearchThreadInput) -> BoxFuture<'_, SearchFrame> {
+        let thread_id = input.thread_id.clone();
+        let found = self.0.search_thread(input);
+        found
+            .map(move |frame| frame.map_err(|cause| projection(&thread_id, cause)))
+            .boxed()
+    }
+
+    fn search_thread_stream(
+        &self,
+        input: OrchestrationV2SearchThreadInput,
+    ) -> BoxStream<'_, SearchFrame> {
+        let thread_id = input.thread_id.clone();
+        let frames = self.0.search_thread_stream(input);
+        frames
+            .map(move |frame| frame.map_err(|cause| projection(&thread_id, cause)))
+            .boxed()
+    }
+}
+
+fn projection(thread_id: &str, cause: ControlReadError) -> OrchestratorError {
+    OrchestratorError::Projection {
+        thread_id: thread_id.to_owned(),
+        cause: Some(Box::new(cause)),
+    }
+}
+
+fn golden(path: &str) -> String {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/golden");
+    std::fs::read_to_string(folder.join(path)).expect(path)
+}
+
+fn recorded_world(method: &str) -> Stored {
+    let connection = Connection::open_in_memory().unwrap();
+    for file in [
+        "shell_snapshot/schema.sql".to_owned(),
+        "thread_projection/timeline.sql".to_owned(),
+        format!("{method}/seed.sql"),
+    ] {
+        connection.execute_batch(&golden(&file)).unwrap();
+    }
+    Stored(ThreadFind::new(SqlClient::new(connection), read_index()))
+}
+
+/// What Node answered each case (`apps/server/scripts/rust-rpc-golden.ts`).
+fn recorded_cases(method: &str) -> Vec<(Value, Value)> {
+    let listed: Vec<Value> =
+        serde_json::from_str(&golden(&format!("{method}/cases.json"))).unwrap();
+    let cases: Vec<(Value, Value)> = golden(&format!("{method}/node.ndjson"))
+        .lines()
+        .map(|line| {
+            let line: Value = serde_json::from_str(line).unwrap();
+            (line["payload"].clone(), line["exit"]["ok"].clone())
+        })
+        .collect();
+    assert_eq!(listed.len(), cases.len());
+    cases
+}
+
+/// `snapshotSequence` counts the events of the recording server, which settled the old threads
+/// as it started.
+fn without_sequence(mut frame: Value) -> String {
+    assert!(frame["snapshotSequence"].is_u64(), "{frame}");
+    frame["snapshotSequence"] = json!(0);
+    frame.to_string()
+}
+
+#[tokio::test]
+async fn searches_a_thread_like_node() {
+    let method = "orchestration.searchThread";
+    let world = recorded_world(method);
+    for (payload, node) in recorded_cases(method) {
+        let input = read_search_thread(&payload).unwrap();
+        let answer = search_thread(&world, input).await.unwrap();
+        assert_eq!(
+            without_sequence(answer),
+            without_sequence(node),
+            "{payload}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn streams_a_search_like_node() {
+    let method = "orchestration.searchThreadStream";
+    let world = Arc::new(recorded_world(method));
+    for (payload, node) in recorded_cases(method) {
+        let input = read_search_thread(&payload).unwrap();
+        let chunks: Vec<_> = search_thread_stream(Arc::clone(&world), input)
+            .collect()
+            .await;
+        let answered: Vec<String> = chunks
+            .into_iter()
+            .map(|chunk| without_sequence(chunk.ok().expect("a frame").remove(0)))
+            .collect();
+        let expected: Vec<String> = node["chunks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|frame| without_sequence(frame.clone()))
+            .collect();
+        assert_eq!(answered, expected, "{payload}");
+    }
 }

@@ -1,0 +1,2 @@
+INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at) VALUES ('project:one', 'One', '/work/one', '[]', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+UPDATE orchestration_v2_projection_runs SET status = 'completed', payload_json = json_set(payload_json, '$.status', 'completed') WHERE status IN ('queued', 'starting', 'preparing', 'running', 'waiting');
