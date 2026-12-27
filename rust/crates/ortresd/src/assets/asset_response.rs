@@ -297,8 +297,7 @@ async fn open_path(file_path: &str) -> io::Result<(tokio::fs::File, PathInfo)> {
         .modified()?
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
-    let mtime_ms =
-        i64::try_from((since_epoch.as_nanos() + 500_000) / 1_000_000).map_err(io::Error::other)?;
+    let mtime_ms = i64::try_from(since_epoch.as_millis()).map_err(io::Error::other)?;
     Ok((
         file,
         PathInfo {
