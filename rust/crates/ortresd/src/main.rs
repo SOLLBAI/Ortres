@@ -425,6 +425,9 @@ mod pull_request {
 mod pull_request_viewed_files;
 #[path = "git/refresh_pushed_pull_requests.rs"]
 mod refresh_pushed_pull_requests;
+mod relay {
+    pub mod agent_awareness_relay;
+}
 mod request_url;
 #[path = "provider/reset_credit_coordinator.rs"]
 mod reset_credit_coordinator;

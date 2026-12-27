@@ -18,6 +18,21 @@ pub enum AgentAwarenessPhase {
     Stale,
 }
 
+impl AgentAwarenessPhase {
+    /// The wire name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Starting => "starting",
+            Self::Running => "running",
+            Self::WaitingForApproval => "waiting_for_approval",
+            Self::WaitingForInput => "waiting_for_input",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Stale => "stale",
+        }
+    }
+}
+
 /// `SubagentRequestAwareness`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubagentRequestAwareness {
@@ -90,7 +105,8 @@ fn is_uri_component_unreserved(byte: u8) -> bool {
         )
 }
 
-fn encode_uri_component(value: &str) -> String {
+/// `encodeURIComponent`.
+pub fn encode_uri_component(value: &str) -> String {
     let mut encoded = String::new();
     for &byte in value.as_bytes() {
         if is_uri_component_unreserved(byte) {
@@ -114,7 +130,8 @@ pub fn build_agent_awareness_deep_link(environment_id: &str, thread_id: &str) ->
 /// `ProjectThreadAwarenessV2Input` as JSON (contract thread/project types are not generated yet).
 pub type ProjectThreadAwarenessV2Input = Value;
 
-fn is_listed_thread_lineage(lineage: Option<&Value>) -> bool {
+/// `isListedThreadLineage`.
+pub fn is_listed_thread_lineage(lineage: Option<&Value>) -> bool {
     let Some(lineage) = lineage else {
         return true;
     };

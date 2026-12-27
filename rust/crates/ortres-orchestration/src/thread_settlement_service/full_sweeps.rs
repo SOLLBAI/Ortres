@@ -177,7 +177,7 @@ impl ThreadSettlementServiceV2 {
 }
 
 /// `turnItemUpdateCanEndBackgroundWork`.
-fn turn_item_update_can_end_background_work(item: &Value) -> bool {
+pub fn turn_item_update_can_end_background_work(item: &Value) -> bool {
     let is_background_type = matches!(
         text(item, "type"),
         Some("command_execution" | "dynamic_tool" | "subagent")
