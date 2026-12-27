@@ -132,8 +132,9 @@ impl Delivery {
             context,
         };
         // Only asks whether the adapter has the call: its future does nothing before it is polled.
-        self.session
-            .inject_history(input(Vec::new(), String::new()))?;
+        (self.session)
+            .inject_history(input(Vec::new(), String::new()))
+            .map(drop)?;
         let session = Arc::clone(&self.session);
         let provider_thread = self.running_provider_thread.clone();
         Some(Box::new(move |history| {
@@ -420,13 +421,17 @@ impl Loading {
                 .await?;
             return Ok(None);
         }
+        // Read before the write: a run that is already running has nothing left to settle it.
+        let message = self.turn_message()?;
         let running = self.running_records(&loaded_provider_thread, &context, &now);
         let events = self.running_events(&running, &now);
         if !self.starting.write_if_starting(events).await? {
             return Ok(None);
         }
         let deliver = carries_pending_context.then_some(retry_handoff);
-        self.root_run_input(running, context, deliver).map(Some)
+        Ok(Some(
+            self.root_run_input(running, message, context, deliver),
+        ))
     }
 
     fn turn_message(&self) -> Result<ProviderAdapterV2TurnMessage, Stop> {
@@ -615,10 +620,10 @@ impl Loading {
     fn root_run_input(
         self,
         running: Running,
+        message: ProviderAdapterV2TurnMessage,
         context: Arc<HandoffContext>,
         deliver: Option<RetryHandoff>,
-    ) -> Result<RunExecutionServiceV2StartRootRunInput, Stop> {
-        let message = self.turn_message()?;
+    ) -> RunExecutionServiceV2StartRootRunInput {
         let provider_turn_ordinal = self.provider_turn_ordinal();
         let native_thread_has_turns = context.native_thread_has_turns();
         let Self {
@@ -677,7 +682,7 @@ impl Loading {
                 Arc::new(DeliverySession::new(session, Box::new(start_with_handoffs)))
             }
         };
-        Ok(RunExecutionServiceV2StartRootRunInput {
+        RunExecutionServiceV2StartRootRunInput {
             command_id: format!("command:effect:provider-turn.start:{}", starting.run_id()),
             app_thread: starting.records().thread.clone(),
             provider_session_id: starting.provider_session_id.clone(),
@@ -707,6 +712,6 @@ impl Loading {
             message,
             model_selection: run_model_selection,
             runtime_policy,
-        })
+        }
     }
 }

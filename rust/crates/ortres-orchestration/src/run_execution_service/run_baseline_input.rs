@@ -300,6 +300,12 @@ pub(super) async fn capture_run_baseline(
 pub struct RunBaseline(JoinSet<()>);
 
 impl RunBaseline {
+    pub(crate) fn fork(capture: impl Future<Output = ()> + Send + 'static) -> Self {
+        let mut captures = JoinSet::new();
+        captures.spawn(capture);
+        Self(captures)
+    }
+
     /// `Fiber.join`.
     pub(super) async fn join(mut self) {
         self.0.join_next().await;
@@ -310,9 +316,7 @@ impl RunExecutionServiceV2 {
     /// Starts the run's baseline capture on its own task so it overlaps provider session startup.
     /// Pass the result to `start_root_run`, which awaits it before prompting the provider.
     pub fn fork_baseline(&self, input: RunBaselineInput) -> RunBaseline {
-        let mut capture = JoinSet::new();
-        capture.spawn(capture_run_baseline(Arc::clone(&self.services), input));
-        RunBaseline(capture)
+        RunBaseline::fork(capture_run_baseline(Arc::clone(&self.services), input))
     }
 }
 

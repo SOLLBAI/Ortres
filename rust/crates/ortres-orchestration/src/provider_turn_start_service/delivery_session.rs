@@ -104,7 +104,7 @@ impl ProviderAdapterV2SessionRuntime for DeliverySession {
     }
 
     fn compact_thread(&self, input: ProviderAdapterV2TurnInput) -> Option<Answer<()>> {
-        self.session.compact_thread(input.clone())?;
+        self.session.compact_thread(input.clone()).map(drop)?;
         Some(self.start(input, true))
     }
 

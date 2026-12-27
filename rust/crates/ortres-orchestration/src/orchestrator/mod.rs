@@ -58,7 +58,7 @@ mod mode_limit;
 pub(crate) mod policy_views;
 mod prelude;
 mod prepared_run;
-mod projection_in_memory;
+pub(crate) mod projection_in_memory;
 mod projection_store;
 mod provider_session_detach;
 mod pull_request_watch_sync;
