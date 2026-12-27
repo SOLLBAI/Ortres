@@ -1016,8 +1016,9 @@ impl Inner {
             }
             hint.version()
         };
-        let could_not_list =
-            |cause: String| ScheduledTaskError::new("Could not list schedule tasks.").cause(cause);
+        let could_not_list = |cause: rusqlite::Error| {
+            ScheduledTaskError::new("Could not list schedule tasks.").cause(cause)
+        };
         let next: Option<String> = self
             .services
             .sql
