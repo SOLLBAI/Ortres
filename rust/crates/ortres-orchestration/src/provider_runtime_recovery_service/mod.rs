@@ -7,6 +7,12 @@
 //! reconciled is skipped and named in the summary, where Node ends the whole pass. And a pass over
 //! several threads stops their provider sessions last: threads share a session, and one that a
 //! crash cuts off half way must find the session of the remaining threads as it was.
+//!
+//! A skipped thread goes on with its turn once a later pass reads it, with two limits. When the
+//! server crashed, so that nothing was prepared, and the pass that skipped the thread stopped its
+//! session for the other threads on it, the later pass only cancels the run: the store then looks
+//! as if the session had stopped before the crash. And a row whose JSON is nested deeper than the
+//! 128 levels that serde_json reads, which Node takes, makes every pass skip its thread.
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
