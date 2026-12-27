@@ -26,6 +26,7 @@ import { writeFileStringAtomically } from "@ortres/shared/atomicWrite";
 import { resolveProjectSettings, resolveWorktreeCleanup } from "@ortres/shared/projectSettings";
 import { resolveWorktreeT3Home } from "@ortres/shared/devHome";
 import { makeDrainableWorker } from "@ortres/shared/DrainableWorker";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";

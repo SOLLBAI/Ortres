@@ -1,4 +1,5 @@
 import {
+  type GitManagerServiceError,
   ProviderSessionId,
   ServerSettings,
   type ServerSettingsError,
@@ -10,7 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { GitBranchPullRequest, GitManagerServiceError } from "../git/GitManager.ts";
+import type { GitBranchPullRequest } from "../git/GitManager.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 
 /**
@@ -57,10 +58,11 @@ export const make = (sweep: OrtresdStorageCleanup["Service"]["sweep"]) => {
   let registered: Questions | null = null;
   return OrtresdStorageCleanup.of({
     sweep,
-    register: (questions) =>
+    register: Effect.fn("OrtresdStorageCleanup.register")((questions: Questions) =>
       Effect.sync(() => {
         registered = questions;
       }),
+    ),
     questions: Effect.suspend(() =>
       registered === null
         ? Effect.die("The storage cleanup questions are not registered yet")
