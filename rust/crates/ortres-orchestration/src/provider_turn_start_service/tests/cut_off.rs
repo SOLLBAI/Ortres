@@ -118,8 +118,7 @@ async fn calls(flow: fn() -> Arc<World>) -> Vec<Call> {
     assert_eq!(world.start().await, Ok(()));
     assert_eq!(world.run_status(), "running");
     assert_eq!(world.sent().len(), 1);
-    let calls = world.state().calls.clone();
-    calls
+    world.state().calls.clone()
 }
 
 fn position(calls: &[Call], step: &str) -> usize {
@@ -349,6 +348,23 @@ async fn a_settlement_dropped_at_its_write_leaves_the_run_for_the_next_one() {
 }
 
 #[tokio::test]
+async fn a_run_stopped_while_its_pending_context_goes_out_gets_no_prompt() {
+    for (flow, world) in [
+        ("lost native thread", lost_native_thread()),
+        ("forked side chat", forked_side_chat()),
+    ] {
+        world.on("startRootRun", |world, _| async move {
+            world.interrupt_run();
+            Go::On
+        });
+        assert_eq!(world.start().await, Ok(()), "{flow}");
+        assert_eq!(world.count("startRootRun"), 1, "{flow}");
+        assert_eq!(world.sent(), Vec::<String>::new(), "{flow}");
+        assert_eq!(world.run_status(), "interrupted", "{flow}");
+    }
+}
+
+#[tokio::test]
 async fn pending_context_goes_out_with_the_first_turn_only_even_when_that_start_is_dropped() {
     let world = first_turn();
     assert_eq!(world.start().await, Ok(()));
@@ -356,7 +372,7 @@ async fn pending_context_goes_out_with_the_first_turn_only_even_when_that_start_
     let deliveries = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&deliveries);
     let session = DeliverySession::new(
-        FakeSession::new(&world),
+        FakeSession::open(&world),
         Box::new(move |_, _| {
             counted.fetch_add(1, Ordering::SeqCst);
             Box::pin(std::future::pending())

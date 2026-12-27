@@ -730,7 +730,7 @@ pub(super) struct FakeSession {
 }
 
 impl FakeSession {
-    pub(super) fn new(world: &Arc<World>) -> Arc<dyn ProviderAdapterV2SessionRuntime> {
+    pub(super) fn open(world: &Arc<World>) -> Arc<dyn ProviderAdapterV2SessionRuntime> {
         Arc::new(Self {
             world: Arc::clone(world),
             driver: world.driver(),
@@ -952,7 +952,7 @@ impl ProviderSessionManagerV2Shape for World {
                     || options.previous_turn.is_some(),
                 "A local command must not open a native session."
             );
-            Ok(FakeSession::new(&world))
+            Ok(FakeSession::open(&world))
         })
     }
 
@@ -969,7 +969,7 @@ impl ProviderSessionManagerV2Shape for World {
             world.try_step("getSession", failed).await?;
             let previous = world.options.previous_turn.as_ref();
             let live = !previous.is_some_and(|previous| previous.no_live_session);
-            Ok(live.then(|| FakeSession::new(&world)))
+            Ok(live.then(|| FakeSession::open(&world)))
         })
     }
 
