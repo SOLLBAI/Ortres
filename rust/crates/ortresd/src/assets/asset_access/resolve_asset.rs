@@ -187,9 +187,15 @@ impl AssetAccess {
         if let Some(entry_file_name) = entry_file_name {
             // Before the file is resolved and read, so the recorded state is never newer than the
             // response.
+            // The name `issue_asset_url` gave the page, with `/` on every host. Node joins the two with
+            // the host's separator, so on Windows it does not find a page in a folder.
+            let entry_relative_path = match base_relative_path.as_str() {
+                "." => entry_file_name,
+                folder => format!("{folder}/{entry_file_name}"),
+            };
             let document = PreviewDocument {
                 workspace_root: workspace_root.clone(),
-                entry_relative_path: path_join(&base_relative_path, &entry_file_name),
+                entry_relative_path,
             };
             self.preview_revisions
                 .observe(&document, &joined_relative_path)
