@@ -15,12 +15,20 @@ enum Create {
     Made,
     Refused,
     NodeLeaves,
+    /// Applied, and the answer is lost on the way back.
+    AnswerLost,
 }
 
 /// Asks for a named project while a stand-in for Node dispatches. Answers with what the client
-/// got and the folders left below `projects`.
-async fn create(outcome: Create) -> (Result<Value, Failure>, Vec<String>, TestTables) {
-    let (_folder, base_dir) = temp_directory("t3-node-projects-");
+/// got, the folders left below `projects`, and what must live as long as they are looked at.
+async fn create(
+    outcome: Create,
+) -> (
+    Result<Value, Failure>,
+    Vec<String>,
+    (TestTables, tempfile::TempDir),
+) {
+    let (directory, base_dir) = temp_directory("t3-node-projects-");
     let tables = tables().with_projects(&[]);
     let node = Arc::new(NodeCalls::default());
     let mut requests = node.subscribe();
@@ -56,6 +64,11 @@ async fn create(outcome: Create) -> (Result<Value, Failure>, Vec<String>, TestTa
                     "defect": { "name": "ProjectOperationError", "message": "Refused." },
                 } }),
                 Create::NodeLeaves => break,
+                Create::AnswerLost => {
+                    let project = input["projectId"].as_str().expect("project");
+                    tables.add_project(project, input["workspaceRoot"].as_str().expect("root"));
+                    break;
+                }
             };
             node.answer(id, Exit::Success(answer));
         }
@@ -76,12 +89,12 @@ async fn create(outcome: Create) -> (Result<Value, Failure>, Vec<String>, TestTa
                 .into_owned()
         })
         .collect();
-    (answer, folders, tables)
+    (answer, folders, (tables, directory))
 }
 
 #[tokio::test]
 async fn a_named_project_is_scaffolded_here_and_created_by_node() {
-    let (answer, folders, _tables) = create(Create::Made).await;
+    let (answer, folders, _kept) = create(Create::Made).await;
     let answer = answer.expect("created");
     assert_eq!(folders, ["my-app"]);
     let root = answer["workspaceRoot"].as_str().expect("root");
@@ -91,7 +104,7 @@ async fn a_named_project_is_scaffolded_here_and_created_by_node() {
 
 #[tokio::test]
 async fn a_refused_create_removes_the_folder_and_carries_nodes_error() {
-    let (answer, folders, _tables) = create(Create::Refused).await;
+    let (answer, folders, _kept) = create(Create::Refused).await;
     let Err(Failure::Fail(error)) = answer else {
         panic!("{answer:?}");
     };
@@ -102,7 +115,19 @@ async fn a_refused_create_removes_the_folder_and_carries_nodes_error() {
 
 #[tokio::test]
 async fn a_create_node_never_confirmed_keeps_its_folder() {
-    let (answer, folders, _tables) = create(Create::NodeLeaves).await;
-    assert!(answer.is_err(), "{answer:?}");
+    let (answer, folders, _kept) = create(Create::NodeLeaves).await;
+    let Err(Failure::Fail(error)) = answer else {
+        panic!("{answer:?}");
+    };
+    let message = error["message"].as_str().expect("message");
+    assert!(message.contains("Check before trying again."), "{message}");
+    assert!(message.ends_with("my-app"), "{message}");
+    assert_eq!(folders, ["my-app"]);
+}
+
+#[tokio::test]
+async fn a_create_that_happened_is_answered_though_its_answer_was_lost() {
+    let (answer, folders, _kept) = create(Create::AnswerLost).await;
+    assert!(answer.expect("created")["projectId"].is_string());
     assert_eq!(folders, ["my-app"]);
 }

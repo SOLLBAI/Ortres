@@ -20,8 +20,8 @@ const DISPATCH_TIMEOUT: Duration = Duration::from_secs(120);
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodeRefusal {
     pub message: String,
-    /// Node's error as `Schema.Defect` sends it.
-    pub defect: Value,
+    /// Node's error as `Schema.Defect` sends it. Boxed to keep the error small.
+    pub defect: Box<Value>,
     pub conflicting_project_id: Option<String>,
     /// The request reached Node and no answer came back, so it may have been applied.
     pub outcome_unknown: bool,
@@ -31,7 +31,7 @@ impl NodeRefusal {
     fn unanswered(message: &str, outcome_unknown: bool) -> Self {
         Self {
             message: message.to_owned(),
-            defect: error_defect("Error", message),
+            defect: Box::new(error_defect("Error", message)),
             conflicting_project_id: None,
             outcome_unknown,
         }
@@ -47,7 +47,7 @@ impl NodeRefusal {
         };
         Err(Self {
             message: message.to_owned(),
-            defect: error["defect"].clone(),
+            defect: Box::new(error["defect"].clone()),
             conflicting_project_id: error["conflictingProjectId"].as_str().map(str::to_owned),
             outcome_unknown: false,
         })

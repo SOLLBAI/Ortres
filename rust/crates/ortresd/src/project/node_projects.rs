@@ -152,12 +152,15 @@ impl Projects for NodeProjects {
         })
     }
 
-    fn owns<'a>(&'a self, root: &'a str) -> BoxFuture<'a, Result<bool, ProjectServiceError>> {
+    fn owner_of<'a>(
+        &'a self,
+        root: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, ProjectServiceError>> {
         Box::pin(async move {
             let root = root.to_owned();
             let owned = read(&self.db, move |connection| {
                 let project = find_active_project_by_workspace_root(connection, &root).ok()?;
-                Some(project.is_some())
+                Some(project.map(|project| project.project_id))
             });
             owned.await.ok_or_else(|| unread(None))
         })

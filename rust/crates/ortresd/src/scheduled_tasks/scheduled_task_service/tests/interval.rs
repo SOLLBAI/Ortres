@@ -229,7 +229,7 @@ impl ScheduledTaskFolders for WriteMidSave {
                 })
                 .await
                 .unwrap();
-            false
+            Ok(false)
         }
         .boxed()
     }
