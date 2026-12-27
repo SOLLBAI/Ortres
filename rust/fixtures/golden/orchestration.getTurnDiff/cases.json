@@ -1,0 +1,62 @@
+[
+  {
+    "name": "turn 1..2 with repositories",
+    "method": "orchestration.getTurnDiff",
+    "payload": {
+      "threadId": "t1",
+      "fromTurnCount": 1,
+      "toTurnCount": 2
+    }
+  },
+  {
+    "name": "full thread to 2",
+    "method": "orchestration.getFullThreadDiff",
+    "payload": {
+      "threadId": "t1",
+      "toTurnCount": 2
+    }
+  },
+  {
+    "name": "turn 3..4 (missing to-checkpoint)",
+    "method": "orchestration.getTurnDiff",
+    "payload": {
+      "threadId": "t1",
+      "fromTurnCount": 3,
+      "toTurnCount": 4
+    }
+  },
+  {
+    "name": "range past the last turn",
+    "method": "orchestration.getTurnDiff",
+    "payload": {
+      "threadId": "t1",
+      "fromTurnCount": 1,
+      "toTurnCount": 99
+    }
+  },
+  {
+    "name": "unknown thread",
+    "method": "orchestration.getTurnDiff",
+    "payload": {
+      "threadId": "nobody",
+      "fromTurnCount": 0,
+      "toTurnCount": 1
+    }
+  },
+  {
+    "name": "unknown thread, full",
+    "method": "orchestration.getFullThreadDiff",
+    "payload": {
+      "threadId": "nobody",
+      "toTurnCount": 1
+    }
+  },
+  {
+    "name": "full thread with no turns",
+    "method": "orchestration.getFullThreadDiff",
+    "payload": {
+      "threadId": "t1",
+      "toTurnCount": 0
+    }
+  }
+]
