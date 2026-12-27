@@ -2,6 +2,7 @@
 //! and the submodules.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
@@ -57,13 +58,44 @@ impl Drop for PrivateObjects {
     }
 }
 
-/// `cleanupTempIndex`, when it is dropped.
-struct ScratchIndex(String);
+/// `cleanupTempIndex`. [`Self::remove`] ends a capture; the drop is for one that is cut off.
+struct ScratchIndex(Option<String>);
+
+impl ScratchIndex {
+    async fn remove(mut self) {
+        if let Some(index) = self.0.take() {
+            let _ = off_thread(move || remove_scratch_index(&index)).await;
+        }
+    }
+}
 
 impl Drop for ScratchIndex {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-        let _ = std::fs::remove_file(format!("{}.lock", self.0));
+        if let Some(index) = self.0.take() {
+            remove_scratch_index(&index);
+        }
+    }
+}
+
+/// Blocks its thread for about a second while Windows still holds a file.
+fn remove_scratch_index(index: &str) {
+    for path in [index.to_owned(), format!("{index}.lock")] {
+        let mut retries = 20;
+        while let Err(error) = std::fs::remove_file(&path) {
+            // A killed Git's handles outlive it for a moment on Windows: access denied, or 32,
+            // `ERROR_SHARING_VIOLATION`.
+            let is_held = cfg!(windows)
+                && (error.kind() == std::io::ErrorKind::PermissionDenied
+                    || error.raw_os_error() == Some(32));
+            if !is_held || retries == 0 {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!(%error, path, "Could not remove a temporary checkpoint index");
+                }
+                break;
+            }
+            retries -= 1;
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 }
 
@@ -159,43 +191,48 @@ impl GitCheckpoints {
             env: self.commit_env(&index, shared_objects, private_objects, &private_lfs),
             index: index.clone(),
         };
-        let _scratch_index = ScratchIndex(index);
+        let scratch_index = ScratchIndex(Some(index));
 
-        let staged = capture.stage().await?;
-        let tree = capture.write_tree().await?;
-        if tree.is_empty() {
-            return Err(empty_oid(
-                &input.cwd,
-                "git write-tree",
-                "git write-tree returned an empty tree oid.",
-            ));
+        let captured = async {
+            let staged = capture.stage().await?;
+            let tree = capture.write_tree().await?;
+            if tree.is_empty() {
+                return Err::<(), Value>(empty_oid(
+                    &input.cwd,
+                    "git write-tree",
+                    "git write-tree returned an empty tree oid.",
+                ));
+            }
+            let turn_start = match (&head_mark, &input.previous_checkpoint_ref) {
+                (Some(_), Some(previous)) => capture.turn_start(previous, &head_moves).await,
+                _ => None,
+            };
+            let commit = capture
+                .commit_checkpoint(&tree, turn_start.as_deref(), head_mark.as_deref())
+                .await?;
+            if commit.is_empty() {
+                return Err::<(), Value>(empty_oid(
+                    &input.cwd,
+                    "git commit-tree",
+                    "git commit-tree returned an empty commit oid.",
+                ));
+            }
+
+            self.publish_lfs(&input.cwd, common_dir, &private_lfs.join("objects"), &id)
+                .await?;
+            (publish_objects(private_objects, shared_objects, self.link.clone()).await)
+                .map_err(|error| error.storage_error(&input.cwd, "publish"))?;
+
+            let mut args = DURABLE_WRITE.to_vec();
+            args.extend(["update-ref", &input.checkpoint_ref, &commit]);
+            self.execute(Run::new(CAPTURE_OPERATION, &input.cwd, &args))
+                .await?;
+            capture.remember_untracked(&staged, &tree, started_at).await;
+            Ok(())
         }
-        let turn_start = match (&head_mark, &input.previous_checkpoint_ref) {
-            (Some(_), Some(previous)) => capture.turn_start(previous, &head_moves).await,
-            _ => None,
-        };
-        let commit = capture
-            .commit_checkpoint(&tree, turn_start.as_deref(), head_mark.as_deref())
-            .await?;
-        if commit.is_empty() {
-            return Err(empty_oid(
-                &input.cwd,
-                "git commit-tree",
-                "git commit-tree returned an empty commit oid.",
-            ));
-        }
-
-        self.publish_lfs(&input.cwd, common_dir, &private_lfs.join("objects"), &id)
-            .await?;
-        (publish_objects(private_objects, shared_objects, self.link.clone()).await)
-            .map_err(|error| error.storage_error(&input.cwd, "publish"))?;
-
-        let mut args = DURABLE_WRITE.to_vec();
-        args.extend(["update-ref", &input.checkpoint_ref, &commit]);
-        self.execute(Run::new(CAPTURE_OPERATION, &input.cwd, &args))
-            .await?;
-        capture.remember_untracked(&staged, &tree, started_at).await;
-        Ok(())
+        .await;
+        scratch_index.remove().await;
+        captured
     }
 
     /// `commitEnv`. The user's repository is only read: new objects go to the private store.
