@@ -4,7 +4,7 @@ use ortres_shared::js_text::{en_us_integer, js_trim};
 use crate::orchestrator::prelude::*;
 
 /// `PROVIDER_SEND_TURN_MAX_INPUT_CHARS`.
-const PROVIDER_SEND_TURN_MAX_INPUT_CHARS: u64 = 120_000;
+pub(crate) const PROVIDER_SEND_TURN_MAX_INPUT_CHARS: u64 = 120_000;
 
 impl Orchestrator {
     /// `ensureSteeringMessage`: `message` has `text`, `attachments` and maybe `context`.
