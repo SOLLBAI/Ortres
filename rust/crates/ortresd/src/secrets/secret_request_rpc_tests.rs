@@ -3,6 +3,7 @@
 use std::future::ready;
 use std::sync::Mutex;
 
+use ortres_orchestration::orchestrator::OrchestratorError;
 use pretty_assertions::assert_eq;
 
 use super::super::secret_requests::SecretRequestFailureReason as Reason;
