@@ -2503,8 +2503,8 @@ fn with_environment_tools(
         }
         .boxed()
     });
-    router = thread_search_routes(router, &scopes, state);
-    router = project_folder_routes(router, &scopes, state);
+    router = thread_search_routes(router, scopes, state);
+    router = project_folder_routes(router, scopes, state);
     let registry_scopes = scopes.clone();
     let (registry, vcs) = (state.acp_registry.clone(), state.vcs.clone());
     router = router.unary(SEARCH_ACP_REGISTRY, move |payload, _| {

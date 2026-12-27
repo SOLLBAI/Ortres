@@ -223,7 +223,7 @@ pub(crate) fn cause_defect(error: &(dyn Error + 'static)) -> Value {
         return read_defect(error);
     }
     if let Some(refusal) = error.downcast_ref::<crate::node_dispatch::NodeRefusal>() {
-        return refusal.defect.clone();
+        return (*refusal.defect).clone();
     }
     if let Some(error) = error.downcast_ref::<ProjectServiceError>() {
         return error.to_defect();

@@ -162,6 +162,13 @@ impl NamedProjectError {
                 "Git isn't installed on this machine. Install Git to create a project.".to_owned()
             }
             Self::Folder(_) => "Failed to create the project folder.".to_owned(),
+            Self::Create(NamedProjectCreateError {
+                workspace_root,
+                cause: ProjectServiceError::Node(refusal),
+            }) if refusal.outcome_unknown => format!(
+                "Failed to create the project. {} Folder: {workspace_root}",
+                refusal.message
+            ),
             Self::Create(_) => "Failed to create the project.".to_owned(),
         }
     }
@@ -403,8 +410,11 @@ pub trait Projects: Send + Sync {
         project_id: &'a str,
     ) -> BoxFuture<'a, Result<Option<String>, ProjectServiceError>>;
 
-    /// Whether an active project owns the folder.
-    fn owns<'a>(&'a self, root: &'a str) -> BoxFuture<'a, Result<bool, ProjectServiceError>>;
+    /// The id of the active project that owns the folder.
+    fn owner_of<'a>(
+        &'a self,
+        root: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, ProjectServiceError>>;
 }
 
 impl Projects for ProjectService {
@@ -442,13 +452,23 @@ impl Projects for ProjectService {
         })
     }
 
-    fn owns<'a>(&'a self, root: &'a str) -> BoxFuture<'a, Result<bool, ProjectServiceError>> {
+    fn owner_of<'a>(
+        &'a self,
+        root: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, ProjectServiceError>> {
         Box::pin(async move {
             let project = ProjectService::get_by_workspace_root(self, root, false).await?;
-            Ok(project.is_some())
+            Ok(project.map(|project| project.id))
         })
     }
 }
+
+/// The waits before each look for a project whose creation was not confirmed.
+const OWNER_LOOKS: [Duration; 3] = [
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+];
 
 /// `GitWorkflowService.repositoryRoot`.
 pub trait RepositoryRoot: Send + Sync {
@@ -561,8 +581,8 @@ impl ManagedProjectFolders {
         if target == root {
             return root;
         }
-        match self.deps.projects.owns(&target).await {
-            Ok(true) => target,
+        match self.deps.projects.owner_of(&target).await {
+            Ok(Some(_)) => target,
             _ => root,
         }
     }
@@ -800,15 +820,25 @@ impl ManagedProjectFolders {
             }
             Err(cause) => cause,
         };
-        // Re-check ownership before deleting rejected creations; conflicts leave an owner.
-        // A create Node never confirmed may still happen, so its folder stays.
-        let settled =
-            !matches!(&cause, ProjectServiceError::Node(refusal) if refusal.outcome_unknown);
-        if settled && !matches!(cause, ProjectServiceError::Conflict(_)) {
-            if matches!(projects.owns(&workspace_root).await, Ok(false)) {
-                let folder = workspace_root.clone();
-                blocking(move || remove_folder(&folder)).await;
+        // A create Node never confirmed may still happen: its folder stays, and a project that
+        // turns up for it is the answer, so trying again does not make a second one.
+        if matches!(&cause, ProjectServiceError::Node(refusal) if refusal.outcome_unknown) {
+            for wait in OWNER_LOOKS {
+                tokio::time::sleep(wait).await;
+                if let Ok(Some(project_id)) = projects.owner_of(&workspace_root).await {
+                    return Ok(NamedProject {
+                        project_id,
+                        workspace_root,
+                        commit_error,
+                    });
+                }
             }
+        // Re-check ownership before deleting rejected creations; conflicts leave an owner.
+        } else if !matches!(cause, ProjectServiceError::Conflict(_))
+            && matches!(projects.owner_of(&workspace_root).await, Ok(None))
+        {
+            let folder = workspace_root.clone();
+            blocking(move || remove_folder(&folder)).await;
         }
         Err(NamedProjectError::Create(NamedProjectCreateError {
             workspace_root,

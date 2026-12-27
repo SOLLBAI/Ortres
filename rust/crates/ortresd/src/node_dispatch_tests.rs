@@ -41,7 +41,7 @@ async fn a_refusal_carries_nodes_error_and_is_settled() {
     } });
     let refused = answered(Some(Exit::Success(error))).await.unwrap_err();
     assert_eq!(refused.conflicting_project_id.as_deref(), Some("p"));
-    assert_eq!(refused.defect, json!({ "name": "ProjectConflictError" }));
+    assert_eq!(*refused.defect, json!({ "name": "ProjectConflictError" }));
     assert!(!refused.outcome_unknown);
 }
 
