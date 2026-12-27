@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use pretty_assertions::assert_eq;
+use tokio::sync::Notify;
 
 use super::*;
 use crate::forge::source_control_core::server_discovery::is_vcs_process_spawn_error::HostServices;
@@ -35,6 +36,8 @@ struct Scenario {
     pull_request: ChangeRequest,
     clone_urls: HashMap<String, String>,
     sync_checkout_with_pull_head: bool,
+    /// Holds the host's checkout: it says it was reached and waits to be released.
+    gate: Option<(Arc<Notify>, Arc<Notify>)>,
 }
 
 type Calls = Arc<Mutex<Vec<String>>>;
@@ -180,7 +183,23 @@ impl SourceControlProvider for Fake {
                 "Host checkout failed.".to_owned(),
             ))
         };
-        Box::pin(std::future::ready(answer))
+        let gate = self.scenario.gate.clone();
+        Box::pin(async move {
+            if let Some((reached, release)) = gate {
+                reached.notify_one();
+                release.notified().await;
+            }
+            answer
+        })
+    }
+}
+
+/// Says when it is dropped.
+struct Lease(Arc<Notify>);
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.0.notify_one();
     }
 }
 
@@ -192,6 +211,8 @@ struct Inputs {
     setups: Calls,
     told: Calls,
     busy: bool,
+    released: Arc<Notify>,
+    set_up: Arc<Notify>,
 }
 
 impl PreparePullRequestInputs for Inputs {
@@ -212,7 +233,8 @@ impl PreparePullRequestInputs for Inputs {
         &'a self,
         _: &'a str,
     ) -> BoxFuture<'a, Result<Box<dyn Send>, Failure>> {
-        Box::pin(std::future::ready(Ok(Box::new(()) as Box<dyn Send>)))
+        let lease = Box::new(Lease(Arc::clone(&self.released))) as Box<dyn Send>;
+        Box::pin(std::future::ready(Ok(lease)))
     }
 
     fn refresh_status_upstream<'a>(&'a self, _: &'a str) -> BoxFuture<'a, ()> {
@@ -241,6 +263,7 @@ impl PreparePullRequestInputs for Inputs {
     ) -> BoxFuture<'a, Result<(), String>> {
         let mut setups = self.setups.lock().unwrap();
         setups.push(format!("{thread_id} {worktree_path}"));
+        self.set_up.notify_one();
         let ran = match self.setup_fails {
             true => Err("terminal start failed".to_owned()),
             false => Ok(()),
@@ -1481,6 +1504,61 @@ async fn a_busy_checkout_is_refused_before_git_runs() {
         "GitWorkflowService.preparePullRequestThread"
     );
     assert!(manager.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_dropped_local_request_still_moves_the_checkout_and_keeps_the_lease_until_then() {
+    let set = local_pull_request(|head| Some(head.to_owned()), false);
+    let repo = &set.repo;
+    repo.git(&["checkout", "main"]);
+    let (reached, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let mut pull = pull_request(91, "feature/pr-safe");
+    pull.head_sha = Some(set.pull_head.clone());
+    let mut told = scenario(pull);
+    told.gate = Some((Arc::clone(&reached), Arc::clone(&release)));
+    let inputs = Inputs::default();
+    let released = Arc::clone(&inputs.released);
+    let manager = Manager::with(repo, told, inputs, "git".to_owned());
+
+    {
+        let request = std::pin::pin!(manager.run(repo, 91, "local"));
+        tokio::select! {
+            done = request => panic!("finished behind the gate: {done:?}"),
+            () = reached.notified() => {}
+        }
+    }
+    assert!(futures::poll!(std::pin::pin!(released.notified())).is_pending());
+    release.notify_one();
+    released.notified().await;
+
+    assert_eq!(repo.git(&["branch", "--show-current"]), "feature/pr-safe");
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), set.pull_head);
+    assert!(!Path::new(&repo.dir).join(".git/index.lock").exists());
+}
+
+#[tokio::test]
+async fn a_dropped_worktree_request_still_leaves_a_whole_worktree() {
+    let mut repo = Repo::new();
+    let (_, pull_head, told) = existing_branch(&mut repo, "behind");
+    let inputs = Inputs::default();
+    let set_up = Arc::clone(&inputs.set_up);
+    let manager = Manager::with(&repo, told, inputs, "git".to_owned());
+
+    {
+        let request = std::pin::pin!(manager.run_thread(&repo, 88, "worktree", Some("thread-1")));
+        assert!(futures::poll!(request).is_pending());
+    }
+    set_up.notified().await;
+
+    let setup = manager.setups.lock().unwrap().join("");
+    let worktree = setup.strip_prefix("thread-1 ").unwrap();
+    assert_eq!(git(worktree, &["rev-parse", "HEAD"]), pull_head);
+    assert_eq!(git(worktree, &["status", "--porcelain"]), "");
+    assert!(
+        !repo
+            .git(&["worktree", "list", "--porcelain"])
+            .contains("locked")
+    );
 }
 
 #[test]

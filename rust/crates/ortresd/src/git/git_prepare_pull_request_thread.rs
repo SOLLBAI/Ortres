@@ -1024,6 +1024,21 @@ pub async fn prepare_pull_request_thread(
     services: &PreparePullRequestServices,
     input: PreparePullRequestThreadInput,
 ) -> Result<Value, Failure> {
+    let services = services.clone();
+    // A caller who goes away does not stop it: Git or a host's CLI killed half way leaves a
+    // locked worktree, an index.lock or a half-written tree, and frees the lease too early.
+    outlive(async move { run(&services, input).await })
+        .await
+        .unwrap_or_else(|error| {
+            let message = error.to_string();
+            Err(Failure::Die(error_defect("Error", &message)))
+        })
+}
+
+async fn run(
+    services: &PreparePullRequestServices,
+    input: PreparePullRequestThreadInput,
+) -> Result<Value, Failure> {
     let cwd = input.cwd.clone();
     if input.local {
         services
