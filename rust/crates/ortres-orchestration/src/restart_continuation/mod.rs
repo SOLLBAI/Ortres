@@ -245,6 +245,20 @@ fn has_open_awaited_work(projection: &ThreadRecords, provider_thread: &Value) ->
 /// `restartContinuationRun`. Settled runs require a live session so stale crash records cannot wake
 /// them.
 pub fn restart_continuation_run(projection: &ThreadRecords, now: i64) -> Option<&Value> {
+    continuation_run(projection, now, false)
+}
+
+/// [`restart_continuation_run`] of a thread that an earlier recovery skipped, but whose session it
+/// stopped for the other threads on it.
+pub(crate) fn skipped_continuation_run(projection: &ThreadRecords, now: i64) -> Option<&Value> {
+    continuation_run(projection, now, true)
+}
+
+fn continuation_run(
+    projection: &ThreadRecords,
+    now: i64,
+    session_may_have_stopped: bool,
+) -> Option<&Value> {
     let run = projection
         .runs
         .iter()
@@ -294,7 +308,9 @@ pub fn restart_continuation_run(projection: &ThreadRecords, now: i64) -> Option<
     // Adapters remain ready during turns; only stopped or failed sessions rule out liveness.
     if session["providerInstanceId"] != run["providerInstanceId"]
         || session["driver"] != provider_thread["driver"]
-        || (!prepared_continuation && matches!(text(session, "status"), Some("stopped" | "error")))
+        || (!prepared_continuation
+            && !session_may_have_stopped
+            && matches!(text(session, "status"), Some("stopped" | "error")))
     {
         return None;
     }

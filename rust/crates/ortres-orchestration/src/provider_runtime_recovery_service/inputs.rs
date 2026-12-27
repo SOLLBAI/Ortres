@@ -1,17 +1,22 @@
-//! What the recovery calls outside this module, as small traits named after the TypeScript methods.
+//! What the recovery calls outside this module, as small traits named after the TypeScript methods,
+//! and the database behind them.
 
 use std::collections::HashMap;
 
 use futures::future::BoxFuture;
-use ortres_store::control_reads::ProjectionStoreV2Error;
-use ortres_store::recovery_thread_ids::RecoveryKind;
-use ortres_store::thread_records::records::ThreadRecords;
+use ortres_store::control_reads::runtime_recovery::get_runtime_recovery_projection;
+use ortres_store::control_reads::single_records::get_messages_by_id;
+use ortres_store::control_reads::{ControlReadError, ProjectionStoreV2Error, ReadCause};
+use ortres_store::recovery_thread_ids::{RecoveryKind, get_recovery_thread_ids};
+use ortres_store::thread_records::records::{ThreadRecords, get_thread_records};
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::Value;
 
 use crate::event_sink::EventSinkWriteError;
 use crate::event_sink::sql_context::SqlEventSink;
 use crate::event_sink::write_effect::{CommitCommandInput, WriteCause, WriteWithEffectsInput};
+use crate::orchestrator::projection_store::SHELL;
+use crate::sql_client::SqlClient;
 
 /// The reads of `ProjectionStoreV2`. Inside [`RecoveryEvents::with_provider_batch`] they see what
 /// the batch wrote.
@@ -24,6 +29,8 @@ pub trait RecoveryProjections: Send + Sync {
         exclude: Option<Vec<String>>,
     ) -> BoxFuture<'_, Result<Vec<String>, ProjectionStoreV2Error>>;
 
+    /// `get_thread_records` cannot stand in for this: it finds sessions by their binding only, and
+    /// would leave a live one that the thread detached.
     fn get_runtime_recovery_projection<'a>(
         &'a self,
         thread_id: &'a str,
@@ -41,6 +48,59 @@ pub trait RecoveryProjections: Send + Sync {
         thread_id: &'a str,
         message_ids: Vec<String>,
     ) -> BoxFuture<'a, Result<HashMap<String, Value>, ProjectionStoreV2Error>>;
+}
+
+impl RecoveryProjections for SqlClient {
+    fn get_recovery_thread_ids(
+        &self,
+        kind: RecoveryKind,
+        include: Option<Vec<String>>,
+        exclude: Option<Vec<String>>,
+    ) -> BoxFuture<'_, Result<Vec<String>, ProjectionStoreV2Error>> {
+        Box::pin(async move {
+            let ids = self.read(|connection| {
+                get_recovery_thread_ids(connection, kind, include.as_deref(), exclude.as_deref())
+            });
+            ids.await
+                .ok_or_else(|| ControlReadError::read(SHELL, ReadCause::HandBack).into())
+        })
+    }
+
+    fn get_runtime_recovery_projection<'a>(
+        &'a self,
+        thread_id: &'a str,
+    ) -> BoxFuture<'a, Result<ThreadRecords, ProjectionStoreV2Error>> {
+        Box::pin(async move {
+            let projection =
+                self.read(|connection| get_runtime_recovery_projection(connection, thread_id));
+            Ok(projection.await?)
+        })
+    }
+
+    fn get_thread_records<'a>(
+        &'a self,
+        thread_id: &'a str,
+        fields: &'a [ProjectionRecordField],
+        filter: ProjectionRecordFilter,
+    ) -> BoxFuture<'a, Result<ThreadRecords, ProjectionStoreV2Error>> {
+        Box::pin(async move {
+            let records =
+                self.read(|connection| get_thread_records(connection, thread_id, fields, &filter));
+            Ok(records.await?)
+        })
+    }
+
+    fn get_messages_by_id<'a>(
+        &'a self,
+        thread_id: &'a str,
+        message_ids: Vec<String>,
+    ) -> BoxFuture<'a, Result<HashMap<String, Value>, ProjectionStoreV2Error>> {
+        Box::pin(async move {
+            let messages =
+                self.read(|connection| get_messages_by_id(connection, thread_id, &message_ids));
+            Ok(messages.await?)
+        })
+    }
 }
 
 /// The writes of `EventSinkV2`.

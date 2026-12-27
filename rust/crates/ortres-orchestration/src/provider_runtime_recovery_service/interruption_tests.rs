@@ -4,42 +4,26 @@
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 
 use futures::future::pending;
-use ortres_store::control_reads::{
-    ProjectionStoreThreadNotFoundError, ProjectionStoreV2Error, single_records,
-};
-use ortres_store::recovery_thread_ids::get_recovery_thread_ids;
+use ortres_store::control_reads::{ProjectionStoreThreadNotFoundError, ProjectionStoreV2Error};
 use ortres_store::thread_records::records::get_thread_records;
 use tokio::sync::Notify;
 
 use super::test_support::*;
 use super::*;
+use crate::effect_outbox::OrchestrationEffectV2;
 use crate::effect_outbox::sql::SqlEffectOutbox;
-use crate::effect_worker::test_support::{FakeSettings, records};
+use crate::effect_worker::test_support::{FakeSettings, FakeThreads, records};
+use crate::effect_worker::{EffectExecutionError, EffectExecutor, EffectWorker, ThreadCallError};
 use crate::event_sink::EventSinkWriteError;
 use crate::event_sink::sql_context::{EventSinkOptions, SqlEventSink, layer as event_sink_layer};
 use crate::event_sink::test_fixture::{NoHosts, database, event, thread};
 use crate::event_sink::write_effect::CommitCommandInput;
 use crate::provider_commit_batch::BoxError;
 use crate::provider_session_manager::test_fixture::codex_capabilities;
+use crate::restart_continuation::{
+    ContinueRestartedRunInput, RestartContinuationServices, continue_restarted_run,
+};
 use crate::sql_client::SqlClient;
-
-const ALL_FIELDS: [ProjectionRecordField; 15] = [
-    ProjectionRecordField::Runs,
-    ProjectionRecordField::Attempts,
-    ProjectionRecordField::Nodes,
-    ProjectionRecordField::Subagents,
-    ProjectionRecordField::ProviderSessions,
-    ProjectionRecordField::ProviderThreads,
-    ProjectionRecordField::ProviderTurns,
-    ProjectionRecordField::RuntimeRequests,
-    ProjectionRecordField::Messages,
-    ProjectionRecordField::Plans,
-    ProjectionRecordField::TurnItems,
-    ProjectionRecordField::CheckpointScopes,
-    ProjectionRecordField::Checkpoints,
-    ProjectionRecordField::ContextHandoffs,
-    ProjectionRecordField::ContextTransfers,
-];
 
 fn not_found(thread_id: &str) -> ProjectionStoreV2Error {
     ProjectionStoreV2Error::ThreadNotFound(ProjectionStoreThreadNotFoundError {
@@ -147,12 +131,7 @@ impl RecoveryProjections for Store {
         include: Option<Vec<String>>,
         exclude: Option<Vec<String>>,
     ) -> BoxFuture<'_, Result<Vec<String>, ProjectionStoreV2Error>> {
-        Box::pin(async move {
-            let ids = self.sql.read(|connection| {
-                get_recovery_thread_ids(connection, kind, include.as_deref(), exclude.as_deref())
-            });
-            Ok(ids.await.unwrap())
-        })
+        self.sql.get_recovery_thread_ids(kind, include, exclude)
     }
 
     fn get_runtime_recovery_projection<'a>(
@@ -162,7 +141,7 @@ impl RecoveryProjections for Store {
         if self.broken_thread == Some(thread_id) {
             return Box::pin(async move { Err(not_found(thread_id)) });
         }
-        self.get_thread_records(thread_id, &ALL_FIELDS, ProjectionRecordFilter::default())
+        self.sql.get_runtime_recovery_projection(thread_id)
     }
 
     fn get_thread_records<'a>(
@@ -171,12 +150,7 @@ impl RecoveryProjections for Store {
         fields: &'a [ProjectionRecordField],
         filter: ProjectionRecordFilter,
     ) -> BoxFuture<'a, Result<ThreadRecords, ProjectionStoreV2Error>> {
-        Box::pin(async move {
-            let records = self
-                .sql
-                .read(|connection| get_thread_records(connection, thread_id, fields, &filter));
-            Ok(records.await.unwrap())
-        })
+        self.sql.get_thread_records(thread_id, fields, filter)
     }
 
     fn get_messages_by_id<'a>(
@@ -184,12 +158,7 @@ impl RecoveryProjections for Store {
         thread_id: &'a str,
         message_ids: Vec<String>,
     ) -> BoxFuture<'a, Result<HashMap<String, Value>, ProjectionStoreV2Error>> {
-        Box::pin(async move {
-            let messages = self.sql.read(|connection| {
-                single_records::get_messages_by_id(connection, thread_id, &message_ids)
-            });
-            Ok(messages.await.unwrap())
-        })
+        self.sql.get_messages_by_id(thread_id, message_ids)
     }
 }
 
@@ -226,9 +195,13 @@ impl RecoveryEvents for Store {
     }
 }
 
-fn service(store: &Arc<Store>) -> ProviderRuntimeRecoveryService {
+fn clock(store: &Store) -> Clock {
     let clock = store.now.clone();
-    let now: Clock = Arc::new(move || clock.load(Ordering::SeqCst));
+    Arc::new(move || clock.load(Ordering::SeqCst))
+}
+
+fn service(store: &Arc<Store>) -> ProviderRuntimeRecoveryService {
+    let now = clock(store);
     layer(ProviderRuntimeRecoveryServices {
         settings: Arc::new(FakeSettings::continuing(true)),
         projections: store.clone(),
@@ -244,6 +217,73 @@ async fn run_pass(store: Store, trigger: RecoveryTrigger) -> (Store, Vec<String>
     let summary = service(&store).reconcile(trigger).await.unwrap();
     let store = Arc::into_inner(store).unwrap();
     (store, summary.skipped_threads)
+}
+
+/// The worker's part in a restart continuation; every other effect just succeeds.
+struct Continuations {
+    threads: Arc<FakeThreads>,
+    settings: FakeSettings,
+    now: Clock,
+}
+
+impl EffectExecutor for Continuations {
+    fn execute(
+        &self,
+        effect: OrchestrationEffectV2,
+        _will_retry: bool,
+    ) -> BoxFuture<'_, Result<(), EffectExecutionError>> {
+        Box::pin(async move {
+            let OrchestrationEffectRequestV2::ProviderRuntimeContinue {
+                source_run_id,
+                process_loss_count,
+                ..
+            } = &effect.request
+            else {
+                return Ok(());
+            };
+            let services = RestartContinuationServices {
+                threads: self.threads.as_ref(),
+                settings: &self.settings,
+                now: &self.now,
+            };
+            let input = ContinueRestartedRunInput {
+                thread_id: &effect.thread_id,
+                source_run_id,
+                process_loss_count: *process_loss_count,
+                cause: None,
+            };
+            let continued = continue_restarted_run(services, input).await;
+            continued.map_err(|error| EffectExecutionError::Retry(format!("{error:?}")))
+        })
+    }
+}
+
+/// Lets the effect worker of a running server do all that waits, and names the runs it continued.
+async fn work(store: &Store) -> Vec<String> {
+    let sql = store.sql.clone();
+    let threads = Arc::new(FakeThreads::reading(move |thread_id, fields, filter| {
+        let connection = sql.connection();
+        let connection = connection.lock().unwrap();
+        get_thread_records(&connection, thread_id, fields, filter)
+            .map_err(|error| ThreadCallError::Failed(RunExecutionCause(json!(error.to_string()))))
+    }));
+    let now = clock(store);
+    let worker = EffectWorker::new(
+        Arc::new(SqlEffectOutbox::new(store.sql.clone(), now.clone())),
+        Arc::new(Continuations {
+            threads: threads.clone(),
+            settings: FakeSettings::continuing(true),
+            now: now.clone(),
+        }),
+        "worker".to_owned(),
+        now,
+    );
+    worker.drain(100).await.unwrap();
+    let continued = threads.commands().into_iter().map(|command| {
+        assert_eq!(command["type"], "message.dispatch");
+        required(&command, "restartContinuationOfRunId").to_owned()
+    });
+    continued.collect()
 }
 
 /// A thread in the middle of a turn, on the session that all threads share. A scheduled prompt has
@@ -479,6 +519,57 @@ async fn a_thread_that_cannot_be_read_does_not_undo_the_shutdown_of_the_others()
     let (store, skipped) = run_pass(store.restarted(), RecoveryTrigger::Startup).await;
     assert!(skipped.is_empty());
     assert_eq!(store.state()[0][2], "run:two cancelled");
+}
+
+#[tokio::test]
+async fn a_thread_skipped_at_shutdown_and_at_the_next_start_continues_once_it_recovers() {
+    let store = Arc::new(crashed().await);
+    service(&store).prepare_for_shutdown().await.unwrap();
+    let mut store = Arc::into_inner(store).unwrap();
+    for trigger in [RecoveryTrigger::Shutdown, RecoveryTrigger::Startup] {
+        store = store.restarted();
+        store.broken_thread = Some("thread:two");
+        let skipped;
+        (store, skipped) = run_pass(store, trigger).await;
+        assert_eq!(skipped, ["thread:two"]);
+    }
+    assert_eq!(work(&store).await, ["run:one"]);
+    let state = store.state();
+    assert_eq!(state[0][2], "run:two running");
+    assert_eq!(state[2], ["session:shared stopped"]);
+
+    let (store, skipped) = run_pass(store.restarted(), RecoveryTrigger::Startup).await;
+    assert!(skipped.is_empty());
+    assert_eq!(store.state()[0][2], "run:two cancelled");
+    assert_eq!(work(&store).await, ["run:two"]);
+
+    let (store, _) = run_pass(store.restarted(), RecoveryTrigger::Startup).await;
+    assert!(work(&store).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_thread_that_fails_once_is_recovered_with_the_others() {
+    let reads = AtomicUsize::new(0);
+    let store = FakeStore::reading(&["one", "flaky", "two"], move |id| {
+        if id == "flaky" && reads.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Err(not_found(id));
+        }
+        Ok(records(&waiting_thread(id)))
+    });
+    let store = Arc::new(store);
+    let summary = recovery(&store, json!({})).recover().await.unwrap();
+    assert!(summary.skipped_threads.is_empty());
+    assert_eq!(summary.closed_requests, 3);
+    assert_eq!(
+        store.calls()[1..],
+        [
+            "commit one",
+            "commit two",
+            "commit flaky",
+            "write 1 0",
+            "drain"
+        ]
+    );
 }
 
 /// A thread with one expired request, which gives it one event to commit.

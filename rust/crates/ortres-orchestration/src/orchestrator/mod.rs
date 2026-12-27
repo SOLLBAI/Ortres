@@ -59,7 +59,7 @@ pub(crate) mod policy_views;
 mod prelude;
 mod prepared_run;
 mod projection_in_memory;
-mod projection_store;
+pub(crate) mod projection_store;
 mod provider_session_detach;
 mod pull_request_watch_sync;
 mod queue;
