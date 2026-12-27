@@ -1136,7 +1136,8 @@ impl Inner {
                             i64::from(next.is_some()),
                             next.clone().flatten(),
                             now_iso,
-                            row.task_id()
+                            // NULL stays NULL, for `IS` to match it.
+                            row.text("task_id")
                         ],
                     )
                 })

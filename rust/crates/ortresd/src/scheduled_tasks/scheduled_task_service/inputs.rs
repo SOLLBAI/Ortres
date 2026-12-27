@@ -76,13 +76,21 @@ pub struct ThreadServices {
     pub management: ThreadManagementService,
 }
 
-/// A refusal the orchestrator words for people is shown as worded.
+/// Whether an error was made from a string, which alone Rust prints for `Debug` as that string.
+fn is_text(error: &(dyn std::error::Error + Send + Sync)) -> bool {
+    format!("{error:?}") == format!("{:?}", error.to_string())
+}
+
+/// A refusal the orchestrator words for people is shown as worded. TypeScript words only a cause
+/// that is a string: a nested defect can contain private data.
 pub(super) fn send_failure(failure: ThreadManagementFailure) -> SendFailure {
     if failure.tag() == "ThreadManagementThreadNotFoundError" {
         return SendFailure::ThreadNotFound(failure.to_string());
     }
     let worded = match &failure {
-        ThreadManagementFailure::Orchestrator(error @ OrchestratorError::Dispatch { .. }) => {
+        ThreadManagementFailure::Orchestrator(error @ OrchestratorError::Dispatch { .. })
+            if error.cause().is_some_and(|cause| is_text(cause.as_ref())) =>
+        {
             user_facing_orchestrator_error_message(error)
         }
         _ => None,
