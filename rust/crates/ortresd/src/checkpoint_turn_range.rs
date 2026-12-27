@@ -194,7 +194,22 @@ pub fn select_turn_range(
             .checkpoint_scopes
             .iter()
             .find(|s| s.kind == "root_run");
-        root_scope.map(|rs| checkpoint_ref_for_scope_ordinal(&rs.id, 0))
+        root_scope.map(|rs| {
+            let recorded = |ordinal: i64, status: &str| {
+                context.checkpoints.iter().find(|ck| {
+                    ck.scope_id == rs.id
+                        && ck.status == status
+                        && ck.ordinal_within_scope <= ordinal
+                })
+            };
+            // A first turn that never started leaves turn 0 missing: start at the next checkpoint.
+            recorded(0, "missing")
+                .and_then(|_| recorded(to_ck.ordinal_within_scope - 1, "ready"))
+                .map_or_else(
+                    || checkpoint_ref_for_scope_ordinal(&rs.id, 0),
+                    |ck| ck.checkpoint_ref.clone(),
+                )
+        })
     } else if let Some(p) = parent {
         Some(p.checkpoint_ref.clone())
     } else {
@@ -555,6 +570,24 @@ mod tests {
         } else {
             panic!();
         }
+    }
+
+    #[test]
+    fn starts_at_the_first_checkpoint_that_exists_when_turn_0_has_none() {
+        let mut ctx = base_context();
+        for checkpoint in &mut ctx.checkpoints {
+            if checkpoint.checkpoint_ref == "refA0" {
+                checkpoint.status = "missing".to_owned();
+            }
+        }
+        let from = |to| match select_turn_range(&ctx, 0, to) {
+            Ok(TurnRange::Plan(plan)) => plan.from_checkpoint_ref,
+            other => panic!("expected a plan, got {other:?}"),
+        };
+        assert_eq!(from(2), Some("refA1".to_owned()));
+        assert_eq!(from(5), Some("refA1".to_owned()));
+        // Nothing exists before the only captured turn: git still reports the missing baseline.
+        assert_eq!(from(1), Some(checkpoint_ref_for_scope_ordinal("s-root", 0)));
     }
 
     #[test]
