@@ -2,24 +2,31 @@
 //! holds `layoutLocks` and `neverLaidOut` for those in memory, so they stay with Node, and these
 //! are asked before anything is written.
 
+use std::sync::Arc;
+
 use ortres_shared::t3_project_file::parse_t3_project_file;
 
 use super::types::ProjectFolderWorktree;
 use super::{T3_PROJECT_FILE_NAME, TaskFolderService, declares_layout};
 use crate::git_worktree_run::parsers_may_differ;
 use crate::layout_command_approvals::TaskFolderError;
+use crate::project::project_service::blocking;
 use crate::workspace_paths::path_resolve;
 use crate::worktrees_directory::join;
 
 impl TaskFolderService {
     /// Whether the project has a layout, or a `t3.json` that Node may read otherwise.
-    fn may_have_layout(&self, project_root: &str) -> bool {
+    async fn may_have_layout(&self, project_root: &str) -> bool {
+        let files = Arc::clone(&self.file_system);
         let path = join(project_root, T3_PROJECT_FILE_NAME);
-        let Ok(contents) = self.file_system.read_file_string(&path) else {
-            return false;
-        };
-        let file = parse_t3_project_file(&contents);
-        parsers_may_differ(&contents, file.is_some()) || file.is_some_and(declares_layout)
+        blocking(move || {
+            let Ok(contents) = files.read_file_string(&path) else {
+                return false;
+            };
+            let file = parse_t3_project_file(&contents);
+            parsers_may_differ(&contents, file.is_some()) || file.is_some_and(declares_layout)
+        })
+        .await
     }
 
     /// Whether `create_for_project_folder` would lay `input` out with the project's command.
@@ -30,16 +37,19 @@ impl TaskFolderService {
         if input.new_ref_name.is_none() || input.path.is_some() {
             return Ok(false);
         }
-        let project = self.find_active_by_workspace_root(&input.cwd).await?;
-        Ok(project.is_some_and(|project| {
-            self.may_have_layout(&path_resolve(&[&project.folders.workspace_root]))
-        }))
+        let Some(project) = self.find_active_by_workspace_root(&input.cwd).await? else {
+            return Ok(false);
+        };
+        let root = path_resolve(&[&project.folders.workspace_root]);
+        Ok(self.may_have_layout(&root).await)
     }
 
     /// Whether `path` is, or lies in, a task folder of such a project.
     pub async fn path_is_nodes(&self, path: &str) -> Result<bool, TaskFolderError> {
-        let found = self.store().find_containing(path).await?;
-        Ok(found.is_some_and(|folder| self.may_have_layout(&folder.project_root)))
+        let Some(folder) = self.store().find_containing(path).await? else {
+            return Ok(false);
+        };
+        Ok(self.may_have_layout(&folder.project_root).await)
     }
 
     /// [`Self::path_is_nodes`] for the thread's worktree. A thread without one is refused as the
