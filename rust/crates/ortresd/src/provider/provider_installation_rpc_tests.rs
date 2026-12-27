@@ -91,6 +91,7 @@ fn refused(operation: &str, detail: &str) -> ProviderSetupError {
         instance_id: INSTANCE.to_owned(),
         operation: operation.to_owned(),
         detail: detail.to_owned(),
+        cause: None,
     }
 }
 

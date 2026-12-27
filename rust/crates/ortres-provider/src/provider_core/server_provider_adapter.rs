@@ -418,7 +418,8 @@ pub trait ProviderAdapterV2SessionRuntime: Send + Sync {
     fn instance_id(&self) -> &str;
     fn driver(&self) -> &str;
     fn provider_session_id(&self) -> &str;
-    fn provider_session(&self) -> &OrchestrationV2ProviderSession;
+    /// The session as it is now; a driver may change it while it runs.
+    fn provider_session(&self) -> OrchestrationV2ProviderSession;
 
     fn can_resume_after_restart(&self) -> Option<bool> {
         None
@@ -638,6 +639,15 @@ pub trait ProviderAdapterV2: Send + Sync {
         &self,
         input: ProviderAdapterV2OpenSessionInput,
     ) -> BoxFuture<'static, Result<Arc<dyn ProviderAdapterV2SessionRuntime>, ProviderAdapterV2Error>>;
+
+    /// `deleteNativeThread`: removes a thread from the provider's own history, for an app thread
+    /// deleted with its history. `None` means the provider keeps it.
+    fn delete_native_thread(
+        &self,
+        _native_thread_id: String,
+    ) -> Option<BoxFuture<'static, Result<(), ProviderAdapterV2Error>>> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -820,6 +830,7 @@ mod tests {
             detail: "bad frame".into(),
             reason: None,
             payload: None,
+            cause: None,
         });
         assert_eq!(
             serde_json::to_value(&adapter).unwrap(),

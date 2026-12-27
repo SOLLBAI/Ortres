@@ -13,6 +13,7 @@ use futures::future::BoxFuture;
 use futures::stream::Stream;
 use ortres_shared::js_text::js_trim;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
@@ -279,7 +280,26 @@ fn setup_error(inner: &Inner, operation: &str, detail: &str) -> ProviderSetupErr
         instance_id: inner.options.instance_id.clone(),
         operation: operation.to_string(),
         detail: detail.to_string(),
+        cause: None,
     }
+}
+
+/// [`setup_error`] with what failed. `cause` must hold no key or token.
+fn caused_setup_error(
+    inner: &Inner,
+    operation: &str,
+    detail: &str,
+    cause: Value,
+) -> ProviderSetupError {
+    ProviderSetupError {
+        cause: Some(Box::new(cause)),
+        ..setup_error(inner, operation, detail)
+    }
+}
+
+/// A rejected promise of the SDK or the credential store, as `Schema.Defect` encodes an `Error`.
+fn thrown(message: &str) -> Value {
+    json!({ "name": "Error", "message": message })
 }
 
 #[derive(Default)]
@@ -520,11 +540,12 @@ impl Inner {
         if let Some(configured) = &self.configured_key {
             return Ok(Some(configured.clone()));
         }
-        let credentials = self.options.store.load().await.map_err(|_| {
-            setup_error(
+        let credentials = self.options.store.load().await.map_err(|error| {
+            caused_setup_error(
                 self,
                 "credentials",
                 "Could not read the Cursor sign-in. Try signing in again.",
+                thrown(&error),
             )
         })?;
         let now = now_ms();
@@ -813,11 +834,12 @@ impl ProviderAuthController {
         inner.close_all_sessions().await;
         let result = or_failure(inner, "logout", FAILED, async {
             stop_result?;
-            inner.options.store.clear().await.map_err(|_| {
-                setup_error(
+            inner.options.store.clear().await.map_err(|error| {
+                caused_setup_error(
                     inner,
                     "logout",
                     "Could not clear the Cursor sign-in. Try again.",
+                    thrown(&error),
                 )
             })?;
             (inner.options.on_changed)(false).await?;
@@ -1010,10 +1032,11 @@ async fn run_login_inner(
         return match load_cursor_sdk() {
             Err(cause) => {
                 log_login_failure(inner, &cause.message);
-                Err(setup_error(
+                Err(caused_setup_error(
                     inner,
                     "start",
                     "Could not load the Cursor SDK. Try signing in again.",
+                    thrown(&cause.message),
                 ))
             }
             Ok(_) => {
@@ -1082,7 +1105,12 @@ async fn run_login_inner(
                     Ok(Ok(_result)) => break,
                     Ok(Err(cause)) => {
                         log_login_failure(inner, &cause.message);
-                        return Err(setup_error(inner, "start", &login_failure_detail(&cause)));
+                        return Err(caused_setup_error(
+                            inner,
+                            "start",
+                            &login_failure_detail(&cause),
+                            thrown(&cause.message),
+                        ));
                     }
                     Err(_) => {
                         let error = setup_error(
@@ -1122,20 +1150,22 @@ async fn run_login_inner(
             "Could not save the Cursor sign-in. Try again.",
         ));
     };
-    if options.store.save(credentials).await.is_err() {
-        return Err(setup_error(
+    if let Err(error) = options.store.save(credentials).await {
+        return Err(caused_setup_error(
             inner,
             "start",
             "Could not save the Cursor sign-in. Try again.",
+            thrown(&error),
         ));
     }
     let verified = or_failure(inner, "start", LOGIN_FAILED, (options.on_changed)(true)).await;
     if let Err(error) = verified {
-        if options.store.clear().await.is_err() {
-            return Err(setup_error(
+        if let Err(error) = options.store.clear().await {
+            return Err(caused_setup_error(
                 inner,
                 "start",
                 "Could not clear the rejected Cursor sign-in. Try signing out.",
+                thrown(&error),
             ));
         }
         return Err(error);
@@ -1224,12 +1254,14 @@ mod tests {
 
     struct TestStore {
         value: Mutex<Option<StoredSdkCredentials>>,
+        clear_error: Mutex<Option<&'static str>>,
     }
 
     impl TestStore {
         fn new() -> Self {
             Self {
                 value: Mutex::new(None),
+                clear_error: Mutex::new(None),
             }
         }
     }
@@ -1263,6 +1295,9 @@ mod tests {
 
         fn clear(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
             Box::pin(async move {
+                if let Some(error) = *self.clear_error.lock().unwrap() {
+                    return Err(error.to_string());
+                }
                 *self
                     .value
                     .lock()
@@ -1791,6 +1826,7 @@ mod tests {
                         instance_id: "cursor-personal".to_string(),
                         operation: "start".to_string(),
                         detail: rejection_message.to_string(),
+                        cause: None,
                     };
                     return std::future::ready(Err(error)).boxed();
                 }
@@ -1862,6 +1898,28 @@ mod tests {
         let warnings = warnings.lock().unwrap();
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains(sdk_message));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn keeps_the_stores_error_as_the_cause_of_a_failed_sign_out() {
+        let harness = make_harness(HarnessOverrides::default());
+        *harness.store.clear_error.lock().unwrap() = Some("keychain is locked");
+        let error = harness
+            .auth
+            .controller
+            .logout(|| async { Ok::<(), ProviderSetupError>(()) })
+            .await
+            .unwrap_err();
+        assert_eq!(error.operation, "logout");
+        assert_eq!(
+            error.detail,
+            "Could not clear the Cursor sign-in. Try again."
+        );
+        assert_eq!(
+            error.cause.as_deref(),
+            Some(&json!({ "name": "Error", "message": "keychain is locked" }))
+        );
+        assert!(harness.changes.lock().unwrap().is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1948,6 +2006,7 @@ mod tests {
                     instance_id: "cursor-personal".to_string(),
                     operation: "stop".to_string(),
                     detail: "Unable to stop sessions".to_string(),
+                    cause: None,
                 })
             })
             .await;

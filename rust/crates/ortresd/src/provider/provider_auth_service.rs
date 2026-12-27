@@ -363,6 +363,7 @@ fn setup_error(instance_id: &str, operation: &str, detail: &str) -> ProviderSetu
         instance_id: instance_id.to_owned(),
         operation: operation.to_owned(),
         detail: detail.to_owned(),
+        cause: None,
     }
 }
 

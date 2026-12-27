@@ -63,6 +63,17 @@ fn protocol_failure(detail: String) -> OpenCode2Failure {
     protocol_error(OPENCODE_PROVIDER, detail, None).into()
 }
 
+/// [`protocol_error`] that keeps what failed.
+fn caused_protocol_error(detail: &str, inner: Value) -> ProviderAdapterV2Error {
+    ProviderAdapterV2Error::Protocol {
+        driver: OPENCODE_PROVIDER.to_owned(),
+        detail: detail.to_owned(),
+        reason: None,
+        payload: None,
+        cause: Some(Box::new(inner)),
+    }
+}
+
 fn decision_text(decision: ProviderApprovalDecision) -> &'static str {
     match decision {
         ProviderApprovalDecision::Accept => "accept",
@@ -95,7 +106,8 @@ impl OpenCode2Session {
         let _permit = self.lock.lock().await;
         self.stop_shell(&input.task_id).await.map_err(|failure| {
             self.log_failure("Could not stop an OpenCode shell.", &failure);
-            protocol_failure("Could not stop the OpenCode shell.".to_owned())
+            let detail = "Could not stop the OpenCode shell.";
+            caused_protocol_error(detail, failure.to_cause()).into()
         })
     }
 
@@ -496,9 +508,8 @@ impl ProviderAdapterV2SessionRuntime for OpenCode2SessionRuntime {
         &self.session().input.provider_session_id
     }
 
-    fn provider_session(&self) -> &OrchestrationV2ProviderSession {
-        let state = self.session().state();
-        self.provider_session.read(&state.session)
+    fn provider_session(&self) -> OrchestrationV2ProviderSession {
+        self.session().state().session.clone()
     }
 
     fn events(&self) -> ProviderAdapterV2EventStream {
@@ -535,7 +546,8 @@ impl ProviderAdapterV2SessionRuntime for OpenCode2SessionRuntime {
         if model_selection.instance_id != session.instance_id {
             return None;
         }
-        let cwd = cwd.or(self.provider_session()["cwd"].as_str());
+        let provider_session = self.provider_session();
+        let cwd = cwd.or(provider_session["cwd"].as_str());
         session.window_of(cwd, &model_selection.model)
     }
 
@@ -546,9 +558,10 @@ impl ProviderAdapterV2SessionRuntime for OpenCode2SessionRuntime {
         let thread_id = input.thread_id.clone();
         self.operation(
             |session| async move { session.ensure_thread(input).await },
-            |_| ProviderAdapterV2Error::EnsureThread {
+            |cause| ProviderAdapterV2Error::EnsureThread {
                 driver: OPENCODE_PROVIDER.to_owned(),
                 thread_id,
+                cause: Some(Box::new(cause)),
             },
         )
     }
@@ -558,10 +571,10 @@ impl ProviderAdapterV2SessionRuntime for OpenCode2SessionRuntime {
         input: ProviderAdapterV2ResumeThreadInput,
     ) -> Operation<OrchestrationV2ProviderThread> {
         let provider_thread_id = text_at(&input.provider_thread, "id");
-        let error = self.session().resume_error(provider_thread_id);
+        let session = Arc::clone(self.session());
         self.operation(
             |session| async move { session.resume_thread(input).await },
-            |_| error,
+            move |cause| session.resume_error(provider_thread_id, cause),
         )
     }
 
@@ -596,10 +609,11 @@ impl ProviderAdapterV2SessionRuntime for OpenCode2SessionRuntime {
         let provider_turn_id = input.provider_turn_id.clone();
         self.operation(
             |session| async move { session.steer_turn(input).await },
-            |_| ProviderAdapterV2Error::SteerRun {
+            |cause| ProviderAdapterV2Error::SteerRun {
                 driver: OPENCODE_PROVIDER.to_owned(),
                 provider_thread_id,
                 provider_turn_id,
+                cause: Some(Box::new(cause)),
             },
         )
     }
@@ -609,10 +623,11 @@ impl ProviderAdapterV2SessionRuntime for OpenCode2SessionRuntime {
         let provider_turn_id = input.provider_turn_id.clone();
         self.operation(
             |session| async move { session.interrupt_turn(input).await },
-            |_| ProviderAdapterV2Error::Interrupt {
+            |cause| ProviderAdapterV2Error::Interrupt {
                 driver: OPENCODE_PROVIDER.to_owned(),
                 provider_thread_id,
                 provider_turn_id,
+                cause: Some(Box::new(cause)),
             },
         )
     }
@@ -631,9 +646,9 @@ impl ProviderAdapterV2SessionRuntime for OpenCode2SessionRuntime {
     fn stop_task(&self, input: ProviderAdapterV2StopTaskInput) -> Option<Operation<()>> {
         Some(self.operation(
             |session| async move { session.stop_task(input).await },
-            |_| {
+            |cause| {
                 let detail = "Could not stop the OpenCode shell.";
-                protocol_error(OPENCODE_PROVIDER, detail, None)
+                caused_protocol_error(detail, cause)
             },
         ))
     }
@@ -653,9 +668,10 @@ impl ProviderAdapterV2SessionRuntime for OpenCode2SessionRuntime {
         let request_id = input.request_id.clone();
         self.operation(
             |session| async move { session.respond_to_runtime_request(input).await },
-            |_| ProviderAdapterV2Error::RuntimeRequestResponse {
+            |cause| ProviderAdapterV2Error::RuntimeRequestResponse {
                 driver: OPENCODE_PROVIDER.to_owned(),
                 request_id,
+                cause: Some(Box::new(cause)),
             },
         )
     }
@@ -667,9 +683,10 @@ impl ProviderAdapterV2SessionRuntime for OpenCode2SessionRuntime {
         let provider_thread_id = text_at(&input.provider_thread, "id");
         self.operation(
             |session| async move { session.read_thread_snapshot(&input.provider_thread).await },
-            |_| ProviderAdapterV2Error::ReadThreadSnapshot {
+            |cause| ProviderAdapterV2Error::ReadThreadSnapshot {
                 driver: OPENCODE_PROVIDER.to_owned(),
                 provider_thread_id,
+                cause: Some(Box::new(cause)),
             },
         )
     }
@@ -687,10 +704,11 @@ impl ProviderAdapterV2SessionRuntime for OpenCode2SessionRuntime {
                 let rollback = session.rollback_thread(&input);
                 session.exclusive(&input.provider_thread, rollback).await
             },
-            |_| ProviderAdapterV2Error::RollbackThread {
+            |cause| ProviderAdapterV2Error::RollbackThread {
                 driver: OPENCODE_PROVIDER.to_owned(),
                 provider_thread_id,
                 checkpoint_id,
+                cause: Some(Box::new(cause)),
             },
         )
     }
@@ -705,9 +723,10 @@ impl ProviderAdapterV2SessionRuntime for OpenCode2SessionRuntime {
                 let fork = session.fork_thread(&input);
                 session.exclusive(&input.source_provider_thread, fork).await
             },
-            |_| ProviderAdapterV2Error::ForkThread {
+            |cause| ProviderAdapterV2Error::ForkThread {
                 driver: OPENCODE_PROVIDER.to_owned(),
                 provider_thread_id,
+                cause: Some(Box::new(cause)),
             },
         )
     }

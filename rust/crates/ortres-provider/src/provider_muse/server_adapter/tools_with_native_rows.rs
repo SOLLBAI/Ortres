@@ -261,6 +261,7 @@ pub fn protocol_error(detail: impl Into<String>, payload: Option<Value>) -> Prov
         detail: detail.into(),
         reason: None,
         payload,
+        cause: None,
     }
 }
 

@@ -818,6 +818,7 @@ impl AcpSession {
                         detail: format!("ACP driver cannot load or resume session {session_id}"),
                         reason: None,
                         payload: None,
+                        cause: None,
                     },
                 ));
             }

@@ -422,8 +422,8 @@ impl ProviderAdapterV2SessionRuntime for MuseSessionRuntime {
         &self.session.input.provider_session_id
     }
 
-    fn provider_session(&self) -> &OrchestrationV2ProviderSession {
-        &self.provider_session
+    fn provider_session(&self) -> OrchestrationV2ProviderSession {
+        self.provider_session.clone()
     }
 
     fn events(&self) -> ProviderAdapterV2EventStream {
@@ -453,9 +453,10 @@ impl ProviderAdapterV2SessionRuntime for MuseSessionRuntime {
                 let _command = session.commands.lock().await;
                 session.register(input).await
             },
-            |_| ProviderAdapterV2Error::EnsureThread {
+            |error| ProviderAdapterV2Error::EnsureThread {
                 driver: MUSE_PROVIDER.to_owned(),
                 thread_id,
+                cause: Some(Box::new(error.to_cause())),
             },
         )
     }
@@ -488,10 +489,11 @@ impl ProviderAdapterV2SessionRuntime for MuseSessionRuntime {
                 let _command = session.commands.lock().await;
                 session.register(args).await
             },
-            |_| ProviderAdapterV2Error::ResumeThread {
+            |error| ProviderAdapterV2Error::ResumeThread {
                 driver: MUSE_PROVIDER.to_owned(),
                 provider_session_id,
                 provider_thread_id,
+                cause: Some(Box::new(error.to_cause())),
             },
         )
     }
@@ -543,10 +545,11 @@ impl ProviderAdapterV2SessionRuntime for MuseSessionRuntime {
                 let _command = session.commands.lock().await;
                 session.steer(&input).await
             },
-            |_| ProviderAdapterV2Error::SteerRun {
+            |error| ProviderAdapterV2Error::SteerRun {
                 driver: MUSE_PROVIDER.to_owned(),
                 provider_thread_id,
                 provider_turn_id,
+                cause: Some(Box::new(error.to_cause())),
             },
         )
     }
@@ -562,10 +565,11 @@ impl ProviderAdapterV2SessionRuntime for MuseSessionRuntime {
                 let _command = session.commands.lock().await;
                 session.interrupt(&input).await
             },
-            |_| ProviderAdapterV2Error::Interrupt {
+            |error| ProviderAdapterV2Error::Interrupt {
                 driver: MUSE_PROVIDER.to_owned(),
                 provider_thread_id,
                 provider_turn_id,
+                cause: Some(Box::new(error.to_cause())),
             },
         )
     }
@@ -577,9 +581,10 @@ impl ProviderAdapterV2SessionRuntime for MuseSessionRuntime {
         let request_id = input.request_id.clone();
         self.command(
             |session| async move { session.respond(&input).await },
-            |_| ProviderAdapterV2Error::RuntimeRequestResponse {
+            |error| ProviderAdapterV2Error::RuntimeRequestResponse {
                 driver: MUSE_PROVIDER.to_owned(),
                 request_id,
+                cause: Some(Box::new(error.to_cause())),
             },
         )
     }
@@ -600,9 +605,10 @@ impl ProviderAdapterV2SessionRuntime for MuseSessionRuntime {
                 }
                 session.snapshot(input.provider_thread).await
             },
-            |_| ProviderAdapterV2Error::ReadThreadSnapshot {
+            |error| ProviderAdapterV2Error::ReadThreadSnapshot {
                 driver: MUSE_PROVIDER.to_owned(),
                 provider_thread_id,
+                cause: Some(Box::new(error.to_cause())),
             },
         )
     }
@@ -620,6 +626,9 @@ impl ProviderAdapterV2SessionRuntime for MuseSessionRuntime {
             driver: MUSE_PROVIDER.to_owned(),
             provider_thread_id: id_of(&input.provider_thread).to_owned(),
             checkpoint_id: Some(checkpoint_id),
+            cause: Some(Box::new(json!(
+                "Muse Code does not support conversation rollback in Ortres."
+            ))),
         };
         Box::pin(async move { Err(error) })
     }
@@ -631,6 +640,9 @@ impl ProviderAdapterV2SessionRuntime for MuseSessionRuntime {
         let error = ProviderAdapterV2Error::ForkThread {
             driver: MUSE_PROVIDER.to_owned(),
             provider_thread_id: id_of(&input.source_provider_thread).to_owned(),
+            cause: Some(Box::new(json!(
+                "Muse Code does not support native forks in Ortres."
+            ))),
         };
         Box::pin(async move { Err(error) })
     }

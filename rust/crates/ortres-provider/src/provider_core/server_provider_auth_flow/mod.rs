@@ -19,6 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures::future::BoxFuture;
 use futures::{FutureExt, Stream};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::runtime::Handle;
 use tokio::sync::{oneshot, watch};
 
@@ -30,6 +31,8 @@ pub struct ProviderSetupError {
     pub instance_id: String,
     pub operation: String,
     pub detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Box<Value>>,
 }
 
 impl std::fmt::Display for ProviderSetupError {
@@ -581,6 +584,7 @@ impl Inner {
             instance_id: self.options.instance_id.clone(),
             operation: operation.to_string(),
             detail: detail.to_string(),
+            cause: None,
         }
     }
 
@@ -1345,6 +1349,7 @@ mod tests {
             instance_id: INSTANCE_ID.to_string(),
             operation: operation.to_string(),
             detail: detail.to_string(),
+            cause: None,
         }
     }
 

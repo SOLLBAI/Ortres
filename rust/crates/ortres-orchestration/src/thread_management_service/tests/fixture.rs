@@ -311,7 +311,7 @@ impl ProviderAdapterV2SessionRuntime for FakeRuntime {
         unused("providerSessionId")
     }
 
-    fn provider_session(&self) -> &OrchestrationV2ProviderSession {
+    fn provider_session(&self) -> OrchestrationV2ProviderSession {
         unused("providerSession")
     }
 

@@ -120,7 +120,7 @@ impl ProviderAdapterV2SessionRuntime for DeliverySession {
         self.session.provider_session_id()
     }
 
-    fn provider_session(&self) -> &Value {
+    fn provider_session(&self) -> Value {
         self.session.provider_session()
     }
 

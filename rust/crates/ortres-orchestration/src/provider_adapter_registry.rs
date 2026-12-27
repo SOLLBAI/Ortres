@@ -311,13 +311,17 @@ impl ProviderAdapterV2 for GuardedAdapter {
 }
 
 fn setup_cause(error: &ProviderSetupError) -> Value {
-    json!({
+    let mut cause = json!({
         "_tag": "ProviderSetupError",
         "instanceId": error.instance_id,
         "operation": error.operation,
         "detail": error.detail,
         "message": error.to_string(),
-    })
+    });
+    if let Some(inner) = &error.cause {
+        cause["cause"] = (**inner).clone();
+    }
+    cause
 }
 
 struct SessionGate {
@@ -346,6 +350,7 @@ impl SessionGate {
             instance_id: self.instance_id.clone(),
             operation: "runtime".to_owned(),
             detail,
+            cause: None,
         })
     }
 
@@ -394,6 +399,7 @@ impl SessionGate {
                 operation: "session".to_owned(),
                 detail: "This provider's sign-in is changing. Try again after it finishes."
                     .to_owned(),
+                cause: None,
             }
             .into());
         }

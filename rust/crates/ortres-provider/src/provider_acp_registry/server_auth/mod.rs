@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use futures::future::BoxFuture;
 use ortres_shared::js_text::{js_trim, js_trim_end, js_trim_start};
-use ortres_shared::pty_adapter::{PtyAdapter, PtyProcess, PtySpawnInput, pty_input};
+use ortres_shared::pty_adapter::{PtyAdapter, PtyProcess, PtySpawnError, PtySpawnInput, pty_input};
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch};
@@ -98,6 +98,24 @@ pub fn format_failure_detail(detail: &str, cause: Option<&dyn Any>) -> String {
     match cause.and_then(|cause| cause.downcast_ref::<AcpError>()) {
         Some(error) if error.tag == "AcpRequestError" => append_detail(detail, &error.message),
         _ => detail.to_owned(),
+    }
+}
+
+/// The `cause` of a failed step, for the error types sign-in meets.
+fn failure_cause(cause: &dyn Any) -> Option<Value> {
+    if let Some(error) = cause.downcast_ref::<AcpError>() {
+        serde_json::to_value(error).ok()
+    } else if let Some(error) = cause.downcast_ref::<AcpRegistryError>() {
+        Some(json!({
+            "_tag": "AcpRegistryError",
+            "reason": error.reason,
+            "detail": error.detail,
+            "message": error.detail,
+        }))
+    } else {
+        cause.downcast_ref::<PtySpawnError>().map(|error| {
+            json!({ "_tag": error.tag, "adapter": error.adapter, "message": error.message() })
+        })
     }
 }
 
@@ -255,6 +273,7 @@ impl AcpRegistryAuth {
             instance_id: self.options.instance_id.clone(),
             operation: operation.to_owned(),
             detail: format_failure_detail(detail, cause),
+            cause: cause.and_then(failure_cause).map(Box::new),
         }
     }
 
@@ -549,6 +568,7 @@ impl AcpRegistryAuth {
                     "The provider login command did not finish successfully.",
                     &last_printed_lines(&printed),
                 ),
+                cause: None,
             });
         }
         Ok(())
@@ -798,6 +818,7 @@ pub fn make_acp_registry_sign_in(
         instance_id: instance_id.clone(),
         operation: "logout".to_owned(),
         detail: "The server signs out of ACP agents.".to_owned(),
+        cause: None,
     };
     let auth = Arc::new(AcpRegistryAuth {
         options,

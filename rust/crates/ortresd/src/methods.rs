@@ -2561,12 +2561,16 @@ pub(crate) fn require_scope(scopes: &[String], scope: &str) -> Result<(), Failur
 
 /// `ProviderSetupError` in packages/contracts/src/providerSetup.ts.
 pub(crate) fn setup_failure(error: &ProviderSetupError) -> Failure {
-    Failure::Fail(json!({
+    let mut failure = json!({
         "_tag": "ProviderSetupError",
         "instanceId": error.instance_id,
         "operation": error.operation,
         "detail": error.detail,
-    }))
+    });
+    if let Some(cause) = &error.cause {
+        failure["cause"] = (**cause).clone();
+    }
+    Failure::Fail(failure)
 }
 
 /// `authScopeRequiredResponse` in packages/contracts/src/auth.ts, so older

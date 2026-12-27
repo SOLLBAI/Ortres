@@ -747,6 +747,7 @@ mod tests {
                     detail: "stuck".to_owned(),
                     reason: None,
                     payload: None,
+                    cause: None,
                 },
             };
         });

@@ -166,8 +166,8 @@ impl ProviderAdapterV2SessionRuntime for Provider {
         "provider-session"
     }
 
-    fn provider_session(&self) -> &Value {
-        &Value::Null
+    fn provider_session(&self) -> Value {
+        Value::Null
     }
 
     fn events(&self) -> BoxStream<'static, Result<ProviderAdapterV2Event, ProviderAdapterV2Error>> {

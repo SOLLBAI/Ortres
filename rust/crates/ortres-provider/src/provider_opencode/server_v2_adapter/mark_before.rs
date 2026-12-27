@@ -792,16 +792,21 @@ impl OpenCode2Session {
     ) -> Result<Value, OpenCode2Failure> {
         let provider_thread_id = text_at(&input.provider_thread, "id");
         self.resume_thread(input).await.map_err(|failure| {
-            let named = |_| self.resume_error(provider_thread_id);
+            let named = |cause| self.resume_error(provider_thread_id, cause);
             self.adapter_error(failure, named).into()
         })
     }
 
-    pub(super) fn resume_error(&self, provider_thread_id: String) -> ProviderAdapterV2Error {
+    pub(super) fn resume_error(
+        &self,
+        provider_thread_id: String,
+        cause: Value,
+    ) -> ProviderAdapterV2Error {
         ProviderAdapterV2Error::ResumeThread {
             driver: OPENCODE_PROVIDER.to_owned(),
             provider_session_id: self.input.provider_session_id.clone(),
             provider_thread_id,
+            cause: Some(Box::new(cause)),
         }
     }
 
@@ -898,6 +903,7 @@ impl OpenCode2Session {
                 detail: format!("OpenCode session {session_id} already has an active turn"),
                 reason: Some(ProviderAdapterFailureReason::PreviousTurnActive),
                 payload: None,
+                cause: None,
             };
             return Err(error.into());
         }

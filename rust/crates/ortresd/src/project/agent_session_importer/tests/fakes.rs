@@ -273,7 +273,7 @@ impl ProviderAdapterV2SessionRuntime for Snapshots {
         panic!("not used")
     }
 
-    fn provider_session(&self) -> &OrchestrationV2ProviderSession {
+    fn provider_session(&self) -> OrchestrationV2ProviderSession {
         panic!("not used")
     }
 

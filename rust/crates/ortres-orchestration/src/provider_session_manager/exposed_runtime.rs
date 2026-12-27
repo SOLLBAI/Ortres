@@ -176,8 +176,8 @@ impl ProviderAdapterV2SessionRuntime for ExposedRuntime {
     }
 
     /// Read live: Pi replaces its session snapshot as metadata changes.
-    fn provider_session(&self) -> &Value {
-        self.provider_session.read(&self.runtime.provider_session())
+    fn provider_session(&self) -> Value {
+        self.runtime.provider_session()
     }
 
     fn can_resume_after_restart(&self) -> Option<bool> {

@@ -53,7 +53,7 @@ fn configure_cause(error: AcpSessionConfigureError) -> StartTurnCause {
 }
 
 /// The cause as JSON, which `curated_cause_messages` reads the user's failure message from.
-fn start_cause_value(cause: &AcpCause) -> Value {
+pub(super) fn start_cause_value(cause: &AcpCause) -> Value {
     if let Some(error) = cause.downcast_ref::<AcpError>() {
         acp_error_value(error)
     } else if let Some(error) = cause.downcast_ref::<ProviderAdapterV2Error>() {

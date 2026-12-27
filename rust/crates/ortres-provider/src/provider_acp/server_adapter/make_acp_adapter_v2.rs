@@ -304,6 +304,7 @@ impl ProviderAdapterV2 for AcpAdapterV2 {
                 detail: error.to_string(),
                 reason: None,
                 payload: None,
+                cause: None,
             });
         Box::pin(std::future::ready(plan))
     }

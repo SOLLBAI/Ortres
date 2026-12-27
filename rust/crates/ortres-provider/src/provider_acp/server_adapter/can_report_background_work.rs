@@ -22,19 +22,22 @@ use super::acp_mcp_call_launcher::{
     AcpMcpContext, AcpProviderThreadInput, acp_mcp_activation, make_provider_thread,
     native_thread_id,
 };
-use super::acp_model_selection_error::AcpSteerSendInput;
+use super::acp_model_selection_error::{AcpCause, AcpSteerSendInput};
 use super::acp_negotiated_flag::{
     AcpForkFromTurnMeta, AcpNegotiatedFlag, STEER_DELIVERY_BOUND, fork_from_turn_meta_for,
 };
 use super::acp_runtime::{AcpRuntimeRef, AcpSessionActivationOptions};
 use super::acp_session::AcpSession;
-use super::acp_session_parts::{AcpAppContextCommit, AcpFinalizeTurnOptions};
+use super::acp_session_parts::{
+    AcpActivateSessionError, AcpAppContextCommit, AcpFinalizeTurnOptions, AcpSessionConfigureError,
+};
 use super::acp_session_scope::lock;
 use super::node_status::{
     AcpDeferred, AcpProjectedToolStatus, AcpRuntimeTeardownState, AcpTurnEndStatus, AcpTurnRef,
     tool_status,
 };
 use super::prompt_inactivity_paused::{app_context_entries, is_native_slash_command};
+use super::start_turn_unlocked::start_cause_value;
 use super::{ACP_PROTOCOL, merge_acp_app_context};
 use crate::adapter_event::ProviderAdapterV2Event;
 use crate::provider_acp_registry::server_probe::acp_registry_probe_result::AcpSessionRuntimeStartResult;
@@ -57,8 +60,28 @@ use crate::provider_options::ModelSelection;
 use crate::server_acp_session_router::AcpError;
 use ortres_shared::js_text::js_trim;
 
-/// The `cause` of the errors below. `ProviderAdapterV2Error` has no field for it.
+/// The `cause` of the errors below.
 type StepError = Box<dyn std::error::Error + Send + Sync>;
+
+/// A step's failure as `cause`. `?` boxes the error unions of the parts as they are, so their
+/// members are unwrapped here to keep their `_tag`.
+fn step_cause(error: StepError) -> Option<Box<Value>> {
+    let cause: &AcpCause = &*error;
+    let value = if let Some(error) = cause.downcast_ref::<AcpSessionConfigureError>() {
+        match error {
+            AcpSessionConfigureError::Acp(error) => start_cause_value(error),
+            AcpSessionConfigureError::ModelSelection(error) => start_cause_value(error),
+        }
+    } else if let Some(error) = cause.downcast_ref::<AcpActivateSessionError>() {
+        match error {
+            AcpActivateSessionError::Acp(error) => start_cause_value(error),
+            AcpActivateSessionError::Protocol(error) => error.to_cause(),
+        }
+    } else {
+        start_cause_value(cause)
+    };
+    Some(Box::new(value))
+}
 
 const CLOSE_SESSION_TIMEOUT: Duration = Duration::from_secs(10);
 const STOP_CONFIRM_TIMEOUT: Duration = Duration::from_millis(ACP_STOP_CONFIRM_TIMEOUT_MS);
@@ -445,12 +468,13 @@ impl AcpSession {
         self: &Arc<Self>,
         thread_input: &ProviderAdapterV2EnsureThreadInput,
     ) -> Result<Value, ProviderAdapterV2Error> {
-        self.ensure_thread_steps(thread_input).await.map_err(|_| {
-            ProviderAdapterV2Error::EnsureThread {
+        self.ensure_thread_steps(thread_input)
+            .await
+            .map_err(|error| ProviderAdapterV2Error::EnsureThread {
                 driver: self.driver().to_owned(),
                 thread_id: thread_input.thread_id.clone(),
-            }
-        })
+                cause: step_cause(error),
+            })
     }
 
     /// The restart and the activation of `resumeThread`; a failure restores the item identity.
@@ -540,13 +564,14 @@ impl AcpSession {
         self: &Arc<Self>,
         thread_input: &ProviderAdapterV2ResumeThreadInput,
     ) -> Result<Value, ProviderAdapterV2Error> {
-        self.resume_thread_steps(thread_input).await.map_err(|_| {
-            ProviderAdapterV2Error::ResumeThread {
+        self.resume_thread_steps(thread_input)
+            .await
+            .map_err(|error| ProviderAdapterV2Error::ResumeThread {
                 driver: self.driver().to_owned(),
                 provider_session_id: self.input.provider_session_id.clone(),
                 provider_thread_id: id_of(&thread_input.provider_thread),
-            }
-        })
+                cause: step_cause(error),
+            })
     }
 
     async fn steer_turn_steps(
@@ -729,6 +754,7 @@ impl AcpSession {
                     driver: self.driver().to_owned(),
                     provider_thread_id: id_of(&turn_input.provider_thread),
                     provider_turn_id: turn_input.provider_turn_id.clone(),
+                    cause: step_cause(cause),
                 },
             }
         })
@@ -864,15 +890,16 @@ impl AcpSession {
         match closed {
             None => return Err(self.stopped().into()),
             Some(None) => return Err(self.interrupt_timeout(turn_input).into()),
-            Some(Some(Err(_))) => {
-                return Err(self
-                    .protocol_error(
-                        "The agent refused to close its session; background work may still run"
-                            .to_owned(),
-                        None,
-                        None,
-                    )
-                    .into());
+            Some(Some(Err(error))) => {
+                return Err(ProviderAdapterV2Error::Protocol {
+                    driver: self.driver().to_owned(),
+                    detail: "The agent refused to close its session; background work may still run"
+                        .to_owned(),
+                    reason: None,
+                    payload: None,
+                    cause: step_cause(error.into()),
+                }
+                .into());
             }
             Some(Some(Ok(_))) => {}
         }
@@ -1110,10 +1137,14 @@ impl AcpSession {
         turn_input: ProviderAdapterV2InterruptInput,
     ) -> Result<(), ProviderAdapterV2Error> {
         let permit = self.runtime_transition_permit.take().await;
-        let interrupt_error = ProviderAdapterV2Error::Interrupt {
-            driver: self.driver().to_owned(),
-            provider_thread_id: id_of(&turn_input.provider_thread),
-            provider_turn_id: turn_input.provider_turn_id.clone(),
+        let driver = self.driver().to_owned();
+        let provider_thread_id = id_of(&turn_input.provider_thread);
+        let provider_turn_id = turn_input.provider_turn_id.clone();
+        let interrupt_error = |cause| ProviderAdapterV2Error::Interrupt {
+            driver,
+            provider_thread_id,
+            provider_turn_id,
+            cause,
         };
         let interrupted = AcpDeferred::new();
         let (answer, answered) = oneshot::channel();
@@ -1133,12 +1164,12 @@ impl AcpSession {
                         Some(timeout @ ProviderAdapterV2Error::InterruptTimeout { .. }) => {
                             timeout.clone()
                         }
-                        _ => interrupt_error,
+                        _ => interrupt_error(step_cause(cause)),
                     },
                 )
             }
             // The scope closed before the fiber ran, or it panicked.
-            Err(_) => Err(interrupt_error),
+            Err(_) => Err(interrupt_error(None)),
         }
     }
 
@@ -1206,9 +1237,14 @@ impl AcpSession {
         .await;
         match responded {
             Ok(Ok(())) => Ok(()),
-            _ => Err(ProviderAdapterV2Error::RuntimeRequestResponse {
+            failed => Err(ProviderAdapterV2Error::RuntimeRequestResponse {
                 driver: self.driver().to_owned(),
                 request_id,
+                cause: match failed {
+                    Ok(Err(error)) => step_cause(error),
+                    Err(error) => step_cause(error.into()),
+                    Ok(Ok(())) => None,
+                },
             }),
         }
     }
@@ -1332,12 +1368,13 @@ impl AcpSession {
         snapshot_input: &ProviderAdapterV2ReadThreadSnapshotInput,
     ) -> Result<ProviderAdapterV2ThreadSnapshot, ProviderAdapterV2Error> {
         let thread = &snapshot_input.provider_thread;
-        self.read_thread_snapshot_steps(thread).await.map_err(|_| {
-            ProviderAdapterV2Error::ReadThreadSnapshot {
+        self.read_thread_snapshot_steps(thread)
+            .await
+            .map_err(|error| ProviderAdapterV2Error::ReadThreadSnapshot {
                 driver: self.driver().to_owned(),
                 provider_thread_id: id_of(thread),
-            }
-        })
+                cause: step_cause(error),
+            })
     }
 
     async fn rollback_thread_steps(
@@ -1399,7 +1436,7 @@ impl AcpSession {
         rollback_input: &ProviderAdapterV2RollbackThreadInput,
     ) -> Result<ProviderAdapterV2ThreadSnapshot, ProviderAdapterV2Error> {
         let thread = &rollback_input.provider_thread;
-        self.rollback_thread_steps(thread).await.map_err(|_| {
+        self.rollback_thread_steps(thread).await.map_err(|error| {
             let (ProviderAdapterV2RollbackTarget::ThreadStart { checkpoint_id, .. }
             | ProviderAdapterV2RollbackTarget::ProviderTurn { checkpoint_id, .. }) =
                 &rollback_input.target;
@@ -1407,6 +1444,7 @@ impl AcpSession {
                 driver: self.driver().to_owned(),
                 provider_thread_id: id_of(thread),
                 checkpoint_id: Some(checkpoint_id.clone()),
+                cause: step_cause(error),
             }
         })
     }
@@ -1480,12 +1518,13 @@ impl AcpSession {
         self: &Arc<Self>,
         fork_input: &ProviderAdapterV2ForkThreadInput,
     ) -> Result<Value, ProviderAdapterV2Error> {
-        self.fork_thread_steps(fork_input)
-            .await
-            .map_err(|_| ProviderAdapterV2Error::ForkThread {
+        self.fork_thread_steps(fork_input).await.map_err(|error| {
+            ProviderAdapterV2Error::ForkThread {
                 driver: self.driver().to_owned(),
                 provider_thread_id: id_of(&fork_input.source_provider_thread),
-            })
+                cause: step_cause(error),
+            }
+        })
     }
 }
 
@@ -1584,12 +1623,10 @@ impl ProviderAdapterV2SessionRuntime for AcpSessionRuntime {
         &self.session.input.provider_session_id
     }
 
-    fn provider_session(&self) -> &OrchestrationV2ProviderSession {
-        let current = self
-            .session
+    fn provider_session(&self) -> OrchestrationV2ProviderSession {
+        self.session
             .with_state(|state| state.provider_session.clone())
-            .unwrap_or_default();
-        self.provider_session.read(&current)
+            .unwrap_or_default()
     }
 
     fn can_resume_after_restart(&self) -> Option<bool> {
@@ -1745,6 +1782,7 @@ mod tests {
         RecordingRuntime, TestSession, subagent, turn, turn_input,
     };
     use super::super::node_status::AcpTurnTool;
+    use super::super::prompt_inactivity_paused::acp_error_value;
     use super::*;
     use crate::acp_tool_call::{AcpToolCallState, AcpToolCallStatus};
     use crate::server_acp_session_runtime::AcpProcessGroupTerminationError;
@@ -1828,6 +1866,11 @@ mod tests {
             self.session()
                 .protocol_error(detail.to_owned(), None, None)
                 .to_string()
+        }
+
+        fn protocol_cause(&self, detail: &str) -> Option<Box<Value>> {
+            let error = self.session().protocol_error(detail.to_owned(), None, None);
+            Some(Box::new(error.to_cause()))
         }
 
         fn logs(&self) -> Vec<String> {
@@ -2021,6 +2064,7 @@ mod tests {
             Err(ProviderAdapterV2Error::EnsureThread {
                 driver: "test".to_owned(),
                 thread_id: "thread".to_owned(),
+                cause: fixture.protocol_cause("ACP runtime did not produce a session id"),
             })
         );
     }
@@ -2113,6 +2157,7 @@ mod tests {
                 driver: "test".to_owned(),
                 provider_session_id: "provider-session".to_owned(),
                 provider_thread_id: "provider-thread".to_owned(),
+                cause: Some(Box::new(acp_error_value(&refused()))),
             })
         );
         assert_eq!(fixture.state(|state| state.item_identity_version), None);
@@ -2332,6 +2377,9 @@ mod tests {
                 driver: "test".to_owned(),
                 provider_thread_id: "provider-thread".to_owned(),
                 provider_turn_id: "provider-turn".to_owned(),
+                cause: inactive.protocol_cause(
+                    "Provider turn provider-turn is not active and cannot be steered."
+                ),
             })
         );
     }
@@ -2394,11 +2442,12 @@ mod tests {
         })
     }
 
-    fn interrupt_failed() -> Result<(), ProviderAdapterV2Error> {
+    fn interrupt_failed(cause: Option<Box<Value>>) -> Result<(), ProviderAdapterV2Error> {
         Err(ProviderAdapterV2Error::Interrupt {
             driver: "test".to_owned(),
             provider_thread_id: "provider-thread".to_owned(),
             provider_turn_id: "provider-turn".to_owned(),
+            cause,
         })
     }
 
@@ -2547,7 +2596,7 @@ mod tests {
             let session = fixture.session();
             assert_eq!(
                 session.interrupt_turn(interrupt(true)).await,
-                interrupt_failed()
+                interrupt_failed(fixture.protocol_cause(detail))
             );
             assert_eq!(teardown(&fixture), "Failed");
             assert_eq!(
@@ -2560,7 +2609,7 @@ mod tests {
             );
             assert_eq!(
                 session.interrupt_turn(interrupt(true)).await,
-                interrupt_failed()
+                interrupt_failed(fixture.protocol_cause(detail))
             );
         }
     }
@@ -2738,6 +2787,7 @@ mod tests {
             Err(ProviderAdapterV2Error::RuntimeRequestResponse {
                 driver: "test".to_owned(),
                 request_id: "request".to_owned(),
+                cause: fixture.protocol_cause("ACP runtime request request was already resolved"),
             })
         );
 
@@ -2831,6 +2881,7 @@ mod tests {
             Err(ProviderAdapterV2Error::ReadThreadSnapshot {
                 driver: "test".to_owned(),
                 provider_thread_id: "provider-thread".to_owned(),
+                cause: Some(Box::new(acp_error_value(&refused()))),
             })
         );
         assert!(loads.state(|state| state.loading_session_id.is_none()));
@@ -2889,6 +2940,7 @@ mod tests {
                 driver: "test".to_owned(),
                 provider_thread_id: "provider-thread".to_owned(),
                 checkpoint_id: Some("checkpoint".to_owned()),
+                cause: Some(Box::new(acp_error_value(&refused()))),
             })
         );
         fixture.attach();
@@ -2988,6 +3040,7 @@ mod tests {
                 Err(ProviderAdapterV2Error::ForkThread {
                     driver: "test".to_owned(),
                     provider_thread_id: "provider-thread".to_owned(),
+                    cause: fixture.protocol_cause(detail),
                 })
             );
         }

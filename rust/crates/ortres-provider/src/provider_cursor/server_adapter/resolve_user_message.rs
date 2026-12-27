@@ -698,7 +698,7 @@ impl CursorSession {
         )
     }
 
-    /// The adapter errors other than a turn's start carry no cause, so it is logged.
+    /// The failure as the adapter logs it; the error it raises keeps it as `cause`.
     fn log_lost_cause(&self, operation: &str, failure: &CursorFailure) {
         self.log_warning(
             "orchestration-v2.cursor-operation-failed",
@@ -1078,8 +1078,8 @@ impl ProviderAdapterV2SessionRuntime for CursorSessionRuntime {
         &self.session.input.provider_session_id
     }
 
-    fn provider_session(&self) -> &OrchestrationV2ProviderSession {
-        &self.session.provider_session
+    fn provider_session(&self) -> OrchestrationV2ProviderSession {
+        self.session.provider_session.clone()
     }
 
     fn events(&self) -> ProviderAdapterV2EventStream {
@@ -1135,6 +1135,7 @@ impl ProviderAdapterV2SessionRuntime for CursorSessionRuntime {
                 ProviderAdapterV2Error::EnsureThread {
                     driver: CURSOR_PROVIDER.to_owned(),
                     thread_id: input.thread_id,
+                    cause: Some(Box::new(failure.to_cause())),
                 }
             })
         })
@@ -1153,6 +1154,7 @@ impl ProviderAdapterV2SessionRuntime for CursorSessionRuntime {
                     driver: CURSOR_PROVIDER.to_owned(),
                     provider_session_id: session.input.provider_session_id.clone(),
                     provider_thread_id: id_of(&input.provider_thread).to_owned(),
+                    cause: Some(Box::new(failure.to_cause())),
                 }
             })
         })
@@ -1199,6 +1201,7 @@ impl ProviderAdapterV2SessionRuntime for CursorSessionRuntime {
                             driver: CURSOR_PROVIDER.to_owned(),
                             provider_thread_id: id_of(&input.provider_thread).to_owned(),
                             provider_turn_id: input.provider_turn_id,
+                            cause: Some(Box::new(failure.to_cause())),
                         }
                     }
                 })
@@ -1253,6 +1256,7 @@ impl ProviderAdapterV2SessionRuntime for CursorSessionRuntime {
                     driver: CURSOR_PROVIDER.to_owned(),
                     provider_thread_id: id_of(&input.provider_thread).to_owned(),
                     provider_turn_id: input.provider_turn_id,
+                    cause: Some(Box::new(failure.to_cause())),
                 }
             })
         })
@@ -1262,15 +1266,17 @@ impl ProviderAdapterV2SessionRuntime for CursorSessionRuntime {
         &self,
         input: ProviderAdapterV2RuntimeRequestResponseInput,
     ) -> BoxFuture<'static, Result<(), ProviderAdapterV2Error>> {
-        self.session.log_lost_cause(
-            "respondToRuntimeRequest",
-            &protocol_error("Cursor Agent SDK does not expose interactive approval requests.")
-                .into(),
-        );
+        let refused: CursorFailure =
+            protocol_error("Cursor Agent SDK does not expose interactive approval requests.")
+                .into();
+        self.session
+            .log_lost_cause("respondToRuntimeRequest", &refused);
+        let cause = Some(Box::new(refused.to_cause()));
         Box::pin(async move {
             Err(ProviderAdapterV2Error::RuntimeRequestResponse {
                 driver: CURSOR_PROVIDER.to_owned(),
                 request_id: input.request_id,
+                cause,
             })
         })
     }
@@ -1287,6 +1293,7 @@ impl ProviderAdapterV2SessionRuntime for CursorSessionRuntime {
                 ProviderAdapterV2Error::ReadThreadSnapshot {
                     driver: CURSOR_PROVIDER.to_owned(),
                     provider_thread_id: id_of(&input.provider_thread).to_owned(),
+                    cause: Some(Box::new(failure.to_cause())),
                 }
             })
         })
@@ -1307,6 +1314,7 @@ impl ProviderAdapterV2SessionRuntime for CursorSessionRuntime {
                     driver: CURSOR_PROVIDER.to_owned(),
                     provider_thread_id: id_of(&input.provider_thread).to_owned(),
                     checkpoint_id: Some(checkpoint_id),
+                    cause: Some(Box::new(failure.to_cause())),
                 }
             })
         })
@@ -1328,6 +1336,9 @@ impl ProviderAdapterV2SessionRuntime for CursorSessionRuntime {
             Err(ProviderAdapterV2Error::ForkThread {
                 driver: CURSOR_PROVIDER.to_owned(),
                 provider_thread_id: id_of(&input.source_provider_thread).to_owned(),
+                cause: Some(Box::new(json!(
+                    "Cursor Agent SDK does not expose native agent forks."
+                ))),
             })
         })
     }

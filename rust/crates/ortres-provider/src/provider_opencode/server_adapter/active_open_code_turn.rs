@@ -515,6 +515,7 @@ pub fn protocol_error(
         detail: detail.into(),
         reason: None,
         payload,
+        cause: None,
     }
 }
 

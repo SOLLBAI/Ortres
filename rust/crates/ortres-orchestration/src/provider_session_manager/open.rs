@@ -182,13 +182,12 @@ impl Manager {
     ) -> Result<Opened, Stopped<ProviderAdapterV2Error>> {
         let clear = self.services.agent_scope.clear(input.thread_id.clone());
         interrupt.run(clear).await?;
-        let prompt_suggestions = interrupt.run(self.prompt_suggestions_enabled()).await?;
         let opening = adapter.open_session(ProviderAdapterV2OpenSessionInput {
             thread_id: input.thread_id.clone(),
             provider_session_id: input.provider_session_id.clone(),
             model_selection: input.model_selection.clone(),
             runtime_policy: input.runtime_policy.clone(),
-            prompt_suggestions: Some(prompt_suggestions),
+            prompt_suggestions: Some(self.prompt_suggestions_flag()),
             resume_from_session: input.resume_from_session.clone(),
             initial_native_thread_id: input.initial_native_thread_id.clone(),
             initial_provider_item_identity_version: input.initial_provider_item_identity_version,

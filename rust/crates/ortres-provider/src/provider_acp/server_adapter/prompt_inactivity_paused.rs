@@ -139,6 +139,7 @@ impl AcpSession {
             detail,
             reason,
             payload,
+            cause: None,
         }
     }
 

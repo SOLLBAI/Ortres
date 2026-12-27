@@ -1002,6 +1002,7 @@ impl PiSession {
             detail: detail.into(),
             reason: None,
             payload: None,
+            cause: None,
         }
     }
 

@@ -498,6 +498,7 @@ fn interrupt_failed(input: &ProviderAdapterV2InterruptInput) -> ProviderAdapterV
         driver: DRIVER.to_owned(),
         provider_thread_id: field(&input.provider_thread, "id").to_owned(),
         provider_turn_id: input.provider_turn_id.clone(),
+        cause: None,
     }
 }
 
@@ -1075,8 +1076,8 @@ impl ProviderAdapterV2SessionRuntime for World {
         &self.key
     }
 
-    fn provider_session(&self) -> &Value {
-        &self.provider_session
+    fn provider_session(&self) -> Value {
+        self.provider_session.clone()
     }
 
     fn events(&self) -> ProviderAdapterV2EventStream {

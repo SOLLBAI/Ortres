@@ -354,6 +354,11 @@ impl OpenCodeOpenSessionError {
                 "message": error.to_string(),
             }),
         };
+        if let Self::Setup(error) = self
+            && let Some(inner) = &error.cause
+        {
+            cause["cause"] = (**inner).clone();
+        }
         if let Self::Runtime(error) = self {
             if let Some(reason) = &error.reason {
                 cause["reason"] = json!(reason);
@@ -805,6 +810,7 @@ impl Adapter {
                 instance_id: instance_id.clone(),
                 operation: "runtime".to_owned(),
                 detail,
+                cause: None,
             }));
         }
         let client_input = CreateOpenCodeSdkClientInput {
@@ -1203,8 +1209,8 @@ mod tests {
         fn provider_session_id(&self) -> &str {
             "session"
         }
-        fn provider_session(&self) -> &OrchestrationV2ProviderSession {
-            &Value::Null
+        fn provider_session(&self) -> OrchestrationV2ProviderSession {
+            Value::Null
         }
         fn events(&self) -> ProviderAdapterV2EventStream {
             futures::stream::empty().boxed()
