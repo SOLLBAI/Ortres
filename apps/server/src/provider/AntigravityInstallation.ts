@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental digest or free-space query.
 import { expandHomePath } from "@ortres/provider-core/server/pathExpansion";
 import * as ModelManifest from "./ModelManifest.ts";
+import { ortresdOwnsInstalls } from "../ortresd/OrtresdInstallOwner.ts";
 import { cliArchiveTarCommand } from "@ortres/shared/cliRelease";
 import { compareSemverVersions } from "@ortres/shared/semver";
 import {
@@ -119,6 +120,13 @@ interface AntigravityInstallationService {
   readonly state: Effect.Effect<ProviderInstallState>;
   readonly changes: Stream.Stream<ProviderInstallState>;
   readonly checkForUpdate: Effect.Effect<void>;
+  /**
+   * Runs `use` with the keys of the leased runtimes while no lease can be taken, for ortresd
+   * to replace or delete the managed one.
+   */
+  readonly whileHeld: <A, E, R>(
+    use: (leased: ReadonlyArray<string>) => Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E, R>;
   readonly remove: (
     protectedBinaryPaths?: ReadonlyArray<string>,
   ) => Effect.Effect<void, AntigravityInstallationError>;
@@ -135,6 +143,7 @@ export class AntigravityInstallation extends Context.Service<
       const settings = yield* ServerSettings.ServerSettingsService;
       return yield* makeAntigravityInstallation({
         baseDir: config.baseDir,
+        ortresdOwnsInstalls: yield* ortresdOwnsInstalls,
         updateChecksEnabled: settings.getSettings.pipe(
           Effect.map((value) => value.enableProviderUpdateChecks),
           Effect.orElseSucceed(() => false),
@@ -148,6 +157,8 @@ export interface AntigravityInstallationOptions {
   readonly baseDir: string;
   readonly releaseAsset?: AntigravityCliReleaseAsset | null;
   readonly updateChecksEnabled?: Effect.Effect<boolean>;
+  /** ortresd installs and cleans up the managed runtime, so this server does neither on start. */
+  readonly ortresdOwnsInstalls?: boolean;
   readonly validate?: (
     executable: AntigravityExecutable,
     expectedVersion: string,
@@ -1512,7 +1523,14 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   );
 
   // A startup install prunes when it activates; pruning now could delete the release it is verifying.
-  if (!isRunning(yield* SubscriptionRef.get(state))) yield* pruneInactiveReleases;
+  if (!options.ortresdOwnsInstalls && !isRunning(yield* SubscriptionRef.get(state)))
+    yield* pruneInactiveReleases;
+
+  const whileHeld = Effect.fn("AntigravityInstallation.whileHeld")(function* <A, E, R>(
+    use: (leased: ReadonlyArray<string>) => Effect.Effect<A, E, R>,
+  ) {
+    return yield* gate.withPermit(Effect.suspend(() => use([...leases.keys()])));
+  });
 
   return AntigravityInstallation.of({
     managedDirectory,
@@ -1524,6 +1542,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     state: SubscriptionRef.get(state),
     changes: SubscriptionRef.changes(state),
     checkForUpdate: refreshRelease().pipe(Effect.ignore),
+    whileHeld,
     remove,
   });
 });

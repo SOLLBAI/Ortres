@@ -59,6 +59,7 @@ import { BUNDLED_CLAUDE_MODEL_CATALOG } from "./ClaudeModelCatalog.ts";
 import { checkClaudeProviderStatus } from "./ClaudeProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
@@ -2735,7 +2736,9 @@ it.layer(
             auth: { status: "authenticated" },
             checkedAt: "2026-10-30T00:00:00.000Z",
             version: "1.0.0",
-            models: [{ slug: "gemini-3-pro", name: "Gemini 3 Pro", isCustom: false, capabilities: null }],
+            models: [
+              { slug: "gemini-3-pro", name: "Gemini 3 Pro", isCustom: false, capabilities: null },
+            ],
             slashCommands: [],
             skills: [],
           });
@@ -2761,7 +2764,12 @@ it.layer(
                   ...(yield* Ref.get(snapshotRef)),
                   checkedAt: "2026-10-30T00:01:00.000Z",
                   models: [
-                    { slug: "gemini-3.1-pro", name: "Gemini 3.1 Pro", isCustom: false, capabilities: null },
+                    {
+                      slug: "gemini-3.1-pro",
+                      name: "Gemini 3.1 Pro",
+                      isCustom: false,
+                      capabilities: null,
+                    },
                   ],
                 };
                 yield* Ref.set(snapshotRef, next);
@@ -4576,6 +4584,7 @@ it.layer(
             ),
           ),
           Layer.provideMerge(AntigravityInstallation.AntigravityInstallation.layer),
+          Layer.provideMerge(ManagedPolicy.layerTest()),
           Layer.provideMerge(
             Layer.succeed(ServerSettingsModule.ServerSettingsService, serverSettings),
           ),
@@ -4702,6 +4711,7 @@ it.layer(
             ),
           ),
           Layer.provideMerge(AntigravityInstallation.AntigravityInstallation.layer),
+          Layer.provideMerge(ManagedPolicy.layerTest()),
           Layer.provideMerge(
             Layer.succeed(ServerSettingsModule.ServerSettingsService, serverSettings),
           ),
@@ -4819,6 +4829,7 @@ it.layer(
           Layer.provideMerge(
             ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-registry-" }),
           ),
+          Layer.provideMerge(ManagedPolicy.layerTest()),
           Layer.provideMerge(layerTestHttpClient),
           Layer.provideMerge(
             Layer.succeed(
