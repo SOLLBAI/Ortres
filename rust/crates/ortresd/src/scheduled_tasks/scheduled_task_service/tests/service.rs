@@ -1294,7 +1294,7 @@ async fn a_defect_while_preparing_a_window_drops_it_instead_of_blocking_the_task
     .await;
     let task = service
         .upsert(input(json!({"schedule": {"type": "webhook", "dedupe": {
-            "coalesceKey": "{{method}}", "coalesceWindowSeconds": 10}}})))
+            "coalesceKey": "{{request}}", "coalesceWindowSeconds": 10}}})))
         .await
         .unwrap();
     service
