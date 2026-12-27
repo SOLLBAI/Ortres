@@ -1,0 +1,12 @@
+[
+  {
+    "name": "create.disabled",
+    "method": "guestShare.create",
+    "payload": { "threadId": "thread-1" }
+  },
+  {
+    "name": "create.noConnect",
+    "method": "guestShare.create",
+    "payload": { "threadId": "thread-1" }
+  }
+]

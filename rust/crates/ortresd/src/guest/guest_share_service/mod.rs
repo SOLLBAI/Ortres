@@ -17,7 +17,6 @@ use ortres_orchestration::command_output_hub::CommandOutputHub;
 use ortres_orchestration::guest_share_decider::{GUEST_FAILURE, failure};
 use ortres_orchestration::orchestrator::{OrchestratorError, OrchestratorV2};
 use ortres_orchestration::provider_session_manager::ProviderSessionClock;
-use ortres_store::thread_records::ProjectionRecordFilter;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -27,6 +26,7 @@ use crate::iso;
 use crate::payload_signer::{self, PayloadSigner};
 use crate::provider::document_text::DocumentText;
 use crate::text_generation::text_generators::GetSettings;
+pub use access::sign_invite;
 use access::{Access, TokenKind};
 use sent_replies::SentReplies;
 
@@ -174,6 +174,58 @@ pub struct GuestShareInputs {
     pub attachments_dir: String,
 }
 
+/// What making a share asks of the server, wherever the command is written.
+pub trait ShareHost: Send + Sync {
+    fn sharing(&self) -> BoxFuture<'_, bool>;
+    fn hostname(&self) -> BoxFuture<'_, Option<String>>;
+    /// Epoch milliseconds.
+    fn now_millis(&self) -> i64;
+    /// `false` is a refused command.
+    fn open_share<'a>(&'a self, command: &'a Value) -> BoxFuture<'a, bool>;
+    /// The stored thread record.
+    fn thread_record<'a>(&'a self, thread_id: &'a str) -> BoxFuture<'a, Option<Value>>;
+    /// `<shareId>.<signature>`.
+    fn invite(&self, share_id: &str) -> Option<String>;
+}
+
+/// `GuestShareService.create`.
+pub async fn create_share(
+    server: &impl ShareHost,
+    thread_id: &str,
+) -> Result<GuestShareCreateResult, GuestShareCreateError> {
+    if !server.sharing().await {
+        return Err(GuestShareCreateError::Disabled);
+    }
+    let host = server.hostname().await;
+    let host = host.ok_or(GuestShareCreateError::ConnectUnavailable)?;
+    let mut id = [0; SHARE_ID_BYTES];
+    getrandom::fill(&mut id).map_err(|_| GuestShareCreateError::ReadFailed)?;
+    let share_id = base64_url_encode(id);
+    let expires_at = iso::format((server.now_millis() + GUEST_SHARE_TTL_MS) as f64);
+    let open = json!({
+        "type": "thread.guest-share.open",
+        "commandId": command_id("open"),
+        "threadId": thread_id,
+        "shareId": share_id,
+        "host": host,
+        "expiresAt": expires_at.ok_or(GuestShareCreateError::ReadFailed)?,
+    });
+    if !server.open_share(&open).await {
+        return Err(GuestShareCreateError::ThreadUnavailable);
+    }
+    let thread = server.thread_record(thread_id).await;
+    let mut thread = thread.ok_or(GuestShareCreateError::ReadFailed)?;
+    if thread["guestShare"]["id"] != share_id.as_str() {
+        return Err(GuestShareCreateError::Changed);
+    }
+    let credential = server.invite(&share_id);
+    let credential = credential.ok_or(GuestShareCreateError::ReadFailed)?;
+    Ok(GuestShareCreateResult {
+        url: format!("https://{host}/guest#{credential}"),
+        share: thread["guestShare"].take(),
+    })
+}
+
 /// The signer of every guest token, keyed by its own server secret.
 pub fn guest_share_signer(
     get_or_create_random: impl Fn(&str, usize) -> Result<Vec<u8>, SecretStoreError>
@@ -221,44 +273,7 @@ impl GuestShareService {
         &self,
         thread_id: &str,
     ) -> Result<GuestShareCreateResult, GuestShareCreateError> {
-        let access = &self.access;
-        if !access.sharing_enabled().await {
-            return Err(GuestShareCreateError::Disabled);
-        }
-        let host = (access.connect_hostname)().await;
-        let host = host.ok_or(GuestShareCreateError::ConnectUnavailable)?;
-        let mut id = [0; SHARE_ID_BYTES];
-        getrandom::fill(&mut id).map_err(|_| GuestShareCreateError::ReadFailed)?;
-        let share_id = base64_url_encode(id);
-        let expires_at = iso::format((access.clock.now() + GUEST_SHARE_TTL_MS) as f64);
-        let open = json!({
-            "type": "thread.guest-share.open",
-            "commandId": command_id("open"),
-            "threadId": thread_id,
-            "shareId": share_id,
-            "host": host,
-            "expiresAt": expires_at.ok_or(GuestShareCreateError::ReadFailed)?,
-        });
-        let opened = access.orchestrator.dispatch(&open).await;
-        opened.map_err(|_| GuestShareCreateError::ThreadUnavailable)?;
-        let records = access.orchestrator.get_thread_records(
-            thread_id,
-            &[],
-            ProjectionRecordFilter::default(),
-        );
-        let mut thread = records
-            .await
-            .map_err(|_| GuestShareCreateError::ReadFailed)?
-            .thread;
-        if thread["guestShare"]["id"] != share_id.as_str() {
-            return Err(GuestShareCreateError::Changed);
-        }
-        let credential = access.sign_invite(&share_id);
-        let credential = credential.map_err(|_| GuestShareCreateError::ReadFailed)?;
-        Ok(GuestShareCreateResult {
-            url: format!("https://{host}/guest#{credential}"),
-            share: thread["guestShare"].take(),
-        })
+        create_share(&*self.access, thread_id).await
     }
 
     /// `redeem`: spends an invite and returns the session for the guest's cookie. `name` is a
