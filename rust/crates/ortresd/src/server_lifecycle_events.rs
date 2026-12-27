@@ -5,7 +5,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use futures::Stream;
+use futures::{Stream, StreamExt};
 use serde_json::Value;
 use tokio::sync::{broadcast, watch};
 
@@ -83,6 +83,24 @@ impl ServerLifecycleEvents {
         })
     }
 
+    /// What `subscribeServerLifecycle` sends: the latest event of each type in one chunk, then
+    /// each later event.
+    pub fn subscribe(&self) -> impl Stream<Item = Vec<Value>> + Send + 'static {
+        // Subscribe before reading the snapshot so no publish can fall between them.
+        let live = self.stream();
+        let SnapshotState {
+            sequence: read_up_to,
+            mut events,
+        } = self.snapshot();
+        let sequence = |event: &Value| event.get("sequence").and_then(Value::as_u64);
+        events.sort_by_key(sequence);
+        let initial = (!events.is_empty()).then_some(events);
+        let live = live
+            .filter(move |event| std::future::ready(sequence(event) > Some(read_up_to)))
+            .map(|event| vec![event]);
+        futures::stream::iter(initial).chain(live)
+    }
+
     /// Completes once the first ready event is published.
     pub async fn await_ready(&self) {
         let mut ready = self.ready.subscribe();
@@ -113,6 +131,7 @@ pub fn layer() -> ServerLifecycleEvents {
 }
 
 #[cfg(test)]
+#[allow(clippy::panic)]
 mod tests {
     use std::time::Duration;
 
@@ -193,6 +212,47 @@ mod tests {
         assert_eq!(received_first, first);
         assert_eq!(received_second, second);
         assert_eq!(early["sequence"], json!(1));
+    }
+
+    async fn next_chunks(
+        stream: &mut (impl Stream<Item = Vec<Value>> + Unpin),
+        count: usize,
+    ) -> Vec<Value> {
+        let read = stream.take(count).map(Value::Array).collect::<Vec<_>>();
+        match tokio::time::timeout(Duration::from_secs(1), read).await {
+            Ok(chunks) => chunks,
+            Err(_) => panic!("expected {count} chunks"),
+        }
+    }
+
+    #[tokio::test]
+    async fn subscribers_get_the_chunks_node_sends() -> Result<(), String> {
+        let recorded = include_str!("../../../fixtures/golden/subscribeServerLifecycle/node.json");
+        let recorded: Value = serde_json::from_str(recorded).map_err(|e| e.to_string())?;
+        let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+        let input = |event: &Value| {
+            let mut event = event.clone();
+            if let Some(event) = event.as_object_mut() {
+                event.shift_remove("sequence");
+            }
+            event
+        };
+        let (early, late) = (list(&recorded["early"]), list(&recorded["late"]));
+        let service = layer();
+        for event in list(&early[0]) {
+            service.publish(input(&event));
+        }
+        let mut first = Box::pin(service.subscribe());
+        assert_eq!(next_chunks(&mut first, 1).await, early[..1]);
+        for event in list(&recorded["published"]) {
+            service.publish(event);
+        }
+        assert_eq!(next_chunks(&mut first, early.len() - 1).await, early[1..]);
+        let mut second = Box::pin(service.subscribe());
+        assert_eq!(next_chunks(&mut second, late.len()).await, late);
+        let more = service.publish(event("welcome"));
+        assert_eq!(next_chunks(&mut second, 1).await, [json!([more])]);
+        Ok(())
     }
 
     #[tokio::test]

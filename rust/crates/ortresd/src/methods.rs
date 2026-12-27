@@ -1175,6 +1175,10 @@ pub fn router(
     let family_db = db.clone();
     let archived_scopes = scopes.clone();
     let archived_db = db.clone();
+    let archived_identities = state.source_control.as_ref().map(|services| {
+        Arc::clone(&services.repository_identities)
+            as Arc<dyn crate::project::project_enrichment_service::RepositoryIdentityResolver>
+    });
     let older_scopes = scopes.clone();
     let older_db = db.clone();
     let native_child_scopes = scopes.clone();
@@ -1289,27 +1293,7 @@ pub fn router(
             if let Err(failure) = require_scope(&lifecycle_scopes, "orchestration:read") {
                 return futures::stream::once(async { Err(failure) }).boxed();
             }
-            // Subscribe before reading the snapshot so no publish can fall between them.
-            let live = lifecycle.stream();
-            let snapshot = lifecycle.snapshot();
-            let mut events = snapshot.events;
-            events.sort_by_key(|event| {
-                event
-                    .get("sequence")
-                    .and_then(Value::as_u64)
-                    .unwrap_or_default()
-            });
-            let snapshot_sequence = snapshot.sequence;
-            let initial = futures::stream::iter(events.into_iter().map(|event| Ok(vec![event])));
-            let live = live
-                .filter(move |event| {
-                    let sequence = event.get("sequence").and_then(Value::as_u64);
-                    futures::future::ready(
-                        sequence.is_some_and(|sequence| sequence > snapshot_sequence),
-                    )
-                })
-                .map(|event| Ok(vec![event]));
-            initial.chain(live).boxed()
+            lifecycle.subscribe().map(Ok).boxed()
         })
         .stream(SUBSCRIBE_VCS_STATUS, move |payload, _| {
             if let Err(failure) = require_scope(&status_scopes, "orchestration:read") {
@@ -1640,9 +1624,14 @@ pub fn router(
         .unary(GET_ARCHIVED_SHELL_SNAPSHOT, move |_payload, _| {
             let scopes = archived_scopes.clone();
             let db = archived_db.clone();
+            let identities = archived_identities.clone();
             async move {
                 require_scope(&scopes, "orchestration:read")?;
-                read_store(db, crate::shell_snapshot_rpcs::archived_shell_snapshot).await
+                let answer =
+                    read_store(db, crate::shell_snapshot_rpcs::archived_shell_snapshot).await?;
+                crate::shell_snapshot_rpcs::add_repository_identities(answer, identities)
+                    .await
+                    .ok_or_else(unsupported)
             }
             .boxed()
         })
@@ -3857,6 +3846,14 @@ mod tests {
             &session
         ));
         assert!(!is_local(&request(GET_THREAD_FAMILY, json!({})), &session));
+        assert!(is_local(
+            &request(SUBSCRIBE_SERVER_LIFECYCLE, json!({})),
+            &session
+        ));
+        assert!(!is_local(
+            &request(SUBSCRIBE_SERVER_LIFECYCLE, json!(null)),
+            &session
+        ));
         assert!(is_local(
             &request(GET_ARCHIVED_SHELL_SNAPSHOT, json!({})),
             &session

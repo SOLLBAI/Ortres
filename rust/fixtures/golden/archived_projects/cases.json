@@ -1,0 +1,41 @@
+{
+  "repositories": [
+    {
+      "folder": "github",
+      "git": true,
+      "remotes": [["origin", "git@github.com:example/One.git"]],
+      "folders": ["packages"]
+    },
+    {
+      "folder": "fork",
+      "git": true,
+      "remotes": [
+        ["origin", "https://user:secret@gitlab.com/someone/tool.git"],
+        ["upstream", "https://gitlab.com/group/sub/tool.git"]
+      ]
+    },
+    { "folder": "local", "git": true, "remotes": [] },
+    { "folder": "plain", "git": false }
+  ],
+  "projects": [
+    {
+      "projectId": "github",
+      "title": "GitHub",
+      "folder": "github",
+      "update": {
+        "defaultModelSelection": {
+          "instanceId": "codex",
+          "model": "gpt-5",
+          "options": [
+            { "id": "reasoningEffort", "value": "high" },
+            { "id": "fastMode", "value": true }
+          ]
+        }
+      }
+    },
+    { "projectId": "inside", "title": "Folder of a repository", "folder": "github/packages" },
+    { "projectId": "fork", "title": "Fork", "folder": "fork" },
+    { "projectId": "local", "title": "No remote", "folder": "local" },
+    { "projectId": "plain", "title": "No repository", "folder": "plain" }
+  ]
+}

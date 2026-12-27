@@ -65,6 +65,7 @@ const handlers = OrtresdInternal.OrtresdInternalRpcs.toLayer({
   "internal.vcs.refreshLocalStatus": () => Effect.die({ _tag: "OrtresdDefer" }),
   "internal.vcs.refreshPullRequestStatus": () => Effect.die({ _tag: "OrtresdDefer" }),
   "internal.vcs.refreshAfterCheckout": () => Effect.die({ _tag: "OrtresdDefer" }),
+  "internal.projects.forgetRepositoryIdentities": () => Effect.succeed(null),
   "internal.lifecycle.publish": () => Effect.succeed(null),
   "internal.vcs.nodeRequests": () => Stream.never,
   "internal.vcs.answer": () => Effect.succeed(null),

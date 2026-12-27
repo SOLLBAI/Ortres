@@ -42,12 +42,30 @@ fn parse_nullable_json_object_exact_keys(
     }
 }
 
+/// The options Node's codec keeps as they are; it rewrites the older object form.
+fn is_valid_model_options_json(options: &Value) -> bool {
+    options.as_array().is_some_and(|options| {
+        options.iter().all(|option| {
+            option.as_object().is_some_and(|option| {
+                option.keys().eq(["id", "value"])
+                    && option["id"].as_str().is_some_and(is_untrimmed)
+                    && (option["value"].is_boolean()
+                        || option["value"].as_str().is_some_and(is_untrimmed))
+            })
+        })
+    })
+}
+
 fn is_valid_model_selection_json(v: &Value) -> bool {
     let obj = match v.as_object() {
         Some(o) => o,
         None => return false,
     };
-    if obj.len() != 2 {
+    let options = obj.get("options");
+    if options.is_some_and(|options| !is_valid_model_options_json(options)) {
+        return false;
+    }
+    if obj.len() != 2 + usize::from(options.is_some()) {
         return false;
     }
     let mut iter = obj.iter();

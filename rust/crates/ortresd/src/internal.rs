@@ -51,6 +51,7 @@ const REFRESH_STATUS: &str = "internal.vcs.refreshStatus";
 const REFRESH_LOCAL_STATUS: &str = "internal.vcs.refreshLocalStatus";
 const REFRESH_PULL_REQUEST_STATUS: &str = "internal.vcs.refreshPullRequestStatus";
 const REFRESH_AFTER_CHECKOUT: &str = "internal.vcs.refreshAfterCheckout";
+const FORGET_REPOSITORY_IDENTITIES: &str = "internal.projects.forgetRepositoryIdentities";
 const NODE_REQUESTS: &str = "internal.vcs.nodeRequests";
 const ANSWER: &str = "internal.vcs.answer";
 const LIFECYCLE_PUBLISH: &str = "internal.lifecycle.publish";
@@ -323,6 +324,7 @@ fn router(
     use crate::vcs_status::owner;
     let lifecycle_publish = lifecycle;
     let detailed_vcs = vcs.clone();
+    let identities_vcs = vcs.clone();
     let changes_vcs = vcs.clone();
     let status_vcs = vcs.clone();
     let refresh_vcs = vcs.clone();
@@ -604,6 +606,12 @@ fn router(
                     .map(|()| Value::Null)
             }),
         )
+        .unary(FORGET_REPOSITORY_IDENTITIES, move |payload, _| {
+            for root in payload["workspaceRoots"].as_array().into_iter().flatten() {
+                identities_vcs.forget_repository_identity(root.as_str().unwrap_or_default());
+            }
+            future::ready(Ok(Value::Null)).boxed()
+        })
         .stream(NODE_REQUESTS, move |_, _| node.subscribe())
         .unary(ANSWER, move |payload, _| {
             let id = payload.get("id").and_then(Value::as_u64);

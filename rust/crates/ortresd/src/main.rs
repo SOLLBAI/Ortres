@@ -962,7 +962,10 @@ async fn serve(
     let source_control = match (&listen.git_command, listen.managed_policy) {
         (Some(git), false) => {
             match Box::pin(source_control_services(listen, git.clone(), &vcs)).await {
-                Ok(services) => Some(Arc::new(services)),
+                Ok(services) => {
+                    vcs.set_repository_identities(Arc::clone(&services.repository_identities));
+                    Some(Arc::new(services))
+                }
                 Err(error) => {
                     eprintln!("Source control stays with the Node server: {error:#}");
                     None
