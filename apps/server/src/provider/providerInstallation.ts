@@ -31,6 +31,13 @@ const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
 const decodeCodexSettings = Schema.decodeUnknownEffect(CodexSettings);
 const decodeAntigravitySettings = Schema.decodeUnknownEffect(AntigravitySettings);
 
+export interface ProviderInstallPlan {
+  readonly driver: ProviderDriverKind;
+  /** Executables a removal must not delete; only filled for `remove-install`. */
+  readonly protectedPaths: ReadonlyArray<string>;
+  readonly updateChecks: boolean;
+}
+
 export class ProviderInstallation extends Context.Service<
   ProviderInstallation,
   {
@@ -46,6 +53,16 @@ export class ProviderInstallation extends Context.Service<
     readonly remove: (
       input: ProviderSetupInput,
     ) => Effect.Effect<ProviderInstallState, ProviderSetupError>;
+    /** The checks of one install method, for ortresd, which runs the method itself. */
+    readonly plan: (
+      instanceId: ProviderInstanceId,
+      operation: "install" | "cancel-install" | "observe-install" | "remove-install",
+    ) => Effect.Effect<ProviderInstallPlan, ProviderSetupError>;
+    /** Takes up a change ortresd made to the managed runtime on disk. */
+    readonly changed: (
+      driver: ProviderDriverKind,
+      installed: boolean,
+    ) => Effect.Effect<void, ProviderSetupError>;
   }
 >()("ortres/provider/providerInstallation") {}
 
@@ -214,13 +231,10 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       ),
     );
 
-  const remove = Effect.fn("ProviderInstallation.remove")(function* (input: ProviderSetupInput) {
-    const { installation, driver } = yield* requireInstance(
-      input.instanceId,
-      "remove-install",
-      true,
-    );
-    const entries = yield* readEntries(input.instanceId, "remove-install");
+  const protectedBinaryPaths = Effect.fn("ProviderInstallation.protectedBinaryPaths")(function* (
+    instanceId: ProviderInstanceId,
+  ) {
+    const entries = yield* readEntries(instanceId, "remove-install");
     const protectedPaths = yield* Effect.forEach(
       Object.values(entries),
       Effect.fnUntraced(function* (entry) {
@@ -237,19 +251,67 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         return resolved === null ? [binaryPath] : [binaryPath, resolved];
       }),
     );
-    yield* installation
-      .remove(protectedPaths.flat())
-      .pipe(Effect.mapError(failure(input.instanceId)));
-    const allInstances = yield* instances.listInstances;
-    yield* Effect.forEach(
-      allInstances.filter((instance) => instance.driverKind === driver),
-      (instance) => providers.refreshInstance(instance.instanceId),
-      { discard: true },
+    return protectedPaths.flat();
+  });
+
+  const refreshDriverInstances = Effect.fn("ProviderInstallation.refreshDriverInstances")(
+    function* (driver: ProviderDriverKind) {
+      const matching = (yield* instances.listInstances).filter(
+        (instance) => instance.driverKind === driver,
+      );
+      yield* Effect.forEach(
+        matching,
+        (instance) => providers.refreshInstance(instance.instanceId),
+        {
+          discard: true,
+        },
+      );
+      return matching;
+    },
+  );
+
+  const plan = Effect.fn("ProviderInstallation.plan")(function* (
+    instanceId: ProviderInstanceId,
+    operation: "install" | "cancel-install" | "observe-install" | "remove-install",
+  ) {
+    const { driver } = yield* requireInstance(
+      instanceId,
+      operation,
+      operation === "install" || operation === "remove-install",
     );
+    return {
+      driver,
+      protectedPaths: operation === "remove-install" ? yield* protectedBinaryPaths(instanceId) : [],
+      updateChecks: yield* settings.getSettings.pipe(
+        Effect.map((current) => current.enableProviderUpdateChecks),
+        Effect.orElseSucceed(() => false),
+      ),
+    };
+  });
+
+  const changed = Effect.fn("ProviderInstallation.changed")(function* (
+    driver: ProviderDriverKind,
+    installed: boolean,
+  ) {
+    const [first] = yield* refreshDriverInstances(driver);
+    if (installed && driver === ANTIGRAVITY && first !== undefined) {
+      yield* checkManagedRuntimeInstances(first.instanceId);
+    }
+  });
+
+  const remove = Effect.fn("ProviderInstallation.remove")(function* (input: ProviderSetupInput) {
+    const { installation, driver } = yield* requireInstance(
+      input.instanceId,
+      "remove-install",
+      true,
+    );
+    const protectedPaths = yield* protectedBinaryPaths(input.instanceId);
+    yield* installation.remove(protectedPaths).pipe(Effect.mapError(failure(input.instanceId)));
+    yield* refreshDriverInstances(driver);
     return yield* installation.state;
   });
 
-  return { start, cancel, subscribe, remove };
+  return { start, cancel, subscribe, remove, plan, changed };
 });
 
 export const layer = Layer.effect(ProviderInstallation, make());

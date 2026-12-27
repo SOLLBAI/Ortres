@@ -328,4 +328,37 @@ describe("provider installation routing", () => {
       assert.deepEqual(harness.calls, ["remove", "refresh"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.effect.each([
+    { kind: driver, operation: "install", config: { binaryPath: "/external/agy" } },
+    { kind: driver, operation: "remove-install", config: { binaryPath: "/external/agy" } },
+    { kind: ProviderDriverKind.make("codex"), operation: "cancel-install", config: {} },
+    { kind: ProviderDriverKind.make("claudeAgent"), operation: "observe-install", config: {} },
+  ] as const)("refuses ortresd's plan for $kind $operation", ({ kind, operation, config }) =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        instance: instance(kind),
+        settings: { providerInstances: { [instanceId]: { driver: kind, config } } },
+      });
+      const refused = yield* Effect.flip(harness.router.plan(instanceId, operation));
+      assert.strictEqual(refused.operation, operation);
+      assert.deepEqual(harness.calls, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("plans a cancel of an instance that uses a custom executable", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        settings: {
+          enableProviderUpdateChecks: false,
+          providerInstances: { [instanceId]: { driver, config: { binaryPath: "/external/agy" } } },
+        },
+      });
+      assert.deepStrictEqual(yield* harness.router.plan(instanceId, "cancel-install"), {
+        driver,
+        protectedPaths: [],
+        updateChecks: false,
+      });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });
