@@ -89,8 +89,40 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// `new Date(millis).toISOString()`, of every instant a `Date` holds: years outside 0000-9999
+/// take a sign and six digits. `None` is what a `Date` refuses.
 fn format_iso(millis: i64) -> Option<String> {
-    crate::iso::format(millis as f64)
+    if millis.unsigned_abs() > 8_640_000_000_000_000 {
+        return None;
+    }
+    let of_day = millis.rem_euclid(86_400_000);
+    // Howard Hinnant's `civil_from_days`.
+    let days = millis.div_euclid(86_400_000) + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let from_march = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * from_march + 2) / 5 + 1;
+    let month = if from_march < 10 {
+        from_march + 3
+    } else {
+        from_march - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    let year = if (0..=9999).contains(&year) {
+        format!("{year:04}")
+    } else {
+        format!("{year:+07}")
+    };
+    Some(format!(
+        "{year}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        of_day / 3_600_000,
+        of_day / 60_000 % 60,
+        of_day / 1_000 % 60,
+        of_day % 1_000
+    ))
 }
 
 struct Inner {
@@ -216,7 +248,15 @@ impl Inner {
         })?;
         Ok(ScheduledTaskList {
             tasks,
-            time_zone: self.services.time_zone.iana_name().map(str::to_owned),
+            // Always sent, as Node does. jiff has no name for a zone from a POSIX `TZ` string, a
+            // fixed offset or an unreadable `/etc/localtime`.
+            time_zone: Some(
+                self.services
+                    .time_zone
+                    .iana_name()
+                    .unwrap_or("Etc/Unknown")
+                    .to_owned(),
+            ),
         })
     }
 

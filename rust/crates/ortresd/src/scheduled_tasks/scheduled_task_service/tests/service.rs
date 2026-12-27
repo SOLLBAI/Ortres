@@ -8,6 +8,7 @@ use ortres_orchestration::thread_management_service::ThreadManagementFailure;
 use ortres_shared::date_parse::date_parse;
 
 use super::super::inputs::send_failure;
+use super::super::run::Trigger;
 use super::super::store;
 use super::*;
 
@@ -1140,4 +1141,28 @@ async fn checks_a_tasks_destination_thread_only_when_the_destination_changes() {
     );
     let saved = service.upsert(save(destination)).await.unwrap();
     assert_eq!(saved.thread_id.as_deref(), Some(destination));
+}
+
+#[tokio::test]
+async fn a_run_interrupted_right_after_it_reserves_the_task_does_not_block_the_next_run() {
+    let world = World::new();
+    let service = world.service().await;
+    let task = service
+        .upsert(input(every_minute(
+            "task:interrupted-reservation",
+            json!({}),
+        )))
+        .await
+        .unwrap();
+    let gate = Arc::new(Semaphore::new(0));
+    *world.threads.launch_gate.lock().unwrap() = Some(Arc::clone(&gate));
+
+    // Polled until it first waits, then dropped with the task reserved.
+    let first = Arc::clone(&service.inner).run_owned(task.clone(), Trigger::Manual, None);
+    assert!(first.now_or_never().is_none());
+
+    gate.add_permits(2);
+    let second = service.run_now(&task.id).await.unwrap();
+    assert!(second.thread_id.is_some());
+    service.settle().await;
 }

@@ -819,10 +819,9 @@ async fn dispatches_an_overdue_window_exactly_once_after_its_deadline_passed_whi
     assert_eq!(run_count(&again).await, 1);
 }
 
-// The TypeScript case also asserts that `renderWebhookPrompt` throws for `bad`; the Rust renderer
-// cannot fail, so only what the service does is checked.
+// TypeScript makes the render throw on a body nested 20,000 deep, which serde refuses to parse
+// instead. A stored request that cannot be read is the Rust window that cannot be prepared.
 #[tokio::test]
-#[ignore = "serde_json refuses the deep body, so the Rust renderer has no defect to remove"]
 async fn removes_a_window_with_a_render_defect_and_dispatches_the_tasks_next_window() {
     let world = World::new();
     let service = world.service().await;
@@ -843,9 +842,11 @@ async fn removes_a_window_with_a_render_defect_and_dispatches_the_tasks_next_win
             body,
         )
     };
-    let deep = format!("{{\"deep\":{}0{}}}", "[".repeat(20_000), "]".repeat(20_000));
-    let first = trigger(&service, request("bad-render", &deep)).await;
+    let first = trigger(&service, request("bad-render", r#"{"deep":"first"}"#)).await;
     assert_eq!(tag(&first), "accepted");
+    world
+        .execute("UPDATE scheduled_task_webhook_pending SET request_json = 'broken'")
+        .await;
     trigger(
         &service,
         request("good-render", r#"{"deep":"next window"}"#),

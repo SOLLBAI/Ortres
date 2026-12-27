@@ -1,9 +1,9 @@
 //! The webhook delivery log, and the claims a delivery that did not run gives back.
 
-use rusqlite::{Connection, params};
-use serde_json::{Map, Value};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Map, Value, json};
 
-use super::{Inner, ScheduledTaskError};
+use super::{Cause, Inner, ScheduledTaskError};
 use crate::scheduled_tasks::webhook_dedupe::release_webhook_replay;
 use crate::webhook_template::{WebhookRequest, redact_headers, redact_query};
 
@@ -16,7 +16,7 @@ pub(super) const PROMPT_TOO_LONG: &str = "The filled-in prompt is too long.";
 const RELAY_DELIVERY_PREFIX: &str = "delivery:relay:";
 
 /// `dedupeError`.
-pub(super) fn dedupe_error(cause: impl std::fmt::Display) -> ScheduledTaskError {
+pub(super) fn dedupe_error(cause: impl Cause) -> ScheduledTaskError {
     ScheduledTaskError::new("Could not persist webhook dedupe state.").cause(cause)
 }
 
@@ -274,11 +274,28 @@ impl Inner {
         id: &str,
         accept_any_outcome: bool,
     ) -> Result<Value, ScheduledTaskError> {
-        self.services
+        let rows = self
+            .services
             .sql
-            .read(|connection| crate::webhook_deliveries::list(connection, id, accept_any_outcome))
+            .read(|connection| {
+                connection
+                    .prepare(&format!(
+                        "{SELECT_DELIVERIES} WHERE task_id = ?1 ORDER BY received_at DESC, rowid DESC"
+                    ))?
+                    .query_map(params![id], |row| delivery_of(row, false))?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
             .await
-            .ok_or_else(|| ScheduledTaskError::new("Could not list webhook deliveries.").task(id))
+            .map_err(|cause| {
+                ScheduledTaskError::new("Could not list webhook deliveries.")
+                    .task(id)
+                    .cause(cause)
+            })?;
+        let deliveries: Vec<Value> = rows
+            .into_iter()
+            .filter(|delivery| accept_any_outcome || is_legacy(delivery))
+            .collect();
+        Ok(json!({ "deliveries": deliveries }))
     }
 
     /// `getWebhookDelivery`.
@@ -288,12 +305,97 @@ impl Inner {
         delivery_id: &str,
         accept_any_outcome: bool,
     ) -> Result<Value, ScheduledTaskError> {
-        self.services
+        let delivery = self
+            .services
             .sql
             .read(|connection| {
-                crate::webhook_deliveries::get(connection, id, delivery_id, accept_any_outcome)
+                connection
+                    .query_row(
+                        &format!("{SELECT_DELIVERIES} WHERE task_id = ?1 AND delivery_id = ?2"),
+                        params![id, delivery_id],
+                        |row| delivery_of(row, true),
+                    )
+                    .optional()
             })
             .await
-            .ok_or_else(|| ScheduledTaskError::new("Webhook delivery not found.").task(id))
+            .map_err(|cause| {
+                ScheduledTaskError::new("Could not load webhook delivery.")
+                    .task(id)
+                    .cause(cause)
+            })?;
+        match delivery {
+            Some(delivery) if accept_any_outcome || is_legacy(&delivery) => {
+                Ok(json!({ "delivery": delivery }))
+            }
+            _ => Err(ScheduledTaskError::new("Webhook delivery not found.").task(id)),
+        }
     }
+}
+
+const SELECT_DELIVERIES: &str = "SELECT d.*, EXISTS (SELECT 1 FROM scheduled_task_webhook_pending p
+          WHERE p.delivery_id = d.delivery_id AND p.state IN ('pending', 'dispatching')) AS pending_window
+        FROM scheduled_task_webhook_deliveries d";
+
+/// The outcomes clients that do not ask for any outcome can decode.
+fn is_legacy(delivery: &Value) -> bool {
+    matches!(
+        delivery["outcome"].as_str(),
+        Some(
+            "accepted"
+                | "dispatch_failed"
+                | "rejected_signature"
+                | "disabled"
+                | "rate_limited"
+                | "expired"
+        )
+    )
+}
+
+/// The stored headers in the order a JavaScript object keeps them: array indexes first, rising.
+fn delivery_headers(json: &str) -> Map<String, Value> {
+    let Ok(Value::Object(headers)) = serde_json::from_str::<Value>(json) else {
+        return Map::new();
+    };
+    if !headers.values().all(Value::is_string) {
+        return Map::new();
+    }
+    let index = |name: &str| {
+        name.parse::<u32>()
+            .ok()
+            .filter(|index| *index != u32::MAX && index.to_string() == name)
+    };
+    let mut entries: Vec<(String, Value)> = headers.into_iter().collect();
+    // Stable, so the names stay in the order they were stored.
+    entries.sort_by_key(|(name, _)| index(name).map_or((1, 0), |index| (0, index)));
+    entries.into_iter().collect()
+}
+
+/// `decodeDeliverySummary`, and with `detail` the rest of `ScheduledTaskWebhookDelivery`.
+fn delivery_of(row: &rusqlite::Row<'_>, detail: bool) -> rusqlite::Result<Value> {
+    let headers = delivery_headers(&row.get::<_, String>("headers_json")?);
+    let outcome: String = row.get("outcome")?;
+    let missing =
+        serde_json::from_str::<Vec<String>>(&row.get::<_, String>("missing_fields_json")?)
+            .unwrap_or_default();
+    let mut delivery = json!({
+        "id": row.get::<_, String>("delivery_id")?,
+        "taskId": row.get::<_, String>("task_id")?,
+        "receivedAt": row.get::<_, String>("received_at")?,
+        "method": row.get::<_, String>("method")?,
+        "contentType": headers.get("content-type"),
+        "bodyBytes": row.get::<_, i64>("body_bytes")?,
+        "outcome": outcome,
+        "signatureVerified": row.get::<_, i64>("signature_verified")? == 1,
+        "pendingWindow": outcome == "accepted" && row.get::<_, i64>("pending_window")? == 1,
+        "missingFields": missing,
+        "error": row.get::<_, Option<String>>("error")?,
+    });
+    if detail {
+        delivery["query"] = json!(row.get::<_, String>("query")?);
+        delivery["headers"] = Value::Object(headers);
+        delivery["body"] = json!(row.get::<_, String>("body")?);
+        delivery["bodyTruncated"] = json!(row.get::<_, i64>("body_truncated")? == 1);
+        delivery["renderedPrompt"] = json!(row.get::<_, Option<String>>("rendered_prompt")?);
+    }
+    Ok(delivery)
 }

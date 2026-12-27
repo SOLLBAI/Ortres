@@ -118,12 +118,11 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
 }
 
 /// `listDueTasks`.
-pub async fn list_due_tasks(sql: &SqlClient, now: i64) -> Result<Vec<ScheduledTask>, String> {
+pub async fn list_due_tasks(sql: &SqlClient, now: i64) -> rusqlite::Result<Vec<ScheduledTask>> {
     let now_iso = format_iso(now).unwrap_or_default();
     let rows = sql
         .read(|connection| store::due_rows(connection, &now_iso))
-        .await
-        .map_err(|error| error.to_string())?;
+        .await?;
     let mut tasks = Vec::new();
     for row in &rows {
         match store::decode_row(row, None) {
@@ -794,13 +793,12 @@ impl Inner {
                 })
                 .await
                 .map_err(|error| {
-                    let cause = match error {
-                        Recording::Decode(error) => error.message,
-                        Recording::Sql(cause) => cause.to_string(),
-                    };
-                    ScheduledTaskError::new("Could not start webhook run.")
-                        .task(&task.id)
-                        .cause(cause)
+                    let failed =
+                        ScheduledTaskError::new("Could not start webhook run.").task(&task.id);
+                    match error {
+                        Recording::Decode(error) => failed.cause(error),
+                        Recording::Sql(cause) => failed.cause(cause),
+                    }
                 })?;
             }
         }
@@ -861,7 +859,7 @@ impl Inner {
         })
     }
 
-    async fn run_owned(
+    pub(super) async fn run_owned(
         self: Arc<Self>,
         task: ScheduledTask,
         trigger: Trigger,
@@ -1021,7 +1019,7 @@ impl Inner {
                 )
             })
             .await
-            .map_err(|cause| could_not_list(cause.to_string()))?;
+            .map_err(could_not_list)?;
         // Compared as text like `list_due_tasks`: expanded years (`+011533-…`) sort first but
         // parse far ahead.
         let now_iso = format_iso(now).unwrap_or_default();

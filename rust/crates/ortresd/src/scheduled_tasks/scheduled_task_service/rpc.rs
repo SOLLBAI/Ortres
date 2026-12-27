@@ -38,7 +38,7 @@ fn failure(error: &ScheduledTaskError) -> Failure {
         encoded["taskId"] = json!(task_id);
     }
     if let Some(cause) = &error.cause {
-        encoded["cause"] = crate::nested_defect::defect(&json!(cause));
+        encoded["cause"] = cause.clone();
     }
     Failure::Fail(encoded)
 }

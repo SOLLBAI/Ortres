@@ -28,7 +28,8 @@ const PROJECT_TRACKED_FOLDERS_MAX: usize = 128;
 pub struct ScheduledTaskError {
     pub message: String,
     pub task_id: Option<String>,
-    pub cause: Option<String>,
+    /// The cause as `Schema.Defect` sends it.
+    pub cause: Option<Value>,
 }
 
 impl ScheduledTaskError {
@@ -47,11 +48,44 @@ impl ScheduledTaskError {
     }
 
     #[must_use]
-    pub fn cause(mut self, cause: impl fmt::Display) -> Self {
-        self.cause = Some(cause.to_string());
+    pub fn cause(mut self, cause: impl Cause) -> Self {
+        self.cause = Some(cause.defect());
         self
     }
 }
+
+/// What can be behind a [`ScheduledTaskError`], under the name Node's error has.
+pub trait Cause {
+    fn defect(self) -> Value;
+}
+
+impl Cause for rusqlite::Error {
+    fn defect(self) -> Value {
+        crate::nested_defect::sql_failure(&ortres_store::errors::sqlite_error_cause(&self))
+    }
+}
+
+impl Cause for ScheduledTaskError {
+    fn defect(self) -> Value {
+        match self.cause {
+            Some(cause) => {
+                crate::nested_defect::caused_by("ScheduledTaskError", &self.message, cause)
+            }
+            None => ortres_protocol::message::error_defect("ScheduledTaskError", &self.message),
+        }
+    }
+}
+
+macro_rules! plain_cause {
+    ($($kind:ty),+) => {
+        $(impl Cause for $kind {
+            fn defect(self) -> Value {
+                ortres_protocol::message::error_defect("Error", &self.to_string())
+            }
+        })+
+    };
+}
+plain_cause!(String, &str, serde_json::Error, getrandom::Error);
 
 impl fmt::Display for ScheduledTaskError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -247,6 +281,12 @@ fn optional<T>(
     }
 }
 
+/// `Schema.Int`: any spelling of a safe integer, so `6e4` and `60000.0` too.
+fn integer(value: &Value) -> Option<i64> {
+    let number = value.as_f64()?;
+    (number.fract() == 0.0 && number.abs() <= 9_007_199_254_740_991.0).then_some(number as i64)
+}
+
 /// `Schema.NullOr`.
 fn nullable<T>(value: &Value, read: impl FnOnce(&Value) -> Option<T>) -> Option<Option<T>> {
     if value.is_null() {
@@ -308,6 +348,13 @@ fn trimmed_text(text: &str) -> Option<String> {
 fn decode_workspace_strategy(value: &Value) -> Option<ThreadLaunchWorkspaceStrategy> {
     use ThreadLaunchWorkspaceStrategy as Strategy;
 
+    // The optional fields may be absent, never `null`.
+    if ["branch", "startFromOrigin", "repositories"]
+        .iter()
+        .any(|key| value.get(key).is_some_and(Value::is_null))
+    {
+        return None;
+    }
     let mut strategy: Strategy = serde_json::from_value(value.clone()).ok()?;
     match &mut strategy {
         Strategy::Root { branch } => trim_branch(branch)?,
@@ -409,9 +456,7 @@ fn decode_dedupe(value: &Value) -> Option<Value> {
         }
     }
     if let Some(window) = object.get("coalesceWindowSeconds") {
-        let window = window
-            .as_i64()
-            .filter(|seconds| (10..=3600).contains(seconds))?;
+        let window = integer(window).filter(|seconds| (10..=3600).contains(seconds))?;
         decoded.insert("coalesceWindowSeconds".to_owned(), Value::from(window));
     }
     Some(Value::Object(decoded))
@@ -474,9 +519,7 @@ fn decode_signature(value: &Value) -> Option<WebhookSignature> {
 }
 
 fn delivery_age(value: &Value) -> Option<i64> {
-    value
-        .as_i64()
-        .filter(|minutes| (1..=MAX_WEBHOOK_DELIVERY_AGE_MINUTES).contains(minutes))
+    integer(value).filter(|minutes| (1..=MAX_WEBHOOK_DELIVERY_AGE_MINUTES).contains(minutes))
 }
 
 /// `ScheduledTaskSchedule`.
@@ -484,7 +527,7 @@ pub fn decode_schedule(value: &Value) -> Option<ScheduledTaskSchedule> {
     let object = value.as_object()?;
     match object.get("type")?.as_str()? {
         "interval" => Some(ScheduledTaskSchedule::Interval {
-            every_ms: object.get("everyMs")?.as_i64().filter(|every| *every > 0)?,
+            every_ms: integer(object.get("everyMs")?).filter(|every| *every > 0)?,
         }),
         "fixed_time" => {
             let time_of_day = trimmed_non_empty(object.get("timeOfDay")?)?;
@@ -494,7 +537,7 @@ pub fn decode_schedule(value: &Value) -> Option<ScheduledTaskSchedule> {
                 weekdays: optional(object, "weekdays", |days| {
                     days.as_array()?
                         .iter()
-                        .map(|day| day.as_i64().filter(|day| (0..=6).contains(day)))
+                        .map(|day| integer(day).filter(|day| (0..=6).contains(day)))
                         .collect()
                 })?,
             })

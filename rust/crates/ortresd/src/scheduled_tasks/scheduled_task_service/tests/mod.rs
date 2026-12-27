@@ -286,6 +286,7 @@ pub(super) fn input(changes: Value) -> ScheduledTaskUpsertInput {
 }
 
 mod basics;
+mod contracts;
 mod interval;
 mod rpc;
 mod schedule;

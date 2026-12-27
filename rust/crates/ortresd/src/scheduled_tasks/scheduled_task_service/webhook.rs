@@ -1148,6 +1148,30 @@ impl Inner {
     }
 }
 
+#[cfg(test)]
+mod rate_tests {
+    use super::{RateSlot, RateWindows};
+
+    #[test]
+    fn a_valid_request_refunds_its_own_reservation_without_expiring_an_interleaved_rejection() {
+        let mut windows = RateWindows::default();
+        let RateSlot::Allowed(valid) = windows.take("task", 0, 1) else {
+            unreachable!("an empty window allows");
+        };
+        assert!(matches!(
+            windows.take("task", 30_000, 2),
+            RateSlot::Allowed(_)
+        ));
+        windows.give_back("task", valid);
+        // The valid reservation would have expired now; the rejection still counts.
+        for serial in 3..62 {
+            let slot = windows.take("task", 61_000, serial);
+            assert!(matches!(slot, RateSlot::Allowed(_)), "{serial}");
+        }
+        assert_eq!(windows.take("task", 61_000, 62), RateSlot::FirstRejected);
+    }
+}
+
 fn verified(signature: &WebhookSignature, arrival: &Arrival) -> bool {
     let Some(secret) = &arrival.secret else {
         return false;
