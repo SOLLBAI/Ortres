@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use std::time::Duration;
+
 use pretty_assertions::assert_eq;
 
 use super::*;
@@ -162,6 +164,39 @@ async fn an_approval_for_a_project_that_is_gone_is_kept_as_node_keeps_it() {
     };
     assert_eq!(answer.await, Err(failure(error)));
     assert_eq!(world.rows().len(), 1);
+}
+
+#[test]
+fn a_write_that_finds_the_database_locked_tells_the_error_node_tells() {
+    let world = World::new();
+    let approval = Approval {
+        kind: WorktreeLayoutCommandKind::Create,
+        command: Some("make".to_owned()),
+    };
+    let other = world.tables.node();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let connection = world.tables.node();
+    connection.busy_timeout(Duration::ZERO).unwrap();
+    let error = set(&connection, "p", &approval, "now").unwrap_err();
+    // Recorded from `TaskFolderError` encoded in Node, with another process in a transaction.
+    let message = "Failed to execute statement";
+    assert_eq!(
+        failure(error),
+        Failure::Fail(json!({
+            "_tag": "TaskFolderError",
+            "operation": "approve",
+            "detail": "Could not read the worktree layout command approvals.",
+            "cause": {
+                "name": "effect/sql/SqlError",
+                "message": message,
+                "cause": {
+                    "name": "effect/sql/SqlError/LockTimeoutError",
+                    "message": message,
+                    "cause": { "name": "Error", "message": "database is locked" },
+                },
+            },
+        }))
+    );
 }
 
 #[tokio::test]

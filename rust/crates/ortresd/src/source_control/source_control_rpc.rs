@@ -20,6 +20,7 @@ use crate::forge::source_control_core::server_driver::SourceControlDriverService
 use crate::forge::source_control_core::shared_definition::SourceControlDefinition;
 use crate::forge::source_control_github::server_driver as github;
 use crate::methods::{HandBack, hand_back, hand_back_because};
+use crate::nested_defect::git_command_error_message;
 use crate::node_calls::NodeCalls;
 use crate::project::project_clone_git::{ProcessRepositoryGit, TrackedCloneRepository};
 use crate::project::project_clone_node::{NodeProjectCloneHooks, Refresh};
@@ -142,8 +143,9 @@ fn encode<T: Serialize>(value: &T) -> Result<Value, Failure> {
         .map_err(|error| Failure::Die(json!({ "name": "Error", "message": error.to_string() })))
 }
 
-/// A cause as `Schema.Defect` sends an error: its name and message, never its fields.
-pub(crate) fn cause_defect(cause: &Value) -> Value {
+/// A cause as `Schema.Defect` sends an error: its name and message, never its fields. Node nests
+/// what caused it as well, which [`crate::nested_defect::defect`] does.
+fn cause_defect(cause: &Value) -> Value {
     // A failure that was told as text holds the error's JSON, or else an I/O error's message.
     let parsed = cause
         .as_str()
@@ -156,16 +158,7 @@ pub(crate) fn cause_defect(cause: &Value) -> Value {
     }
     match error["_tag"].as_str() {
         Some("GitCommandError") => {
-            let reason = error["reason"]
-                .as_str()
-                .map_or_else(String::new, |reason| format!(" ({reason})"));
-            let message = format!(
-                "Git command failed in {} ({}): {}{reason}",
-                field("operation"),
-                field("cwd"),
-                field("detail")
-            );
-            error_defect("GitCommandError", &message)
+            error_defect("GitCommandError", &git_command_error_message(error))
         }
         Some(tag) => error_defect(tag, field("detail")),
         // `SourceControlProviderError` is the one cause without a tag.

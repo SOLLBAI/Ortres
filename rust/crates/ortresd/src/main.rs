@@ -201,6 +201,7 @@ mod external_launcher;
 mod mcp_attachment_input;
 mod mcp_tools;
 mod methods;
+mod nested_defect;
 mod net;
 mod no_copy_on_write;
 pub(crate) use ortres_forge::node_calls;

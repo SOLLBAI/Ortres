@@ -19,8 +19,10 @@ use serde_json::{Value, json};
 use crate::layout_command_approvals::{
     TaskFolderError, WorktreeLayoutCommandKind, command_hash, failed,
 };
+use crate::nested_defect::sql_defect;
 use crate::owned_tables::{Caller, OwnedTables, Written, now_iso};
 use crate::project::project_service::blocking;
+use crate::project::project_service::defect::store_defect;
 use crate::workspace_paths::path_resolve;
 
 const COMMAND_MAX_LENGTH: usize = 4096;
@@ -77,7 +79,7 @@ impl ApproveLayoutCommandsInput {
 }
 
 fn sql_failed(cause: rusqlite::Error) -> TaskFolderError {
-    failed(Value::String(cause.to_string()))
+    failed(sql_defect(&cause))
 }
 
 fn failure(error: TaskFolderError) -> Failure {
@@ -127,9 +129,8 @@ fn workspace_root(connection: &Connection, project_id: &str) -> Result<String, T
         Ok(Some(project)) => Ok(project.workspace_root),
         Ok(None) => Err(error(format!("Project {project_id} was not found."), None)),
         Err(cause) => {
-            let cause = cause.to_string();
             let detail = format!("Could not read the project: {cause}");
-            Err(error(detail, Some(Value::String(cause))))
+            Err(error(detail, Some(store_defect(&cause))))
         }
     }
 }

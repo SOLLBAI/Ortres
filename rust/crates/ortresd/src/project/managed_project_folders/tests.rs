@@ -727,6 +727,100 @@ async fn a_scratch_project_that_cannot_be_made_fails_as_a_dispatch() {
     );
 }
 
+/// The `cause` of a dispatch that failed with `message`.
+fn dispatch_cause(answer: Result<Value, ortres_protocol::Failure>, message: &str) -> Value {
+    let Err(ortres_protocol::Failure::Fail(mut error)) = answer else {
+        panic!("{answer:?}");
+    };
+    let cause = error["cause"].take();
+    assert_eq!(
+        error,
+        json!({ "_tag": "OrchestrationDispatchCommandError", "message": message, "cause": null })
+    );
+    assert_eq!(cause["message"], message);
+    cause
+}
+
+#[tokio::test]
+async fn a_folder_that_cannot_be_made_is_told_with_the_systems_error_behind_it() {
+    let harness = harness(HarnessOptions::default());
+    let folders = &harness.folders;
+    let blocked = |folder: &str| {
+        std::fs::write(folder, "a file").unwrap();
+        let error = std::fs::create_dir_all(folder).unwrap_err();
+        json!({
+            "name": "PlatformError",
+            "message": format!("AlreadyExists: FileSystem.makeDirectory ({folder})"),
+            "cause": { "name": "Error", "message": error.to_string() },
+        })
+    };
+    let expected = blocked(&native(format!("{}/scratch", harness.base_dir)));
+    let message = "Failed to create the folder for threads without a project.";
+    let cause = dispatch_cause(rpc::ensure_scratch(folders).await, message);
+    assert_eq!(cause["name"], "ScratchFolderError");
+    assert_eq!(cause["cause"], expected);
+
+    let expected = blocked(folders.named_projects_root());
+    let message = "Failed to create the project folder.";
+    let created = rpc::create_new(folders, "Blocked".to_owned()).await;
+    let cause = dispatch_cause(created, message);
+    assert_eq!(cause["name"], "NamedProjectFolderError");
+    assert_eq!(cause["cause"], expected);
+}
+
+#[tokio::test]
+async fn a_project_that_cannot_be_made_is_told_with_the_errors_behind_it() {
+    let harness = harness(HarnessOptions {
+        event_sink: Some(|_| Arc::new(StoreUnavailable(None))),
+        ..Default::default()
+    });
+    let refused = |cause: &Value| {
+        let message = cause["cause"]["message"].as_str().unwrap();
+        let failed = "Project operation 'dispatch-project-command' failed for ";
+        assert!(message.starts_with(failed), "{message}");
+        assert_eq!(
+            cause["cause"],
+            json!({
+                "name": "ProjectOperationError",
+                "message": message,
+                "cause": {
+                    "name": "EventSinkWriteError",
+                    "message": "Failed to write 1 orchestration V2 event(s).",
+                    "cause": { "name": "Error", "message": "store unavailable" },
+                },
+            })
+        );
+    };
+    let message = "Failed to create the project for threads without a project.";
+    let cause = dispatch_cause(rpc::ensure_scratch(&harness.folders).await, message);
+    assert_eq!(cause["name"], "ScratchProjectError");
+    refused(&cause);
+
+    let created = rpc::create_new(&harness.folders, "Refused".to_owned()).await;
+    let cause = dispatch_cause(created, "Failed to create the project.");
+    assert_eq!(cause["name"], "NamedProjectCreateError");
+    refused(&cause);
+}
+
+#[tokio::test]
+async fn a_git_that_cannot_start_is_told_with_the_errors_behind_it() {
+    let harness = harness(HarnessOptions {
+        git: Some(Arc::new(RealGit {
+            program: "/nonexistent/git",
+            env: Vec::new(),
+        })),
+        ..Default::default()
+    });
+    let created = rpc::create_new(&harness.folders, "No git".to_owned()).await;
+    let message = "Git isn't installed on this machine. Install Git to create a project.";
+    let cause = dispatch_cause(created, message);
+    assert_eq!(cause["name"], "NamedProjectFolderError");
+    assert_eq!(cause["cause"]["name"], "GitCommandError");
+    assert_eq!(cause["cause"]["cause"]["name"], "PlatformError");
+    let told = cause["cause"]["message"].as_str().unwrap();
+    assert!(told.starts_with("Git command failed in "), "{told}");
+}
+
 #[test]
 fn a_new_projects_name_is_trimmed_and_has_at_most_200_characters() {
     let read = |name: Value| rpc::read_name(&json!({ "name": name }));

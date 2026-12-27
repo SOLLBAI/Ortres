@@ -10,7 +10,7 @@ use futures::future::BoxFuture;
 use ortres_shared::js_text::js_trim;
 use regex::Regex;
 use serde::{Deserialize, Deserializer};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::forge::source_control_core::server_discovery::{
     ProviderAuthInput, SourceControlAuthProbeInput, SourceControlCliDiscoverySpec,
@@ -40,7 +40,7 @@ use crate::server_source_control_provider::{
     HeadBranchProbeInput, HeadBranchProbeResult, ListChangeRequestsInput,
     ReadChangeRequestTemplateInput, RepositoryIdentity, SourceControlLinkSubject,
     SourceControlProvider, SourceControlProviderContext, SourceControlProviderError,
-    SourceControlProviderInfo, SourceControlRepositoryCloneUrls, source_branch,
+    SourceControlProviderInfo, SourceControlRepositoryCloneUrls, error_cause, source_branch,
     source_control_ref_from_input, transport_safe_source_control_error_value,
 };
 
@@ -319,7 +319,11 @@ fn provider_error(
         repository: repository.map(transport_safe_source_control_error_value),
         reference: reference.map(transport_safe_source_control_error_value),
         detail: error.detail(),
-        cause: Some(error.message()),
+        cause: Some(error_cause(
+            error.tag(),
+            &error.message(),
+            error.cause().map(Value::from).as_ref(),
+        )),
     }
 }
 

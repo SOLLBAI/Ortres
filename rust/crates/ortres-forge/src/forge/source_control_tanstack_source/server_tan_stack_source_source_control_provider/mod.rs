@@ -399,7 +399,10 @@ impl TanStackSourceSourceControlProvider {
             accept: None,
         };
         self.api.request(request).await.map_err(|cause| {
-            let json = serde_json::to_string(&cause).ok();
+            let json = serde_json::to_value(&cause).ok().map(|mut json| {
+                json["message"] = Value::from(cause.message());
+                json.to_string()
+            });
             error(operation, cwd, &cause.detail, json)
         })
     }

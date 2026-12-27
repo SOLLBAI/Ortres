@@ -19,7 +19,7 @@ use crate::project::project_service::test_fixture::{git, native, temp_directory}
 use crate::server_source_control_provider::{
     CheckoutChangeRequestInput, CreateChangeRequestInput, CreateRepositoryInput,
     GetDefaultBranchInput, GetRepositoryCloneUrlsInput, ListChangeRequestsInput,
-    SourceControlProvider, SourceControlRepositoryCloneUrls,
+    SourceControlProvider, SourceControlRepositoryCloneUrls, error_cause,
 };
 use crate::source_control::source_control_provider_registry::{
     SourceControlProviderRegistration, SourceControlProviderRegistryServices,
@@ -112,10 +112,11 @@ fn pull_request() -> ChangeRequest {
     ChangeRequest {
         provider: "github".to_owned(),
         number: 42,
-        title: "Fix it".to_owned(),
+        title: " Fix it ".to_owned(),
         url: "https://github.com/o/r/pull/42".to_owned(),
-        base_ref_name: "main".to_owned(),
-        head_ref_name: "fix".to_owned(),
+        base_ref_name: " main\n".to_owned(),
+        // Git allows this space in a name, so it is not trimmed.
+        head_ref_name: "fix\u{a0}".to_owned(),
         head_sha: Some("abc".to_owned()),
         state: "merged".to_owned(),
         is_draft: Some(false),
@@ -199,7 +200,7 @@ async fn tells_the_pull_request_of_the_origins_host_as_a_users_action() {
                 "title": "Fix it",
                 "url": "https://github.com/o/r/pull/42",
                 "baseBranch": "main",
-                "headBranch": "fix",
+                "headBranch": "fix\u{a0}",
                 "state": "merged",
             } }))
         );
@@ -212,35 +213,117 @@ async fn tells_the_pull_request_of_the_origins_host_as_a_users_action() {
     );
 }
 
-#[tokio::test]
-async fn a_failed_read_tells_its_cause_by_name_and_message_only() {
-    let repositories = Repositories::new();
-    let cause = json!({
-        "_tag": "GitHubPullRequestNotFoundError",
-        "detail": "Pull request not found.",
-        "stderr": "https://user:secret@github.com/o/r.git",
+/// The causes as the providers of `ortres-forge` write them, and what Node sends for each.
+fn told_causes() -> Vec<(Option<String>, Option<Value>)> {
+    let exit = json!({
+        "_tag": "VcsProcessExitError",
+        "operation": "GitLabCli.execute",
+        "command": "glab",
+        "cwd": "/repo",
+        "argumentCount": 4,
+        "exitCode": 1,
+        "detail": "Merge request not found.",
+        "failureKind": "not-found",
+        "retryable": false,
+        "stderrLength": 12,
+        "stderrTruncated": false,
     });
-    let github = GitHub {
-        answer: Err(SourceControlProviderError {
-            provider: "github".to_owned(),
-            operation: "getChangeRequest".to_owned(),
-            cwd: repositories.repository(),
-            command: Some("gh".to_owned()),
-            repository: None,
-            reference: Some("42".to_owned()),
-            detail: "Pull request not found.".to_owned(),
-            cause: Some(cause.to_string()),
-        }),
-        asked: Arc::default(),
-    };
-    let registry = registry(
-        json!([{ "name": "origin", "url": "https://user:secret@github.com/o/r.git" }]),
-        github,
+    let not_found = "GitLab CLI failed in execute: Merge request 42 was not found. Check the MR number or URL and try again.";
+    let git_lab = error_cause(
+        "GitLabMergeRequestNotFoundError",
+        not_found,
+        Some(&Value::String(exit.to_string())),
     );
-    let payload = json!({ "cwd": repositories.repository(), "reference": "42" });
-    assert_eq!(
-        resolve(&registry, payload).await,
-        Err(Failure::Fail(json!({
+    let missing = json!({
+        "_tag": "VcsProcessSpawnError",
+        "operation": "OriginCli.execute",
+        "command": "origin",
+        "cwd": "/repo",
+        "argumentCount": 2,
+        "cause": {
+            "_tag": "PlatformError",
+            "reason": { "_tag": "NotFound", "module": "ChildProcess", "method": "spawn" },
+            "message": "NotFound: ChildProcess.spawn (origin api)",
+        },
+    });
+    let unavailable = "Cursor Origin failed in getChangeRequest: Cursor Origin is not installed.";
+    let origin = error_cause("OriginCliError", unavailable, Some(&missing));
+    let forgejo = json!({
+        "_tag": "ForgejoCliError",
+        "command": "fj",
+        "cwd": "/repo",
+        "detail": "Forgejo pull request not found.",
+        "reason": "not-found",
+    });
+    vec![
+        (
+            Some(
+                json!({ "_tag": "Error", "message": "The pull request does not exist." })
+                    .to_string(),
+            ),
+            Some(json!({ "name": "Error", "message": "The pull request does not exist." })),
+        ),
+        (
+            Some(git_lab),
+            Some(json!({
+                "name": "GitLabMergeRequestNotFoundError",
+                "message": not_found,
+                "cause": {
+                    "name": "VcsProcessExitError",
+                    "message": "VCS process failed in GitLabCli.execute: glab (/repo) exited with 1 - Merge request not found.",
+                },
+            })),
+        ),
+        (
+            Some(origin),
+            Some(json!({
+                "name": "OriginCliError",
+                "message": unavailable,
+                "cause": {
+                    "name": "VcsProcessSpawnError",
+                    "message": "VCS process failed to spawn in OriginCli.execute: origin (/repo)",
+                    "cause": {
+                        "name": "PlatformError",
+                        "message": "NotFound: ChildProcess.spawn (origin api)",
+                    },
+                },
+            })),
+        ),
+        (
+            Some(forgejo.to_string()),
+            Some(json!({ "name": "ForgejoCliError", "message": "" })),
+        ),
+        (
+            Some("expected value at line 1".to_owned()),
+            Some(json!({ "name": "Error", "message": "expected value at line 1" })),
+        ),
+        (None, None),
+    ]
+}
+
+#[tokio::test]
+async fn a_failed_read_tells_its_causes_by_name_and_message_only() {
+    let repositories = Repositories::new();
+    for (cause, told) in told_causes() {
+        let github = GitHub {
+            answer: Err(SourceControlProviderError {
+                provider: "github".to_owned(),
+                operation: "getChangeRequest".to_owned(),
+                cwd: repositories.repository(),
+                command: Some("gh".to_owned()),
+                repository: None,
+                reference: Some("42".to_owned()),
+                detail: "Pull request not found.".to_owned(),
+                cause,
+            }),
+            asked: Arc::default(),
+        };
+        let registry = registry(
+            json!([{ "name": "origin", "url": "https://user:secret@github.com/o/r.git" }]),
+            github,
+        );
+        let payload = json!({ "cwd": repositories.repository(), "reference": "42" });
+        let mut expected = json!({
             "_tag": "SourceControlProviderError",
             "provider": "github",
             "operation": "getChangeRequest",
@@ -248,12 +331,15 @@ async fn a_failed_read_tells_its_cause_by_name_and_message_only() {
             "command": "gh",
             "reference": "42",
             "detail": "Pull request not found.",
-            "cause": {
-                "name": "GitHubPullRequestNotFoundError",
-                "message": "Pull request not found.",
-            },
-        })))
-    );
+        });
+        if let Some(told) = told {
+            expected["cause"] = told;
+        }
+        assert_eq!(
+            resolve(&registry, payload).await,
+            Err(Failure::Fail(expected))
+        );
+    }
 }
 
 #[test]

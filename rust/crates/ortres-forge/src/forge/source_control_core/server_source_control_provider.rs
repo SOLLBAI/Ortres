@@ -10,7 +10,7 @@ use futures::future::BoxFuture;
 use ortres_shared::js_text::{is_js_space, js_trim};
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const MAX_ERROR_TRANSPORT_VALUE_LENGTH: usize = 256;
 
@@ -172,6 +172,16 @@ impl SourceControlProviderError {
             self.provider, self.operation, self.detail
         )
     }
+}
+
+/// The `cause` of a [`SourceControlProviderError`]: an error as JSON text, `cause` being what it
+/// was caused by, which may be such a text again.
+pub fn error_cause(tag: &str, message: &str, cause: Option<&Value>) -> String {
+    let mut error = json!({ "_tag": tag, "message": message });
+    if let Some(cause) = cause {
+        error["cause"] = cause.clone();
+    }
+    error.to_string()
 }
 
 impl fmt::Display for SourceControlProviderError {

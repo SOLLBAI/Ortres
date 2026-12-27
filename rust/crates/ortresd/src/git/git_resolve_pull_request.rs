@@ -9,12 +9,13 @@ use ortres_shared::js_text::js_trim;
 use serde_json::{Value, json};
 
 use crate::forge::source_control_core::server_source_control_rate_limit::interactively;
+use crate::list_refs::trim_ascii;
 use crate::methods::{HandBack, hand_back_because};
+use crate::nested_defect::defect;
 use crate::server_source_control_provider::{
     ChangeRequest, GetChangeRequestInput, SourceControlProviderError,
 };
 use crate::source_control::source_control_provider_registry::SourceControlProviderRegistry;
-use crate::source_control::source_control_rpc::cause_defect;
 use crate::vcs_driver_registry::{VcsDriverRegistry, VcsError};
 use crate::vcs_project_config::VcsProjectConfigResolveInput;
 
@@ -63,13 +64,14 @@ fn normalize_pull_request_reference(reference: &str) -> &str {
         .unwrap_or(trimmed)
 }
 
+/// `GitResolvedPullRequest`, whose encoding trims the title and the branches.
 fn to_resolved_pull_request(pull_request: &ChangeRequest) -> Value {
     json!({
         "number": pull_request.number,
-        "title": pull_request.title,
+        "title": js_trim(&pull_request.title),
         "url": pull_request.url,
-        "baseBranch": pull_request.base_ref_name,
-        "headBranch": pull_request.head_ref_name,
+        "baseBranch": trim_ascii(&pull_request.base_ref_name),
+        "headBranch": trim_ascii(&pull_request.head_ref_name),
         "state": pull_request.state,
     })
 }
@@ -81,7 +83,7 @@ fn provider_failure(error: SourceControlProviderError) -> Failure {
     };
     told["_tag"] = json!(error.tag());
     if let Some(cause) = cause {
-        told["cause"] = cause_defect(&cause);
+        told["cause"] = defect(&cause);
     }
     Failure::Fail(told)
 }
