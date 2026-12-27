@@ -164,7 +164,7 @@ impl MessageIntakeThreads for Threads {
 
 /// The real one is `provider/user_input_attachments.rs` in ortresd. This one fails for an answer
 /// that is not a list.
-struct Paths;
+pub(crate) struct Paths;
 
 impl AnswerAttachmentPaths for Paths {
     fn append_user_input_attachment_paths<'a>(
@@ -214,7 +214,7 @@ impl ThreadLaunches for Launches {
 }
 
 /// Drop it after everything that uses the folder.
-struct Folder(PathBuf);
+pub(crate) struct Folder(pub PathBuf);
 
 impl Drop for Folder {
     fn drop(&mut self) {
@@ -231,7 +231,7 @@ struct Harness {
     folder: Folder,
 }
 
-fn files(copies: Arc<Semaphore>) -> ClaimFsDeps {
+pub(crate) fn files(copies: Arc<Semaphore>) -> ClaimFsDeps {
     let failed = |error: std::io::Error| error.to_string();
     ClaimFsDeps {
         stat: Arc::new(move |path| {
@@ -296,7 +296,7 @@ fn image(id: &str, name: &str, size: usize) -> Value {
     json!({"type": "image", "id": id, "name": name, "mimeType": "image/png", "sizeBytes": size})
 }
 
-fn pending_id() -> String {
+pub(crate) fn pending_id() -> String {
     format!("pending-{}", random_uuid_v4())
 }
 

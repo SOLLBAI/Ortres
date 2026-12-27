@@ -265,8 +265,6 @@ mod project {
     pub mod t3_project_file_loader;
     pub mod thread_workspace_root;
     pub mod worktree_container;
-    #[path = "worktree_setup_tracker.rs"]
-    pub mod worktree_setup_tracker;
 }
 mod project_shells;
 mod preview {

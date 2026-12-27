@@ -708,7 +708,7 @@ pub(in crate::orchestrator) async fn break_session(
         provider_sessions: Arc::new(sessions),
         ..world.orchestrator.orchestrator.services.clone()
     };
-    world.orchestrator = service::layer(services).await.unwrap();
+    world.orchestrator = Arc::new(service::layer(services).await.unwrap());
 }
 
 struct FailedProbe(LiveSession);

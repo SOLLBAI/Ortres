@@ -98,7 +98,7 @@ impl Default for WorldOptions {
 }
 
 pub struct World {
-    pub orchestrator: OrchestratorV2,
+    pub orchestrator: Arc<OrchestratorV2>,
     pub sink: Arc<SqlEventSink>,
     /// The locks of the orchestrator. A test that holds one keeps commands of that thread waiting.
     pub thread_dispatch: Arc<ThreadCommandExecutor>,
@@ -107,7 +107,7 @@ pub struct World {
     pub task_folders: Arc<WorldTaskFolders>,
     pub restore_safety: Arc<WorldRestoreSafety>,
     pub clock: Arc<WorldClock>,
-    sql: SqlClient,
+    pub sql: SqlClient,
     continuations: ProviderContinuationRequests,
     seeded: AtomicU64,
     /// After everything that has the database open.
@@ -213,7 +213,7 @@ impl World {
         .await
         .unwrap();
         let world = Self {
-            orchestrator,
+            orchestrator: Arc::new(orchestrator),
             sink,
             thread_dispatch,
             sessions,

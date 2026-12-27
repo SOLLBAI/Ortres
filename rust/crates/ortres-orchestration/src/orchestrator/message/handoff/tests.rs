@@ -366,7 +366,7 @@ pub(crate) async fn with_shared_home() -> World {
     let mut world = World::new().await;
     let mut services = world.orchestrator.orchestrator.services.clone();
     services.provider_adapters = Arc::new(SharedHome);
-    world.orchestrator = service::layer(services).await.unwrap();
+    world.orchestrator = Arc::new(service::layer(services).await.unwrap());
     world
 }
 
