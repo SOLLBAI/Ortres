@@ -1,3 +1,5 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, Weak};
@@ -93,11 +95,13 @@ fn waiting_child(overrides: Value) -> Value {
     )
 }
 
+type Callback = Box<dyn FnOnce() + Send>;
+
 #[derive(Default)]
 struct ClockState {
     now: i64,
     next: u64,
-    timers: Vec<(i64, u64, Box<dyn FnOnce() + Send>)>,
+    timers: Vec<(i64, u64, Callback)>,
     delays: Vec<u64>,
 }
 
@@ -356,6 +360,8 @@ struct Options {
     catch_up_threads: Vec<Value>,
     gate: Option<Arc<Semaphore>>,
     jtis: Vec<String>,
+    /// The time the relay is made at, which it takes as its start.
+    now: i64,
 }
 
 impl Default for Options {
@@ -367,6 +373,7 @@ impl Default for Options {
             catch_up_threads: Vec::new(),
             gate: None,
             jtis: Vec::new(),
+            now: 0,
         }
     }
 }
@@ -417,6 +424,7 @@ fn world(options: Options) -> World {
         dropped: Arc::default(),
     });
     let clock = Arc::new(TestClock::default());
+    clock.set_time(options.now);
     let jtis = Mutex::new(options.jtis.into_iter());
     let relay = AgentAwarenessRelay::new(AgentAwarenessRelayOptions {
         secrets: secrets.clone(),
@@ -900,8 +908,10 @@ async fn holds_a_completion_through_a_continuation_gap_then_publishes_it_once() 
 
 #[tokio::test]
 async fn clears_a_completion_that_landed_while_snoozed_even_when_processed_after_the_wake() {
-    let world = world(Options::default());
-    world.clock.set_time(now_ms(NOW));
+    let world = world(Options {
+        now: now_ms(NOW),
+        ..Options::default()
+    });
     let snooze = json!({ "snoozedAt": NOW, "snoozedUntil": "2026-09-04T13:00:00.000Z" });
     world.set_shell(shell(snooze.clone()));
     world.publish().await;
@@ -971,8 +981,10 @@ async fn does_not_alert_an_old_completion_after_publishing_its_threads_tombstone
         "status": "completed",
         "latestRunCompletedAt": "2026-09-04T11:59:00.000Z"
     }));
-    let world = world(Options::default());
-    world.clock.set_time(now_ms(NOW));
+    let world = world(Options {
+        now: now_ms(NOW),
+        ..Options::default()
+    });
     world.set_shell(settled(old_completed.clone()));
     world.publish().await;
     world.adjust(5 * SECOND).await;
@@ -986,8 +998,10 @@ async fn does_not_alert_an_old_completion_after_publishing_its_threads_tombstone
 
 #[tokio::test]
 async fn alerts_a_completion_settled_during_its_hold_after_an_earlier_tombstone() {
-    let world = world(Options::default());
-    world.clock.set_time(now_ms(NOW));
+    let world = world(Options {
+        now: now_ms(NOW),
+        ..Options::default()
+    });
     world.set_shell(settled(shell(json!({ "status": "completed" }))));
     world.publish().await;
     world.adjust(5 * SECOND).await;
@@ -1106,6 +1120,16 @@ async fn keeps_settled_live_work_until_its_awaited_monitor_finishes() {
     assert_eq!(world.phases(), phases(&[Some("running"), None]));
 }
 
+fn apply(connection: &Mutex<Connection>, event: &Value) {
+    let connection = connection.lock().unwrap();
+    ProjectionWriter {
+        connection: &connection,
+        hosts: &NoHosts,
+    }
+    .apply(event, None)
+    .unwrap();
+}
+
 #[tokio::test]
 async fn publishes_a_held_completion_when_its_background_item_ends_not_on_tool_output() {
     let connection: Arc<Mutex<Connection>> = Arc::new(Mutex::new(database()));
@@ -1177,14 +1201,7 @@ async fn publishes_a_held_completion_when_its_background_item_ends_not_on_tool_o
     macro_rules! deliver {
         ($event:expr) => {{
             let event: Value = $event;
-            let writer_connection = connection.lock().unwrap();
-            ProjectionWriter {
-                connection: &writer_connection,
-                hosts: &NoHosts,
-            }
-            .apply(&event, None)
-            .unwrap();
-            drop(writer_connection);
+            apply(&connection, &event);
             world.deliver(event).await;
         }};
     }
