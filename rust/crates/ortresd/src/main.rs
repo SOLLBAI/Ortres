@@ -496,8 +496,8 @@ mod agent_assets {
     pub mod rpc;
     pub mod skill_library;
 }
-#[path = "utils/subscribe_before_snapshot.rs"]
 mod storage_cleanup;
+#[path = "utils/subscribe_before_snapshot.rs"]
 mod subscribe_before_snapshot;
 mod task_detail;
 mod task_folder;
