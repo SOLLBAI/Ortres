@@ -990,7 +990,20 @@ async fn serve(
     let device_test_host = Arc::new(device_test_host::DeviceTestHost::new(std::path::Path::new(
         &listen.state_dir,
     )));
+    let assets = assets::asset_host::served_here()
+        .then(|| {
+            let dirs = assets::asset_host::AssetDirs {
+                home: listen.home_dir.clone(),
+                state_dir: listen.state_dir.clone(),
+                secrets_dir: listen.secrets_dir.clone(),
+                mtls_dir: listen.mtls_dir.clone(),
+            };
+            assets::asset_host::asset_access(&dirs, db.clone())
+        })
+        .flatten()
+        .map(Arc::new);
     let state = Arc::new(AppState {
+        assets,
         upstream_port: prepared.internal_port,
         secret: prepared.secret.clone(),
         http: reqwest::Client::builder()

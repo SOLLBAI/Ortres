@@ -1,0 +1,2832 @@
+[
+  {
+    "name": "plain png",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "image/png",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "wolQTkcgZmFrZQ==",
+    "encoding": null
+  },
+  {
+    "name": "plain txt",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "6",
+      "content-type": "text/plain",
+      "etag": "\"6-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "aGVsbG8K",
+    "encoding": null
+  },
+  {
+    "name": "plain css",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "7",
+      "content-type": "text/css",
+      "etag": "\"7-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "Ym9keXt9Cg==",
+    "encoding": null
+  },
+  {
+    "name": "plain js",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "9",
+      "content-type": "text/javascript",
+      "etag": "\"9-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "ZXhwb3J0e30K",
+    "encoding": null
+  },
+  {
+    "name": "plain svg",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "41",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      "content-type": "image/svg+xml",
+      "etag": "\"29-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=",
+    "encoding": null
+  },
+  {
+    "name": "plain xml",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "4",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      "content-type": "application/xml",
+      "etag": "\"4-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "PGEvPg==",
+    "encoding": null
+  },
+  {
+    "name": "plain xhtml",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "7",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      "content-type": "application/xhtml+xml",
+      "etag": "\"7-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "PGh0bWwvPg==",
+    "encoding": null
+  },
+  {
+    "name": "plain htm",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "57",
+      "content-security-policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads",
+      "content-type": "text/html; charset=utf-8",
+      "etag": "\"39-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "PCFkb2N0eXBlIGh0bWw+PGh0bWw+PGhlYWQ+PC9oZWFkPjxib2R5PuKYgzwvYm9keT48L2h0bWw+",
+    "encoding": null
+  },
+  {
+    "name": "plain json",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "2",
+      "content-type": "application/json",
+      "etag": "\"2-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "e30=",
+    "encoding": null
+  },
+  {
+    "name": "plain upper-case SVG extension",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "41",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      "content-type": "image/svg+xml",
+      "etag": "\"29-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=",
+    "encoding": null
+  },
+  {
+    "name": "html plain",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "57",
+      "content-security-policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads",
+      "content-type": "text/html; charset=utf-8",
+      "etag": "\"39-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "PCFkb2N0eXBlIGh0bWw+PGh0bWw+PGhlYWQ+PC9oZWFkPjxib2R5PuKYgzwvYm9keT48L2h0bWw+",
+    "encoding": null
+  },
+  {
+    "name": "html mcp-app",
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "1643",
+      "content-security-policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads",
+      "content-type": "text/html; charset=utf-8",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "5ea1be3c473f5f2647ca3dacc98377f1f9e09d8fb720d55e4895695224804727",
+    "bodyLength": 1643,
+    "encoding": null
+  },
+  {
+    "name": "html mcp-app HEAD",
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "1643",
+      "content-security-policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads",
+      "content-type": "text/html; charset=utf-8",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "html mcp-app ignores range",
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "1643",
+      "content-security-policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads",
+      "content-type": "text/html; charset=utf-8",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "5ea1be3c473f5f2647ca3dacc98377f1f9e09d8fb720d55e4895695224804727",
+    "bodyLength": 1643,
+    "encoding": null
+  },
+  {
+    "name": "html mcp-app gzip",
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "gzip",
+      "content-length": "801",
+      "content-security-policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads",
+      "content-type": "text/html; charset=utf-8",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "5ea1be3c473f5f2647ca3dacc98377f1f9e09d8fb720d55e4895695224804727",
+    "bodyLength": 1643,
+    "encoding": "gzip"
+  },
+  {
+    "name": "html mcp-app download",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-disposition": "attachment",
+      "content-length": "57",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": "application/octet-stream",
+      "etag": "\"39-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "PCFkb2N0eXBlIGh0bWw+PGh0bWw+PGhlYWQ+PC9oZWFkPjxib2R5PuKYgzwvYm9keT48L2h0bWw+",
+    "encoding": null
+  },
+  {
+    "name": "html file-preview",
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "697",
+      "content-security-policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads",
+      "content-type": "text/html; charset=utf-8",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "PCFkb2N0eXBlIGh0bWw+PGh0bWw+PGhlYWQ+PC9oZWFkPjxib2R5PuKYgzwvYm9keT48L2h0bWw+PHNjcmlwdD4oZnVuY3Rpb24oKXt2YXIgcD13aW5kb3cucGFyZW50LGY9MDtpZihwPT09d2luZG93KXJldHVybjthZGRFdmVudExpc3RlbmVyKCJzY3JvbGwiLGZ1bmN0aW9uKCl7aWYoIWYpZj1yZXF1ZXN0QW5pbWF0aW9uRnJhbWUoZnVuY3Rpb24oKXtmPTA7cC5wb3N0TWVzc2FnZSh7anNvbnJwYzoiMi4wIixtZXRob2Q6InQzL25vdGlmaWNhdGlvbnMvZmlsZS1wcmV2aWV3LXNjcm9sbCIscGFyYW1zOnt4OnNjcm9sbFgseTpzY3JvbGxZfX0sIioiKTt9KTt9LHtwYXNzaXZlOnRydWV9KTthZGRFdmVudExpc3RlbmVyKCJtZXNzYWdlIixmdW5jdGlvbihlKXt2YXIgZD1lLmRhdGEscT1kJiZkLnBhcmFtcztpZihlLnNvdXJjZSE9PXB8fCFkfHxkLmpzb25ycGMhPT0iMi4wInx8ZC5tZXRob2QhPT0idDMvZmlsZS1wcmV2aWV3L3Jlc3RvcmUtc2Nyb2xsInx8IXF8fHR5cGVvZiBxLnghPT0ibnVtYmVyInx8dHlwZW9mIHEueSE9PSJudW1iZXIiKXJldHVybjtzY3JvbGxUbyh7bGVmdDpxLngsdG9wOnEueSxiZWhhdmlvcjoiaW5zdGFudCJ9KTtwLnBvc3RNZXNzYWdlKHtqc29ucnBjOiIyLjAiLG1ldGhvZDoidDMvbm90aWZpY2F0aW9ucy9maWxlLXByZXZpZXctc2Nyb2xsLXJlc3RvcmVkIn0sIioiKTt9KTt9KSgpOzwvc2NyaXB0Pg==",
+    "encoding": null
+  },
+  {
+    "name": "html file-preview HEAD",
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "697",
+      "content-security-policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads",
+      "content-type": "text/html; charset=utf-8",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "css file-preview",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "6",
+      "content-type": "text/css",
+      "etag": "\"6-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "Ym9keXt9",
+    "encoding": null
+  },
+  {
+    "name": "mimeType text/html with params",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "57",
+      "content-security-policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads",
+      "content-type": "text/html; charset=utf-8",
+      "etag": "\"39-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "PCFkb2N0eXBlIGh0bWw+PGh0bWw+PGhlYWQ+PC9oZWFkPjxib2R5PuKYgzwvYm9keT48L2h0bWw+",
+    "encoding": null
+  },
+  {
+    "name": "html over preview limit mcp-app",
+    "status": 413,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "content-length": "32",
+      "content-type": "text/plain",
+      "vary": "Accept-Encoding"
+    },
+    "bodyBase64": "TUNQIGFwcCBpcyB0b28gbGFyZ2UgdG8gcHJldmlldy4=",
+    "encoding": null
+  },
+  {
+    "name": "html over preview limit file-preview",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "5427200",
+      "content-security-policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads",
+      "content-type": "text/html; charset=utf-8",
+      "etag": "\"52d000-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "83f2add2445088c4a58e8ee550c7fea9124c4a91a62e789cc2ba02a2a5058ea1",
+    "bodyLength": 5427200,
+    "encoding": null
+  },
+  {
+    "name": "html over 1 MiB plain gzip",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "gzip",
+      "content-security-policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads",
+      "content-type": "text/html; charset=utf-8",
+      "etag": "W/\"12c000-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "f8aaee8bde158679e6a44dd10b9e134cfdf3efe959f3f9b19ef753e1d92953e4",
+    "bodyLength": 1228800,
+    "encoding": "gzip"
+  },
+  {
+    "name": "pdf by mimeType",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "9",
+      "content-type": "application/pdf",
+      "etag": "\"9-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "JVBERi0xLjQK",
+    "encoding": null
+  },
+  {
+    "name": "pdf by mimeType upper case",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "9",
+      "content-type": "application/pdf",
+      "etag": "\"9-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "JVBERi0xLjQK",
+    "encoding": null
+  },
+  {
+    "name": "pdf by extension",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "9",
+      "content-type": "application/pdf",
+      "etag": "\"9-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "JVBERi0xLjQK",
+    "encoding": null
+  },
+  {
+    "name": "video by mimeType",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, no-store",
+      "content-length": "10",
+      "content-type": "video/mp4",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "video by mimeType opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, no-store",
+      "content-length": "10",
+      "content-type": "video/mp4",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "audio by mimeType with params opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, no-store",
+      "content-length": "10",
+      "content-type": "audio/ogg",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "video by extension only",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "video/mp4",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "video by extension only opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "video/mp4",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "image mimeType is ignored inline",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "application/octet-stream",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "svg mimeType on txt is ignored",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "41",
+      "content-type": "text/plain",
+      "etag": "\"29-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=",
+    "encoding": null
+  },
+  {
+    "name": "video mimeType on svg path keeps CSP",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, no-store",
+      "content-length": "41",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      "content-type": "video/mp4",
+      "etag": "\"29-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=",
+    "encoding": null
+  },
+  {
+    "name": "download safe mimeType",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-disposition": "attachment; filename=\"notes.txt\"",
+      "content-length": "10",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "download mimeType with params",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-disposition": "attachment; filename=\"notes.txt\"",
+      "content-length": "10",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": "application/octet-stream",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "download text/html mimeType",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-disposition": "attachment; filename=\"a.html\"",
+      "content-length": "57",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": "application/octet-stream",
+      "etag": "\"39-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "PCFkb2N0eXBlIGh0bWw+PGh0bWw+PGhlYWQ+PC9oZWFkPjxib2R5PuKYgzwvYm9keT48L2h0bWw+",
+    "encoding": null
+  },
+  {
+    "name": "download svg mimeType",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-disposition": "attachment; filename=\"a.svg\"",
+      "content-length": "41",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": "application/octet-stream",
+      "etag": "\"29-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=",
+    "encoding": null
+  },
+  {
+    "name": "download application/xml mimeType",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-disposition": "attachment",
+      "content-length": "4",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": "application/octet-stream",
+      "etag": "\"4-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "PGEvPg==",
+    "encoding": null
+  },
+  {
+    "name": "download malformed mimeType",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-disposition": "attachment",
+      "content-length": "10",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": "application/octet-stream",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "download no mimeType no name",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-disposition": "attachment",
+      "content-length": "10",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": "application/octet-stream",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "download odd file name",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-disposition": "attachment; filename=\"b_o c_o _q_____ (1)*'.txt\"; filename*=UTF-8''b%C3%A1o%20c%C3%A1o%20_q_____%20%281%29%2A%27.txt",
+      "content-length": "10",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": "application/octet-stream",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "download non-ASCII name",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-disposition": "attachment; filename=\"__ __.txt\"; filename*=UTF-8''%E6%97%A5%E6%9C%AC%20%F0%9F%98%80.txt",
+      "content-length": "10",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": "application/octet-stream",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "download empty name",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-disposition": "attachment; filename=\"\"",
+      "content-length": "10",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": "application/octet-stream",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "download video opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, no-store",
+      "content-disposition": "attachment",
+      "content-length": "10",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": "video/mp4",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "unknown extension",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "application/octet-stream",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "unknown extension opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "application/octet-stream",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "no extension",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "application/octet-stream",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "no extension opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "application/octet-stream",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "opened png",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "image/png",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "opened txt",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "opened css gzip big",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "gzip",
+      "content-type": "text/css",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": "gzip"
+  },
+  {
+    "name": "opened svg",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "41",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      "content-type": "image/svg+xml",
+      "etag": "W/\"29-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=",
+    "encoding": null
+  },
+  {
+    "name": "opened svg big br",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "br",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      "content-type": "image/svg+xml",
+      "etag": "W/\"960-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "a59b7f146c3943b82dbf7ae45fabaa17f8d6f20621b7e9a470694b65f34a2a34",
+    "bodyLength": 2400,
+    "encoding": "br"
+  },
+  {
+    "name": "opened html",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "57",
+      "content-security-policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads",
+      "content-type": "text/html; charset=utf-8",
+      "etag": "W/\"39-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "PCFkb2N0eXBlIGh0bWw+PGh0bWw+PGhlYWQ+PC9oZWFkPjxib2R5PuKYgzwvYm9keT48L2h0bWw+",
+    "encoding": null
+  },
+  {
+    "name": "empty plain",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "0",
+      "content-type": "text/plain",
+      "etag": "\"0-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "empty opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "0",
+      "content-type": "text/plain",
+      "etag": "W/\"0-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "empty no extension",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "0",
+      "content-type": "application/octet-stream",
+      "etag": "\"0-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "empty HEAD",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "0",
+      "content-type": "text/plain",
+      "etag": "\"0-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range first-last",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "4",
+      "content-range": "bytes 2-5/10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MjM0NQ==",
+    "encoding": null
+  },
+  {
+    "name": "range first-",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "3",
+      "content-range": "bytes 7-9/10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "Nzg5",
+    "encoding": null
+  },
+  {
+    "name": "range -suffix",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "3",
+      "content-range": "bytes 7-9/10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "Nzg5",
+    "encoding": null
+  },
+  {
+    "name": "range suffix over size",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-range": "bytes 0-9/10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "range last over size",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "5",
+      "content-range": "bytes 5-9/10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "NTY3ODk=",
+    "encoding": null
+  },
+  {
+    "name": "range whole",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-range": "bytes 0-9/10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "range -0",
+    "status": 416,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-range": "bytes */10",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range first at size",
+    "status": 416,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-range": "bytes */10",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range first beyond size",
+    "status": 416,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-range": "bytes */10",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range last before first",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "range both empty",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "range multiple",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "range wrong unit",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "range garbage",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "range upper-case unit and spaces",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "2",
+      "content-range": "bytes 1-2/10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MTI=",
+    "encoding": null
+  },
+  {
+    "name": "range huge number",
+    "status": 416,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-range": "bytes */10",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range huge last",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-range": "bytes 0-9/10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "range first-last on empty",
+    "status": 416,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-range": "bytes */0",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range first- on empty",
+    "status": 416,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-range": "bytes */0",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range -suffix on empty",
+    "status": 416,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-range": "bytes */0",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range -0 on empty",
+    "status": 416,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-range": "bytes */0",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range with If-Range",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "range on HEAD",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range first-last opened",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "4",
+      "content-range": "bytes 2-5/10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MjM0NQ==",
+    "encoding": null
+  },
+  {
+    "name": "range first- opened",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "3",
+      "content-range": "bytes 7-9/10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "Nzg5",
+    "encoding": null
+  },
+  {
+    "name": "range -suffix opened",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "3",
+      "content-range": "bytes 7-9/10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "Nzg5",
+    "encoding": null
+  },
+  {
+    "name": "range suffix over size opened",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-range": "bytes 0-9/10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "range last over size opened",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "5",
+      "content-range": "bytes 5-9/10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "NTY3ODk=",
+    "encoding": null
+  },
+  {
+    "name": "range whole opened",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-range": "bytes 0-9/10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "range -0 opened",
+    "status": 416,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-range": "bytes */10",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range first at size opened",
+    "status": 416,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-range": "bytes */10",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range first beyond size opened",
+    "status": 416,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-range": "bytes */10",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range last before first opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "range both empty opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "range multiple opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "range wrong unit opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "range garbage opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "range upper-case unit and spaces opened",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "2",
+      "content-range": "bytes 1-2/10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MTI=",
+    "encoding": null
+  },
+  {
+    "name": "range huge number opened",
+    "status": 416,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-range": "bytes */10",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range huge last opened",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-range": "bytes 0-9/10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "range first-last on empty opened",
+    "status": 416,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-range": "bytes */0",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range first- on empty opened",
+    "status": 416,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-range": "bytes */0",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range -suffix on empty opened",
+    "status": 416,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-range": "bytes */0",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range -0 on empty opened",
+    "status": 416,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-range": "bytes */0",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range with If-Range opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "range on HEAD opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range video opened",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, no-store",
+      "content-length": "4",
+      "content-range": "bytes 2-5/10",
+      "content-type": "video/mp4",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MjM0NQ==",
+    "encoding": null
+  },
+  {
+    "name": "range video unsatisfiable",
+    "status": 416,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, no-store",
+      "content-range": "bytes */10",
+      "content-type": "video/mp4",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "range big with gzip",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "2000",
+      "content-range": "bytes 0-1999/2200",
+      "content-type": "text/plain",
+      "etag": "\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "545217964868c35e5e25e47bc6dcdf58b2c3c9fbf90646b22eaa8c47a75bb118",
+    "bodyLength": 2000,
+    "encoding": null
+  },
+  {
+    "name": "range svg",
+    "status": 206,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "4",
+      "content-range": "bytes 0-3/41",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      "content-type": "image/svg+xml",
+      "etag": "\"29-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "PHN2Zw==",
+    "encoding": null
+  },
+  {
+    "name": "if-none-match is not honoured",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "HEAD small",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "HEAD big gzip",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "gzip",
+      "content-type": "text/plain",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": "gzip"
+  },
+  {
+    "name": "accept-encoding gzip small",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding br small",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding deflate small",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding gzip deflate br small",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding zstd small",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding identity small",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding absent small",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding gzip q=0 small",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding star small",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding gzip big",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "gzip",
+      "content-type": "text/plain",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": "gzip"
+  },
+  {
+    "name": "accept-encoding br big",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "br",
+      "content-type": "text/plain",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": "br"
+  },
+  {
+    "name": "accept-encoding deflate big",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "deflate",
+      "content-type": "text/plain",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": "deflate"
+  },
+  {
+    "name": "accept-encoding gzip deflate br big",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "br",
+      "content-type": "text/plain",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": "br"
+  },
+  {
+    "name": "accept-encoding zstd big",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "2200",
+      "content-type": "text/plain",
+      "etag": "\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding identity big",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "2200",
+      "content-type": "text/plain",
+      "etag": "\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding absent big",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "2200",
+      "content-type": "text/plain",
+      "etag": "\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding gzip q=0 big",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "2200",
+      "content-type": "text/plain",
+      "etag": "\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding star big",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "br",
+      "content-type": "text/plain",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": "br"
+  },
+  {
+    "name": "HEAD small opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "HEAD big gzip opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "2200",
+      "content-type": "text/plain",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding gzip small opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding br small opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding deflate small opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding gzip deflate br small opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding zstd small opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding identity small opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding absent small opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding gzip q=0 small opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding star small opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "W/\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding gzip big opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "gzip",
+      "content-type": "text/plain",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": "gzip"
+  },
+  {
+    "name": "accept-encoding br big opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "br",
+      "content-type": "text/plain",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": "br"
+  },
+  {
+    "name": "accept-encoding deflate big opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "deflate",
+      "content-type": "text/plain",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": "deflate"
+  },
+  {
+    "name": "accept-encoding gzip deflate br big opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "br",
+      "content-type": "text/plain",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": "br"
+  },
+  {
+    "name": "accept-encoding zstd big opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "2200",
+      "content-type": "text/plain",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding identity big opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "2200",
+      "content-type": "text/plain",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding absent big opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "2200",
+      "content-type": "text/plain",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding gzip q=0 big opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "2200",
+      "content-type": "text/plain",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": null
+  },
+  {
+    "name": "accept-encoding star big opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "br",
+      "content-type": "text/plain",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": "br"
+  },
+  {
+    "name": "gzip at 1023 bytes",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "1023",
+      "content-type": "text/plain",
+      "etag": "\"3ff-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4",
+    "encoding": null
+  },
+  {
+    "name": "gzip at 1024 bytes",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "gzip",
+      "content-type": "text/plain",
+      "etag": "W/\"400-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA==",
+    "encoding": "gzip"
+  },
+  {
+    "name": "gzip big png",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "2200",
+      "content-type": "image/png",
+      "etag": "\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": null
+  },
+  {
+    "name": "gzip big unknown extension",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "2200",
+      "content-type": "application/octet-stream",
+      "etag": "\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": null
+  },
+  {
+    "name": "gzip big no extension opened",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "2200",
+      "content-type": "application/octet-stream",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": null
+  },
+  {
+    "name": "gzip big pdf",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "2200",
+      "content-type": "application/pdf",
+      "etag": "\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": null
+  },
+  {
+    "name": "gzip big download",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-disposition": "attachment",
+      "content-encoding": "gzip",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": "text/plain",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": "gzip"
+  },
+  {
+    "name": "gzip big video",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, no-store",
+      "content-length": "2200",
+      "content-type": "video/mp4",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": null
+  },
+  {
+    "name": "gzip big file-preview",
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "gzip",
+      "content-length": "380",
+      "content-security-policy": "sandbox allow-scripts allow-forms allow-popups allow-downloads",
+      "content-type": "text/html; charset=utf-8",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "efa5d0c178a3e6d90edcda5328c37301d312e368ef56dda4bc1fa20c8ad9d9b1",
+    "bodyLength": 2440,
+    "encoding": "gzip"
+  },
+  {
+    "name": "origin header",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "text/plain",
+      "etag": "\"a-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "origin header gzip big",
+    "status": 200,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "gzip",
+      "content-type": "text/plain",
+      "etag": "W/\"898-19b76daa87a\"",
+      "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": "gzip"
+  },
+  {
+    "name": "origin header 416",
+    "status": 416,
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-range": "bytes */10",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "OPTIONS preflight",
+    "status": 204,
+    "headers": {
+      "access-control-allow-headers": "authorization,b3,traceparent,content-type,dpop,x-t3-orchestration-protocol",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-origin": "*",
+      "access-control-max-age": "600"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "bytes asset",
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "image/png",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "bytes asset gzip big text",
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-encoding": "gzip",
+      "content-length": "49",
+      "content-type": "text/plain",
+      "vary": "Accept-Encoding",
+      "x-content-type-options": "nosniff"
+    },
+    "bodySha256": "8fa54e0151f4f912fd5543a7847b620c157565456b1a14207b47c19060b777f0",
+    "bodyLength": 2200,
+    "encoding": "gzip"
+  },
+  {
+    "name": "bytes asset ignores range",
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "image/png",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "MDEyMzQ1Njc4OQ==",
+    "encoding": null
+  },
+  {
+    "name": "bytes asset HEAD",
+    "status": 200,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "cache-control": "private, max-age=3600",
+      "content-length": "10",
+      "content-type": "image/png",
+      "x-content-type-options": "nosniff"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "not found",
+    "status": 404,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "content-length": "9",
+      "content-type": "text/plain",
+      "vary": "Accept-Encoding"
+    },
+    "bodyBase64": "Tm90IEZvdW5k",
+    "encoding": null
+  },
+  {
+    "name": "not found HEAD",
+    "status": 404,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "content-length": "9",
+      "content-type": "text/plain",
+      "vary": "Accept-Encoding"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "file gone",
+    "status": 500,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "content-length": "21",
+      "content-type": "text/plain",
+      "vary": "Accept-Encoding"
+    },
+    "bodyBase64": "SW50ZXJuYWwgU2VydmVyIEVycm9y",
+    "encoding": null
+  },
+  {
+    "name": "file gone with range",
+    "status": 500,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "content-length": "21",
+      "content-type": "text/plain",
+      "vary": "Accept-Encoding"
+    },
+    "bodyBase64": "SW50ZXJuYWwgU2VydmVyIEVycm9y",
+    "encoding": null
+  },
+  {
+    "name": "file gone HEAD",
+    "status": 500,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "content-length": "21",
+      "content-type": "text/plain",
+      "vary": "Accept-Encoding"
+    },
+    "bodyBase64": "",
+    "encoding": null
+  },
+  {
+    "name": "file gone mcp-app",
+    "status": 500,
+    "headers": {
+      "access-control-allow-origin": "*",
+      "content-length": "21",
+      "content-type": "text/plain",
+      "vary": "Accept-Encoding"
+    },
+    "bodyBase64": "SW50ZXJuYWwgU2VydmVyIEVycm9y",
+    "encoding": null
+  }
+]

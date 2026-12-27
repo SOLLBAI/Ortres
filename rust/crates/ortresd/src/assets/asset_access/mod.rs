@@ -22,7 +22,9 @@ use ortres_shared::image_dimensions::{
 use serde_json::Value;
 
 use crate::assets::asset_signer::AssetSigner;
-use crate::assets::media_file::{OpenMediaFile, open_media_file, read_media_file_header};
+use crate::assets::media_file::{
+    OpenMediaFile, open_media_file, open_regular_file, read_media_file_header,
+};
 use crate::assets::native_app_icon_resolver::NativeAppIconResolver;
 use crate::assets::workspace_preview_revisions::WorkspacePreviewRevisions;
 use crate::auth_server_secret_store::SecretStoreError;
@@ -117,16 +119,18 @@ impl AssetAccess {
 
 /// `readMcpAppHtml`; `None` when the file is over the limit.
 pub async fn read_mcp_app_html(file_path: &str) -> std::io::Result<Option<Vec<u8>>> {
-    use tokio::io::AsyncReadExt;
-    // Allow space for stored CSP tags, but bound reads if the attachment grows after minting.
-    let limit = MCP_APP_MAX_HTML_BYTES + 128 * 1024;
-    let mut bytes = Vec::new();
-    tokio::fs::File::open(file_path)
-        .await?
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)
-        .await?;
-    Ok((bytes.len() <= limit).then_some(bytes))
+    let file_path = file_path.to_owned();
+    let read = tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+        // Allow space for stored CSP tags, but bound reads if the attachment grows after minting.
+        let limit = MCP_APP_MAX_HTML_BYTES + 128 * 1024;
+        let mut bytes = Vec::new();
+        open_regular_file(&file_path)?
+            .take(limit as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        Ok((bytes.len() <= limit).then_some(bytes))
+    });
+    read.await.map_err(std::io::Error::other)?
 }
 
 async fn read_image_dimensions_from_open_file(
