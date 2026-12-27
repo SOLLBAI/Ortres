@@ -1,4 +1,0 @@
-{"name":"root thread","method":"orchestration.getNativeChildWork","payload":{"threadId":"s6"},"exit":{"ok":{"children":[]}}}
-{"name":"app subagent","method":"orchestration.getNativeChildWork","payload":{"threadId":"delegated"},"exit":{"ok":{"children":[]}}}
-{"name":"provider native subagent","method":"orchestration.getNativeChildWork","payload":{"threadId":"native"},"exit":{"ok":{"children":[]}}}
-{"name":"missing thread","method":"orchestration.getNativeChildWork","payload":{"threadId":"nosuch"},"exit":{"err":{"_id":"Cause","reasons":[{"_tag":"Fail","error":{"_tag":"OrchestrationV2GetNativeChildWorkError","threadId":"nosuch","cause":{"name":"OrchestratorProjectionError","message":"Failed to load orchestration projection for thread nosuch."}}}]}}}
