@@ -191,8 +191,20 @@ impl ScanCacheWriter {
     /// The writer's `encode`: files first, then the tail (`extra` under `version`, `models`,
     /// `sessions`), encoded after the files because they may add to the intern tables.
     pub fn encode(&mut self, cache: &ScanCache, extra: &Map<String, Value>) -> String {
+        self.encode_entries(
+            cache.iter().map(|(path, entry)| (path.as_str(), entry)),
+            extra,
+        )
+    }
+
+    /// [`ScanCacheWriter::encode`] over entries held elsewhere.
+    pub fn encode_entries<'a>(
+        &mut self,
+        cache: impl IntoIterator<Item = (&'a str, &'a CachedFile)>,
+        extra: &Map<String, Value>,
+    ) -> String {
         let mut out = String::from("{\"files\":{");
-        for (index, (path, entry)) in cache.iter().enumerate() {
+        for (index, (path, entry)) in cache.into_iter().enumerate() {
             if index > 0 {
                 out.push(',');
             }

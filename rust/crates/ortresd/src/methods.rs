@@ -1114,6 +1114,7 @@ pub fn router(
     let usage_summary_files = state.files.clone();
     let usage_summary_db = state.db.clone();
     let usage_summary_vcs = state.vcs.clone();
+    let usage_summary_state = Arc::new(crate::usage_state::UsageState::default());
     let refresh_rates_scopes = scopes.clone();
     let refresh_rates_cache = Arc::new(crate::server_refresh_usage_rates::RatesCache::default());
     let refresh_rates_state_dir = state.files.server.state_dir.clone();
@@ -2002,6 +2003,7 @@ pub fn router(
                 files: usage_summary_files.clone(),
                 db: usage_summary_db.clone(),
                 node: usage_summary_vcs.node().clone(),
+                state: usage_summary_state.clone(),
             };
             async move {
                 require_scope(&scopes, "diagnostics:read")?;
