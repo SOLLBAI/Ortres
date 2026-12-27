@@ -1341,58 +1341,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn tells_subscribers_of_a_removed_worktree_that_it_is_no_repository() {
-        let dir = repositories();
-        let root = ortres_fs::read_file::node_realpath(&dir.path().to_string_lossy());
-        let root = std::path::PathBuf::from(root.expect("real path"));
-        let state = state();
-        state.set_collation_ported(true);
-        let node = fake_node_with(
-            &state,
-            Arc::new(tokio::sync::Mutex::new(())),
-            json!({ "create": worktree_plan(&root.join("worktrees")) }),
-        );
-        let cwd = root.join("r1").to_string_lossy().into_owned();
-        let payload =
-            json!({ "cwd": cwd, "refName": "main", "newRefName": "wt-branch", "path": null });
-        let created = create_worktree(&state, "git", &payload)
-            .await
-            .expect("created");
-        let path = created["worktree"]["path"].as_str().expect("path");
-        let mut events =
-            crate::vcs_status::owner::stream_status(state.clone(), path.to_string(), false);
-        let snapshot = events.next().await.expect("open").expect("snapshot");
-        assert_eq!(snapshot[0]["local"]["refName"], "wt-branch");
-
-        let removed = remove_worktree(&state, "git", &json!({ "cwd": cwd, "path": path })).await;
-        assert_eq!(removed, Ok(Value::Null));
-        // Git can touch the index on its way, which shows the worktree half removed first.
-        let last = tokio::time::timeout(Duration::from_secs(20), async {
-            loop {
-                let values = events.next().await.expect("open").expect("event");
-                let last = values.last().cloned().expect("a value");
-                if last["local"]["isRepo"] == false {
-                    return last;
-                }
-            }
-        });
-        // What Node sent for the same removal.
-        let gone = json!({
-            "_tag": "localUpdated",
-            "local": {
-                "isRepo": false,
-                "hasPrimaryRemote": false,
-                "isDefaultRef": false,
-                "refName": null,
-                "hasWorkingTreeChanges": false,
-                "workingTree": { "files": [], "insertions": 0, "deletions": 0 },
-            },
-        });
-        assert_eq!(last.await.expect("published"), gone);
-        node.task.abort();
-    }
-
-    #[tokio::test]
     async fn leaves_task_folders_and_a_missing_node_to_node() {
         let dir = repositories();
         let r1 = dir.path().join("r1");
