@@ -19,7 +19,8 @@ use rusqlite::{Connection, params_from_iter};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use super::inputs::{Answer, CleanupProject, StorageCleanupInputs};
+use super::inputs::{Answer, CleanupLease, CleanupProject, StorageCleanupInputs};
+use super::records::{clean_deleted_thread_harness_state, purge_deleted_thread_content};
 use super::service::{CleanupConfig, StorageCleanup};
 use super::{BranchPullRequest, CleanupError, DAY_MS, Report, ReportEntry};
 use crate::git_execute::{GitFailure, GitResult, GitRun, execute_git};
@@ -247,6 +248,18 @@ pub struct Fake {
     worktree: String,
     /// Set once: a removal borrows it for as long as the fake.
     pub task_folders: OnceLock<Arc<dyn FakeTaskFolders>>,
+    sql: SqlClient,
+    /// What the lease says of itself, and whether it is given.
+    pub leases_lost: Arc<AtomicBool>,
+    pub leases_refused: AtomicBool,
+}
+
+struct FakeLease(Arc<AtomicBool>);
+
+impl CleanupLease for FakeLease {
+    fn is_held(&self) -> bool {
+        !self.0.load(Ordering::SeqCst)
+    }
 }
 
 fn git_failure(failure: GitFailure) -> CleanupError {
@@ -272,6 +285,22 @@ impl Fake {
 }
 
 impl StorageCleanupInputs for Fake {
+    fn workspace_lease<'a>(&'a self, _path: &'a str) -> Answer<'a, Box<dyn CleanupLease>> {
+        Box::pin(async {
+            if self.leases_refused.load(Ordering::SeqCst) {
+                return Err(CleanupError::Failed("The workspace is in use".to_owned()));
+            }
+            Ok(Box::new(FakeLease(Arc::clone(&self.leases_lost))) as Box<dyn CleanupLease>)
+        })
+    }
+    fn clean_thread_records(&self) -> Answer<'_, ()> {
+        Box::pin(async {
+            if let Err(error) = clean_deleted_thread_harness_state(&self.sql, self).await {
+                tracing::warn!(%error, "deleted thread harness cleanup failed");
+            }
+            purge_deleted_thread_content(&self.sql).await
+        })
+    }
     fn get_settings(&self) -> Answer<'_, ServerSettings> {
         Box::pin(async { Ok(locked(&self.state).settings.clone()) })
     }
@@ -540,6 +569,7 @@ pub async fn fixture_with(policy: Value) -> Fixture {
     let mut settings = default_server_settings().as_object().unwrap().clone();
     let cleanup = settings["storageCleanup"].clone();
     settings.insert("storageCleanup".to_owned(), with(cleanup, policy));
+    let sql = database();
     let fake = Arc::new(Fake {
         state: Mutex::new(State {
             settings,
@@ -555,8 +585,10 @@ pub async fn fixture_with(policy: Value) -> Fixture {
         edit_before_removal: AtomicBool::new(false),
         worktree: worktree.clone(),
         task_folders: OnceLock::new(),
+        sql: sql.clone(),
+        leases_lost: Arc::default(),
+        leases_refused: AtomicBool::new(false),
     });
-    let sql = database();
     insert_project(&sql, "project-1", &repo).await;
     let now = Arc::new(AtomicI64::new(NOW_MS));
     let clock = Arc::clone(&now);

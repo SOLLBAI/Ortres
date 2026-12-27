@@ -1,20 +1,23 @@
-#![allow(dead_code)]
-
 //! `server.runStorageCleanup` of `apps/server/src/ws.ts`: `StorageCleanup.runNow`. It deletes the
 //! user's files, and a caller that goes away does not stop the sweep.
+
+use std::sync::Arc;
 
 use ortres_protocol::Failure;
 use serde_json::{Value, json};
 
+use crate::owned_tables::OwnedTables;
 use crate::server_get_storage_cleanup_report::encode_report;
 use crate::storage_cleanup::CleanupError;
-use crate::storage_cleanup::service::StorageCleanup;
+use crate::storage_cleanup::live;
+use crate::vcs_branch::VcsState;
 
 pub fn is_valid_input(payload: &Value) -> bool {
     payload.is_object()
 }
 
-pub async fn handler(cleanup: &StorageCleanup) -> Result<Value, Failure> {
+pub async fn handler(vcs: &Arc<VcsState>, tables: &Arc<OwnedTables>) -> Result<Value, Failure> {
+    let cleanup = live::cleanup(vcs, tables).await.map_err(failure)?;
     let report = cleanup.run_now().await.map_err(failure)?;
     encode_report(&report).map_err(|_| {
         Failure::Die(json!(

@@ -1033,6 +1033,7 @@ async fn serve(
         })
         .flatten()
         .map(Arc::new);
+    storage_cleanup::live::set_git(listen.git_command.as_deref());
     let state = Arc::new(AppState {
         assets,
         upstream_port: prepared.internal_port,

@@ -81,7 +81,7 @@ impl Terminals {
         self.host.get().is_some()
     }
 
-    fn host(&self) -> Result<Arc<TerminalHost>, Failure> {
+    pub(crate) fn host(&self) -> Result<Arc<TerminalHost>, Failure> {
         let host = self.host.get().cloned();
         host.ok_or_else(|| Failure::Die(json!("ortresd has no terminals")))
     }

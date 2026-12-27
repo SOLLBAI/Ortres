@@ -1,6 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::fs;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -1072,13 +1073,7 @@ async fn start_before_stop(fixture: &Fixture, thread_id: &str, cwd: &str) -> Sto
 impl Stop {
     /// Releases the event and returns the snapshot reads it caused.
     async fn deliver(self, fixture: &Fixture) -> usize {
-        let reads = || {
-            fixture
-                .fake
-                .counts
-                .snapshot_reads
-                .load(std::sync::atomic::Ordering::SeqCst)
-        };
+        let reads = || fixture.fake.counts.snapshot_reads.load(Ordering::SeqCst);
         let before = reads();
         self.release.send(()).unwrap();
         tokio::time::timeout(Duration::from_secs(60), self.delivered)
@@ -1276,4 +1271,19 @@ async fn deleted_waits_out_the_settle_grace_of_a_subagent_that_just_settled() {
         (Some("thread-1"), Outcome::Kept, "Settled moments ago")
     );
     assert_eq!(fixture.exists(&fixture.worktree), true);
+}
+
+#[tokio::test]
+async fn keeps_a_worktree_without_nodes_lease_and_under_one_that_was_lost() {
+    for lost in [false, true] {
+        let fixture = fixture().await;
+        if lost {
+            fixture.fake.leases_lost.store(true, Ordering::SeqCst);
+        } else {
+            fixture.fake.leases_refused.store(true, Ordering::SeqCst);
+        }
+        let report = fixture.run().await;
+        assert!(fixture.exists(&fixture.worktree), "lost: {lost}");
+        assert_eq!(report.counts.removed, 0, "lost: {lost}");
+    }
 }

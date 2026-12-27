@@ -81,6 +81,8 @@ const TEAM_WORKSPACE_MOVE_TEAM: &str = "teamWorkspace.moveTeam";
 const WORKSPACE_TASK_FOLDER: &str = "workspace.taskFolder";
 const WORKSPACE_LAYOUT_COMMANDS: &str = "workspace.layoutCommands";
 const WORKSPACE_APPROVE_LAYOUT_COMMANDS: &str = "workspace.approveLayoutCommands";
+const SERVER_GET_STORAGE_CLEANUP_REPORT: &str = "server.getStorageCleanupReport";
+const SERVER_RUN_STORAGE_CLEANUP: &str = "server.runStorageCleanup";
 const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
 const WORKSPACE_SCAN_FOLDERS: &str = "workspace.scanFolders";
 const PROJECTS_WRITE_FILE: &str = "projects.writeFile";
@@ -240,6 +242,11 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(VCS_PULL) => payload.is_some_and(crate::vcs_write::is_local_pull),
                     Some(WORKSPACE_ADD_TASK_FOLDER_REPOSITORY) => {
                         payload.is_some_and(is_local_add_task_folder_repository)
+                    }
+                    Some(SERVER_GET_STORAGE_CLEANUP_REPORT) => payload
+                        .is_some_and(crate::server_get_storage_cleanup_report::is_valid_input),
+                    Some(SERVER_RUN_STORAGE_CLEANUP) => {
+                        payload.is_some_and(crate::server_run_storage_cleanup::is_valid_input)
                     }
                     Some(VCS_SWITCH_REF) => {
                         payload.is_some_and(crate::vcs_write::is_local_switch_ref)
@@ -764,6 +771,8 @@ pub fn may_hand_back(tag: &str) -> bool {
             | VCS_SWITCH_REF
             | GIT_RESOLVE_PULL_REQUEST
             | WORKSPACE_ADD_TASK_FOLDER_REPOSITORY
+            | SERVER_GET_STORAGE_CLEANUP_REPORT
+            | SERVER_RUN_STORAGE_CLEANUP
     )
 }
 
@@ -2330,7 +2339,33 @@ fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppS
         });
     }
     router = with_task_folder_additions(router, scopes, &state.vcs, &state.git, &state.tables);
-    with_layout_approvals(router, scopes, &state.tables)
+    router = with_layout_approvals(router, scopes, &state.tables);
+    with_storage_cleanup(router, scopes, &state.vcs, &state.tables)
+}
+
+fn with_storage_cleanup(
+    router: Router,
+    scopes: &Arc<Vec<String>>,
+    vcs: &Arc<crate::vcs_branch::VcsState>,
+    tables: &Arc<OwnedTables>,
+) -> Router {
+    let report_scopes = scopes.clone();
+    let router = router.stream(
+        SERVER_GET_STORAGE_CLEANUP_REPORT,
+        move |_, _| match require_scope(&report_scopes, "orchestration:read") {
+            Ok(()) => crate::server_get_storage_cleanup_report::subscribe(),
+            Err(failure) => futures::stream::once(async { Err(failure) }).boxed(),
+        },
+    );
+    let (scopes, vcs, tables) = (scopes.clone(), vcs.clone(), tables.clone());
+    router.unary(SERVER_RUN_STORAGE_CLEANUP, move |_, _| {
+        let (scopes, vcs, tables) = (scopes.clone(), vcs.clone(), tables.clone());
+        async move {
+            require_scope(&scopes, "settings:write")?;
+            crate::server_run_storage_cleanup::handler(&vcs, &tables).await
+        }
+        .boxed()
+    })
 }
 
 fn with_task_folder_additions(

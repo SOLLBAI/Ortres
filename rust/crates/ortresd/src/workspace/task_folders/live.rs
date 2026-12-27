@@ -157,6 +157,11 @@ impl LiveTaskFolders {
         })))
     }
 
+    /// The service storage cleanup finds and removes task folders with.
+    pub async fn for_cleanup(&self) -> Result<Arc<TaskFolderService>, Failure> {
+        self.service(self.context().await?)
+    }
+
     /// `None` when the request stays a single worktree.
     pub async fn create(
         &self,
