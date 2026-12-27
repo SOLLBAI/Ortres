@@ -1167,6 +1167,22 @@ impl Inner {
     }
 }
 
+fn verified(signature: &WebhookSignature, arrival: &Arrival) -> bool {
+    let Some(secret) = &arrival.secret else {
+        return false;
+    };
+    let headers: HashMap<String, String> =
+        arrival.request.request.headers.iter().cloned().collect();
+    verify_webhook_signature(
+        &signature.header,
+        &signature.encoding,
+        &signature.prefix,
+        secret,
+        &headers,
+        &arrival.request.body,
+    )
+}
+
 #[cfg(test)]
 mod rate_tests {
     use super::{RateSlot, RateWindows};
@@ -1189,20 +1205,4 @@ mod rate_tests {
         }
         assert_eq!(windows.take("task", 61_000, 62), RateSlot::FirstRejected);
     }
-}
-
-fn verified(signature: &WebhookSignature, arrival: &Arrival) -> bool {
-    let Some(secret) = &arrival.secret else {
-        return false;
-    };
-    let headers: HashMap<String, String> =
-        arrival.request.request.headers.iter().cloned().collect();
-    verify_webhook_signature(
-        &signature.header,
-        &signature.encoding,
-        &signature.prefix,
-        secret,
-        &headers,
-        &arrival.request.body,
-    )
 }
