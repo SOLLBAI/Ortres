@@ -114,6 +114,9 @@ impl AssetAccess {
         let Some(claims) = decode_claims(payload) else {
             return false;
         };
+        if claims.expires_at <= (self.now_ms)() {
+            return false;
+        }
         match claims.kind {
             // Fetched with a source control driver, or drawn by the host's icon tools.
             AssetClaimsKind::SourceControlMedia { .. } | AssetClaimsKind::NativeAppIcon { .. } => {
