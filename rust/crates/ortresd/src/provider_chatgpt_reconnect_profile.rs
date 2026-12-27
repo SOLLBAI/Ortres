@@ -133,9 +133,13 @@ mod tests {
         }
 
         fn save(&self, record: &str, value: &Value) {
+            self.save_for("work", record, value);
+        }
+
+        fn save_for(&self, instance_id: &str, record: &str, value: &Value) {
             let secrets = ServerSecretStore::open(self.directory.path().join("secrets"))
                 .expect("secret store");
-            provider_credential_store::make(&secrets, record, "work")
+            provider_credential_store::make(&secrets, record, instance_id)
                 .set(value.to_string().as_bytes())
                 .expect("saved");
         }
@@ -162,6 +166,7 @@ mod tests {
                     "issuer": "https://auth.openai.com",
                     "scopes": ["chatgpt.tokens.use.direct"],
                     "expiresAt": 1,
+                    "earliestRefreshAt": null,
                 }),
             );
         }
@@ -185,6 +190,7 @@ mod tests {
         })
     }
 
+    #[allow(clippy::panic)]
     fn handed_back(result: Result<Value, Failure>) {
         match result {
             Err(Failure::Die(defect)) => assert_eq!(defect["reason"], json!("unsupported")),
@@ -192,28 +198,42 @@ mod tests {
         }
     }
 
+    /// `rust/fixtures/golden/README.md`, "provider.chatgpt.reconnect-profile".
+    const NODE: &str =
+        include_str!("../../../fixtures/golden/provider.chatgpt.reconnect-profile/node.ndjson");
+
     #[tokio::test]
-    #[allow(clippy::panic)]
-    async fn answers_with_the_saved_connection_of_a_managed_codex_instance() {
-        let home = Home::new(&codex("managed"));
+    async fn answers_like_node_in_the_recorded_cases() {
+        let managed = json!({ "driver": "codex", "config": { "setupMode": "managed" } });
+        let home = Home::new(&json!({
+            "providerInstances": { "empty": managed, "work": managed },
+        }));
         home.connected();
-        let expected = json!({
-            "clientId": "oaiapp_test",
-            "email": EMAIL,
-            "redirectUri": "http://127.0.0.1:50000/auth/callback",
-            "connectionLabel": "Connection 1",
-            "idTokenHint": "identity",
-        });
-        for method_id in ["chatgpt-browser", "chatgpt-profile:oaiapp_test"] {
-            assert_eq!(
-                home.ask(method_id, false).await.ok(),
-                Some(expected.clone())
-            );
+        let mut answered = 0;
+        for line in NODE.lines() {
+            let case: Value = serde_json::from_str(line).expect("case");
+            let payload = case["payload"].clone();
+            let ok = case["exit"].get("ok");
+            if !is_valid_input(&payload) {
+                assert!(ok.is_none(), "{}", case["name"]);
+                continue;
+            }
+            let result = answer(
+                payload,
+                home.directory.path().join("settings.json"),
+                home.directory.path().join("secrets"),
+                false,
+            )
+            .await;
+            match ok {
+                Some(expected) => {
+                    assert_eq!(result.ok().as_ref(), Some(expected), "{}", case["name"]);
+                    answered += 1;
+                }
+                None => handed_back(result),
+            }
         }
-        assert_eq!(
-            home.ask("chatgpt-change-account", false).await.ok(),
-            Some(Value::Null)
-        );
+        assert_eq!(answered, 4);
     }
 
     #[tokio::test]
@@ -226,7 +246,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::panic)]
     async fn leaves_every_failure_to_node() {
         let home = Home::new(&codex("managed"));
         home.connected();

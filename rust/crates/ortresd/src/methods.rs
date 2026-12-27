@@ -2520,7 +2520,7 @@ fn with_environment_tools(
             crate::provider_chatgpt_reconnect_profile::answer(
                 payload,
                 settings.path.clone(),
-                files.server.secrets_dir.clone().into(),
+                files.server.secrets_dir.clone(),
                 settings.managed_policy,
             )
             .await
