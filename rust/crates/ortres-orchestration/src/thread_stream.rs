@@ -126,11 +126,21 @@ pub fn bounded_snapshot_response_fields(input: BoundedSnapshotResponseFieldsInpu
 pub fn build_bounded_thread_stream_snapshot(
     input: BuildBoundedThreadStreamSnapshotInput,
 ) -> ThreadSnapshotStreamItem {
-    let wire = match project_thread_projection_for_wire(&input.projection) {
+    let projection = match project_thread_projection_for_wire(&input.projection) {
         Some(projection) => projection,
-        None => input.projection.clone(),
+        None => input.projection,
     };
-    let bounded = build_bounded_thread_projection(&wire, input.snapshot_sequence, None);
+    bounded_thread_stream_snapshot_from_wire(BuildBoundedThreadStreamSnapshotInput {
+        projection,
+        ..input
+    })
+}
+
+/// [`build_bounded_thread_stream_snapshot`] for a projection already in its wire form.
+pub fn bounded_thread_stream_snapshot_from_wire(
+    input: BuildBoundedThreadStreamSnapshotInput,
+) -> ThreadSnapshotStreamItem {
+    let bounded = build_bounded_thread_projection(&input.projection, input.snapshot_sequence, None);
     let fields = bounded_snapshot_response_fields(BoundedSnapshotResponseFieldsInput {
         bounded,
         compact_turn_items: input.compact_turn_items == Some(true),

@@ -1,3 +1,4 @@
+pub mod asset_access;
 pub mod asset_signer;
 pub mod attachment_upload;
 pub mod icns;
