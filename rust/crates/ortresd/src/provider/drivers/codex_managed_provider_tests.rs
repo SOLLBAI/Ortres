@@ -58,6 +58,7 @@ fn setup_error(detail: &str) -> ProviderSetupError {
         instance_id: INSTANCE_ID.to_owned(),
         operation: "runtime".to_owned(),
         detail: detail.to_owned(),
+        cause: None,
     }
 }
 

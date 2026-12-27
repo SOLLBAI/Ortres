@@ -540,7 +540,8 @@ pub fn protocol_error_with(
         driver: CURSOR_PROVIDER.to_owned(),
         detail: detail.into(),
         reason,
-        payload,
+        payload: payload.map(Box::new),
+        cause: None,
     }
 }
 

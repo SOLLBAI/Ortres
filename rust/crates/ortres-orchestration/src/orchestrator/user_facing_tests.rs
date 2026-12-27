@@ -113,6 +113,7 @@ fn a_provider_error_says_what_its_deepest_cause_says() {
         detail: "the stream broke".into(),
         reason: None,
         payload: None,
+        cause: None,
     };
     let start = ProviderAdapterV2Error::TurnStart {
         driver: "codex".into(),
@@ -130,8 +131,13 @@ fn a_provider_error_says_what_its_deepest_cause_says() {
         driver: "codex".into(),
         provider_thread_id: "p".into(),
         detail: "In use elsewhere.".into(),
+        cause: Box::new(json!({"message": "thread p already has an active writer"})),
     };
-    assert_eq!(refused_with(in_use).as_deref(), Some("In use elsewhere."));
+    // The deepest message wins, so the refusal's own says why, as in Node.
+    assert_eq!(
+        refused_with(in_use).as_deref(),
+        Some("thread p already has an active writer")
+    );
 }
 
 #[test]

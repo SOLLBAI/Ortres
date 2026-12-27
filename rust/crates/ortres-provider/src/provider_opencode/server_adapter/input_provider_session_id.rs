@@ -775,7 +775,7 @@ impl OpenCodeSession {
         }
     }
 
-    /// The adapter's errors other than `TurnStart` carry no cause, so it is logged.
+    /// Logs a failed operation; the error it raises may not keep all of it.
     fn log_failed_operation(&self, operation: &str, failure: &OpenCodeFailure) {
         self.log_warning(
             "orchestration-v2.opencode-operation-failed",
@@ -803,6 +803,7 @@ impl OpenCodeSession {
             detail: format!("OpenCode provider thread {thread_id} already has an active turn"),
             reason: Some(ProviderAdapterFailureReason::PreviousTurnActive),
             payload: None,
+            cause: None,
         }
         .into()
     }
@@ -1663,8 +1664,8 @@ impl ProviderAdapterV2SessionRuntime for OpenCodeSessionRuntime {
         &self.session.context.input.provider_session_id
     }
 
-    fn provider_session(&self) -> &OrchestrationV2ProviderSession {
-        &self.session.provider_session
+    fn provider_session(&self) -> OrchestrationV2ProviderSession {
+        self.session.provider_session.clone()
     }
 
     fn shared_process_key(&self) -> Option<&str> {
@@ -1706,9 +1707,10 @@ impl ProviderAdapterV2SessionRuntime for OpenCodeSessionRuntime {
         self.operation(
             "ensureThread",
             move |session| async move { session.ensure_thread(input).await },
-            move |driver, _| ProviderAdapterV2Error::EnsureThread {
+            move |driver, failure| ProviderAdapterV2Error::EnsureThread {
                 driver: driver.to_owned(),
                 thread_id,
+                cause: Some(Box::new(failure.to_cause())),
             },
         )
     }
@@ -1725,10 +1727,11 @@ impl ProviderAdapterV2SessionRuntime for OpenCodeSessionRuntime {
                 let policy = input.runtime_policy.as_ref();
                 session.resume_thread(&input.provider_thread, policy).await
             },
-            move |driver, _| ProviderAdapterV2Error::ResumeThread {
+            move |driver, failure| ProviderAdapterV2Error::ResumeThread {
                 driver: driver.to_owned(),
                 provider_session_id,
                 provider_thread_id,
+                cause: Some(Box::new(failure.to_cause())),
             },
         )
     }
@@ -1795,10 +1798,11 @@ impl ProviderAdapterV2SessionRuntime for OpenCodeSessionRuntime {
         self.operation(
             "steerTurn",
             move |session| async move { session.steer_turn(input).await },
-            move |driver, _| ProviderAdapterV2Error::SteerRun {
+            move |driver, failure| ProviderAdapterV2Error::SteerRun {
                 driver: driver.to_owned(),
                 provider_thread_id,
                 provider_turn_id,
+                cause: Some(Box::new(failure.to_cause())),
             },
         )
     }
@@ -1816,10 +1820,11 @@ impl ProviderAdapterV2SessionRuntime for OpenCodeSessionRuntime {
                 OpenCodeFailure::Adapter(
                     timeout @ ProviderAdapterV2Error::InterruptTimeout { .. },
                 ) => timeout,
-                _ => ProviderAdapterV2Error::Interrupt {
+                failure => ProviderAdapterV2Error::Interrupt {
                     driver: driver.to_owned(),
                     provider_thread_id,
                     provider_turn_id,
+                    cause: Some(Box::new(failure.to_cause())),
                 },
             },
         )
@@ -1833,9 +1838,10 @@ impl ProviderAdapterV2SessionRuntime for OpenCodeSessionRuntime {
         self.operation(
             "respondToRuntimeRequest",
             move |session| async move { session.respond_to_runtime_request(input).await },
-            move |driver, _| ProviderAdapterV2Error::RuntimeRequestResponse {
+            move |driver, failure| ProviderAdapterV2Error::RuntimeRequestResponse {
                 driver: driver.to_owned(),
                 request_id,
+                cause: Some(Box::new(failure.to_cause())),
             },
         )
     }
@@ -1848,9 +1854,10 @@ impl ProviderAdapterV2SessionRuntime for OpenCodeSessionRuntime {
         self.operation(
             "readThreadSnapshot",
             move |session| async move { session.read_snapshot(&input.provider_thread).await },
-            move |driver, _| ProviderAdapterV2Error::ReadThreadSnapshot {
+            move |driver, failure| ProviderAdapterV2Error::ReadThreadSnapshot {
                 driver: driver.to_owned(),
                 provider_thread_id,
+                cause: Some(Box::new(failure.to_cause())),
             },
         )
     }
@@ -1866,10 +1873,11 @@ impl ProviderAdapterV2SessionRuntime for OpenCodeSessionRuntime {
         self.operation(
             "rollbackThread",
             move |session| async move { session.rollback_thread(input).await },
-            move |driver, _| ProviderAdapterV2Error::RollbackThread {
+            move |driver, failure| ProviderAdapterV2Error::RollbackThread {
                 driver: driver.to_owned(),
                 provider_thread_id,
                 checkpoint_id,
+                cause: Some(Box::new(failure.to_cause())),
             },
         )
     }
@@ -1882,9 +1890,10 @@ impl ProviderAdapterV2SessionRuntime for OpenCodeSessionRuntime {
         self.operation(
             "forkThread",
             move |session| async move { session.fork_thread(input).await },
-            move |driver, _| ProviderAdapterV2Error::ForkThread {
+            move |driver, failure| ProviderAdapterV2Error::ForkThread {
                 driver: driver.to_owned(),
                 provider_thread_id,
+                cause: Some(Box::new(failure.to_cause())),
             },
         )
     }

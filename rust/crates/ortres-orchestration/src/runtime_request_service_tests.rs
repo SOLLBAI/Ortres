@@ -62,8 +62,8 @@ impl ProviderAdapterV2SessionRuntime for FakeRuntime {
         "provider-session:fake"
     }
 
-    fn provider_session(&self) -> &Value {
-        &Value::Null
+    fn provider_session(&self) -> Value {
+        Value::Null
     }
 
     fn events(
@@ -366,6 +366,7 @@ async fn wraps_a_provider_failure_with_its_cause() {
     let failure = ProviderAdapterV2Error::RuntimeRequestResponse {
         driver: "codex".to_owned(),
         request_id: REQUEST.to_owned(),
+        cause: None,
     };
     let raised = failure.clone();
     let sessions = FakeSessions::new(

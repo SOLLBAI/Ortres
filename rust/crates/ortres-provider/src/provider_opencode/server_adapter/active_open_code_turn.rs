@@ -514,7 +514,8 @@ pub fn protocol_error(
         driver: driver.to_owned(),
         detail: detail.into(),
         reason: None,
-        payload,
+        payload: payload.map(Box::new),
+        cause: None,
     }
 }
 

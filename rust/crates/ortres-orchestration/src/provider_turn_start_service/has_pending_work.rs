@@ -392,6 +392,7 @@ impl Loading {
             detail: "the provider returned its existing session when asked for a fresh one, so the conversation context could not be moved to a new session".to_owned(),
             reason: None,
             payload: None,
+            cause: None,
         };
         let failed = StartFailure {
             signal: "provider-thread-load-failure",

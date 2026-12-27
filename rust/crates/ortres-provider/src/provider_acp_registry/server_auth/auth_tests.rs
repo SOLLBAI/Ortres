@@ -46,6 +46,7 @@ struct Shared {
     method: Value,
     fail_verification: bool,
     authenticate_error: Option<AcpError>,
+    logout_error: Mutex<Option<AcpError>>,
     verify: watch::Sender<bool>,
     changed: Mutex<Vec<bool>>,
     closed: Mutex<Vec<usize>>,
@@ -133,7 +134,8 @@ impl Runtime for FakeRuntime {
     }
 
     fn logout(&self) -> BoxFuture<'_, Result<(), AcpError>> {
-        Box::pin(std::future::ready(Ok(())))
+        let refused = lock(&self.shared.logout_error).clone();
+        Box::pin(std::future::ready(refused.map_or(Ok(()), Err)))
     }
 
     fn close(&self) -> BoxFuture<'_, ()> {
@@ -328,6 +330,7 @@ async fn harness_with(
         method,
         fail_verification,
         authenticate_error,
+        logout_error: Mutex::new(None),
         verify: watch::channel(false).0,
         changed: Mutex::new(Vec::new()),
         closed: Mutex::new(Vec::new()),
@@ -479,6 +482,32 @@ async fn discovers_methods_then_waits_for_browser_consent_and_session_verificati
         .await
         .unwrap();
     assert_eq!(*lock(&h.shared.changed), vec![true, false]);
+    h.scope.close().await;
+}
+
+#[tokio::test]
+async fn keeps_the_agents_refusal_as_the_cause_of_a_failed_sign_out() {
+    let h = harness(browser_method(), false).await;
+    *lock(&h.shared.logout_error) = Some(AcpError {
+        tag: "AcpRequestError".to_owned(),
+        message: "logout is not supported".to_owned(),
+        code: Some(-32601),
+        detail: None,
+    });
+    let error = h
+        .controller
+        .logout(Box::pin(std::future::ready(Ok(()))))
+        .await
+        .unwrap_err();
+    assert_eq!(error.operation, "logout");
+    assert_eq!(
+        error.cause.as_deref(),
+        Some(&json!({
+            "_tag": "AcpRequestError",
+            "message": "logout is not supported",
+            "code": -32601,
+        }))
+    );
     h.scope.close().await;
 }
 

@@ -735,6 +735,7 @@ impl MuseSession {
                         .to_owned(),
                     reason: Some(ProviderAdapterFailureReason::PreviousTurnActive),
                     payload: None,
+                    cause: None,
                 });
             }
             state.wake.as_ref().map(|wake| wake.native_id.clone())

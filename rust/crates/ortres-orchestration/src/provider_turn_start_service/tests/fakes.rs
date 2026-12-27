@@ -797,8 +797,8 @@ impl ProviderAdapterV2SessionRuntime for FakeSession {
         PROVIDER_SESSION
     }
 
-    fn provider_session(&self) -> &Value {
-        &self.provider_session
+    fn provider_session(&self) -> Value {
+        self.provider_session.clone()
     }
 
     fn events(&self) -> ProviderAdapterV2EventStream {
@@ -864,6 +864,7 @@ impl ProviderAdapterV2SessionRuntime for FakeSession {
             driver: self.driver.clone(),
             provider_thread_id: PROVIDER_THREAD.to_owned(),
             provider_turn_id: input.provider_turn_id.clone(),
+            cause: None,
         };
         Box::pin(async move {
             assert_eq!(input.provider_turn_id, PREVIOUS_TURN);
@@ -908,6 +909,7 @@ impl ProviderAdapterV2SessionRuntime for FakeSession {
         let failed = ProviderAdapterV2Error::ForkThread {
             driver: self.driver.clone(),
             provider_thread_id: "side-chat-parent-provider-thread".to_owned(),
+            cause: None,
         };
         Box::pin(async move {
             world.state().forks.push(input);

@@ -345,6 +345,7 @@ async fn verify_sign_in(
             .as_str()
             .unwrap_or("Could not verify the Cursor sign-in. Try again.")
             .to_owned(),
+        cause: None,
     })
 }
 

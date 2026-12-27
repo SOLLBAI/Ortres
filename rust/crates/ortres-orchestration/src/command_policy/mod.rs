@@ -154,6 +154,8 @@ pub enum RunStatus {
     Failed,
     #[serde(rename = "cancelled")]
     Cancelled,
+    #[serde(rename = "rolled_back")]
+    RolledBack,
     #[serde(rename = "interrupted")]
     Interrupted,
     #[serde(rename = "pending")]

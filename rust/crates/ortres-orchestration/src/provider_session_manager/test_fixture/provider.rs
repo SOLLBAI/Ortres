@@ -263,6 +263,7 @@ fn unimplemented<T: Send + 'static>(name: &str) -> Answer<T> {
             detail,
             reason: None,
             payload: None,
+            cause: None,
         })
     })
 }
@@ -289,8 +290,8 @@ impl ProviderAdapterV2SessionRuntime for FakeSession {
         &self.id
     }
 
-    fn provider_session(&self) -> &Value {
-        self.seen.read(&self.session.lock().unwrap())
+    fn provider_session(&self) -> Value {
+        self.session.lock().unwrap().clone()
     }
 
     fn shared_process_key(&self) -> Option<&str> {

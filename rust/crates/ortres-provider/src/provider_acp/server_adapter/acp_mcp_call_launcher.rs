@@ -229,6 +229,7 @@ pub fn native_thread_id(driver: &str, thread: &Value) -> Result<String, Provider
             ),
             reason: None,
             payload: None,
+            cause: None,
         }),
     }
 }

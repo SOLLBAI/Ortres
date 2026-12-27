@@ -41,6 +41,7 @@ pub fn native_thread_id(provider_thread: &Value) -> Result<String, ProviderAdapt
                 detail: format!("Provider thread {id} is missing its Cursor agent id."),
                 reason: None,
                 payload: None,
+                cause: None,
             }
         })
 }

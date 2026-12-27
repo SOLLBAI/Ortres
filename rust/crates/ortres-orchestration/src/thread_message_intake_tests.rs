@@ -937,3 +937,18 @@ async fn an_edit_of_a_queued_message_keeps_its_file_and_takes_a_new_one_once() {
     let bytes = std::fs::read(harness.folder.0.join(format!("{new_id}.pdf"))).unwrap();
     assert_eq!(bytes, [5, 6, 7, 8]);
 }
+
+#[tokio::test]
+async fn an_image_over_ten_megabytes_is_refused_before_anything_is_claimed() {
+    let harness = harness(Threads::default());
+    let upload = harness.upload(&[1, 2, 3]);
+    let id = upload["id"].as_str().unwrap();
+    let too_large = image(id, "screen.png", 10 * 1024 * 1024 + 1);
+    let command = message("a", "1", json!({ "attachments": [too_large] }));
+    let refused = harness.dispatch(command).await.unwrap_err();
+    assert_eq!(refused.to_string(), "Invalid attachments.");
+    assert!(harness.captured().is_empty());
+    assert!(harness.files_of("a").is_empty());
+    harness.assert_uploaded(&upload);
+    assert!(decode(&json!([image(id, "screen.png", 10 * 1024 * 1024)])).is_ok());
+}
