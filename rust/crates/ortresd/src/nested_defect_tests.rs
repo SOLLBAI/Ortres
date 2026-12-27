@@ -75,6 +75,11 @@ fn a_process_error_has_the_message_of_its_class_and_none_of_its_other_fields() {
     };
     for (tag, more, message) in [
         (
+            "VcsProcessMissingExitCodeError",
+            json!({}),
+            "VCS process completed without an exit code in Op.run: az (/repo)",
+        ),
+        (
             "VcsProcessTimeoutError",
             json!({ "timeoutMs": 30_000 }),
             "VCS process timed out in Op.run: az (/repo) after 30000ms",

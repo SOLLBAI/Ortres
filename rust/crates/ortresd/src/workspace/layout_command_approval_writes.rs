@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! `workspace.approveLayoutCommands`: `apps/server/src/workspace/LayoutCommandApprovalWrites.ts`,
 //! and the answer of `layoutCommands` in `TaskFolders.ts` that follows the write.
 //!

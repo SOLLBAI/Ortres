@@ -62,6 +62,7 @@ use crate::list_refs::trim_ascii;
 use crate::methods::{HandBack, hand_back_because, is_untrimmed};
 use crate::node_calls::{NodeCallError, NodeCalls};
 use crate::vcs_branch::VcsState;
+use crate::vcs_pull::{read_cwd, without_lease};
 
 pub const WRITE_LEASE: &str = "vcsWriteLease";
 pub const WRITE_LEASE_RENEW: &str = "vcsWriteLeaseRenew";
@@ -136,7 +137,7 @@ pub fn is_local_create_worktree(payload: &Value) -> bool {
 
 /// `VcsPullInput`: a `cwd` its decode keeps as is.
 pub fn is_local_pull(payload: &Value) -> bool {
-    is_cwd(payload)
+    read_cwd(payload).is_some()
 }
 
 /// `VcsRemoveWorktreeInput`.
@@ -701,11 +702,11 @@ impl StatusFetchClaim for LeasedStatusFetch<'_> {
 /// claim of the remote's status fetch is a second lease, taken once the remote is read and
 /// before the pull; one Node refuses hands the request back with nothing written.
 pub async fn pull(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Result<Value, Failure> {
-    let cwd = payload["cwd"].as_str().ok_or_else(gate)?;
+    let cwd = read_cwd(payload).ok_or_else(gate)?;
     let node = vcs.node();
-    let lease = WriteLease::acquire(node, cwd, WriteLock::Repository)
-        .await
-        .ok_or_else(lease_refused)?;
+    let Some(lease) = WriteLease::acquire(node, cwd, WriteLock::Repository).await else {
+        return Err(without_lease(&crate::vcs_driver_registry::layer(), cwd).await);
+    };
     let claim = LeasedStatusFetch { node, cwd };
     let result = crate::git_pull_run::pull_current_branch_claimed(git, cwd, &claim).await;
     lease.release().await;
@@ -1281,9 +1282,10 @@ mod tests {
     }
 
     #[test]
-    fn takes_only_pull_payloads_node_would_keep_as_is() {
+    fn takes_only_pull_payloads_node_would_decode() {
         assert!(is_local_pull(&json!({ "cwd": "/repo" })));
-        for payload in [json!({ "cwd": "" }), json!({ "cwd": "/repo " }), json!({})] {
+        assert!(is_local_pull(&json!({ "cwd": "/repo " })));
+        for payload in [json!({ "cwd": "" }), json!({ "cwd": " " }), json!({})] {
             assert!(!is_local_pull(&payload), "{payload}");
         }
     }
@@ -1460,7 +1462,10 @@ mod tests {
         assert_eq!(releases, 2);
 
         let not_repo = json!({ "cwd": dir.path().join("plain").to_string_lossy() });
-        assert_eq!(pull(&state, "git", &not_repo).await, Err(lease_refused()));
+        let Err(Failure::Fail(error)) = pull(&state, "git", &not_repo).await else {
+            panic!("a folder without a repository is refused here");
+        };
+        assert_eq!(error["operation"], "GitWorkflowService.pullCurrentBranch");
         node.task.abort();
     }
 
@@ -1827,8 +1832,9 @@ mod tests {
                 Some("vcs.refreshStatus") => continue,
                 other => panic!("unexpected method {other:?}"),
             };
-            // Not a repository: Node's lease refuses, so Node answers.
-            if name.ends_with("notRepo") || name.ends_with("NotRepo") {
+            // Not a repository: Node's lease refuses, so Node answers all but a pull.
+            let not_repo = name.ends_with("notRepo") || name.ends_with("NotRepo");
+            if not_repo && case["method"] != "vcs.pull" {
                 let Err(Failure::Die(defect)) = answer else {
                     panic!("{name}: expected a hand-back");
                 };
@@ -1854,7 +1860,7 @@ mod tests {
             assert_eq!(actual, expected, "{name}");
             compared += 1;
         }
-        assert_eq!(compared, 28);
+        assert_eq!(compared, 29);
         let log = node.log.lock().unwrap().clone();
         let leases = log.iter().filter(|(tag, _)| tag == WRITE_LEASE).count();
         let releases = log.iter().filter(|(tag, _)| tag == WRITE_RELEASE).count();

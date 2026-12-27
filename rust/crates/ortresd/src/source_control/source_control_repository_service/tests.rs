@@ -1,17 +1,24 @@
 //! `SourceControlRepositoryService.test.ts`.
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use std::collections::HashMap;
+
+use ortres_protocol::Failure;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use tokio::sync::Notify;
 
 use super::remote_url::PublishInput;
 use super::*;
+use crate::forge::source_control_gitlab::server_git_lab_cli::git_lab_cli::{GitLabCli, ProcessRun};
+use crate::forge::source_control_gitlab::server_git_lab_source_control_provider as git_lab;
 use crate::git_execute::{GitFailure, GitRun, execute_git};
 use crate::server_source_control_provider::{
     ChangeRequest, CheckoutChangeRequestInput, CreateChangeRequestInput, CreateRepositoryInput,
     GetChangeRequestInput, GetDefaultBranchInput, ListChangeRequestsInput,
 };
+use crate::source_control::source_control_rpc;
+use crate::source_control::test_host::ProbeHost;
 
 const URL: &str = "https://github.com/octocat/t3code";
 const SSH_URL: &str = "git@github.com:octocat/t3code.git";
@@ -170,7 +177,10 @@ impl RepositoryGit for Git {
     }
 }
 
-fn service_with(provider: Provider, git: Arc<dyn RepositoryGit>) -> SourceControlRepositoryService {
+fn service_with(
+    provider: impl SourceControlProvider + 'static,
+    git: Arc<dyn RepositoryGit>,
+) -> SourceControlRepositoryService {
     let provider: Arc<dyn SourceControlProvider> = Arc::new(provider);
     SourceControlRepositoryService {
         cwd: text_of(&std::env::current_dir().unwrap()),
@@ -226,6 +236,58 @@ async fn tells_only_a_hosts_fixed_explanation_of_a_failed_lookup() {
             .await
             .unwrap_err();
         assert_eq!(error.error.detail, expected);
+    }
+}
+
+#[tokio::test]
+async fn names_the_gitlab_project_that_was_not_found_without_its_credentials() {
+    let missing: ProcessRun = Arc::new(|input| {
+        Box::pin(async move {
+            Err(json!({
+                "_tag": "VcsProcessExitError",
+                "operation": input.operation,
+                "command": input.command,
+                "cwd": input.cwd,
+                "exitCode": 1,
+                "detail": "VCS resource not found.",
+                "failureKind": "not-found",
+            }))
+        })
+    });
+    for (repository, named) in [
+        ("missing/project", "missing/project"),
+        (
+            "https://me:s3cret@gitlab.com/missing/project?private_token=s3cret#s3cret",
+            "https://gitlab.com/missing/project",
+        ),
+    ] {
+        let provider = git_lab::make(
+            Arc::new(GitLabCli::layer(Arc::clone(&missing), HashMap::new())),
+            Arc::new(ProbeHost::versions(|_| None)),
+        );
+        let service = service_with(provider, Arc::new(Git::working()));
+        let lookup = LookupInput {
+            provider: "gitlab".to_owned(),
+            repository: repository.to_owned(),
+            cwd: None,
+        };
+        let failure = service.lookup_repository(&lookup).await.unwrap_err();
+        // The whole answer: nothing of what the user typed is anywhere else in it.
+        assert_eq!(
+            source_control_rpc::repository_failure(failure),
+            Failure::Fail(json!({
+                "_tag": "SourceControlRepositoryError",
+                "provider": "gitlab",
+                "operation": "lookupRepository",
+                "detail": format!(
+                    "Repository {named} was not found. Check the owner and name and try again."
+                ),
+                "cause": {
+                    "name": "SourceControlProviderError",
+                    "message": "Source control provider gitlab failed in getRepositoryCloneUrls: GitLab CLI command failed.",
+                },
+            }))
+        );
     }
 }
 
