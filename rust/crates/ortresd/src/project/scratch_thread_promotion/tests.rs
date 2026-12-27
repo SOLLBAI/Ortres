@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use ortres_orchestration::orchestrator::{OrchestratorError, OrchestratorV2DispatchResult};
 use ortres_orchestration::thread_management_service::ThreadManagementFailure;
+use ortres_protocol::Failure;
 use ortres_store::thread_records::records::ThreadRecords;
 use pretty_assertions::assert_eq;
 use tokio::sync::Notify;
@@ -414,4 +415,38 @@ async fn an_adopt_that_fails_names_the_thread() {
         harness.refusal("a").await,
         "Could not move \"Title a\". Try again."
     );
+}
+
+/// The project id is Node's own random one, so only its shape is compared.
+#[tokio::test]
+async fn answers_what_node_was_recorded_to_answer() {
+    let recorded =
+        include_str!("../../../../../fixtures/golden/projects.createFromThread/node.ndjson");
+    let harness = Harness::new().await;
+    harness.scratch_thread("thread-own", &harness.folder("my-idea"));
+    let bare = harness.thread("thread-bare", &harness.scratch_project_id, None);
+    harness.threads.active.lock().unwrap().push(bare);
+
+    let mut answered = 0;
+    for line in recorded.lines() {
+        let case: Value = serde_json::from_str(line).unwrap();
+        let thread_id = case["payload"]["threadId"].as_str().unwrap();
+        let answer = crate::project::scratch_thread_promotion_rpc::answer(
+            harness.promotion.promote(thread_id).await,
+        );
+        match case["exit"].get("err") {
+            Some(cause) => {
+                let expected = Failure::Fail(cause["reasons"][0]["error"].clone());
+                assert_eq!(answer, Err(expected), "{line}");
+            }
+            None => {
+                let answer = answer.unwrap();
+                let project_id = answer["projectId"].as_str().unwrap();
+                assert!(case["exit"]["ok"]["projectId"].is_string(), "{line}");
+                assert_eq!(answer, json!({ "projectId": project_id }), "{line}");
+            }
+        }
+        answered += 1;
+    }
+    assert_eq!(answered, 3);
 }
