@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rust-workspace-${{ github.event.pull_request.number || github.sha }}
+  group: rust-workspace-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
