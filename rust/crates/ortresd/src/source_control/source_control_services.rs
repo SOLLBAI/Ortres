@@ -119,9 +119,16 @@ pub struct SourceControlServices {
     pub connections: IssueTrackerConnections,
     pub issues: IssueService,
     pub vcs: Arc<VcsDriverRegistry>,
+    /// The server's one rate-limit pause.
+    pub limits: Arc<SourceControlRateLimit>,
 }
 
 impl SourceControlServices {
+    /// `getSettings`, with secrets redacted; `None` when only Node can answer.
+    pub fn settings(&self) -> Option<Value> {
+        (self.read_settings)()
+    }
+
     /// Where a request goes back to Node for settings ortresd cannot answer: asked before a method
     /// runs, so that nothing has been done yet.
     pub fn require_settings(&self) -> Result<(), Failure> {
@@ -355,6 +362,7 @@ pub async fn make(inputs: SourceControlInputs) -> Result<SourceControlServices, 
         connections,
         issues,
         vcs: inputs.vcs,
+        limits: inputs.limits,
     })
 }
 

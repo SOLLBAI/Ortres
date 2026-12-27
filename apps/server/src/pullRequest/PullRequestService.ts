@@ -329,6 +329,21 @@ export class PullRequestService extends Context.Service<
       input: PullRequestInvalidateInput,
       options?: { readonly notifyReaders?: boolean },
     ) => Effect.Effect<void>;
+    /** Changes whenever reads of this change request held elsewhere have become old. */
+    readonly readEpochs: (input: PullRequestRef) => Effect.Effect<
+      {
+        readonly instance: number;
+        readonly reads: number;
+        readonly filesViewed: number;
+        readonly everything: number;
+      },
+      PullRequestError
+    >;
+    /** A write to the host that another process made, as one of this service's own would. */
+    readonly noteExternalWrite: (
+      input: PullRequestRef,
+      succeeded: boolean,
+    ) => Effect.Effect<void, PullRequestError>;
   }
 >()("ortres/pullRequest/PullRequestService") {}
 
@@ -4053,6 +4068,29 @@ export const make = Effect.gen(function* () {
         );
         yield* SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
       });
+  // Epochs restart with the process, so they name it.
+  const epochInstance = yield* Clock.currentTimeMillis;
+  const readEpochs: PullRequestService["Service"]["readEpochs"] = (input) =>
+    canonicalRef(input).pipe(
+      Effect.map((ref) => ({
+        instance: epochInstance,
+        reads: refEpoch(ref),
+        filesViewed: filesViewedEpoch(ref),
+        everything: everyFileRevisionEpoch,
+      })),
+    );
+
+  const noteExternalWrite: PullRequestService["Service"]["noteExternalWrite"] = Effect.fn(
+    "PullRequestService.noteExternalWrite",
+  )(function* (input, succeeded) {
+    const ref = yield* canonicalRef(input);
+    yield* readCache.invalidate(refScope(ref));
+    if (!succeeded) return;
+    bumpRefEpoch(ref);
+    listingsEpoch = ++epochCounter;
+    yield* SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
+  });
+
   const selectChecks = Effect.fn("PullRequestService.selectChecks")(function* (
     project: SupportedProject,
     input: PullRequestRef & { readonly check?: string },
@@ -4325,6 +4363,8 @@ export const make = Effect.gen(function* () {
     );
 
   return PullRequestService.of({
+    readEpochs,
+    noteExternalWrite,
     withSharedProjectReads,
     routing,
     routingIdentity,

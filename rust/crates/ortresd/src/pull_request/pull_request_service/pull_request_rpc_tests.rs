@@ -72,8 +72,8 @@ fn server_over(pull_requests: PullRequestService) -> Server {
     Server {
         rpc: PullRequestRpc {
             pull_requests,
-            review_guides,
-            sync: Arc::new(Syncs(synced.clone())),
+            review_guides: Some(review_guides),
+            sync: Some(Arc::new(Syncs(synced.clone()))),
         },
         synced,
     }

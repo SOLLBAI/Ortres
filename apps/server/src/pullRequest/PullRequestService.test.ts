@@ -5634,3 +5634,28 @@ it.effect.each(["expiry", "commit expiry", "cache hit", "commit cache hit", "ref
       assert.strictEqual(diffReads, 2);
     }),
 );
+
+it.effect("lets another process drop and be told to drop what it holds", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [fakePullRequestProvider(SourceControlProviderKind.make("github"))],
+    });
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const before = yield* service.readEpochs(ref);
+
+    yield* service.noteExternalWrite(ref, false);
+    assert.deepStrictEqual(yield* service.readEpochs(ref), before);
+
+    yield* service.noteExternalWrite(ref, true);
+    const written = yield* service.readEpochs(ref);
+    assert.isAbove(written.reads, before.reads);
+    assert.strictEqual(written.instance, before.instance);
+
+    yield* service.invalidate({ reference: ref, filesViewedOnly: true });
+    assert.isAbove((yield* service.readEpochs(ref)).filesViewed, written.filesViewed);
+
+    yield* service.invalidate({});
+    assert.isAbove((yield* service.readEpochs(ref)).everything, written.everything);
+  }),
+);

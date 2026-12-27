@@ -11,6 +11,7 @@ use crate::list_entries;
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::preview::port_scanner::rpc as preview_ports;
 use crate::proxy::AppState;
+use crate::pull_request::pull_request_service::live::{self as pull_request_live, PullRequestLive};
 use crate::source_control::source_control_rpc::{self, SourceControlRpc, SourceControlState};
 use crate::source_control::source_control_services::SourceControlServices;
 use crate::task_input::{Source, TaskWrite};
@@ -376,7 +377,11 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(GET_THREAD_INFERENCE_STOP) => {
                         payload.is_some_and(crate::server_get_thread_inference_stop::is_valid_input)
                     }
-                    Some(tag) if is_issue_method(tag) || is_repository_method(tag) => {
+                    Some(tag)
+                        if is_issue_method(tag)
+                            || is_repository_method(tag)
+                            || is_pull_request_method(tag) =>
+                    {
                         payload.is_some_and(Value::is_object)
                     }
                     Some(tag) if is_project_clone_method(tag) => {
@@ -667,6 +672,7 @@ pub fn may_hand_back(tag: &str) -> bool {
     }
     if is_issue_method(tag)
         || is_repository_method(tag)
+        || is_pull_request_method(tag)
         || is_project_clone_method(tag)
         || is_device_service_method(tag)
     {
@@ -1161,6 +1167,7 @@ pub fn router(
     let router = with_issues(router, &scopes, state.source_control.as_ref());
     let router = with_repositories(router, &scopes, state.source_control_rpc.as_ref());
     let router = with_pull_request_lookup(router, &scopes, state.source_control.as_ref());
+    let router = with_pull_requests(router, &scopes, state.pull_requests.as_ref());
     let router = with_project_clones(router, &scopes, state.project_clones.as_ref());
     let router = with_devices(router, &scopes, state);
     let router = with_chat_gpt_handoff(router, &scopes);
@@ -2170,6 +2177,41 @@ fn with_pull_request_lookup(
         }
         .boxed()
     })
+}
+
+fn is_pull_request_method(tag: &str) -> bool {
+    pull_request_live::METHODS
+        .iter()
+        .any(|(method, _)| *method == tag)
+}
+
+/// Registered whatever the server can answer: without services every request goes back to Node.
+pub(crate) fn with_pull_requests(
+    mut router: Router,
+    scopes: &Arc<Vec<String>>,
+    live: Option<&Arc<PullRequestLive>>,
+) -> Router {
+    for (tag, scope) in pull_request_live::METHODS {
+        let scopes = scopes.clone();
+        let live = live.cloned();
+        router = router.unary(tag, move |payload, _| match require_scope(&scopes, scope) {
+            Ok(()) => pull_request_answer(live.clone(), tag, payload),
+            Err(failure) => std::future::ready(Err(failure)).boxed(),
+        });
+    }
+    router
+}
+
+fn pull_request_answer(
+    live: Option<Arc<PullRequestLive>>,
+    tag: &'static str,
+    payload: Value,
+) -> BoxFuture<'static, Result<Value, Failure>> {
+    async move {
+        let live = live.ok_or_else(hand_back)?;
+        live.call(tag, payload).await
+    }
+    .boxed()
 }
 
 fn is_project_clone_method(tag: &str) -> bool {

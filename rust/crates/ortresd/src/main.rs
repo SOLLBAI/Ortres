@@ -413,6 +413,8 @@ mod pull_request {
         pub mod detail_cache;
         pub mod effect_cache;
         pub mod filter_options_limit;
+        pub mod github_api;
+        pub mod live;
         pub mod preview_uncached;
         pub mod provider_api;
         pub mod pull_request_merge_event;
@@ -970,6 +972,16 @@ async fn serve(
         _ => None,
     };
     project::project_clone_host::PROJECT_CLONES.settle(repositories.clone());
+    let pull_requests = source_control.as_ref().and_then(|services| {
+        pull_request::pull_request_service::live::PullRequestLive::new(
+            Arc::clone(services),
+            Arc::clone(vcs.node()),
+            &listen.db_path,
+        )
+        .map(Arc::new)
+        .inspect_err(|error| eprintln!("Pull request methods stay with the Node server: {error}"))
+        .ok()
+    });
     let agent_profiles = Arc::new(
         agent_profiles::agent_profile_service::rpc::AgentProfilesHost::new(
             std::path::Path::new(&listen.state_dir),
@@ -1066,6 +1078,7 @@ async fn serve(
         lifecycle: prepared.lifecycle.clone(),
         tables: prepared.tables.clone(),
         source_control,
+        pull_requests,
         source_control_rpc: repositories.as_ref().map(|state| state.rpc.clone()),
         project_clones: repositories,
         device_credentials,
