@@ -1572,8 +1572,10 @@ async fn a_checkout_the_rollback_cannot_remove_stays_recorded_and_the_rest_goes(
     let api = world.repository("shop/api");
     let web = world.repository("shop/web");
     world.set_project(&shop, &[&api, &web]).await;
-    // Git removes no locked worktree, not even by force.
-    post_checkout(&world, &api, "git worktree lock \"$PWD\"");
+    // Git removes no locked worktree, not even by force. The driver holds its own lock while it
+    // adds one, so the hook puts another in its place.
+    let relock = "git worktree unlock \"$PWD\" && git worktree lock --reason held \"$PWD\"";
+    post_checkout(&world, &api, relock);
     // A held ref lock makes Git refuse the branch there.
     write(&at(&web, ".git/refs/heads/feature.lock"), "");
 
