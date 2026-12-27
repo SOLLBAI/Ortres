@@ -40,6 +40,7 @@ pub mod pull_request_watch;
 pub mod queued_run_order;
 pub mod resource_cleanup_service;
 pub mod restart_background_note;
+pub mod restart_continuation;
 pub mod run_execution_service;
 pub mod run_finalization_service;
 pub mod run_interrupt_result;

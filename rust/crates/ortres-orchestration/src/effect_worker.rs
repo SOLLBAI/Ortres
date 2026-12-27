@@ -16,10 +16,26 @@ use crate::effect_outbox::{
 };
 use crate::sql_client::Clock;
 
+mod executor;
+mod inputs;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+pub(crate) mod test_support;
+
+pub use executor::{EffectExecutorServices, OrchestrationEffectExecutorV2, layer_executor};
+pub(crate) use inputs::error_cause;
+pub use inputs::{
+    EffectAttachments, EffectNativeThreads, EffectRollbacks, EffectRunFinalization,
+    EffectThreadTitles, EffectThreads, EffectTurnStarts, FailStartingRunError,
+    FailStartingRunInput, RollbackFailure, StartRunExit, StartRunInput, StartedAttempt,
+    ThreadCallError,
+};
+
 const MAX_ATTEMPTS: i64 = 5;
 const LIVENESS_POLL: Duration = Duration::from_secs(30);
 const SLOT_WAIT: Duration = Duration::from_secs(30);
 const DELEGATED_TASKS_STOP_TIMEOUT: Duration = Duration::from_secs(30);
+const FAILED_CLAIM_COOL_OFF: Duration = Duration::from_secs(1);
 const DAEMON_SLOTS: u32 = 4;
 
 #[derive(Debug)]
@@ -128,14 +144,25 @@ impl EffectWorker {
         let Some(outcome) = outcome else {
             return Ok(true);
         };
+        let mut operation = "complete";
         let settlement = match outcome {
             Ok(()) => Settlement::Succeeded,
             Err(failure) => {
+                operation = "reschedule";
                 let (error, run_state_missing) = match failure {
                     EffectExecutionError::Retry(error) => (error, false),
                     EffectExecutionError::RunStateMissing(error) => (error, true),
                 };
-                if already_stopped(&effect.request, &error) {
+                let non_retryable = already_stopped(&effect.request, &error);
+                tracing::warn!(
+                    effect_id = id,
+                    effect_type = effect.request.type_name(),
+                    attempt_count = effect.attempt_count,
+                    non_retryable,
+                    error,
+                    "Orchestration effect execution failed"
+                );
+                if non_retryable {
                     Settlement::Succeeded
                 } else if effect.attempt_count >= MAX_ATTEMPTS
                     && (run_state_missing || !owns_starting_run(&effect.request))
@@ -166,7 +193,7 @@ impl EffectWorker {
             Ok(true)
         } else {
             Err(EffectOutboxError {
-                operation: "settle".to_owned(),
+                operation: operation.to_owned(),
                 effect_id: Some(id),
                 cause: Some(serde_json::json!(
                     "The worker no longer owns the effect lease."
@@ -280,7 +307,11 @@ impl EffectWorker {
                         Ok(Ok(Ok(false))) => {
                             self.next_delay(max_running_title_generations).await
                         }
-                        Ok(Ok(Err(_)) | Err(_)) => Duration::from_secs(1),
+                        // Failed claims can leave overdue rows; cool off, also from notifications.
+                        Ok(Ok(Err(_)) | Err(_)) => {
+                            tokio::time::sleep(FAILED_CLAIM_COOL_OFF).await;
+                            continue;
+                        }
                     };
                     tokio::select! {
                         () = self.outbox.await_available() => {}

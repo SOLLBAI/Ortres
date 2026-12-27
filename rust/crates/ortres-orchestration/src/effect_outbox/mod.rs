@@ -126,6 +126,34 @@ pub enum OrchestrationEffectRequestV2 {
     },
 }
 
+impl OrchestrationEffectRequestV2 {
+    /// `type`.
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::ProviderRuntimeContinue { .. } => "provider-runtime.continue",
+            Self::ProviderSessionDetach { .. } => "provider-session.detach",
+            Self::ProviderThreadDeleteNative { .. } => "provider-thread.delete-native",
+            Self::ProviderSessionApplyModelSelection { .. } => {
+                "provider-session.apply-model-selection"
+            }
+            Self::ProviderSessionApplyThreadTitle { .. } => "provider-session.apply-thread-title",
+            Self::ProviderTurnStart { .. } => "provider-turn.start",
+            Self::ProviderTurnInterrupt { .. } => "provider-turn.interrupt",
+            Self::ProviderTurnSteer { .. } => "provider-turn.steer",
+            Self::ProviderTurnRestart { .. } => "provider-turn.restart",
+            Self::RuntimeRequestRespond { .. } => "runtime-request.respond",
+            Self::ProviderThreadRollback { .. } => "provider-thread.rollback",
+            Self::CheckpointCapture { .. } => "checkpoint.capture",
+            Self::ScheduledTasksCleanup => "scheduled-tasks.cleanup",
+            Self::TerminalCleanup => "terminal.cleanup",
+            Self::PreviewCleanup => "preview.cleanup",
+            Self::AttachmentCleanup { .. } => "attachment.cleanup",
+            Self::ThreadTitleGenerate { .. } => "thread-title.generate",
+            Self::DelegatedTasksStop { .. } => "delegated-tasks.stop",
+        }
+    }
+}
+
 pub const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS: [&str; 11] = [
     "provider-runtime.continue",
     "provider-session.detach",
