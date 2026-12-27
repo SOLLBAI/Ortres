@@ -36,7 +36,7 @@ use crate::git_execute::GitRun;
 use crate::project::managed_project_folders::scratch_folder_root;
 use crate::project::project_service::blocking;
 use crate::workspace::restore_missing_worktree::{TaskFolderCheckout, project_commands_for_link};
-use crate::workspace::task_folders::{InspectCheckout, RemoveTaskFolder, Verdict};
+use crate::workspace::task_folders::{RemoveTaskFolder, Verdict};
 use crate::workspace::workspace_folders::TaskFolder;
 use crate::workspace::workspace_lease::with_workspace_lease;
 use crate::worktrees_directory::{
@@ -184,6 +184,14 @@ fn symlinked(folder: &str) -> io::Result<Option<String>> {
     let real_parent = node_realpath(&dirname(folder))?;
     let real = node_realpath(folder)?;
     Ok((real == join(&real_parent, basename(folder))).then_some(real))
+}
+
+/// Ties what an inspection borrows to the future it returns.
+fn checkout_inspection<'a, F>(inspect: F) -> F
+where
+    F: Fn(TaskFolderCheckout) -> BoxFuture<'a, Verdict> + Send + Sync,
+{
+    inspect
 }
 
 /// A stored thread of a deleted worktree. A record that does not read fails the whole pass.
@@ -709,9 +717,9 @@ impl Cleanup {
             let checkout_bytes = Mutex::new(HashMap::<String, Option<u64>>::new());
             let admin_dirs = Mutex::new(HashMap::<String, String>::new());
             // Each checkout passes the checks a single worktree does, or it stays.
-            let inspect: Box<InspectCheckout<'_>> = Box::new(|checkout: TaskFolderCheckout| {
+            let inspect = checkout_inspection(|checkout: TaskFolderCheckout| {
                 let (checkout_bytes, admin_dirs) = (&checkout_bytes, &admin_dirs);
-                let verdict: BoxFuture<'_, Verdict> = Box::pin(async move {
+                Box::pin(async move {
                     let path = checkout.worktree_path;
                     if let Ok(admin_dir) = worktree_admin_dir(self.inputs.as_ref(), &path).await {
                         locked(admin_dirs).insert(path.clone(), admin_dir);
@@ -719,8 +727,7 @@ impl Cleanup {
                     let (verdict, bytes) = self.inspect_checkout(sweep, judged, &path).await;
                     locked(checkout_bytes).insert(path, bytes);
                     verdict
-                });
-                verdict
+                })
             });
             let origin = judged.candidate.thread.get("linkOrigin");
             let result = self
@@ -735,7 +742,7 @@ impl Cleanup {
                         )
                         .into(),
                         delete_branch: None,
-                        inspect: Some(&*inspect),
+                        inspect: Some(&inspect),
                     },
                 )
                 .await?;

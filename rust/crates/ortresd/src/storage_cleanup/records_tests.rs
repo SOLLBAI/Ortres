@@ -5,9 +5,7 @@ use std::path::Path;
 
 use futures::future::BoxFuture;
 use ortres_shared::server_settings::ServerSettings;
-use ortres_store::migrations::{RunMigrationsOptions, run_migration_module, run_migrations};
 use pretty_assertions::assert_eq;
-use rusqlite::{Connection, params_from_iter};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -15,10 +13,9 @@ use super::*;
 use crate::git_execute::{GitFailure, GitResult, execute_git};
 use crate::storage_cleanup::BranchPullRequest;
 use crate::storage_cleanup::inputs::{Answer, CleanupProject};
+use crate::storage_cleanup::testkit::{AT, database, execute, insert};
 use crate::workspace::task_folders::{RemoveTaskFolder, TaskFolderRemoval};
 use crate::workspace::workspace_folders::TaskFolder;
-
-const AT: &str = "2026-01-01T00:00:00.000Z";
 
 #[derive(Default)]
 struct Fake {
@@ -119,63 +116,6 @@ impl StorageCleanupInputs for Fake {
     ) -> Answer<'a, ()> {
         unused()
     }
-}
-
-fn database() -> SqlClient {
-    let connection = Connection::open_in_memory().unwrap();
-    run_migrations(
-        &connection,
-        RunMigrationsOptions::default(),
-        &run_migration_module,
-        &mut |_| {},
-    )
-    .unwrap();
-    SqlClient::new(connection)
-}
-
-async fn execute(sql: &SqlClient, statement: &str) {
-    sql.run(|connection| connection.execute_batch(statement))
-        .await
-        .unwrap();
-}
-
-/// Inserts `values`, and `key` in every other column the table requires.
-async fn insert(sql: &SqlClient, table: &str, key: &str, values: &[(&str, Option<&str>)]) {
-    sql.run(|connection| {
-        let required: Vec<String> = connection
-            .prepare(&format!(
-                "SELECT name FROM pragma_table_info('{table}')
-                 WHERE (\"notnull\" = 1 AND dflt_value IS NULL) OR pk > 0"
-            ))
-            .unwrap()
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap();
-        let mut columns: Vec<(String, Option<String>)> = values
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), value.map(str::to_owned)))
-            .collect();
-        for name in required {
-            if !columns.iter().any(|(known, _)| *known == name) {
-                // The triggers of these tables read JSON out of the payload.
-                let value = if name == "payload_json" { "{}" } else { key };
-                columns.push((name, Some(value.to_owned())));
-            }
-        }
-        let names: Vec<&str> = columns.iter().map(|(name, _)| name.as_str()).collect();
-        let marks = vec!["?"; columns.len()].join(", ");
-        connection
-            .execute(
-                &format!(
-                    "INSERT OR REPLACE INTO {table} ({}) VALUES ({marks})",
-                    names.join(", ")
-                ),
-                params_from_iter(columns.iter().map(|(_, value)| value)),
-            )
-            .unwrap();
-    })
-    .await;
 }
 
 async fn texts(sql: &SqlClient, query: &str) -> Vec<String> {

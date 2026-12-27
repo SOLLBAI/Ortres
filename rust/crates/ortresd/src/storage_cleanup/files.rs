@@ -48,6 +48,10 @@ impl Visit<'_> {
                 fs::read_dir(path)?
                     .map(|entry| Ok(entry?.file_name()))
                     .collect::<std::io::Result<Vec<_>>>()
+                    .map(|mut names| {
+                        names.sort();
+                        names
+                    })
             });
             let names = (names.await)
                 .map_err(|error| CleanupError::file("readDirectory", &directory, &error))?;

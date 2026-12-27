@@ -17,6 +17,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub mod files;
+#[cfg(test)]
+mod folder_report_tests;
+#[cfg(test)]
+mod folder_tests;
 pub mod git_checks;
 pub mod inputs;
 pub mod leftovers;
@@ -24,6 +28,12 @@ pub mod measure;
 pub mod orphans;
 pub mod records;
 pub mod service;
+#[cfg(test)]
+mod testkit;
+#[cfg(test)]
+mod thread_branch_tests;
+#[cfg(test)]
+mod thread_tests;
 pub mod worktrees;
 
 /// Title left on a deleted thread once its content is purged.

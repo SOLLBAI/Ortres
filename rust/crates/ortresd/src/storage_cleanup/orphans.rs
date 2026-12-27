@@ -12,7 +12,6 @@ use ortres_shared::project_settings::{
     WorktreeCleanupRules, resolve_project_settings, resolve_worktree_cleanup,
 };
 use ortres_shared::server_settings::ServerSettings;
-use serde_json::Value;
 
 use super::git_checks::{local_changes_reason, worktree_admin_dir, worktree_repository};
 use super::inputs::CleanupProject;
@@ -79,12 +78,14 @@ impl Scan {
         let Ok(entries) = fs::read_dir(parent) else {
             return Vec::new();
         };
-        let Ok(names) = entries
+        let Ok(mut names) = entries
             .map(|entry| Ok(entry?.file_name()))
             .collect::<io::Result<Vec<_>>>()
         else {
             return Vec::new();
         };
+        // libuv gives names in order, and reports and measuring follow it.
+        names.sort();
         (names.iter())
             .filter_map(|name| name.to_str())
             .map(|name| join(parent, name))
