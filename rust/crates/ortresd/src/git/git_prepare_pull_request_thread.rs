@@ -145,7 +145,7 @@ pub struct PreparePullRequestServices {
 enum Fault {
     /// An encoded `GitCommandError`, `GitManagerError` or `GitPullRequestMaterializationError`.
     Git(Value),
-    Provider(SourceControlProviderError),
+    Provider(Box<SourceControlProviderError>),
 }
 
 impl From<Value> for Fault {
@@ -156,7 +156,7 @@ impl From<Value> for Fault {
 
 impl From<SourceControlProviderError> for Fault {
     fn from(error: SourceControlProviderError) -> Self {
-        Self::Provider(error)
+        Self::Provider(Box::new(error))
     }
 }
 
@@ -164,7 +164,7 @@ impl From<Fault> for Failure {
     fn from(fault: Fault) -> Self {
         match fault {
             Fault::Git(error) => Failure::Fail(error),
-            Fault::Provider(error) => provider_failure(error),
+            Fault::Provider(error) => provider_failure(*error),
         }
     }
 }

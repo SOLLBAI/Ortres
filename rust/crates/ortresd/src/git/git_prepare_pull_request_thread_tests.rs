@@ -146,7 +146,6 @@ impl SourceControlProvider for Fake {
                 name_with_owner: input.repository.clone(),
                 url: url.clone(),
                 ssh_url: url.clone(),
-                ..Default::default()
             }),
             None => Err(self.failed(
                 "getRepositoryCloneUrls",
