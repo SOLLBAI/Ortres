@@ -427,3 +427,21 @@ async fn does_not_record_a_changed_transcript_as_imported_without_its_new_messag
         "{recorded:?} {texts:?}"
     );
 }
+
+#[tokio::test]
+async fn does_not_record_a_transcript_rewritten_at_the_same_length() {
+    let fixture = Fixture::new();
+    let first = candidate(CODEX, "rewritten", "codex");
+    let importer = Import::of(&fixture, vec![first.importable()]);
+    assert_eq!(importer.imported().await, counts(1, 0));
+    let mut rewritten = first.clone();
+    rewritten.source.size = 200;
+    rewritten.thread.messages[1].text = "Fixed differently".to_owned();
+    let again = Import::of(&fixture, vec![rewritten.importable()]);
+    assert_eq!(again.imported().await, counts(0, 1));
+    let saved = runtime(&fixture, &import_id(&first)).await.unwrap();
+    assert_eq!(
+        imported_transcripts(&saved),
+        std::slice::from_ref(&first.source)
+    );
+}
