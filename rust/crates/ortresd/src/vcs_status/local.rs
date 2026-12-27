@@ -14,6 +14,7 @@ pub(crate) use ortres_forge::scp_host::userless_scp_host;
 use ortres_fs::read_file::{is_plain_root, node_realpath, resolve_absolute};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::time::Duration;
 
 /// `gitProcesses` in GitVcsDriverCore.ts: the git status reads run at once.
@@ -61,8 +62,12 @@ pub async fn read_local_status(
     if !is_plain_root(cwd) || has_project_vcs_config(cwd) {
         return None;
     }
-    // GitManager reads from the realpath; through a link git would print other paths.
     let cwd = resolve_absolute(cwd);
+    // Node reads a cwd that is gone, or a link to nowhere, as no repository.
+    if !Path::new(&cwd).exists() {
+        return Some(non_repository());
+    }
+    // GitManager reads from the realpath; through a link git would print other paths.
     if !same_path(&node_realpath(&cwd).ok()?, &cwd) {
         return None;
     }

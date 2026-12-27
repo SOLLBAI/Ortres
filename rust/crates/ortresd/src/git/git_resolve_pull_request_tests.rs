@@ -303,7 +303,7 @@ async fn leaves_a_server_nobody_claimed_to_node_whose_rescan_forgets_it() {
 
     glab.signed_in.store(true, Ordering::SeqCst);
     for case in [signed_in, rescanned] {
-        // Past the seconds a checkout's remotes are remembered, within the hour of its server.
+        // Past the seconds a checkout's remotes are remembered, within the minute of its server.
         glab.seconds.fetch_add(6, Ordering::SeqCst);
         let answer = resolve(&registry, case["payload"].clone()).await;
         assert_eq!(answer, to_node(), "{}", case["name"]);
