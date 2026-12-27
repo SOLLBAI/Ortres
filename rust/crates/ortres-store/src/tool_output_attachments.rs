@@ -364,7 +364,7 @@ fn bounded_name(value: Option<&Value>) -> Option<String> {
 }
 
 /// `readMcpAppReference`.
-fn read_mcp_app_reference(value: Option<&Value>) -> Option<Map<String, Value>> {
+pub(crate) fn read_mcp_app_reference(value: Option<&Value>) -> Option<Map<String, Value>> {
     let object = value?.as_object()?;
     let attachment_id = bounded_name(object.get("attachmentId"))?;
     let server = bounded_name(object.get("server"))?;
