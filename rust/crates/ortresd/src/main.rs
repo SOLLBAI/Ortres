@@ -442,6 +442,8 @@ mod scheduling {
 mod server_activation;
 pub(crate) use ortres_forge::server_azure_cli_launcher;
 mod server_get_thread_inference_stop;
+#[path = "git/server_git_workflow.rs"]
+mod server_git_workflow;
 mod server_lifecycle_events;
 mod server_list_text_generator_models;
 mod server_refresh_usage_rates;

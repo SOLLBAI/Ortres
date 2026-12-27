@@ -370,7 +370,7 @@ async fn renew(node: Arc<NodeCalls>, id: String, held: Arc<Held>) {
 }
 
 /// What `ws.ts` forks after the write: `refreshGitStatus(cwd)`, errors logged.
-fn refresh_status_after(vcs: &Arc<VcsState>, cwd: &str) {
+pub(crate) fn refresh_status_after(vcs: &Arc<VcsState>, cwd: &str) {
     vcs.status_caches().forget_refs(cwd);
     let vcs = vcs.clone();
     let cwd = cwd.to_string();
@@ -382,6 +382,29 @@ fn refresh_status_after(vcs: &Arc<VcsState>, cwd: &str) {
             eprintln!("ortresd: refreshing git status after a write failed");
         }
     });
+}
+
+/// What `ws.ts` forks after it removed the worktree at `path`: `refreshLocalStatus(path)`.
+/// Subscribers of the removed checkout learn it is no longer a repository. No project-root refresh.
+pub(crate) fn refresh_status_after_removal(vcs: &Arc<VcsState>, cwd: &str, path: &str) {
+    vcs.status_caches().forget_refs(cwd);
+    let vcs = vcs.clone();
+    let path = path.to_string();
+    tokio::spawn(async move {
+        if crate::vcs_status::owner::refresh_local_status(&vcs, path)
+            .await
+            .is_err()
+        {
+            eprintln!("ortresd: refreshing git status after a worktree removal failed");
+        }
+    });
+}
+
+/// `GitManager.shareBranchBase`, which `GitManager.createWorktree` runs before it answers and which
+/// never fails there. A Node that does not answer only costs the host's copy of the base.
+pub(crate) async fn share_branch_base(node: &NodeCalls, cwd: &str, branch: &str) {
+    let payload = json!({ "cwd": cwd, "branch": branch });
+    let _ = node.call(SHARE_BRANCH_BASE, payload, CALL_TIMEOUT).await;
 }
 
 fn lease_refused() -> Failure {
@@ -525,15 +548,7 @@ pub async fn create_worktree(
     if result.is_ok()
         && let (Some(branch), Some(_)) = (input.new_ref_name, input.base_ref_name)
     {
-        // `GitManager.createWorktree` runs it before it answers; it never fails there. A Node
-        // that does not answer only costs the host's copy of the base.
-        let _ = node
-            .call(
-                SHARE_BRANCH_BASE,
-                json!({ "cwd": cwd, "branch": branch }),
-                CALL_TIMEOUT,
-            )
-            .await;
+        share_branch_base(node, cwd, branch).await;
     }
     // Node drops the ref and worktree caches (`invalidateWorktreeCreationCaches`) on release.
     lease.release().await;
@@ -572,19 +587,7 @@ pub async fn remove_worktree(
     let result = crate::git_worktree_run::remove_worktree(git, cwd, path, force).await;
     lease.release().await;
     result.map_err(failure)?;
-    vcs.status_caches().forget_refs(cwd);
-    // `refreshLocalStatus(path)`, forked: subscribers of the removed checkout learn it is no
-    // longer a repository. No project-root refresh, as in `ws.ts`.
-    let vcs = vcs.clone();
-    let path = path.to_string();
-    tokio::spawn(async move {
-        if crate::vcs_status::owner::refresh_local_status(&vcs, path)
-            .await
-            .is_err()
-        {
-            eprintln!("ortresd: refreshing git status after a worktree removal failed");
-        }
-    });
+    refresh_status_after_removal(vcs, cwd, path);
     Ok(Value::Null)
 }
 
@@ -1190,6 +1193,150 @@ mod tests {
                 WRITE_RELEASE,
             ]
         );
+        node.task.abort();
+    }
+
+    /// The recorded cases of single worktrees; those of task folders are replayed in
+    /// workspace/task_folders/rpc_tests.rs.
+    #[tokio::test]
+    async fn makes_and_removes_worktrees_like_node_in_the_recorded_cases() {
+        let dir = repositories();
+        let root = ortres_fs::read_file::node_realpath(&dir.path().to_string_lossy());
+        let root = std::path::PathBuf::from(root.expect("real path"));
+        let r1 = root.join("r1");
+        run_git(&r1, &["branch", "taken"]);
+        let state = state();
+        let node = fake_node_with(
+            &state,
+            Arc::new(tokio::sync::Mutex::new(())),
+            json!({ "create": worktree_plan(&root.join("worktrees")) }),
+        );
+        let at = |path: &Path| path.to_string_lossy().into_owned();
+        // The recorded folders come before the ones they start with.
+        let mut names = vec![
+            ("<root>/repos/single".to_owned(), at(&r1)),
+            ("<root>/repos/plain2".to_owned(), at(&root.join("plain"))),
+        ];
+        // Git's own words differ between its versions.
+        fn placed(value: &Value, names: &[(String, String)]) -> Value {
+            match value {
+                Value::String(text) => Value::String(
+                    (names.iter()).fold(text.clone(), |text, (from, to)| text.replace(from, to)),
+                ),
+                Value::Array(items) => items.iter().map(|item| placed(item, names)).collect(),
+                Value::Object(fields) => (fields.iter())
+                    .filter(|(key, _)| *key != "stderrLength")
+                    .map(|(key, field)| (key.clone(), placed(field, names)))
+                    .collect(),
+                other => other.clone(),
+            }
+        }
+        let recorded = [
+            include_str!("../../../fixtures/golden/vcs.createWorktree/node.ndjson"),
+            include_str!("../../../fixtures/golden/vcs.removeWorktree/node.ndjson"),
+        ];
+        let mut answered = 0;
+        for line in recorded.iter().flat_map(|cases| cases.lines()) {
+            let case: Value = serde_json::from_str(line).expect("case");
+            let name = case["name"].as_str().expect("name");
+            if !name.starts_with("worktree.") {
+                continue;
+            }
+            if name == "worktree.remove.dirty" {
+                let changed = Path::new(&names[0].1).join("a.txt");
+                std::fs::write(changed, "changed\n").expect("a.txt");
+            }
+            let payload = placed(&case["payload"], &names);
+            let answer = if case["method"] == "vcs.createWorktree" {
+                assert!(is_local_create_worktree(&payload), "{name}");
+                create_worktree(&state, "git", &payload).await
+            } else {
+                assert!(is_local_remove_worktree(&payload), "{name}");
+                remove_worktree(&state, "git", &payload).await
+            };
+            if name.ends_with(".notRepo") {
+                // Node gives no lease outside a repository, and answers itself.
+                assert_eq!(answer, Err(hand_back_because(HandBack::Lease)), "{name}");
+                continue;
+            }
+            let recorded_path = case["exit"]["ok"]["worktree"]["path"].as_str();
+            if let (Some(recorded), Ok(created)) = (recorded_path, &answer) {
+                let path = created["worktree"]["path"].as_str().expect("path");
+                assert!(Path::new(path).join("a.txt").exists(), "{name}");
+                let place = names.len() - 2;
+                names.insert(place, (recorded.to_owned(), path.to_owned()));
+            }
+            let expected = match case["exit"].get("err") {
+                Some(cause) => Err(placed(&cause["reasons"][0]["error"], &names)),
+                None => Ok(placed(&case["exit"]["ok"], &names)),
+            };
+            let answer = match answer {
+                Ok(value) => Ok(value),
+                Err(Failure::Fail(error)) => Err(placed(&error, &[])),
+                Err(other) => panic!("{name}: {other:?}"),
+            };
+            assert_eq!(answer, expected, "{name}");
+            answered += 1;
+        }
+        assert_eq!(answered, 12);
+        let left = worktree_list(&r1);
+        assert!(left.contains("feat/two"), "{left}");
+        assert!(
+            !left.contains("feat/one") && !left.contains("taken"),
+            "{left}"
+        );
+        node.task.abort();
+    }
+
+    #[tokio::test]
+    async fn tells_subscribers_of_a_removed_worktree_that_it_is_no_repository() {
+        let dir = repositories();
+        let root = ortres_fs::read_file::node_realpath(&dir.path().to_string_lossy());
+        let root = std::path::PathBuf::from(root.expect("real path"));
+        let state = state();
+        state.set_collation_ported(true);
+        let node = fake_node_with(
+            &state,
+            Arc::new(tokio::sync::Mutex::new(())),
+            json!({ "create": worktree_plan(&root.join("worktrees")) }),
+        );
+        let cwd = root.join("r1").to_string_lossy().into_owned();
+        let payload =
+            json!({ "cwd": cwd, "refName": "main", "newRefName": "wt-branch", "path": null });
+        let created = create_worktree(&state, "git", &payload)
+            .await
+            .expect("created");
+        let path = created["worktree"]["path"].as_str().expect("path");
+        let mut events =
+            crate::vcs_status::owner::stream_status(state.clone(), path.to_string(), false);
+        let snapshot = events.next().await.expect("open").expect("snapshot");
+        assert_eq!(snapshot[0]["local"]["refName"], "wt-branch");
+
+        let removed = remove_worktree(&state, "git", &json!({ "cwd": cwd, "path": path })).await;
+        assert_eq!(removed, Ok(Value::Null));
+        // Git can touch the index on its way, which shows the worktree half removed first.
+        let last = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let values = events.next().await.expect("open").expect("event");
+                let last = values.last().cloned().expect("a value");
+                if last["local"]["isRepo"] == false {
+                    return last;
+                }
+            }
+        });
+        // What Node sent for the same removal.
+        let gone = json!({
+            "_tag": "localUpdated",
+            "local": {
+                "isRepo": false,
+                "hasPrimaryRemote": false,
+                "isDefaultRef": false,
+                "refName": null,
+                "hasWorkingTreeChanges": false,
+                "workingTree": { "files": [], "insertions": 0, "deletions": 0 },
+            },
+        });
+        assert_eq!(last.await.expect("published"), gone);
         node.task.abort();
     }
 

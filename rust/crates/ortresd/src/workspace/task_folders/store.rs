@@ -10,10 +10,10 @@ use serde_json::Value;
 use crate::layout_command_approvals::TaskFolderError;
 use crate::nested_defect::sql_defect;
 use crate::project::project_service::blocking;
-use crate::task_folder::{candidates, task_folder_answer};
+use crate::task_folder::task_folder_answer;
 use crate::workspace::workspace_folders::TaskFolder;
-use crate::workspace_paths::path_is_absolute;
-use crate::worktrees_directory::real_location;
+use crate::workspace_paths::{path_is_absolute, path_resolve};
+use crate::worktrees_directory::{dirname, real_location};
 
 #[derive(Clone)]
 pub struct TaskFolderStore {
@@ -111,6 +111,24 @@ fn list_rows(connection: &Connection) -> Result<Vec<TaskFolder>, TaskFolderError
         .collect()
 }
 
+fn ancestors(target: &str) -> impl Iterator<Item = String> {
+    std::iter::successors(Some(target.to_owned()), |target| {
+        Some(dirname(target)).filter(|parent| parent != target)
+    })
+}
+
+/// What a folder that holds `target` can be recorded as: its ancestors, as named and as resolved.
+fn spellings(target: &str) -> Vec<String> {
+    let named = path_resolve(&[target]);
+    let mut spellings: Vec<String> = ancestors(&named).collect();
+    for real in ancestors(&real_location(&named)) {
+        if !spellings.contains(&real) {
+            spellings.push(real);
+        }
+    }
+    spellings
+}
+
 impl TaskFolderStore {
     /// The task folder that is, or contains, `target`.
     pub async fn find_containing(
@@ -121,9 +139,7 @@ impl TaskFolderStore {
             return Ok(None);
         }
         let named = target.to_owned();
-        let candidates = blocking(move || candidates(&named)).await;
-        let candidates =
-            candidates.ok_or_else(|| failed(format!("{target} could not be resolved.")))?;
+        let candidates = blocking(move || spellings(&named)).await;
         let answer = self
             .sql
             .read(|connection| task_folder_answer(connection, &candidates))
@@ -178,5 +194,15 @@ mod tests {
         assert_eq!(serde_json::to_value(found).unwrap(), folder);
         assert_eq!(answered(Some(json!({ "taskFolder": null }))), Ok(None));
         assert!(answered(None).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_network_folder_ends_at_its_share() {
+        let found: Vec<_> = ancestors(r"\\srv\share\wt\api").collect();
+        assert_eq!(
+            found,
+            [r"\\srv\share\wt\api", r"\\srv\share\wt", r"\\srv\share\"]
+        );
     }
 }

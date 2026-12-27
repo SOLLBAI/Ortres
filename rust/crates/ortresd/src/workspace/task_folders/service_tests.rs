@@ -329,12 +329,10 @@ async fn puts_a_clone_the_project_ignores_inside_the_projects_worktree() {
 // The hook is written for `sh`.
 #[cfg(unix)]
 fn post_checkout(world: &World, repository: &str, script: &str) {
-    use std::os::unix::fs::PermissionsExt;
-
     let hooks = world.path("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
     let hook = at(&hooks, "post-checkout");
-    write(&hook, &format!("#!/bin/sh\n{script}\n"));
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_program::write_program(&hook, format!("#!/bin/sh\n{script}\n"));
     world.run(repository, &["config", "core.hooksPath", &hooks]);
 }
 
@@ -1367,16 +1365,16 @@ async fn leaves_an_approved_layout_command_unrun_when_policy_turns_layout_comman
     assert!(!exists(&world.path("create-1")));
 }
 
-/// A post-checkout hook that says it started and then hangs, through two fifos.
+/// A script that says it started and then hangs, through two fifos.
 #[cfg(unix)]
-struct HangingCheckout {
+struct Hanging {
     started: String,
     block: String,
 }
 
 #[cfg(unix)]
-impl HangingCheckout {
-    fn new(world: &World, repository: &str) -> Self {
+impl Hanging {
+    fn new(world: &World) -> Self {
         let hanging = Self {
             started: world.path("started"),
             block: world.path("block"),
@@ -1386,16 +1384,25 @@ impl HangingCheckout {
             .status()
             .unwrap();
         assert!(made.success());
-        let script = format!(
-            "echo started > \"{}\"\nread line < \"{}\"",
-            hanging.started, hanging.block
-        );
-        post_checkout(world, repository, &script);
         hanging
     }
 
-    /// Aborts `work` once its checkout hangs in the hook, and waits for its rollback: the lease
-    /// held around the work is given up only once that has ended.
+    /// In a post-checkout hook of the repository.
+    fn checkout(world: &World, repository: &str) -> Self {
+        let hanging = Self::new(world);
+        post_checkout(world, repository, &hanging.script());
+        hanging
+    }
+
+    fn script(&self) -> String {
+        format!(
+            "echo started > \"{}\"\nread line < \"{}\"",
+            self.started, self.block
+        )
+    }
+
+    /// Aborts `work` once it hangs in the script, and waits for its rollback: the lease held
+    /// around the work is given up only once that has ended.
     async fn abort<T: Send + 'static>(
         &self,
         world: &World,
@@ -1413,12 +1420,12 @@ impl HangingCheckout {
             _ = &mut running => {
                 // Lets the blocked reader go before the test fails.
                 std::fs::write(&self.started, "").unwrap();
-                panic!("the work ended without running the hook");
+                panic!("the work ended without running the script");
             }
         }
         running.abort();
         assert!(running.await.is_err_and(|error| error.is_cancelled()));
-        // The checkout is not cut short, so the hook ends first; opening both ways never blocks.
+        // A checkout is not cut short, so its hook ends first; opening both ways never blocks.
         let mut block = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -1438,7 +1445,7 @@ async fn a_dropped_creation_leaves_no_folder_worktree_branch_or_record() {
     let shop = world.path("shop");
     let api = world.repository("shop/api");
     world.set_project(&shop, &[&api]).await;
-    let hanging = HangingCheckout::new(&world, &api);
+    let hanging = Hanging::checkout(&world, &api);
     let plan = world.plan(None).await.unwrap().expect("a plan");
     let input = CreateTaskFolder {
         plan,
@@ -1484,7 +1491,7 @@ async fn a_dropped_add_repository_puts_the_link_back() {
     assert!(is_link(&link));
     world.repository("shop/web");
     world.set_thread(&root, "feature").await;
-    let hanging = HangingCheckout::new(&world, &web);
+    let hanging = Hanging::checkout(&world, &web);
     let service = Arc::clone(&world.service);
     let input = add(&web);
 
@@ -1523,4 +1530,222 @@ async fn a_rename_that_fails_in_the_second_repository_puts_the_old_name_back_in_
     for worktree in worktree_paths(&task_folder) {
         assert_eq!(branch_of(&world, &worktree), "feature");
     }
+}
+
+// Not a case of `TaskFolders.test.ts`.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_creation_dropped_during_its_layout_command_ends_the_command_and_undoes_its_work() {
+    let world = World::new();
+    let project = layout_project(&world).await;
+    let hanging = Hanging::new(&world);
+    let (torn_down, went_on) = (world.path("torn-down"), world.path("went-on"));
+    let create = format!(
+        "git worktree add -q -b \"$T3_WORKTREE_BRANCH\" \"$T3_WORKTREE_PROJECT_PATH\"\n{}\ntouch \"{went_on}\"",
+        hanging.script()
+    );
+    world.write_layout(&create, Some(&format!("touch \"{torn_down}\"")));
+    world.approve_layout_commands().await;
+    let service = Arc::clone(&world.service);
+    let request = new_worktree(&project, "main", Some("one"));
+
+    let _block = hanging
+        .abort(&world, async move {
+            (service.create_for_project_folder(&request, permitted())).await
+        })
+        .await;
+
+    assert!(!exists(&went_on));
+    // The command had started, so the project's own teardown is run.
+    assert!(exists(&torn_down));
+    assert_eq!(world.worktree_count(&project), 1);
+    assert_eq!(branches(&world, &project), ["main"]);
+    assert_eq!(world.service.store().list().await.unwrap(), []);
+}
+
+// Not a case of `TaskFolders.test.ts`.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_checkout_the_rollback_cannot_remove_stays_recorded_and_the_rest_goes() {
+    let world = World::new();
+    let shop = world.path("shop");
+    let api = world.repository("shop/api");
+    let web = world.repository("shop/web");
+    world.set_project(&shop, &[&api, &web]).await;
+    // Git removes no locked worktree, not even by force. The driver holds its own lock while it
+    // adds one, so the hook puts another in its place.
+    let relock = "git worktree unlock \"$PWD\" && git worktree lock --reason held \"$PWD\"";
+    post_checkout(&world, &api, relock);
+    // A held ref lock makes Git refuse the branch there.
+    write(&at(&web, ".git/refs/heads/feature.lock"), "");
+
+    let failed = world.try_create("feature", None, None).await.unwrap_err();
+
+    // The failure is the creation's, not the rollback's.
+    assert!(
+        (failed.detail).starts_with("Could not create the web worktree: "),
+        "{}",
+        failed.detail
+    );
+    let left = world.service.store().list().await.unwrap();
+    let [left] = left.as_slice() else {
+        panic!("one record is left: {left:?}");
+    };
+    assert_eq!(repository_paths(left), [api.as_str()]);
+    let worktree = &left.repositories[0].worktree_path;
+    assert_eq!(branch_of(&world, worktree), "feature");
+    assert_eq!(world.worktree_count(&web), 1);
+    assert_eq!(branches(&world, &web), ["main"]);
+
+    world.run(&api, &["worktree", "unlock", worktree]);
+    let removal = world.remove(&left.root, true).await;
+    assert_eq!(removal.kept, []);
+    assert!(!exists(&left.root));
+    assert_eq!(world.service.store().list().await.unwrap(), []);
+}
+
+// Not a case of `TaskFolders.test.ts`.
+#[tokio::test]
+async fn two_repositories_added_at_once_are_both_recorded_and_one_added_twice_is_once() {
+    let world = World::new();
+    let shop = world.path("shop");
+    let api = world.repository("shop/api");
+    let web = world.repository("shop/web");
+    let docs = world.repository("shop/docs");
+    world.set_project(&shop, &[&api, &web, &docs]).await;
+    let created = world.create("feature", Some(&[&api]), None).await;
+    let root = created.task_folder.root;
+    world.set_thread(&root, "feature").await;
+
+    let service = &world.service;
+    let (first, second) = tokio::join!(
+        service.add_repository(add(&web)),
+        service.add_repository(add(&docs))
+    );
+    first.unwrap();
+    second.unwrap();
+    let found = world.find(&root).await.expect("it is recorded");
+    let mut recorded = repository_paths(&found);
+    recorded.sort();
+    assert_eq!(recorded, [api, docs, web]);
+    for worktree in worktree_paths(&found) {
+        assert_eq!(branch_of(&world, &worktree), "feature");
+    }
+
+    let late = world.repository("shop/late");
+    let answers = tokio::join!(
+        service.add_repository(add(&late)),
+        service.add_repository(add(&late))
+    );
+    let refused = match answers {
+        (Ok(_), Err(refused)) | (Err(refused), Ok(_)) => refused.detail,
+        answers => panic!("one of them is refused: {answers:?}"),
+    };
+    assert!(refused.contains("already has a worktree"), "{refused}");
+    assert_eq!(world.worktree_count(&late), 2);
+}
+
+/// How Node words a folder that cannot be read.
+fn unreadable(reason: &str, folder: &str, errno: &str) -> serde_json::Value {
+    serde_json::json!({
+        "name": "PlatformError",
+        "message": format!("{reason}: FileSystem.readDirectory ({folder})"),
+        "cause": { "name": "Error", "message": format!("{errno}, scandir '{folder}'") },
+    })
+}
+
+// Not a case of `TaskFolders.test.ts`.
+#[tokio::test]
+async fn a_project_folder_that_is_gone_is_named_in_the_error() {
+    let world = World::new();
+    let shop = world.path("shop");
+    write(&at(&shop, "AGENTS.md"), "rules\n");
+    let api = world.repository("api");
+    world.set_project(&shop, &[&api]).await;
+    let task_folder = world.create("one", None, None).await.task_folder;
+    let plan = world.plan(None).await.unwrap().expect("a plan");
+    std::fs::remove_dir_all(&shop).unwrap();
+    std::fs::remove_dir_all(&task_folder.project_path).unwrap();
+    let cause = unreadable("NotFound", &shop, "ENOENT: no such file or directory");
+    let told = cause["message"].as_str().unwrap().to_owned();
+
+    let input = CreateTaskFolder {
+        plan,
+        branch: "two".to_owned(),
+        project_start: BranchStart {
+            ref_name: "main".to_owned(),
+            base_ref_name: "main".to_owned(),
+        },
+        base_branch: None,
+        start_from_origin: false,
+        project_commands: ProjectCommands::Permitted.into(),
+        on_claimed: None,
+        on_repository: None,
+    };
+    let failed = world.service.create(input).await.unwrap_err();
+    assert_eq!(failed.operation, "create");
+    assert_eq!(
+        failed.detail,
+        format!("Could not create the worktrees: {told}")
+    );
+    assert_eq!(failed.cause.as_ref(), Some(&cause));
+
+    let restored = world
+        .restore(&task_folder, "one", ProjectCommands::Permitted)
+        .await;
+    let Err(RecreateCause::Other(error)) = restored else {
+        panic!("the restore fails: {restored:?}");
+    };
+    assert_eq!(
+        error["detail"],
+        format!("Could not restore the worktrees: {told}")
+    );
+    assert_eq!(error["cause"], cause);
+}
+
+// Not a case of `TaskFolders.test.ts`.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_linked_folder_nobody_may_read_is_named_in_the_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let world = World::new();
+    let shop = world.path("shop");
+    let api = world.repository("shop/api");
+    let tools = at(&shop, "tools");
+    write(&at(&tools, "run.sh"), "#!/bin/sh\n");
+    world.set_project(&shop, &[&api]).await;
+    let root = world.create("feature", None, None).await.task_folder.root;
+    world.set_thread(&root, "feature").await;
+    let late = world.repository("shop/tools/late");
+    world.set_project(&shop, &[&api, &late]).await;
+
+    // Its entries can be reached, not listed.
+    std::fs::set_permissions(&tools, PermissionsExt::from_mode(0o300)).unwrap();
+    let failed = world.service.add_repository(add(&late)).await.unwrap_err();
+    std::fs::set_permissions(&tools, PermissionsExt::from_mode(0o755)).unwrap();
+
+    let cause = unreadable("PermissionDenied", &tools, "EACCES: permission denied");
+    let told = cause["message"].as_str().unwrap();
+    assert_eq!(
+        failed.detail,
+        format!("Could not prepare the folder: {told}")
+    );
+    assert_eq!(failed.cause, Some(cause));
+}
+
+// Not a case of `TaskFolders.test.ts`.
+#[tokio::test]
+async fn a_path_that_cannot_be_resolved_is_looked_up_by_what_holds_it() {
+    let world = World::new();
+    let shop = world.path("shop");
+    let api = world.repository("shop/api");
+    world.set_project(&shop, &[&api]).await;
+    let root = world.create("feature", None, None).await.task_folder.root;
+
+    // Nothing is below a file, which the system tells apart from a name that is missing.
+    let below = |folder: &str| at(folder, "README.md/below");
+    assert_eq!(world.find(&below(&api)).await, None);
+    let found = world.find(&below(&at(&root, "api"))).await;
+    assert_eq!(found.expect("it is found").root, root);
 }

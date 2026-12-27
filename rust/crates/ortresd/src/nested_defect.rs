@@ -122,10 +122,60 @@ pub fn sql_failure(native: &Value) -> Value {
     caused_by("effect/sql/SqlError", message, reason)
 }
 
-/// The `PlatformError` of a failed `FileSystem` call. Its innermost message is the system's, which
-/// Node words differently.
+fn kind(error: &Error) -> ErrorKind {
+    /// Windows makes no link for a user without the right to; Rust has no kind for it.
+    const ERROR_PRIVILEGE_NOT_HELD: i32 = 1314;
+    if cfg!(windows) && error.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD) {
+        ErrorKind::PermissionDenied
+    } else {
+        error.kind()
+    }
+}
+
+/// A failure as libuv words it, or in the system's own words.
+fn node_errno_text(error: &Error) -> String {
+    const EPERM: i32 = 1;
+    let text = match kind(error) {
+        ErrorKind::PermissionDenied if cfg!(windows) || error.raw_os_error() == Some(EPERM) => {
+            "EPERM: operation not permitted"
+        }
+        ErrorKind::PermissionDenied => "EACCES: permission denied",
+        ErrorKind::NotFound => "ENOENT: no such file or directory",
+        ErrorKind::AlreadyExists => "EEXIST: file already exists",
+        ErrorKind::NotADirectory => "ENOTDIR: not a directory",
+        ErrorKind::IsADirectory => "EISDIR: illegal operation on a directory",
+        ErrorKind::DirectoryNotEmpty => "ENOTEMPTY: directory not empty",
+        ErrorKind::ResourceBusy => "EBUSY: resource busy or locked",
+        ErrorKind::StorageFull => "ENOSPC: no space left on device",
+        ErrorKind::ReadOnlyFilesystem => "EROFS: read-only file system",
+        _ => return error.to_string(),
+    };
+    text.to_owned()
+}
+
+/// The `PlatformError` of a failed `FileSystem` call on one path.
 pub fn file_system_defect(method: &str, path: &str, error: &Error) -> Value {
-    let tag = match error.kind() {
+    let syscall = match method {
+        "makeDirectory" => "mkdir",
+        "readDirectory" => "scandir",
+        "remove" => "unlink",
+        method => method,
+    };
+    platform_defect(method, path, &format!("{syscall} '{path}'"), error)
+}
+
+/// The `PlatformError` of a failed `FileSystem.symlink`, which names what the link points at.
+pub fn symlink_defect(target: &str, link: &str, error: &Error) -> Value {
+    platform_defect(
+        "symlink",
+        target,
+        &format!("symlink '{target}' -> '{link}'"),
+        error,
+    )
+}
+
+fn platform_defect(method: &str, path: &str, call: &str, error: &Error) -> Value {
+    let tag = match kind(error) {
         ErrorKind::NotFound => "NotFound",
         ErrorKind::PermissionDenied => "PermissionDenied",
         ErrorKind::AlreadyExists => "AlreadyExists",
@@ -134,7 +184,7 @@ pub fn file_system_defect(method: &str, path: &str, error: &Error) -> Value {
         _ => "Unknown",
     };
     let message = format!("{tag}: FileSystem.{method} ({path})");
-    let cause = error_defect("Error", &error.to_string());
+    let cause = error_defect("Error", &format!("{}, {call}", node_errno_text(error)));
     caused_by("PlatformError", &message, cause)
 }
 

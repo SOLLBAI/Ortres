@@ -64,3 +64,14 @@ start the server through `sandbox-exec -f only-this-machine.sb` with this profil
 ```
 
 The flow id and the expiry are masked when compared, and a state sent twice in a row counts once.
+
+## `vcs.createWorktree`, `vcs.removeWorktree` and `workspace.addTaskFolderRepository`
+
+`worktree.*` are single worktrees of one repository, replayed by `vcs_write::tests`. `folder.*` and
+`add.*` are one sequence over a project that tracks repositories, replayed in this order by
+`workspace::task_folders::rpc`: folders made, repositories added, folders removed. `stderrLength`
+is left out of the comparison, since Git's own words differ between its versions.
+
+## `agentSessions.import`
+
+Recorded with `enableAgentHistoryImport` on and one session of the project in a throwaway home.
