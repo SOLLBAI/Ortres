@@ -107,17 +107,21 @@ pub async fn resolve_pull_request(
             other => other,
         })?;
     let found = interactively(async {
-        let provider = providers.resolve(&cwd).await?;
+        let handle = (providers.resolve_handle(&cwd, None).await).map_err(provider_failure)?;
+        // A server no provider claims is remembered until a rescan finds a new sign-in. Node
+        // answers the rescan, so only what Node remembers is up to date.
+        if (handle.context.as_ref()).is_some_and(|context| context.provider.kind == "unknown") {
+            return Err(hand_back_because(HandBack::Unsupported));
+        }
         let reference = normalize_pull_request_reference(&reference).to_owned();
-        provider
-            .get_change_request(GetChangeRequestInput {
-                cwd: cwd.clone(),
-                context: None,
-                reference,
-            })
-            .await
+        let input = GetChangeRequestInput {
+            cwd: cwd.clone(),
+            context: None,
+            reference,
+        };
+        (handle.provider.get_change_request(input).await).map_err(provider_failure)
     });
-    let found = found.await.map_err(provider_failure)?;
+    let found = found.await?;
     Ok(json!({ "pullRequest": to_resolved_pull_request(&found) }))
 }
 
