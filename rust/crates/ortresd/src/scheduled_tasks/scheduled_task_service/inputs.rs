@@ -203,11 +203,21 @@ impl ScheduledTaskFolders for ManagedProjectFolders {
 
 /// `SecretRequests.consume`. The answer is the secret; a failure is its message.
 pub trait ScheduledTaskSecrets: Send + Sync {
-    fn consume(&self, reference: &str, project_id: &str) -> Result<String, String>;
+    fn consume<'a>(
+        &'a self,
+        reference: &'a str,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>>;
 }
 
 impl ScheduledTaskSecrets for SecretRequests {
-    fn consume(&self, reference: &str, project_id: &str) -> Result<String, String> {
-        SecretRequests::consume(self, reference, project_id).map_err(|error| error.to_string())
+    fn consume<'a>(
+        &'a self,
+        reference: &'a str,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        let consumed =
+            SecretRequests::consume(self, reference, project_id).map_err(|error| error.to_string());
+        futures::future::ready(consumed).boxed()
     }
 }

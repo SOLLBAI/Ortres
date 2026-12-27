@@ -156,12 +156,18 @@ impl ScheduledTaskFolders for FakeFolders {
 pub(super) struct FakeSecrets(pub Mutex<HashMap<(String, String), String>>);
 
 impl ScheduledTaskSecrets for FakeSecrets {
-    fn consume(&self, reference: &str, project_id: &str) -> Result<String, String> {
-        self.0
+    fn consume<'a>(
+        &'a self,
+        reference: &'a str,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        let consumed = self
+            .0
             .lock()
             .unwrap()
             .remove(&(reference.to_owned(), project_id.to_owned()))
-            .ok_or_else(|| "Secret reference not found.".to_owned())
+            .ok_or_else(|| "Secret reference not found.".to_owned());
+        futures::future::ready(consumed).boxed()
     }
 }
 
