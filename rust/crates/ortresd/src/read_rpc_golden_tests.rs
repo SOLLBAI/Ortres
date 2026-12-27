@@ -1,6 +1,8 @@
 //! Node's answers over the RPC socket (`apps/server/scripts/rust-rpc-golden.ts` against a
 //! throwaway server), one folder per method in `rust/fixtures/golden`. Each server started from
-//! an empty database that the rows below were then written into.
+//! an empty database that the rows below were then written into, with automatic settling off
+//! (`sidebarAutoSettleAfterDays: null`) and no project bootstrapped from the working folder, so
+//! that the server wrote no event of its own.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
