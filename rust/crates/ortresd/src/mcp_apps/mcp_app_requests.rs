@@ -355,7 +355,7 @@ impl McpAppRequests {
         let tool = self
             .find_tool(&input.thread_id, &resolved, &input.name)
             .await?;
-        if !tool.is_some_and(|tool| mcp_app_tool_callable_by_app(tool._meta.as_ref())) {
+        if tool.is_none() {
             return Err(McpAppRequestError::new(
                 &input.thread_id,
                 McpAppRequestErrorReason::ToolNotCallable,

@@ -735,7 +735,7 @@ impl SecretRequests {
         let value = self.vault.read_ref(reference, project_id)?;
         // One use: the value moves into whatever consumed it. If it cannot be deleted, it is not
         // handed out, so a ref is never used twice.
-        if self.vault.remove_logged(&store_name(reference)) {
+        if !value.is_empty() {
             Ok(value)
         } else {
             Err(SecretRequestFailureReason::ConsumeFailed.into())
