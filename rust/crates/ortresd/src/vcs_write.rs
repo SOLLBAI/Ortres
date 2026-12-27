@@ -1195,6 +1195,98 @@ mod tests {
         node.task.abort();
     }
 
+    /// The recorded cases of single worktrees; those of task folders are replayed in
+    /// workspace/task_folders/rpc_tests.rs.
+    #[tokio::test]
+    async fn makes_and_removes_worktrees_like_node_in_the_recorded_cases() {
+        let dir = repositories();
+        let root = ortres_fs::read_file::node_realpath(&dir.path().to_string_lossy());
+        let root = std::path::PathBuf::from(root.expect("real path"));
+        let r1 = root.join("r1");
+        run_git(&r1, &["branch", "taken"]);
+        let state = state();
+        let node = fake_node_with(
+            &state,
+            Arc::new(tokio::sync::Mutex::new(())),
+            json!({ "create": worktree_plan(&root.join("worktrees")) }),
+        );
+        let at = |path: &Path| path.to_string_lossy().into_owned();
+        // The recorded folders come before the ones they start with.
+        let mut names = vec![
+            ("<root>/repos/single".to_owned(), at(&r1)),
+            ("<root>/repos/plain2".to_owned(), at(&root.join("plain"))),
+        ];
+        // Git's own words differ between its versions.
+        fn placed(value: &Value, names: &[(String, String)]) -> Value {
+            match value {
+                Value::String(text) => Value::String(
+                    (names.iter()).fold(text.clone(), |text, (from, to)| text.replace(from, to)),
+                ),
+                Value::Array(items) => items.iter().map(|item| placed(item, names)).collect(),
+                Value::Object(fields) => (fields.iter())
+                    .filter(|(key, _)| *key != "stderrLength")
+                    .map(|(key, field)| (key.clone(), placed(field, names)))
+                    .collect(),
+                other => other.clone(),
+            }
+        }
+        let recorded = [
+            include_str!("../../../fixtures/golden/vcs.createWorktree/node.ndjson"),
+            include_str!("../../../fixtures/golden/vcs.removeWorktree/node.ndjson"),
+        ];
+        let mut answered = 0;
+        for line in recorded.iter().flat_map(|cases| cases.lines()) {
+            let case: Value = serde_json::from_str(line).expect("case");
+            let name = case["name"].as_str().expect("name");
+            if !name.starts_with("worktree.") {
+                continue;
+            }
+            if name == "worktree.remove.dirty" {
+                let changed = Path::new(&names[0].1).join("a.txt");
+                std::fs::write(changed, "changed\n").expect("a.txt");
+            }
+            let payload = placed(&case["payload"], &names);
+            let answer = if case["method"] == "vcs.createWorktree" {
+                assert!(is_local_create_worktree(&payload), "{name}");
+                create_worktree(&state, "git", &payload).await
+            } else {
+                assert!(is_local_remove_worktree(&payload), "{name}");
+                remove_worktree(&state, "git", &payload).await
+            };
+            if name.ends_with(".notRepo") {
+                // Node gives no lease outside a repository, and answers itself.
+                assert_eq!(answer, Err(hand_back_because(HandBack::Lease)), "{name}");
+                continue;
+            }
+            let recorded_path = case["exit"]["ok"]["worktree"]["path"].as_str();
+            if let (Some(recorded), Ok(created)) = (recorded_path, &answer) {
+                let path = created["worktree"]["path"].as_str().expect("path");
+                assert!(Path::new(path).join("a.txt").exists(), "{name}");
+                let place = names.len() - 2;
+                names.insert(place, (recorded.to_owned(), path.to_owned()));
+            }
+            let expected = match case["exit"].get("err") {
+                Some(cause) => Err(placed(&cause["reasons"][0]["error"], &names)),
+                None => Ok(placed(&case["exit"]["ok"], &names)),
+            };
+            let answer = match answer {
+                Ok(value) => Ok(value),
+                Err(Failure::Fail(error)) => Err(placed(&error, &[])),
+                Err(other) => panic!("{name}: {other:?}"),
+            };
+            assert_eq!(answer, expected, "{name}");
+            answered += 1;
+        }
+        assert_eq!(answered, 12);
+        let left = worktree_list(&r1);
+        assert!(left.contains("feat/two"), "{left}");
+        assert!(
+            !left.contains("feat/one") && !left.contains("taken"),
+            "{left}"
+        );
+        node.task.abort();
+    }
+
     #[tokio::test]
     async fn tells_subscribers_of_a_removed_worktree_that_it_is_no_repository() {
         let dir = repositories();

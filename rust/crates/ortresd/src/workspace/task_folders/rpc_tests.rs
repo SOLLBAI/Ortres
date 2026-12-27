@@ -107,14 +107,17 @@ fn in_order(mut answer: Option<Value>) -> Option<Value> {
 #[cfg(unix)]
 #[tokio::test]
 async fn answers_what_node_was_recorded_to_answer() {
-    let folders = include_str!("../../../../../fixtures/golden/workspace.taskFolders/node.ndjson");
-    let added = include_str!(
-        "../../../../../fixtures/golden/workspace.addTaskFolderRepository/node.ndjson"
-    );
-    // Recorded in one run: the folders, what was added to them, their removal.
-    let (made, removed) = folders
-        .lines()
-        .partition::<Vec<_>, _>(|line| line.contains("vcs.createWorktree"));
+    // Recorded in one run: the folders, what was added to them, their removal. The other cases of
+    // the first and the last are single worktrees.
+    let recorded = [
+        include_str!("../../../../../fixtures/golden/vcs.createWorktree/node.ndjson"),
+        include_str!(
+            "../../../../../fixtures/golden/workspace.addTaskFolderRepository/node.ndjson"
+        ),
+        include_str!("../../../../../fixtures/golden/vcs.removeWorktree/node.ndjson"),
+    ];
+    let cases = recorded.iter().flat_map(|lines| lines.lines());
+    let cases = cases.map(|line| serde_json::from_str::<Value>(line).unwrap());
     let vcs = vcs_state();
     let world = World::over_server_git(&vcs);
     let multi = world.path("repos/multi");
@@ -137,13 +140,13 @@ async fn answers_what_node_was_recorded_to_answer() {
     ];
     let permitted = || ProjectCommands::Permitted.into();
     let mut answered = 0;
-    for line in made.into_iter().chain(added.lines()).chain(removed) {
-        let case: Value = serde_json::from_str(line).unwrap();
+    for case in cases {
         let name = case["name"].as_str().unwrap();
         match name {
+            _ if name.starts_with("worktree.") => continue,
             // Cloned once the folders were there.
             "add.noThread" => drop(world.repository("repos/multi/late")),
-            "remove.dirty" => write(&format!("{}/api/README.md", names[0].1), "changed\n"),
+            "folder.remove.dirty" => write(&format!("{}/api/README.md", names[0].1), "changed\n"),
             _ => {}
         }
         let payload = renamed(&case["payload"], &names);
@@ -163,12 +166,12 @@ async fn answers_what_node_was_recorded_to_answer() {
                 added.map(Some)
             }
         };
-        if matches!(name, "folder.noNewRef" | "remove.gone") {
+        if matches!(name, "folder.noNewRef" | "folder.remove.gone") {
             // Left to the single worktree's own answer.
             assert!(matches!(answer, Ok(None)), "{name}: {answer:?}");
             continue;
         }
-        if name.starts_with("folder.") {
+        if name.starts_with("folder.create") {
             let made = answer.as_ref().ok().and_then(Option::as_ref);
             let path = made.unwrap()["worktree"]["path"].as_str().unwrap();
             let recorded = case["exit"]["ok"]["worktree"]["path"].as_str().unwrap();
