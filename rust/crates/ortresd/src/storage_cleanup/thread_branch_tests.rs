@@ -521,8 +521,10 @@ async fn fetches_a_failing_default_branch_once_per_sweep_and_names_the_broken_lo
         tracking_ref,
     )
     .unwrap();
-    let fetch_log = format!("{remote}/fetches.log");
-    let upload_pack = format!("{remote}/upload-pack.sh");
+    // Git hands `uploadpack` to a shell, which eats the backslashes of a Windows path.
+    let slashed = remote.replace('\\', "/");
+    let fetch_log = format!("{slashed}/fetches.log");
+    let upload_pack = format!("{slashed}/upload-pack.sh");
     fs::write(
         &upload_pack,
         format!("#!/bin/sh\necho fetch >> '{fetch_log}'\nexec git-upload-pack \"$@\"\n"),

@@ -406,7 +406,10 @@ impl Submodules {
         let submodule = format!("{}/module", f.worktree);
         let child = format!("{submodule}/child");
         for (cwd, name) in [(&f.worktree, "module"), (&submodule, "child")] {
+            // A CRLF checkout, the default of Git for Windows, would differ from what the test writes.
             let add = [
+                "-c",
+                "core.autocrlf=false",
                 "-c",
                 "protocol.file.allow=always",
                 "submodule",
@@ -416,6 +419,7 @@ impl Submodules {
             ];
             git(cwd, &add).await;
             let added = format!("{cwd}/{name}");
+            git(&added, &["config", "core.autocrlf", "false"]).await;
             git(&added, &["config", "user.name", "Cleanup test"]).await;
             git(&added, &["config", "user.email", "cleanup@example.test"]).await;
         }
