@@ -10,6 +10,7 @@ mod existing;
 pub mod free_space;
 mod invalid_record;
 
+use super::runtime_hold::{HeldRuntime, RuntimeHold};
 use std::collections::HashMap;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -330,6 +331,8 @@ impl Default for AntigravityInstallationHost {
 pub struct AntigravityInstallationOptions {
     pub base_dir: PathBuf,
     pub release_asset: Option<Option<AntigravityCliReleaseAsset>>,
+    /// `None` only where no other process leases the runtime.
+    pub hold: Option<RuntimeHold>,
     pub update_checks_enabled: Option<UpdateChecksEnabled>,
     pub validate: Option<ValidateAntigravity>,
     pub host: AntigravityInstallationHost,
@@ -541,6 +544,15 @@ impl AntigravityInstallation {
             state: watch::Sender::new(state),
             last_update_check: Mutex::new(None),
             cleanups: Arc::default(),
+        }
+    }
+
+    /// Node's hold. It is taken before the gate and the managed lock: Node's `acquire` takes its
+    /// gate and then that lock, so the other order leaves each waiting for the other.
+    pub(crate) async fn hold(&self) -> Option<HeldRuntime> {
+        match &self.options.hold {
+            Some(hold) => hold().await,
+            None => Some(HeldRuntime::unshared()),
         }
     }
 

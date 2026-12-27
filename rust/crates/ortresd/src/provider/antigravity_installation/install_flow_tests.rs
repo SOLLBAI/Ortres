@@ -485,6 +485,7 @@ async fn harness(input: Input) -> Harness {
     };
     let free_bytes = input.free_bytes;
     let options = AntigravityInstallationOptions {
+        hold: None,
         base_dir: base_dir.clone(),
         release_asset: (!input.native).then_some(asset),
         update_checks_enabled: input.update_checks_enabled.map(|enabled| {

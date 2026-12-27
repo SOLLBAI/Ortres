@@ -299,6 +299,7 @@ mod preview {
     #[path = "session_control.rs"]
     pub mod session_control;
 }
+mod provider_install;
 #[path = "provider/provider_installation_gate.rs"]
 mod provider_installation_gate;
 mod provider {
@@ -395,6 +396,7 @@ mod provider {
     pub mod provider_status_cache;
     #[path = "provider_workspace_id.rs"]
     pub mod provider_workspace_id;
+    pub mod runtime_hold;
     #[path = "unavailable_provider_snapshot.rs"]
     pub mod unavailable_provider_snapshot;
     #[path = "user_input_attachments.rs"]
@@ -948,6 +950,12 @@ async fn serve(
             ))
         })
         .clone();
+    // Under a managed policy Node keeps the installs.
+    if !listen.managed_policy {
+        let state_dir = std::path::Path::new(&listen.state_dir);
+        let base_dir = state_dir.parent().unwrap_or(state_dir);
+        provider_install::serve(Arc::clone(vcs.node()), base_dir.to_owned());
+    }
     // Under a managed policy only Node knows the settings in force.
     let source_control = match (&listen.git_command, listen.managed_policy) {
         (Some(git), false) => {

@@ -109,6 +109,7 @@ interface HarnessOptions {
   readonly nativeManifest?: (manifest: { version: string; url: string; sha512: string }) => unknown;
   readonly beforeManifest?: Effect.Effect<void>;
   readonly updateChecksEnabled?: Effect.Effect<boolean>;
+  readonly ortresdOwnsInstalls?: boolean;
 }
 
 const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
@@ -166,6 +167,7 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
   const installation = yield* AntigravityInstallation.makeAntigravityInstallation({
     baseDir,
     ...(options.native ? {} : { releaseAsset: asset }),
+    ...(options.ortresdOwnsInstalls ? { ortresdOwnsInstalls: true } : {}),
     ...(options.updateChecksEnabled === undefined
       ? {}
       : { updateChecksEnabled: options.updateChecksEnabled }),
@@ -1670,3 +1672,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       }),
   );
 });
+
+it.effect.each([true, false])(
+  "leaves inactive releases to ortresd on start when it owns installs: %s",
+  (ortresdOwnsInstalls) =>
+    Effect.gen(function* () {
+      const first = yield* makeHarness({ previous: true });
+      const inactive = first.path.join(
+        first.installation.managedDirectory,
+        "versions",
+        "2".repeat(64),
+      );
+      yield* first.fs.makeDirectory(inactive);
+      const restarted = yield* makeHarness({ baseDir: first.baseDir, ortresdOwnsInstalls });
+      expect((yield* restarted.installation.state).installedVersion).toBe(previousVersion);
+      expect(yield* first.fs.exists(inactive)).toBe(ortresdOwnsInstalls);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
