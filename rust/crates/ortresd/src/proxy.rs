@@ -54,6 +54,8 @@ pub struct AppState {
     pub device_test_host: Arc<crate::device_test_host::DeviceTestHost>,
     /// The one background policy, which Node asks too.
     pub background: Arc<crate::background::background_policy::live_policy::LivePolicy>,
+    /// What `/api/assets` and `assets.createUrl` share; `None` leaves both with Node.
+    pub assets: Option<Arc<crate::assets::asset_access::AssetAccess>>,
 }
 
 pub async fn handle(
@@ -67,6 +69,17 @@ pub async fn handle(
             Ok(upgrade) => socket::handle(state, peer, parts, upgrade).await,
             Err(rejection) => axum::response::IntoResponse::into_response(rejection),
         };
+    }
+    if let Some(assets) = &state.assets
+        && let Some(response) = crate::assets::asset_route::serve(
+            assets,
+            &parts.method,
+            parts.uri.path(),
+            &parts.headers,
+        )
+        .await
+    {
+        return response;
     }
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
     let url = format!("http://127.0.0.1:{}{path}", state.upstream_port);

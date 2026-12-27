@@ -20,6 +20,7 @@ use ortres_shared::js_text::js_trim;
 use regex::Regex;
 use tokio::sync::OnceCell;
 
+use crate::assets::media_file::open_regular_file;
 use crate::project::t3_project_file_loader::T3ProjectFileLoader;
 use crate::workspace_paths::{WorkspacePathsError, expand_home_path, normalize_workspace_root};
 
@@ -308,8 +309,17 @@ fn is_missing(error: &std::io::Error) -> bool {
             .is_some_and(|code| loop_or_bad_name.contains(&code))
 }
 
+/// The start of a source file that may declare the icon. Blocking.
+fn read_icon_source(path: &str) -> std::io::Result<Vec<u8>> {
+    let mut source = Vec::new();
+    open_regular_file(path)?
+        .take(ICON_SOURCE_SCAN_BYTES)
+        .read_to_end(&mut source)?;
+    Ok(source)
+}
+
 type StatIsFile = Box<dyn Fn(String) -> BoxFuture<'static, std::io::Result<bool>> + Send + Sync>;
-type NormalizeRoot = Box<dyn Fn(&str, &str) -> Result<String, WorkspacePathsError> + Send + Sync>;
+type NormalizeRoot = Arc<dyn Fn(&str, &str) -> Result<String, WorkspacePathsError> + Send + Sync>;
 
 /// The filesystem and workspace calls the resolver makes.
 struct FileSystem {
@@ -327,7 +337,7 @@ impl FileSystem {
                         .map(|metadata| metadata.is_file())
                 })
             }),
-            normalize_workspace_root: Box::new(|cwd, normalized| {
+            normalize_workspace_root: Arc::new(|cwd, normalized| {
                 normalize_workspace_root(cwd, normalized, false)
             }),
         }
@@ -446,14 +456,13 @@ impl ProjectFaviconResolver {
         {
             return Ok(None);
         }
-        let mut source = Vec::new();
-        match std::fs::File::open(&source_path)
-            .and_then(|file| file.take(ICON_SOURCE_SCAN_BYTES).read_to_end(&mut source))
-        {
-            Ok(_) => {}
+        let path = source_path.clone();
+        let read = tokio::task::spawn_blocking(move || read_icon_source(&path)).await;
+        let source = match read.map_err(std::io::Error::other).and_then(|read| read) {
+            Ok(source) => source,
             Err(error) if is_missing(&error) => return Ok(None),
             Err(error) => return Err(fail(FaviconOperation::ReadSource, error)),
-        }
+        };
         let candidates: Vec<String> = extract_icon_hrefs(&String::from_utf8_lossy(&source))
             .iter()
             .flat_map(|href| resolve_icon_href(href))
@@ -468,16 +477,20 @@ impl ProjectFaviconResolver {
         let normalized = std::path::absolute(&expanded).map_or(expanded, |path| {
             lexical(&path).to_string_lossy().into_owned()
         });
-        let project_cwd =
-            (self.file_system.normalize_workspace_root)(cwd, &normalized).map_err(|cause| {
-                ProjectFaviconResolutionError {
-                    operation: FaviconOperation::NormalizeWorkspace,
-                    workspace_root: cwd.to_string(),
-                    relative_path: None,
-                    absolute_path: None,
-                    cause: FaviconCause::Workspace(cause),
-                }
-            })?;
+        let failed = |cause| ProjectFaviconResolutionError {
+            operation: FaviconOperation::NormalizeWorkspace,
+            workspace_root: cwd.to_string(),
+            relative_path: None,
+            absolute_path: None,
+            cause,
+        };
+        let normalize = Arc::clone(&self.file_system.normalize_workspace_root);
+        let root = cwd.to_owned();
+        // It stats the folder, which may be on a share that does not answer.
+        let project_cwd = tokio::task::spawn_blocking(move || normalize(&root, &normalized))
+            .await
+            .map_err(|error| failed(FaviconCause::Io(error.to_string())))?
+            .map_err(|cause| failed(FaviconCause::Workspace(cause)))?;
         if let Some(favicon_path) = favicon_path
             && let Some(existing) = self
                 .find_existing_file(&project_cwd, &[favicon_path], true)
@@ -660,7 +673,7 @@ mod tests {
         let lookups = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let mut resolver = resolver();
         let counted = lookups.clone();
-        resolver.file_system.normalize_workspace_root = Box::new(move |cwd, normalized| {
+        resolver.file_system.normalize_workspace_root = Arc::new(move |cwd, normalized| {
             counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             normalize_workspace_root(cwd, normalized, false)
         });
@@ -688,6 +701,16 @@ mod tests {
             resolve(&resolver, cwd.path()).await,
             Some(path_of(cwd.path(), "favicon.svg"))
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_where_a_source_file_was_neither_holds_the_reader_nor_is_read() {
+        let cwd = temp();
+        let pipe = path_of(cwd.path(), "index.html");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.expect("mkfifo").success());
+        assert!(read_icon_source(&pipe).is_err());
     }
 
     #[tokio::test]

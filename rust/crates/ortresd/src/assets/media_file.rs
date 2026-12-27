@@ -305,6 +305,28 @@ fn open_without_following(file_path: &str) -> std::io::Result<std::fs::File> {
         .open(namespaced_path(file_path))
 }
 
+/// Opens a path, links followed, that is a regular file once open. A pipe or a device there, even
+/// one swapped in after a check, neither holds the caller nor is read. Blocking.
+pub fn open_regular_file(file_path: &str) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_NONBLOCK.
+        options.custom_flags(if cfg!(target_os = "linux") {
+            0x800
+        } else {
+            0x0004
+        });
+    }
+    let file = options.open(namespaced_path(file_path))?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    Ok(file)
+}
+
 /// Windows lacks these flags; the descriptor/path identity checks still apply.
 #[cfg(not(unix))]
 fn open_without_following(file_path: &str) -> std::io::Result<std::fs::File> {
