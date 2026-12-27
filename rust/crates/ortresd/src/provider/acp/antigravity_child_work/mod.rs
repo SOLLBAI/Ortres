@@ -9,6 +9,7 @@
 pub mod complete;
 #[path = "find_detached_invoke_record.rs"]
 pub mod find_detached_invoke_record;
+pub mod native_child_work;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

@@ -17,6 +17,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use ortres_provider::provider_core::server_random_uuid::random_uuid_v4;
+use ortres_provider::tool_output::is_provider_send_turn_supported_image_mime_type;
 use ortres_shared::image::{infer_image_extension, is_svg_attachment};
 use ortres_store::attachment_segment::{
     parse_thread_segment_from_attachment_id, to_safe_thread_attachment_segment,
@@ -45,9 +47,6 @@ pub enum AttachmentPathResolution {
 }
 
 pub fn plan_attachment_claim(input: PlanClaimInput<'_>) -> AttachmentPathResolution {
-    let Some(uuid) = parse_attachment_uuid(input.attachment_id) else {
-        return AttachmentPathResolution::Err("invalid attachment id".to_string());
-    };
     let Some(requested_segment) = parse_thread_segment_from_attachment_id(input.attachment_id)
     else {
         return AttachmentPathResolution::Err("invalid attachment id".to_string());
@@ -59,13 +58,12 @@ pub fn plan_attachment_claim(input: PlanClaimInput<'_>) -> AttachmentPathResolut
         return AttachmentPathResolution::Err("attachment must be a pending upload".to_string());
     }
     let Some(current_path) =
-        resolve_attachment_path_by_id_local(input.attachments_dir, input.attachment_id, &uuid)
+        resolve_attachment_path_by_id_local(input.attachments_dir, input.attachment_id)
     else {
         return AttachmentPathResolution::Err(
             "attachment not found (removed or expired)".to_string(),
         );
     };
-    let _ = uuid;
     let file_extension = parse_attachment_file_extension(input.attachment_id);
     let Some(final_id) = create_attachment_id(input.thread_id, file_extension.as_deref()) else {
         return AttachmentPathResolution::Err("failed to create attachment id".to_string());
@@ -91,28 +89,6 @@ pub fn resolve_attachment_path(
     resolve_attachment_relative_path(attachments_dir, &relative_path)
 }
 
-fn parse_attachment_uuid(attachment_id: &str) -> Option<String> {
-    // UUID portion after the thread segment (attachmentStore `parseAttachmentUuid`).
-    let rest = attachment_id
-        .split_once('-')
-        .map(|(_, tail)| tail)
-        .unwrap_or(attachment_id);
-    let candidate = rest.get(..36)?;
-    if candidate.len() == 36
-        && candidate
-            .bytes()
-            .enumerate()
-            .all(|(index, byte)| match index {
-                8 | 13 | 18 | 23 => byte == b'-',
-                _ => byte.is_ascii_hexdigit(),
-            })
-    {
-        Some(candidate.to_string())
-    } else {
-        None
-    }
-}
-
 /// `parseAttachmentFileExtension` (attachmentStore).
 pub(crate) fn parse_attachment_file_extension(attachment_id: &str) -> Option<String> {
     parse_thread_segment_from_attachment_id(attachment_id)?;
@@ -123,58 +99,11 @@ pub(crate) fn parse_attachment_file_extension(attachment_id: &str) -> Option<Str
 
 fn create_attachment_id(thread_id: &str, extension: Option<&str>) -> Option<String> {
     let segment = to_safe_thread_attachment_segment(thread_id)?;
-    let uuid = uuid_v4_random();
+    let uuid = random_uuid_v4();
     Some(match extension {
         Some(extension) => format!("{segment}-{uuid}-{extension}").to_lowercase(),
         None => format!("{segment}-{uuid}").to_lowercase(),
     })
-}
-
-fn uuid_v4_random() -> String {
-    // Random UUID v4 from the OS (mirrors crypto.randomUUID()).
-    let mut bytes = [0u8; 16];
-    fill_random(&mut bytes);
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    )
-}
-
-#[cfg(unix)]
-fn fill_random(bytes: &mut [u8]) {
-    use std::io::Read;
-    if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
-        let _ = file.read_exact(bytes);
-    }
-}
-
-#[cfg(not(unix))]
-fn fill_random(bytes: &mut [u8]) {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
-    static STATE: AtomicU64 = AtomicU64::new(0);
-    let mut state = STATE
-        .fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::SeqCst)
-        .wrapping_add(
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|duration| duration.as_nanos() as u64)
-                .unwrap_or(0),
-        )
-        .wrapping_add((std::process::id() as u64) << 32);
-    for byte in bytes {
-        state ^= state >> 12;
-        state ^= state << 25;
-        state ^= state >> 27;
-        *byte = state.wrapping_mul(0x2545_f491_4f6c_dd1d).to_le_bytes()[7];
-    }
 }
 
 fn attachment_relative_path_local(attachment: &ChatAttachment) -> Option<String> {
@@ -213,7 +142,6 @@ fn attachment_file_extension_local(file_name: &str) -> String {
 pub(crate) fn resolve_attachment_path_by_id_local(
     attachments_dir: &str,
     attachment_id: &str,
-    _uuid: &str,
 ) -> Option<String> {
     let normalized = normalize_attachment_relative_path_local(attachment_id)?;
     if normalized.contains('/') || normalized.contains('.') {
@@ -386,35 +314,27 @@ pub struct ClaimedAttachments {
     pub claimed_paths: Vec<String>,
 }
 
+const PROVIDER_SEND_TURN_MAX_ATTACHMENTS: usize = 100;
+const PROVIDER_SEND_TURN_MAX_TOTAL_IMAGE_BYTES: i64 = 80 * 1024 * 1024;
+
 /// `getProviderAttachmentLimitError` (`@ortres/contracts`): the first limit error, or `None`.
 pub fn get_provider_attachment_limit_error(attachments: &[ChatAttachment]) -> Option<String> {
-    // MAX_ATTACHMENTS_PER_MESSAGE = 10
-    if attachments.len() > 10 {
+    if attachments.len() > PROVIDER_SEND_TURN_MAX_ATTACHMENTS {
         return Some(format!(
-            "Too many attachments: got {} (maximum 10 per message).",
-            attachments.len()
+            "You can attach up to {PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message or question response."
         ));
     }
-    // MAX_ATTACHMENT_BYTES_PER_MESSAGE = 25 * 1024 * 1024
-    let total: i64 = attachments
+    let image_bytes: i64 = attachments
         .iter()
+        .filter(|attachment| {
+            attachment.attachment_type == "image"
+                || is_provider_send_turn_supported_image_mime_type(&attachment.mime_type)
+        })
         .map(|attachment| attachment.size_bytes)
         .sum();
-    if total > 25 * 1024 * 1024 {
-        return Some(format!(
-            "Attachments total {total} bytes (maximum 26214400 bytes per message)."
-        ));
-    }
-    // MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024
-    for attachment in attachments {
-        if attachment.attachment_type == "image" && attachment.size_bytes > 10 * 1024 * 1024 {
-            return Some(format!(
-                "Attachment '{}' is too large: got {} bytes (maximum 10485760 bytes for an image).",
-                attachment.name, attachment.size_bytes
-            ));
-        }
-    }
-    None
+    (image_bytes > PROVIDER_SEND_TURN_MAX_TOTAL_IMAGE_BYTES).then(|| {
+        "Images can total up to 80 MiB per message or question response. Use smaller images or send fewer at once.".to_owned()
+    })
 }
 
 /// `validateAttachmentLimits` (lines 28–33).
@@ -688,33 +608,47 @@ mod tests {
     // TS: AttachmentClaims.test.ts branches (part-6 slice): claim/release/limits
     #[test]
     fn limit_validation_reports_the_first_error() {
-        let many: Vec<ChatAttachment> = (0..11)
-            .map(|index| attachment(&format!("id-{index}"), "file", "a.txt", 1))
-            .collect();
+        const MIB: i64 = 1024 * 1024;
+        let refusal = |attachments: &[ChatAttachment]| {
+            let refused = validate_attachment_limits(attachments).err();
+            refused.map(|error| error.message)
+        };
+        let of_type = |id: &str, attachment_type: &str, mime_type: &str, size: i64| {
+            let mut attachment = attachment(id, attachment_type, "a", size);
+            attachment.mime_type = mime_type.to_owned();
+            attachment
+        };
+        let many = |count: usize| -> Vec<_> {
+            (0..count)
+                .map(|index| attachment(&format!("id-{index}"), "file", "a.txt", 1))
+                .collect()
+        };
+        assert_eq!(refusal(&many(100)), None);
         assert_eq!(
-            validate_attachment_limits(&many)
-                .expect_err("too many")
-                .message,
-            "Too many attachments: got 11 (maximum 10 per message)."
+            refusal(&many(101)).as_deref(),
+            Some("You can attach up to 100 files per message or question response.")
         );
-        let total: Vec<ChatAttachment> = vec![
-            attachment("a", "file", "a.bin", 20 * 1024 * 1024),
-            attachment("b", "file", "b.bin", 6 * 1024 * 1024),
-        ];
+
+        // Only images count, whatever type of attachment carries them.
+        let images = |last: ChatAttachment| {
+            let mut images: Vec<_> = (0..7)
+                .map(|index| of_type(&format!("id-{index}"), "image", "image/heic", 10 * MIB))
+                .collect();
+            images.push(of_type("pdf", "file", "application/pdf", 30 * MIB));
+            images.push(of_type("svg", "file", "image/svg+xml", 30 * MIB));
+            images.push(last);
+            images
+        };
+        let too_much = "Images can total up to 80 MiB per message or question response. Use smaller images or send fewer at once.";
+        for (attachment_type, mime_type) in [("image", "image/png"), ("file", "IMAGE/PNG")] {
+            let last = |size| images(of_type("last", attachment_type, mime_type, size));
+            assert_eq!(refusal(&last(10 * MIB)), None);
+            assert_eq!(refusal(&last(10 * MIB + 1)).as_deref(), Some(too_much));
+        }
         assert_eq!(
-            validate_attachment_limits(&total)
-                .expect_err("total")
-                .message,
-            "Attachments total 27262976 bytes (maximum 26214400 bytes per message)."
+            refusal(&[of_type("pdf", "file", "application/pdf", 30 * MIB)]),
+            None
         );
-        let image = vec![attachment("img", "image", "big.png", 11 * 1024 * 1024)];
-        assert_eq!(
-            validate_attachment_limits(&image)
-                .expect_err("image")
-                .message,
-            "Attachment 'big.png' is too large: got 11534336 bytes (maximum 10485760 bytes for an image)."
-        );
-        assert!(validate_attachment_limits(&[attachment("a", "file", "a.txt", 3)]).is_ok());
         assert_eq!(AttachmentClaimError::new("x").tag(), "AttachmentClaimError");
     }
 

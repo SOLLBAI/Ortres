@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Port of `apps/server/src/scheduling/DueHint.ts`.
 
 /// Backstop for a write path that forgets to invalidate; the tick still runs every few seconds.

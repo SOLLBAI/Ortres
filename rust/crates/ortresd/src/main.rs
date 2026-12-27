@@ -250,8 +250,10 @@ mod project {
     pub mod project_setup_script_runner;
     pub mod repository_identity;
     pub mod run_finalization_projects;
+    pub mod scratch_thread_promotion;
     #[path = "t3_project_file_loader.rs"]
     pub mod t3_project_file_loader;
+    pub mod thread_workspace_root;
     pub mod worktree_container;
     #[path = "worktree_setup_tracker.rs"]
     pub mod worktree_setup_tracker;
@@ -421,8 +423,6 @@ mod rpc_log;
 mod rpc_scopes;
 mod scheduled_tasks;
 mod scheduling {
-    #[path = "due_hint.rs"]
-    pub mod due_hint;
     #[path = "scheduler.rs"]
     pub mod scheduler;
 }
