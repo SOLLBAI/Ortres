@@ -3,7 +3,6 @@
 //! `TaskFolders.test.ts`, on real Git. The restores of a folder laid out by hand are in
 //! `tests.rs`.
 
-#[cfg(unix)]
 use std::sync::Arc;
 
 #[cfg(unix)]

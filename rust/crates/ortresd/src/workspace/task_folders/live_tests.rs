@@ -9,9 +9,9 @@ use rusqlite::Connection;
 use super::*;
 use crate::owned_tables::testing::HEAD;
 use crate::server_git_workflow::testkit::vcs_state;
-use crate::workspace::task_folders::testkit::{World, answer_as_node, exists, write};
+use crate::workspace::task_folders::testkit::{World, answer_as_node, write};
 #[cfg(unix)]
-use crate::workspace::task_folders::testkit::{record_project, record_thread};
+use crate::workspace::task_folders::testkit::{exists, record_project, record_thread};
 
 /// A project that tracks a repository, in a database file as ortresd opens it.
 struct Product {
