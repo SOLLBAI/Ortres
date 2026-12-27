@@ -1,0 +1,3 @@
+{"name":"off-subscribe","method":"workflows.subscribe","payload":{},"exit":{"ok":{"chunks":[{"workflows":[],"runs":[],"questions":[]}]}}}
+{"name":"empty-subscribe","method":"workflows.subscribe","payload":{},"exit":{"ok":{"chunks":[{"workflows":[],"runs":[],"questions":[],"definition":{"revision":0,"problem":null}}]}}}
+{"name":"loaded-subscribe","method":"workflows.subscribe","payload":{},"exit":{"ok":{"chunks":[{"workflows":[{"name":"greet","version":1,"triggers":[]}],"runs":[],"questions":[],"definition":{"revision":1,"problem":null}}]}}}

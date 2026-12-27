@@ -90,7 +90,9 @@ pub(crate) mod world;
 
 pub use closure::Unported;
 pub use errors::{CeilingRefusal, OrchestratorError};
-pub use helpers::{OrchestratorV2DispatchResult, thread_has_unfinished_work};
+pub use helpers::{
+    OrchestratorV2DispatchResult, subagent_result_for_run, thread_has_unfinished_work,
+};
 pub use ids::OrchestratorIds;
 pub use inputs::{DispatchDescendant, StopDescendants};
 pub use mode_limit::{dispatch_mode_limit, with_dispatch_mode_limit};
