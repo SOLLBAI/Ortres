@@ -518,6 +518,7 @@ async fn arms_and_clears_the_regeneration_marker_through_metadata_commands() {
 async fn skips_execution_when_the_marker_was_superseded_by_a_newer_request() {
     let harness = harness(vec![Ok("Generated title")]).await;
     harness.create("a", json!({})).await;
+    harness.send("a", "a", "Some conversation").await;
     harness.arm("a", "stale").await;
     harness.arm("a", "current").await;
     harness.regenerate("a", "stale").await;
