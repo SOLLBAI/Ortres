@@ -4,6 +4,10 @@ use crate::agent_assets::rpc::{
     INSTALL_AGENT_SKILL, LIST_AGENT_ASSETS, REMOVE_AGENT_MCP_SERVER, REMOVE_AGENT_SKILL,
     SET_AGENT_MCP_SERVER_ENABLED, UPDATE_AGENT_SKILL,
 };
+use crate::git_prepare_pull_request_inputs::NodePullRequestInputs;
+use crate::git_prepare_pull_request_thread::{
+    PreparePullRequestServices, PreparePullRequestThreadInput, prepare_pull_request_thread,
+};
 use crate::git_resolve_pull_request::{ResolvePullRequestInput, resolve_pull_request};
 use crate::inference::latest_for_thread;
 use crate::layout_command_approval_writes::{ApproveLayoutCommandsInput, approve_layout_commands};
@@ -19,10 +23,12 @@ use crate::proxy::AppState;
 use crate::server_discover_inference_servers::{self as discovery, DISCOVER_INFERENCE_SERVERS};
 use crate::scheduled_tasks::host::{Hosted, SCHEDULED_TASKS};
 use crate::scheduled_tasks::scheduled_task_service::rpc as scheduled;
+use crate::source_control::server_source_control_host::git::HostGit;
 use crate::source_control::source_control_rpc::{self, SourceControlRpc, SourceControlState};
 use crate::source_control::source_control_services::SourceControlServices;
 use crate::task_input::{Source, TaskWrite};
 use crate::team_workspace_service::WorkspaceWrite;
+use crate::vcs_branch::VcsState;
 use crate::workspace::task_folders::AddRepository;
 use crate::workspace::task_folders::live::LiveTaskFolders;
 use futures::future::BoxFuture;
@@ -130,6 +136,7 @@ const VCS_CREATE_WORKTREE: &str = "vcs.createWorktree";
 const VCS_REMOVE_WORKTREE: &str = "vcs.removeWorktree";
 const VCS_PULL: &str = "vcs.pull";
 const GIT_RESOLVE_PULL_REQUEST: &str = "git.resolvePullRequest";
+const GIT_PREPARE_PULL_REQUEST_THREAD: &str = "git.preparePullRequestThread";
 const WORKSPACE_ADD_TASK_FOLDER_REPOSITORY: &str = "workspace.addTaskFolderRepository";
 const VCS_SWITCH_REF: &str = "vcs.switchRef";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
@@ -298,6 +305,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(VCS_SWITCH_REF) => {
                         payload.is_some_and(crate::vcs_write::is_local_switch_ref)
                     }
+                    Some(GIT_PREPARE_PULL_REQUEST_THREAD) => payload.is_some_and(|payload| {
+                        PreparePullRequestThreadInput::read(payload).is_some()
+                    }),
                     Some(GIT_RESOLVE_PULL_REQUEST) => payload
                         .is_some_and(|payload| ResolvePullRequestInput::read(payload).is_some()),
                     Some(ISSUES_LINKED_THREADS) => {
@@ -847,6 +857,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | VCS_PULL
             | VCS_SWITCH_REF
             | GIT_RESOLVE_PULL_REQUEST
+            | GIT_PREPARE_PULL_REQUEST_THREAD
             | WORKSPACE_ADD_TASK_FOLDER_REPOSITORY
     )
 }
@@ -1246,6 +1257,13 @@ pub fn router(
     let router = with_issues(router, &scopes, state.source_control.as_ref());
     let router = with_repositories(router, &scopes, state.source_control_rpc.as_ref());
     let router = with_pull_request_lookup(router, &scopes, state.source_control.as_ref());
+    let router = with_pull_request_thread(
+        router,
+        &scopes,
+        state.source_control.as_ref(),
+        &state.vcs,
+        git.clone(),
+    );
     let router = with_project_clones(router, &scopes, state.project_clones.as_ref());
     let router = with_devices(router, &scopes, state);
     let router = with_chat_gpt_handoff(router, &scopes);
@@ -2251,6 +2269,44 @@ fn with_pull_request_lookup(
             services.require_settings()?;
             let input = ResolvePullRequestInput::read(&payload).ok_or_else(gate)?;
             resolve_pull_request(&services.vcs, &services.providers, input).await
+        }
+        .boxed()
+    })
+}
+
+fn with_pull_request_thread(
+    router: Router,
+    scopes: &Arc<Vec<String>>,
+    services: Option<&Arc<SourceControlServices>>,
+    vcs: &Arc<VcsState>,
+    git: Arc<Option<String>>,
+) -> Router {
+    let (scopes, services, vcs) = (scopes.clone(), services.cloned(), vcs.clone());
+    router.unary(GIT_PREPARE_PULL_REQUEST_THREAD, move |payload, _| {
+        let (scopes, services) = (scopes.clone(), services.clone());
+        let (vcs, git) = (vcs.clone(), git.clone());
+        async move {
+            require_scope(&scopes, "source-control:write")?;
+            let input = PreparePullRequestThreadInput::read(&payload).ok_or_else(gate)?;
+            // A worktree prepared for a thread is attached to it.
+            if !input.local && input.thread_id.is_some() {
+                require_scope(&scopes, "orchestration:operate")?;
+            }
+            let services = services.ok_or_else(hand_back)?;
+            services.require_settings()?;
+            let git = git
+                .as_deref()
+                .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
+            let host = HostGit::new(git.to_owned(), Arc::clone(&services.definitions))
+                .locked_by(Arc::clone(vcs.node()));
+            let services = PreparePullRequestServices {
+                vcs: Arc::clone(&services.vcs),
+                providers: Arc::clone(&services.providers),
+                definitions: Arc::clone(&services.definitions),
+                git: Arc::new(host),
+                inputs: Arc::new(NodePullRequestInputs { vcs }),
+            };
+            prepare_pull_request_thread(&services, input).await
         }
         .boxed()
     })

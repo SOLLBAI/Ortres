@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
+use futures::future::BoxFuture;
 use ortres_shared::js_text::js_trim;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -20,15 +21,41 @@ use crate::git_execute::{
 use crate::git_failure_detail::fetch_failure_detail;
 use crate::git_switch_ref::is_option_like_ref_name;
 use crate::git_worktree_run::ConfigLock;
+use crate::node_calls::NodeCalls;
 use crate::server_source_control_host::{
     SourceControlGitOutput, SourceControlGitRemoteBranch, SourceControlProcessInput,
 };
 use crate::source_control::server_source_control_host::process::VcsProcess;
 use crate::vcs_driver_registry::VcsDriverRegistry;
 use crate::vcs_project_config::VcsProjectConfigResolveInput;
+use crate::vcs_write::{WriteLease, WriteLock};
 
 const PROBE_TIMEOUT: Duration = Duration::from_millis(5_000);
 const FETCH_REMOTE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+const LOCK_REFUSED: &str = "The server did not give the repository's config lock.";
+const LEASE_LOST: &str = "The server's lock on this checkout was lost.";
+
+/// Asks whether a lease of Node's is still held, and keeps it from lapsing.
+pub type LeaseCheck = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
+
+tokio::task_local! {
+    static CHECKOUT: LeaseCheck;
+}
+
+/// Runs `work` for the holder of a checkout lease: every Git run of a [`HostGit`] in it asks
+/// `held` first, and runs nothing once the lease is gone.
+pub async fn under_checkout<T>(held: LeaseCheck, work: impl Future<Output = T>) -> T {
+    CHECKOUT.scope(held, work).await
+}
+
+/// `false` only under a checkout lease that is gone.
+pub async fn checkout_still_held() -> bool {
+    let Ok(held) = CHECKOUT.try_with(Arc::clone) else {
+        return true;
+    };
+    held().await
+}
 
 static REMOTE_LINE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"^(\S+)\t(.+) \((fetch|push)\)(?:\s+\[[^\]]+\])?$").ok());
@@ -50,15 +77,36 @@ struct RepositoryLock<'a> {
     cwd: &'a str,
 }
 
+/// The shared-config lock, as long as it is held.
+pub enum SharedConfigGuard {
+    Node(WriteLease),
+    /// Without Node, as in tests. Empty where the repository cannot be resolved.
+    Local {
+        _lock: Option<OwnedMutexGuard<()>>,
+    },
+}
+
+impl SharedConfigGuard {
+    async fn release(self) {
+        if let Self::Node(lease) = self {
+            lease.release().await;
+        }
+    }
+}
+
 impl ConfigLock for RepositoryLock<'_> {
-    type Guard = Option<OwnedMutexGuard<()>>;
+    type Guard = SharedConfigGuard;
 
     async fn hold(&self) -> Option<Self::Guard> {
-        Some(self.host.lock_shared_config(self.cwd).await)
+        self.host.lock_shared_config(self.cwd).await
     }
 
     async fn release(&self, guard: Self::Guard) {
-        drop(guard);
+        guard.release().await;
+    }
+
+    fn required(&self) -> bool {
+        self.host.node.is_some()
     }
 }
 
@@ -73,6 +121,8 @@ pub struct HostGit {
     git: String,
     definitions: Arc<SourceControlDefinitionRegistry>,
     config_locks: ConfigLocks,
+    /// Whose shared-config lock the writes take.
+    node: Option<Arc<NodeCalls>>,
 }
 
 /// Every name in `git remote -v` with its fetch and push URLs, in Git's order.
@@ -223,7 +273,21 @@ impl HostGit {
             git,
             definitions,
             config_locks: ConfigLocks::default(),
+            node: None,
         }
+    }
+
+    /// Takes Node's shared-config lock instead of its own, and writes nothing without it.
+    pub fn locked_by(mut self, node: Arc<NodeCalls>) -> Self {
+        self.node = Some(node);
+        self
+    }
+
+    async fn still_held(&self, operation: &str, cwd: &str) -> Result<(), Value> {
+        if checkout_still_held().await {
+            return Ok(());
+        }
+        Err(context_error(operation, cwd, &[], LEASE_LOST))
     }
 
     pub(crate) fn executable(&self) -> &str {
@@ -235,6 +299,7 @@ impl HostGit {
     }
 
     pub(crate) async fn run(&self, run: GitRun<'_>) -> Result<GitResult, Value> {
+        self.still_held(run.operation, run.cwd).await?;
         execute_git(&self.git, &run)
             .await
             .map_err(|cause| failure(cause, run.operation, run.cwd, &run.args))
@@ -255,6 +320,7 @@ impl HostGit {
 
     /// `executeGitWithStableDiagnostics`, retried while another Git process holds the config.
     async fn write(&self, operation: &str, cwd: &str, args: Vec<String>) -> Result<(), Value> {
+        self.still_held(operation, cwd).await?;
         let outcome = retry_while_config_locked(|| {
             let mut run = GitRun::new(operation, cwd, args.clone());
             run.env = vec![("LANGUAGE".to_string(), "C".to_string())];
@@ -266,8 +332,23 @@ impl HostGit {
             .map_err(|cause| failure(cause, operation, cwd, &args))
     }
 
-    /// `withSharedConfigLock`: no lock where the repository cannot be resolved.
-    async fn lock_shared_config(&self, cwd: &str) -> Option<OwnedMutexGuard<()>> {
+    /// `withSharedConfigLock`; `None` when Node does not give its lock, or no longer holds it.
+    async fn lock_shared_config(&self, cwd: &str) -> Option<SharedConfigGuard> {
+        if let Some(node) = &self.node {
+            let lease = WriteLease::acquire(node, cwd, WriteLock::SharedConfig).await?;
+            // The wait may have used up the lease's time.
+            if !lease.renews().await {
+                return None;
+            }
+            return Some(SharedConfigGuard::Node(lease));
+        }
+        Some(SharedConfigGuard::Local {
+            _lock: self.lock_in_process(cwd).await,
+        })
+    }
+
+    /// No lock where the repository cannot be resolved.
+    async fn lock_in_process(&self, cwd: &str) -> Option<OwnedMutexGuard<()>> {
         let common_dir = self
             .stdout(
                 "GitVcsDriver.resolveRepositoryPaths",
@@ -286,6 +367,11 @@ impl HostGit {
                 .or_default(),
         );
         Some(lock.lock_owned().await)
+    }
+
+    async fn shared_config(&self, operation: &str, cwd: &str) -> Result<SharedConfigGuard, Value> {
+        let guard = self.lock_shared_config(cwd).await;
+        guard.ok_or_else(|| context_error(operation, cwd, &[], LOCK_REFUSED))
     }
 
     pub async fn execute(
@@ -508,15 +594,17 @@ impl HostGit {
             name = format!("{preferred}-{suffix}");
             suffix += 1;
         }
-        let added = {
-            let _guard = self.lock_shared_config(cwd).await;
-            self.write(
+        let guard = self
+            .shared_config("GitVcsDriver.ensureRemote.add", cwd)
+            .await?;
+        let added = self
+            .write(
                 "GitVcsDriver.ensureRemote.add",
                 cwd,
                 strings(&["remote", "add", "--", &name, url]),
             )
-            .await
-        };
+            .await;
+        guard.release().await;
         match added {
             Ok(()) => Ok(name),
             // A parallel launch for the same fork may have added it since the listing above.
@@ -547,6 +635,9 @@ impl HostGit {
         branch: &str,
         start_point: &str,
     ) -> Result<(), Value> {
+        // A new branch's tracking is written to the shared config.
+        let _guard = self.shared_config("GitVcsDriver.createBranch", cwd).await?;
+        self.still_held("GitVcsDriver.createBranch", cwd).await?;
         crate::git_branch_run::create_branch(&self.git, cwd, branch, start_point)
             .await
             .map_err(|cause| failure(cause, "GitVcsDriver.createBranch", cwd, &[]))
@@ -587,6 +678,8 @@ impl HostGit {
         let target = format!("{}/{}", input.remote_name, input.remote_branch);
         const OPERATION: &str = "GitVcsDriver.fetchRemoteBranch.materialize";
         if self.run(exists).await?.exit_code != Some(0) {
+            let _guard = self.shared_config(OPERATION, cwd).await?;
+            self.still_held(OPERATION, cwd).await?;
             return crate::git_branch_run::create_branch_at(
                 &self.git,
                 OPERATION,
@@ -598,14 +691,16 @@ impl HostGit {
             .await
             .map_err(|cause| failure(cause, OPERATION, cwd, &[]));
         }
-        let _guard = self.lock_shared_config(cwd).await;
-        self.run(GitRun::new(
-            OPERATION,
-            cwd,
-            strings(&["branch", "--force", "--", local_branch, &target]),
-        ))
-        .await
-        .map(|_| ())
+        let guard = self.shared_config(OPERATION, cwd).await?;
+        let forced = self
+            .run(GitRun::new(
+                OPERATION,
+                cwd,
+                strings(&["branch", "--force", "--", local_branch, &target]),
+            ))
+            .await;
+        guard.release().await;
+        forced.map(|_| ())
     }
 
     pub async fn fetch_remote_tracking_branch(
@@ -655,7 +750,19 @@ impl HostGit {
         let upstream = format!("refs/remotes/{}/{}", input.remote_name, input.remote_branch);
         let args = strings(&["branch", "--set-upstream-to", &upstream, "--", branch]);
         // Both writes of a missing fetch mapping stay under one lock across sibling worktrees.
-        let _guard = self.lock_shared_config(cwd).await;
+        let guard = self.shared_config(OPERATION, cwd).await?;
+        let written = self.write_upstream(input, args).await;
+        guard.release().await;
+        written
+    }
+
+    async fn write_upstream(
+        &self,
+        input: &SourceControlGitRemoteBranch,
+        args: Vec<String>,
+    ) -> Result<(), Value> {
+        const OPERATION: &str = "GitVcsDriver.setBranchUpstream";
+        let cwd = input.cwd.as_str();
         let mut probe = GitRun::new(OPERATION, cwd, args.clone());
         probe.env = vec![("LANGUAGE".to_string(), "C".to_string())];
         probe.allow_non_zero_exit = true;
@@ -686,13 +793,13 @@ impl HostGit {
     }
 
     pub async fn write_config_value(&self, cwd: &str, key: &str, value: &str) -> Result<(), Value> {
-        let _guard = self.lock_shared_config(cwd).await;
-        self.write(
-            "GitVcsDriver.writeConfigValue",
-            cwd,
-            strings(&["config", key, value]),
-        )
-        .await
+        const OPERATION: &str = "GitVcsDriver.writeConfigValue";
+        let guard = self.shared_config(OPERATION, cwd).await?;
+        let written = self
+            .write(OPERATION, cwd, strings(&["config", key, value]))
+            .await;
+        guard.release().await;
+        written
     }
 
     pub async fn switch_ref(&self, input: &Value) -> Result<Value, Value> {
@@ -708,6 +815,7 @@ impl HostGit {
         if is_option_like_ref_name(ref_name) {
             return Err(option_like_ref_error(OPERATION, cwd));
         }
+        self.still_held(OPERATION, cwd).await?;
         let lock = RepositoryLock { host: self, cwd };
         crate::git_switch_ref_run::switch_ref_locked(&self.git, cwd, ref_name, &lock, false)
             .await

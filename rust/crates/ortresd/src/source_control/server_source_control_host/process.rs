@@ -18,6 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::{Semaphore, oneshot};
 
+use crate::git::Running;
 use crate::process_runner::{
     self, ChildProcessHandle, ChildProcessSpawner, ProcessRunError, ProcessRunInput,
 };
@@ -201,11 +202,13 @@ impl VcsProcess {
             &input.command,
             input.env.as_ref(),
         );
+        let ended = Arc::new(Mutex::new(None));
         let runner = process_runner::make(
             Arc::new(Spawner {
                 inherited: inherited.clone(),
                 unset: environment.unset,
                 has_stdin: input.stdin.is_some(),
+                ended: Arc::clone(&ended),
             }),
             &self.platform,
             inherited,
@@ -216,7 +219,7 @@ impl VcsProcess {
         } else {
             ""
         };
-        let output = runner
+        let ran = runner
             .run(ProcessRunInput {
                 command: input.command.clone(),
                 args: input.args.clone(),
@@ -240,8 +243,14 @@ impl VcsProcess {
                 truncated_marker: Some(marker.to_string()),
                 timeout_behavior: Some("error".to_string()),
             })
-            .await
-            .map_err(|error| process_error(input, error))?;
+            .await;
+        // A program that was stopped, and what it started, is gone before the caller goes on: a
+        // checkout's `git` would write after its lock was given back.
+        let ending = take(&ended);
+        if let Some(ending) = ending {
+            let _ = ending.await;
+        }
+        let output = ran.map_err(|error| process_error(input, error))?;
         let Some(code) = output.code else {
             return Err(context(input, "VcsProcessMissingExitCodeError"));
         };
@@ -303,6 +312,17 @@ struct Spawner {
     inherited: HashMap<String, String>,
     unset: Vec<String>,
     has_stdin: bool,
+    /// Finishes once the program and its process group are over.
+    ended: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
+}
+
+fn exit_of(status: std::io::Result<std::process::ExitStatus>) -> Result<i32, String> {
+    match status {
+        Ok(status) => status
+            .code()
+            .ok_or_else(|| "the process ended without an exit code".to_string()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 type Exit = Shared<BoxFuture<'static, Result<i32, String>>>;
@@ -312,7 +332,7 @@ struct Child {
     stdout: Mutex<Option<ChildStdout>>,
     stderr: Mutex<Option<ChildStderr>>,
     exit: Exit,
-    /// Dropped with the handle, which kills a process still running.
+    /// Dropped with the handle, which ends the process and what it started.
     _kill: oneshot::Sender<()>,
 }
 
@@ -427,6 +447,9 @@ impl ChildProcessSpawner for Spawner {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             process.creation_flags(CREATE_NO_WINDOW);
         }
+        #[cfg(unix)]
+        process.process_group(0);
+        let ended = Arc::clone(&self.ended);
         Box::pin(async move {
             let mut child = process
                 .spawn()
@@ -435,24 +458,26 @@ impl ChildProcessSpawner for Spawner {
                 (child.stdin.take(), child.stdout.take(), child.stderr.take());
             let (kill, mut killed) = oneshot::channel::<()>();
             let (exited, exit) = oneshot::channel();
-            tokio::spawn(async move {
-                let status = tokio::select! {
-                    status = child.wait() => status,
-                    _ = &mut killed => {
-                        // The process may have ended since; waiting still reaps it.
-                        let _ = child.start_kill();
-                        child.wait().await
+            let mut run = Running::leading(child);
+            let ending = tokio::spawn(async move {
+                let finished = tokio::select! {
+                    status = run.wait() => Some(status),
+                    _ = &mut killed => None,
+                };
+                match finished {
+                    Some(status) => {
+                        // Nobody is left to tell once the handle is dropped.
+                        let _ = exited.send(exit_of(status));
+                        // Its output may be held open by what it started.
+                        let _ = killed.await;
+                        run.end().await;
                     }
-                };
-                let code = match status {
-                    Ok(status) => status
-                        .code()
-                        .ok_or_else(|| "the process ended without an exit code".to_string()),
-                    Err(error) => Err(error.to_string()),
-                };
-                // Nobody is left to tell once the handle is dropped.
-                let _ = exited.send(code);
+                    None => run.end().await,
+                }
+                // Windows ends a program's tree only from this drop, which blocks.
+                let _ = tokio::task::spawn_blocking(move || drop(run)).await;
             });
+            *ended.lock().unwrap_or_else(PoisonError::into_inner) = Some(ending);
             let exit: Exit = exit
                 .map(|code| code.unwrap_or_else(|error| Err(error.to_string())))
                 .boxed()

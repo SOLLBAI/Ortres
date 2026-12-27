@@ -86,3 +86,12 @@ Recorded with `enableAgentHistoryImport` on and one session of the project in a 
 Recorded on a throwaway home with two managed Codex instances, `empty` with nothing saved and
 `work` with a made-up connection written into the home's secret store, and with the network denied
 as above. No value in it is real.
+
+## `git.preparePullRequestThread`
+
+`repos.sh <empty folder>` builds what the cases run over: bare repositories for a GitLab project and
+a fork, checkouts of it, and a fake `glab` and `ssh` in `bin/` that answer from them. Record with
+`bin/` first on the server's `PATH`, a temporary `HOME` and the network denied as above. Replace the
+folder with `<root>`, the server's base folder with `<base>` and the hash that ends a worktree's
+folder name with `<hash>`. `git_prepare_pull_request_golden_tests.rs` runs the same script and
+replays the cases.

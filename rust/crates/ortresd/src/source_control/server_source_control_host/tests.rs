@@ -4,15 +4,21 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
+#[cfg(unix)]
+use std::time::Duration;
 
 use futures::FutureExt as _;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
+#[cfg(unix)]
+use super::git::HostGit;
 use super::process::{VcsProcess, environment_of, exit_error, in_background};
 use super::{ServerSourceControlHost, ServerSourceControlHostServices};
 use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
+#[cfg(unix)]
+use crate::git_execute::GitRun;
 use crate::server_source_control_host::{
     SourceControlGitRemoteBranch, SourceControlHost, SourceControlProcessInput,
 };
@@ -671,4 +677,55 @@ async fn background_runs_leave_a_slot_for_the_rest() {
     let users_forge = processes.run(input("t3-no-such-forge", &[], &cwd));
     assert!(users_forge.await.is_err(), "it got as far as the spawn");
     drop(held);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_merge_that_times_out_leaves_no_index_lock() {
+    let (_dir, repo) = repository();
+    let path = Path::new(&repo);
+    git(path, &["config", "filter.slow.smudge", "sleep 3; cat"]);
+    git(path, &["config", "filter.slow.clean", "cat"]);
+    // Committed first: the slow file is then all the merge writes, so a stopped one leaves nothing.
+    std::fs::write(path.join(".gitattributes"), "*.slow filter=slow\n").expect("attributes");
+    git(path, &["add", ".gitattributes"]);
+    git(path, &["commit", "-q", "-m", "filter"]);
+    git(path, &["checkout", "-q", "-b", "topic"]);
+    std::fs::write(path.join("x.slow"), "x\n").expect("x.slow");
+    git(path, &["add", "."]);
+    git(path, &["commit", "-q", "-m", "slow"]);
+    git(path, &["checkout", "-q", "main"]);
+    let definitions = Arc::new(built_in_source_control_definitions().expect("definitions"));
+    let host = HostGit::new("git".to_string(), definitions);
+    let merge = || {
+        let args = vec!["merge".into(), "--ff-only".into(), "topic".into()];
+        GitRun::new("test.merge", &repo, args)
+    };
+
+    let mut timed_out = merge();
+    timed_out.timeout = Some(Duration::from_secs(1));
+    let error = host.run(timed_out).await.expect_err("timed out");
+
+    assert!(error.to_string().contains("timed out"), "{error}");
+    assert!(!path.join(".git/index.lock").exists());
+    host.run(merge()).await.expect("the next merge");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_timed_out_program_has_no_living_child_when_the_call_returns() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cwd = dir.path().to_string_lossy().into_owned();
+    let mut slow = input("sh", &["-c", "sleep 30 & echo $! > child; wait"], &cwd);
+    slow.timeout_ms = Some(2000);
+
+    let error = processes().run(slow).await.expect_err("timed out");
+
+    assert_eq!(error["_tag"], "VcsProcessTimeoutError");
+    let child = std::fs::read_to_string(dir.path().join("child")).expect("child");
+    let alive = Command::new("kill")
+        .args(["-0", child.trim()])
+        .status()
+        .expect("kill");
+    assert!(!alive.success(), "the program's child is still running");
 }
