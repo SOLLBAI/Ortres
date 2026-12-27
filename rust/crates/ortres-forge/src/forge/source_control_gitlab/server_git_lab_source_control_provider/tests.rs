@@ -14,7 +14,9 @@ use crate::forge::source_control_core::server_discovery::{
 };
 use crate::forge::source_control_gitlab::shared_definition::Definition;
 use crate::server_source_control_host::{SourceControlProcessInput, SourceControlProcessOutput};
-use crate::server_source_control_provider::{RepositoryIdentityLocator, SourceControlRefSelector};
+use crate::server_source_control_provider::{
+    RepositoryIdentityLocator, SourceControlRefSelector, user_facing_source_control_detail,
+};
 
 pub(super) fn process_output(stdout: &str, exit_code: i64) -> SourceControlProcessOutput {
     SourceControlProcessOutput {
@@ -574,4 +576,21 @@ async fn the_remaining_calls_ask_glab_and_name_what_failed() {
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn explains_the_lookup_of_a_project_that_does_not_exist() {
+    let missing = json!({ "_tag": "VcsProcessExitError", "failureKind": "not-found" });
+    let provider = make_provider(process(move |_| Err(missing.clone())));
+    let lookup = provider.get_repository_clone_urls(GetRepositoryCloneUrlsInput {
+        cwd: "/repo".into(),
+        repository: "missing/project".into(),
+        ..GetRepositoryCloneUrlsInput::default()
+    });
+    let error = lookup.await.unwrap_err();
+    let cause: Value = serde_json::from_str(error.cause.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        user_facing_source_control_detail(&cause).as_deref(),
+        Some("Repository missing/project was not found. Check the owner and name and try again.")
+    );
 }

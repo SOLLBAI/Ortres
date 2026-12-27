@@ -29,7 +29,7 @@ use crate::provider_event_ingestor::normalize::{
 use crate::sql_client::{Clock, SqlClient};
 use crate::thread_command_executor;
 
-mod clock;
+pub(crate) mod clock;
 mod provider;
 mod services;
 pub(super) mod sinks;
@@ -458,7 +458,7 @@ impl World {
 }
 
 /// `CodexProviderCapabilitiesV2`
-pub(super) fn codex_capabilities() -> Value {
+pub(crate) fn codex_capabilities() -> Value {
     json!({
         "sessions": {
             "supportsMultipleProviderThreadsPerSession": true,

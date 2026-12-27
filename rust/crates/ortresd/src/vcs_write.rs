@@ -62,6 +62,7 @@ use crate::list_refs::trim_ascii;
 use crate::methods::{HandBack, hand_back_because, is_untrimmed};
 use crate::node_calls::{NodeCallError, NodeCalls};
 use crate::vcs_branch::VcsState;
+use crate::vcs_pull::{read_cwd, without_lease};
 
 pub const WRITE_LEASE: &str = "vcsWriteLease";
 pub const WRITE_LEASE_RENEW: &str = "vcsWriteLeaseRenew";
@@ -136,7 +137,7 @@ pub fn is_local_create_worktree(payload: &Value) -> bool {
 
 /// `VcsPullInput`: a `cwd` its decode keeps as is.
 pub fn is_local_pull(payload: &Value) -> bool {
-    is_cwd(payload)
+    read_cwd(payload).is_some()
 }
 
 /// `VcsRemoveWorktreeInput`.
@@ -701,11 +702,11 @@ impl StatusFetchClaim for LeasedStatusFetch<'_> {
 /// claim of the remote's status fetch is a second lease, taken once the remote is read and
 /// before the pull; one Node refuses hands the request back with nothing written.
 pub async fn pull(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Result<Value, Failure> {
-    let cwd = payload["cwd"].as_str().ok_or_else(gate)?;
+    let cwd = read_cwd(payload).ok_or_else(gate)?;
     let node = vcs.node();
-    let lease = WriteLease::acquire(node, cwd, WriteLock::Repository)
-        .await
-        .ok_or_else(lease_refused)?;
+    let Some(lease) = WriteLease::acquire(node, cwd, WriteLock::Repository).await else {
+        return Err(without_lease(&crate::vcs_driver_registry::layer(), cwd).await);
+    };
     let claim = LeasedStatusFetch { node, cwd };
     let result = crate::git_pull_run::pull_current_branch_claimed(git, cwd, &claim).await;
     lease.release().await;
@@ -1193,6 +1194,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn tells_subscribers_of_a_removed_worktree_that_it_is_no_repository() {
+        let dir = repositories();
+        let root = ortres_fs::read_file::node_realpath(&dir.path().to_string_lossy());
+        let root = std::path::PathBuf::from(root.expect("real path"));
+        let state = state();
+        state.set_collation_ported(true);
+        let node = fake_node_with(
+            &state,
+            Arc::new(tokio::sync::Mutex::new(())),
+            json!({ "create": worktree_plan(&root.join("worktrees")) }),
+        );
+        let cwd = root.join("r1").to_string_lossy().into_owned();
+        let payload =
+            json!({ "cwd": cwd, "refName": "main", "newRefName": "wt-branch", "path": null });
+        let created = create_worktree(&state, "git", &payload)
+            .await
+            .expect("created");
+        let path = created["worktree"]["path"].as_str().expect("path");
+        let mut events =
+            crate::vcs_status::owner::stream_status(state.clone(), path.to_string(), false);
+        let snapshot = events.next().await.expect("open").expect("snapshot");
+        assert_eq!(snapshot[0]["local"]["refName"], "wt-branch");
+
+        let removed = remove_worktree(&state, "git", &json!({ "cwd": cwd, "path": path })).await;
+        assert_eq!(removed, Ok(Value::Null));
+        // Git can touch the index on its way, which shows the worktree half removed first.
+        let last = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let values = events.next().await.expect("open").expect("event");
+                let last = values.last().cloned().expect("a value");
+                if last["local"]["isRepo"] == false {
+                    return last;
+                }
+            }
+        });
+        // What Node sent for the same removal.
+        let gone = json!({
+            "_tag": "localUpdated",
+            "local": {
+                "isRepo": false,
+                "hasPrimaryRemote": false,
+                "isDefaultRef": false,
+                "refName": null,
+                "hasWorkingTreeChanges": false,
+                "workingTree": { "files": [], "insertions": 0, "deletions": 0 },
+            },
+        });
+        assert_eq!(last.await.expect("published"), gone);
+        node.task.abort();
+    }
+
+    #[tokio::test]
     async fn leaves_task_folders_and_a_missing_node_to_node() {
         let dir = repositories();
         let r1 = dir.path().join("r1");
@@ -1281,9 +1334,10 @@ mod tests {
     }
 
     #[test]
-    fn takes_only_pull_payloads_node_would_keep_as_is() {
+    fn takes_only_pull_payloads_node_would_decode() {
         assert!(is_local_pull(&json!({ "cwd": "/repo" })));
-        for payload in [json!({ "cwd": "" }), json!({ "cwd": "/repo " }), json!({})] {
+        assert!(is_local_pull(&json!({ "cwd": "/repo " })));
+        for payload in [json!({ "cwd": "" }), json!({ "cwd": " " }), json!({})] {
             assert!(!is_local_pull(&payload), "{payload}");
         }
     }
@@ -1460,7 +1514,10 @@ mod tests {
         assert_eq!(releases, 2);
 
         let not_repo = json!({ "cwd": dir.path().join("plain").to_string_lossy() });
-        assert_eq!(pull(&state, "git", &not_repo).await, Err(lease_refused()));
+        let Err(Failure::Fail(error)) = pull(&state, "git", &not_repo).await else {
+            panic!("a folder without a repository is refused here");
+        };
+        assert_eq!(error["operation"], "GitWorkflowService.pullCurrentBranch");
         node.task.abort();
     }
 
@@ -1827,8 +1884,9 @@ mod tests {
                 Some("vcs.refreshStatus") => continue,
                 other => panic!("unexpected method {other:?}"),
             };
-            // Not a repository: Node's lease refuses, so Node answers.
-            if name.ends_with("notRepo") || name.ends_with("NotRepo") {
+            // Not a repository: Node's lease refuses, so Node answers all but a pull.
+            let not_repo = name.ends_with("notRepo") || name.ends_with("NotRepo");
+            if not_repo && case["method"] != "vcs.pull" {
                 let Err(Failure::Die(defect)) = answer else {
                     panic!("{name}: expected a hand-back");
                 };
@@ -1854,7 +1912,7 @@ mod tests {
             assert_eq!(actual, expected, "{name}");
             compared += 1;
         }
-        assert_eq!(compared, 28);
+        assert_eq!(compared, 29);
         let log = node.log.lock().unwrap().clone();
         let leases = log.iter().filter(|(tag, _)| tag == WRITE_LEASE).count();
         let releases = log.iter().filter(|(tag, _)| tag == WRITE_RELEASE).count();

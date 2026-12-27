@@ -144,7 +144,8 @@ pub fn background_work_holds_completion(tasks: &[Value]) -> bool {
     })
 }
 
-fn is_pull_request_watch_task(task: &Value) -> bool {
+/// `isPullRequestWatchTask`.
+pub fn is_pull_request_watch_task(task: &Value) -> bool {
     task.get("taskId")
         .and_then(Value::as_str)
         .is_some_and(|task_id| task_id.starts_with("pull-request-watch:"))

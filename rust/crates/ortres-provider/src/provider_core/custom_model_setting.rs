@@ -2,6 +2,7 @@
 
 //! `CustomModelSetting` of `packages/contracts/src/model.ts`, as provider settings decode it.
 
+use ortres_shared::js_text::js_trim;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -19,17 +20,25 @@ fn is_custom_model_setting(value: &Value) -> bool {
                 .is_none_or(|capabilities| decode_model_capabilities(capabilities).is_some())
 }
 
-/// `Schema.Array(CustomModelSetting)`. The entries stay JSON.
+/// `Schema.Array(CustomModelSetting)`: an entry's slug and name are trimmed, a bare slug is not.
+/// The entries stay JSON.
 pub fn deserialize_custom_models<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<Value>, D::Error> {
-    let models = Vec::<Value>::deserialize(deserializer)?;
-    match models.iter().find(|model| !is_custom_model_setting(model)) {
-        Some(model) => Err(serde::de::Error::custom(format!(
+    let mut models = Vec::<Value>::deserialize(deserializer)?;
+    if let Some(model) = models.iter().find(|model| !is_custom_model_setting(model)) {
+        return Err(serde::de::Error::custom(format!(
             "not a custom model: {model}"
-        ))),
-        None => Ok(models),
+        )));
     }
+    for entry in models.iter_mut().filter_map(Value::as_object_mut) {
+        for key in ["slug", "name"] {
+            if let Some(Value::String(text)) = entry.get_mut(key) {
+                *text = js_trim(text).to_owned();
+            }
+        }
+    }
+    Ok(models)
 }
 
 #[cfg(test)]
@@ -55,5 +64,17 @@ mod tests {
         ] {
             assert_eq!(is_custom_model_setting(&value), valid, "{value}");
         }
+    }
+
+    #[test]
+    fn trims_an_entry_and_leaves_a_bare_slug() {
+        let models = json!([" one ", { "slug": " two ", "name": " Two " }]);
+        assert_eq!(
+            deserialize_custom_models(models).ok(),
+            Some(vec![
+                json!(" one "),
+                json!({ "slug": "two", "name": "Two" })
+            ])
+        );
     }
 }

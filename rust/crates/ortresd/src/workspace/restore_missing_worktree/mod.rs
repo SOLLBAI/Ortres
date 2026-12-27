@@ -109,11 +109,12 @@ impl From<std::io::Error> for RecreateCause {
     }
 }
 
-/// `ProjectCommands` of `TaskFolders.ts`, as far as a link decides it.
+/// `ProjectCommands` of `TaskFolders.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectCommands {
     Permitted,
     RequestNotPermitted,
+    AgentBelowFullAccess,
 }
 
 /// `projectCommandsForLink`. A layout command is the project owner's own code. A link paired below

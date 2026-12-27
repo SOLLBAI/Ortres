@@ -245,19 +245,22 @@ impl ProviderAdapterV2 for Adapter {
     }
 }
 
-/// A session that only reads snapshots. Dropping it closes it.
+/// A session that only reads snapshots.
 pub struct Snapshots {
     pub read: Read,
     pub closed: Arc<AtomicBool>,
 }
 
-impl Drop for Snapshots {
-    fn drop(&mut self) {
-        self.closed.store(true, Ordering::SeqCst);
-    }
-}
-
 impl ProviderAdapterV2SessionRuntime for Snapshots {
+    /// Closed only for a caller that waits for it.
+    fn close(&self) -> Option<BoxFuture<'static, ()>> {
+        let closed = Arc::clone(&self.closed);
+        Some(Box::pin(async move {
+            tokio::task::yield_now().await;
+            closed.store(true, Ordering::SeqCst);
+        }))
+    }
+
     fn instance_id(&self) -> &str {
         panic!("not used")
     }

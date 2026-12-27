@@ -1,31 +1,13 @@
-﻿#![allow(dead_code)]
+#![allow(dead_code)]
 
 //! Port of `packages/provider-opencode/src/settings.ts`.
 //! Shared with the client settings form; keep schema code browser-safe.
 
+use ortres_shared::js_text::js_trim;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-fn is_js_space(c: char) -> bool {
-    matches!(
-        c,
-        '\u{9}'..='\u{d}'
-            | '\u{20}'
-            | '\u{a0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200a}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202f}'
-            | '\u{205f}'
-            | '\u{3000}'
-            | '\u{feff}'
-    )
-}
-
-fn js_trim(text: &str) -> &str {
-    text.trim_matches(is_js_space)
-}
+use crate::provider_core::custom_model_setting::deserialize_custom_models;
 
 fn default_binary_path() -> String {
     "opencode".to_owned()
@@ -67,15 +49,25 @@ where
     let value = Value::deserialize(deserializer)?;
     match value {
         Value::String(text) => Ok(Value::String(js_trim(&text).to_owned())),
-        Value::Object(_) => Ok(value),
-        _ => Err(serde::de::Error::custom(
-            "serverPassword must be a string or a secret reference",
-        )),
+        _ => secret_reference(&value).ok_or_else(|| {
+            serde::de::Error::custom("serverPassword must be a string or a secret reference")
+        }),
     }
 }
 
-fn default_custom_models() -> Vec<Value> {
-    Vec::new()
+/// `SecretReference` of `packages/contracts/src/secretReference.ts`.
+fn secret_reference(value: &Value) -> Option<Value> {
+    let text = |key: &str, max: usize| {
+        let text = js_trim(value.get(key)?.as_str()?);
+        (!text.is_empty() && text.encode_utf16().count() <= max).then_some(text)
+    };
+    let provider = text("provider", 64)?;
+    let reference = text("reference", 1024)?;
+    let slug = provider
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'));
+    (slug && !provider.starts_with(['_', '-']) && !reference.contains(['\r', '\n']))
+        .then(|| json!({ "provider": provider, "reference": reference }))
 }
 
 /// `OpenCodeSettings`: `enabled` defaults false, `binaryPath` defaults `"opencode"`
@@ -99,7 +91,7 @@ pub struct OpenCodeSettings {
         deserialize_with = "deserialize_server_password"
     )]
     pub server_password: Value,
-    #[serde(default = "default_custom_models")]
+    #[serde(default, deserialize_with = "deserialize_custom_models")]
     pub custom_models: Vec<Value>,
 }
 
@@ -110,7 +102,7 @@ impl Default for OpenCodeSettings {
             binary_path: default_binary_path(),
             server_url: String::new(),
             server_password: default_server_password(),
-            custom_models: default_custom_models(),
+            custom_models: Vec::new(),
         }
     }
 }
@@ -158,15 +150,51 @@ mod tests {
         assert_eq!(blank.server_url, "");
     }
 
+    fn password(value: Value) -> Option<Value> {
+        let settings =
+            serde_json::from_value::<OpenCodeSettings>(json!({ "serverPassword": value }));
+        settings.ok().map(|settings| settings.server_password)
+    }
+
     #[test]
     fn keeps_a_secret_reference_for_the_password() {
-        let settings: OpenCodeSettings = serde_json::from_str(
-            r#"{"serverPassword":{"provider":"keychain","key":"opencode-token"}}"#,
-        )
-        .unwrap();
         assert_eq!(
-            settings.server_password,
-            json!({"provider": "keychain", "key": "opencode-token"})
+            password(json!({ "provider": " keychain ", "reference": " opencode ", "extra": 1 })),
+            Some(json!({ "provider": "keychain", "reference": "opencode" }))
+        );
+        let longest = json!({ "provider": "p".repeat(64), "reference": "\u{e9}".repeat(1024) });
+        assert_eq!(password(longest.clone()), Some(longest));
+    }
+
+    #[test]
+    fn rejects_a_password_that_is_no_secret_reference() {
+        for refused in [
+            json!({ "foo": 1 }),
+            json!({ "provider": "keychain" }),
+            json!({ "provider": " ", "reference": "r" }),
+            json!({ "provider": "a b", "reference": "r" }),
+            json!({ "provider": "-a", "reference": "r" }),
+            json!({ "provider": "p".repeat(65), "reference": "r" }),
+            json!({ "provider": "p", "reference": "a\nb" }),
+            json!({ "provider": "p", "reference": "r".repeat(1025) }),
+            Value::Null,
+        ] {
+            assert_eq!(password(refused.clone()), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn decodes_custom_models_as_the_contract_does() {
+        let models = |models: Value| {
+            let settings =
+                serde_json::from_value::<OpenCodeSettings>(json!({ "customModels": models }));
+            settings.ok().map(|settings| settings.custom_models)
+        };
+        assert_eq!(models(json!([1])), None);
+        assert_eq!(models(json!([{ "slug": " " }])), None);
+        assert_eq!(
+            models(json!([{ "slug": " m " }])),
+            Some(vec![json!({ "slug": "m" })])
         );
     }
 

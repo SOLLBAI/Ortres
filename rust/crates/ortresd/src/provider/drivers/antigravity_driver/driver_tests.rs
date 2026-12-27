@@ -136,7 +136,7 @@ impl AcpSessionHost for SessionHost {
 const AUTHORIZATION_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A51234%2F&state=fixture-state";
 
 /// Fails a test that would hang.
-async fn soon<T>(future: impl Future<Output = T>) -> T {
+pub(crate) async fn soon<T>(future: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(20), future)
         .await
         .expect("the driver did not get there")
@@ -669,7 +669,7 @@ const BLOCKED_CREDENTIAL_KEYS: [&str; 4] = [
     "GOOGLE_GENAI_USE_VERTEXAI",
 ];
 
-struct Fixture {
+pub(crate) struct Fixture {
     root: TempDir,
     agents: Arc<Agents>,
     installation: Arc<Installation>,
@@ -679,7 +679,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         for folder in ["state", "home", "attachments"] {
             std::fs::create_dir(root.path().join(folder)).unwrap();
@@ -777,7 +777,7 @@ impl Fixture {
         }
     }
 
-    fn env(&self) -> AntigravityDriverEnv {
+    pub(crate) fn env(&self) -> AntigravityDriverEnv {
         let ticks = Arc::new(AtomicUsize::new(0));
         let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         let now_ms = i64::try_from(now_ms.as_millis()).unwrap();

@@ -561,7 +561,7 @@ pub(crate) fn carry_checked_secret<D: AnyProviderDriver + ?Sized>(
 }
 
 /// `providerInstanceConfigEnabledFlag` from `packages/contracts/src/settings.ts`.
-fn provider_instance_config_enabled_flag(config: Option<&Value>) -> Option<bool> {
+pub(crate) fn provider_instance_config_enabled_flag(config: Option<&Value>) -> Option<bool> {
     config?.get("enabled")?.as_bool()
 }
 

@@ -549,7 +549,7 @@ pub async fn read_antigravity_child_work(
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-mod tests {
+pub(super) mod tests {
     use std::fs;
     use std::path::PathBuf;
 
@@ -562,13 +562,13 @@ mod tests {
     use super::*;
 
     // AntigravityChildWork.testkit.ts
-    const ROOT: &str = "7d40e54d-5977-4239-940b-246cdd81a12b";
-    const CHILD: &str = "a357bf2720914589dd1ec49f7a816115";
+    pub(crate) const ROOT: &str = "7d40e54d-5977-4239-940b-246cdd81a12b";
+    pub(crate) const CHILD: &str = "a357bf2720914589dd1ec49f7a816115";
     const OPAQUE: &str = "35bea692fa95447fbdae6333fec5515f";
-    const ROLE: &str = "Readme Reader";
-    const PROMPT: &str = "Read README.md and report the marker";
+    pub(crate) const ROLE: &str = "Readme Reader";
+    pub(crate) const PROMPT: &str = "Read README.md and report the marker";
 
-    type Step = (i64, i64, Vec<u8>);
+    pub(crate) type Step = (i64, i64, Vec<u8>);
 
     fn varint(mut value: usize) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -589,7 +589,11 @@ mod tests {
         [field(1, id), field(2, "invoke_subagent")].concat()
     }
 
-    fn invoke_step(call_id: &str, launches: &[(&str, &str)], log_uris: &[&str]) -> Vec<u8> {
+    pub(crate) fn invoke_step(
+        call_id: &str,
+        launches: &[(&str, &str)],
+        log_uris: &[&str],
+    ) -> Vec<u8> {
         let mut invoke = Vec::new();
         for (role, prompt) in launches {
             let spec = [field(1, "research"), field(2, role), field(3, prompt)].concat();
@@ -620,7 +624,7 @@ mod tests {
         format!("{line}\n")
     }
 
-    fn transcript_lines() -> String {
+    pub(crate) fn transcript_lines() -> String {
         let lines = [
             json!({
                 "step_index": 0, "type": "SYSTEM_MESSAGE", "status": "DONE",
@@ -693,9 +697,12 @@ mod tests {
         reqwest::Url::from_file_path(path).unwrap().to_string()
     }
 
-    fn make_profile(steps: impl Fn(&str) -> Vec<Step>, transcript: &str) -> Profile {
-        let directory = tempfile::tempdir().unwrap();
-        let acp = directory.path().join("antigravity-acp");
+    pub(crate) fn fill_profile(
+        directory: &Path,
+        steps: impl Fn(&str) -> Vec<Step>,
+        transcript: &str,
+    ) -> PathBuf {
+        let acp = directory.join("antigravity-acp");
         let logs = acp.join("brain").join(CHILD).join(".system_generated/logs");
         fs::create_dir_all(acp.join("conversations")).unwrap();
         fs::create_dir_all(&logs).unwrap();
@@ -718,6 +725,12 @@ mod tests {
                 .unwrap();
         }
         insert.commit().unwrap();
+        transcript_path
+    }
+
+    fn make_profile(steps: impl Fn(&str) -> Vec<Step>, transcript: &str) -> Profile {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = fill_profile(directory.path(), steps, transcript);
         Profile {
             directory,
             transcript_path,

@@ -136,11 +136,10 @@ async fn remove(path: &str) -> io::Result<()> {
 
 async fn remove_attachment(attachments_dir: &str, attachment_id: &str) -> io::Result<()> {
     let extension = parse_attachment_file_extension(attachment_id);
-    let path =
-        resolve_attachment_path_by_id_local(attachments_dir, attachment_id, "").or_else(|| {
-            let file = format!("{attachment_id}.{}", extension?);
-            resolve_attachment_relative_path(attachments_dir, &file)
-        });
+    let path = resolve_attachment_path_by_id_local(attachments_dir, attachment_id).or_else(|| {
+        let file = format!("{attachment_id}.{}", extension?);
+        resolve_attachment_relative_path(attachments_dir, &file)
+    });
     let Some(path) = path else {
         return Ok(());
     };

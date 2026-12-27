@@ -333,6 +333,14 @@ impl GitLabCliError {
         }
     }
 
+    /// The text for the user, where there is one.
+    pub fn user_facing_detail(&self) -> Option<&str> {
+        match self {
+            Self::Command(error) => error.user_facing_detail.as_deref(),
+            _ => None,
+        }
+    }
+
     pub fn cause(&self) -> Option<&str> {
         let cause = match self {
             Self::Unavailable(error) => &error.context.cause,

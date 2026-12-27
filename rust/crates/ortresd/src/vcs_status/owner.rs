@@ -1673,6 +1673,53 @@ mod tests {
         Ok(())
     }
 
+    /// A folder that was moved, or whose drive is not mounted, as Node was recorded with it.
+    /// Windows does not move a folder while its HEAD is watched.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_folder_that_is_gone_is_no_repository_until_it_is_back() -> Result<(), String> {
+        let state = state();
+        let (_dir, cwd) = repositories()?;
+        let mut events = stream_status(state.clone(), cwd.clone(), false);
+        assert_eq!(next(&mut events).await?[0]["local"]["refName"], "main");
+
+        let away = format!("{cwd}-away");
+        std::fs::rename(&cwd, &away).map_err(|e| e.to_string())?;
+        let gone = local::non_repository();
+        assert_eq!(refresh_local_status(&state, cwd.clone()).await?, gone);
+        assert_eq!(
+            next(&mut events).await?,
+            [json!({ "_tag": "localUpdated", "local": gone })]
+        );
+        let status = refresh_status(&state, cwd.clone(), true).await?;
+        assert_eq!(status, merge(&gone, &Value::Null));
+        // Clients keep watching threads whose worktree was removed.
+        let mut late = stream_status(state.clone(), cwd.clone(), false);
+        assert_eq!(
+            next(&mut late).await?,
+            [json!({ "_tag": "snapshot", "local": gone, "remote": null })]
+        );
+        let under_a_file = Path::new(&away).join("a.txt").join("x");
+        let under_a_file = under_a_file.to_string_lossy().into_owned();
+        assert_eq!(refresh_local_status(&state, under_a_file).await?, gone);
+        let link = format!("{cwd}-link");
+        std::os::unix::fs::symlink("nowhere", &link).map_err(|e| e.to_string())?;
+        assert_eq!(refresh_local_status(&state, link).await?, gone);
+        // A folder whose state cannot be read may still be there.
+        let unreadable = format!("{cwd}-loop");
+        std::os::unix::fs::symlink(&unreadable, &unreadable).map_err(|e| e.to_string())?;
+        assert!(refresh_local_status(&state, unreadable).await.is_err());
+
+        std::fs::rename(&away, &cwd).map_err(|e| e.to_string())?;
+        let back = refresh_local_status(&state, cwd.clone()).await?;
+        assert_eq!(back["refName"], "main");
+        assert_eq!(
+            next(&mut events).await?,
+            [json!({ "_tag": "localUpdated", "local": back })]
+        );
+        Ok(())
+    }
+
     #[tokio::test]
     async fn refreshes_local_only_with_a_refs_digest() -> Result<(), String> {
         let state = state();

@@ -40,8 +40,8 @@ use crate::server_source_control_provider::{
     HeadBranchProbeInput, HeadBranchProbeResult, ListChangeRequestsInput,
     ReadChangeRequestTemplateInput, RepositoryIdentity, SourceControlLinkSubject,
     SourceControlProvider, SourceControlProviderContext, SourceControlProviderError,
-    SourceControlProviderInfo, SourceControlRepositoryCloneUrls, error_cause, source_branch,
-    source_control_ref_from_input, transport_safe_source_control_error_value,
+    SourceControlProviderInfo, SourceControlRepositoryCloneUrls, explained_error_cause,
+    source_branch, source_control_ref_from_input, transport_safe_source_control_error_value,
 };
 
 const KIND: &str = "gitlab";
@@ -319,10 +319,11 @@ fn provider_error(
         repository: repository.map(transport_safe_source_control_error_value),
         reference: reference.map(transport_safe_source_control_error_value),
         detail: error.detail(),
-        cause: Some(error_cause(
+        cause: Some(explained_error_cause(
             error.tag(),
             &error.message(),
             error.cause().map(Value::from).as_ref(),
+            error.user_facing_detail(),
         )),
     }
 }

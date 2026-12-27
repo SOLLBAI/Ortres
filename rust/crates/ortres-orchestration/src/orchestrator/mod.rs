@@ -63,12 +63,12 @@ mod projection_store;
 mod provider_session_detach;
 mod pull_request_watch_sync;
 mod queue;
-mod reactions;
+pub(crate) mod reactions;
 mod receipts;
 #[cfg(test)]
 mod recorded;
 mod root_scope;
-mod scope;
+pub(crate) mod scope;
 mod service;
 mod services;
 mod sessions;
@@ -90,7 +90,7 @@ pub(crate) mod world;
 
 pub use closure::Unported;
 pub use errors::{CeilingRefusal, OrchestratorError};
-pub use helpers::OrchestratorV2DispatchResult;
+pub use helpers::{OrchestratorV2DispatchResult, thread_has_unfinished_work};
 pub use ids::OrchestratorIds;
 pub use inputs::{DispatchDescendant, StopDescendants};
 pub use mode_limit::with_dispatch_mode_limit;
