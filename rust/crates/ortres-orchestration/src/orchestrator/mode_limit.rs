@@ -29,7 +29,7 @@ pub async fn with_dispatch_mode_limit<T>(
     DISPATCH_MODE_LIMIT.scope(limit, dispatch).await
 }
 
-pub(super) fn dispatch_mode_limit() -> Option<DispatchModeLimitValue> {
+pub(crate) fn dispatch_mode_limit() -> Option<DispatchModeLimitValue> {
     DISPATCH_MODE_LIMIT.try_with(Clone::clone).ok()
 }
 

@@ -58,11 +58,16 @@ fn vcs_error(error: &VcsError) -> Value {
 /// Runs before `createWorktree` in the folder it is asked for, and may fail it.
 pub type BeforeCreate = Box<dyn Fn(String) -> BoxFuture<'static, Result<(), Value>> + Send + Sync>;
 
+/// Runs at some point of a test's work.
+pub type Hook = Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>;
+
 pub struct TestGitWorkflow {
     registry: VcsDriverRegistry,
     git: HostGit,
     default_worktrees_dir: String,
     pub before_create: Option<BeforeCreate>,
+    /// Runs after each `listLocalBranchNames`.
+    pub on_branch_listing: Mutex<Option<Hook>>,
     /// The methods called, in order.
     pub calls: Mutex<Vec<&'static str>>,
 }
@@ -79,6 +84,7 @@ impl TestGitWorkflow {
             git: HostGit::new("git".to_owned(), Arc::new(definitions)),
             default_worktrees_dir: default_worktrees_dir.to_owned(),
             before_create: None,
+            on_branch_listing: Mutex::default(),
             calls: Mutex::default(),
         }
     }
@@ -176,7 +182,14 @@ impl GitWorkflow for TestGitWorkflow {
         cwd: &'a str,
     ) -> BoxFuture<'a, Result<Vec<String>, Value>> {
         self.called("listLocalBranchNames");
-        Box::pin(self.git.list_local_branch_names(cwd))
+        Box::pin(async move {
+            let names = self.git.list_local_branch_names(cwd).await;
+            let hook = self.on_branch_listing.lock().unwrap().clone();
+            if let Some(hook) = hook {
+                hook().await;
+            }
+            names
+        })
     }
 
     fn resolve_primary_remote_name<'a>(

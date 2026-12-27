@@ -157,6 +157,7 @@ mod git_switch_ref_run;
 #[path = "git/git_workflow_service.rs"]
 mod git_workflow_service;
 mod git_worktree_add;
+mod git_worktree_base_run;
 mod git_worktree_remove;
 mod git_worktree_run;
 #[path = "guest/guest_attachments.rs"]
@@ -178,6 +179,8 @@ mod keybinding_when;
 mod keybindings_config;
 mod legacy_server_owner;
 mod lenient_json;
+#[path = "git/link_created_pull_request.rs"]
+mod link_created_pull_request;
 mod linked_threads;
 mod list_delta;
 mod list_entries;
@@ -229,6 +232,8 @@ mod server_browser_contexts;
 #[path = "process/spawn_worker/mod.rs"]
 mod spawn_worker;
 mod project {
+    pub mod agent_session_import_rpc;
+    pub mod agent_session_importer;
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
     pub mod managed_project_folders;
@@ -503,6 +508,9 @@ mod test_git_workflow;
 #[cfg(test)]
 #[path = "../../ortres-shared/src/test_program.rs"]
 mod test_program;
+#[cfg(test)]
+#[path = "git/test_task_folder_git.rs"]
+mod test_task_folder_git;
 mod thread_projection_rpcs;
 mod thread_search_rpcs;
 use ortres_store::thread_titles;

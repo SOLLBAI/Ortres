@@ -1,17 +1,20 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-//! The restores of `TaskFolders.test.ts`, on real Git. The folders are laid out by hand here:
-//! creating one has no Rust version yet.
+//! The restores of `TaskFolders.test.ts`, on real Git, of folders laid out by hand.
 
 use std::sync::Mutex;
 
-use ortres_orchestration::project_commands::ProjectTrackedFolder;
+use ortres_store::project_store::apply_project_event;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::*;
 use crate::layout_command_approvals::command_hash;
-use crate::project::project_service::test_fixture::{Fixture, git, native, temp_directory};
+use crate::project::project_service::test_fixture::{
+    Fixture, TestSettings, git, native, temp_directory,
+};
+use crate::test_git_workflow::TestGitWorkflow;
+use crate::workspace::restore_missing_worktree::ProjectCommands;
 
 const BRANCH: &str = "feature";
 const NOW: &str = "2026-10-06T14:00:00.000Z";
@@ -20,7 +23,7 @@ struct World {
     root: String,
     sql: SqlClient,
     service: TaskFolderService,
-    project: Arc<Mutex<ProjectFolders>>,
+    project_root: String,
     /// Removed with the world.
     _folder: tempfile::TempDir,
 }
@@ -40,36 +43,52 @@ fn branch_of(folder: &str) -> String {
 
 impl World {
     /// `project` is the project's folder, below the temporary one.
-    fn new(project: &str, layout_commands_off_by: Option<&str>) -> Self {
+    async fn new(project: &str, layout_commands_off_by: Option<&str>) -> Self {
         let (folder, root) = temp_directory("task-folders-");
         let sql = Fixture::new().deps.sql;
-        let project = Arc::new(Mutex::new(ProjectFolders {
-            workspace_root: native(format!("{root}/{project}")),
-            tracked_folders: Vec::new(),
-        }));
         let service = TaskFolderService::new(TaskFolderServiceDeps {
             sql: sql.clone(),
             store: TaskFolderStore {
                 sql: sql.clone(),
                 now: Arc::new(|| NOW.to_owned()),
             },
-            get_project: {
-                let project = Arc::clone(&project);
-                Arc::new(move |_| {
-                    let project = project.lock().unwrap().clone();
-                    Box::pin(async move { Ok(Some(project)) })
-                })
-            },
+            git: Arc::new(TestGitWorkflow::new("/nonexistent")),
+            server_settings: Arc::new(TestSettings::default()),
+            worktrees_dir: "/nonexistent".to_owned(),
             home_directory: "/nonexistent".to_owned(),
             layout_commands_off_by: layout_commands_off_by.map(str::to_owned),
+            full_access_off: None,
         });
-        Self {
+        let world = Self {
+            project_root: native(format!("{root}/{project}")),
             root,
             sql,
             service,
-            project,
             _folder: folder,
-        }
+        };
+        world.set_tracked(json!([])).await;
+        world
+    }
+
+    /// The project's row, with the folders it tracks by hand.
+    async fn set_tracked(&self, tracked_folders: Value) {
+        let event = json!({
+            "type": "project.created",
+            "payload": {
+                "projectId": "project",
+                "title": "Project",
+                "workspaceRoot": self.project_root,
+                "trackedFolders": tracked_folders,
+                "defaultModelSelection": null,
+                "scripts": [],
+                "createdAt": NOW,
+                "updatedAt": NOW,
+            },
+        });
+        self.sql
+            .run(|connection| apply_project_event(connection, &event))
+            .await
+            .unwrap();
     }
 
     fn path(&self, relative: &str) -> String {
@@ -88,7 +107,7 @@ impl World {
     }
 
     fn task_folder(&self, project_path: &str, repositories: &[(&str, &str)]) -> TaskFolder {
-        let project_root = self.project.lock().unwrap().workspace_root.clone();
+        let project_root = self.project_root.clone();
         TaskFolder {
             root: self.path("worktrees/feature"),
             project_id: "project".to_owned(),
@@ -159,7 +178,7 @@ impl World {
 
 #[tokio::test]
 async fn restores_a_recorded_repository_the_project_stopped_tracking_as_its_worktree() {
-    let world = World::new("shop", None);
+    let world = World::new("shop", None).await;
     world.repository("shop/api");
     world.repository("shop/web");
     write(&world.path("shop/docs/guide.md"), "read\n");
@@ -198,7 +217,7 @@ async fn restores_a_recorded_repository_the_project_stopped_tracking_as_its_work
 
 #[tokio::test]
 async fn resumes_once_an_excluded_dependencys_worktree_is_replaced_by_a_clone() {
-    let world = World::new("phoenix", None);
+    let world = World::new("phoenix", None).await;
     world.repository("phoenix");
     let dependency = world.repository("phoenix/deps/heroicons");
     let task_folder = world.task_folder(
@@ -220,15 +239,12 @@ async fn resumes_once_an_excluded_dependencys_worktree_is_replaced_by_a_clone() 
     write(&world.path("phoenix/t3.json"), &t3_json);
 
     // Tracked by hand, the clone is still not the thread's worktree.
-    world.project.lock().unwrap().tracked_folders = vec![ProjectTrackedFolder {
-        path: dependency,
-        name: "heroicons".to_owned(),
-        discovered: None,
-    }];
+    let by_hand = json!([{ "path": dependency, "name": "heroicons" }]);
+    world.set_tracked(by_hand).await;
     let refused = world.refused(&task_folder).await;
     assert!(refused.contains("is not a worktree of"), "{refused}");
 
-    world.project.lock().unwrap().tracked_folders.clear();
+    world.set_tracked(json!([])).await;
     assert_eq!(world.permitted(&task_folder).await, Vec::<String>::new());
     assert_eq!(git(&clone, &["rev-parse", "--git-dir"]), ".git");
     let stored = world.service.store().find_containing(&task_folder.root);
@@ -238,7 +254,7 @@ async fn resumes_once_an_excluded_dependencys_worktree_is_replaced_by_a_clone() 
 
 #[tokio::test]
 async fn refuses_a_checkout_in_the_place_of_the_threads_own() {
-    let world = World::new("project", None);
+    let world = World::new("project", None).await;
     let project = world.repository("project");
     let task_folder = world.task_folder("worktrees/feature", &[]);
     let worktree = &task_folder.project_path;
@@ -283,7 +299,7 @@ fn write_layout(world: &World, command: &str) {
 #[cfg(unix)]
 #[tokio::test]
 async fn rebuilds_a_folder_with_the_projects_layout_command_only_once_its_exact_text_is_approved() {
-    let world = World::new("project", None);
+    let world = World::new("project", None).await;
     let project = world.repository("project");
     let api = world.repository("api");
     let task_folder = world.task_folder(
@@ -339,7 +355,7 @@ async fn rebuilds_a_folder_with_the_projects_layout_command_only_once_its_exact_
 #[cfg(unix)]
 #[tokio::test]
 async fn a_layout_command_that_changed_while_it_waited_for_its_turn_is_not_run() {
-    let world = World::new("project", None);
+    let world = World::new("project", None).await;
     world.repository("project");
     let task_folder = world.task_folder("worktrees/feature", &[]);
     let (ran, other) = (world.path("ran"), world.path("other"));
@@ -355,10 +371,7 @@ async fn a_layout_command_that_changed_while_it_waited_for_its_turn_is_not_run()
         branch: BRANCH,
         recreate: &recreate,
     };
-    world
-        .service
-        .run_layout_command(&command, &input, &[])
-        .await;
+    world.service.restore_layout(&command, &input, &[]).await;
     assert!(!Path::new(&ran).exists());
     assert!(!Path::new(&other).exists());
 }
@@ -367,7 +380,7 @@ async fn a_layout_command_that_changed_while_it_waited_for_its_turn_is_not_run()
 #[cfg(unix)]
 #[tokio::test]
 async fn leaves_an_approved_layout_command_unrun_when_policy_turns_layout_commands_off() {
-    let world = World::new("project", Some("Acme"));
+    let world = World::new("project", Some("Acme")).await;
     world.repository("project");
     let task_folder = world.task_folder("worktrees/feature", &[]);
     let ran = world.path("ran");

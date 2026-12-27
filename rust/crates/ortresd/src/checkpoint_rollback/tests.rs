@@ -59,9 +59,9 @@ use crate::checkpoint_service::{
 use crate::checkpoint_turn_range::checkpoint_ref_for_scope_ordinal;
 use crate::git_execute::{GitResult, GitRun};
 use crate::project::project_service::test_fixture::{
-    Fixture, NoHosts, git, native, temp_directory, until,
+    Fixture, NoHosts, TestSettings, git, native, temp_directory, until,
 };
-use crate::test_git_workflow::execute;
+use crate::test_git_workflow::{TestGitWorkflow, execute};
 use crate::vcs_driver_registry;
 use crate::workspace::task_folders::TaskFolderServiceDeps;
 use crate::workspace::task_folders::store::TaskFolderStore;
@@ -629,15 +629,12 @@ impl World {
                 sql: sql.clone(),
                 now: Arc::new(|| NOW.to_owned()),
             },
-            get_project: {
-                let folders = folders.clone();
-                Arc::new(move |_| {
-                    let folders = folders.clone();
-                    Box::pin(async move { Ok(Some(folders)) })
-                })
-            },
+            git: Arc::new(TestGitWorkflow::new("/nonexistent")),
+            server_settings: Arc::new(TestSettings::default()),
+            worktrees_dir: "/nonexistent".to_owned(),
             home_directory: "/nonexistent".to_owned(),
             layout_commands_off_by: None,
+            full_access_off: None,
         }));
         task_folders.store().put(&task_folder).await.unwrap();
         let store = Arc::new(GitCheckpoints {

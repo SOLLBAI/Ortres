@@ -79,7 +79,7 @@ fn workspace_paths_defect(error: &WorkspacePathsError) -> Value {
     }
 }
 
-fn projection_defect(error: &ControlReadError) -> Value {
+pub fn projection_defect(error: &ControlReadError) -> Value {
     match error {
         ControlReadError::ThreadNotFound(_) => {
             error_defect("ProjectionStoreThreadNotFoundError", &error.to_string())

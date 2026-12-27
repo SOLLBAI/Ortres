@@ -255,7 +255,10 @@ fn classify_non_zero_exit(stderr: &str) -> VcsProcessExitFailureKind {
 }
 
 // Classify before discarding stderr; keep paths and process output out of errors.
-fn exit_error(context: Box<VcsProcessErrorContext>, output: &VcsProcessOutput) -> VcsError {
+pub(crate) fn exit_error(
+    context: Box<VcsProcessErrorContext>,
+    output: &VcsProcessOutput,
+) -> VcsError {
     let failure_kind = classify_non_zero_exit(&output.stderr);
     let detail = if is_match(&INDEX_LOCKED, &output.stderr) {
         GIT_INDEX_LOCKED_DETAIL
