@@ -116,6 +116,7 @@ import { environmentRefreshes, readRepairedEnvironment } from "../os-jank.ts";
 import { OrtresdResourceRpcs } from "./OrtresdResourceRpcs.ts";
 import { OrtresdDevicesRpcs } from "./OrtresdDevicesRpcs.ts";
 import { OrtresdProjectClonesRpcs } from "./OrtresdProjectClonesRpcs.ts";
+import { OrtresdScheduledTasksRpcs } from "./OrtresdScheduledTasksRpcs.ts";
 
 /** `GitRemoteStatusDetails` (apps/server/src/vcs/GitVcsDriver.ts), in its key order. */
 export const GitRemoteStatusDetails = Schema.Struct({
@@ -768,6 +769,7 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
   OrtresdResourceRpcs,
   OrtresdDevicesRpcs,
   OrtresdProjectClonesRpcs,
+  OrtresdScheduledTasksRpcs,
 ) {}
 
 /** Node's 30 s git timeout plus a margin: ortresd answers by then or never will. */

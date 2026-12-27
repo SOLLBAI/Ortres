@@ -31,6 +31,7 @@ import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
+import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
@@ -69,6 +70,15 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   // They wait for nothing, and a user is waiting for them to stop a server.
   "previewServerState",
   "previewCommandStop",
+  // A command can wait on ortresd, which asks back for slots: a due task's launch prepares
+  // its worktree.
+  "orchestrationDispatch",
+  // ortresd asks it before every tick.
+  "scheduledTaskReady",
+  // A save asks these in turn while its caller counts.
+  "scheduledTaskProjectFolder",
+  "scheduledTaskConsumeSecret",
+  "scheduledTaskWebhookOrigin",
 ]);
 const RETRY_BASE = Duration.seconds(1);
 const RETRY_MAX = Duration.seconds(30);
@@ -300,6 +310,7 @@ export const layer = Layer.effectDiscard(
     OrtresdDevices.makeHandlers,
     OrtresdDispatch.makeHandlers,
     OrtresdTerminals.makeHandlers,
+    OrtresdScheduledTasks.makeHandlers,
   ]).pipe(
     Effect.flatMap((groups) =>
       Effect.forkScoped(serve(Object.assign({}, ...groups) as NodeRequestHandlers)),

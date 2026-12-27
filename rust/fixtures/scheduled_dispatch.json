@@ -1,0 +1,28 @@
+{
+  "launch": {
+    "commandId": "scheduled-task:scheduled-task:one:1:scheduled",
+    "projectId": "project-1",
+    "title": "Nightly check",
+    "modelSelection": { "instanceId": "codex", "model": "gpt-5.4" },
+    "runtimeMode": "full-access",
+    "interactionMode": "default",
+    "workspaceStrategy": { "type": "root" },
+    "createdBy": "user",
+    "creationSource": "web",
+    "initialMessage": {
+      "messageId": "scheduled-task-message:scheduled-task:one:1:scheduled",
+      "scheduledTaskId": "scheduled-task:one",
+      "text": "Run the check."
+    }
+  },
+  "send": {
+    "projectId": "p",
+    "commandId": "c",
+    "threadId": "t",
+    "messageId": "m",
+    "scheduledTaskId": "s",
+    "text": "Do it",
+    "createdBy": "user",
+    "creationSource": "web"
+  }
+}
