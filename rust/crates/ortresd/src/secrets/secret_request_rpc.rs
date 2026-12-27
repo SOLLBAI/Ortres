@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 use std::future::Future;
 
-use ortres_orchestration::orchestrator::OrchestratorError;
 use ortres_protocol::Failure;
+use ortres_protocol::message::error_defect;
 use ortres_shared::js_text::js_trim;
 use serde_json::{Map, Value, json};
 
@@ -15,6 +15,8 @@ use super::secret_requests::{
     SecretRequestAnswer, SecretRequestAnswerInput, SecretRequestError, SecretRequests,
 };
 use crate::auth_server_secret_store::SecretStoreError;
+use crate::mcp_apps::mcp_app_rpc::cause_defect;
+use crate::nested_defect::caused_by;
 use crate::server_secret_resolver::SecretReference;
 use crate::server_settings_codec::schema::is_slug;
 use crate::settings_plain::utf16_len;
@@ -104,14 +106,16 @@ pub fn required_scopes(input: &SecretRequestAnswerInput) -> &'static [&'static s
     }
 }
 
-/// The `cause` as `Schema.Defect` encodes an error. What caused it in turn is left out.
-fn encoded_cause(cause: &(dyn std::error::Error + 'static)) -> Option<Value> {
-    let name = if let Some(error) = cause.downcast_ref::<OrchestratorError>() {
-        error.tag()
-    } else {
-        cause.downcast_ref::<SecretStoreError>()?.tag()
+/// The `cause` as `Schema.Defect` encodes it, with what caused it in turn.
+fn encoded_cause(cause: &(dyn std::error::Error + 'static)) -> Value {
+    let Some(store) = cause.downcast_ref::<SecretStoreError>() else {
+        return cause_defect(cause);
     };
-    Some(json!({ "name": name, "message": cause.to_string() }))
+    let message = cause.to_string();
+    match cause.source() {
+        Some(inner) => caused_by(store.tag(), &message, cause_defect(inner)),
+        None => error_defect(store.tag(), &message),
+    }
 }
 
 /// `SecretRequestError`, the keys in the order of the contract.
@@ -122,10 +126,8 @@ fn secret_request_failure(error: &SecretRequestError) -> Failure {
     if let Some(provider) = &error.provider {
         encoded.insert("provider".to_owned(), json!(provider));
     }
-    if let Some(cause) = error.cause.as_deref()
-        && let Some(cause) = encoded_cause(cause)
-    {
-        encoded.insert("cause".to_owned(), cause);
+    if let Some(cause) = error.cause.as_deref() {
+        encoded.insert("cause".to_owned(), encoded_cause(cause));
     }
     Failure::Fail(Value::Object(encoded))
 }

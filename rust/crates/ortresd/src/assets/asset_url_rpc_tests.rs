@@ -2,7 +2,6 @@
 
 use std::sync::Mutex;
 
-use futures::future::FutureExt;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
@@ -70,10 +69,10 @@ impl AssetContext for World {
 }
 
 impl AssetUrls for World {
-    fn issue_asset_url(
-        &self,
+    fn issue_asset_url<'a>(
+        &'a self,
         input: IssueAssetUrlInput,
-    ) -> impl Future<Output = Result<AssetCreateUrlResult, AssetAccessError>> {
+    ) -> BoxFuture<'a, Result<AssetCreateUrlResult, AssetAccessError>> {
         self.issued.lock().unwrap().push(input);
         ready(Ok(AssetCreateUrlResult {
             relative_url: "/api/assets/token/a.png".to_owned(),

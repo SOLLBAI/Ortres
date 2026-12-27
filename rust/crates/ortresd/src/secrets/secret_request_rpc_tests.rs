@@ -186,3 +186,17 @@ fn asks_to_manage_providers_only_for_a_reference_answer() {
         ["orchestration:operate"]
     );
 }
+
+#[tokio::test]
+async fn a_cause_keeps_what_caused_it_in_turn() {
+    let orchestrator = OrchestratorError::Projection {
+        thread_id: "thread-1".to_owned(),
+        cause: Some(Box::new(rusqlite::Error::QueryReturnedNoRows)),
+    };
+    let error = SecretRequestError {
+        cause: Some(orchestrator.into()),
+        ..Reason::LoadFailed.into()
+    };
+    let told: serde_json::Value = serde_json::from_str(&failed(error).await).unwrap();
+    assert_eq!(told["cause"]["cause"]["name"], "effect/sql/SqlError");
+}

@@ -4,9 +4,7 @@
 //! then `issueAssetUrl`. A signed URL opens the file, and a media URL may carry a token: never log
 //! the payload or the answer.
 
-use std::future::Future;
-
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, FutureExt};
 use ortres_protocol::Failure;
 use serde_json::Value;
 
@@ -59,21 +57,20 @@ pub trait AssetContext: Send + Sync {
     -> BoxFuture<'a, Result<Option<String>, Value>>;
 }
 
-/// `issueAssetUrl`. The future is not asked to be `Send`: the compiler cannot show it for
-/// `AssetAccess` behind a boxed future.
-pub trait AssetUrls {
-    fn issue_asset_url(
-        &self,
+/// `issueAssetUrl`. Boxing it also checks that its future stays `Send`, which a route needs.
+pub trait AssetUrls: Send + Sync {
+    fn issue_asset_url<'a>(
+        &'a self,
         input: IssueAssetUrlInput,
-    ) -> impl Future<Output = Result<AssetCreateUrlResult, AssetAccessError>>;
+    ) -> BoxFuture<'a, Result<AssetCreateUrlResult, AssetAccessError>>;
 }
 
 impl AssetUrls for AssetAccess {
-    fn issue_asset_url(
-        &self,
+    fn issue_asset_url<'a>(
+        &'a self,
         input: IssueAssetUrlInput,
-    ) -> impl Future<Output = Result<AssetCreateUrlResult, AssetAccessError>> {
-        AssetAccess::issue_asset_url(self, input)
+    ) -> BoxFuture<'a, Result<AssetCreateUrlResult, AssetAccessError>> {
+        AssetAccess::issue_asset_url(self, input).boxed()
     }
 }
 
