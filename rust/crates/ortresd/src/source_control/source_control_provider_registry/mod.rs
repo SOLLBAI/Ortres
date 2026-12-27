@@ -41,6 +41,9 @@ const PROVIDER_DETECTION_CACHE_CAPACITY: usize = 2_048;
 const PROVIDER_DETECTION_CACHE_TTL: Duration = Duration::from_secs(5);
 const UNKNOWN_REMOTE_CACHE_CAPACITY: usize = 512;
 const UNKNOWN_REMOTE_CACHE_TTL: Duration = Duration::from_secs(60 * 60);
+/// Node keeps an unclaimed server for the hour too, but drops it on a rescan. Node answers the
+/// rescan, so ortresd asks again soon instead, at most once per server and minute.
+const UNCLAIMED_REMOTE_CACHE_TTL: Duration = Duration::from_secs(60);
 
 type Provider = Arc<dyn SourceControlProvider>;
 type Context = Option<SourceControlProviderContext>;
@@ -321,12 +324,10 @@ impl Lookups {
                     }
                     .boxed()
                 },
-                |(_, settled)| {
-                    if *settled {
-                        UNKNOWN_REMOTE_CACHE_TTL
-                    } else {
-                        Duration::ZERO
-                    }
+                |(provider, settled)| match (settled, provider) {
+                    (false, _) => Duration::ZERO,
+                    (true, None) => UNCLAIMED_REMOTE_CACHE_TTL,
+                    (true, Some(_)) => UNKNOWN_REMOTE_CACHE_TTL,
                 },
             )
             .await;
