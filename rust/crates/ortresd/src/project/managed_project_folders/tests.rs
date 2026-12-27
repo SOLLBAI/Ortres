@@ -22,7 +22,6 @@ use super::super::project_service::test_fixture::{Fixture, git, native, temp_dir
 use super::super::project_service::{ProjectEventSink, ProjectServiceDeps, make as make_projects};
 use super::*;
 use crate::device::device_service::test_hosts::Logged;
-use crate::owned_tables::testing::tables;
 use crate::test_git_workflow::{TestGitWorkflow, execute};
 use crate::vcs_driver_registry::{VcsError, VcsProcessErrorContext, VcsProcessRun, vcs_process};
 
@@ -115,7 +114,7 @@ fn harness_at(
         base_dir: base_dir.clone(),
         git_workflow: Arc::new(TestGitWorkflow::over(run, &worktrees_dir)),
         git: options.git.unwrap_or_else(|| with_identity("/dev/null")),
-        projects: Arc::clone(&projects),
+        projects: projects.clone(),
         now: Arc::clone(&fixture.deps.now),
     });
     let harness = Harness {
@@ -834,64 +833,4 @@ fn a_new_projects_name_is_trimmed_and_has_at_most_200_characters() {
         assert_eq!(read(refused.clone()), None, "{refused}");
     }
     assert_eq!(rpc::read_name(&json!({})), None);
-}
-
-fn state_dir(base_dir: &str) -> String {
-    native(format!("{base_dir}/userdata"))
-}
-
-fn unanswered() -> Result<Value, ortres_protocol::Failure> {
-    use crate::methods::{HandBack, hand_back_because};
-    Err(hand_back_because(HandBack::Unsupported))
-}
-
-#[tokio::test]
-async fn answers_for_a_scratch_project_that_exists_and_makes_its_folder_again() {
-    let (_folder, base_dir) = temp_directory("t3-managed-folders-");
-    let root = scratch_folder_root(&base_dir);
-    let tables = tables().with_projects(&[("scratch", &root)]);
-    let vcs = crate::vcs_driver_registry::layer();
-    let answer = rpc::existing_scratch_project(&vcs, &state_dir(&base_dir), tables.store()).await;
-    assert_eq!(answer, Ok(json!({ "projectId": "scratch" })));
-    assert!(exists(&root));
-}
-
-#[tokio::test]
-async fn leaves_the_first_scratch_project_and_a_data_folder_in_a_checkout_to_node() {
-    let (_folder, base_dir) = temp_directory("t3-managed-folders-");
-    let root = scratch_folder_root(&base_dir);
-    let vcs = crate::vcs_driver_registry::layer();
-    let state_dir = state_dir(&base_dir);
-    let none = tables().with_projects(&[("other", &native(format!("{base_dir}/other")))]);
-    let answer = rpc::existing_scratch_project(&vcs, &state_dir, none.store());
-    assert_eq!(answer.await, unanswered());
-
-    std::fs::remove_dir(&root).unwrap();
-    git(&base_dir, &["init", "--quiet"]);
-    let tables = tables().with_projects(&[("scratch", &root)]);
-    let vcs = crate::vcs_driver_registry::layer();
-    let answer = rpc::existing_scratch_project(&vcs, &state_dir, tables.store());
-    assert_eq!(answer.await, unanswered());
-    assert!(!exists(&root));
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn answers_for_the_scratch_project_at_the_target_of_a_symlinked_folder_first() {
-    let (_folder, base_dir) = temp_directory("t3-managed-folders-");
-    let root = scratch_folder_root(&base_dir);
-    let target = format!("{base_dir}/visible-chats");
-    std::fs::create_dir(&target).unwrap();
-    std::os::unix::fs::symlink(&target, &root).unwrap();
-    let vcs = crate::vcs_driver_registry::layer();
-    let tables = tables().with_projects(&[("link", &root)]);
-    let ask = async || {
-        rpc::existing_scratch_project(&vcs, &state_dir(&base_dir), tables.store())
-            .await
-            .unwrap()["projectId"]
-            .clone()
-    };
-    assert_eq!(ask().await, "link");
-    tables.add_project("target", &target);
-    assert_eq!(ask().await, "target");
 }

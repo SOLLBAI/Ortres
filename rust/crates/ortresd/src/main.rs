@@ -227,6 +227,7 @@ mod nested_defect;
 mod net;
 mod no_copy_on_write;
 pub(crate) use ortres_forge::node_calls;
+mod node_dispatch;
 #[path = "process/non_blocking_spawner.rs"]
 mod non_blocking_spawner;
 use ortres_store::older_settled;
@@ -258,6 +259,7 @@ mod project {
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
     pub mod managed_project_folders;
+    pub mod node_projects;
     pub mod project_clone_git;
     pub mod project_clone_host;
     pub mod project_clone_node;
@@ -486,6 +488,7 @@ mod shell_snapshot_rpcs;
 mod shutdown;
 mod sidecar;
 mod socket;
+mod stored_thread_search;
 mod speech {
     #[path = "platform.rs"]
     pub mod platform;
@@ -1090,6 +1093,8 @@ async fn serve(
         device_credentials,
         device_test_host,
         background: prepared.background.clone(),
+        project_folders: Arc::default(),
+        thread_search: Arc::default(),
     });
     preview::port_scanner::rpc::PORT_DISCOVERY.get_or_init(|| {
         preview::port_scanner::live::port_discovery(
