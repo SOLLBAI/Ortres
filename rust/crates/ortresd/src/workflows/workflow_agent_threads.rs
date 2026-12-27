@@ -91,7 +91,7 @@ impl AgentThreads for ThreadManagementService<OrchestratorV2> {
         thread_id: &'a str,
     ) -> BoxFuture<'a, Result<Option<Value>, String>> {
         async move {
-            let shell = ThreadManagementService::get_thread_shell(self, thread_id).await;
+            let shell = (**self).get_thread_shell(thread_id).await;
             shell.map_err(|cause| cause.to_string())
         }
         .boxed()
@@ -759,7 +759,9 @@ impl<P: PeerCalls + Send + Sync + 'static> WorkflowAgents for WorkflowAgentThrea
         references: Option<&'a StepReferences>,
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<AgentResult, WorkflowAgentError>> + Send + 'a>>
     {
-        let quiet = quiet_ms.map(|millis| Duration::from_secs_f64(millis.max(0.0) / 1000.0));
+        let quiet = quiet_ms.map(|millis| {
+            Duration::try_from_secs_f64(millis.max(0.0) / 1000.0).unwrap_or(Duration::MAX)
+        });
         self.turn_result(turn, quiet, references).boxed()
     }
 
@@ -773,3 +775,7 @@ impl<P: PeerCalls + Send + Sync + 'static> WorkflowAgents for WorkflowAgentThrea
         self.stop(thread_id, environment, turn_id).boxed()
     }
 }
+
+#[cfg(test)]
+#[path = "workflow_agent_threads_tests.rs"]
+mod tests;
