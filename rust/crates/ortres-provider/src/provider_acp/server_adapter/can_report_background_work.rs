@@ -2594,9 +2594,19 @@ mod tests {
                 .calls
                 .queue("terminate_process_group", termination);
             let session = fixture.session();
+            let mut cause = fixture.protocol_cause(detail);
+            // A teardown that ran and failed keeps its own error.
+            if detail == failed
+                && let Some(cause) = cause.as_mut()
+            {
+                cause["payload"] = json!({
+                    "_tag": "AcpProcessGroupTerminationError", "detail": "alive",
+                    "pid": null, "exitCode": null, "cause": null,
+                });
+            }
             assert_eq!(
                 session.interrupt_turn(interrupt(true)).await,
-                interrupt_failed(fixture.protocol_cause(detail))
+                interrupt_failed(cause.clone())
             );
             assert_eq!(teardown(&fixture), "Failed");
             assert_eq!(
@@ -2609,7 +2619,7 @@ mod tests {
             );
             assert_eq!(
                 session.interrupt_turn(interrupt(true)).await,
-                interrupt_failed(fixture.protocol_cause(detail))
+                interrupt_failed(cause)
             );
         }
     }

@@ -850,21 +850,33 @@ async fn a_row_node_refuses_after_the_match_fails_behind_the_first_frame() {
     let store = Store::setup().await;
     let items = vec![item("match", 1, "needle"), item("broken", 2, "nothing")];
     store.put(items).await;
-    store
+    // The timeline index refuses the broken row too, so the search gets the one read before.
+    let index = store
         .sql
         .run(|connection| {
+            let index = read_index(connection, THREAD).unwrap();
             let changed = connection.execute(
-                "UPDATE orchestration_v2_projection_turn_items SET payload_json = '{}' \
+                "UPDATE orchestration_v2_projection_turn_items SET payload_json = json_object('type', type) \
                  WHERE turn_item_id = 'broken'",
                 [],
             );
             assert_eq!(changed.unwrap(), 1);
+            index
         })
         .await;
-    let frames: Vec<_> = (store.find)
-        .search_thread_stream(query("needle"))
-        .collect()
-        .await;
+    let find = ThreadFind::new(
+        store.sql.clone(),
+        Arc::new(move |_: &Connection, _: &str| {
+            let rows = index.iter().map(|row| FindIndexRow {
+                source_thread_id: row.source_thread_id.clone(),
+                source_item_id: row.source_item_id.clone(),
+                item_type: row.item_type.clone(),
+                run_id: row.run_id.clone(),
+            });
+            Ok(rows.collect())
+        }),
+    );
+    let frames: Vec<_> = find.search_thread_stream(query("needle")).collect().await;
     assert_eq!(frames.len(), 2);
     let first = frames[0].as_ref().unwrap().matched.as_ref().unwrap();
     assert_eq!(first.entry_id, "match");
