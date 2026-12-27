@@ -20,7 +20,7 @@ use super::inputs::{Answer, CleanupProject, StorageCleanupInputs};
 use super::service::{CleanupConfig, StartSources, StorageCleanup};
 use super::testkit::*;
 use super::{BranchPullRequest, CleanupError, Outcome, Report, ReportEntry};
-use crate::git_execute::{GitResult, GitRun};
+use crate::git_execute::{GitFailure, GitResult, GitRun};
 use crate::workspace::task_folders::testkit::World;
 use crate::workspace::task_folders::{RemoveTaskFolder, TaskFolderRemoval, TaskFolderService};
 use crate::workspace::workspace_folders::TaskFolder;
@@ -265,21 +265,17 @@ impl StorageCleanupInputs for RealRemoval {
         force: bool,
     ) -> Answer<'a, ()> {
         Box::pin(async move {
-            let removed = crate::git_worktree_run::remove_linked_worktree_result(
+            crate::git_worktree_run::remove_linked_worktree_for_cleanup(
                 "git",
                 repository,
                 worktree_path,
                 force,
             )
-            .await;
-            match removed {
-                Ok(result) if result.exit_code == Some(0) => Ok(()),
-                Ok(result) => Err(CleanupError::Git(json!({
-                    "command": "git worktree remove",
-                    "detail": result.stderr.trim(),
-                }))),
-                Err(_) => Err(CleanupError::Failed("git did not run".to_owned())),
-            }
+            .await
+            .map_err(|failure| match failure {
+                GitFailure::Error(error) => CleanupError::Git(error),
+                GitFailure::HandBack => CleanupError::Failed("git did not run".to_owned()),
+            })
         })
     }
 }

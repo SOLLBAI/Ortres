@@ -160,6 +160,7 @@ impl Cleanup {
             now,
             kind == Kind::Logs,
             &mut removed,
+            self.on_read_directory(),
         )
         .await;
         let mut entry = ReportEntry {

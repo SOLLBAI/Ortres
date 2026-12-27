@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::git_checks::{exists, real_path};
 use super::inputs::StorageCleanupInputs;
+use super::measure::OnReadDirectory;
 use super::measure::modified_millis;
 use super::{CleanupError, DAY_MS, inside};
 use crate::project::project_service::blocking;
@@ -24,6 +25,7 @@ struct Visit<'a> {
     days: i64,
     now: i64,
     rotated_logs: bool,
+    on_read_directory: Option<OnReadDirectory>,
 }
 
 /// `/\.(?:log|ndjson)\.\d+$/`.
@@ -43,8 +45,11 @@ impl Visit<'_> {
         removed: &'a mut Removed,
     ) -> BoxFuture<'a, Result<(), CleanupError>> {
         Box::pin(async move {
-            let path = directory.clone();
+            let (path, hook) = (directory.clone(), self.on_read_directory.clone());
             let names = blocking(move || {
+                if let Some(hook) = hook {
+                    hook(&path);
+                }
                 fs::read_dir(path)?
                     .map(|entry| Ok(entry?.file_name()))
                     .collect::<std::io::Result<Vec<_>>>()
@@ -107,6 +112,7 @@ pub async fn clean_files(
     now: i64,
     rotated_logs: bool,
     removed: &mut Removed,
+    on_read_directory: Option<OnReadDirectory>,
 ) -> Result<(), CleanupError> {
     let Some(days) = days else {
         return Ok(());
@@ -126,6 +132,7 @@ pub async fn clean_files(
         days,
         now,
         rotated_logs,
+        on_read_directory,
     };
     visit.directory(real_root, removed).await
 }

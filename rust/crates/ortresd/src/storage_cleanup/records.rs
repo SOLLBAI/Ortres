@@ -12,6 +12,7 @@ use super::{CleanupError, DELETED_THREAD_TITLE};
 use crate::auth_utils::base64_url_encode;
 use crate::checkpoint_turn_range::checkpoint_ref_for_scope_ordinal;
 use crate::git_execute::GitRun;
+use crate::project::project_service::blocking;
 
 fn failed(error: impl std::fmt::Display) -> CleanupError {
     CleanupError::Failed(error.to_string())
@@ -278,10 +279,12 @@ async fn common_dir(
     if result.exit_code != Some(0) {
         return Ok(None);
     }
-    let directory = js_trim(&result.stdout);
-    node_realpath(directory)
+    let directory = js_trim(&result.stdout).to_owned();
+    let path = directory.clone();
+    blocking(move || node_realpath(&path))
+        .await
         .map(Some)
-        .map_err(|error| CleanupError::file("realPath", directory, &error))
+        .map_err(|error| CleanupError::file("realPath", &directory, &error))
 }
 
 /// `^(0|[1-9]\d*)$`.

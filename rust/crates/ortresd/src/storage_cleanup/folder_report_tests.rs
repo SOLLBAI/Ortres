@@ -1070,3 +1070,42 @@ async fn reports_git_failures_without_aborting_the_remaining_categories() {
         vec![Kind::Worktree, Kind::BrowserArtifacts, Kind::Logs]
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn keeps_external_rotated_logs_when_a_scanned_directory_is_replaced_by_a_symlink() {
+    let f = fixture().await;
+    let logs = f.config.logs_dir.clone();
+    let nested = format!("{logs}/nested");
+    let outside = format!("{}/outside", f.tmp.path().to_str().unwrap());
+    let expired = format!("{outside}/server.log.1");
+    for directory in [&nested, &outside] {
+        std::fs::create_dir_all(directory).unwrap();
+    }
+    std::fs::write(&expired, "external log").unwrap();
+    age_tree(&outside);
+    let (scanned, target) = (nested.clone(), outside.clone());
+    f.service
+        .set_on_read_directory(Arc::new(move |directory: &str| {
+            if directory == scanned {
+                std::fs::rename(&scanned, format!("{scanned}-original")).unwrap();
+                std::os::unix::fs::symlink(&target, &scanned).unwrap();
+            }
+        }));
+    f.set_policy(serde_json::json!({
+        "worktreeAfterDays": null,
+        "worktreeOnDelete": false,
+        "browserArtifactsAfterDays": 8,
+        "logsAfterDays": 8,
+    }));
+
+    let report = f.run().await;
+
+    assert!(f.exists(&expired));
+    let entry = (report.entries.iter())
+        .find(|entry| entry.kind == crate::storage_cleanup::Kind::Logs)
+        .unwrap();
+    assert_eq!(entry.outcome, crate::storage_cleanup::Outcome::Kept);
+    assert_eq!(entry.reason, "No expired files");
+    assert!(std::fs::symlink_metadata(&nested).unwrap().is_symlink());
+}

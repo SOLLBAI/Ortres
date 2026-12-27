@@ -23,6 +23,7 @@ use super::inputs::{Answer, CleanupProject, StorageCleanupInputs};
 use super::service::{CleanupConfig, StorageCleanup};
 use super::{BranchPullRequest, CleanupError, DAY_MS, Report, ReportEntry};
 use crate::git_execute::{GitFailure, GitResult, GitRun, execute_git};
+use crate::git_failure_detail::fetch_failure_detail;
 use crate::server_settings_codec::default_server_settings;
 use crate::workspace::task_folders::{RemoveTaskFolder, TaskFolderRemoval};
 use crate::workspace::workspace_folders::TaskFolder;
@@ -433,7 +434,11 @@ impl StorageCleanupInputs for Fake {
             let result = self.output(cwd, &args).await?;
             match result.exit_code {
                 Some(0) => Ok(()),
-                _ => Err(CleanupError::Failed(result.stderr.trim().to_owned())),
+                // Worded as `GitVcsDriver.fetchRemoteTrackingBranch` words it.
+                _ => Err(CleanupError::Failed(
+                    fetch_failure_detail(&result.stderr)
+                        .map_or_else(|| result.stderr.trim().to_owned(), str::to_owned),
+                )),
             }
         })
     }

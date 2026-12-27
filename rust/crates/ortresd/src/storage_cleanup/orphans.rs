@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io;
+use std::sync::Arc;
 use std::time::Duration;
 
 use ortres_fs::read_file::node_realpath;
@@ -98,6 +99,57 @@ impl Scan {
             .collect()
     }
 
+    /// The folders to look at below a project directory, which may be a worktree itself.
+    fn look_into(
+        &self,
+        reported: &mut Vec<Orphan>,
+        project_directory: &str,
+        managed_root: &str,
+    ) -> Vec<String> {
+        if self.referenced.contains(&path_key(project_directory)) {
+            return Vec::new();
+        }
+        match fs::exists(join(project_directory, ".git")) {
+            Err(_) => Vec::new(),
+            Ok(true) => {
+                if matches!(is_linked_worktree(project_directory), Ok(true)) {
+                    let _ = self.report(reported, project_directory, false);
+                }
+                Vec::new()
+            }
+            Ok(false) => self.directories(project_directory, Some(managed_root)),
+        }
+    }
+
+    /// Reports `folder`, or instead the `registered` worktrees inside it.
+    fn report_folder(
+        &self,
+        reported: &mut Vec<Orphan>,
+        folder: String,
+        registered: &[String],
+        managed_root: &str,
+    ) {
+        // Locked registrations outlive their directory, whose path may since hold something else.
+        let nested: Vec<String> = (registered.iter())
+            .filter(|worktree| {
+                inside(&folder, worktree) && !self.in_project(worktree, managed_root)
+            })
+            .filter(|worktree| {
+                node_realpath(worktree).is_ok_and(|real| path_key(&real) == path_key(worktree))
+                    && matches!(is_linked_worktree(worktree), Ok(true))
+            })
+            .cloned()
+            .collect();
+        let targets = if nested.is_empty() {
+            vec![folder]
+        } else {
+            nested
+        };
+        for target in targets {
+            let _ = self.report(reported, &target, false);
+        }
+    }
+
     fn report(&self, reported: &mut Vec<Orphan>, path: &str, scratch: bool) -> io::Result<()> {
         let key = path_key(path);
         if reported.iter().any(|orphan| orphan.key == key)
@@ -164,64 +216,52 @@ impl Cleanup {
         registered
     }
 
-    async fn scan_folders(&self, scan: &Scan, scratch_root: Option<&str>) -> Vec<Orphan> {
+    async fn scan_folders(&self, scan: &Arc<Scan>, scratch_root: Option<&str>) -> Vec<Orphan> {
         let mut reported = Vec::new();
-        let mut registered: Option<Vec<String>> = None;
+        let mut registered: Option<Arc<Vec<String>>> = None;
         for root in &scan.roots {
             // Worktrees can be <root>/<repository>/<branch> or explicitly <root>/<name>.
-            for project_directory in scan.directories(root, Some(root)) {
-                if scan.referenced.contains(&path_key(&project_directory)) {
-                    continue;
-                }
-                match fs::exists(join(&project_directory, ".git")) {
-                    Err(_) => continue,
-                    Ok(true) => {
-                        if matches!(is_linked_worktree(&project_directory), Ok(true)) {
-                            let _ = scan.report(&mut reported, &project_directory, false);
-                        }
-                        continue;
-                    }
-                    Ok(false) => {}
-                }
-                for folder in scan.directories(&project_directory, Some(root)) {
-                    let nested = match fs::exists(join(&folder, ".git")) {
-                        Err(_) => break,
-                        Ok(true) => Vec::new(),
-                        Ok(false) => {
-                            if registered.is_none() {
-                                registered =
-                                    Some(self.registered_worktrees(&scan.project_roots).await);
-                            }
-                            // Locked registrations outlive their directory, whose path may since
-                            // hold something else.
-                            (registered.iter().flatten())
-                                .filter(|worktree| {
-                                    inside(&folder, worktree) && !scan.in_project(worktree, root)
-                                })
-                                .filter(|worktree| {
-                                    node_realpath(worktree)
-                                        .is_ok_and(|real| path_key(&real) == path_key(worktree))
-                                        && matches!(is_linked_worktree(worktree), Ok(true))
-                                })
-                                .cloned()
-                                .collect()
-                        }
+            let (shared, parent) = (Arc::clone(scan), root.clone());
+            let projects = blocking(move || shared.directories(&parent, Some(&parent))).await;
+            for project_directory in projects {
+                let (shared, managed) = (Arc::clone(scan), root.clone());
+                let mut found = std::mem::take(&mut reported);
+                let (found, folders) = blocking(move || {
+                    let folders = shared.look_into(&mut found, &project_directory, &managed);
+                    (found, folders)
+                })
+                .await;
+                reported = found;
+                for folder in folders {
+                    let git_path = join(&folder, ".git");
+                    let Ok(has_git) = blocking(move || fs::exists(git_path)).await else {
+                        break;
                     };
-                    let targets = if nested.is_empty() {
-                        vec![folder]
-                    } else {
-                        nested
-                    };
-                    for target in targets {
-                        let _ = scan.report(&mut reported, &target, false);
+                    if !has_git && registered.is_none() {
+                        let listed = self.registered_worktrees(&scan.project_roots).await;
+                        registered = Some(Arc::new(listed));
                     }
+                    let nested = registered.clone().filter(|_| !has_git);
+                    let (shared, managed) = (Arc::clone(scan), root.clone());
+                    let mut found = std::mem::take(&mut reported);
+                    reported = blocking(move || {
+                        let registered = nested.as_deref().map_or(&[][..], Vec::as_slice);
+                        shared.report_folder(&mut found, folder, registered, &managed);
+                        found
+                    })
+                    .await;
                 }
             }
         }
         if let Some(scratch_root) = scratch_root {
-            for folder in scan.directories(scratch_root, None) {
-                let _ = scan.report(&mut reported, &folder, true);
-            }
+            let (shared, scratch_root) = (Arc::clone(scan), scratch_root.to_owned());
+            reported = blocking(move || {
+                for folder in shared.directories(&scratch_root, None) {
+                    let _ = shared.report(&mut reported, &folder, true);
+                }
+                reported
+            })
+            .await;
         }
         reported
     }
@@ -504,7 +544,7 @@ impl Cleanup {
         run: OrphanRun<'_>,
         entries: &mut Vec<ReportEntry>,
     ) -> Result<(), CleanupError> {
-        let scan = self.scan(&run).await?;
+        let scan = Arc::new(self.scan(&run).await?);
         let mut reported = self.scan_folders(&scan, run.scratch_root).await;
         // Agents sometimes run `git worktree add` themselves, so no thread owns the checkout. With
         // merged-worktree cleanup on, remove one only when its branch's pull request merged this

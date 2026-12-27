@@ -1411,15 +1411,30 @@ fn remove_leftover_links(target: &str) -> std::io::Result<bool> {
     }
 }
 
-/// `removeLinkedWorktree` for a caller that reads git's answer itself.
-pub(crate) async fn remove_linked_worktree_result(
+/// `removeLinkedWorktree` as storage cleanup runs it: a refusal by Git is an error.
+pub(crate) async fn remove_linked_worktree_for_cleanup(
     git: &str,
     cwd: &str,
     worktree_path: &str,
     force: bool,
-) -> Result<GitResult, GitFailure> {
-    let removal = remove_linked_worktree(git, cwd, worktree_path, force).await?;
-    Ok(removal.result)
+) -> Result<(), GitFailure> {
+    let Removal { result, .. } = remove_linked_worktree(git, cwd, worktree_path, force).await?;
+    if result.exit_code == Some(0) {
+        return Ok(());
+    }
+    let line = result.stderr.trim().lines().next().unwrap_or_default();
+    let detail: String = if line.is_empty() {
+        "command failed".to_owned()
+    } else {
+        line.chars().take(1000).collect()
+    };
+    Err(GitFailure::Error(serde_json::json!({
+        "_tag": "GitCommandError",
+        "operation": "StorageCleanup.cleanupGit",
+        "command": "git worktree remove",
+        "cwd": cwd,
+        "detail": detail,
+    })))
 }
 
 /// `GitVcsDriver.removeWorktree`.
