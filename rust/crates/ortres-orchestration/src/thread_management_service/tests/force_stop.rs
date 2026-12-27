@@ -1,11 +1,19 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use ortres_store::control_reads::{ControlReadError, ReadCause};
+use ortres_store::thread_records::ProjectionRecordFilter;
+use pretty_assertions::assert_eq;
+use rusqlite::ffi;
 use serde_json::{Value, json};
 
 use super::fixture::{
     FakeAgentScope, FakeOrchestrator, FakeSessions, Setup, accepted, records, turns,
 };
+
+use crate::orchestrator::OrchestratorError;
+use crate::orchestrator::world::World;
+use crate::thread_management_service::errors::ForceStopThreadError;
 
 const THREAD: &str = "thread:thread-management:force-stop";
 const OTHER: &str = "thread:thread-management:force-stop:other";
@@ -205,4 +213,50 @@ async fn a_follow_up_that_started_on_the_session_keeps_it_without_a_detach() {
     .build();
     let stopped = world.threads.force_stop_thread(THREAD, Some(RUN));
     assert_eq!(stopped.await.unwrap().outcome.as_str(), "released");
+}
+
+#[tokio::test]
+async fn a_thread_that_cannot_be_read_is_named_under_the_refusal() {
+    let world = World::new().await;
+    let read =
+        world
+            .orchestrator
+            .get_thread_records(THREAD, &[], ProjectionRecordFilter::default());
+    let missing = read.await.unwrap_err();
+    let io = rusqlite::Error::SqliteFailure(ffi::Error::new(ffi::SQLITE_IOERR), None);
+    let failed = OrchestratorError::Projection {
+        thread_id: THREAD.to_owned(),
+        cause: Some(ControlReadError::read(THREAD, ReadCause::Sql(io)).into()),
+    };
+    for (error, cause) in [
+        (
+            missing,
+            json!({
+                "name": "ProjectionStoreThreadNotFoundError",
+                "message": format!("No orchestration projection exists for thread {THREAD}."),
+            }),
+        ),
+        (
+            failed,
+            json!({
+                "name": "ProjectionStoreReadError",
+                "message": format!("Failed to read orchestration projection for thread {THREAD}."),
+                "cause": { "name": "Error", "message": "disk I/O error" },
+            }),
+        ),
+    ] {
+        assert_eq!(
+            ForceStopThreadError::failed(THREAD, error).to_value(),
+            json!({
+                "_tag": "OrchestrationV2ForceStopThreadError",
+                "threadId": THREAD,
+                "cause": {
+                    "name": "OrchestratorProjectionError",
+                    "message":
+                        format!("Failed to load orchestration projection for thread {THREAD}."),
+                    "cause": cause,
+                },
+            })
+        );
+    }
 }

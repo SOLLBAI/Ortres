@@ -1,6 +1,7 @@
 //! `Layer.mock` of what the service takes in: a member that a test does not give panics.
 
 use std::collections::HashMap;
+use std::fmt::Debug;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -20,7 +21,7 @@ use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use tokio::task::yield_now;
+use tokio::task::{JoinHandle, yield_now};
 
 use crate::event_sink::stream::{StreamEvent, StreamInput};
 use crate::event_sink::test_fixture::database;
@@ -630,6 +631,15 @@ pub fn over(orchestrator: FakeOrchestrator) -> World {
         ..Setup::default()
     }
     .build()
+}
+
+/// Until `task` gives the signal. One that returned early fails here instead of hanging.
+pub async fn signalled<T: Debug>(signal: &Notify, task: &mut JoinHandle<T>) {
+    tokio::select! {
+        biased;
+        () = signal.notified() => {}
+        early = task => panic!("it returned early: {early:?}"),
+    }
 }
 
 /// Lets every task go on until it waits for the test or the clock.
