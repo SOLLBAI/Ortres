@@ -372,6 +372,42 @@ mod tests {
             .expect("every item is counted before the worker ends it");
     }
 
+    /// Enqueues inside the call that wakes it.
+    struct EnqueuesAtOnce {
+        worker: Arc<DrainableWorker<()>>,
+        accepted: Mutex<Vec<bool>>,
+    }
+
+    impl Wake for EnqueuesAtOnce {
+        fn wake(self: Arc<Self>) {
+            let accepted = self.worker.enqueue(());
+            lock(&self.accepted).push(accepted);
+        }
+    }
+
+    #[tokio::test]
+    async fn refuses_an_item_that_comes_as_the_worker_ends() {
+        let worker = Arc::new(make_drainable_worker(|()| async { Ok(()) }));
+        let enqueues = Arc::new(EnqueuesAtOnce {
+            worker: Arc::clone(&worker),
+            accepted: Mutex::default(),
+        });
+        // `run` lets go of `cancel`, which wakes this, after its last look at the queue and just
+        // before it lets go of the queue.
+        let mut ended = pin!(worker.cancel.closed());
+        let waker = Waker::from(Arc::clone(&enqueues));
+        let polled = ended.as_mut().poll(&mut Context::from_waker(&waker));
+        assert!(polled.is_pending());
+        // Without `closed`, like for an `enqueue` that has read it already.
+        worker.cancel.send(true).unwrap();
+        let task = lock(&worker.task).take().unwrap();
+        task.await.unwrap();
+        assert_eq!(*lock(&enqueues.accepted), [false]);
+        tokio::time::timeout(HANGS_AFTER, worker.drain())
+            .await
+            .expect("an item that no longer runs is not counted");
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn drains_after_a_close_that_races_an_enqueue() {
         for round in 0..2_000 {
