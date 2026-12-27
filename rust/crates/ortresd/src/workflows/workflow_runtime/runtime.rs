@@ -26,9 +26,9 @@ use super::problems::{
     OrderedMap, Problem, definition_problems, is_code_file, is_definition_file, load_problem,
 };
 use super::{
-    Definition, DefinitionsLoader, Engine, NAMING, RunningEngine, WorkflowDefinitionChangeResult,
+    Definition, Engine, NAMING, RunningEngine, WorkflowDefinitionChangeResult,
     WorkflowDefinitionFile, WorkflowDefinitionFiles, WorkflowDefinitionProblem,
-    WorkflowDefinitions,
+    WorkflowDefinitions, WorkflowDefinitionsLoader,
 };
 use crate::pull_request::pull_request_service::pull_request_merge_event::Sleep;
 
@@ -51,7 +51,7 @@ pub struct RuntimeOptions<D> {
     /// The folder of definition files, or one file.
     pub target: PathBuf,
     pub files: Arc<dyn WorkflowFiles>,
-    pub loader: Arc<dyn DefinitionsLoader<D>>,
+    pub loader: Arc<dyn WorkflowDefinitionsLoader<D>>,
     pub engine: Arc<dyn Engine<D>>,
     pub kept: Kept,
     pub sleep: Sleep,
