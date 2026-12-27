@@ -10,11 +10,14 @@ import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
+import * as OrtresdInstallOwner from "../ortresd/OrtresdInstallOwner.ts";
+import type * as OrtresdInternal from "../ortresd/OrtresdInternal.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
@@ -62,9 +65,16 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
     instance?: ProviderInstance;
     others?: ReadonlyArray<ProviderInstance>;
     settings?: Parameters<typeof ServerSettings.layerTest>[0];
+    ortresd?: boolean;
   } = {},
 ) {
   const calls: string[] = [];
+  const forwarded: string[] = [];
+  const forwardedState = (method: string) => () =>
+    Effect.sync(() => {
+      forwarded.push(method);
+      return state;
+    });
   const refreshed = yield* Deferred.make<void>();
   const lastRefreshes = yield* Queue.unbounded<void>();
   const observed = yield* Deferred.make<void>();
@@ -145,7 +155,26 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
         }),
     }),
   );
-  const context = yield* Layer.build(ProviderInstallation.layer.pipe(Layer.provide(dependencies)));
+  const ortresd = {
+    "internal.providerInstall.start": forwardedState("start"),
+    "internal.providerInstall.cancel": forwardedState("cancel"),
+    "internal.providerInstall.remove": forwardedState("remove"),
+    "internal.providerInstall.subscribe": () => {
+      forwarded.push("subscribe");
+      return Stream.succeed(state);
+    },
+  } as unknown as OrtresdInternal.OrtresdInternal["Service"];
+  const context = yield* Layer.build(
+    ProviderInstallation.layer.pipe(
+      Layer.provide(dependencies),
+      Layer.provide(
+        Layer.succeed(
+          OrtresdInstallOwner.OrtresdInstalls,
+          input.ortresd ? Option.some(ortresd) : Option.none(),
+        ),
+      ),
+    ),
+  );
   const connect = Effect.service(ProviderInstallation.ProviderInstallation).pipe(
     Effect.provide(context),
   );
@@ -155,6 +184,7 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
     connect,
     listening,
     calls,
+    forwarded,
     refreshed,
     lastRefreshes,
     watches: () => watches,
@@ -166,6 +196,18 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
 });
 
 describe("provider installation routing", () => {
+  it.effect("installs and removes nothing itself while ortresd owns the runtimes", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ ortresd: true });
+      yield* harness.router.start({ instanceId });
+      yield* harness.router.cancel({ instanceId, operationId: "install-1" });
+      yield* harness.router.subscribe({ instanceId }).pipe(Stream.runHead);
+      yield* harness.router.remove({ instanceId });
+      assert.deepEqual(harness.forwarded, ["start", "cancel", "subscribe", "remove"]);
+      assert.deepEqual(harness.calls, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect.each([
     { phase: "succeeded", enabled: true, checkFails: false, expectedChecks: 1 },
     { phase: "succeeded", enabled: true, checkFails: true, expectedChecks: 1 },
@@ -326,6 +368,39 @@ describe("provider installation routing", () => {
       yield* harness.router.remove({ instanceId });
       assert.include(harness.protectedPaths(), executable);
       assert.deepEqual(harness.calls, ["remove", "refresh"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.each([
+    { kind: driver, operation: "install", config: { binaryPath: "/external/agy" } },
+    { kind: driver, operation: "remove-install", config: { binaryPath: "/external/agy" } },
+    { kind: ProviderDriverKind.make("codex"), operation: "cancel-install", config: {} },
+    { kind: ProviderDriverKind.make("claudeAgent"), operation: "observe-install", config: {} },
+  ] as const)("refuses ortresd's plan for $kind $operation", ({ kind, operation, config }) =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        instance: instance(kind),
+        settings: { providerInstances: { [instanceId]: { driver: kind, config } } },
+      });
+      const refused = yield* Effect.flip(harness.router.plan(instanceId, operation));
+      assert.strictEqual(refused.operation, operation);
+      assert.deepEqual(harness.calls, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("plans a cancel of an instance that uses a custom executable", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        settings: {
+          enableProviderUpdateChecks: false,
+          providerInstances: { [instanceId]: { driver, config: { binaryPath: "/external/agy" } } },
+        },
+      });
+      assert.deepStrictEqual(yield* harness.router.plan(instanceId, "cancel-install"), {
+        driver,
+        protectedPaths: [],
+        updateChecks: false,
+      });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

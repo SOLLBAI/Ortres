@@ -11,6 +11,9 @@ use crate::list_entries;
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::preview::port_scanner::rpc as preview_ports;
 use crate::project::node_projects;
+use crate::provider::provider_auth_rpc::read_instance;
+use crate::provider::provider_installation_rpc;
+use crate::provider_install;
 use crate::proxy::AppState;
 use crate::scheduled_tasks::host::{Hosted, SCHEDULED_TASKS};
 use crate::scheduled_tasks::scheduled_task_service::rpc as scheduled;
@@ -174,6 +177,14 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(crate::acp_registry_catalog::is_valid_prepare)
                     }
                     Some(REPORT_CLIENT_ACTIVITY) => payload.is_some(),
+                    Some(
+                        provider_install::START
+                        | provider_install::SUBSCRIBE
+                        | provider_install::REMOVE,
+                    ) => payload.and_then(read_instance).is_some(),
+                    Some(provider_install::CANCEL) => payload
+                        .and_then(provider_installation_rpc::read_cancel)
+                        .is_some(),
                     Some(PROVIDER_CHATGPT_RECONNECT_PROFILE) => payload
                         .is_some_and(crate::provider_chatgpt_reconnect_profile::is_valid_input),
                     Some(LIST_TEXT_GENERATOR_MODELS) => payload
@@ -730,6 +741,10 @@ pub fn may_hand_back(tag: &str) -> bool {
             | GET_DIFF_PREVIEW
             | SEARCH_ACP_REGISTRY
             | PREPARE_ACP_AGENT
+            | provider_install::START
+            | provider_install::CANCEL
+            | provider_install::SUBSCRIBE
+            | provider_install::REMOVE
             | preview_ports::STOP_LOCAL_SERVER
             | preview_ports::SUBSCRIBE_LOCAL_SERVERS
             | UNINSTALL_ACP_BINARY
@@ -2647,6 +2662,7 @@ fn with_environment_tools(
         }
         .boxed()
     });
+    router = provider_install_routes(router, scopes.clone(), state.settings.managed_policy);
     let prepare_scopes = scopes.clone();
     let (registry, vcs) = (state.acp_registry.clone(), state.vcs.clone());
     let prepare_managed_policy = state.settings.managed_policy;
@@ -2922,6 +2938,55 @@ pub(crate) fn require_scope(scopes: &[String], scope: &str) -> Result<(), Failur
 }
 
 /// `ProviderSetupError` in packages/contracts/src/providerSetup.ts.
+/// `provider.install.*`. Without installs of its own, under a managed policy, ortresd hands
+/// them to Node, which then owns them.
+fn provider_install_routes(
+    mut router: Router,
+    scopes: Arc<Vec<String>>,
+    managed_policy: bool,
+) -> Router {
+    let host = move || {
+        provider_install::host()
+            .filter(|_| !managed_policy)
+            .ok_or_else(|| hand_back_because(HandBack::Unsupported))
+    };
+    for tag in [
+        provider_install::START,
+        provider_install::CANCEL,
+        provider_install::REMOVE,
+    ] {
+        let scopes = scopes.clone();
+        router = router.unary(tag, move |payload, _| {
+            let scopes = scopes.clone();
+            async move {
+                require_scope(&scopes, "providers:manage")?;
+                let host = host()?;
+                let invalid = || hand_back_because(HandBack::Unsupported);
+                if tag == provider_install::CANCEL {
+                    let input = provider_installation_rpc::read_cancel(&payload);
+                    let input = input.ok_or_else(invalid)?;
+                    return provider_installation_rpc::cancel(&host, input).await;
+                }
+                let instance_id = read_instance(&payload).ok_or_else(invalid)?;
+                if tag == provider_install::START {
+                    provider_installation_rpc::start(&host, instance_id).await
+                } else {
+                    provider_installation_rpc::remove(&host, instance_id).await
+                }
+            }
+            .boxed()
+        });
+    }
+    router.stream(provider_install::SUBSCRIBE, move |payload, _| {
+        let watched = require_scope(&scopes, "orchestration:read").and_then(|()| {
+            let invalid = || hand_back_because(HandBack::Unsupported);
+            let instance_id = read_instance(&payload).ok_or_else(invalid)?;
+            Ok(provider_installation_rpc::subscribe(&host()?, &instance_id))
+        });
+        watched.unwrap_or_else(|failure| stream::once(async { Err(failure) }).boxed())
+    })
+}
+
 pub(crate) fn setup_failure(error: &ProviderSetupError) -> Failure {
     let mut failure = json!({
         "_tag": "ProviderSetupError",

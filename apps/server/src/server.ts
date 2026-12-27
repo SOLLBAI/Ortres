@@ -170,7 +170,9 @@ import * as OrtresdBackgroundPolicy from "./ortresd/OrtresdBackgroundPolicy.ts";
 import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
 import * as OrtresdDevices from "./ortresd/OrtresdDevices.ts";
 import * as OrtresdDispatch from "./ortresd/OrtresdDispatch.ts";
+import * as OrtresdInstallation from "./ortresd/OrtresdInstallation.ts";
 import * as OrtresdLocalEngines from "./ortresd/OrtresdLocalEngines.ts";
+import * as OrtresdInstallOwner from "./ortresd/OrtresdInstallOwner.ts";
 import * as OrtresdPortDiscovery from "./ortresd/OrtresdPortDiscovery.ts";
 import * as OrtresdProjectClones from "./ortresd/OrtresdProjectClones.ts";
 import * as OrtresdResourceMonitor from "./ortresd/OrtresdResourceMonitor.ts";
@@ -635,8 +637,9 @@ const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(OrtresdUsagePlan.layer),
   // Empty until `OrtresdWorkflowCheck.layerRegister`, next to the runtime, fills it.
   Layer.provideMerge(OrtresdWorkflowCheck.layer),
-  // Empty until `OrtresdAcpRegistry.layerRegister`, next to the runtime, fills it.
-  Layer.provideMerge(OrtresdAcpRegistry.layer),
+  // Empty until the `layerRegister` of each, next to the runtime, fills it. Merged, because `pipe`
+  // loses the types past 20 steps.
+  Layer.provideMerge(Layer.mergeAll(OrtresdAcpRegistry.layer, OrtresdInstallation.layer)),
   // Empty until `OrtresdLocalEngines.layerRegister`, next to the runtime, fills it.
   Layer.provideMerge(OrtresdLocalEngines.layer),
   // Empty until `OrtresdPortDiscovery.layerPortDiscovery` fills it.
@@ -898,6 +901,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   // Gives ortresd the restore of a thread's missing worktree, for the terminals it opens.
   OrtresdTerminals.layerRegister,
   ProviderInstallation.layer,
+  // Gives ortresd the checks, holds and refreshes around its runtime installs.
+  OrtresdInstallation.layerRegister.pipe(Layer.provide(ProviderInstallation.layer)),
   ReplayMarkers.layer,
 )
   .pipe(
@@ -979,7 +984,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
           Layer.provide(layerServerSettings),
         ),
         CodexInstallation.CodexInstallation.layer,
-      ),
+        OrtresdInstallOwner.layerOrtresdInstalls,
+      ).pipe(Layer.provide(ManagedPolicy.layer)),
     ),
   );
 

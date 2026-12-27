@@ -339,6 +339,7 @@ async fn harness(input: Input) -> Harness {
     };
     let options = CodexInstallationOptions {
         base_dir: base_dir.clone(),
+        hold: None,
         release_asset: Some(input.release_asset.unwrap_or_else(|| Some(asset()))),
         validate: Some(
             input
