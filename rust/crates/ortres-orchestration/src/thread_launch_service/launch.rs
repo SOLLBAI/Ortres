@@ -383,7 +383,7 @@ impl ThreadLaunch {
         let resolving = ThreadLaunchOperation::ResolveProject;
         let creating = ThreadLaunchOperation::CreateThread;
         let request = input.failing();
-        // Only a thread that the request names is in the errors before the claim.
+        // Before the thread is known, only `readReceipt` names the one of the request.
         let unnamed = Failing {
             thread_id: None,
             ..request

@@ -3,6 +3,7 @@
 mod branch_name;
 mod cancel;
 mod claim;
+mod endings;
 mod fixture;
 mod managed_folders;
 mod messages;

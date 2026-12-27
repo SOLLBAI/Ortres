@@ -1,0 +1,217 @@
+//! Endings of a launch that TypeScript has no case for: what is left when a step fails, when the
+//! service closes, and when a cancel comes at the worst moment.
+
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use tokio::sync::Notify;
+
+use super::fixture::{
+    FakeGit, Harness, Options, PROJECT, WORKTREE, fails, hangs, input, now, ok, started, worktree,
+};
+use crate::orchestrator::prelude::{list, text};
+use crate::thread_launch_service::*;
+use crate::worktree_setup_tracker::WorktreeSetupPhase;
+
+const THREAD: &str = "thread:ending";
+
+fn worktree_launch(branch: Option<&str>) -> ThreadLaunchInput {
+    ThreadLaunchInput {
+        workspace_strategy: worktree("main", branch),
+        ..input("launch:ending", THREAD, Some("Start"))
+    }
+}
+
+/// Launches with a setup script that hangs, and answers once it runs.
+async fn launched_into_setup(git: FakeGit, branch: Option<&str>) -> Harness {
+    let entered = Arc::new(Notify::new());
+    let harness = Harness::with(Options {
+        git,
+        run_setup: Box::new({
+            let entered = Arc::clone(&entered);
+            move |_| {
+                entered.notify_one();
+                hangs()
+            }
+        }),
+        ..Options::default()
+    })
+    .await;
+    harness.launch(worktree_launch(branch)).await.unwrap();
+    harness.world.ends(entered.notified()).await;
+    harness
+}
+
+fn failure_message(projection: &Value) -> String {
+    let mut items = list(projection, "turnItems").iter();
+    let error = items.find(|item| text(item, "type") == Some("error"));
+    let failure = &error.unwrap()["failure"];
+    text(failure, "message").unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn closing_the_service_ends_a_preparation_and_takes_its_worktree_back() {
+    let harness = launched_into_setup(FakeGit::default(), Some("feature")).await;
+    harness.world.ends(harness.launches.close()).await;
+    assert_eq!(*harness.calls.removed_worktrees.lock().unwrap(), [WORKTREE]);
+    assert_eq!(*harness.calls.deleted_branches.lock().unwrap(), ["feature"]);
+    let projection = harness.world.projection(THREAD).await;
+    assert_eq!(projection["runs"][0]["status"], json!("failed"));
+    assert_eq!(projection["thread"].get("worktreePath"), Some(&Value::Null));
+    assert!(failure_message(&projection).contains("Worktree setup cancelled."));
+}
+
+#[tokio::test]
+async fn a_cancel_during_the_rename_deletes_the_branch_under_its_new_name() {
+    let (renaming, allow_rename) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let git = FakeGit {
+        rename_branch: Box::new({
+            let (renaming, allow_rename) = (Arc::clone(&renaming), Arc::clone(&allow_rename));
+            move |input| {
+                let (renaming, allow_rename) = (Arc::clone(&renaming), Arc::clone(&allow_rename));
+                Box::pin(async move {
+                    renaming.notify_one();
+                    allow_rename.notified().await;
+                    Ok(input.new_branch)
+                })
+            }
+        }),
+        ..FakeGit::default()
+    };
+    let harness = launched_into_setup(git, None).await;
+    harness.world.ends(renaming.notified()).await;
+    let cancelled = async {
+        harness.turns().await;
+        // Git still renames, so the clean-up has to wait for the name.
+        assert!(harness.calls.removed_worktrees.lock().unwrap().is_empty());
+        allow_rename.notify_one();
+    };
+    let (cancelled, ()) = futures::future::join(harness.cancel(THREAD), cancelled).await;
+    assert!(cancelled);
+    assert_eq!(
+        *harness.calls.deleted_branches.lock().unwrap(),
+        ["generated-branch"]
+    );
+    assert!(harness.thread(THREAD).await["branch"].is_null());
+}
+
+#[tokio::test]
+async fn a_worktree_that_cannot_be_removed_stays_with_its_thread() {
+    let git = FakeGit {
+        remove_worktree: Box::new(|_, _| fails("The folder is in use.")),
+        ..FakeGit::default()
+    };
+    let harness = launched_into_setup(git, Some("feature")).await;
+    assert!(harness.cancel(THREAD).await);
+    assert!(harness.calls.deleted_branches.lock().unwrap().is_empty());
+    let thread = harness.thread(THREAD).await;
+    assert_eq!(thread["worktreePath"], json!(WORKTREE));
+    assert_eq!(thread["branch"], json!("feature"));
+    assert_eq!(harness.run(THREAD).await["status"], json!("failed"));
+}
+
+#[tokio::test]
+async fn a_worktree_that_git_could_not_finish_is_taken_back() {
+    let harness = Harness::with(Options {
+        git: FakeGit {
+            create_worktree: Box::new(|_, progress| {
+                progress.on_worktree_claimed(WORKTREE);
+                now(Err(CreateWorktreeError::Other("The disk is full.".into())))
+            }),
+            ..FakeGit::default()
+        },
+        ..Options::default()
+    })
+    .await;
+    let launch = worktree_launch(Some("feature"));
+    harness.launch(launch).await.unwrap();
+    harness.settled().await;
+    assert_eq!(*harness.calls.removed_worktrees.lock().unwrap(), [WORKTREE]);
+    assert_eq!(*harness.calls.deleted_branches.lock().unwrap(), ["feature"]);
+    assert!(harness.calls.setups.lock().unwrap().is_empty());
+    let projection = harness.world.projection(THREAD).await;
+    assert_eq!(projection["runs"][0]["status"], json!("failed"));
+    assert!(failure_message(&projection).contains("The disk is full."));
+}
+
+#[tokio::test]
+async fn a_failed_setup_script_keeps_the_worktree_and_a_retry_reuses_it() {
+    let exits = std::sync::Mutex::new(vec![0, 1]);
+    let harness = Harness::with(Options {
+        run_setup: Box::new(move |_| {
+            let exit = exits.lock().unwrap().pop().unwrap();
+            ok(Some(started(false, Some(now(Some(exit))))))
+        }),
+        ..Options::default()
+    })
+    .await;
+    let launch = worktree_launch(Some("feature"));
+    harness.launch(launch).await.unwrap();
+    harness.settled().await;
+    assert_eq!(
+        harness.setup(THREAD).unwrap().phase,
+        WorktreeSetupPhase::Failed
+    );
+    let failed = harness.run(THREAD).await;
+    assert_eq!(failed["status"], json!("failed"));
+    assert_eq!(
+        harness.thread(THREAD).await["worktreePath"],
+        json!(WORKTREE)
+    );
+    assert!(harness.calls.removed_worktrees.lock().unwrap().is_empty());
+
+    let retry = harness.preparation("launch:ending:retry", THREAD, &failed);
+    let retried = harness.launches.retry_preparation(retry);
+    harness.world.ends(retried).await.unwrap();
+    harness.settled().await;
+    assert_eq!(harness.run(THREAD).await["status"], json!("starting"));
+    assert_eq!(harness.calls.created_worktrees.lock().unwrap().len(), 1);
+    assert_eq!(harness.calls.setups.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_cancel_after_the_release_leaves_the_worktree_to_the_agent() {
+    let harness = Harness::with(Options {
+        run_setup: Box::new(|_| ok(Some(started(true, Some(hangs()))))),
+        ..Options::default()
+    })
+    .await;
+    let launch = worktree_launch(Some("feature"));
+    harness.launch(launch).await.unwrap();
+    harness.preparation_settled(THREAD).await;
+    harness.turns().await;
+    assert!(!harness.cancel(THREAD).await);
+    harness.world.ends(harness.launches.close()).await;
+    assert!(harness.calls.removed_worktrees.lock().unwrap().is_empty());
+    assert_eq!(harness.run(THREAD).await["status"], json!("starting"));
+    assert_eq!(
+        harness.thread(THREAD).await["worktreePath"],
+        json!(WORKTREE)
+    );
+}
+
+#[tokio::test]
+async fn a_launch_into_a_project_that_is_missing_or_still_cloned_stores_nothing() {
+    let harness = Harness::new().await;
+    let missing = ThreadLaunchInput {
+        project_id: "gone".to_owned(),
+        ..worktree_launch(None)
+    };
+    *harness.clones.0.lock().unwrap() = None;
+    let missing = harness.launch(missing).await.unwrap_err();
+    *harness.clones.0.lock().unwrap() = Some("The project is still being cloned.");
+    let cloning = harness.launch(worktree_launch(None)).await.unwrap_err();
+    for (failure, cause) in [
+        (missing, "Project not found."),
+        (cloning, "The project is still being cloned."),
+    ] {
+        let ThreadLaunchFailure::Launch(failure) = failure else {
+            panic!("expected ThreadLaunchError, got {failure:?}");
+        };
+        assert_eq!(failure.operation, ThreadLaunchOperation::ResolveProject);
+        assert_eq!(failure.cause.to_string(), cause);
+    }
+    assert_eq!(harness.world.shell(THREAD).await, None);
+    let listed = harness.threads.list_project_threads(Some(PROJECT), true);
+    assert!(listed.await.unwrap().is_empty());
+}
