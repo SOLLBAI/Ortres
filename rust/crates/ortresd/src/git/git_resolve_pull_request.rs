@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! `git.resolvePullRequest`: `ensureGit` of `apps/server/src/git/GitWorkflowService.ts`, then
 //! `resolvePullRequest` of `GitManager.ts`. It only reads, so it may be handed back at any point.
 

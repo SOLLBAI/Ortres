@@ -4,9 +4,11 @@ use crate::agent_assets::rpc::{
     INSTALL_AGENT_SKILL, LIST_AGENT_ASSETS, REMOVE_AGENT_MCP_SERVER, REMOVE_AGENT_SKILL,
     SET_AGENT_MCP_SERVER_ENABLED, UPDATE_AGENT_SKILL,
 };
+use crate::git_resolve_pull_request::{ResolvePullRequestInput, resolve_pull_request};
 use crate::inference::latest_for_thread;
+use crate::layout_command_approval_writes::{ApproveLayoutCommandsInput, approve_layout_commands};
 use crate::list_entries;
-use crate::owned_tables::Caller;
+use crate::owned_tables::{Caller, OwnedTables};
 use crate::preview::port_scanner::rpc as preview_ports;
 use crate::proxy::AppState;
 use crate::source_control::source_control_rpc::{self, SourceControlRpc, SourceControlState};
@@ -76,6 +78,7 @@ const TEAM_WORKSPACE_RELEASE_REQUEST: &str = "teamWorkspace.releaseRequest";
 const TEAM_WORKSPACE_MOVE_TEAM: &str = "teamWorkspace.moveTeam";
 const WORKSPACE_TASK_FOLDER: &str = "workspace.taskFolder";
 const WORKSPACE_LAYOUT_COMMANDS: &str = "workspace.layoutCommands";
+const WORKSPACE_APPROVE_LAYOUT_COMMANDS: &str = "workspace.approveLayoutCommands";
 const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
 const WORKSPACE_SCAN_FOLDERS: &str = "workspace.scanFolders";
 const PROJECTS_WRITE_FILE: &str = "projects.writeFile";
@@ -101,6 +104,7 @@ const VCS_INIT: &str = "vcs.init";
 const VCS_CREATE_WORKTREE: &str = "vcs.createWorktree";
 const VCS_REMOVE_WORKTREE: &str = "vcs.removeWorktree";
 const VCS_PULL: &str = "vcs.pull";
+const GIT_RESOLVE_PULL_REQUEST: &str = "git.resolvePullRequest";
 const VCS_SWITCH_REF: &str = "vcs.switchRef";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
 const LIST_REFS_MAX_LIMIT: u64 = 200;
@@ -224,6 +228,8 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(VCS_SWITCH_REF) => {
                         payload.is_some_and(crate::vcs_write::is_local_switch_ref)
                     }
+                    Some(GIT_RESOLVE_PULL_REQUEST) => payload
+                        .is_some_and(|payload| ResolvePullRequestInput::read(payload).is_some()),
                     Some(ISSUES_LINKED_THREADS) => {
                         payload.is_some_and(crate::linked_threads::is_valid_input)
                     }
@@ -259,6 +265,8 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         .is_some_and(|payload| {
                             crate::task_folder::is_valid_input(payload, "projectId")
                         }),
+                    Some(WORKSPACE_APPROVE_LAYOUT_COMMANDS) => payload
+                        .is_some_and(|payload| ApproveLayoutCommandsInput::read(payload).is_some()),
                     Some(WORKSPACE_SCAN_FOLDERS) => {
                         payload.is_some_and(crate::workspace_scan_folders::is_valid_input)
                     }
@@ -706,6 +714,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | TEAM_WORKSPACE_GET
             | WORKSPACE_TASK_FOLDER
             | WORKSPACE_LAYOUT_COMMANDS
+            | WORKSPACE_APPROVE_LAYOUT_COMMANDS
             | WORKSPACE_LIST_FOLDERS
             | WORKSPACE_SCAN_FOLDERS
             | PROJECTS_WRITE_FILE
@@ -726,6 +735,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | VCS_REMOVE_WORKTREE
             | VCS_PULL
             | VCS_SWITCH_REF
+            | GIT_RESOLVE_PULL_REQUEST
     )
 }
 
@@ -1087,6 +1097,7 @@ pub fn router(
     let router = with_table_writes(Router::new(), &scopes, state);
     let router = with_issues(router, &scopes, state.source_control.as_ref());
     let router = with_repositories(router, &scopes, state.source_control_rpc.as_ref());
+    let router = with_pull_request_lookup(router, &scopes, state.source_control.as_ref());
     let router = with_project_clones(router, &scopes, state.project_clones.as_ref());
     let router = with_devices(router, &scopes, state);
     let router = with_chat_gpt_handoff(router, &scopes);
@@ -2064,6 +2075,25 @@ fn repository_answer(
     .boxed()
 }
 
+fn with_pull_request_lookup(
+    router: Router,
+    scopes: &Arc<Vec<String>>,
+    services: Option<&Arc<SourceControlServices>>,
+) -> Router {
+    let (scopes, services) = (scopes.clone(), services.cloned());
+    router.unary(GIT_RESOLVE_PULL_REQUEST, move |payload, _| {
+        let (scopes, services) = (scopes.clone(), services.clone());
+        async move {
+            require_scope(&scopes, "orchestration:read")?;
+            let services = services.ok_or_else(hand_back)?;
+            services.require_settings()?;
+            let input = ResolvePullRequestInput::read(&payload).ok_or_else(gate)?;
+            resolve_pull_request(&services.vcs, &services.providers, input).await
+        }
+        .boxed()
+    })
+}
+
 fn is_project_clone_method(tag: &str) -> bool {
     crate::project::project_clone_rpc::METHODS
         .iter()
@@ -2221,7 +2251,24 @@ fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppS
             .boxed()
         });
     }
-    router
+    with_layout_approvals(router, scopes, &state.tables)
+}
+
+fn with_layout_approvals(
+    router: Router,
+    scopes: &Arc<Vec<String>>,
+    tables: &Arc<OwnedTables>,
+) -> Router {
+    let (scopes, tables) = (scopes.clone(), tables.clone());
+    router.unary(WORKSPACE_APPROVE_LAYOUT_COMMANDS, move |payload, _| {
+        let (scopes, tables) = (scopes.clone(), tables.clone());
+        async move {
+            require_scope(&scopes, "terminal:operate")?;
+            let input = ApproveLayoutCommandsInput::read(&payload).ok_or_else(gate)?;
+            approve_layout_commands(&tables, input).await
+        }
+        .boxed()
+    })
 }
 
 /// Content search, the review preview, the ACP registry and the agent assets.
@@ -2570,6 +2617,57 @@ mod tests {
             assert!(!is_local(&request(tag, json!({})), &session), "{tag}");
             assert!(may_hand_back(tag), "{tag}");
         }
+    }
+
+    #[test]
+    fn takes_pull_request_lookups_and_layout_approvals_node_would_decode() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |tag: &str, payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+        let approvals =
+            json!([{ "kind": "create", "command": "true" }, { "kind": "remove", "command": null }]);
+        for (tag, valid, refused) in [
+            (
+                GIT_RESOLVE_PULL_REQUEST,
+                json!({ "cwd": "/repo", "reference": "#42" }),
+                json!({ "cwd": "/repo", "reference": " " }),
+            ),
+            (
+                WORKSPACE_APPROVE_LAYOUT_COMMANDS,
+                json!({ "projectId": "p", "approvals": approvals }),
+                json!({ "projectId": "p", "approvals": [{ "kind": "create" }] }),
+            ),
+            (VCS_PULL, json!({ "cwd": " /repo " }), json!({ "cwd": " " })),
+        ] {
+            assert!(is_local(&request(tag, valid), &session), "{tag}");
+            assert!(!is_local(&request(tag, refused), &session), "{tag}");
+            assert!(!is_local(&request(tag, json!({})), &session), "{tag}");
+            assert!(may_hand_back(tag), "{tag}");
+        }
+    }
+
+    /// An approval lets the server run that text, so a session that may only read or steer agents
+    /// cannot give one.
+    #[tokio::test]
+    async fn approving_layout_commands_needs_the_scope_that_runs_terminals() {
+        let answer = |scopes: &[&str]| {
+            let scopes = Arc::new(scopes.iter().map(|scope| (*scope).to_owned()).collect());
+            let router = with_layout_approvals(Router::new(), &scopes, &Arc::default());
+            async move {
+                let mut session = Session::new(Arc::new(router), Vec::new());
+                session.handle_value(&json!({
+                    "_tag": "Request", "id": "1", "tag": WORKSPACE_APPROVE_LAYOUT_COMMANDS,
+                    "headers": [], "payload": { "projectId": "p", "approvals": [] },
+                }));
+                session.next().await.encode()
+            }
+        };
+        let refused = answer(&["orchestration:operate", "filesystem:read"]).await;
+        let error = &refused["exit"]["cause"][0]["error"];
+        assert_eq!(error["_tag"], "EnvironmentAuthorizationError", "{refused}");
+        assert_eq!(error["requiredPermission"], "terminal:operate");
+        // No database is open yet, so Node still answers.
+        let handed_back = answer(&["terminal:operate"]).await;
+        assert_eq!(handed_back["exit"]["cause"][0]["defect"]["_tag"], DEFER_TAG);
     }
 
     #[tokio::test]

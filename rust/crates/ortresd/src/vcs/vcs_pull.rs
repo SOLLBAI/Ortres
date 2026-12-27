@@ -1,7 +1,5 @@
-#![allow(dead_code)]
-
-//! What `vcs_write::pull` still leaves to Node: a `cwd` its decode trims, and a folder without a
-//! repository, which `ensureGitCommand` of `apps/server/src/git/GitWorkflowService.ts` refuses.
+//! The input of `vcs_write::pull` and its refusal of a folder without a repository, which is
+//! `ensureGitCommand` of `apps/server/src/git/GitWorkflowService.ts`.
 
 use ortres_protocol::Failure;
 use ortres_shared::js_text::js_trim;
