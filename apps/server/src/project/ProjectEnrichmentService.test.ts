@@ -7,8 +7,11 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import * as RpcTest from "effect/rpc/RpcTest";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as OrtresdInternal from "../ortresd/OrtresdInternal.ts";
+import * as OrtresdInternalTestkit from "../ortresd/OrtresdInternalTestkit.ts";
 import * as ProjectEnrichment from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
@@ -386,5 +389,49 @@ it.effect("keeps a lookup's identity when another root is invalidated mid-flight
       const expired = yield* service.peek("/widgets");
       assert.equal(expired.repositoryIdentity?.canonicalKey, "example.test/v1/widgets");
     }).pipe(Effect.provide(layer(layerMetadata)));
+  }),
+);
+
+it.effect("tells ortresd which identities to forget", () =>
+  Effect.gen(function* () {
+    const forgotten: Array<ReadonlyArray<string>> = [];
+    const layerOrtresd = Layer.effect(
+      OrtresdInternal.OrtresdInternal,
+      RpcTest.makeClient(OrtresdInternal.OrtresdInternalRpcs, { disableFatalDefects: true }),
+    ).pipe(
+      Layer.provide(
+        OrtresdInternal.OrtresdInternalRpcs.toLayer({
+          ...OrtresdInternalTestkit.tableDeferrals,
+          ...OrtresdInternalTestkit.vcsDeferrals,
+          "internal.projects.forgetRepositoryIdentities": ({ workspaceRoots }) =>
+            Effect.sync(() => {
+              forgotten.push(workspaceRoots);
+              return null;
+            }),
+        }),
+      ),
+    );
+    const layerMetadata = Layer.merge(
+      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+        resolve: (workspaceRoot) => Effect.succeed(identity(workspaceRoot)),
+      }),
+      Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+        invalidate: () => Effect.void,
+        resolvePath: () => Effect.succeed(null),
+      }),
+    );
+
+    yield* Effect.gen(function* () {
+      const service = yield* ProjectEnrichment.ProjectEnrichmentService;
+      yield* service.invalidate(new Set(["/moved", "/target"]));
+      yield* service.refreshRepositoryIdentity("/finished");
+      assert.deepEqual(forgotten, [["/moved", "/target"], ["/finished"]]);
+    }).pipe(
+      Effect.provide(
+        ProjectEnrichment.layerOrtresdProxy.pipe(
+          Layer.provide(Layer.merge(layerMetadata, layerOrtresd)),
+        ),
+      ),
+    );
   }),
 );

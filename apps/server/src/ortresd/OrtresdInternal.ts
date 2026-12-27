@@ -550,6 +550,11 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     success: Schema.NullOr(VcsStatusRemoteResult),
   }),
   Rpc.make("internal.vcs.refreshAfterCheckout", { payload: VcsStatusInput, success: Schema.Null }),
+  /** ortresd resolves repository identities itself; it cannot see when Node finds one outdated. */
+  Rpc.make("internal.projects.forgetRepositoryIdentities", {
+    payload: { workspaceRoots: Schema.Array(Schema.String) },
+    success: Schema.Null,
+  }),
   Rpc.make("internal.lifecycle.publish", {
     payload: ServerLifecycleEventInput,
     success: Schema.Null,

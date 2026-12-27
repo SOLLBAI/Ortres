@@ -98,6 +98,9 @@ pub struct VcsState {
     node: Arc<crate::node_calls::NodeCalls>,
     /// Detailed status: its cache, subscribers and pollers.
     owner: crate::vcs_status::owner::Owner,
+    /// The identities Node reports changes of; unset while Node alone resolves them.
+    repository_identities:
+        OnceLock<Arc<crate::project::repository_identity::RepositoryIdentityResolver>>,
     inner: Mutex<Inner>,
     /// The latest branch revision.
     changed: watch::Sender<u64>,
@@ -111,6 +114,7 @@ impl Default for VcsState {
             status_caches: Default::default(),
             node: Arc::default(),
             owner: Default::default(),
+            repository_identities: OnceLock::new(),
             inner: Mutex::default(),
             changed: watch::Sender::new(0),
         }
@@ -120,6 +124,19 @@ impl Default for VcsState {
 impl VcsState {
     pub fn set_git(&self, git: Option<String>) {
         let _ = self.git.set(git);
+    }
+
+    pub fn set_repository_identities(
+        &self,
+        identities: Arc<crate::project::repository_identity::RepositoryIdentityResolver>,
+    ) {
+        let _ = self.repository_identities.set(identities);
+    }
+
+    pub fn forget_repository_identity(&self, cwd: &str) {
+        if let Some(identities) = self.repository_identities.get() {
+            identities.forget(cwd);
+        }
     }
 
     pub fn set_collation_ported(&self, ported: bool) {

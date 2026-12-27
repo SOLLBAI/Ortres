@@ -6,15 +6,23 @@
 //! `ortres_store::shell_snapshot` (O38).
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
 
+use futures::StreamExt;
 use ortres_store::shell_snapshot::get_shell_snapshot;
 use ortres_store::shell_thread_rows::{ShellLocation, ShellRowOptions};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 
 use crate::older_settled::{self, Query};
+use crate::project::project_enrichment_service::RepositoryIdentityResolver;
 
 const SAVEPOINT: &str = "ortresd_shell_snapshot_rpc";
+/// `enrichProjectShells`' concurrency.
+const IDENTITY_CONCURRENCY: usize = 16;
+/// Longer than git needs on a slow disk, shorter than a user waits for a folder that hangs.
+const IDENTITY_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// One read transaction around `read`, like `sql.withTransaction` in `loadShellSnapshotParts`.
 fn in_read_transaction<T>(connection: &Connection, read: impl FnOnce() -> Option<T>) -> Option<T> {
@@ -53,9 +61,8 @@ pub fn thread_family(connection: &Connection, thread_id: &str) -> Option<Value> 
     }))
 }
 
-/// `getArchivedShellSnapshot`. Node adds each project's `repositoryIdentity` from its in-memory
-/// enrichment cache, which this process cannot see, so any stored project hands the request to
-/// Node; with none the answer is complete.
+/// `getArchivedShellSnapshot` before `add_repository_identities`: every project's
+/// `repositoryIdentity` is still null.
 pub fn archived_shell_snapshot(connection: &Connection) -> Option<Value> {
     let options = ShellRowOptions {
         location: Some(ShellLocation::Archive),
@@ -70,9 +77,6 @@ pub fn archived_shell_snapshot(connection: &Connection) -> Option<Value> {
             older_settled::latest_application_sequence(connection)?,
         ))
     })?;
-    if !projects.is_empty() {
-        return None;
-    }
     let mut answer = Map::new();
     answer.insert(
         "schemaVersion".to_owned(),
@@ -88,6 +92,41 @@ pub fn archived_shell_snapshot(connection: &Connection) -> Option<Value> {
         Value::Array(shells(&snapshot, "archivedThreads")?),
     );
     Some(Value::Object(answer))
+}
+
+/// `enrichProjectShells`. Node answers null for an identity it is still looking up; this waits for
+/// it instead, since the client asks only once. `None` hands the request to Node: there is no
+/// resolver, or a folder took too long. That lookup goes on, so a later request finds it cached.
+pub async fn add_repository_identities(
+    mut answer: Value,
+    resolver: Option<Arc<dyn RepositoryIdentityResolver>>,
+) -> Option<Value> {
+    let projects = answer.get_mut("projects")?.as_array_mut()?;
+    if projects.is_empty() {
+        return Some(answer);
+    }
+    let resolver = resolver?;
+    let roots: Vec<String> = projects
+        .iter()
+        .map(|project| Some(project.get("workspaceRoot")?.as_str()?.to_owned()))
+        .collect::<Option<_>>()?;
+    let lookups = roots.into_iter().map(|root| {
+        let resolver = Arc::clone(&resolver);
+        async move {
+            let lookup = tokio::spawn(async move { resolver.resolve(&root, false).await });
+            tokio::time::timeout(IDENTITY_TIMEOUT, lookup).await.ok()
+        }
+    });
+    let identities: Vec<_> = futures::stream::iter(lookups)
+        .buffered(IDENTITY_CONCURRENCY)
+        .collect()
+        .await;
+    for (project, identity) in projects.iter_mut().zip(identities) {
+        // A failed lookup reads as null, as `availableValue` does.
+        let identity = identity?.ok().and_then(Result::ok).flatten();
+        project["repositoryIdentity"] = identity.unwrap_or(Value::Null);
+    }
+    Some(answer)
 }
 
 /// `getOlderSettledThreads`: `loadOlderSettledThreadsPage`. A listing without thread ids is
@@ -250,15 +289,141 @@ mod tests {
         }
     }
 
-    #[test]
-    fn shell_snapshot_rpcs_archived_hands_back_with_projects() {
-        let connection = open("world");
-        connection
-            .execute(
-                "INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at) VALUES ('project:one', 'One', '/repo', '[]', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
-                [],
-            )
+    const PROJECTS: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/golden/archived_projects"
+    );
+
+    fn git(cwd: &std::path::Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(cwd)
+            .args(args)
+            .envs(git_env())
+            .status()
             .unwrap();
-        assert_eq!(archived_shell_snapshot(&connection), None);
+        assert!(status.success(), "git {args:?}");
+    }
+
+    /// This machine's own git config must not rewrite the remotes.
+    fn git_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+        std::env::vars_os()
+            .filter(|(name, _)| !name.to_string_lossy().to_uppercase().starts_with("GIT_"))
+            .chain([
+                ("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()),
+                ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
+            ])
+            .collect()
+    }
+
+    fn resolver() -> Arc<crate::project::repository_identity::RepositoryIdentityResolver> {
+        use crate::project::repository_identity::{RepositoryIdentityResolverOptions, make};
+        let options = RepositoryIdentityResolverOptions {
+            env: Some(git_env()),
+            ..RepositoryIdentityResolverOptions::default()
+        };
+        Arc::new(make(options).unwrap())
+    }
+
+    /// The repositories of `cases.json`, and the database Node stored for the projects on them.
+    fn project_world() -> (tempfile::TempDir, String, Connection) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = ortres_fs::read_file::node_realpath(&dir.path().to_string_lossy()).unwrap();
+        let read = |name: &str| std::fs::read_to_string(format!("{PROJECTS}/{name}")).unwrap();
+        let cases: Value = serde_json::from_str(&read("cases.json")).unwrap();
+        for repository in cases["repositories"].as_array().unwrap() {
+            let path = std::path::Path::new(&root).join(repository["folder"].as_str().unwrap());
+            std::fs::create_dir(&path).unwrap();
+            for folder in repository["folders"].as_array().into_iter().flatten() {
+                std::fs::create_dir(path.join(folder.as_str().unwrap())).unwrap();
+            }
+            if repository["git"] == false {
+                continue;
+            }
+            git(&path, &["init", "-q"]);
+            for remote in repository["remotes"].as_array().unwrap() {
+                let (name, url) = (remote[0].as_str().unwrap(), remote[1].as_str().unwrap());
+                git(&path, &["remote", "add", name, url]);
+            }
+        }
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(&fixture("schema.sql")).unwrap();
+        connection
+            .execute_batch(&read("world.sql").replace("<repos>", &root))
+            .unwrap();
+        (dir, root, connection)
+    }
+
+    #[tokio::test]
+    async fn shell_snapshot_rpcs_archived_with_projects_matches_node() {
+        let (_dir, root, connection) = project_world();
+        let answer = archived_shell_snapshot(&connection).unwrap();
+        let actual = add_repository_identities(answer, Some(resolver()))
+            .await
+            .unwrap();
+        let escaped = render(&json!(root));
+        let slashed = |text: &str| text.replace("\\\\", "/");
+        let actual =
+            slashed(&render(&actual)).replace(&slashed(escaped.trim_matches('"')), "<repos>");
+        let expected = std::fs::read_to_string(format!("{PROJECTS}/node.json")).unwrap();
+        // Compared as rendered, so that the order of the keys counts too.
+        let expected: Value = serde_json::from_str(&expected).unwrap();
+        assert_eq!(actual, render(&expected));
+    }
+
+    #[tokio::test]
+    async fn shell_snapshot_rpcs_archived_asks_git_again_once_forgotten() {
+        let (_dir, root, connection) = project_world();
+        let resolver = resolver();
+        let origin = async || {
+            let answer = archived_shell_snapshot(&connection).unwrap();
+            let answer = add_repository_identities(answer, Some(resolver.clone()))
+                .await
+                .unwrap();
+            let project = answer["projects"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|project| project["id"] == "github")
+                .unwrap()
+                .clone();
+            (
+                project["repositoryIdentity"]["canonicalKey"].clone(),
+                project["workspaceRoot"].as_str().unwrap().to_owned(),
+            )
+        };
+        let (key, folder) = origin().await;
+        assert_eq!(key, "github.com/example/one");
+        let path = std::path::Path::new(&root).join("github");
+        let moved = "https://github.com/example/two.git";
+        git(&path, &["remote", "set-url", "origin", moved]);
+        assert_eq!(origin().await.0, "github.com/example/one");
+        resolver.forget(&folder);
+        assert_eq!(origin().await.0, "github.com/example/two");
+    }
+
+    struct Hanging;
+
+    impl RepositoryIdentityResolver for Hanging {
+        fn resolve<'a>(
+            &'a self,
+            _workspace_root: &'a str,
+            _refresh: bool,
+        ) -> futures::future::BoxFuture<'a, Result<Option<Value>, String>> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn shell_snapshot_rpcs_archived_hands_back_without_the_identities() {
+        let answer = json!({ "projects": [{ "workspaceRoot": "/repo" }], "threads": [] });
+        assert_eq!(add_repository_identities(answer.clone(), None).await, None);
+        let hanging = Some(Arc::new(Hanging) as Arc<dyn RepositoryIdentityResolver>);
+        assert_eq!(add_repository_identities(answer, hanging).await, None);
+        let empty = json!({ "projects": [], "threads": [] });
+        assert_eq!(
+            add_repository_identities(empty.clone(), None).await,
+            Some(empty)
+        );
     }
 }

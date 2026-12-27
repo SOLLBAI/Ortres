@@ -397,6 +397,12 @@ impl<K: Clone + Eq + Hash, V: Clone> Cache<K, V> {
             .clone()
     }
 
+    /// The value found last, even if it has expired.
+    fn last(&self, key: &K) -> Option<V> {
+        let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        entries.get(key)?.get()?.0.clone()
+    }
+
     fn invalidate(&self, key: &K) {
         self.entries
             .lock()
@@ -465,6 +471,15 @@ impl RepositoryIdentityResolver {
                 }
             })
             .await
+    }
+
+    /// Drops what is cached for `cwd`, so the next `resolve` asks git again.
+    pub fn forget(&self, cwd: &str) {
+        let cwd = cwd.to_string();
+        if let Some(cache_key) = self.repository_root_cache.last(&cwd) {
+            self.repository_identity_cache.invalidate(&cache_key);
+        }
+        self.repository_root_cache.invalidate(&cwd);
     }
 
     async fn run_git(&self, args: Vec<String>) -> Option<ProcessOutput> {

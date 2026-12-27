@@ -12,6 +12,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 
+import * as OrtresdInternal from "../ortresd/OrtresdInternal.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
@@ -365,3 +366,43 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
 });
 
 export const layer = Layer.effect(ProjectEnrichmentService, make());
+
+/** Behind ortresd, which caches repository identities of its own: it forgets them when this does. */
+export const layerOrtresdProxy = Layer.effect(
+  ProjectEnrichmentService,
+  Effect.gen(function* () {
+    const ortresd = yield* OrtresdInternal.OrtresdInternal;
+    const local = yield* make();
+    const forget = (workspaceRoots: ReadonlyArray<string>) =>
+      ortresd["internal.projects.forgetRepositoryIdentities"]({ workspaceRoots }).pipe(
+        Effect.ignoreCause({ log: true }),
+      );
+    return ProjectEnrichmentService.of({
+      ...local,
+      invalidate: Effect.fn("ProjectEnrichmentService.invalidateWithOrtresd")(
+        function* (workspaceRoots) {
+          const roots = [...workspaceRoots];
+          yield* local.invalidate(roots);
+          yield* forget(roots);
+        },
+      ),
+      refreshRepositoryIdentity: Effect.fn("ProjectEnrichmentService.refreshWithOrtresd")(
+        function* (workspaceRoot) {
+          yield* local.refreshRepositoryIdentity(workspaceRoot);
+          yield* forget([workspaceRoot]);
+        },
+      ),
+    });
+  }),
+);
+
+/** `layerOrtresdProxy` when ortresd started this server, `layer` otherwise. */
+export const layerFromEnvironment = Layer.unwrap(
+  Effect.map(
+    OrtresdInternal.OrtresdInternalConfig,
+    Option.match({
+      onNone: () => layer,
+      onSome: () => layerOrtresdProxy.pipe(Layer.provide(OrtresdInternal.layerFromConfig)),
+    }),
+  ),
+);

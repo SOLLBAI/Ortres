@@ -1,0 +1,108 @@
+{
+  "published": [
+    {
+      "version": 1,
+      "type": "legacyThreadMigration",
+      "payload": {
+        "status": "running",
+        "totalThreadCount": 2
+      }
+    },
+    {
+      "version": 1,
+      "type": "welcome",
+      "payload": {
+        "cwd": "<server>"
+      }
+    },
+    {
+      "version": 1,
+      "type": "legacyThreadMigration",
+      "payload": {
+        "status": "complete",
+        "totalThreadCount": 2
+      }
+    }
+  ],
+  "early": [
+    [
+      {
+        "version": 1,
+        "sequence": 1,
+        "type": "welcome",
+        "payload": {
+          "cwd": "<server>"
+        }
+      },
+      {
+        "version": 1,
+        "sequence": 2,
+        "type": "ready",
+        "payload": {
+          "cwd": "<server>"
+        }
+      }
+    ],
+    [
+      {
+        "version": 1,
+        "sequence": 3,
+        "type": "legacyThreadMigration",
+        "payload": {
+          "status": "running",
+          "totalThreadCount": 2
+        }
+      }
+    ],
+    [
+      {
+        "version": 1,
+        "sequence": 4,
+        "type": "welcome",
+        "payload": {
+          "cwd": "<server>"
+        }
+      }
+    ],
+    [
+      {
+        "version": 1,
+        "sequence": 5,
+        "type": "legacyThreadMigration",
+        "payload": {
+          "status": "complete",
+          "totalThreadCount": 2
+        }
+      }
+    ]
+  ],
+  "late": [
+    [
+      {
+        "version": 1,
+        "sequence": 2,
+        "type": "ready",
+        "payload": {
+          "cwd": "<server>"
+        }
+      },
+      {
+        "version": 1,
+        "sequence": 4,
+        "type": "welcome",
+        "payload": {
+          "cwd": "<server>"
+        }
+      },
+      {
+        "version": 1,
+        "sequence": 5,
+        "type": "legacyThreadMigration",
+        "payload": {
+          "status": "complete",
+          "totalThreadCount": 2
+        }
+      }
+    ]
+  ]
+}

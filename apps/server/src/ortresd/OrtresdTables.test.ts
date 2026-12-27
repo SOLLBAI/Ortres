@@ -64,6 +64,7 @@ const layerWith = (overrides: Partial<Client> = {}) =>
             "internal.vcs.refreshLocalStatus": () => Effect.die(deferral),
             "internal.vcs.refreshPullRequestStatus": () => Effect.die(deferral),
             "internal.vcs.refreshAfterCheckout": () => Effect.die(deferral),
+            "internal.projects.forgetRepositoryIdentities": () => Effect.succeed(null),
             "internal.lifecycle.publish": () => Effect.succeed(null),
             "internal.vcs.nodeRequests": () => Stream.never,
             "internal.vcs.answer": () => Effect.succeed(null),
