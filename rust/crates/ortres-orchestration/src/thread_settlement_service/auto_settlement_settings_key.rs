@@ -188,7 +188,7 @@ impl Settlement {
         let services = &self.services;
         // A thread that is not a candidate now (still running) must not keep a merged PR's quiet
         // entry.
-        if merged_pull_request.is_some() && thread_id.is_some() {
+        if merged_pull_request.is_some() {
             self.pause_quiet_reads();
         }
         let settings = services.settings.get_settings().await?;
