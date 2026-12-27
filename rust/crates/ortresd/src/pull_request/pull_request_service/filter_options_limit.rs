@@ -312,7 +312,7 @@ pub fn selector_identity(identity: &RepositoryIdentity) -> RepositorySelectorIde
     }
 }
 
-fn host_identity(identity: &RepositoryIdentity) -> ChangeRequestHostIdentity {
+pub fn host_identity(identity: &RepositoryIdentity) -> ChangeRequestHostIdentity {
     ChangeRequestHostIdentity {
         canonical_key: Some(identity.canonical_key.clone()).filter(|key| !key.is_empty()),
         locator: Some(ChangeRequestHostLocator {

@@ -14,10 +14,11 @@ use serde_json::{Value, json};
 use super::inputs::PullRequestSyncServices;
 use super::native_stack_key_of::SweepScope;
 use super::shell_commands::ShellCommands;
-use super::support::{Failure, caught, fork_parked, is_terminal_run_status, link_key_of};
+use super::support::{Failure, caught, fork_parked, link_key_of};
 use crate::orchestrator::helpers::{list, spread, text};
 use crate::orchestrator::reactions::thread_reactions::ThreadReactions;
 use crate::orchestrator::scope::{self, Scope, ScopeRef};
+use crate::thread_management_service::is_terminal_run_status;
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 

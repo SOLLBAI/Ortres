@@ -115,11 +115,3 @@ pub(crate) fn link_key_source(link: &Value) -> ThreadPullRequestKeySource {
         ..ThreadPullRequestKeySource::from(link)
     }
 }
-
-/// `isTerminalRunStatus`.
-pub(crate) fn is_terminal_run_status(status: &str) -> bool {
-    matches!(
-        status,
-        "completed" | "interrupted" | "failed" | "cancelled" | "rolled_back"
-    )
-}

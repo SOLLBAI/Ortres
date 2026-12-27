@@ -21,9 +21,8 @@ use crate::orchestrator::helpers::{list, text};
 use crate::orchestrator::scope::{self, Scope, ScopeRef};
 use crate::provider_commit_batch::BoxError;
 use crate::pull_request_sync_reactor::QUIET_SYNC_INTERVAL_MS;
-use crate::pull_request_sync_reactor::support::{
-    Failure, caught, fork_parked, is_terminal_run_status,
-};
+use crate::pull_request_sync_reactor::support::{Failure, caught, fork_parked};
+use crate::thread_management_service::is_terminal_run_status;
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 const THREAD_SWEEP_SLOTS: usize = 8;
