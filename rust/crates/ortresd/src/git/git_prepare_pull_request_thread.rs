@@ -35,8 +35,8 @@ use crate::nested_defect::{caused_by, defect};
 use crate::pull_request::pull_request_review_guide_service::change_request_head_ref;
 use crate::server_source_control_host::SourceControlGitRemoteBranch;
 use crate::server_source_control_provider::{
-    ChangeRequest, ChangeRequestState, CheckoutChangeRequestInput, GetChangeRequestInput,
-    GetRepositoryCloneUrlsInput, SourceControlProviderError,
+    ChangeRequest, CheckoutChangeRequestInput, GetChangeRequestInput, GetRepositoryCloneUrlsInput,
+    SourceControlProviderError,
 };
 use crate::source_control::server_source_control_host::git::HostGit;
 use crate::source_control::source_control_provider_registry::SourceControlProviderRegistry;
@@ -428,8 +428,7 @@ impl Request {
         };
         // Only an open pull request of the primary remote's own repository: a host can resolve a
         // number from another one, and a closed one's branch may have moved on.
-        if self.pull_request.is_cross_repository == Some(true)
-            || self.pull_request.state != ChangeRequestState::Open
+        if self.pull_request.is_cross_repository == Some(true) || self.pull_request.state != "open"
         {
             return Err(cause);
         }
@@ -521,7 +520,7 @@ impl Request {
                 status.exit_code,
                 &status.stdout,
                 &status.stderr,
-                Some("Git status failed.".to_owned()),
+                Some("Git status failed."),
             ));
         }
         let (mut branch, mut upstream) = (None, None);
