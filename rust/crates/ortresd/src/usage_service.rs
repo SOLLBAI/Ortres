@@ -1668,8 +1668,9 @@ mod tests {
         assert_eq!(part.sources.len(), 1);
         assert_eq!(part.sources[0]["status"], "missing");
         assert_eq!(part.pricing["status"], "unavailable");
-        // physicalSourceId needs the desktop host scope.
-        assert!(scan_with(&utc, Some("scope"), dir).is_none());
+        // A desktop host scope is answered too.
+        let scoped = scan_with(&utc, Some("scope"), dir).unwrap();
+        assert_eq!(scoped.sources.len(), 1);
         // A zone whose rules differ between jiff and Node's ICU.
         assert!(scan_with(&days("Asia/Tehran", "2026-08-01", "2026-08-01"), None, dir).is_none());
         // Window errors stay with usage_summary::window_error.

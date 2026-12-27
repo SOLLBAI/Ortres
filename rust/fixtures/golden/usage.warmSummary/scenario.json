@@ -40,7 +40,7 @@
       "write": {
         "claude/projects/proj/a.jsonl": "{\"type\":\"assistant\",\"timestamp\":\"2026-08-01T10:00:00.000Z\",\"requestId\":\"req_1\",\"sessionId\":\"session-a\",\"message\":{\"id\":\"msg_1\",\"model\":\"claude-fable-5\",\"usage\":{\"input_tokens\":2,\"output_tokens\":3}}}\n",
         "claude/projects/proj/b.jsonl": "{\"type\":\"assistant\",\"timestamp\":\"2026-08-02T10:00:00.000Z\",\"requestId\":\"req_2\",\"sessionId\":\"session-b\",\"message\":{\"id\":\"msg_2\",\"model\":\"claude-fable-5\",\"usage\":{\"input_tokens\":5,\"output_tokens\":7}}}\n",
-        "home/.codex/sessions/2026/08/01/rollout-x.jsonl": "{\"type\":\"session_meta\",\"payload\":{\"id\":\"cx\"}}\n{\"type\":\"turn_context\",\"payload\":{\"model\":\"gpt-6-astra\"}}\n{\"type\":\"event_msg\",\"timestamp\":\"2026-08-01T11:00:00Z\",\"payload\":{\"type\":\"token_count\",\"info\":{\"last_token_usage\":{\"input_tokens\":10,\"output_tokens\":17}}}}\n"
+        "home/.codex/sessions/2026/08/01/rollout-x.jsonl": "{\"type\":\"session_meta\",\"payload\":{\"id\":\"cx\"}}\n{\"type\":\"turn_context\",\"payload\":{\"model\":\"gpt-6-astra\"}}\n{\"type\":\"event_msg\",\"timestamp\":\"2026-08-01T11:00:00.000Z\",\"payload\":{\"type\":\"token_count\",\"info\":{\"last_token_usage\":{\"input_tokens\":10,\"output_tokens\":17}}}}\n"
       },
       "input": {
         "timeZone": "UTC",
@@ -60,7 +60,7 @@
       "name": "grown-and-new",
       "append": {
         "claude/projects/proj/a.jsonl": "{\"type\":\"assistant\",\"timestamp\":\"2026-08-03T10:00:00.000Z\",\"requestId\":\"req_3\",\"sessionId\":\"session-a\",\"message\":{\"id\":\"msg_3\",\"model\":\"claude-fable-5\",\"usage\":{\"input_tokens\":11,\"output_tokens\":13}}}\n",
-        "home/.codex/sessions/2026/08/01/rollout-x.jsonl": "{\"type\":\"event_msg\",\"timestamp\":\"2026-08-03T11:00:00Z\",\"payload\":{\"type\":\"token_count\",\"info\":{\"last_token_usage\":{\"input_tokens\":20,\"output_tokens\":23}}}}\n"
+        "home/.codex/sessions/2026/08/01/rollout-x.jsonl": "{\"type\":\"event_msg\",\"timestamp\":\"2026-08-03T11:00:00.000Z\",\"payload\":{\"type\":\"token_count\",\"info\":{\"last_token_usage\":{\"input_tokens\":20,\"output_tokens\":23}}}}\n"
       },
       "write": {
         "claude/projects/proj/c.jsonl": "{\"type\":\"assistant\",\"timestamp\":\"2026-08-03T12:00:00.000Z\",\"requestId\":\"req_4\",\"sessionId\":\"session-c\",\"message\":{\"id\":\"msg_4\",\"model\":\"claude-fable-5\",\"usage\":{\"input_tokens\":17,\"output_tokens\":19}}}\n"
