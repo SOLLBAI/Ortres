@@ -212,6 +212,7 @@ impl DayFormatter {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
@@ -360,6 +361,32 @@ mod tests {
                 is_valid_input(&payload) && window_error(&payload).is_some(),
                 expected.is_some(),
                 "{fields}"
+            );
+        }
+    }
+
+    /// The errors a running Node server answered (`rust/fixtures/golden/server.getUsageSummary`).
+    /// Whole summaries are compared by `usage_service::tests::full_summary_matches_node`.
+    #[test]
+    fn usage_summary_answers_every_recorded_case_like_node() {
+        let cases: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../fixtures/golden/server.getUsageSummary/cases.json"
+        ))
+        .expect("cases");
+        let node: Vec<Value> =
+            include_str!("../../../fixtures/golden/server.getUsageSummary/node.ndjson")
+                .lines()
+                .map(|line| serde_json::from_str(line).expect("golden line"))
+                .collect();
+        assert_eq!(cases.len(), node.len());
+        for (case, expected) in cases.iter().zip(node) {
+            let payload = &case["payload"];
+            assert!(is_valid_input(payload), "{}", case["name"]);
+            assert_eq!(
+                window_error(payload).as_ref(),
+                Some(&expected["exit"]["err"]["reasons"][0]["error"]),
+                "{}",
+                case["name"]
             );
         }
     }
