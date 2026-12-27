@@ -635,6 +635,8 @@ impl HostGit {
         branch: &str,
         start_point: &str,
     ) -> Result<(), Value> {
+        // A new branch's tracking is written to the shared config.
+        let _guard = self.shared_config("GitVcsDriver.createBranch", cwd).await?;
         self.still_held("GitVcsDriver.createBranch", cwd).await?;
         crate::git_branch_run::create_branch(&self.git, cwd, branch, start_point)
             .await
@@ -676,6 +678,7 @@ impl HostGit {
         let target = format!("{}/{}", input.remote_name, input.remote_branch);
         const OPERATION: &str = "GitVcsDriver.fetchRemoteBranch.materialize";
         if self.run(exists).await?.exit_code != Some(0) {
+            let _guard = self.shared_config(OPERATION, cwd).await?;
             self.still_held(OPERATION, cwd).await?;
             return crate::git_branch_run::create_branch_at(
                 &self.git,
