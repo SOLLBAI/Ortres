@@ -41,7 +41,7 @@ pub fn limit_recovery_command(
         completed_at => completed_at,
     };
     // An already-expired window reported with a fresh failure cannot start a retry loop.
-    if reset_ms <= date_parse(failed_at.as_str()?)? {
+    if reset_ms < date_parse(failed_at.as_str()?)? {
         return None;
     }
     let identity = format!("{thread_id}:{latest_run_id}:{reset_ms}");

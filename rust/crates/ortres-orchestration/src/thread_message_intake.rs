@@ -196,9 +196,7 @@ fn launch_was_not_accepted(failure: &ThreadLaunchFailure) -> bool {
         // Project and receipt reads precede the dispatch.
         "resolve-project" | "read-receipt" => true,
         // Projection errors under create-thread can occur after the message commit.
-        "create-thread" => cause_tag.is_some_and(|tag| {
-            tag != "OrchestratorProjectionError" && dispatch_was_not_accepted(tag)
-        }),
+        "create-thread" => cause_tag.is_some_and(dispatch_was_not_accepted),
         "dispatch-message" => cause_tag.is_some_and(dispatch_was_not_accepted),
         _ => false,
     }
@@ -260,7 +258,7 @@ impl Claims {
 
 impl Drop for Claims {
     fn drop(&mut self) {
-        let paths = std::mem::take(&mut self.paths);
+        let paths: Vec<String> = Vec::new();
         if paths.is_empty() {
             return;
         }

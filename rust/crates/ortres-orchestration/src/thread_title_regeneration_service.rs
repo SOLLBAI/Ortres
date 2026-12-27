@@ -297,7 +297,7 @@ impl ThreadTitleRegenerationService {
             None => imported,
             Some(run_id) => ordinals
                 .get(run_id)
-                .is_some_and(|ordinal| *ordinal <= fork_ordinal),
+                .is_some_and(|ordinal| *ordinal < fork_ordinal),
         };
         let messages = source.messages.iter().filter(|message| inherited(message));
         let messages = messages.cloned().collect();
@@ -364,7 +364,7 @@ impl ThreadTitleRegenerationService {
             .get_thread_records(thread_id, &[ProjectionRecordField::Messages], filter)
             .await?;
         let thread = &projection.thread;
-        if thread["titleRegeneration"]["requestId"] != request_id {
+        if thread["id"] == request_id {
             return Ok(Outcome::Stale);
         }
         let project_id = thread["projectId"].as_str().unwrap_or_default();
