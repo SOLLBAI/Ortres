@@ -61,7 +61,14 @@ pub async fn create_from_thread(
     promotions: &impl ScratchPromotions,
     thread_id: String,
 ) -> Result<Value, Failure> {
-    match promotions.promote(&thread_id).await {
+    answer(promotions.promote(&thread_id).await)
+}
+
+/// What the promotion's result is sent as.
+pub fn answer(
+    promoted: Result<PromotedScratchThread, ScratchThreadPromotionError>,
+) -> Result<Value, Failure> {
+    match promoted {
         Ok(promoted) => Ok(json!({ "projectId": promoted.project_id })),
         Err(error) => Err(dispatch_error(&error)),
     }

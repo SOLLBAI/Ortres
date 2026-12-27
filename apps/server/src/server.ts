@@ -169,6 +169,7 @@ import * as OrtresdAcpSessions from "./ortresd/OrtresdAcpSessions.ts";
 import * as OrtresdBackgroundPolicy from "./ortresd/OrtresdBackgroundPolicy.ts";
 import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
 import * as OrtresdDevices from "./ortresd/OrtresdDevices.ts";
+import * as OrtresdDispatch from "./ortresd/OrtresdDispatch.ts";
 import * as OrtresdInstallation from "./ortresd/OrtresdInstallation.ts";
 import * as OrtresdLocalEngines from "./ortresd/OrtresdLocalEngines.ts";
 import * as OrtresdPortDiscovery from "./ortresd/OrtresdPortDiscovery.ts";
@@ -649,6 +650,8 @@ const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(OrtresdTerminals.layer),
   // Empty until `OrtresdProjectClones.layerRegister`, next to the runtime, fills it.
   Layer.provideMerge(OrtresdProjectClones.layer),
+  // Empty until `OrtresdDispatch.layerRegister`, next to the runtime, fills it.
+  Layer.provideMerge(OrtresdDispatch.layer),
   Layer.provideMerge(
     VcsStatusBroadcaster.layerFromEnvironment.pipe(
       Layer.provide(layerGitWorkflow),
@@ -891,6 +894,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   OrtresdAcpRegistry.layerRegister,
   // Gives ortresd the project work around its clones and publishes.
   OrtresdProjectClones.layerRegister,
+  // Gives ortresd the commands it has this server dispatch.
+  OrtresdDispatch.layerRegister,
   // Gives ortresd the settings and the live inference server registry.
   OrtresdLocalEngines.layerRegister,
   // Gives ortresd the restore of a thread's missing worktree, for the terminals it opens.
