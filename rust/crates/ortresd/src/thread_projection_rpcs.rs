@@ -64,7 +64,7 @@ fn thread_not_found_error(thread_id: &str, missing: &str) -> Value {
     })
 }
 
-fn pending_legacy_transcript(connection: &Connection, thread_id: &str) -> Option<bool> {
+pub(crate) fn pending_legacy_transcript(connection: &Connection, thread_id: &str) -> Option<bool> {
     let mut statement = connection
         .prepare(
             "SELECT 1 FROM orchestration_v2_legacy_imports

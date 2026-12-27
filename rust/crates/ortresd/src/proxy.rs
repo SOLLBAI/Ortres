@@ -56,6 +56,10 @@ pub struct AppState {
     pub background: Arc<crate::background::background_policy::live_policy::LivePolicy>,
     /// What `/api/assets` and `assets.createUrl` share; `None` leaves both with Node.
     pub assets: Option<Arc<crate::assets::asset_access::AssetAccess>>,
+    /// The folders of No project threads and named projects, while Node dispatches for them.
+    pub project_folders: Arc<crate::project::node_projects::NodeProjectFolders>,
+    /// The caches of in-thread find.
+    pub thread_search: Arc<crate::stored_thread_search::StoredThreadSearch>,
 }
 
 pub async fn handle(
