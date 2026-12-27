@@ -137,11 +137,11 @@ pub async fn list_due_tasks(sql: &SqlClient, now: i64) -> Result<Vec<ScheduledTa
                 tasks.push(task);
             }
             Ok(_) => tracing::warn!(
-                task_id = row.task_id(),
+                task_id = row.text("task_id"),
                 "Skipping schedule task row with invalid next_run_at"
             ),
             Err(cause) => tracing::warn!(
-                task_id = row.task_id(),
+                task_id = row.text("task_id"),
                 %cause,
                 "Skipping undecodable schedule task row"
             ),

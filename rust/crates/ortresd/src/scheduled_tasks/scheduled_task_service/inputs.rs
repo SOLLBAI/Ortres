@@ -77,7 +77,7 @@ pub struct ThreadServices {
 }
 
 /// A refusal the orchestrator words for people is shown as worded.
-fn send_failure(failure: ThreadManagementFailure) -> SendFailure {
+pub(super) fn send_failure(failure: ThreadManagementFailure) -> SendFailure {
     if failure.tag() == "ThreadManagementThreadNotFoundError" {
         return SendFailure::ThreadNotFound(failure.to_string());
     }

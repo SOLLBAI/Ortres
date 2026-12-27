@@ -46,7 +46,7 @@ pub struct Row {
 }
 
 impl Row {
-    fn text(&self, column: &str) -> Option<&str> {
+    pub(super) fn text(&self, column: &str) -> Option<&str> {
         self.cells.get(column)?.as_str()
     }
 
