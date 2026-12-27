@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use serde_json::Value;
 
 use crate::composer_context_legacy::upgrade_legacy_context_message::sanitize_composer_context_label;
 use crate::js_text::js_trim;
@@ -136,9 +137,62 @@ pub fn restore_attachment_only_bootstrap_prompt(text: &str, has_attachments: boo
     }
 }
 
+/// `remapComposerContextAttachments`: `before` and `after` are the same attachments, by position,
+/// and `context` is an `OrchestrationMessageContext`.
+pub fn remap_composer_context_attachments(
+    context: &Value,
+    before: &[Value],
+    after: &[Value],
+) -> Value {
+    let mut context = context.clone();
+    let records = context.get_mut("records").and_then(Value::as_array_mut);
+    for record in records.into_iter().flatten() {
+        if record["kind"] != "image" && record["kind"] != "file" {
+            continue;
+        }
+        let Some(attachment_id) = record.get_mut("attachmentId") else {
+            continue;
+        };
+        // `new Map(entries)`: a later attachment with the same id wins.
+        let renamed = before
+            .iter()
+            .zip(after)
+            .rfind(|(old, _)| old.get("id") == Some(&*attachment_id));
+        if let Some(id) = renamed.and_then(|(_, new)| new.get("id")) {
+            *attachment_id = id.clone();
+        }
+    }
+    context
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn records_of_files_follow_them_to_their_new_ids() {
+        let ids = |ids: [&str; 2]| ids.map(|id| json!({ "id": id }));
+        let record = |kind: &str, id: &str| json!({"kind": kind, "attachmentId": id});
+        let context = |records: Value| json!({"version": 1, "records": records});
+        let before = context(json!([
+            record("image", "a"),
+            record("file", "b"),
+            record("file", "elsewhere"),
+            record("thread", "a"),
+            {"kind": "image"},
+        ]));
+        let after = context(json!([
+            record("image", "x"),
+            record("file", "y"),
+            record("file", "elsewhere"),
+            record("thread", "a"),
+            {"kind": "image"},
+        ]));
+        let remapped =
+            remap_composer_context_attachments(&before, &ids(["a", "b"]), &ids(["x", "y"]));
+        assert_eq!(remapped, after);
+    }
 
     #[test]
     fn scopes_ids_by_kind_and_shortens_those_a_link_cannot_hold() {

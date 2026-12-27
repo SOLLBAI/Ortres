@@ -196,7 +196,7 @@ pub fn read_sign_in_complete(payload: &Value) -> Option<ProviderMcpSignInComplet
 }
 
 /// `Schema.Defect` of a request's cause: names, messages and what caused them.
-fn cause_defect(error: &(dyn Error + 'static)) -> Value {
+pub(crate) fn cause_defect(error: &(dyn Error + 'static)) -> Value {
     if let Some(error) = error.downcast_ref::<ProviderAdapterV2Error>() {
         let mut link =
             serde_json::to_value(error).unwrap_or_else(|_| json!({ "_tag": error.tag() }));
