@@ -16,6 +16,7 @@ use tokio::sync::oneshot;
 
 use super::super::codex_installation::{is_running, lock};
 use super::super::provider_compatibility::CompatibilityAdvisory;
+use super::super::runtime_hold::HeldRuntime;
 use super::existing::is_present;
 use super::invalid_record::real_path;
 use super::{
@@ -147,12 +148,16 @@ impl AntigravityInstallation {
         let protected_binary_paths = protected_binary_paths.to_vec();
         let (reply, removed) = oneshot::channel();
         tokio::spawn(async move {
+            let Some(held) = installation.hold().await else {
+                let _ = reply.send(Err(installation_error("remove", NOT_REMOVED, None)));
+                return;
+            };
             let _permit = installation.gate.lock().await;
             if reply.is_closed() {
                 return;
             }
             let result = installation
-                .remove_managed(&protected_binary_paths)
+                .remove_managed(&protected_binary_paths, &held)
                 .await
                 .map_err(wrap_failure("remove", NOT_REMOVED));
             // A caller that went away needs no answer.
@@ -163,8 +168,12 @@ impl AntigravityInstallation {
             .unwrap_or_else(|_| Err(installation_error("remove", NOT_REMOVED, None)))
     }
 
-    async fn remove_managed(&self, protected_binary_paths: &[String]) -> anyhow::Result<()> {
-        if is_running(&self.state()) || !lock(&self.leases).is_empty() {
+    async fn remove_managed(
+        &self,
+        protected_binary_paths: &[String],
+        held: &HeldRuntime,
+    ) -> anyhow::Result<()> {
+        if is_running(&self.state()) || !lock(&self.leases).is_empty() || held.has_leases() {
             return Err(installation_error(
                 "remove",
                 "Stop Antigravity sessions and sign-in flows before removing its managed runtime.",
@@ -173,7 +182,7 @@ impl AntigravityInstallation {
             .into());
         }
         if is_present(&self.managed_directory)? {
-            let removal = self.remove_unless_protected(protected_binary_paths);
+            let removal = self.remove_unless_protected(protected_binary_paths, held);
             self.with_managed_lock("remove", removal).await??;
         }
         self.state.send_modify(|state| {
@@ -190,6 +199,7 @@ impl AntigravityInstallation {
     async fn remove_unless_protected(
         &self,
         protected_binary_paths: &[String],
+        held: &HeldRuntime,
     ) -> anyhow::Result<()> {
         if !is_symlink(&self.managed_directory)
             && let Ok(managed) = real_path(&self.managed_directory)
@@ -203,6 +213,9 @@ impl AntigravityInstallation {
                 None,
             )
             .into());
+        }
+        if !held.is_held() {
+            return Err(installation_error("remove", NOT_REMOVED, None).into());
         }
         // Never follows a link: a linked root goes, and what it leads to stays.
         self.remove_release_directory(&self.managed_directory)

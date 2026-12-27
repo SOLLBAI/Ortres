@@ -3,6 +3,7 @@
 //! Port of `apps/server/src/provider/AntigravityInstallation.ts` lines 455–917: resolving and
 //! leasing an executable, starting a runtime to validate it, and pruning old releases.
 
+use super::super::runtime_hold::HeldRuntime;
 use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -576,7 +577,10 @@ impl AntigravityInstallation {
 
     /// `pruneInactiveReleasesBody`. Each update lands in its own directory. Best effort: a busy
     /// gate means a session is resolving, so the next start or update finishes the cleanup.
-    pub(crate) async fn prune_inactive_releases_body(&self) -> anyhow::Result<()> {
+    pub(crate) async fn prune_inactive_releases_body(
+        &self,
+        held: &HeldRuntime,
+    ) -> anyhow::Result<()> {
         if self.has_symlinked_managed_root() {
             return Ok(());
         }
@@ -589,7 +593,9 @@ impl AntigravityInstallation {
                 continue;
             }
             let directory = self.versions_directory.join(&name);
-            if lock(&self.leases).contains_key(directory.to_string_lossy().as_ref()) {
+            if lock(&self.leases).contains_key(directory.to_string_lossy().as_ref())
+                || !held.may_remove(&directory)
+            {
                 continue;
             }
             if let Err(error) = self.remove_release_directory(&directory).await {
@@ -601,6 +607,9 @@ impl AntigravityInstallation {
 
     /// `pruneInactiveReleases`.
     pub(crate) async fn prune_inactive_releases(&self) {
+        let Some(held) = self.hold().await else {
+            return;
+        };
         let Ok(_permit) = self.gate.try_lock() else {
             return;
         };
@@ -608,7 +617,7 @@ impl AntigravityInstallation {
             return;
         }
         let pruned = self
-            .with_managed_lock("activate", self.prune_inactive_releases_body())
+            .with_managed_lock("activate", self.prune_inactive_releases_body(&held))
             .await
             .unwrap_or_else(|error| Err(error.into()));
         if let Err(error) = pruned {

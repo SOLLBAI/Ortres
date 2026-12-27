@@ -10,12 +10,16 @@ use std::time::UNIX_EPOCH;
 use ortres_shared::semver::compare_semver_versions;
 
 use super::super::managed_release::select_managed_release;
+use super::super::runtime_hold::HeldRuntime;
 use super::header::{is_inside, real_path};
 use super::{
     ActiveRelease, CodexInstallation, CodexInstallationError, CodexInstallationOptions,
     CodexInstallationServices, CodexSource, ProviderInstallPhase, ProviderInstallState,
     RunningInstall, STAGING_STALE_AFTER_MS, installation_error, is_running, lock, wrap_failure,
 };
+
+const NOT_REMOVED: &str =
+    "Could not remove the managed Codex runtime. Check for open processes and try again.";
 
 /// `makeCodexInstallation`, which `CodexInstallation.layer` provides.
 pub async fn make_codex_installation(
@@ -34,8 +38,10 @@ pub async fn make_codex_installation(
     }
     // A startup install prunes when it activates; pruning now could delete the release it is
     // verifying.
-    if !is_running(&installation.state()) {
-        installation.prune_inactive_releases();
+    if !is_running(&installation.state())
+        && let Some(held) = installation.hold().await
+    {
+        installation.prune_inactive_releases(&held);
     }
     installation
 }
@@ -189,18 +195,26 @@ impl CodexInstallation {
         &self,
         protected_binary_paths: &[String],
     ) -> Result<(), CodexInstallationError> {
-        let _permit = self.gate.lock().await;
-        self.remove_managed(protected_binary_paths)
-            .map_err(wrap_failure(
-                "remove",
-                "Could not remove the managed Codex runtime. Check for open processes and try again.",
-            ))?;
+        // Node's hold comes before the gate, and ends before a local Codex is probed.
+        let held = self
+            .hold()
+            .await
+            .ok_or_else(|| installation_error("remove", NOT_REMOVED))?;
+        let permit = self.gate.lock().await;
+        self.remove_managed(protected_binary_paths, &held)
+            .map_err(wrap_failure("remove", NOT_REMOVED))?;
+        drop(held);
         self.reuse_local().await;
+        drop(permit);
         Ok(())
     }
 
-    fn remove_managed(&self, protected_binary_paths: &[String]) -> anyhow::Result<()> {
-        if is_running(&self.state()) || !lock(&self.leases).is_empty() {
+    fn remove_managed(
+        &self,
+        protected_binary_paths: &[String],
+        held: &HeldRuntime,
+    ) -> anyhow::Result<()> {
+        if is_running(&self.state()) || !lock(&self.leases).is_empty() || held.has_leases() {
             return Err(installation_error(
                 "remove",
                 "Stop Codex sessions and sign-in flows before removing its managed runtime.",
@@ -223,6 +237,7 @@ impl CodexInstallation {
                 }
             }
         }
+        anyhow::ensure!(held.is_held(), installation_error("remove", NOT_REMOVED));
         match std::fs::remove_dir_all(&self.managed_directory) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
             _ => {}

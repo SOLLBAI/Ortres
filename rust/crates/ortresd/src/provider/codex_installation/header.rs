@@ -15,6 +15,7 @@ use ortres_shared::shell::resolve_command_path::resolve_command_paths_for_platfo
 use regex::Regex;
 use sha2::{Digest, Sha256};
 
+use super::super::runtime_hold::HeldRuntime;
 use super::{
     ActiveRelease, CodexExecutable, CodexInstallation, CodexInstallationError, CodexLease,
     CodexReleaseAsset, CodexSource, HttpClientError, InstalledRelease, LocalKind, LocalProbe,
@@ -342,7 +343,7 @@ impl CodexInstallation {
 
     /// Each update lands in its own directory. Best effort: a busy gate means a session is
     /// resolving, so the next start or update finishes the cleanup.
-    pub(crate) fn prune_inactive_releases(&self) {
+    pub(crate) fn prune_inactive_releases(&self, held: &HeldRuntime) {
         let Ok(_permit) = self.gate.try_lock() else {
             return;
         };
@@ -358,7 +359,9 @@ impl CodexInstallation {
                 continue;
             }
             let directory = self.managed_directory.join(&name);
-            if lock(&self.leases).contains_key(directory.to_string_lossy().as_ref()) {
+            if lock(&self.leases).contains_key(directory.to_string_lossy().as_ref())
+                || !held.may_remove(&directory)
+            {
                 continue;
             }
             if let Err(error) = std::fs::remove_dir_all(&directory) {
@@ -405,8 +408,10 @@ impl CodexInstallation {
         }
     }
 
-    /// Never awaits, so a cancelled installation cannot stop halfway through it.
-    fn activate(&self, release: &CodexReleaseAsset) -> anyhow::Result<()> {
+    /// Awaits only Node's hold, before anything is written, so a cancelled installation cannot
+    /// stop halfway through it.
+    async fn activate(&self, release: &CodexReleaseAsset) -> anyhow::Result<()> {
+        let held = self.hold().await.ok_or_else(not_held)?;
         let executable = self.completed_release(&release.version)?;
         let temporary = tempfile::Builder::new()
             .prefix(".active-")
@@ -417,8 +422,9 @@ impl CodexInstallation {
         };
         write_private(&pointer, &encode_active(&active)?)?;
         self.ensure_eligible(release)?;
+        anyhow::ensure!(held.is_held(), not_held());
         std::fs::rename(&pointer, &self.active_path)?;
-        self.prune_inactive_releases();
+        self.prune_inactive_releases(&held);
         self.publish_managed(executable, self.offer(Some(&release.version)));
         Ok(())
     }
@@ -448,7 +454,7 @@ impl CodexInstallation {
             }
             self.ensure_eligible(release)?;
             self.validate(&existing).await?;
-            return self.activate(release);
+            return self.activate(release).await;
         }
         let staging = tempfile::Builder::new()
             .prefix(".install-")
@@ -473,7 +479,7 @@ impl CodexInstallation {
             &encode_record(&record)?,
         )?;
         self.rename_runtime(&runtime, &destination).await?;
-        self.activate(release)
+        self.activate(release).await
     }
 
     async fn download(
@@ -608,6 +614,13 @@ impl CodexInstallation {
         self.publish_managed(executable, offered);
         Ok(())
     }
+}
+
+fn not_held() -> CodexInstallationError {
+    installation_error(
+        "activate",
+        "Could not install Codex. Check disk space and directory access, then try again.",
+    )
 }
 
 fn withdrawn() -> CodexInstallationError {
