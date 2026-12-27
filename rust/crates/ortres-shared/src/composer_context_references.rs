@@ -168,6 +168,31 @@ pub fn remap_composer_context_attachments(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn records_of_files_follow_them_to_their_new_ids() {
+        let ids = |ids: [&str; 2]| ids.map(|id| json!({ "id": id }));
+        let record = |kind: &str, id: &str| json!({"kind": kind, "attachmentId": id});
+        let context = |records: Value| json!({"version": 1, "records": records});
+        let before = context(json!([
+            record("image", "a"),
+            record("file", "b"),
+            record("file", "elsewhere"),
+            record("thread", "a"),
+            {"kind": "image"},
+        ]));
+        let after = context(json!([
+            record("image", "x"),
+            record("file", "y"),
+            record("file", "elsewhere"),
+            record("thread", "a"),
+            {"kind": "image"},
+        ]));
+        let remapped =
+            remap_composer_context_attachments(&before, &ids(["a", "b"]), &ids(["x", "y"]));
+        assert_eq!(remapped, after);
+    }
 
     #[test]
     fn scopes_ids_by_kind_and_shortens_those_a_link_cannot_hold() {

@@ -58,6 +58,7 @@ pub mod thread_history_paging;
 pub mod thread_issue_service;
 pub mod thread_live_event_coalescer;
 pub mod thread_management_inputs;
+pub mod thread_message_intake;
 pub mod thread_stream;
 pub mod thread_title_regeneration_service;
 pub mod thread_viewers;
