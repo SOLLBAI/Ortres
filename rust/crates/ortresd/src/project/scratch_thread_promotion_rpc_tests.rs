@@ -2,7 +2,7 @@
 
 use ortres_orchestration::event_sink::write_effect::WriteCause;
 use ortres_orchestration::orchestrator::OrchestratorError;
-use ortres_orchestration::thread_management_inputs::ThreadDispatchError;
+use ortres_orchestration::thread_management_service::ThreadManagementFailure;
 use ortres_store::control_reads::ControlReadError;
 use pretty_assertions::assert_eq;
 
@@ -40,7 +40,7 @@ impl ScratchPromotions for Promotions {
             )),
             _ => Err(refused(
                 "Could not move the thread.",
-                Some(Box::new(ThreadDispatchError::Orchestrator(
+                Some(Box::new(ThreadManagementFailure::Orchestrator(
                     OrchestratorError::Projection {
                         thread_id: "thread".to_owned(),
                         cause: Some(Box::new(ControlReadError::thread_not_found("thread"))),
