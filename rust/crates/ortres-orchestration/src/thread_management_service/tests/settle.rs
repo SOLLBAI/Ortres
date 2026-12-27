@@ -1,10 +1,11 @@
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use futures::FutureExt;
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
-use super::fixture::{FakeEvents, FakeOrchestrator, accepted, over, records, turns};
+use super::fixture::{FakeEvents, FakeOrchestrator, accepted, over, records, signalled, turns};
 use crate::dispatch_mode_limit::{DispatchModeLimitValue, ProviderInteractionMode, RuntimeMode};
 use crate::orchestrator::OrchestratorError;
 use crate::orchestrator::mode_limit::{dispatch_mode_limit, with_dispatch_mode_limit};
@@ -113,13 +114,13 @@ async fn settles_after(status: &str, follow_up: &'static str) -> bool {
         })
     };
     let threads = over(orchestrator).threads;
-    let settling = {
+    let mut settling = {
         let threads = Arc::clone(&threads);
         tokio::spawn(async move { threads.settle_after_run(&after_run()).await })
     };
     let orchestrator = &threads.services.orchestrator;
     if follow_up != "none" {
-        orchestrator.events.subscribed.notified().await;
+        signalled(&orchestrator.events.subscribed, &mut settling).await;
         assert!(orchestrator.dispatched_types().is_empty());
         let ended = next_run(
             follow_up,
@@ -133,7 +134,7 @@ async fn settles_after(status: &str, follow_up: &'static str) -> bool {
         orchestrator.change(|records| records.runs[1] = ended.clone());
         orchestrator.events.offer("run.updated", ended.clone());
         if follow_up == "replayed-notification" {
-            replay_rejected.notified().await;
+            signalled(&replay_rejected, &mut settling).await;
             assert!(orchestrator.dispatched_types().is_empty());
             sequence.store(2, Ordering::SeqCst);
             orchestrator.events.offer("run.updated", ended);
@@ -257,7 +258,9 @@ async fn an_agent_settles_its_own_thread_once_its_turn_ends() {
     let own = threads.settle_thread(&settle(true)).await.unwrap();
     assert_eq!(own, SettleThreadResult::SettlesWhenTurnEnds);
     assert_eq!(own.to_value(), json!({ "settlesWhenTurnEnds": true }));
-    orchestrator.events.subscribed.notified().await;
+    turns().await;
+    let listens = orchestrator.events.subscribed.notified().now_or_never();
+    assert!(listens.is_some(), "nothing waits for the turn");
     assert_eq!(orchestrator.dispatched_types(), ["thread.settle"]);
 
     // The scope ends what still waits for the turn.
