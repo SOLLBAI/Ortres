@@ -7,6 +7,7 @@ import type * as Digest from "effect/crypto/Digest";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -29,6 +30,7 @@ import {
 import * as HostProcess from "@ortres/shared/HostProcess";
 import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
+import * as OrtresdStorageCleanup from "./ortresd/OrtresdStorageCleanup.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
@@ -4875,3 +4877,106 @@ it.effect("keeps saved usage data when removing a settled checkout", () =>
     }),
   ),
 );
+
+const ortresdReport = {
+  trigger: "manual" as const,
+  startedAt: "2026-06-10T12:00:00.000Z",
+  finishedAt: "2026-06-10T12:00:01.000Z",
+  entries: [],
+  counts: { removed: 0, kept: 0, failed: 0 },
+  omittedCount: 0,
+  bytesFreed: 0,
+};
+
+describe("storage cleanup under ortresd", () => {
+  it.live("returns ortresd's report and deletes nothing here", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const triggers: string[] = [];
+        const ortresd = OrtresdStorageCleanup.make(
+          Option.some((trigger) =>
+            Effect.sync(() => {
+              triggers.push(trigger);
+              return { report: ortresdReport, waiting: false, kept: [] };
+            }),
+          ),
+        );
+        const { service, fs, worktree, snapshotReads } = yield* cleanupFixture().pipe(
+          Effect.provideService(OrtresdStorageCleanup.OrtresdStorageCleanup, ortresd),
+        );
+        expect(yield* service.runNow).toEqual(ortresdReport);
+        expect(yield* service.latestReport).toEqual(ortresdReport);
+        expect(triggers).toEqual(["manual"]);
+        expect(snapshotReads()).toBe(0);
+        expect(yield* fs.exists(worktree)).toBe(true);
+      }),
+    ),
+  );
+
+  it.live("fails when ortresd does not answer and does not sweep here instead", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const ortresd = OrtresdStorageCleanup.make(Option.some(() => Effect.die("no ortresd")));
+        const { service, fs, worktree, snapshotReads } = yield* cleanupFixture().pipe(
+          Effect.provideService(OrtresdStorageCleanup.OrtresdStorageCleanup, ortresd),
+        );
+        expect(Exit.isFailure(yield* Effect.exit(service.runNow))).toBe(true);
+        expect(yield* service.latestReport).toBeNull();
+        expect(snapshotReads()).toBe(0);
+        expect(yield* fs.exists(worktree)).toBe(true);
+      }),
+    ),
+  );
+
+  it.live("answers ortresd from this server's services", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const ortresd = OrtresdStorageCleanup.make(Option.none());
+        const { setSessionLive, config } = yield* cleanupFixture(
+          DEFAULT_SERVER_SETTINGS.storageCleanup,
+          sql,
+        ).pipe(Effect.provideService(OrtresdStorageCleanup.OrtresdStorageCleanup, ortresd));
+        const handlers = yield* OrtresdStorageCleanup.makeHandlers.pipe(
+          Effect.provideService(OrtresdStorageCleanup.OrtresdStorageCleanup, ortresd),
+        );
+        setSessionLive(true);
+        expect(yield* handlers.storageCleanupIsLive({ providerSessionId: "session-1" })).toBe(true);
+        setSessionLive(false);
+        expect(yield* handlers.storageCleanupIsLive({ providerSessionId: "session-1" })).toBe(
+          false,
+        );
+        expect(yield* handlers.storageCleanupPaths()).toMatchObject({
+          stateDir: config.stateDir,
+          worktreesDir: config.worktreesDir,
+        });
+        expect(Object.keys((yield* handlers.storageCleanupSettings()) as object).sort()).toEqual([
+          "autoResumeLimitedThreads",
+          "previousWorktreesDirectories",
+          "projectSettingsOverrides",
+          "snoozeLimitedThreads",
+          "storageCleanup",
+          "worktreeCleanup",
+          "worktreesDirectory",
+        ]);
+        const timestamp = DateTime.formatIso(at(0));
+        yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+          thread_id: "gone",
+          project_id: "project-1",
+          title: "Secret plans",
+          default_provider: "codex",
+          runtime_mode: "full-access",
+          interaction_mode: "default",
+          created_at: timestamp,
+          updated_at: timestamp,
+          deleted_at: timestamp,
+          payload_json: JSON.stringify({ title: "Secret plans" }),
+        })}`;
+        expect(yield* handlers.storageCleanupThreadRecords()).toBeNull();
+        expect(yield* sql`SELECT title FROM orchestration_v2_projection_threads`).toEqual([
+          { title: "Deleted thread" },
+        ]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+});

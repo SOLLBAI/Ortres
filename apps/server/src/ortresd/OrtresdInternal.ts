@@ -61,6 +61,7 @@ import {
   ProviderSetupError,
   ProviderThreadId,
   RpcClientId,
+  StorageCleanupReport,
   RunId,
   ServerLifecycleLegacyThreadMigrationPayload,
   ServerLifecycleReadyPayload,
@@ -463,6 +464,15 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     success: Schema.Null,
   }),
   Rpc.make("internal.orchestration.wakeEffectWork", { success: Schema.Null }),
+  // No timeout: a sweep can take many minutes. See OrtresdStorageCleanup.ts.
+  Rpc.make("internal.storageCleanup.sweep", {
+    payload: { trigger: Schema.Literals(["automatic", "manual"]) },
+    success: Schema.Struct({
+      report: StorageCleanupReport,
+      waiting: Schema.Boolean,
+      kept: Schema.Array(Schema.String),
+    }),
+  }),
   Rpc.make("internal.orchestration.cleanupAttachments", {
     payload: { attachmentIds: Schema.Array(Schema.String) },
     success: Schema.Null,

@@ -30,6 +30,7 @@ import * as OrtresdDevices from "./OrtresdDevices.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
+import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
@@ -428,6 +429,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             OrtresdPortDiscovery.layer,
             OrtresdDevices.layer,
             OrtresdTerminals.layer,
+            OrtresdStorageCleanup.layer,
             Layer.succeed(SourceControlBuiltInDrivers.SourceControlDrivers, []),
             Layer.succeed(OrtresdInternal.OrtresdInternal, fake.client),
           ),

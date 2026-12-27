@@ -29,6 +29,7 @@ import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
+import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
@@ -45,7 +46,11 @@ const CONCURRENCY = 8;
 /** Past ortresd's own 35 s wait, so a stuck request cannot hold a slot for good. */
 const HANDLER_TIMEOUT = Duration.seconds(40);
 /** No deadline: killing git mid-checkout would strand a half-updated tree. */
-const UNBOUNDED_TAGS: ReadonlySet<string> = new Set(["autoPull", "terminalRestoreWorktree"]);
+const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
+  "autoPull",
+  "terminalRestoreWorktree",
+  "storageCleanupThreadRecords",
+]);
 /**
  * Answered beside the slots. Requests that wait for a lock may fill all of them, and the holder
  * of that lock must still be able to renew it and give it back.
@@ -60,6 +65,10 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   // They wait for nothing, and a user is waiting for them to stop a server.
   "previewServerState",
   "previewCommandStop",
+  // ortresd asks these while it holds a workspace lease.
+  "storageCleanupSettings",
+  "storageCleanupIsLive",
+  "storageCleanupPullRequest",
 ]);
 const RETRY_BASE = Duration.seconds(1);
 const RETRY_MAX = Duration.seconds(30);
@@ -289,6 +298,7 @@ export const layer = Layer.effectDiscard(
     OrtresdPortDiscovery.makeHandlers,
     OrtresdDevices.makeHandlers,
     OrtresdTerminals.makeHandlers,
+    OrtresdStorageCleanup.makeHandlers,
   ]).pipe(
     Effect.flatMap((groups) =>
       Effect.forkScoped(serve(Object.assign({}, ...groups) as NodeRequestHandlers)),
