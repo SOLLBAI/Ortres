@@ -619,7 +619,10 @@ struct UnreadableSettings;
 
 impl RunExecutionServerSettings for UnreadableSettings {
     fn get_settings(&self) -> BoxFuture<'_, Result<ServerSettings, BoxError>> {
-        Box::pin(async { Err("settings.json is locked".into()) })
+        Box::pin(async {
+            let error: BoxError = Arc::new(std::io::Error::other("settings.json is locked"));
+            Err(error)
+        })
     }
 }
 

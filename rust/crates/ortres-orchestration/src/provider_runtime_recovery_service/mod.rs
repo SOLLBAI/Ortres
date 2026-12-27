@@ -32,6 +32,7 @@ use futures::future::BoxFuture;
 use ortres_shared::server_settings::ServerSettings;
 use ortres_store::payload_scalars::format_iso_millis;
 use ortres_store::recovery_thread_ids::RecoveryKind;
+use ortres_store::thread_projection_wire::TEAM_SESSION_THREAD_TAG;
 use ortres_store::thread_records::records::ThreadRecords;
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::{Value, json};
@@ -50,7 +51,6 @@ use crate::restart_continuation::{continues_after_restart, restart_continuation_
 use crate::run_execution_service::{RunExecutionCause, RunExecutionServerSettings};
 use crate::sql_client::Clock;
 
-const TEAM_SESSION_THREAD_TAG: &str = "agents-team-session";
 const SHUTDOWN_GROUP_SIZE: usize = 32;
 /// Leaves room in the four-reader pool for other shutdown reads.
 const PREPARE_CONCURRENCY: usize = 2;
