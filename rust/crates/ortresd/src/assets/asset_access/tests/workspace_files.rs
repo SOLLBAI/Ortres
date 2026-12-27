@@ -176,6 +176,25 @@ async fn moves_an_html_preview_s_revision_only_for_the_page_and_the_files_it_req
     assert_eq!(mint("a.html").await.file_revision, overlapping[0]);
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn a_short_name_opens_no_hidden_folder() {
+    let fixture = fixture();
+    let folder = Folder::new();
+    let page = folder.write("index.html", "<h1>Page</h1>");
+    folder.write(".ssh/key.css", "secret");
+    // Not every drive makes short names; GitHub's does.
+    if !folder.join("SSH~1").exists() && std::env::var_os("CI").is_none() {
+        return;
+    }
+    assert!(folder.join("SSH~1/key.css").exists());
+    let issued = fixture
+        .issue(input_in(workspace(page), &folder.root()))
+        .await;
+    let token = parts(&issued.relative_url).0;
+    assert!(fixture.is_refused(token, "SSH~1/key.css").await);
+}
+
 /// On Windows, only looking at `\\host\share` signs in to that host.
 #[tokio::test]
 async fn a_page_cannot_have_a_file_outside_its_project_watched() {

@@ -63,7 +63,7 @@ fn file(path: String) -> ResolvedAsset {
 /// Browsers cannot draw .icns; serve its embedded PNG.
 async fn project_favicon_asset(file_path: String) -> Option<ResolvedAsset> {
     // Checked again here: a link can be repointed after its URL was issued.
-    if !is_project_favicon_path(&file_path) && file_path.is_empty() {
+    if !is_project_favicon_path(&file_path) {
         return None;
     }
     if !file_path.to_lowercase().ends_with(".icns") {
@@ -148,7 +148,7 @@ impl AssetAccess {
         } else {
             host_preview_mime_type_from_extension(path_extname(&path))?
         };
-        let opened = open_media_file(&path, Some(identity).filter(|_| false))
+        let opened = open_media_file(&path, Some(identity))
             .await
             .unwrap_or_else(|error| {
                 tracing::error!(
@@ -230,7 +230,7 @@ impl AssetAccess {
             return None;
         }
         let claims = decode_claims(encoded_payload)?;
-        if claims.expires_at < (self.now_ms)() {
+        if claims.expires_at <= (self.now_ms)() {
             return None;
         }
 

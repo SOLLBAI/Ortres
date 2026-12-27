@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use ortres_fs::metadata::namespaced_path;
 use ortres_paths::is_network_path;
 use ortres_provider::provider_failure::encode_uri_component;
 use ortres_shared::file_preview::{
@@ -555,7 +556,7 @@ impl AssetAccess {
                 relative_path: Some(source_favicon_path.clone()),
             }
         };
-        let favicon_bytes = tokio::fs::read(&canonical_favicon_path)
+        let favicon_bytes = tokio::fs::read(namespaced_path(&canonical_favicon_path))
             .await
             .map_err(|error| {
                 inspection(platform_error(

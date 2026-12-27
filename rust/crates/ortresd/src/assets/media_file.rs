@@ -149,14 +149,6 @@ impl From<RealPathError> for std::io::Error {
     }
 }
 
-/// `realpathLikeFileSystem`: `fs.realpath`, whose walk keeps the letter case and the 8.3 names it was
-/// given, unlike `canonicalize`.
-pub async fn realpath_like_file_system(file_path: &str) -> std::io::Result<String> {
-    let file_path = file_path.to_owned();
-    let walked = tokio::task::spawn_blocking(move || realpath_walk(&file_path)).await;
-    Ok(walked.map_err(std::io::Error::other)??)
-}
-
 /// What a link holds, as libuv reads it. `None` for a volume mounted in a folder
 /// (`\\?\Volume{…}\`), which libuv takes for the folder.
 fn link_target(target: &str, windows: bool) -> Option<String> {
@@ -169,6 +161,8 @@ fn link_target(target: &str, windows: bool) -> Option<String> {
     (!is_volume).then_some(path)
 }
 
+/// `realpathLikeFileSystem`: `fs.realpath`, whose walk keeps the letter case and the 8.3 names it was
+/// given, unlike `canonicalize`.
 pub(crate) fn realpath_walk(file_path: &str) -> Result<String, RealPathError> {
     fn attempt<T>(
         syscall: &'static str,
@@ -809,8 +803,8 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[tokio::test]
-    async fn realpath_follows_links_and_stops_at_a_loop() {
+    #[test]
+    fn realpath_follows_links_and_stops_at_a_loop() {
         use std::os::unix::fs::symlink;
         let root = tempfile::tempdir().unwrap();
         let real_root = root.path().canonicalize().unwrap();
@@ -826,9 +820,7 @@ mod tests {
             "link/../target/again.png",
         ] {
             assert_eq!(
-                realpath_like_file_system(&text(real_root.join(given)))
-                    .await
-                    .unwrap(),
+                realpath_walk(&text(real_root.join(given))).unwrap(),
                 text(real_root.join("target/file.png")),
                 "{given}"
             );
@@ -838,19 +830,18 @@ mod tests {
             ("target/file.png/x", Some(std::io::ErrorKind::NotADirectory)),
             ("loop", None),
         ] {
-            let error = realpath_like_file_system(&text(real_root.join(missing)))
-                .await
-                .unwrap_err();
-            assert!(kind.is_none_or(|kind| error.kind() == kind), "{error:?}");
+            let error = realpath_walk(&text(real_root.join(missing))).unwrap_err();
+            assert!(
+                kind.is_none_or(|kind| error.cause.kind() == kind),
+                "{error:?}"
+            );
         }
     }
 
     #[tokio::test]
     async fn opens_only_the_file_with_the_signed_identity_at_its_own_path() {
         let root = tempfile::tempdir().unwrap();
-        let real_root = realpath_like_file_system(&root.path().to_string_lossy())
-            .await
-            .unwrap();
+        let real_root = realpath_walk(&root.path().to_string_lossy()).unwrap();
         let path = std::path::Path::new(&real_root).join("a.png");
         std::fs::write(&path, "one").unwrap();
         let path = path.to_string_lossy().into_owned();

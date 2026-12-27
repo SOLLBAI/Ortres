@@ -169,7 +169,7 @@ impl Access {
         let records = records.await.map_err(|_| GuestShareAccessError::Inactive)?;
         let thread = records.thread;
         let share = &thread["guestShare"];
-        let joined = kind == TokenKind::Invite || share.is_object();
+        let joined = kind == TokenKind::Invite || share["guestName"].is_string();
         let (Some(host), Some(expires_at)) = (
             share["host"].as_str().map(str::to_owned),
             share["expiresAt"].as_str().and_then(date_parse),
@@ -178,7 +178,7 @@ impl Access {
         };
         if !is_shared_by(&thread, &share_id)
             || !joined
-            || self.clock.now() > expires_at
+            || self.clock.now() >= expires_at
             || !self.sharing_enabled().await
             || (self.connect_hostname)().await.as_deref() != Some(host.as_str())
         {
@@ -233,7 +233,7 @@ impl Access {
             });
             let ended = async {
                 while let Some(Ok(stored)) = events.next().await {
-                    if stored["event"].is_null() && ends_share(&stored["event"], &shared.share_id) {
+                    if ends_share(&stored["event"], &shared.share_id) {
                         return;
                     }
                 }

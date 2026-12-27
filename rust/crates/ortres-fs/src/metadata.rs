@@ -89,6 +89,10 @@ pub fn namespaced_path(absolute: &str) -> PathBuf {
         let cwd = strip_verbatim(&cwd.to_string_lossy());
         resolved = format!("{}{resolved}", cwd.get(..2).unwrap_or("C:"));
     }
+    // Already in that form, or a device: `\\?\D:` without its last separator is not a folder.
+    if resolved.starts_with(r"\\?\") || resolved.starts_with(r"\\.\") {
+        return PathBuf::from(resolved);
+    }
     if resolved.len() > 3 {
         resolved.truncate(resolved.trim_end_matches('\\').len());
     }
@@ -319,6 +323,23 @@ mod tests {
         prints.arg("/mnt/c/x");
         let output = output_within(prints, Duration::from_secs(30));
         assert_eq!(output.as_deref(), Some("/mnt/c/x\n"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn names_a_path_as_node_hands_it_to_windows() {
+        for (path, expected) in [
+            (r"C:\x\notes.txt.", r"\\?\C:\x\notes.txt."),
+            ("C:/x/", r"\\?\C:\x"),
+            (r"C:\", r"\\?\C:\"),
+            (r"\\nas\share\x", r"\\?\UNC\nas\share\x"),
+            (r"\\?\D:\x", r"\\?\D:\x"),
+            // Node drops the last separator here, which asks for the drive's device.
+            (r"\\?\D:\", r"\\?\D:\"),
+            (r"\\.\pipe\x", r"\\.\pipe\x"),
+        ] {
+            assert_eq!(namespaced_path(path), PathBuf::from(expected), "{path}");
+        }
     }
 
     #[test]

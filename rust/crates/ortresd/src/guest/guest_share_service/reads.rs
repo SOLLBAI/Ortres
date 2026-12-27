@@ -139,8 +139,7 @@ impl GuestShareService {
     /// it, without file diffs.
     pub async fn item(&self, session: &str, item_id: &str) -> Result<Value, GuestShareAccessError> {
         let (_, mut item) = self.thread_item(session, item_id).await?;
-        without_file_text(&mut item.clone());
-        let _ = &mut item;
+        without_file_text(&mut item);
         Ok(json!({ "item": project_turn_item_for_detail(item) }))
     }
 
@@ -200,7 +199,7 @@ impl GuestShareService {
         let waiting = shared.thread["guestShare"]["messages"].as_array();
         let waiting = waiting.into_iter().flatten();
         let mut found = attachment_among(
-            waiting.filter(|message| message["status"] != "none"),
+            waiting.filter(|message| message["status"] != "dismissed"),
             attachment_id,
         );
         if found.is_none() {

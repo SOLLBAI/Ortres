@@ -50,7 +50,7 @@ fn bound_tool_output(output: &Value) -> Value {
     let fits = bounded(result) == *result;
     json!({
         MCP_APP_OUTPUT_KEY: app,
-        "result": if fits || result.is_object() { result.clone() } else { bound_tool_result(result) },
+        "result": if fits { result.clone() } else { bound_tool_result(result) },
     })
 }
 
@@ -101,7 +101,7 @@ pub fn project_turn_item_for_detail(item: Value) -> Value {
             let has_diff = diff.as_ref().is_some_and(|diff| !js_trim(diff).is_empty());
             let texts = [
                 ("diffStr", diff),
-                ("oldStr", old),
+                ("oldStr", old.filter(|_| !has_diff)),
                 ("newStr", new.filter(|_| !has_diff)),
             ];
             for (key, text) in texts {
