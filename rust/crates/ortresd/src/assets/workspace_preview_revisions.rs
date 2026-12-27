@@ -67,7 +67,10 @@ fn document_key(document: &PreviewDocument) -> String {
 
 fn join_workspace_path(document: &PreviewDocument, relative_path: &str) -> String {
     // Unlike `Path::join`, this keeps a name the page made absolute below the root.
-    path_join(&document.workspace_root, relative_path)
+    std::path::Path::new(&document.workspace_root)
+        .join(relative_path)
+        .to_string_lossy()
+        .into_owned()
 }
 
 impl WorkspacePreviewRevisions {

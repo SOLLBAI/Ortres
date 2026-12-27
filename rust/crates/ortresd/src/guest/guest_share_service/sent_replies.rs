@@ -79,7 +79,7 @@ impl SentReplies {
                 });
                 record(&mut shares, share_id).replies.insert(key, reply);
             } else if let Some(share) = shares.get_mut(share_id) {
-                share.replies.remove(&key);
+                share.replies.get(&key);
             }
         }
     }

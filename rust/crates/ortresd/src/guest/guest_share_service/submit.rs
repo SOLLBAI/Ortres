@@ -59,7 +59,6 @@ impl Drop for StoredUploads {
     fn drop(&mut self) {
         for path in &self.paths {
             let _ = std::fs::remove_file(path);
-            let _ = std::fs::remove_file(format!("{path}.txt"));
         }
     }
 }
