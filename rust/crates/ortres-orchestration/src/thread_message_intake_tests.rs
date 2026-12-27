@@ -693,8 +693,9 @@ async fn a_launch_keeps_the_files_of_a_message_that_may_have_been_sent() {
         sequence: None,
     };
     harness.launches.answers.lock().unwrap().push(Ok(replayed));
-    let launched = harness.intake.launch_thread(&input("launch-replayed"));
-    assert!(launched.await.unwrap().resumed);
+    let replaying = input("launch-replayed");
+    let launched = harness.intake.launch_thread(&replaying).await;
+    assert!(launched.unwrap().resumed);
     assert!(harness.files_of("launch-replayed").is_empty());
 
     let mut nameless = input("a");
