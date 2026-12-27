@@ -4,6 +4,7 @@ name: Rust branch check
 # has to build ortresd on their own machine. Started by hand:
 #   gh workflow run rust-branch-check.yml --ref <branch>                   the whole workspace
 #   gh workflow run rust-branch-check.yml --ref <branch> -f package=<crate>  one crate, much sooner
+#   … -f package="<crate> <crate>"                                        several in one build
 # With -f os=windows-latest it runs the tests on Windows instead of Linux, without lint.
 # A pull request still needs every job of rust-workspace.yml.
 
@@ -11,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       package:
-        description: Crate to check. Empty checks the whole workspace.
+        description: Crates to check, with spaces between them. Empty checks the whole workspace.
         type: string
         default: ""
       os:
@@ -61,7 +62,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
-          key: ${{ matrix.check == 'test' && (inputs.package == '' || inputs.package == 'ortresd') && 'ortresd' || '' }}
+          key: ${{ matrix.check == 'test' && (inputs.package == '' || contains(format(' {0} ', inputs.package), ' ortresd ')) && 'ortresd' || '' }}
           save-if: false
 
       - name: Check formatting
@@ -74,9 +75,11 @@ jobs:
       - name: Clippy
         if: ${{ !cancelled() && matrix.check == 'lint' }}
         working-directory: rust
+        shell: bash
         run: |
           if [ -n "$PACKAGE" ]; then
-            cargo clippy --locked -p "$PACKAGE" --all-targets --keep-going -- -D warnings
+            read -ra names <<< "$PACKAGE"
+            cargo clippy --locked "${names[@]/#/-p=}" --all-targets --keep-going -- -D warnings
           else
             cargo clippy --locked --workspace --all-targets --keep-going --exclude ortres-types -- -D warnings
           fi
@@ -95,7 +98,8 @@ jobs:
           TEMP: ${{ runner.temp }}
         run: |
           if [ -n "$PACKAGE" ]; then
-            cargo test --locked -p "$PACKAGE" --no-fail-fast
+            read -ra names <<< "$PACKAGE"
+            cargo test --locked "${names[@]/#/-p=}" --no-fail-fast
           else
             cargo test --locked --workspace --exclude ortres-types --no-fail-fast
           fi
