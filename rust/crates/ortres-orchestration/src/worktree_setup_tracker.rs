@@ -6,10 +6,11 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::Stream;
 use ortres_shared::assistant_citations::splits_surrogate_pair;
+use ortres_store::payload_scalars::format_iso_millis;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
@@ -179,7 +180,9 @@ fn clamp_detail(detail: Option<&str>) -> Option<String> {
 
 /// `nowIso`.
 fn now_iso() -> String {
-    crate::iso::format(jiff::Timestamp::now().as_millisecond() as f64).unwrap_or_default()
+    let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH);
+    let millis = since_epoch.map_or(0, |elapsed| elapsed.as_millis());
+    format_iso_millis(i64::try_from(millis).unwrap_or(i64::MAX))
 }
 
 /// `emptyStage`.

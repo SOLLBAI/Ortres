@@ -182,7 +182,7 @@ pub enum ThreadManagementFailure {
 
 impl ThreadManagementFailure {
     /// Whether `Effect.catch` leaves it alone.
-    pub(super) fn is_defect(&self) -> bool {
+    pub(crate) fn is_defect(&self) -> bool {
         match self {
             Self::Management(_) => false,
             Self::Orchestrator(error) => is_defect(error),

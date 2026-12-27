@@ -1,6 +1,9 @@
 //! The branch name formatters of `packages/shared/src/git.ts`.
 
+use std::sync::LazyLock;
+
 use icu_normalizer::DecomposingNormalizerBorrowed;
+use regex::Regex;
 use serde::Deserialize;
 
 use crate::js_text::{is_js_space, js_trim};
@@ -130,6 +133,13 @@ pub fn sanitize_branch_fragment(raw: &str) -> String {
     }
 }
 
+/// `buildTemporaryWorktreeBranchName`, from random hex digits.
+pub fn build_temporary_worktree_branch_name(random_hex: &str) -> String {
+    let token = random_hex.to_lowercase();
+    let token = token.chars().filter(char::is_ascii_hexdigit).take(8);
+    format!("{WORKTREE_BRANCH_PREFIX}/{}", token.collect::<String>())
+}
+
 /// `formatGeneratedBranchName`.
 pub fn format_generated_branch_name(raw: &str, naming: Option<&BranchNamingOptions>) -> String {
     if naming.is_some_and(|naming| naming.mode == BranchNamingMode::Custom) {
@@ -179,12 +189,80 @@ pub fn sanitize_feature_branch_name(raw: &str) -> String {
     }
 }
 
+const WORKTREE_BRANCH_PREFIX: &str = "ortres";
+
+static TEMPORARY_WORKTREE_BRANCH: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        r"\A(?:(?:ortres|t3|t3code)[-/][0-9a-f]{8}|t3code/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\z",
+    )
+    .ok()
+});
+
+/// `flattenTemporaryWorktreeBranchName`: a temporary `ortres/<hex>` name without its slash, as an
+/// existing `ortres` branch blocks names nested under it.
+pub fn flatten_temporary_worktree_branch_name(ref_name: &str) -> String {
+    let normalized = js_trim(ref_name).to_lowercase();
+    let token = (normalized.find(['-', '/'])).map_or(normalized.as_str(), |separator| {
+        &normalized[separator + 1..]
+    });
+    let token: String = token.chars().take(8).collect();
+    format!("{WORKTREE_BRANCH_PREFIX}-{token}")
+}
+
+/// `isTemporaryWorktreeBranch`: a name this app, or the one it is a fork of, made up.
+pub fn is_temporary_worktree_branch(ref_name: &str) -> bool {
+    let normalized = js_trim(ref_name).to_lowercase();
+    (TEMPORARY_WORKTREE_BRANCH.as_ref()).is_some_and(|pattern| pattern.is_match(&normalized))
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+
+    #[test]
+    fn tells_a_temporary_worktree_branch_from_one_someone_named() {
+        for (name, temporary) in [
+            ("ortres/deadbeef", true),
+            (" ortres/deadbeef ", true),
+            ("ortres/DEADBEEF", true),
+            // Names of before the fork.
+            ("t3/deadbeef", true),
+            ("t3-deadbeef", true),
+            ("t3code/deadbeef", true),
+            ("t3code-deadbeef", true),
+            ("t3code/f4ae4e0e-f971-4d48-b4f2-9cf0aa54ab12", true),
+            ("ortres/f4ae4e0e-f971-4d48-b4f2-9cf0aa54ab12", false),
+            // Not a version 4 UUID.
+            ("t3code/f4ae4e0e-f971-1d48-b4f2-9cf0aa54ab12", false),
+            ("t3code/f4ae4e0e-f971-4d48-c4f2-9cf0aa54ab12", false),
+            ("ortres-deadbeef", true),
+            ("ortres-deadbeef-extra", false),
+            ("ortres-feature", false),
+            ("ortres/feature/demo", false),
+            ("main", false),
+            ("ortres/deadbeef-extra", false),
+        ] {
+            assert_eq!(is_temporary_worktree_branch(name), temporary, "{name}");
+        }
+    }
+
+    #[test]
+    fn flattens_a_temporary_worktree_branch() {
+        for (name, flat) in [
+            ("ortres/deadbeef", "ortres-deadbeef"),
+            (
+                "t3code/f4ae4e0e-f971-4d48-b4f2-9cf0aa54ab12",
+                "ortres-f4ae4e0e",
+            ),
+            ("t3code-deadbeef", "ortres-deadbeef"),
+            ("t3code/deadbeef", "ortres-deadbeef"),
+        ] {
+            assert_eq!(flatten_temporary_worktree_branch_name(name), flat);
+        }
+    }
 
     #[test]
     fn names_a_new_projects_folder_from_any_typed_name() {
@@ -268,6 +346,14 @@ mod tests {
                 "{prefix}"
             );
         }
+    }
+
+    #[test]
+    fn builds_a_temporary_worktree_branch_from_random_hex() {
+        assert_eq!(
+            build_temporary_worktree_branch_name("DEADBEEF-1234"),
+            "ortres/deadbeef"
+        );
     }
 
     #[test]
