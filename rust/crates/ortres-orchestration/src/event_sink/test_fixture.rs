@@ -86,7 +86,7 @@ pub(super) fn execute(sink: &SqlEventSink, statements: &str) {
     connection.execute_batch(statements).unwrap();
 }
 
-pub(super) fn event(id: &str, event_type: &str, thread_id: &str, payload: Value) -> Value {
+pub(crate) fn event(id: &str, event_type: &str, thread_id: &str, payload: Value) -> Value {
     json!({
         "id": id,
         "type": event_type,
@@ -96,7 +96,7 @@ pub(super) fn event(id: &str, event_type: &str, thread_id: &str, payload: Value)
     })
 }
 
-pub(super) fn thread(id: &str) -> Value {
+pub(crate) fn thread(id: &str) -> Value {
     json!({
         "createdBy": "user",
         "creationSource": "web",

@@ -458,7 +458,7 @@ impl World {
 }
 
 /// `CodexProviderCapabilitiesV2`
-pub(super) fn codex_capabilities() -> Value {
+pub(crate) fn codex_capabilities() -> Value {
     json!({
         "sessions": {
             "supportsMultipleProviderThreadsPerSession": true,
