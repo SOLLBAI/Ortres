@@ -31,6 +31,7 @@ fn protocol(driver: &str, detail: &str) -> Value {
         detail: detail.to_owned(),
         reason: None,
         payload: None,
+        cause: None,
     }
     .to_cause()
 }

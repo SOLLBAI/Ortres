@@ -113,6 +113,24 @@ pub struct ProviderAdapterV2AppContextEntry {
     pub trusted: Option<bool>,
 }
 
+/// `promptSuggestions`: the Labs flag, read anew at every sample.
+#[derive(Clone)]
+pub struct PromptSuggestionsFlag(
+    pub std::sync::Arc<dyn Fn() -> futures::future::BoxFuture<'static, bool> + Send + Sync>,
+);
+
+impl std::fmt::Debug for PromptSuggestionsFlag {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("PromptSuggestionsFlag")
+    }
+}
+
+impl PartialEq for PromptSuggestionsFlag {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderAdapterV2OpenSessionInput {
@@ -120,8 +138,8 @@ pub struct ProviderAdapterV2OpenSessionInput {
     pub provider_session_id: String,
     pub model_selection: ModelSelection,
     pub runtime_policy: ProviderAdapterV2RuntimePolicy,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prompt_suggestions: Option<bool>,
+    #[serde(skip)]
+    pub prompt_suggestions: Option<PromptSuggestionsFlag>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_from_session: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -379,7 +397,7 @@ mod tests {
             provider_session_id: "session-1".to_owned(),
             model_selection: model_selection(),
             runtime_policy: runtime_policy(),
-            prompt_suggestions: Some(true),
+            prompt_suggestions: None,
             resume_from_session: Some(json!({ "id": "session-0" })),
             initial_native_thread_id: Some("native-1".to_owned()),
             initial_provider_item_identity_version: Some(2),

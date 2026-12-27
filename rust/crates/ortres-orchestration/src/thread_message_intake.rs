@@ -9,6 +9,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
+use ortres_provider::tool_output::PROVIDER_SEND_TURN_MAX_IMAGE_BYTES;
 use ortres_shared::composer_context_references::remap_composer_context_attachments;
 use ortres_store::thread_projection_window::{SnapshotWindowOptions, ThreadSnapshotWindow};
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
@@ -243,9 +244,21 @@ fn decode(attachments: &Value) -> Result<Vec<ChatAttachment>, AttachmentClaimErr
     if attachments.is_null() {
         return Ok(Vec::new());
     }
-    serde_json::from_value(attachments.clone()).map_err(|cause| {
-        AttachmentClaimError::with_cause("Invalid attachments.", cause.to_string())
-    })
+    let invalid = |cause: String| AttachmentClaimError::with_cause("Invalid attachments.", cause);
+    let decoded: Vec<ChatAttachment> =
+        serde_json::from_value(attachments.clone()).map_err(|cause| invalid(cause.to_string()))?;
+    // The limit of the `ChatImageAttachment` schema.
+    let limit = i64::try_from(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES).unwrap_or(i64::MAX);
+    if let Some(image) = decoded
+        .iter()
+        .find(|image| image.attachment_type == "image" && image.size_bytes > limit)
+    {
+        return Err(invalid(format!(
+            "Expected sizeBytes of at most {limit}, got {}.",
+            image.size_bytes
+        )));
+    }
+    Ok(decoded)
 }
 
 fn encode(attachments: &[ChatAttachment]) -> Vec<Value> {

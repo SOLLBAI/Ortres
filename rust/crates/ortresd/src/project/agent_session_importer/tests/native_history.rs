@@ -110,6 +110,7 @@ async fn copies_native_session_history_into_the_imported_thread_once_retrying_a_
                         Err(ProviderAdapterV2Error::ReadThreadSnapshot {
                             driver: provider_thread["driver"].as_str().unwrap().to_owned(),
                             provider_thread_id: provider_thread["id"].as_str().unwrap().to_owned(),
+                            cause: None,
                         })
                     } else {
                         let id = "Check the build log";

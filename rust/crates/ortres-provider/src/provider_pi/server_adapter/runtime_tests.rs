@@ -8,7 +8,7 @@ use super::fake_pi::{
     FAKE_SESSION_FILE, FakePi, OpenRuntime, PI_INSTANCE_ID, SESSION_ID, THREAD_ID, TestRuntime,
     Turn, model_selection, open_runtime, open_runtime_with,
 };
-use super::{PI_PROVIDER, PiFailure, now_iso};
+use super::{PI_PROVIDER, now_iso};
 use crate::claude_result_failure::iso_from_epoch_ms;
 use crate::provider_adapter_error::ProviderAdapterV2Error;
 use crate::provider_adapter_input::ProviderAdapterV2AppContextEntry;
@@ -211,7 +211,14 @@ async fn rejects_a_resume_while_a_turn_is_active() {
     pi.start_turn(&thread, Turn::default()).await;
     fake.take_request("prompt").await;
     let error = pi.resume(&thread).await.unwrap_err();
-    assert_eq!(error.tag(), "ProviderAdapterResumeThreadError");
+    let ProviderAdapterV2Error::ResumeThread {
+        cause: Some(cause), ..
+    } = error
+    else {
+        panic!("expected a refused resume with its cause");
+    };
+    let message = cause["message"].as_str().unwrap_or_default();
+    assert!(message.contains("while a turn is active"), "{message}");
 }
 
 #[tokio::test]
@@ -307,7 +314,6 @@ async fn rejects_an_invalid_replacement() {
     }
 }
 
-/// The adapter's errors carry no cause in Rust, so these texts are read below them.
 #[tokio::test]
 async fn names_why_a_thread_could_not_be_registered() {
     for (refusal, expected) in [
@@ -339,12 +345,16 @@ async fn names_why_a_thread_could_not_be_registered() {
         }
         let mut input = pi.ensure_input();
         input.existing_provider_thread = Some(thread);
-        let refused = pi.session().register_thread(input, true).await;
-        let Err(PiFailure::Adapter(ProviderAdapterV2Error::Protocol { detail, .. })) = refused
+        let error = pi.runtime.ensure_thread(input).await.unwrap_err();
+        let ProviderAdapterV2Error::EnsureThread {
+            cause: Some(cause), ..
+        } = error
         else {
             panic!("{refusal}: Pi registered the thread or failed otherwise");
         };
-        assert!(detail.contains(expected), "{refusal}: {detail}");
+        assert_eq!(cause["_tag"], "ProviderAdapterProtocolError", "{refusal}");
+        let message = cause["message"].as_str().unwrap_or_default();
+        assert!(message.contains(expected), "{refusal}: {message}");
     }
 }
 

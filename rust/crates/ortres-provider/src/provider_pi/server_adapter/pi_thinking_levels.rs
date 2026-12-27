@@ -362,6 +362,7 @@ impl ProviderAdapterV2 for PiAdapter {
                     detail: error.to_string(),
                     reason: None,
                     payload: None,
+                    cause: None,
                 }
             })
         }
@@ -415,6 +416,7 @@ async fn open_session(
                 detail: message,
                 reason: None,
                 payload: None,
+                cause: None,
             });
         }
     };

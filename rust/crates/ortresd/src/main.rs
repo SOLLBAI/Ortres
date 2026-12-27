@@ -40,6 +40,7 @@ mod peer {
     pub mod peer_mcp_client;
     pub mod peer_thread_relay;
 }
+mod server_runtime_startup;
 mod server_runtime_state;
 mod policy {
     pub mod managed_limits;
@@ -79,6 +80,7 @@ mod antigravity_session_files;
 #[path = "provider/drivers/antigravity_skills/mod.rs"]
 mod antigravity_skills;
 mod assets;
+mod assets_persist_chat_attachments;
 mod attach;
 mod attachments_create_upload_url;
 mod attachments_delete;

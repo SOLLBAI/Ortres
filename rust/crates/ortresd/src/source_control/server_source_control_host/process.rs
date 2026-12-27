@@ -31,11 +31,22 @@ const OUTPUT_TRUNCATED_MARKER: &str = "\n\n[truncated]";
 // Forge CLIs can take seconds per call; cap them together so git keeps slots.
 const NON_GIT_PROCESS_CONCURRENCY: usize = VCS_PROCESS_CONCURRENCY / 2;
 
+tokio::task_local! {
+    static BACKGROUND: ();
+}
+
+/// `VcsProcess.Background`: the non-git calls of `work`, such as the pull request sync sweep's,
+/// leave one slot for the rest. A task that `work` spawns does not inherit it.
+pub async fn in_background<T>(work: impl Future<Output = T>) -> T {
+    BACKGROUND.scope((), work).await
+}
+
 pub struct VcsProcess {
     platform: String,
     environment: HashMap<String, String>,
     pub(super) processes: Semaphore,
     pub(super) non_git: Semaphore,
+    pub(super) background: Semaphore,
     pub(super) keyed: Mutex<HashMap<String, Arc<Semaphore>>>,
 }
 
@@ -173,6 +184,7 @@ impl VcsProcess {
             environment,
             processes: Semaphore::new(VCS_PROCESS_CONCURRENCY),
             non_git: Semaphore::new(NON_GIT_PROCESS_CONCURRENCY),
+            background: Semaphore::new(NON_GIT_PROCESS_CONCURRENCY - 1),
             keyed: Mutex::new(HashMap::new()),
         }
     }
@@ -266,6 +278,12 @@ impl VcsProcess {
             )
         });
         // A permit fails only once its semaphore is closed, which none of these is.
+        // Taken first, so a background call still waiting holds no permit another call needs.
+        let _background = if input.command != "git" && BACKGROUND.try_with(|()| ()).is_ok() {
+            self.background.acquire().await.ok()
+        } else {
+            None
+        };
         let _keyed = match &keyed {
             Some(semaphore) => semaphore.acquire().await.ok(),
             None => None,

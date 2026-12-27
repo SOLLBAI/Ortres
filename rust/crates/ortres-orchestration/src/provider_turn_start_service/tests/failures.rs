@@ -226,6 +226,10 @@ async fn fails_the_run_instead_of_replacing_a_native_thread_another_client_holds
             driver: "codex".to_owned(),
             provider_thread_id: "new-provider-thread".to_owned(),
             detail: detail.to_owned(),
+            cause: Box::new(json!({
+                "name": "Error",
+                "message": "thread native-resume-thread already has an active writer",
+            })),
         }),
         ..Options::default()
     });

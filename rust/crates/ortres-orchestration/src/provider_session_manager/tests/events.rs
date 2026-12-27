@@ -139,7 +139,7 @@ async fn projects_idle_extension_statuses_and_rejects_a_retired_runtimes_updates
     let stale = json!([{ "key": "stale", "text": "Old session" }]);
     old_queue.offer(session_with(&opened, &stale));
     let new = json!([{ "key": "new", "text": "New session" }]);
-    new_queue.offer(session_with(replacement.provider_session(), &new));
+    new_queue.offer(session_with(&replacement.provider_session(), &new));
     assert!(replacement_client.events.next().await.unwrap().is_ok());
     let projection = world.projection(thread_id).await;
     assert_eq!(stored_extension_statuses(&projection), &new);

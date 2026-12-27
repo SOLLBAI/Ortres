@@ -733,6 +733,7 @@ impl CodexChatGptAuth {
             instance_id: self.options.instance_id.clone(),
             operation: operation.to_owned(),
             detail: detail.to_owned(),
+            cause: None,
         }
     }
 
@@ -772,6 +773,7 @@ impl CodexChatGptAuth {
                 instance_id: error.instance_id,
                 operation: error.operation,
                 detail: error.detail,
+                cause: None,
             }),
         }
     }
@@ -1438,6 +1440,7 @@ mod tests {
             instance_id: "managed-codex-test".to_owned(),
             operation: "discover".to_owned(),
             detail: "detail".to_owned(),
+            cause: None,
         };
         assert!(is_setup_error(&setup));
         assert!(!is_setup_error(&std::io::Error::other("other")));

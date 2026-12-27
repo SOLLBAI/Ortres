@@ -579,7 +579,7 @@ impl Loading {
             provider_event(
                 "provider-session.updated",
                 session_event_id,
-                self.opened.session.provider_session(),
+                &self.opened.session.provider_session(),
             ),
             provider_event(
                 "provider-thread.updated",

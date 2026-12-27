@@ -10,7 +10,7 @@ use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
-use super::process::{VcsProcess, environment_of, exit_error};
+use super::process::{VcsProcess, environment_of, exit_error, in_background};
 use super::{ServerSourceControlHost, ServerSourceControlHostServices};
 use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
 use crate::server_source_control_host::{
@@ -651,4 +651,24 @@ async fn fails_when_the_settings_or_a_secret_cannot_be_read() {
     );
     let error = host.get().await.expect_err("unreadable secret");
     assert_eq!(error["operation"], "read-secret");
+}
+
+#[tokio::test]
+async fn background_runs_leave_a_slot_for_the_rest() {
+    let (_dir, cwd) = repository();
+    let processes = processes();
+    let held = processes.background.acquire_many(3).await.expect("permits");
+    assert_eq!(processes.background.available_permits(), 0);
+    let mut waiting = Box::pin(in_background(processes.run(input("tea", &["pulls"], &cwd))));
+    assert!((&mut waiting).now_or_never().is_none());
+    assert_eq!(processes.non_git.available_permits(), 4);
+    assert_eq!(processes.processes.available_permits(), 8);
+    // A user's call and background git do not wait for it.
+    let user = processes.run(input("git", &["--version"], &cwd));
+    user.await.expect("a user's git");
+    let background_git = in_background(processes.run(input("git", &["--version"], &cwd)));
+    background_git.await.expect("background git");
+    let users_forge = processes.run(input("t3-no-such-forge", &[], &cwd));
+    assert!(users_forge.await.is_err(), "it got as far as the spawn");
+    drop(held);
 }

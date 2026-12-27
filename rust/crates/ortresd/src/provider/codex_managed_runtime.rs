@@ -127,6 +127,7 @@ impl Runtime {
             instance_id: self.options.instance_id.clone(),
             operation: operation.to_owned(),
             detail: detail.to_owned(),
+            cause: None,
         }
     }
 

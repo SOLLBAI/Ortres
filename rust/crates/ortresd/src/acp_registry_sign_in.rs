@@ -291,6 +291,7 @@ fn step(
                 detail: state
                     .message
                     .unwrap_or_else(|| "Sign-in failed. Start again.".to_owned()),
+                cause: None,
             };
             vec![Err(setup_failure(&error))]
         }

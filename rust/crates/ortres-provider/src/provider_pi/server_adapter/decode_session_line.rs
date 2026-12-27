@@ -83,6 +83,7 @@ pub async fn pi_fork_entry(
                 detail,
                 reason: None,
                 payload: None,
+                cause: None,
             })
         })
 }

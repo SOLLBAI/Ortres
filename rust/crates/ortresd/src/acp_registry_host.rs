@@ -232,6 +232,7 @@ fn refused(detail: String) -> ProviderAdapterV2Error {
         detail,
         reason: None,
         payload: None,
+        cause: None,
     }
 }
 

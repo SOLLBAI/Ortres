@@ -260,7 +260,8 @@ pub fn protocol_error(detail: impl Into<String>, payload: Option<Value>) -> Prov
         driver: MUSE_PROVIDER.to_owned(),
         detail: detail.into(),
         reason: None,
-        payload,
+        payload: payload.map(Box::new),
+        cause: None,
     }
 }
 

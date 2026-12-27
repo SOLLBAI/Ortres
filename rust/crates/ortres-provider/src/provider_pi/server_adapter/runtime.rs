@@ -164,6 +164,7 @@ impl PiSession {
                     detail: format!("Pi provider thread {id} already has an active turn"),
                     reason: Some(ProviderAdapterFailureReason::PreviousTurnActive),
                     payload: None,
+                    cause: None,
                 }));
             }
             let (is_over, drained) = {
@@ -990,9 +991,8 @@ impl ProviderAdapterV2SessionRuntime for PiRuntime {
         &self.session.input.provider_session_id
     }
 
-    fn provider_session(&self) -> &Value {
-        let current = self.session.state().provider_session();
-        self.provider_session.read(&current)
+    fn provider_session(&self) -> Value {
+        self.session.state().provider_session()
     }
 
     fn events(&self) -> ProviderAdapterV2EventStream {
@@ -1063,9 +1063,10 @@ impl ProviderAdapterV2SessionRuntime for PiRuntime {
         Box::pin(async move {
             let thread_id = input.thread_id.clone();
             let registered = session.register_thread(input, true).await;
-            registered.map_err(|_| ProviderAdapterV2Error::EnsureThread {
+            registered.map_err(|failure| ProviderAdapterV2Error::EnsureThread {
                 driver: session.driver.clone(),
                 thread_id,
+                cause: Some(Box::new(failure.to_cause())),
             })
         })
     }
@@ -1087,10 +1088,11 @@ impl ProviderAdapterV2SessionRuntime for PiRuntime {
                 thread.runtime_policy = runtime_policy;
             }
             let registered = session.register_thread(thread, true).await;
-            registered.map_err(|_| ProviderAdapterV2Error::ResumeThread {
+            registered.map_err(|failure| ProviderAdapterV2Error::ResumeThread {
                 driver: session.driver.clone(),
                 provider_session_id: session.input.provider_session_id.clone(),
                 provider_thread_id,
+                cause: Some(Box::new(failure.to_cause())),
             })
         })
     }
@@ -1135,11 +1137,14 @@ impl ProviderAdapterV2SessionRuntime for PiRuntime {
         let provider_turn_id = input.provider_turn_id.clone();
         let steered = Arc::clone(&self.session).steer_turn(input);
         Box::pin(async move {
-            steered.await.map_err(|_| ProviderAdapterV2Error::SteerRun {
-                driver,
-                provider_thread_id,
-                provider_turn_id,
-            })
+            steered
+                .await
+                .map_err(|failure| ProviderAdapterV2Error::SteerRun {
+                    driver,
+                    provider_thread_id,
+                    provider_turn_id,
+                    cause: Some(Box::new(failure.to_cause())),
+                })
         })
     }
 
@@ -1154,10 +1159,11 @@ impl ProviderAdapterV2SessionRuntime for PiRuntime {
         Box::pin(async move {
             interrupted
                 .await
-                .map_err(|_| ProviderAdapterV2Error::Interrupt {
+                .map_err(|failure| ProviderAdapterV2Error::Interrupt {
                     driver,
                     provider_thread_id,
                     provider_turn_id,
+                    cause: Some(Box::new(failure.to_cause())),
                 })
         })
     }
@@ -1172,7 +1178,11 @@ impl ProviderAdapterV2SessionRuntime for PiRuntime {
         Box::pin(async move {
             responded
                 .await
-                .map_err(|_| ProviderAdapterV2Error::RuntimeRequestResponse { driver, request_id })
+                .map_err(|failure| ProviderAdapterV2Error::RuntimeRequestResponse {
+                    driver,
+                    request_id,
+                    cause: Some(Box::new(failure.to_cause())),
+                })
         })
     }
 
@@ -1185,9 +1195,10 @@ impl ProviderAdapterV2SessionRuntime for PiRuntime {
         let read = Arc::clone(&self.session).read_thread_snapshot(input);
         Box::pin(async move {
             read.await
-                .map_err(|_| ProviderAdapterV2Error::ReadThreadSnapshot {
+                .map_err(|failure| ProviderAdapterV2Error::ReadThreadSnapshot {
                     driver,
                     provider_thread_id,
+                    cause: Some(Box::new(failure.to_cause())),
                 })
         })
     }
@@ -1205,10 +1216,11 @@ impl ProviderAdapterV2SessionRuntime for PiRuntime {
         Box::pin(async move {
             rolled_back
                 .await
-                .map_err(|_| ProviderAdapterV2Error::RollbackThread {
+                .map_err(|failure| ProviderAdapterV2Error::RollbackThread {
                     driver,
                     provider_thread_id,
                     checkpoint_id,
+                    cause: Some(Box::new(failure.to_cause())),
                 })
         })
     }
@@ -1223,9 +1235,10 @@ impl ProviderAdapterV2SessionRuntime for PiRuntime {
         Box::pin(async move {
             forked
                 .await
-                .map_err(|_| ProviderAdapterV2Error::ForkThread {
+                .map_err(|failure| ProviderAdapterV2Error::ForkThread {
                     driver,
                     provider_thread_id,
+                    cause: Some(Box::new(failure.to_cause())),
                 })
         })
     }

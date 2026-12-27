@@ -2548,8 +2548,7 @@ async fn lists_background_shells_holds_for_awaited_ones_stops_them_and_wakes_whe
     );
 }
 
-// adapter.test.ts:2865. `ProviderAdapterV2Error::EnsureThread` has no cause to read the message
-// from, so the create failure is read from the cause the session logged.
+// adapter.test.ts:2865.
 #[tokio::test]
 async fn names_a_custom_model_cursors_account_catalog_rejects() {
     const CUSTOM: &str = "deepseek/deepseek-v4.1-flash";
@@ -2600,10 +2599,8 @@ async fn names_a_custom_model_cursors_account_catalog_rejects() {
 
     let create = ensure_input(&harness.thread_id(), CUSTOM, &harness.cwd);
     let create_failure = harness.runtime.ensure_thread(create).await.unwrap_err();
-    assert!(matches!(
-        create_failure,
-        ProviderAdapterV2Error::EnsureThread { .. }
-    ));
+    assert_eq!(create_failure.tag(), "ProviderAdapterEnsureThreadError");
+    assert_eq!(failure_message(&create_failure.to_cause()), expected);
     let logged = harness.logged("orchestration-v2.cursor-operation-failed");
     assert_eq!(logged.len(), 1);
     assert_eq!(logged[0]["operation"], "ensureThread");

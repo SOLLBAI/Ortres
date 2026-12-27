@@ -49,6 +49,8 @@ pub enum ProviderAdapterV2Error {
         driver: String,
         provider_session_id: String,
         provider_thread_id: String,
+        #[serde(skip_serializing_if = "skip_none")]
+        cause: Option<Box<Value>>,
     },
 
     #[serde(rename = "ProviderAdapterThreadInUseError")]
@@ -56,6 +58,7 @@ pub enum ProviderAdapterV2Error {
         driver: String,
         provider_thread_id: String,
         detail: String,
+        cause: Box<Value>,
     },
 
     #[serde(rename = "ProviderResumeUnsupportedError")]
@@ -71,12 +74,27 @@ pub enum ProviderAdapterV2Error {
     },
 
     #[serde(rename = "ProviderAdapterEnsureThreadError")]
-    EnsureThread { driver: String, thread_id: String },
+    EnsureThread {
+        driver: String,
+        thread_id: String,
+        #[serde(skip_serializing_if = "skip_none")]
+        cause: Option<Box<Value>>,
+    },
 
     #[serde(rename = "ProviderAdapterReadThreadSnapshotError")]
     ReadThreadSnapshot {
         driver: String,
         provider_thread_id: String,
+        #[serde(skip_serializing_if = "skip_none")]
+        cause: Option<Box<Value>>,
+    },
+
+    #[serde(rename = "ProviderAdapterDeleteNativeThreadError")]
+    DeleteNativeThread {
+        driver: String,
+        native_thread_id: String,
+        #[serde(skip_serializing_if = "skip_none")]
+        cause: Option<Box<Value>>,
     },
 
     #[serde(rename = "ProviderAdapterRollbackThreadError")]
@@ -85,12 +103,16 @@ pub enum ProviderAdapterV2Error {
         provider_thread_id: String,
         #[serde(skip_serializing_if = "skip_none")]
         checkpoint_id: Option<String>,
+        #[serde(skip_serializing_if = "skip_none")]
+        cause: Option<Box<Value>>,
     },
 
     #[serde(rename = "ProviderAdapterForkThreadError")]
     ForkThread {
         driver: String,
         provider_thread_id: String,
+        #[serde(skip_serializing_if = "skip_none")]
+        cause: Option<Box<Value>>,
     },
 
     #[serde(rename = "ProviderAdapterTurnStartError")]
@@ -125,6 +147,8 @@ pub enum ProviderAdapterV2Error {
         driver: String,
         provider_thread_id: String,
         provider_turn_id: String,
+        #[serde(skip_serializing_if = "skip_none")]
+        cause: Option<Box<Value>>,
     },
 
     #[serde(rename = "ProviderAdapterInterruptError")]
@@ -132,6 +156,8 @@ pub enum ProviderAdapterV2Error {
         driver: String,
         provider_thread_id: String,
         provider_turn_id: String,
+        #[serde(skip_serializing_if = "skip_none")]
+        cause: Option<Box<Value>>,
     },
 
     #[serde(rename = "ProviderAdapterInterruptTimeoutError")]
@@ -143,7 +169,12 @@ pub enum ProviderAdapterV2Error {
     },
 
     #[serde(rename = "ProviderAdapterRuntimeRequestResponseError")]
-    RuntimeRequestResponse { driver: String, request_id: String },
+    RuntimeRequestResponse {
+        driver: String,
+        request_id: String,
+        #[serde(skip_serializing_if = "skip_none")]
+        cause: Option<Box<Value>>,
+    },
 
     #[serde(rename = "ProviderAdapterEventStreamError")]
     EventStream {
@@ -165,7 +196,9 @@ pub enum ProviderAdapterV2Error {
         #[serde(skip_serializing_if = "skip_none")]
         reason: Option<ProviderAdapterFailureReason>,
         #[serde(skip_serializing_if = "skip_none")]
-        payload: Option<Value>,
+        payload: Option<Box<Value>>,
+        #[serde(skip_serializing_if = "skip_none")]
+        cause: Option<Box<Value>>,
     },
 
     #[serde(rename = "ProviderAdapterSessionStoppedError")]
@@ -198,6 +231,7 @@ impl ProviderAdapterV2Error {
             Self::CompactionUnsupported { .. } => "ProviderCompactionUnsupportedError",
             Self::EnsureThread { .. } => "ProviderAdapterEnsureThreadError",
             Self::ReadThreadSnapshot { .. } => "ProviderAdapterReadThreadSnapshotError",
+            Self::DeleteNativeThread { .. } => "ProviderAdapterDeleteNativeThreadError",
             Self::RollbackThread { .. } => "ProviderAdapterRollbackThreadError",
             Self::ForkThread { .. } => "ProviderAdapterForkThreadError",
             Self::TurnStart { .. } => "ProviderAdapterTurnStartError",
@@ -251,16 +285,27 @@ impl fmt::Display for ProviderAdapterV2Error {
             Self::CompactionUnsupported { .. } => f.write_str(
                 "This provider does not support /compact. Start a new thread to continue with a fresh context.",
             ),
-            Self::EnsureThread { driver, thread_id } => write!(
+            Self::EnsureThread {
+                driver, thread_id, ..
+            } => write!(
                 f,
                 "Failed to ensure {driver} provider thread for app thread {thread_id}."
             ),
             Self::ReadThreadSnapshot {
                 driver,
                 provider_thread_id,
+                ..
             } => write!(
                 f,
                 "Failed to read {driver} provider thread snapshot {provider_thread_id}."
+            ),
+            Self::DeleteNativeThread {
+                driver,
+                native_thread_id,
+                ..
+            } => write!(
+                f,
+                "Failed to delete {driver} native thread {native_thread_id}."
             ),
             Self::RollbackThread {
                 driver,
@@ -273,6 +318,7 @@ impl fmt::Display for ProviderAdapterV2Error {
             Self::ForkThread {
                 driver,
                 provider_thread_id,
+                ..
             } => write!(
                 f,
                 "Failed to fork {driver} provider thread {provider_thread_id}."
@@ -299,6 +345,7 @@ impl fmt::Display for ProviderAdapterV2Error {
                 driver,
                 provider_thread_id,
                 provider_turn_id,
+                ..
             } => write!(
                 f,
                 "Failed to steer active run {provider_turn_id} on {driver} provider thread {provider_thread_id}."
@@ -320,7 +367,9 @@ impl fmt::Display for ProviderAdapterV2Error {
                 f,
                 "The {driver} provider did not confirm stopping turn {provider_turn_id} within {timeout_ms} ms."
             ),
-            Self::RuntimeRequestResponse { driver, request_id } => write!(
+            Self::RuntimeRequestResponse {
+                driver, request_id, ..
+            } => write!(
                 f,
                 "Failed to respond to {driver} runtime request {request_id}."
             ),
@@ -390,6 +439,7 @@ mod tests {
             detail: "bad frame".into(),
             reason: Some(ProviderAdapterFailureReason::PreviousTurnActive),
             payload: None,
+            cause: None,
         };
         assert_eq!(
             serde_json::to_value(&error).unwrap(),
@@ -432,6 +482,7 @@ mod tests {
                     driver: "claude".into(),
                     provider_session_id: "s-1".into(),
                     provider_thread_id: "pt-1".into(),
+                    cause: None,
                 },
                 "Failed to resume claude provider thread pt-1.",
             ),
@@ -440,6 +491,7 @@ mod tests {
                     driver: "claude".into(),
                     provider_thread_id: "pt-1".into(),
                     detail: "in use elsewhere".into(),
+                    cause: Box::new(json!("busy")),
                 },
                 "in use elsewhere",
             ),
@@ -461,6 +513,7 @@ mod tests {
                 ProviderAdapterV2Error::EnsureThread {
                     driver: "claude".into(),
                     thread_id: "t-1".into(),
+                    cause: None,
                 },
                 "Failed to ensure claude provider thread for app thread t-1.",
             ),
@@ -468,14 +521,24 @@ mod tests {
                 ProviderAdapterV2Error::ReadThreadSnapshot {
                     driver: "claude".into(),
                     provider_thread_id: "pt-1".into(),
+                    cause: None,
                 },
                 "Failed to read claude provider thread snapshot pt-1.",
+            ),
+            (
+                ProviderAdapterV2Error::DeleteNativeThread {
+                    driver: "claude".into(),
+                    native_thread_id: "n-1".into(),
+                    cause: None,
+                },
+                "Failed to delete claude native thread n-1.",
             ),
             (
                 ProviderAdapterV2Error::RollbackThread {
                     driver: "claude".into(),
                     provider_thread_id: "pt-1".into(),
                     checkpoint_id: None,
+                    cause: None,
                 },
                 "Failed to roll back claude provider thread pt-1.",
             ),
@@ -483,6 +546,7 @@ mod tests {
                 ProviderAdapterV2Error::ForkThread {
                     driver: "claude".into(),
                     provider_thread_id: "pt-1".into(),
+                    cause: None,
                 },
                 "Failed to fork claude provider thread pt-1.",
             ),
@@ -506,6 +570,7 @@ mod tests {
                     driver: "claude".into(),
                     provider_thread_id: "pt-1".into(),
                     provider_turn_id: "turn-1".into(),
+                    cause: None,
                 },
                 "Failed to steer active run turn-1 on claude provider thread pt-1.",
             ),
@@ -514,6 +579,7 @@ mod tests {
                     driver: "claude".into(),
                     provider_thread_id: "pt-1".into(),
                     provider_turn_id: "turn-1".into(),
+                    cause: None,
                 },
                 "Failed to interrupt claude provider turn turn-1.",
             ),
@@ -530,6 +596,7 @@ mod tests {
                 ProviderAdapterV2Error::RuntimeRequestResponse {
                     driver: "claude".into(),
                     request_id: "req-1".into(),
+                    cause: None,
                 },
                 "Failed to respond to claude runtime request req-1.",
             ),
@@ -549,6 +616,7 @@ mod tests {
                     detail: "missing result".into(),
                     reason: None,
                     payload: None,
+                    cause: None,
                 },
                 "claude provider protocol error: missing result.",
             ),
@@ -594,6 +662,7 @@ mod tests {
                 detail: "blocked".into(),
                 reason: Some(ProviderAdapterFailureReason::PreviousTurnActive),
                 payload: None,
+                cause: None,
             })
             .unwrap()
         });

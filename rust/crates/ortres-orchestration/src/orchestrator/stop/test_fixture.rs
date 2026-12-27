@@ -728,7 +728,7 @@ impl ProviderAdapterV2SessionRuntime for FailedProbe {
         self.0.provider_session_id()
     }
 
-    fn provider_session(&self) -> &OrchestrationV2ProviderSession {
+    fn provider_session(&self) -> OrchestrationV2ProviderSession {
         self.0.provider_session()
     }
 

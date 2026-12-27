@@ -239,8 +239,8 @@ impl ProviderAdapterV2SessionRuntime for WorldSession {
         &self.id
     }
 
-    fn provider_session(&self) -> &OrchestrationV2ProviderSession {
-        &self.session
+    fn provider_session(&self) -> OrchestrationV2ProviderSession {
+        self.session.clone()
     }
 
     fn events(&self) -> ProviderAdapterV2EventStream {

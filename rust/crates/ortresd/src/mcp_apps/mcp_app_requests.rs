@@ -518,8 +518,8 @@ pub(crate) mod tests {
             "provider-session-app"
         }
 
-        fn provider_session(&self) -> &Value {
-            &Value::Null
+        fn provider_session(&self) -> Value {
+            Value::Null
         }
 
         fn events(&self) -> ProviderAdapterV2EventStream {

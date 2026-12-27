@@ -63,6 +63,7 @@ async fn resumes_a_thread_natively_again_after_its_start_failed() {
                 detail: "startTurn failed".to_owned(),
                 reason: None,
                 payload: None,
+                cause: None,
             })
         })),
         ..LayerTest::default()
@@ -183,6 +184,7 @@ async fn archives_an_idle_delegated_child(kept_open: bool, archive: Archive) {
                     detail: "archive refused".to_owned(),
                     reason: None,
                     payload: None,
+                    cause: None,
                 })
             })),
             Archive::Hangs => Some(hook(std::future::pending)),

@@ -282,6 +282,15 @@ impl ProviderAdapterV2 for GuardedAdapter {
             .plan_selection_transition(input)
     }
 
+    fn delete_native_thread(
+        &self,
+        native_thread_id: String,
+    ) -> Option<BoxFuture<'static, Result<(), ProviderAdapterV2Error>>> {
+        self.instance
+            .orchestration_adapter
+            .delete_native_thread(native_thread_id)
+    }
+
     fn open_session(
         &self,
         input: ProviderAdapterV2OpenSessionInput,
@@ -311,13 +320,17 @@ impl ProviderAdapterV2 for GuardedAdapter {
 }
 
 fn setup_cause(error: &ProviderSetupError) -> Value {
-    json!({
+    let mut cause = json!({
         "_tag": "ProviderSetupError",
         "instanceId": error.instance_id,
         "operation": error.operation,
         "detail": error.detail,
         "message": error.to_string(),
-    })
+    });
+    if let Some(inner) = &error.cause {
+        cause["cause"] = (**inner).clone();
+    }
+    cause
 }
 
 struct SessionGate {
@@ -346,6 +359,7 @@ impl SessionGate {
             instance_id: self.instance_id.clone(),
             operation: "runtime".to_owned(),
             detail,
+            cause: None,
         })
     }
 
@@ -394,6 +408,7 @@ impl SessionGate {
                 operation: "session".to_owned(),
                 detail: "This provider's sign-in is changing. Try again after it finishes."
                     .to_owned(),
+                cause: None,
             }
             .into());
         }
@@ -488,6 +503,8 @@ mod tests {
     struct FakeAdapter {
         instance_id: &'static str,
         handshake: bool,
+        /// Whether the provider can delete a thread of its own history.
+        deletes: bool,
         open: Open,
     }
 
@@ -519,6 +536,14 @@ mod tests {
             panic!("this registry test plans no transition")
         }
 
+        fn delete_native_thread(
+            &self,
+            _native_thread_id: String,
+        ) -> Option<BoxFuture<'static, Result<(), ProviderAdapterV2Error>>> {
+            self.deletes
+                .then(|| std::future::ready(Err(admitted())).boxed())
+        }
+
         fn open_session(
             &self,
             _input: ProviderAdapterV2OpenSessionInput,
@@ -546,6 +571,7 @@ mod tests {
         Arc::new(FakeAdapter {
             instance_id,
             handshake,
+            deletes: false,
             open,
         })
     }
@@ -641,6 +667,25 @@ mod tests {
     }
 
     // ProviderAdapterRegistry.test.ts:79
+    #[tokio::test]
+    async fn a_guarded_adapter_deletes_native_threads_only_when_its_provider_can() {
+        for deletes in [true, false] {
+            let inner = Arc::new(FakeAdapter {
+                instance_id: PERSONAL,
+                handshake: false,
+                deletes,
+                open: opens(),
+            });
+            let registry = registry(vec![instance(PERSONAL, inner, None, None, None)]);
+            let adapter = registry.get(PERSONAL).await.expect("adapter");
+            let delete = adapter.delete_native_thread("native".to_owned());
+            assert_eq!(delete.is_some(), deletes);
+            if let Some(delete) = delete {
+                assert_eq!(delete.await, Err(admitted()));
+            }
+        }
+    }
+
     #[tokio::test]
     async fn routes_two_configured_instances_of_the_same_driver_independently() {
         let registry = registry(vec![

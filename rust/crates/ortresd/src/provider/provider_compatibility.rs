@@ -200,6 +200,7 @@ pub fn broken_runtime_error(
         instance_id: instance_id.to_owned(),
         operation: "runtime".to_owned(),
         detail,
+        cause: None,
     })
 }
 
@@ -578,6 +579,7 @@ mod tests {
                 instance_id: "codex-work".to_owned(),
                 operation: "runtime".to_owned(),
                 detail: "Codex 0.9.0 does not work with this Ortres release. Update Codex to 2.0.0, then retry.".to_owned(),
+                cause: None,
             })
         );
         assert!(

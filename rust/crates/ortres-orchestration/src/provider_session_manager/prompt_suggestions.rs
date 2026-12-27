@@ -1,7 +1,10 @@
 //! The predicted next prompt of a thread: `promptSuggestionStore` and `subscribePromptSuggestion`.
 
+use std::sync::Arc;
+
 use futures::stream::{self, BoxStream};
 use ortres_provider::adapter_event::PromptSuggestionUpdated;
+use ortres_provider::provider_adapter_input::PromptSuggestionsFlag;
 use ortres_store::control_reads::single_records::get_thread;
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -75,18 +78,24 @@ impl PromptSuggestionReader {
 }
 
 impl Manager {
-    /// `promptSuggestionsEnabled`. Unreadable settings keep it off.
-    pub(super) async fn prompt_suggestions_enabled(&self) -> bool {
-        let Some(server_settings) = &self.services.server_settings else {
-            return false;
-        };
-        let settings = server_settings.get_settings().await;
-        settings.is_ok_and(|settings| {
-            settings
-                .get("promptSuggestionsEnabled")
-                .and_then(Value::as_bool)
-                == Some(true)
-        })
+    /// `promptSuggestionsEnabled`, for a session to read at every sample. Unreadable settings keep
+    /// it off.
+    pub(super) fn prompt_suggestions_flag(&self) -> PromptSuggestionsFlag {
+        let server_settings = self.services.server_settings.clone();
+        PromptSuggestionsFlag(Arc::new(move || {
+            let server_settings = server_settings.clone();
+            Box::pin(async move {
+                let Some(server_settings) = server_settings else {
+                    return false;
+                };
+                server_settings.get_settings().await.is_ok_and(|settings| {
+                    settings
+                        .get("promptSuggestionsEnabled")
+                        .and_then(Value::as_bool)
+                        == Some(true)
+                })
+            })
+        }))
     }
 
     /// `subscribePromptSuggestion`. Stored suggestions can outlive a deleted thread, so it checks

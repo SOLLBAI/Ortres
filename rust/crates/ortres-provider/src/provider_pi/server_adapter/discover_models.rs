@@ -316,7 +316,8 @@ impl PiSession {
                 driver: self.driver.clone(),
                 detail: "get_state returned no persisted sessionFile".to_owned(),
                 reason: None,
-                payload: Some(state_data),
+                payload: Some(Box::new(state_data)),
+                cause: None,
             }));
         };
         let previous = self.state().last_native_thread_id.clone();

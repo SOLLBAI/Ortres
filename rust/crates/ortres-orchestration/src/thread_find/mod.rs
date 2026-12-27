@@ -748,14 +748,22 @@ impl Scan {
         })
     }
 
-    /// Node decodes every row before it answers, so a row this port cannot read must fail the
-    /// search before a first frame leaves.
+    /// A row only Node can read hands the search back, which has to happen before a first frame
+    /// leaves. A row Node refuses too fails in the count, after the first frame, as in Node.
     async fn decode_uncounted(&mut self) -> Result<(), ControlReadError> {
         for index in 0..self.rows.len() {
             if self.documents[index].is_none()
                 && let FindSource::Payload(row) = &self.rows[index]
             {
-                decode_item(&self.input.thread_id, &row.payload)?;
+                if matches!(
+                    decode_turn_item_payload(&row.payload),
+                    TurnItemPayload::HandBack
+                ) {
+                    return Err(ControlReadError::read(
+                        &self.input.thread_id,
+                        ReadCause::HandBack,
+                    ));
+                }
                 tokio::task::yield_now().await;
             }
         }
