@@ -337,6 +337,8 @@ mod provider {
         pub mod codex_managed_provider;
         pub mod codex_usage;
     }
+    #[path = "acp_registry_sessions.rs"]
+    pub mod acp_registry_sessions;
     pub mod antigravity_adapter_v2;
     pub mod antigravity_auth;
     pub mod antigravity_installation;
