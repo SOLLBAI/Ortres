@@ -55,7 +55,11 @@ import * as UsageService from "./UsageService.ts";
 import { DESKTOP_HOST_SCOPE_ENV, physicalSourceIdOf } from "./usageTranscriptReader.ts";
 import * as MuseSdk from "../../../../packages/provider-muse/src/server/sdk.ts";
 import { MuseUsageHome } from "@ortres/provider-muse/server";
-import { makeScanCacheWriter, SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
+import {
+  makeScanCacheWriter,
+  SCAN_CACHE_FILE_NAME,
+  ORTRESD_SCAN_CACHE_FILE_NAME,
+} from "./usageScanCache.ts";
 
 vi.mock("node:fs/promises", { spy: true });
 vi.mock("../../../../packages/provider-muse/src/server/sdk.ts", async (importOriginal) => {
@@ -761,40 +765,32 @@ describe("UsageService", () => {
     }),
   );
 
-  it.effect("claims a cold scan for ortresd only once and fills its own cache meanwhile", () =>
+  it.effect("keeps the later read that ortresd saved of a transcript deleted since", () =>
     Effect.gen(function* () {
-      const { home, settings } = yield* setup;
-      const sessions = NodePath.join(home, "codex", "sessions");
-      const rollout = [
-        { type: "session_meta", payload: { id: "cold-session" } },
-        { type: "turn_context", payload: { model: "gpt-6-astra" } },
-        {
-          type: "event_msg",
-          timestamp: "2026-08-01T10:00:00Z",
-          payload: {
-            type: "token_count",
-            info: { last_token_usage: { input_tokens: 10, output_tokens: 17 } },
-          },
-        },
-      ]
-        .map((line) => encodeUnknownJsonString(line))
-        .join("\n");
-      yield* Effect.promise(async () => {
-        await NodeFSP.mkdir(sessions, { recursive: true });
-        await NodeFSP.writeFile(NodePath.join(sessions, "cold.jsonl"), rollout + "\n");
-      });
+      const { home, transcript, settings } = yield* setup;
       yield* Effect.gen(function* () {
-        const service = yield* UsageService.make;
-        assert.strictEqual(yield* service.claimColdScan(WINDOW, new Set()), true);
-        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 17);
-        // The scan it started, or this one, now fills the cache.
-        assert.strictEqual(yield* service.claimColdScan(WINDOW, new Set()), false);
-        yield* service.awaitPersisted;
-        const restarted = yield* UsageService.make;
-        assert.strictEqual(yield* restarted.claimColdScan(WINDOW, new Set()), false);
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const cache = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+        const scan = Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const tokens = totalOutputTokens(yield* service.readSummary(WINDOW));
+          yield* service.awaitPersisted;
+          return tokens;
+        });
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeCopy(PARTIAL_USAGE)));
+        assert.strictEqual(yield* scan, 3);
+        const older = yield* Effect.promise(() => NodeFSP.readFile(cache));
+        yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeCopy(COMPLETE_USAGE)));
+        assert.strictEqual(yield* scan, 264);
+        yield* Effect.promise(async () => {
+          await NodeFSP.rename(cache, NodePath.join(stateDir, ORTRESD_SCAN_CACHE_FILE_NAME));
+          await NodeFSP.writeFile(cache, older);
+          await NodeFSP.rm(transcript);
+        });
+        assert.strictEqual(yield* scan, 264);
       }).pipe(
         Effect.scoped,
-        Effect.provide(layerService({ prefix: "usage-cold-claim", home, settings })),
+        Effect.provide(layerService({ prefix: "usage-ortresd-cache", home, settings })),
       );
     }),
   );
