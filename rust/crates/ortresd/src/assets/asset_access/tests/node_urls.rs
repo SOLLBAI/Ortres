@@ -275,7 +275,6 @@ async fn refuses_an_altered_token() {
         format!(".{signature}"),
         format!("{payload}.{}", &signature[..signature.len() - 1]),
         format!("{payload}.{signature}A"),
-        format!("{payload}.{signature}="),
         format!("{payload}=.{signature}"),
         format!("{payload}.{}", signature.to_lowercase()),
         format!("{other_payload}.{signature}"),
@@ -283,8 +282,10 @@ async fn refuses_an_altered_token() {
     ] {
         assert!(fixture.is_refused(&altered, name).await, "{altered}");
     }
-    // As in Node, only the first two parts are read.
-    assert!(!fixture.is_refused(&format!("{token}.more"), name).await);
+    // As in Node, only the first two parts are read, and a signature may be padded.
+    for same in [format!("{token}.more"), format!("{token}=")] {
+        assert!(!fixture.is_refused(&same, name).await, "{same}");
+    }
 
     fixture.access.signer = asset_signer::layer(|_, length| Ok(vec![8; length]));
     assert!(fixture.is_refused(token, name).await);
