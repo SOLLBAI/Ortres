@@ -163,7 +163,10 @@ async fn ignores_owned_sessions_including_archived_and_deleted_threads_but_impor
             saved.runtime_payload.as_ref().unwrap()["cwd"],
             json!(worktree.map_or(ROOT, |worktree| &worktree.path))
         );
-        assert_eq!(imported_transcripts(&saved), [source.source.clone()]);
+        assert_eq!(
+            imported_transcripts(&saved),
+            std::slice::from_ref(&source.source)
+        );
     }
 }
 
@@ -311,7 +314,10 @@ async fn retries_failed_commits_and_runtime_persistence_without_replaying_commit
         saved.resume_cursor,
         Some(json!({ "threadId": source.source.provider_session_id }))
     );
-    assert_eq!(imported_transcripts(&saved), [source.source.clone()]);
+    assert_eq!(
+        imported_transcripts(&saved),
+        std::slice::from_ref(&source.source)
+    );
 }
 
 #[tokio::test]

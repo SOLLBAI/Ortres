@@ -33,8 +33,8 @@ const NATIVE_HISTORY_READ_TIMEOUT: Duration = Duration::from_secs(120);
 pub enum NativeHistoryError {
     Threads(OrchestratorError),
     Write(EventSinkWriteError),
-    Registry(ProviderAdapterRegistryV2Error),
-    Adapter(ProviderAdapterV2Error),
+    Registry(Box<ProviderAdapterRegistryV2Error>),
+    Adapter(Box<ProviderAdapterV2Error>),
     /// `TimeoutError`.
     Timeout,
 }
@@ -159,7 +159,7 @@ impl AgentSessionImporter {
     ) -> Result<ProviderAdapterV2ThreadSnapshot, NativeHistoryError> {
         // The registry admits this open against sign-in changes, like any other open.
         let adapter = self.registry.get(&input.model_selection.instance_id).await;
-        let adapter = adapter.map_err(NativeHistoryError::Registry)?;
+        let adapter = adapter.map_err(|error| NativeHistoryError::Registry(Box::new(error)))?;
         let mut opened = None;
         let read = tokio::time::timeout(NATIVE_HISTORY_READ_TIMEOUT, async {
             let session = opened.insert(adapter.open_session(input).await?);
@@ -173,7 +173,7 @@ impl AgentSessionImporter {
             closing.await;
         }
         match read {
-            Ok(read) => read.map_err(NativeHistoryError::Adapter),
+            Ok(read) => read.map_err(|error| NativeHistoryError::Adapter(Box::new(error))),
             Err(_) => Err(NativeHistoryError::Timeout),
         }
     }

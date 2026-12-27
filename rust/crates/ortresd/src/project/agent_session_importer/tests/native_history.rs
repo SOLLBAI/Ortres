@@ -134,12 +134,12 @@ async fn copies_native_session_history_into_the_imported_thread_once_retrying_a_
     let import_history = || importer.importer.import_native_history(&thread_id, ROOT);
 
     let error = import_history().await.unwrap_err();
+    let NativeHistoryError::Adapter(cause) = &error else {
+        panic!("{error:?}")
+    };
     assert!(
-        matches!(
-            error,
-            NativeHistoryError::Adapter(ProviderAdapterV2Error::ReadThreadSnapshot { .. })
-        ),
-        "{error:?}"
+        matches!(**cause, ProviderAdapterV2Error::ReadThreadSnapshot { .. }),
+        "{cause:?}"
     );
     assert!(closed.load(Ordering::SeqCst));
     assert_eq!(history_origin(&fixture, &thread_id).await, Value::Null);
