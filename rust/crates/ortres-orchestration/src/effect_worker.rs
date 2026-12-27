@@ -21,6 +21,9 @@ mod inputs;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 pub(crate) mod test_support;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod worker_tests;
 
 pub use executor::{EffectExecutorServices, OrchestrationEffectExecutorV2, layer_executor};
 pub(crate) use inputs::error_cause;

@@ -74,12 +74,6 @@ impl FakeThreads {
         self.commands.lock().unwrap().clone()
     }
 
-    pub(crate) fn command_types(&self) -> Vec<String> {
-        let commands = self.commands();
-        let types = commands.iter().map(|command| command["type"].as_str());
-        types.map(|kind| kind.unwrap().to_owned()).collect()
-    }
-
     pub(crate) fn recovered(&self) -> Vec<Recovered> {
         self.recovered.lock().unwrap().clone()
     }

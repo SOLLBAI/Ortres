@@ -721,3 +721,7 @@ fn loss_cause(cause: &str) -> BackgroundWorkLossCause {
         BackgroundWorkLossCause::ServerRestart
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod tests;
