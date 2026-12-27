@@ -572,4 +572,4 @@ fn chain_length(runs: &[Value], source: &Value) -> i64 {
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-mod tests;
+pub(crate) mod tests;

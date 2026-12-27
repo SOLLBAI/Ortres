@@ -8,8 +8,20 @@
 //! several threads stops their provider sessions last: threads share a session, and one that a
 //! crash cuts off half way must find the session of the remaining threads as it was.
 
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod continuation_tests;
 pub mod inputs;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod interruption_tests;
 mod reconcile_projection;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod recovery_tests;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod test_support;
 
 use std::collections::HashMap;
 use std::fmt;
