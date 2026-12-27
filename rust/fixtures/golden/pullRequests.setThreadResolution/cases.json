@@ -1,0 +1,46 @@
+[
+  {
+    "name": "resolve",
+    "method": "pullRequests.setThreadResolution",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "threadId": "T1",
+      "resolved": true
+    }
+  },
+  {
+    "name": "unresolve",
+    "method": "pullRequests.setThreadResolution",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "threadId": "T1",
+      "resolved": false
+    }
+  },
+  {
+    "name": "readOnlyViewer",
+    "method": "pullRequests.setThreadResolution",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 8,
+      "threadId": "T1",
+      "resolved": true
+    }
+  },
+  {
+    "name": "noSuchThread",
+    "method": "pullRequests.setThreadResolution",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "threadId": "T9",
+      "resolved": true
+    }
+  }
+]

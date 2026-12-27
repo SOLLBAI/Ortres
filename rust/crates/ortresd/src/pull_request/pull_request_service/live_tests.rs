@@ -16,6 +16,9 @@ use crate::forge::source_control_github::server_git_hub_rest::{
 use crate::source_control::source_control_services::tests::services;
 use crate::source_control::test_host::{ProbeHost, output};
 
+#[path = "live_golden_tests.rs"]
+mod golden;
+
 const OLD: &str = "1111111111111111111111111111111111111111";
 const NEW: &str = "2222222222222222222222222222222222222222";
 
@@ -167,6 +170,17 @@ fn git(cwd: &Path, args: &[&str]) {
 }
 
 async fn server_with(remote: &str, node: Option<Arc<NodeCalls>>) -> Server {
+    let asked = Asked::default();
+    server_over(remote, node, fake_git_hub(Arc::clone(&asked)), asked).await
+}
+
+/// `asked` is what `git_hub` writes to.
+async fn server_over(
+    remote: &str,
+    node: Option<Arc<NodeCalls>>,
+    git_hub: HttpClient,
+    asked: Asked,
+) -> Server {
     let folder = tempfile::tempdir().unwrap();
     let workspace = folder.path().join("web");
     std::fs::create_dir(&workspace).unwrap();
@@ -193,7 +207,6 @@ async fn server_with(remote: &str, node: Option<Arc<NodeCalls>>) -> Server {
         )
         .unwrap();
 
-    let asked = Asked::default();
     let told = Asked::default();
     let epochs = Arc::new(Mutex::new(
         json!({ "instance": 1, "reads": 0, "filesViewed": 0, "everything": 0 }),
@@ -212,7 +225,7 @@ async fn server_with(remote: &str, node: Option<Arc<NodeCalls>>) -> Server {
     });
     let host = Arc::new(host);
     services.github = layer_over(
-        fake_git_hub(Arc::clone(&asked)),
+        git_hub,
         Arc::clone(&node),
         host.clone(),
         Arc::clone(&services.limits),

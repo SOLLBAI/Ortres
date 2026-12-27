@@ -1,0 +1,36 @@
+[
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestFilesViewed($owner:String!$name:String!$number:Int!$after:String){repository(owner:$owner name:$name){pullRequest(number:$number){files(first:100 after:$after){pageInfo{hasNextPage endCursor}nodes{path viewerViewedState}}}}}",
+      "operationName": "PullRequestFilesViewed",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"pullRequest\":{\"files\":{\"nodes\":[{\"path\":\"src/a.ts\",\"viewerViewedState\":\"VIEWED\"},{\"path\":\"src/b.ts\",\"viewerViewedState\":\"DISMISSED\"},{\"path\":\"src/c.ts\",\"viewerViewedState\":\"UNVIEWED\"}],\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":null}}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestFilesViewed($owner:String!$name:String!$number:Int!$after:String){repository(owner:$owner name:$name){pullRequest(number:$number){files(first:100 after:$after){pageInfo{hasNextPage endCursor}nodes{path viewerViewedState}}}}}",
+      "operationName": "PullRequestFilesViewed",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 9
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"errors\":[{\"message\":\"Could not resolve to a PullRequest with the number of 9.\"}]}"
+    }
+  }
+]

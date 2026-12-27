@@ -1,0 +1,29 @@
+[
+  {
+    "name": "layers",
+    "method": "pullRequests.stack",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7
+    }
+  },
+  {
+    "name": "noStack",
+    "method": "pullRequests.stack",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 8
+    }
+  },
+  {
+    "name": "hostRefuses",
+    "method": "pullRequests.stack",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 9
+    }
+  }
+]

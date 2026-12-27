@@ -1,0 +1,50 @@
+[
+  {
+    "name": "changed",
+    "method": "pullRequests.diffFileContents",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "changeType": "change",
+      "oldPath": "src/a.ts",
+      "newPath": "src/a.ts"
+    }
+  },
+  {
+    "name": "new",
+    "method": "pullRequests.diffFileContents",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "changeType": "new",
+      "oldPath": "src/b.ts",
+      "newPath": "src/b.ts"
+    }
+  },
+  {
+    "name": "notPartOfTheRequest",
+    "method": "pullRequests.diffFileContents",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "changeType": "change",
+      "oldPath": "secrets.env",
+      "newPath": "secrets.env"
+    }
+  },
+  {
+    "name": "noSuchPullRequest",
+    "method": "pullRequests.diffFileContents",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 9,
+      "changeType": "change",
+      "oldPath": "src/a.ts",
+      "newPath": "src/a.ts"
+    }
+  }
+]
