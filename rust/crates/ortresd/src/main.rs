@@ -227,6 +227,7 @@ use ortres_store::older_settled;
 mod orchestration_get_native_child_work;
 mod orchestration_get_worktree_thread_ids;
 mod orchestration_subscribe_prompt_suggestion;
+mod orchestration_thread_search;
 mod orchestration_thread_stop;
 mod orchestration_worker_schedule;
 #[cfg(test)]

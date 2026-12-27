@@ -36,6 +36,9 @@ pub fn read_create(payload: &Value) -> Option<String> {
     (!id.is_empty()).then(|| id.to_owned())
 }
 
+/// `requiredScopesForRpcCall`: handing out a share also takes reading what it shares.
+pub const REQUIRED_SCOPES: [&str; 2] = ["access:write", "orchestration:read"];
+
 /// `guestShare.create`.
 pub async fn create(shares: &impl GuestShares, thread_id: String) -> Result<Value, Failure> {
     match shares.create(&thread_id).await {

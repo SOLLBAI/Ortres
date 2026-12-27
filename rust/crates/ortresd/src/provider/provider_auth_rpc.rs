@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use futures::StreamExt;
 use ortres_protocol::Failure;
+use ortres_protocol::message::error_defect;
 use ortres_protocol::server::ChunkStream;
 use ortres_provider::provider_core::server_provider_auth_flow::{
     ProviderAuthBrowserAction, ProviderAuthMethod, ProviderAuthRespondInput, ProviderAuthResponse,
@@ -26,6 +27,7 @@ use super::codex_managed_token_broker::is_provider_instance_id;
 use super::provider_auth_service::{
     ProviderAuthCompleteInput, ProviderAuthService, ProviderAuthStartInput,
 };
+use crate::mcp_apps::mcp_app_rpc::is_sign_in_url;
 use crate::methods::{HandBack, hand_back_because, setup_failure};
 use crate::settings_plain::utf16_len;
 
@@ -243,9 +245,25 @@ pub fn auth_state_value(state: &ProviderAuthState) -> Value {
     Value::Object(encoded)
 }
 
+/// `SignInUrl` is checked when Node encodes a state: the client opens these addresses.
+fn encoded_state(state: &ProviderAuthState) -> Result<Value, Failure> {
+    let encoded = auth_state_value(state);
+    let urls = [&encoded["authorizationUrl"], &encoded["interaction"]["url"]];
+    if urls
+        .iter()
+        .any(|url| url.as_str().is_some_and(|url| !is_sign_in_url(url)))
+    {
+        return Err(Failure::Die(error_defect(
+            "SchemaError",
+            "The sign-in state holds an address that is not a sign-in address.",
+        )));
+    }
+    Ok(encoded)
+}
+
 fn answer(result: Result<ProviderAuthState, ProviderSetupError>) -> Result<Value, Failure> {
     match result {
-        Ok(state) => Ok(auth_state_value(&state)),
+        Ok(state) => encoded_state(&state),
         Err(error) => Err(setup_failure(&error)),
     }
 }

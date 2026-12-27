@@ -43,3 +43,12 @@ async fn refuses_with_the_reason_alone() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn asks_for_both_scopes_in_nodes_order() {
+    assert_eq!(REQUIRED_SCOPES, ["access:write", "orchestration:read"]);
+    assert_eq!(
+        crate::rpc_scopes::required_scope("guestShare.create"),
+        Some(REQUIRED_SCOPES[0])
+    );
+}

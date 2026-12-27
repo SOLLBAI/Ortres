@@ -17,6 +17,8 @@ struct World {
     fail: bool,
     no_project: bool,
     clone_done: Option<bool>,
+    /// Where that clone went, when not into the project's folder.
+    cloned_elsewhere: bool,
     issued: Mutex<Vec<IssueAssetUrlInput>>,
 }
 
@@ -47,8 +49,13 @@ impl AssetContext for World {
     }
 
     fn clone_state<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Option<CloneState>, Value>> {
+        let destination = if self.cloned_elsewhere {
+            "/elsewhere"
+        } else {
+            "/repo"
+        };
         self.read(self.clone_done.map(|done| CloneState {
-            destination_path: "/repo".to_owned(),
+            destination_path: destination.to_owned(),
             done,
         }))
     }
@@ -134,6 +141,20 @@ async fn says_where_a_clone_of_the_projects_folder_stands() {
         let input = world.issued.lock().unwrap().pop().expect("issued");
         assert_eq!(input.project_checkout, Some(expected));
     }
+}
+
+#[tokio::test]
+async fn a_clone_into_another_folder_says_nothing_about_this_project() {
+    let world = World {
+        clone_done: Some(false),
+        cloned_elsewhere: true,
+        ..World::default()
+    };
+    let resource = json!({ "resource": { "_tag": "project-favicon", "cwd": "/repo" } });
+    let resource = read_create_url(&resource).expect("resource");
+    create_url(&world, &world, resource).await.expect("url");
+    let input = world.issued.lock().unwrap().pop().expect("issued");
+    assert_eq!(input.project_checkout, None);
 }
 
 #[tokio::test]

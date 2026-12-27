@@ -392,3 +392,16 @@ async fn follows_the_sign_in_states_of_the_controller() {
     drop(states);
     assert_eq!(world.changes.receiver_count(), 0);
 }
+
+#[test]
+fn refuses_to_send_an_address_that_is_not_a_sign_in_address() {
+    let long = format!("https://host/{}", "a".repeat(16_384));
+    for url in ["javascript:alert(1)", " https://host", long.as_str()] {
+        let mut refused = state("waiting");
+        refused.authorization_url = Some(url.to_owned());
+        assert!(matches!(answer(Ok(refused)), Err(Failure::Die(_))), "{url}");
+    }
+    let mut allowed = state("waiting");
+    allowed.authorization_url = Some("HTTPS://host/sign-in".to_owned());
+    assert!(answer(Ok(allowed)).is_ok());
+}

@@ -5,6 +5,9 @@
 //!
 //! A `read_*` function answers `None` for a payload Node refuses.
 
+use crate::project::project_service::ProjectServiceError;
+use ortres_orchestration::thread_management_inputs::ThreadDispatchError;
+use ortres_store::control_reads::{ControlReadError, ReadCause};
 use std::error::Error;
 
 use futures::future::{BoxFuture, FutureExt};
@@ -216,14 +219,46 @@ pub(crate) fn cause_defect(error: &(dyn Error + 'static)) -> Value {
         // The TypeScript error has no message of its own.
         return caused_by("McpAppModelContextError", "", sql_defect(&error.cause));
     }
+    if let Some(error) = error.downcast_ref::<ControlReadError>() {
+        return read_defect(error);
+    }
+    if let Some(error) = error.downcast_ref::<ProjectServiceError>() {
+        return error.to_defect();
+    }
+    if let Some(error) = error.downcast_ref::<ThreadDispatchError>() {
+        return match error {
+            ThreadDispatchError::Orchestrator(error) => cause_defect(error),
+            // An empty tag is a defect, which Node names `Error`.
+            ThreadDispatchError::Management { tag, error } => {
+                let name = if tag.is_empty() { "Error" } else { tag };
+                named_defect(name, &**error)
+            }
+        };
+    }
     let name = error
         .downcast_ref::<OrchestratorError>()
         .map_or("Error", OrchestratorError::tag);
+    named_defect(name, error)
+}
+
+fn named_defect(name: &str, error: &(dyn Error + 'static)) -> Value {
     let message = error.to_string();
     match error.source() {
         Some(cause) => caused_by(name, &message, cause_defect(cause)),
         None => error_defect(name, &message),
     }
+}
+
+fn read_defect(error: &ControlReadError) -> Value {
+    let message = error.to_string();
+    let ControlReadError::Read(read) = error else {
+        return error_defect("ProjectionStoreThreadNotFoundError", &message);
+    };
+    let cause = match &read.cause {
+        ReadCause::Sql(cause) => sql_defect(cause),
+        refused => error_defect("SchemaError", &refused.to_string()),
+    };
+    caused_by("ProjectionStoreReadError", &message, cause)
 }
 
 /// `McpAppRequestError` as Node encodes it.
@@ -315,7 +350,7 @@ pub async fn sign_in_start(
     encode(&result)
 }
 
-fn is_sign_in_url(url: &str) -> bool {
+pub(crate) fn is_sign_in_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     js_trim(url) == url
         && utf16_len(url) <= SIGN_IN_URL_MAX_LENGTH
