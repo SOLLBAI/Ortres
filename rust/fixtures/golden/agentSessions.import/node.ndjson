@@ -1,0 +1,5 @@
+{"name":"import.notFound","method":"agentSessions.import","payload":{"projectId":"gone"},"exit":{"err":{"_id":"Cause","reasons":[{"_tag":"Fail","error":{"_tag":"AgentSessionImportProjectNotFoundError","projectId":"gone"}}]}}}
+{"name":"import.changed","method":"agentSessions.import","payload":{"projectId":"p-import","expectedWorkspaceRoot":"<root>/repos/none"},"exit":{"err":{"_id":"Cause","reasons":[{"_tag":"Fail","error":{"_tag":"AgentSessionImportProjectChangedError","projectId":"p-import"}}]}}}
+{"name":"import.none","method":"agentSessions.import","payload":{"projectId":"p-none"},"exit":{"ok":{"importedCount":0,"skippedCount":0}}}
+{"name":"import.one","method":"agentSessions.import","payload":{"projectId":" p-import ","expectedWorkspaceRoot":"<root>/repos/import"},"exit":{"ok":{"importedCount":1,"skippedCount":0}}}
+{"name":"import.again","method":"agentSessions.import","payload":{"projectId":"p-import"},"exit":{"ok":{"importedCount":0,"skippedCount":0}}}

@@ -366,9 +366,8 @@ mod tests {
         for thread in ["a", "b"] {
             world.dispatch(&create(thread, json!({}))).await.unwrap();
         }
-        let service = ThreadIssueService::new(world.orchestrator.as_ref(), Stored(&world), || {
-            "uuid".into()
-        });
+        let service =
+            ThreadIssueService::new(&*world.orchestrator, Stored(&world), || "uuid".into());
         let spelled = |host: &str, number: &str| ThreadIssueKey {
             host: host.into(),
             key: number.into(),
