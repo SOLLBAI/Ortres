@@ -382,6 +382,8 @@ mod provider {
 }
 mod provider_chatgpt_handoff_subscribe;
 mod proxy;
+#[cfg(test)]
+mod read_rpc_golden_tests;
 mod pull_request {
     pub mod pull_request_change_breakdown;
     pub mod pull_request_provider_registry;
