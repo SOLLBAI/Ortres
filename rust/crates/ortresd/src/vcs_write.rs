@@ -369,7 +369,7 @@ async fn renew(node: Arc<NodeCalls>, id: String, held: Arc<Held>) {
 }
 
 /// What `ws.ts` forks after the write: `refreshGitStatus(cwd)`, errors logged.
-fn refresh_status_after(vcs: &Arc<VcsState>, cwd: &str) {
+pub(crate) fn refresh_status_after(vcs: &Arc<VcsState>, cwd: &str) {
     vcs.status_caches().forget_refs(cwd);
     let vcs = vcs.clone();
     let cwd = cwd.to_string();
@@ -381,6 +381,29 @@ fn refresh_status_after(vcs: &Arc<VcsState>, cwd: &str) {
             eprintln!("ortresd: refreshing git status after a write failed");
         }
     });
+}
+
+/// What `ws.ts` forks after it removed the worktree at `path`: `refreshLocalStatus(path)`.
+/// Subscribers of the removed checkout learn it is no longer a repository. No project-root refresh.
+pub(crate) fn refresh_status_after_removal(vcs: &Arc<VcsState>, cwd: &str, path: &str) {
+    vcs.status_caches().forget_refs(cwd);
+    let vcs = vcs.clone();
+    let path = path.to_string();
+    tokio::spawn(async move {
+        if crate::vcs_status::owner::refresh_local_status(&vcs, path)
+            .await
+            .is_err()
+        {
+            eprintln!("ortresd: refreshing git status after a worktree removal failed");
+        }
+    });
+}
+
+/// `GitManager.shareBranchBase`, which `GitManager.createWorktree` runs before it answers and which
+/// never fails there. A Node that does not answer only costs the host's copy of the base.
+pub(crate) async fn share_branch_base(node: &NodeCalls, cwd: &str, branch: &str) {
+    let payload = json!({ "cwd": cwd, "branch": branch });
+    let _ = node.call(SHARE_BRANCH_BASE, payload, CALL_TIMEOUT).await;
 }
 
 fn lease_refused() -> Failure {
@@ -524,15 +547,7 @@ pub async fn create_worktree(
     if result.is_ok()
         && let (Some(branch), Some(_)) = (input.new_ref_name, input.base_ref_name)
     {
-        // `GitManager.createWorktree` runs it before it answers; it never fails there. A Node
-        // that does not answer only costs the host's copy of the base.
-        let _ = node
-            .call(
-                SHARE_BRANCH_BASE,
-                json!({ "cwd": cwd, "branch": branch }),
-                CALL_TIMEOUT,
-            )
-            .await;
+        share_branch_base(node, cwd, branch).await;
     }
     // Node drops the ref and worktree caches (`invalidateWorktreeCreationCaches`) on release.
     lease.release().await;
@@ -571,19 +586,7 @@ pub async fn remove_worktree(
     let result = crate::git_worktree_run::remove_worktree(git, cwd, path, force).await;
     lease.release().await;
     result.map_err(failure)?;
-    vcs.status_caches().forget_refs(cwd);
-    // `refreshLocalStatus(path)`, forked: subscribers of the removed checkout learn it is no
-    // longer a repository. No project-root refresh, as in `ws.ts`.
-    let vcs = vcs.clone();
-    let path = path.to_string();
-    tokio::spawn(async move {
-        if crate::vcs_status::owner::refresh_local_status(&vcs, path)
-            .await
-            .is_err()
-        {
-            eprintln!("ortresd: refreshing git status after a worktree removal failed");
-        }
-    });
+    refresh_status_after_removal(vcs, cwd, path);
     Ok(Value::Null)
 }
 

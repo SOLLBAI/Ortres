@@ -50,7 +50,7 @@ pub mod rpc;
 mod service_tests;
 pub mod store;
 #[cfg(test)]
-mod testkit;
+pub mod testkit;
 #[cfg(test)]
 mod tests;
 mod types;
