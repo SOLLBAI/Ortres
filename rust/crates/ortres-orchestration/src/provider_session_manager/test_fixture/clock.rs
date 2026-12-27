@@ -15,7 +15,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 /// Lets every task run until it waits for the clock, a latch or a queue. Nothing in the fixture
 /// needs another thread, so a fixed number of turns is enough.
-pub(in super::super) async fn settle() {
+pub(crate) async fn settle() {
     for _ in 0..300 {
         tokio::task::yield_now().await;
     }
@@ -29,16 +29,16 @@ struct ClockState {
 
 /// Starts at the epoch and moves only when the test says so.
 #[derive(Default)]
-pub(in super::super) struct TestClock(Mutex<ClockState>);
+pub(crate) struct TestClock(Mutex<ClockState>);
 
 impl TestClock {
-    pub(in super::super) fn now(&self) -> i64 {
+    pub(crate) fn now(&self) -> i64 {
         self.0.lock().unwrap().now
     }
 
     /// `TestClock.adjust`: wakes the sleepers in the order of their deadlines, and lets each finish
     /// what it does before the next.
-    pub(in super::super) async fn adjust(&self, duration_ms: i64) {
+    pub(crate) async fn adjust(&self, duration_ms: i64) {
         settle().await;
         let target = self.now() + duration_ms;
         while let Some(sleeper) = self.next_sleeper(target) {
@@ -81,7 +81,7 @@ impl ProviderSessionClock for TestClock {
 
 /// A `Deferred<void>`.
 #[derive(Debug, Clone)]
-pub(in super::super) struct Latch(Arc<watch::Sender<bool>>);
+pub(crate) struct Latch(Arc<watch::Sender<bool>>);
 
 impl Default for Latch {
     fn default() -> Self {
@@ -90,15 +90,15 @@ impl Default for Latch {
 }
 
 impl Latch {
-    pub(in super::super) fn open(&self) {
+    pub(crate) fn open(&self) {
         self.0.send_replace(true);
     }
 
-    pub(in super::super) fn is_open(&self) -> bool {
+    pub(crate) fn is_open(&self) -> bool {
         *self.0.borrow()
     }
 
-    pub(in super::super) fn wait(&self) -> impl Future<Output = ()> + Send + use<> {
+    pub(crate) fn wait(&self) -> impl Future<Output = ()> + Send + use<> {
         let mut opened = self.0.subscribe();
         async move {
             let opened = tokio::time::timeout(PATIENCE, opened.wait_for(|open| *open)).await;
@@ -109,17 +109,17 @@ impl Latch {
 
 /// `{ armed, paused }`: stops the first call for good once it is armed.
 #[derive(Debug, Default)]
-pub(in super::super) struct Pause {
+pub(crate) struct Pause {
     armed: AtomicBool,
-    pub(in super::super) paused: Latch,
+    pub(crate) paused: Latch,
 }
 
 impl Pause {
-    pub(in super::super) fn arm(&self) {
+    pub(crate) fn arm(&self) {
         self.armed.store(true, Ordering::SeqCst);
     }
 
-    pub(in super::super) async fn hold_if_armed(&self) {
+    pub(crate) async fn hold_if_armed(&self) {
         if self.armed.swap(false, Ordering::SeqCst) {
             self.paused.open();
             std::future::pending::<()>().await;
@@ -129,7 +129,7 @@ impl Pause {
 
 /// An unbounded `Queue` with one consumer at a time.
 #[derive(Debug)]
-pub(in super::super) struct Queue<T>(Arc<(Mutex<VecDeque<T>>, Notify)>);
+pub(crate) struct Queue<T>(Arc<(Mutex<VecDeque<T>>, Notify)>);
 
 impl<T> Clone for Queue<T> {
     fn clone(&self) -> Self {
@@ -144,17 +144,17 @@ impl<T> Default for Queue<T> {
 }
 
 impl<T> Queue<T> {
-    pub(in super::super) fn offer(&self, item: T) {
+    pub(crate) fn offer(&self, item: T) {
         self.0.0.lock().unwrap().push_back(item);
         self.0.1.notify_one();
     }
 
-    pub(in super::super) fn poll(&self) -> Option<T> {
+    pub(crate) fn poll(&self) -> Option<T> {
         self.0.0.lock().unwrap().pop_front()
     }
 
     /// Waits as long as it takes, unlike [`Self::take`].
-    pub(super) async fn next(&self) -> T {
+    pub(crate) async fn next(&self) -> T {
         loop {
             if let Some(item) = self.poll() {
                 return item;
@@ -163,12 +163,12 @@ impl<T> Queue<T> {
         }
     }
 
-    pub(in super::super) async fn take(&self) -> T {
+    pub(crate) async fn take(&self) -> T {
         let taken = tokio::time::timeout(PATIENCE, self.next()).await;
         taken.expect("nothing was offered to the queue")
     }
 
-    pub(in super::super) fn take_all(&self) -> Vec<T> {
+    pub(crate) fn take_all(&self) -> Vec<T> {
         self.0.0.lock().unwrap().drain(..).collect()
     }
 }

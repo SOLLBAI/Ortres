@@ -63,12 +63,12 @@ mod projection_store;
 mod provider_session_detach;
 mod pull_request_watch_sync;
 mod queue;
-mod reactions;
+pub(crate) mod reactions;
 mod receipts;
 #[cfg(test)]
 mod recorded;
 mod root_scope;
-mod scope;
+pub(crate) mod scope;
 mod service;
 mod services;
 mod sessions;
