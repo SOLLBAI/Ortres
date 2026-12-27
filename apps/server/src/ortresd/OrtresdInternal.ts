@@ -74,6 +74,8 @@ import {
   TaskDeleteInput,
   TaskDeleteResult,
   TaskError,
+  TaskFolder,
+  TaskFolderError,
   TaskMutationResult,
   TaskStatusInput,
   TaskUpdateActionInput,
@@ -750,6 +752,16 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     payload: TeamWorkspaceMoveTeamInput,
     success: TeamWorkspaceMoveTeamResult,
     error: TeamWorkspaceError,
+  }),
+  Rpc.make("internal.taskFolders.put", {
+    payload: TaskFolder,
+    success: Schema.Null,
+    error: TaskFolderError,
+  }),
+  Rpc.make("internal.taskFolders.remove", {
+    payload: { root: Schema.String },
+    success: Schema.Null,
+    error: TaskFolderError,
   }),
 ).merge(
   OrtresdAcpRegistryRpcs,

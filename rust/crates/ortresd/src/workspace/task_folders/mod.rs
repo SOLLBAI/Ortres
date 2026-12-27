@@ -35,6 +35,7 @@ use crate::workspace::workspace_folders::{
     FolderFileSystem, HostFolderFileSystem, ProjectFolders, TaskFolder, TaskFolderRepository,
     project_folders,
 };
+use crate::workspace::workspace_lease::{ENDING, Ending};
 use crate::workspace_paths::{path_relative, path_resolve};
 use crate::worktrees_directory::{dirname, join};
 
@@ -42,7 +43,9 @@ mod change;
 mod create;
 mod interrupt;
 pub mod layout_command;
+mod left_to_node;
 mod links;
+pub mod live;
 mod plan;
 mod remove;
 pub mod rpc;
@@ -111,6 +114,7 @@ pub struct TaskFolderService {
     /// Folders whose creation ended before the project's layout command started, while their
     /// record is still there: a later removal has nothing of the project's to tear down either.
     never_laid_out: Mutex<HashSet<String>>,
+    ending: &'static Ending,
     #[cfg(test)]
     pub hooks: Hooks,
 }
@@ -162,6 +166,10 @@ fn fail_git(operation: &str, prefix: &str, cause: Value) -> TaskFolderError {
     }
 }
 
+fn declares_layout(project_file: Map<String, Value>) -> bool {
+    (project_file.get("worktreeLayout")).is_some_and(|layout| !layout.is_null())
+}
+
 fn restore_failed(cause: Value) -> TaskFolderError {
     fail_git("create", "Could not restore the worktrees", cause)
 }
@@ -200,6 +208,7 @@ impl TaskFolderService {
             file_system: Arc::new(HostFolderFileSystem),
             layout_locks: keyed_lock::make(),
             never_laid_out: Mutex::default(),
+            ending: &ENDING,
             #[cfg(test)]
             hooks: Hooks::default(),
         }
@@ -239,8 +248,7 @@ impl TaskFolderService {
 
     /// Whether the project lays its own thread folder out.
     fn has_worktree_layout(&self, project_root: &str) -> bool {
-        let file = self.project_file(project_root);
-        file.is_some_and(|file| file.get("worktreeLayout").is_some_and(|it| !it.is_null()))
+        self.project_file(project_root).is_some_and(declares_layout)
     }
 
     /// The layout command of a restore, which goes on without the command when it fails.

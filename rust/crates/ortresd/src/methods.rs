@@ -15,6 +15,8 @@ use crate::source_control::source_control_rpc::{self, SourceControlRpc, SourceCo
 use crate::source_control::source_control_services::SourceControlServices;
 use crate::task_input::{Source, TaskWrite};
 use crate::team_workspace_service::WorkspaceWrite;
+use crate::workspace::task_folders::AddRepository;
+use crate::workspace::task_folders::live::LiveTaskFolders;
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt, stream};
 use ortres_fs::metadata::{EntryMetadata, get_metadata};
@@ -106,6 +108,7 @@ const VCS_CREATE_WORKTREE: &str = "vcs.createWorktree";
 const VCS_REMOVE_WORKTREE: &str = "vcs.removeWorktree";
 const VCS_PULL: &str = "vcs.pull";
 const GIT_RESOLVE_PULL_REQUEST: &str = "git.resolvePullRequest";
+const WORKSPACE_ADD_TASK_FOLDER_REPOSITORY: &str = "workspace.addTaskFolderRepository";
 const VCS_SWITCH_REF: &str = "vcs.switchRef";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
 const LIST_REFS_MAX_LIMIT: u64 = 200;
@@ -118,6 +121,14 @@ const DEFER_TAG: &str = "OrtresdDefer";
 /// `FILESYSTEM_PATH_MAX_LENGTH` and `FILESYSTEM_METADATA_BATCH_LIMIT` in packages/contracts/src/filesystem.ts.
 const PATH_MAX_LENGTH: usize = 512;
 const METADATA_BATCH_LIMIT: usize = 64;
+
+/// `WorkspaceAddTaskFolderRepositoryInput` with texts its decode keeps as they are.
+fn is_local_add_task_folder_repository(payload: &Value) -> bool {
+    AddRepository::read(payload).is_some_and(|input| {
+        payload["threadId"].as_str() == Some(&input.thread_id)
+            && payload["repositoryPath"].as_str() == Some(&input.repository_path)
+    })
+}
 
 /// Whether this client message is handled here. A request is taken only when
 /// its payload is one Rust answers exactly like Node; anything unusual,
@@ -226,6 +237,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(crate::vcs_write::is_local_remove_worktree)
                     }
                     Some(VCS_PULL) => payload.is_some_and(crate::vcs_write::is_local_pull),
+                    Some(WORKSPACE_ADD_TASK_FOLDER_REPOSITORY) => {
+                        payload.is_some_and(is_local_add_task_folder_repository)
+                    }
                     Some(VCS_SWITCH_REF) => {
                         payload.is_some_and(crate::vcs_write::is_local_switch_ref)
                     }
@@ -744,6 +758,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | VCS_PULL
             | VCS_SWITCH_REF
             | GIT_RESOLVE_PULL_REQUEST
+            | WORKSPACE_ADD_TASK_FOLDER_REPOSITORY
     )
 }
 
@@ -1114,9 +1129,11 @@ pub fn router(
     let create_worktree_scopes = scopes.clone();
     let create_worktree_vcs = state.vcs.clone();
     let create_worktree_git = git.clone();
+    let create_worktree_tables = state.tables.clone();
     let remove_worktree_scopes = scopes.clone();
     let remove_worktree_vcs = state.vcs.clone();
     let remove_worktree_git = git.clone();
+    let remove_worktree_tables = state.tables.clone();
     let pull_scopes = scopes.clone();
     let pull_vcs = state.vcs.clone();
     let pull_git = git.clone();
@@ -1226,12 +1243,13 @@ pub fn router(
             let scopes = create_worktree_scopes.clone();
             let vcs = create_worktree_vcs.clone();
             let git = create_worktree_git.clone();
+            let tables = create_worktree_tables.clone();
             async move {
                 require_scope(&scopes, "source-control:write")?;
                 let git = git
                     .as_deref()
                     .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
-                crate::vcs_write::create_worktree(&vcs, git, &payload).await
+                crate::vcs_write::create_worktree(&vcs, git, &payload, &tables, &scopes).await
             }
             .boxed()
         })
@@ -1239,12 +1257,13 @@ pub fn router(
             let scopes = remove_worktree_scopes.clone();
             let vcs = remove_worktree_vcs.clone();
             let git = remove_worktree_git.clone();
+            let tables = remove_worktree_tables.clone();
             async move {
                 require_scope(&scopes, "source-control:write")?;
                 let git = git
                     .as_deref()
                     .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
-                crate::vcs_write::remove_worktree(&vcs, git, &payload).await
+                crate::vcs_write::remove_worktree(&vcs, git, &payload, &tables, &scopes).await
             }
             .boxed()
         })
@@ -2290,7 +2309,33 @@ fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppS
             .boxed()
         });
     }
+    router = with_task_folder_additions(router, scopes, &state.vcs, &state.git, &state.tables);
     with_layout_approvals(router, scopes, &state.tables)
+}
+
+fn with_task_folder_additions(
+    router: Router,
+    scopes: &Arc<Vec<String>>,
+    vcs: &Arc<crate::vcs_branch::VcsState>,
+    git: &Arc<Option<String>>,
+    tables: &Arc<OwnedTables>,
+) -> Router {
+    let (scopes, vcs) = (scopes.clone(), vcs.clone());
+    let (git, tables) = (git.clone(), tables.clone());
+    router.unary(WORKSPACE_ADD_TASK_FOLDER_REPOSITORY, move |payload, _| {
+        let (scopes, vcs) = (scopes.clone(), vcs.clone());
+        let (git, tables) = (git.clone(), tables.clone());
+        async move {
+            require_scope(&scopes, "source-control:write")?;
+            let git = git
+                .as_deref()
+                .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
+            let input = AddRepository::read(&payload).ok_or_else(gate)?;
+            let task_folders = LiveTaskFolders::open(&vcs, &tables, git).await?;
+            task_folders.add(input).await
+        }
+        .boxed()
+    })
 }
 
 fn with_layout_approvals(
@@ -2710,6 +2755,30 @@ mod tests {
         assert_eq!(error["requiredPermission"], "terminal:operate");
         // No database is open yet, so Node still answers.
         let handed_back = answer(&["terminal:operate"]).await;
+        assert_eq!(handed_back["exit"]["cause"][0]["defect"]["_tag"], DEFER_TAG);
+    }
+
+    #[tokio::test]
+    async fn adding_to_a_task_folder_needs_the_scope_that_writes_to_git() {
+        let answer = |scopes: &[&str]| {
+            let scopes = Arc::new(scopes.iter().map(|scope| (*scope).to_owned()).collect());
+            let (vcs, git, tables) = (Arc::default(), Arc::default(), Arc::default());
+            let router = with_task_folder_additions(Router::new(), &scopes, &vcs, &git, &tables);
+            async move {
+                let mut session = Session::new(Arc::new(router), Vec::new());
+                session.handle_value(&json!({
+                    "_tag": "Request", "id": "1", "tag": WORKSPACE_ADD_TASK_FOLDER_REPOSITORY,
+                    "headers": [], "payload": { "threadId": "t", "repositoryPath": "/repo" },
+                }));
+                session.next().await.encode()
+            }
+        };
+        let refused = answer(&["orchestration:operate", "source-control:read"]).await;
+        let error = &refused["exit"]["cause"][0]["error"];
+        assert_eq!(error["_tag"], "EnvironmentAuthorizationError", "{refused}");
+        assert_eq!(error["requiredPermission"], "source-control:write");
+        // No Git was found, so Node still answers.
+        let handed_back = answer(&["source-control:write"]).await;
         assert_eq!(handed_back["exit"]["cause"][0]["defect"]["_tag"], DEFER_TAG);
     }
 
@@ -3353,6 +3422,29 @@ mod tests {
             assert!(may_hand_back(tag));
             assert!(crate::rpc_scopes::required_scope(tag).is_some(), "{tag}");
         }
+    }
+
+    #[test]
+    fn takes_task_folder_additions_node_would_keep_as_is() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let tag = WORKSPACE_ADD_TASK_FOLDER_REPOSITORY;
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+        let valid = json!({ "threadId": "t", "repositoryPath": "/repo" });
+        assert!(is_local(&request(valid), &session));
+        for payload in [
+            json!({ "threadId": " t", "repositoryPath": "/repo" }),
+            json!({ "threadId": "t", "repositoryPath": "/repo\n" }),
+            json!({ "threadId": "t", "repositoryPath": "" }),
+            json!({ "threadId": 1, "repositoryPath": "/repo" }),
+            json!({ "repositoryPath": "/repo" }),
+        ] {
+            assert!(!is_local(&request(payload.clone()), &session), "{payload}");
+        }
+        assert!(may_hand_back(tag));
+        assert_eq!(
+            crate::rpc_scopes::required_scope(tag),
+            Some("source-control:write")
+        );
     }
 
     #[test]

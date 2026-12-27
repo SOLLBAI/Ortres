@@ -3,12 +3,18 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as HostProcess from "@ortres/shared/HostProcess";
-import type { VcsCreateWorktreeInput } from "@ortres/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProjectId,
+  TaskFolderError,
+  type VcsCreateWorktreeInput,
+} from "@ortres/contracts";
 
 import * as ServerConfig from "../config.ts";
 import { GitManager } from "../git/GitManager.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
-import { TaskFolderError } from "../workspace/TaskFolderStore.ts";
 import * as OrtresdWorktreePlans from "./OrtresdWorktreePlans.ts";
 
 const taskFolderRoot = "/projects/app/.task";
@@ -35,7 +41,20 @@ const handlers = (input: { readonly failPlan?: boolean } = {}) => {
           shared.push({ cwd, branch });
         }),
     }),
-    Layer.mock(ServerConfig.ServerConfig)({ worktreesDir: "/base/worktrees" }),
+    Layer.succeed(ServerConfig.ServerConfig, {
+      worktreesDir: "/base/worktrees",
+    } as ServerConfig.ServerConfig["Service"]),
+    Layer.mock(ServerSettings.ServerSettingsService)({
+      getSettings: Effect.succeed({
+        ...DEFAULT_SERVER_SETTINGS,
+        worktreesDirectory: "~/trees",
+        fastWorktreeCheckout: true,
+        projectSettingsOverrides: {
+          [ProjectId.make("p")]: { worktreeSubmodules: "none", defaultAutoPull: true },
+        },
+      }),
+    }),
+    ManagedPolicy.layerTest(),
   );
   return OrtresdWorktreePlans.makeHandlers.pipe(
     Effect.provide(layer),
@@ -93,5 +112,32 @@ it.effect("a new branch cut from a base has its base shared, as createWorktree d
     assert.isNull(yield* vcsShareBranchBase({ cwd: "/repo", branch: "feature" }));
     assert.deepStrictEqual(shared, [{ cwd: "/repo", branch: "feature" }]);
     assert.isTrue(Exit.isFailure(yield* Effect.exit(vcsShareBranchBase({ cwd: "/repo" }))));
+  }),
+);
+
+it.effect("ortresd's task folders get the settings they read, and no other", () =>
+  Effect.gen(function* () {
+    const { taskFolderContext } = yield* handlers();
+    const context = yield* taskFolderContext().pipe(
+      Effect.provideService(HostProcess.HomeDirectory, "/home/me"),
+    );
+    const { worktreeSubmodules, ...settings } = context.settings as Record<string, unknown>;
+    assert.strictEqual(worktreeSubmodules, DEFAULT_SERVER_SETTINGS.worktreeSubmodules);
+    assert.deepStrictEqual(settings, {
+      newWorktreesStartFromOrigin: DEFAULT_SERVER_SETTINGS.newWorktreesStartFromOrigin,
+      worktreesDirectory: "~/trees",
+      fastWorktreeCheckout: true,
+      projectSettingsOverrides: { p: { worktreeSubmodules: "none" } },
+    });
+    assert.deepStrictEqual(
+      { ...context, settings: null },
+      {
+        settings: null,
+        worktreesDir: "/base/worktrees",
+        home: "/home/me",
+        layoutCommandsOffBy: null,
+        fullAccessOff: null,
+      },
+    );
   }),
 );

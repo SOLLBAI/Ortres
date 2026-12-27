@@ -85,7 +85,8 @@ impl TaskFolderService {
         input: CreateTaskFolder,
     ) -> Result<CreatedTaskFolder, TaskFolderError> {
         let service = Arc::clone(self);
-        apart("create", |interrupt| service.create_apart(input, interrupt)).await
+        let create = |interrupt| service.create_apart(input, interrupt);
+        apart(self.ending, "create", create).await
     }
 
     async fn create_apart(

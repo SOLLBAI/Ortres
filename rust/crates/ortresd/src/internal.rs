@@ -17,6 +17,8 @@ use crate::task_input::{Source, TaskWrite};
 use crate::task_service;
 use crate::team_workspace_service::{self, WorkspaceWrite};
 use crate::vcs_branch::{self, VcsState};
+use crate::workspace::task_folders::store::{put_owned, remove_owned};
+use crate::workspace::workspace_folders::TaskFolder;
 use axum::body::Body;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -64,9 +66,10 @@ const THREAD_REPLAY_LIMIT: i64 = 129;
 const MAX_REPLAY_BYTES: usize = 2 * 1024 * 1024;
 const TASKS: &str = "internal.tasks.";
 const TEAM_WORKSPACE: &str = "internal.teamWorkspace.";
+const TASK_FOLDERS: &str = "internal.taskFolders.";
 const STREAM_TASK_CHANGES: &str = "internal.tasks.streamChanges";
 /// What Node's services write to the tables ortresd owns.
-const TABLE_WRITES: [&str; 12] = [
+const TABLE_WRITES: [&str; 14] = [
     "internal.tasks.create",
     "internal.tasks.update",
     "internal.tasks.setStatus",
@@ -79,6 +82,8 @@ const TABLE_WRITES: [&str; 12] = [
     "internal.teamWorkspace.claimRequest",
     "internal.teamWorkspace.releaseRequest",
     "internal.teamWorkspace.moveTeam",
+    "internal.taskFolders.put",
+    "internal.taskFolders.remove",
 ];
 const MAX_MESSAGE_BYTES: usize = 64 << 20;
 
@@ -199,7 +204,33 @@ fn invalid(tag: &str) -> Failure {
     Failure::Die(json!(format!("Invalid payload for {tag}")))
 }
 
-/// A write of Node's `TaskService` or `TeamWorkspaceService`.
+/// A write of Node's `TaskFolderStore`.
+async fn write_task_folders(
+    tables: &OwnedTables,
+    tag: &str,
+    method: &str,
+    payload: &Value,
+) -> Result<Value, Failure> {
+    let written = match method {
+        "put" => {
+            let task_folder: TaskFolder =
+                serde_json::from_value(payload.clone()).map_err(|_| invalid(tag))?;
+            let now = crate::owned_tables::now_iso();
+            put_owned(tables, Caller::Node, task_folder, now).await?
+        }
+        "remove" => {
+            let root = payload.get("root").and_then(Value::as_str);
+            let root = root.ok_or_else(|| invalid(tag))?.to_owned();
+            remove_owned(tables, Caller::Node, root).await?
+        }
+        _ => return Err(invalid(tag)),
+    };
+    written
+        .map(|()| Value::Null)
+        .map_err(|error| Failure::Fail(error.to_json()))
+}
+
+/// A write of Node's `TaskService`, `TeamWorkspaceService` or `TaskFolderStore`.
 async fn write_tables(
     tables: &OwnedTables,
     node: &Arc<NodeCalls>,
@@ -209,6 +240,9 @@ async fn write_tables(
     if let Some(method) = tag.strip_prefix(TASKS) {
         let write = TaskWrite::read(method, payload, Source::Node).ok_or_else(|| invalid(tag))?;
         return task_service::write(tables, Caller::Node, write).await;
+    }
+    if let Some(method) = tag.strip_prefix(TASK_FOLDERS) {
+        return write_task_folders(tables, tag, method, payload).await;
     }
     let write = tag
         .strip_prefix(TEAM_WORKSPACE)
@@ -1006,6 +1040,82 @@ mod tests {
                 client.call(tag, json!({})).await,
                 Err(CallError::Die(json!(format!("Invalid payload for {tag}"))))
             );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn writes_node_s_task_folders() -> Result<(), String> {
+        use crate::owned_tables::testing::{HEAD, TASK_FOLDERS, tables, tables_expecting};
+
+        let folder = json!({
+            "root": "/trees/topic",
+            "projectId": "p",
+            "projectRoot": "/shop",
+            "anchor": "/shop",
+            "projectPath": "/trees/topic",
+            "projectIsWorktree": true,
+            "repositories": [
+                { "repositoryPath": "/shop/api", "worktreePath": "/trees/topic/api", "name": "api" }
+            ],
+        });
+        let rows = |database: &crate::owned_tables::testing::TestTables| {
+            let count = "SELECT COUNT(*) FROM task_folders";
+            database
+                .node()
+                .query_row(count, [], |row| row.get::<_, i64>(0))
+        };
+        for head in [HEAD, HEAD - 1] {
+            let database = if head == HEAD {
+                tables()
+            } else {
+                tables_expecting(head)
+            };
+            database
+                .node()
+                .execute_batch(TASK_FOLDERS)
+                .map_err(|e| e.to_string())?;
+            let url = listen_to(
+                Arc::default(),
+                crate::server_lifecycle_events::layer(),
+                database.owned.clone(),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            let client = connect(&url, Some("secret")).await?;
+            let put = client
+                .call("internal.taskFolders.put", folder.clone())
+                .await;
+            if head != HEAD {
+                let deferred = json!({ "_tag": "OrtresdDefer", "reason": "db" });
+                assert_eq!(put, Err(CallError::Die(deferred)));
+                assert_eq!(rows(&database), Ok(0));
+                continue;
+            }
+            assert_eq!(put, Ok(Value::Null));
+            // What Node's `findContaining` selects and matches on.
+            let found = crate::task_folder::task_folder_answer(
+                &database.node(),
+                &["/trees/topic".to_owned()],
+            );
+            assert_eq!(found, Some(json!({ "taskFolder": folder })));
+            let stored: (String, String) = database
+                .node()
+                .query_row(
+                    "SELECT real_root, created_at FROM task_folders",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(|e| e.to_string())?;
+            assert_eq!(
+                stored.0,
+                crate::worktrees_directory::real_location("/trees/topic")
+            );
+            assert_eq!(stored.1.len(), 24, "{}", stored.1);
+            let root = json!({ "root": "/trees/topic" });
+            let removed = client.call("internal.taskFolders.remove", root).await;
+            assert_eq!(removed, Ok(Value::Null));
+            assert_eq!(rows(&database), Ok(0));
         }
         Ok(())
     }

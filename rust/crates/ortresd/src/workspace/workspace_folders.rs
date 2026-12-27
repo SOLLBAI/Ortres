@@ -193,6 +193,7 @@ pub trait FolderFileSystem: Send + Sync {
     /// `exists`, with a failure to look taken as absent.
     fn exists(&self, path: &str) -> bool;
     fn real_path(&self, path: &str) -> io::Result<String>;
+    /// Fails for anything but a file: a pipe would never end.
     fn read_file_string(&self, path: &str) -> io::Result<String>;
 }
 
@@ -224,7 +225,11 @@ impl FolderFileSystem for HostFolderFileSystem {
     }
 
     fn read_file_string(&self, path: &str) -> io::Result<String> {
-        let bytes = std::fs::read(namespaced_path(path))?;
+        let path = namespaced_path(path);
+        if !std::fs::metadata(&path)?.is_file() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let bytes = std::fs::read(path)?;
         let text = String::from_utf8_lossy(&bytes);
         Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
     }
@@ -1166,6 +1171,17 @@ mod tests {
                 ("Outside".to_owned(), outside.clone()),
             ]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reads_nothing_but_files() {
+        let (_dir, root) = temp_dir();
+        write(&join(&root, "t3.json"), "{}");
+        let read = |path: &str| HostFolderFileSystem.read_file_string(path);
+        assert_eq!(read(&join(&root, "t3.json")).unwrap(), "{}");
+        assert!(read(&root).is_err());
+        assert!(read("/dev/null").is_err());
     }
 
     #[derive(Default)]
