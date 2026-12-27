@@ -401,6 +401,7 @@ mod provider {
     pub mod user_input_attachments;
 }
 mod provider_chatgpt_handoff_subscribe;
+mod provider_chatgpt_reconnect_profile;
 mod proxy;
 #[cfg(test)]
 mod read_rpc_golden_tests;
