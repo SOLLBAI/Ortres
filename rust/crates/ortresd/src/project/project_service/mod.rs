@@ -46,6 +46,7 @@ use crate::workspace::workspace_folders::{
 use crate::workspace_paths::{WorkspacePathsError, path_is_absolute, path_resolve};
 use crate::worktrees_directory::make_is_managed_worktree_path;
 
+pub(crate) mod defect;
 mod rejection;
 
 #[cfg(test)]

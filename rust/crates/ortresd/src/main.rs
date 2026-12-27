@@ -150,6 +150,8 @@ pub(crate) use ortres_forge::git_failure_reason;
 mod git_pull;
 mod git_pull_run;
 mod git_ref_run;
+#[path = "git/git_resolve_pull_request.rs"]
+mod git_resolve_pull_request;
 mod git_switch_ref;
 mod git_switch_ref_run;
 #[path = "git/git_workflow_service.rs"]
@@ -201,6 +203,7 @@ mod external_launcher;
 mod mcp_attachment_input;
 mod mcp_tools;
 mod methods;
+mod nested_defect;
 mod net;
 mod no_copy_on_write;
 pub(crate) use ortres_forge::node_calls;
@@ -542,6 +545,8 @@ mod vcs_branch;
 mod vcs_driver_registry;
 #[path = "vcs/vcs_project_config.rs"]
 mod vcs_project_config;
+#[path = "vcs/vcs_pull.rs"]
+mod vcs_pull;
 mod vcs_status;
 mod vcs_write;
 mod watch_directory_replacements;

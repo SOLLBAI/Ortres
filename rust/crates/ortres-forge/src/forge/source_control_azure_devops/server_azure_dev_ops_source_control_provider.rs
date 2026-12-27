@@ -30,7 +30,7 @@ use crate::server_source_control_provider::{
     GetChangeRequestInput, GetDefaultBranchInput, GetRepositoryCloneUrlsInput,
     HeadBranchProbeInput, HeadBranchProbeResult, ListChangeRequestsInput,
     ReadChangeRequestTemplateInput, SourceControlProvider, SourceControlProviderContext,
-    SourceControlProviderError, SourceControlRepositoryCloneUrls, source_control_ref_from_input,
+    SourceControlProviderError, SourceControlRepositoryCloneUrls, error_cause, source_control_ref_from_input,
     transport_safe_source_control_error_value,
 };
 
@@ -197,7 +197,11 @@ fn azure_error(
 ) -> SourceControlProviderError {
     SourceControlProviderError {
         command: Some(command_of(error).to_owned()),
-        cause: Some(error.message()),
+        cause: Some(error_cause(
+            error.tag(),
+            &error.message(),
+            error.cause().map(Value::from).as_ref(),
+        )),
         ..provider_error(operation, cwd, subject, error.detail())
     }
 }

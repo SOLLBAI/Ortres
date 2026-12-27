@@ -376,7 +376,7 @@ async fn refuses_to_check_out_a_pull_request_from_a_fork() {
 #[tokio::test]
 async fn names_the_failed_operation_and_its_subject_without_the_urls_credentials() {
     let failure = json!({ "_tag": "VcsProcessExitError", "failureKind": "authentication" });
-    let provider = make(cli(Err(failure)).0, Arc::new(TestHost::default()));
+    let provider = make(cli(Err(failure.clone())).0, Arc::new(TestHost::default()));
     let error = provider
         .get_change_request(GetChangeRequestInput {
             cwd: "/repo".to_owned(),
@@ -392,6 +392,15 @@ async fn names_the_failed_operation_and_its_subject_without_the_urls_credentials
     assert_eq!(
         error.reference.as_deref(),
         Some("https://dev.azure.com/acme/project/_git/repo/pullrequest/42")
+    );
+    let cause: Value = serde_json::from_str(&error.cause.unwrap()).unwrap();
+    assert_eq!(
+        cause,
+        json!({
+            "_tag": "AzureDevOpsCliAuthenticationError",
+            "message": "Azure DevOps CLI failed in execute: Azure DevOps CLI is not authenticated. Run `az devops login` and retry.",
+            "cause": failure.to_string(),
+        })
     );
 }
 

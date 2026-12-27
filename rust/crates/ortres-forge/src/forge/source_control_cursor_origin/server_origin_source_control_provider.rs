@@ -33,7 +33,8 @@ use crate::server_source_control_provider::{
     GetChangeRequestInput, GetDefaultBranchInput, GetRepositoryCloneUrlsInput,
     ListChangeRequestsInput, RepositoryIdentity, SourceControlProvider,
     SourceControlProviderContext, SourceControlProviderError, SourceControlRepositoryCloneUrls,
-    repository_path_from_remote_url, source_branch, transport_safe_source_control_error_value,
+    error_cause, repository_path_from_remote_url, source_branch,
+    transport_safe_source_control_error_value,
 };
 
 const KIND: &str = "cursor-origin";
@@ -163,7 +164,10 @@ fn map_error(
             .map(transport_safe_source_control_error_value)
     };
     let (detail, cause) = match cause {
-        Failure::Cli(error) => (error.detail.clone(), error.message()),
+        Failure::Cli(error) => (
+            error.detail.clone(),
+            error_cause("OriginCliError", &error.message(), error.cause.as_ref()),
+        ),
         Failure::Other(cause) => ("Cursor Origin operation failed.".to_owned(), cause),
     };
     SourceControlProviderError {
@@ -1009,9 +1013,17 @@ pub(super) mod tests {
                 format!("GET repos/{}/pulls/8", linked.unwrap()),
             ]
         );
+        let error = get("fix").await.unwrap_err();
         assert_eq!(
-            get("fix").await.unwrap_err().detail,
+            error.detail,
             "Specify a pull request number or Cursor Origin pull request URL."
+        );
+        let cause: Value = serde_json::from_str(&error.cause.unwrap()).unwrap();
+        assert_eq!(cause["_tag"], "OriginCliError");
+        let message = cause["message"].as_str().unwrap();
+        assert!(
+            message.starts_with("Cursor Origin failed in ") && message.ends_with(&error.detail),
+            "{message}"
         );
     }
 

@@ -190,6 +190,8 @@ async fn exposes_repository_lookup_details_only_for_http_404() {
                 .unwrap_err();
             let cause: Value = serde_json::from_str(&error.cause.unwrap()).unwrap();
             assert_eq!(cause["_tag"], "GitCafeApiError");
+            let message = cause["message"].as_str().unwrap();
+            assert!(message.starts_with("GitCafe "), "{message}");
             let expected = (status == 404).then_some(
                 "Repository team/project was not found. Check the owner and name and try again.",
             );

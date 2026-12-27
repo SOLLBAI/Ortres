@@ -505,6 +505,15 @@ async fn the_remaining_calls_ask_glab_and_name_what_failed() {
             .await
             .unwrap_err(),
     ];
+    let cause: Value = serde_json::from_str(errors[0].cause.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        cause,
+        json!({
+            "_tag": "GitLabCliCommandError",
+            "message": "GitLab CLI failed in execute: GitLab CLI command failed.",
+            "cause": json!({ "message": "private text" }).to_string(),
+        })
+    );
     let named: Vec<_> = (errors.iter())
         .map(|error| {
             assert_eq!(error.command.as_deref(), Some("glab"));
