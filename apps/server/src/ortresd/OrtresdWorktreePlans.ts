@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   managedRuntimeModeDenial,
+  ThreadId,
   VcsCreateWorktreeInput,
   type ServerSettings as ServerSettingsValues,
 } from "@ortres/contracts";
@@ -54,6 +55,9 @@ const taskFolderSettings = (settings: ServerSettingsValues) => {
 };
 
 const decodeCreateWorktree = Schema.decodeUnknownEffect(VcsCreateWorktreeInput);
+const decodeWorktreeThread = Schema.decodeUnknownEffect(
+  Schema.Struct({ threadId: Schema.optionalKey(ThreadId) }),
+);
 const decodeRemoveWorktree = Schema.decodeUnknownEffect(Schema.Struct({ path: Schema.String }));
 const decodeShareBranchBase = Schema.decodeUnknownEffect(
   Schema.Struct({ cwd: Schema.String, branch: Schema.String }),
@@ -83,7 +87,11 @@ export const makeHandlers = Effect.gen(function* () {
     ) {
       const input = yield* decodeCreateWorktree(payload);
       if (yield* taskFolders.createsForProjectFolder(input)) return null;
-      const options = yield* git.worktreeCreationOptions(input);
+      // A pull request's worktree reads the settings of its thread's project.
+      const options = yield* git.worktreeCreationOptions({
+        ...input,
+        ...(yield* decodeWorktreeThread(payload)),
+      });
       return {
         worktreesDirectory: options.worktreesDirectory,
         defaultWorktreesDir: config.worktreesDir,

@@ -243,13 +243,16 @@ impl WriteLease {
             .is_ok();
         asked.answered = true;
         drop(asked);
-        // Only these ask `is_held`, and the wait may have used up the lease's time, so it counts
-        // from a renewal.
+        // The wait may have used up the lease's time, so work that goes on for long under these
+        // counts from a renewal.
         let renewed = match lock {
             WriteLock::Library | WriteLock::AgentProfiles if given => {
                 renew_once(node, &id, &held).await == Ok(Value::Bool(true))
             }
-            _ => given,
+            _ => {
+                held.set(given.then(SystemTime::now));
+                given
+            }
         };
         if !renewed {
             // Cancels an acquisition still running in Node, or a lease it took late.
@@ -267,7 +270,6 @@ impl WriteLease {
     }
 
     /// Renews at once; whether Node still had the lease.
-    #[cfg(test)]
     pub async fn renews(&self) -> bool {
         renew_once(&self.node, &self.id, &self.held).await == Ok(Value::Bool(true))
     }
@@ -282,6 +284,22 @@ impl WriteLease {
     pub fn still_held(&self) -> crate::shared_file_turn::StillHeld {
         let held = Arc::clone(&self.held);
         Arc::new(move || held.is_held())
+    }
+
+    /// `renews`, for work that outlives a borrow. A renewal Node does not answer leaves the lease
+    /// until it would have run out.
+    pub fn check(&self) -> crate::source_control::server_source_control_host::git::LeaseCheck {
+        let (node, id) = (Arc::clone(&self.node), self.id.clone());
+        let held = Arc::clone(&self.held);
+        Arc::new(move || {
+            let (node, id, held) = (Arc::clone(&node), id.clone(), Arc::clone(&held));
+            Box::pin(async move {
+                match renew_once(&node, &id, &held).await {
+                    Ok(answer) => answer == Value::Bool(true),
+                    Err(_) => held.is_held(),
+                }
+            })
+        })
     }
 
     /// Node drops its ref caches, then the lock is released.
@@ -484,16 +502,17 @@ impl ConfigLock for LeasedConfigLock<'_> {
 }
 
 /// `CreateWorktreeOptions` as `GitManager.createWorktree` fills them, from Node's plan.
-struct WorktreePlan {
-    worktrees_directory: String,
-    default_worktrees_dir: String,
-    home: String,
-    submodules: Option<String>,
-    fast_checkout: bool,
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct WorktreePlan {
+    pub(crate) worktrees_directory: String,
+    pub(crate) default_worktrees_dir: String,
+    pub(crate) home: String,
+    pub(crate) submodules: Option<String>,
+    pub(crate) fast_checkout: bool,
 }
 
 impl WorktreePlan {
-    fn parse(plan: &Value) -> Option<Self> {
+    pub(crate) fn parse(plan: &Value) -> Option<Self> {
         let text = |key: &str| plan.get(key).and_then(Value::as_str).map(str::to_string);
         Some(Self {
             worktrees_directory: text("worktreesDirectory")?,
@@ -1057,6 +1076,22 @@ mod tests {
         let again = tokio::time::timeout(Duration::from_secs(5), lock.lock()).await;
         assert!(again.is_ok());
         node.task.abort();
+    }
+
+    #[tokio::test]
+    async fn an_unanswered_renewal_keeps_a_lease_that_has_not_run_out() {
+        use crate::project::project_clone_node::test_node;
+
+        let node = Arc::new(NodeCalls::default());
+        let _fake = test_node::start_on(Arc::clone(&node), |tag, _| match tag {
+            "vcsWriteLeaseRenew" => test_node::died(),
+            _ => ortres_protocol::Exit::Success(Value::Null),
+        });
+        let lease = WriteLease::acquire(&node, "/repo", WriteLock::Checkout)
+            .await
+            .expect("lease");
+
+        assert!((lease.check())().await);
     }
 
     fn worktree_plan(worktrees: &Path) -> Value {

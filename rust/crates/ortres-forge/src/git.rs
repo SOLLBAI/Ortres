@@ -36,12 +36,23 @@ pub async fn ended_on_drop<T>(work: impl Future<Output = T>) -> T {
 }
 
 /// A started run. `leader` is set while the run, or something it started, may have to be ended.
-struct Running {
+pub struct Running {
     child: Child,
     leader: Option<u32>,
 }
 
 impl Running {
+    /// A `child` that leads a process group of its own on Unix. On Windows it can be ended only
+    /// while it runs, by dropping this, which blocks.
+    pub fn leading(child: Child) -> Self {
+        let leader = child.id();
+        Self { child, leader }
+    }
+
+    pub async fn wait(&mut self) -> io::Result<std::process::ExitStatus> {
+        self.child.wait().await
+    }
+
     /// Lets a run that is cut off end by itself: on SIGPIPE git gives its locks up, and killed it
     /// leaves `index.lock`, which stops every later checkout. One that writes nothing more sees no
     /// closed stream, so it is told. The drop kills one that goes on.
@@ -58,7 +69,7 @@ impl Running {
     /// Ends the run and what it started, also what a finished run left, as Node does when its
     /// scope closes. The thread is free meanwhile; a drop takes over.
     #[cfg(unix)]
-    async fn end(&mut self) {
+    pub async fn end(&mut self) {
         use rustix::process::Signal;
 
         if let Some(group) = self.leader.and_then(Group::led_by) {
@@ -80,7 +91,7 @@ impl Running {
     /// Windows cannot find what a finished run left, and Node leaves it there too. A run that is
     /// not finished is for the drop, which blocks.
     #[cfg(not(unix))]
-    async fn end(&mut self) {
+    pub async fn end(&mut self) {
         if !matches!(self.child.try_wait(), Ok(None)) {
             self.leader = None;
         }
@@ -738,7 +749,7 @@ pub(crate) async fn collect_command(
     };
     let cut_off = matches!(
         collected,
-        Err(RunFailure::OutputLimit { .. } | RunFailure::Read { .. })
+        Err(RunFailure::TimedOut | RunFailure::OutputLimit { .. } | RunFailure::Read { .. })
     );
     if cut_off && running.leader.is_none() {
         running.close_streams().await;

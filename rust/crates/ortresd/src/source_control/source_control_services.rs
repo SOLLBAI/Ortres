@@ -155,26 +155,25 @@ fn server_host(
     definitions: Arc<SourceControlDefinitionRegistry>,
 ) -> Arc<dyn SourceControlHost> {
     let secrets = Arc::clone(&inputs.secrets);
-    Arc::new(ServerSourceControlHost::new(
-        ServerSourceControlHostServices {
-            read_settings: Arc::clone(&inputs.read_settings),
-            update_settings: Arc::new(|_| {
-                Box::pin(async {
-                    Err(json!({
-                        "_tag": "ServerSettingsError",
-                        "operation": "write-file",
-                        "cause": { "name": "Error", "message": "Only the Node server writes settings." },
-                    }))
-                })
-            }),
-            read_secret: Arc::new(move |name| secrets.get(name).map_err(|error| error.to_string())),
-            secrets: Arc::clone(&inputs.secret_resolver),
-            definitions,
-            processes: Arc::clone(&inputs.processes),
-            vcs: Arc::clone(&inputs.vcs),
-            git: inputs.git.clone(),
-        },
-    ))
+    let host = ServerSourceControlHost::new(ServerSourceControlHostServices {
+        read_settings: Arc::clone(&inputs.read_settings),
+        update_settings: Arc::new(|_| {
+            Box::pin(async {
+                Err(json!({
+                    "_tag": "ServerSettingsError",
+                    "operation": "write-file",
+                    "cause": { "name": "Error", "message": "Only the Node server writes settings." },
+                }))
+            })
+        }),
+        read_secret: Arc::new(move |name| secrets.get(name).map_err(|error| error.to_string())),
+        secrets: Arc::clone(&inputs.secret_resolver),
+        definitions,
+        processes: Arc::clone(&inputs.processes),
+        vcs: Arc::clone(&inputs.vcs),
+        git: inputs.git.clone(),
+    });
+    Arc::new(host.locked_by(Arc::clone(&inputs.node)))
 }
 
 fn definition_host(
@@ -428,6 +427,23 @@ pub(crate) mod tests {
 
     pub(crate) async fn services(folder: &Path) -> Arc<SourceControlServices> {
         Arc::new(make(inputs(folder, false)).await.expect("services"))
+    }
+
+    /// `services` whose hosts' programs run with `environment` and whose writes take `node`'s locks.
+    #[cfg(unix)]
+    pub(crate) async fn services_for(
+        folder: &Path,
+        node: Arc<NodeCalls>,
+        environment: HashMap<String, String>,
+    ) -> Arc<SourceControlServices> {
+        let mut inputs = inputs(folder, false);
+        inputs.node = node;
+        inputs.processes = Arc::new(VcsProcess::new(
+            ortres_shared::host_process::platform(),
+            environment.clone(),
+        ));
+        inputs.environment = environment;
+        Arc::new(make(inputs).await.expect("services"))
     }
 
     /// Built and asked on a thread with the stack of ortresd's main thread on Windows.

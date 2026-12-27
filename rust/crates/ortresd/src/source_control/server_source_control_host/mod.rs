@@ -15,6 +15,7 @@ use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
 use crate::forge::source_control_core::shared_definition::http_url::SourceControlDefinitionRegistry;
+use crate::node_calls::NodeCalls;
 use crate::server_secret_resolver::SecretResolver;
 use crate::server_source_control_host::{
     SourceControlGitOutput, SourceControlGitRemoteBranch, SourceControlHost,
@@ -69,6 +70,12 @@ impl ServerSourceControlHost {
     pub fn new(services: ServerSourceControlHostServices) -> Self {
         let git = git::HostGit::new(services.git.clone(), Arc::clone(&services.definitions));
         Self { services, git }
+    }
+
+    /// Its Git writes take Node's locks.
+    pub fn locked_by(mut self, node: Arc<NodeCalls>) -> Self {
+        self.git = self.git.locked_by(node);
+        self
     }
 
     /// The settings with the stored source control secrets filled in. Secrets no source control

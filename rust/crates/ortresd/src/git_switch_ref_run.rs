@@ -13,7 +13,7 @@ use crate::git_switch_ref::{
     parse_current_branch, parse_tracking_branch_by_upstream_ref, remote_exists_args,
     remote_names_args, switch_plan, tracked_branch_candidate, tracking_lookup_args,
 };
-use crate::git_worktree_run::{ConfigLock, NoConfigLock, under_lock};
+use crate::git_worktree_run::{ConfigLock, NoConfigLock, when_locked};
 
 const PROBE_TIMEOUT: Duration = Duration::from_millis(5_000);
 
@@ -157,7 +157,7 @@ pub async fn switch_ref_locked<L: ConfigLock>(
         }
 
         let set_upstream_args = steps.set_upstream.clone();
-        let track_result = under_lock(
+        let track_result = when_locked(
             lock,
             retry_while_config_locked(|| {
                 let args = set_upstream_args.clone();
@@ -170,7 +170,9 @@ pub async fn switch_ref_locked<L: ConfigLock>(
                 }
             }),
         )
-        .await;
+        .await
+        // The branch made above is taken back.
+        .unwrap_or(Err(GitFailure::HandBack));
         if let Err(error) = track_result {
             let undo_args = steps.undo.clone();
             let mut undo_run = GitRun::new(
@@ -211,8 +213,17 @@ pub async fn switch_ref_locked<L: ConfigLock>(
     // Held across the checkout itself, as Node's `writesSharedConfig` does.
     let checkout_guard = if plan.writes_shared_config {
         let guard = lock.hold().await;
-        if guard.is_none() && !wrote {
-            return Err(GitFailure::HandBack);
+        if guard.is_none() {
+            if !wrote {
+                return Err(GitFailure::HandBack);
+            }
+            if lock.required() {
+                return Err(handback_as_context_error(
+                    "GitVcsDriver.switchRef.checkout",
+                    cwd,
+                    &plan.checkout,
+                ));
+            }
         }
         guard
     } else {
