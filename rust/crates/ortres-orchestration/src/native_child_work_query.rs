@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 
 use crate::event_sink::write_effect::WriteCause;
 use crate::orchestrator::OrchestratorError;
+use crate::orchestrator::prelude::is_provider_native_subagent_thread;
 use crate::thread_management_inputs::ThreadRecordReads;
 
 /// `BatchLaunch`.
@@ -95,12 +96,6 @@ impl Error for OrchestrationV2GetNativeChildWorkError {
             .as_ref()
             .map(|cause| cause.as_ref() as &(dyn Error + 'static))
     }
-}
-
-/// `isProviderNativeSubagentThread`.
-fn is_provider_native_subagent_thread(thread: &Value) -> bool {
-    thread["lineage"]["relationshipToParent"] == "subagent"
-        && thread["creationSource"] == "provider"
 }
 
 fn find_by_id<'a>(records: &'a [Value], id: Option<&str>) -> Option<&'a Value> {

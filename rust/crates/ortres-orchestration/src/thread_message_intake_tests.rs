@@ -8,7 +8,7 @@ use pretty_assertions::assert_eq;
 use tokio::sync::Semaphore;
 
 use super::*;
-use crate::orchestrator::world::{World, create, message};
+use crate::orchestrator::world::{World, create, message, queue};
 use crate::thread_management_service::{SendDelivery, ThreadManagementSendMode};
 
 type Answer = Result<OrchestratorV2DispatchResult, ThreadManagementFailure>;
@@ -27,6 +27,8 @@ struct Threads {
     guest_messages: Mutex<Vec<Value>>,
     /// The real orchestrator, when it answers instead.
     world: Option<World>,
+    /// Whether the pending questions cannot be read.
+    unreadable: bool,
     /// Whether a dispatch never ends.
     stuck: bool,
 }
@@ -63,10 +65,17 @@ fn accepted(events: Vec<Value>) -> OrchestratorV2DispatchResult {
 impl ThreadRecordReads for Threads {
     fn get_thread_records<'a>(
         &'a self,
-        _thread_id: &'a str,
+        thread_id: &'a str,
         _fields: &'a [ProjectionRecordField],
         _filter: ProjectionRecordFilter,
     ) -> BoxFuture<'a, Result<ThreadRecords, OrchestratorError>> {
+        if self.unreadable {
+            let error = OrchestratorError::Projection {
+                thread_id: thread_id.to_owned(),
+                cause: None,
+            };
+            return Box::pin(async move { Err(error) });
+        }
         let records = ThreadRecords {
             runs: self.runs.lock().unwrap().clone(),
             runtime_requests: self.runtime_requests.lock().unwrap().clone(),
@@ -84,7 +93,10 @@ impl ThreadDispatch for Threads {
                 std::future::pending::<()>().await;
             }
             if let Some(world) = &self.world {
-                return Ok(world.dispatch(command).await?);
+                let result = world.dispatch(command).await?;
+                let command_id = command["commandId"].as_str().unwrap().to_owned();
+                self.receipts.lock().unwrap().push(command_id);
+                return Ok(result);
             }
             match &*self.answer.lock().unwrap() {
                 Some(answer) => answer(command),
@@ -150,7 +162,8 @@ impl MessageIntakeThreads for Threads {
     }
 }
 
-/// The real one is `provider/user_input_attachments.rs` in ortresd.
+/// The real one is `provider/user_input_attachments.rs` in ortresd. This one fails for an answer
+/// that is not a list.
 struct Paths;
 
 impl AnswerAttachmentPaths for Paths {
@@ -163,7 +176,9 @@ impl AnswerAttachmentPaths for Paths {
         for (question_id, attachments) in attachments_by_question_id {
             for attachment in attachments {
                 let path = resolve_attachment_path(attachments_dir, attachment);
-                let answer = answers[question_id].as_array_mut().unwrap();
+                let Some(answer) = answers[question_id].as_array_mut() else {
+                    return Box::pin(async { Err("The file is gone.".to_owned()) });
+                };
                 answer.push(json!(format!("Attached {}", path.unwrap())));
             }
         }
@@ -171,7 +186,7 @@ impl AnswerAttachmentPaths for Paths {
     }
 }
 
-/// Answers each launch with what the test says.
+/// Answers each launch with what the test says, and then with the message it was given.
 struct Launches {
     captured: Mutex<Vec<Value>>,
     answers: Mutex<Vec<Result<ThreadLaunchResult, ThreadLaunchFailure>>>,
@@ -183,7 +198,17 @@ impl ThreadLaunches for Launches {
         input: &'a Value,
     ) -> BoxFuture<'a, Result<ThreadLaunchResult, ThreadLaunchFailure>> {
         self.captured.lock().unwrap().push(input.clone());
-        let answer = self.answers.lock().unwrap().remove(0);
+        let mut answers = self.answers.lock().unwrap();
+        let answer = if answers.is_empty() {
+            Ok(ThreadLaunchResult {
+                thread_id: input["threadId"].as_str().unwrap().to_owned(),
+                projection: json!({"messages": [input["initialMessage"]]}),
+                resumed: false,
+                sequence: None,
+            })
+        } else {
+            answers.remove(0)
+        };
         Box::pin(async move { answer })
     }
 }
@@ -249,7 +274,14 @@ fn harness(threads: Threads) -> Harness {
             attachments_dir: folder.to_str().unwrap().to_owned(),
         },
         fs: Arc::new(files(Arc::clone(&copies))),
-        ensure_extracted: Arc::new(|_| Box::pin(async { None })),
+        ensure_extracted: Arc::new(|path| {
+            Box::pin(async move {
+                let extracted = format!("{path}.txt");
+                let has_text = path.ends_with(".pdf");
+                has_text.then(|| std::fs::write(&extracted, "Text").unwrap())?;
+                Some(extracted)
+            })
+        }),
     });
     Harness {
         threads,
@@ -278,6 +310,26 @@ impl Harness {
         let id = pending_id();
         self.store(&id, bytes);
         image(&id, "screen.png", bytes.len())
+    }
+
+    /// An image with the text that was already extracted from it.
+    fn upload_with_text(&self) -> Value {
+        let upload = self.upload(&[1, 2, 3]);
+        let id = upload["id"].as_str().unwrap();
+        std::fs::write(self.folder.0.join(format!("{id}.png.txt")), "Text").unwrap();
+        upload
+    }
+
+    fn upload_pdf(&self) -> Value {
+        let id = format!("{}-pdf", pending_id());
+        std::fs::write(self.folder.0.join(format!("{id}.pdf")), [5, 6, 7, 8]).unwrap();
+        json!({
+            "type": "file",
+            "id": id,
+            "name": "queued.pdf",
+            "mimeType": "application/pdf",
+            "sizeBytes": 4,
+        })
     }
 
     fn files_of(&self, thread_id: &str) -> Vec<String> {
@@ -760,4 +812,128 @@ async fn a_caller_that_goes_away_leaves_copies_only_once_the_dispatch_began() {
     drop(dispatching);
     turns().await;
     assert_eq!(harness.files_of("copying").len(), 2);
+}
+
+/// The files of an image with this id and of its text.
+fn with_text(image: &Value) -> [String; 2] {
+    let id = image["id"].as_str().unwrap();
+    [format!("{id}.png"), format!("{id}.png.txt")]
+}
+
+#[tokio::test]
+async fn an_accepted_answer_keeps_its_files_and_their_text() {
+    let harness = harness(Threads::default());
+    harness.answers(|command| {
+        let attachments = command["attachmentsByQuestionId"].clone();
+        Ok(accepted(vec![answered(attachments)]))
+    });
+    let upload = harness.upload_with_text();
+    let command = respond("answered", json!({"q": ["one"]}), json!({"q": [upload]}));
+    harness.dispatch(command).await.unwrap();
+    let claimed = &harness.captured()[0]["attachmentsByQuestionId"]["q"][0];
+    assert_eq!(harness.files_of("answered"), with_text(claimed));
+}
+
+#[tokio::test]
+async fn a_successful_launch_keeps_its_files_and_their_text() {
+    let harness = harness(Threads::default());
+    let upload = harness.upload_with_text();
+    let input = json!({
+        "commandId": "launch",
+        "projectId": "p",
+        "threadId": "launched",
+        "initialMessage": {"text": "Hello", "attachments": [upload]},
+    });
+    harness.intake.launch_thread(&input).await.unwrap();
+    let captured = harness.launches.captured.lock().unwrap().clone();
+    let claimed = &captured[0]["initialMessage"]["attachments"][0];
+    assert_ne!(claimed["id"], upload["id"]);
+    assert_eq!(harness.files_of("launched"), with_text(claimed));
+}
+
+#[tokio::test]
+async fn an_answer_that_cannot_be_prepared_gives_its_copies_back() {
+    for (unreadable, answer, message) in [
+        (true, json!(["one"]), "Failed to read the question."),
+        (false, json!("one"), "The file is gone."),
+    ] {
+        let harness = harness(Threads {
+            unreadable,
+            ..Threads::default()
+        });
+        let upload = harness.upload_with_text();
+        let command = respond("unprepared", json!({"q": answer}), json!({"q": [upload]}));
+        let error = harness.dispatch(command).await.unwrap_err();
+        assert_eq!(error.tag(), "AttachmentClaimError");
+        assert_eq!(error.to_string(), message);
+        assert!(harness.captured().is_empty());
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(harness.files_of("unprepared"), Vec::<String>::new());
+        harness.assert_uploaded(&upload);
+    }
+}
+
+/// The edits of "shared intake preserves durable attachment bytes after a lost launch result" in
+/// `ThreadLaunchService.test.ts`.
+#[tokio::test]
+async fn an_edit_of_a_queued_message_keeps_its_file_and_takes_a_new_one_once() {
+    let world = World::new().await;
+    world.dispatch(&create("a", json!({}))).await.unwrap();
+    world.dispatch(&message("a", "1", json!({}))).await.unwrap();
+    world.running("a", 1).await;
+    let harness = harness(Threads {
+        world: Some(world),
+        ..Threads::default()
+    });
+    let world = harness.threads.world.as_ref().unwrap();
+    let upload = harness.upload(&[1, 2, 3]);
+    let queued = queue("a", "2", json!({"attachments": [upload]}));
+    harness.dispatch(queued).await.unwrap();
+    let run = world.run("a", 2).await;
+    assert_eq!(run["status"], "queued");
+    let stored = async || {
+        let projection = world.projection("a").await;
+        let mut messages = projection["messages"].as_array().unwrap().iter();
+        let queued = messages.find(|message| message["id"] == "message:2");
+        queued.unwrap()["attachments"].clone()
+    };
+    let kept = stored().await[0].clone();
+    let file = harness.upload_pdf();
+    let edit = |name: &str, text: &str, attachments: Value| {
+        json!({
+            "type": "queued-run.edit",
+            "commandId": format!("edit:{name}"),
+            "threadId": "a",
+            "runId": run["id"],
+            "text": text,
+            "attachments": attachments,
+        })
+    };
+    let accepted = edit("accepted", "Edited with a file", json!([kept, file]));
+    harness.dispatch(accepted.clone()).await.unwrap();
+    let edited = stored().await;
+    assert_eq!(edited.as_array().unwrap().len(), 2);
+    assert_eq!(edited[0], kept);
+    assert_ne!(edited[1]["id"], file["id"]);
+    let new_id = edited[1]["id"].as_str().unwrap();
+    let mut files = vec![
+        format!("{}.png", kept["id"].as_str().unwrap()),
+        format!("{new_id}.pdf"),
+        format!("{new_id}.pdf.txt"),
+    ];
+    files.sort();
+    assert_eq!(harness.files_of("a"), files);
+
+    assert!(harness.dispatch(accepted).await.unwrap().replayed);
+    assert_eq!(stored().await, edited);
+    assert_eq!(harness.files_of("a"), files);
+
+    let rejected = harness.dispatch(edit("rejected", "", json!([file]))).await;
+    let error = rejected.unwrap_err();
+    assert_eq!(error.tag(), "OrchestratorCommandRejectedError");
+    assert_eq!(harness.files_of("a"), files);
+    let bytes = std::fs::read(harness.folder.0.join(format!("{new_id}.pdf"))).unwrap();
+    assert_eq!(bytes, [5, 6, 7, 8]);
 }

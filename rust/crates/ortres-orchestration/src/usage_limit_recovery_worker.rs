@@ -187,9 +187,14 @@ impl UsageLimitRecoveryWorker {
         settings_changes: BoxStream<'static, ()>,
     ) {
         let events = async {
-            while let Some(Ok(event)) = domain_events.next().await {
-                if affects_limit_recovery(&event) {
-                    self.due().invalidate();
+            while let Some(event) = domain_events.next().await {
+                match event {
+                    Ok(event) if affects_limit_recovery(&event) => self.due().invalidate(),
+                    Ok(_) => {}
+                    Err(cause) => {
+                        tracing::warn!(%cause, "orchestration-v2.limit-recovery.listen-failed");
+                        return;
+                    }
                 }
             }
         };
