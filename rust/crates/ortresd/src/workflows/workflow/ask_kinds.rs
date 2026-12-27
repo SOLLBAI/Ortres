@@ -19,7 +19,7 @@ use super::{
     StepRetry, WorkflowInstance, claim, codec_of, step, step_as, text,
 };
 use crate::pull_request::pull_request_service::pull_request_merge_event::Sleep;
-use crate::workflows::options::{check_options, duration_of};
+use crate::workflows::options::{check_options, duration_of, wait_of};
 use crate::workflows::step_services::{EngineLink, InStep, KeyValues, for_step};
 use crate::workflows::triggers::{Trigger, check_triggers};
 use crate::workflows::workflow_forge::{WorkflowForge, unavailable};
@@ -249,7 +249,7 @@ pub fn workflow<P, A>(
     let resume_after = match options.resume_after {
         None => DEFAULT_RESUME_AFTER.to_vec(),
         Some(rests) => (rests.iter())
-            .map(|rest| duration_of(&what, rest))
+            .map(|rest| duration_of(&what, rest).map(wait_of))
             .collect::<Result<_, _>>()?,
     };
     check_triggers(name, &options.triggers)?;
