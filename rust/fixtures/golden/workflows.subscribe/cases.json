@@ -1,0 +1,17 @@
+[
+  {
+    "name": "off-subscribe",
+    "method": "workflows.subscribe",
+    "payload": {}
+  },
+  {
+    "name": "empty-subscribe",
+    "method": "workflows.subscribe",
+    "payload": {}
+  },
+  {
+    "name": "loaded-subscribe",
+    "method": "workflows.subscribe",
+    "payload": {}
+  }
+]

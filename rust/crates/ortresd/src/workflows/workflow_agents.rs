@@ -12,6 +12,8 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::run_references::StepReferences;
+
 /// `WorkflowAgentError` (`Schema.TaggedError` "WorkflowAgentError").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkflowAgentError {
@@ -89,6 +91,7 @@ pub fn is_project_path(project: &str) -> bool {
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// `WorkflowAgents` service — the server implements it with threads; tests stand in for it.
+/// `references` is what the step calling `result` touches.
 pub trait WorkflowAgents: Send + Sync {
     fn start<'a>(
         &'a self,
@@ -111,6 +114,7 @@ pub trait WorkflowAgents: Send + Sync {
         &'a self,
         turn: &'a AgentTurn,
         quiet_ms: Option<f64>,
+        references: Option<&'a StepReferences>,
     ) -> BoxFuture<'a, Result<AgentResult, WorkflowAgentError>>;
 
     fn interrupt<'a>(

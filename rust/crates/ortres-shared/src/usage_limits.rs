@@ -8,6 +8,9 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use crate::date_parse::date_parse;
+use crate::server_settings::{
+    ServerSettings, is_provider_available, resolve_project_provider_instance_enabled,
+};
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
@@ -196,7 +199,74 @@ pub fn hub_routes(
     }
 }
 
+/// What `resolveNewThreadModelSelection` reads. Selections are `ModelSelection` contract JSON.
+pub struct NewThreadModelInput<'a> {
+    pub default_selection: Option<&'a Value>,
+    pub explicit_selection: Option<&'a Value>,
+    pub fallback_selection: Option<&'a Value>,
+    pub providers: &'a [Value],
+    pub now: i64,
+    pub settings: Option<&'a ServerSettings>,
+    pub project_id: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewThreadModelSelection<'a> {
+    pub selection: Option<&'a Value>,
+    /// The provider passed over, and when its window resets.
+    pub fallback: Option<(&'a Value, Option<&'a str>)>,
+}
+
+/// `resolveNewThreadModelSelection`: the default model, or the fallback while the default's usage
+/// window is used up.
+pub fn resolve_new_thread_model_selection(
+    input: NewThreadModelInput<'_>,
+) -> NewThreadModelSelection<'_> {
+    let selection = input.explicit_selection.or(input.default_selection);
+    let unchanged = NewThreadModelSelection {
+        selection,
+        fallback: None,
+    };
+    let (None, Some(chosen), Some(other)) = (
+        input.explicit_selection,
+        selection,
+        input.fallback_selection,
+    ) else {
+        return unchanged;
+    };
+    let find = |selection: &Value| {
+        let id = text(selection, "instanceId");
+        (input.providers.iter()).find(|entry| text(entry, "instanceId") == id)
+    };
+    let provider = find(chosen);
+    let window = exhausted_usage_window(provider, input.now, text(chosen, "model"));
+    let (Some(provider), Some(window), Some(fallback)) = (provider, window, find(other)) else {
+        return unchanged;
+    };
+    let is = |key: &str| fallback.get(key).and_then(Value::as_bool) == Some(true);
+    let unauthenticated =
+        fallback.get("auth").and_then(|auth| text(auth, "status")) == Some("unauthenticated");
+    let disabled = input.settings.is_some_and(|settings| {
+        let instance = text(fallback, "instanceId").unwrap_or_default();
+        !resolve_project_provider_instance_enabled(settings, input.project_id, instance)
+    });
+    if !is("enabled")
+        || !is("installed")
+        || unauthenticated
+        || !is_provider_available(fallback)
+        || exhausted_usage_window(Some(fallback), input.now, text(other, "model")).is_some()
+        || disabled
+    {
+        return unchanged;
+    }
+    NewThreadModelSelection {
+        selection: Some(other),
+        fallback: Some((provider, text(window, "resetsAt"))),
+    }
+}
+
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
@@ -279,8 +349,82 @@ mod tests {
         assert!(exhausted_usage_window(None, NOW, None).is_none());
     }
 
-    // packages/shared/src/usageLimits.test.ts:131, without `resolveNewThreadModelSelection`,
-    // which only the clients call.
+    // packages/shared/src/usageLimits.test.ts:59.
+    #[test]
+    fn new_threads_fall_back_while_the_default_is_used_up() {
+        let selection = json!({ "instanceId": "codex", "model": "gpt-6.1-sol" });
+        let fallback = json!({ "instanceId": "claude", "model": "claude-fable-5-1" });
+        let usage = json!({
+            "checkedAt": "2026-09-03T11:00:00.000Z",
+            "windows": [{
+                "id": "five_hour", "kind": "session", "label": "Session", "usedPercent": 100,
+                "windowDurationMins": 300, "resetsAt": "2026-09-03T14:00:00.000Z",
+            }],
+        });
+        let provider = |instance: &str, driver: &str| {
+            json!({
+                "instanceId": instance, "driver": driver, "enabled": true, "installed": true,
+                "auth": { "status": "authenticated" },
+            })
+        };
+        let mut limited = provider("codex", "codex");
+        limited["usageLimits"] = usage.clone();
+        let available = provider("claude", "claudeAgent");
+        let now = date_parse("2026-09-03T12:00:00.000Z").unwrap();
+        let later = date_parse("2026-09-04T00:00:00Z").unwrap();
+        let providers = [limited.clone(), available.clone()];
+        let off = json!({ "providerInstances": {
+            "claude": { "driver": "claudeAgent", "enabled": false, "config": {} },
+        } });
+        let off = off.as_object().unwrap();
+        let resolve = |explicit, default, other, now, settings| {
+            resolve_new_thread_model_selection(NewThreadModelInput {
+                default_selection: default,
+                explicit_selection: explicit,
+                fallback_selection: other,
+                providers: &providers,
+                now,
+                settings,
+                project_id: None,
+            })
+            .selection
+            .cloned()
+        };
+        let (chosen, other) = (Some(&selection), Some(&fallback));
+        assert_eq!(resolve(None, chosen, other, now, None), other.cloned());
+        assert_eq!(resolve(chosen, chosen, other, now, None), chosen.cloned());
+        assert_eq!(resolve(None, None, other, now, None), None);
+        assert_eq!(resolve(None, chosen, None, now, None), chosen.cloned());
+        assert_eq!(resolve(None, chosen, other, later, None), chosen.cloned());
+        assert_eq!(
+            resolve(None, chosen, other, now, Some(off)),
+            chosen.cloned()
+        );
+
+        for (key, value) in [
+            ("enabled", json!(false)),
+            ("installed", json!(false)),
+            ("auth", json!({ "status": "unauthenticated" })),
+            ("availability", json!("unavailable")),
+            ("usageLimits", usage.clone()),
+        ] {
+            let mut unusable = available.clone();
+            unusable[key] = value;
+            let providers = [limited.clone(), unusable];
+            let resolved = resolve_new_thread_model_selection(NewThreadModelInput {
+                default_selection: chosen,
+                explicit_selection: None,
+                fallback_selection: other,
+                providers: &providers,
+                now,
+                settings: None,
+                project_id: None,
+            });
+            assert_eq!(resolved.selection, chosen, "{key}");
+        }
+    }
+
+    // packages/shared/src/usageLimits.test.ts:131.
     #[test]
     fn matches_pools_to_models() {
         let every = json!({});

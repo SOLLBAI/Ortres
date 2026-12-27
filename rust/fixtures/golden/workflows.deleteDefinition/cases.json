@@ -1,0 +1,23 @@
+[
+  {
+    "name": "off-deleteDefinition",
+    "method": "workflows.deleteDefinition",
+    "payload": {
+      "name": "greet.ts"
+    }
+  },
+  {
+    "name": "empty-deleteDefinition-unknown",
+    "method": "workflows.deleteDefinition",
+    "payload": {
+      "name": "missing.ts"
+    }
+  },
+  {
+    "name": "loaded-deleteDefinition",
+    "method": "workflows.deleteDefinition",
+    "payload": {
+      "name": "greet.ts"
+    }
+  }
+]
