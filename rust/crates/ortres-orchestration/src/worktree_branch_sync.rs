@@ -109,7 +109,7 @@ impl WorktreeBranchSync {
             return Ok(());
         }
         // Status events may queue behind a generated rename or another checkout.
-        if self.inputs.current_branch(cwd).await?.as_deref() == Some("") {
+        if self.inputs.current_branch(cwd).await?.as_deref() != Some(ref_name) {
             return Ok(());
         }
         for thread in sharing {
