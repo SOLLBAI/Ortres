@@ -82,7 +82,66 @@ async fn project_favicon_asset(file_path: String) -> Option<ResolvedAsset> {
     })
 }
 
+fn preview_document(
+    workspace_root: &str,
+    base_relative_path: &str,
+    entry_file_name: String,
+) -> PreviewDocument {
+    let entry_relative_path = match base_relative_path {
+        "." => entry_file_name,
+        folder => format!("{folder}/{entry_file_name}"),
+    };
+    PreviewDocument {
+        workspace_root: workspace_root.to_owned(),
+        entry_relative_path,
+    }
+}
+
 impl AssetAccess {
+    /// Whether Node answers this URL: what it opens needs a service only Node runs, or a state
+    /// only Node holds. Asked before `resolve_asset`, which records what a page loaded.
+    pub async fn served_by_node(&self, token: &str) -> bool {
+        let mut parts = token.split('.');
+        let (Some(payload), Some(signature)) = (parts.next(), parts.next()) else {
+            return false;
+        };
+        match self.signer.verify(payload, signature) {
+            Ok(true) => {}
+            Ok(false) => return false,
+            // The key is not readable here; Node holds the one it loaded.
+            Err(_) => return true,
+        }
+        let Some(claims) = decode_claims(payload) else {
+            return false;
+        };
+        match claims.kind {
+            // Fetched with a source control driver, or drawn by the host's icon tools.
+            AssetClaimsKind::SourceControlMedia { .. } | AssetClaimsKind::NativeAppIcon { .. } => {
+                true
+            }
+            // A page Node issued: only Node records what it loads.
+            AssetClaimsKind::WorkspaceFile {
+                workspace_root,
+                base_relative_path,
+                entry_file_name: Some(entry_file_name),
+            } => !self.preview_revisions.tracks(&preview_document(
+                &workspace_root,
+                &base_relative_path,
+                entry_file_name,
+            )),
+            AssetClaimsKind::ToolOutputImage {
+                thread_id,
+                item_id,
+                index,
+            } => !matches!(
+                self.read_tool_output_image(&thread_id, &item_id, index)
+                    .await,
+                Ok(Some(_))
+            ),
+            _ => false,
+        }
+    }
+
     async fn resolve_attachment(
         &self,
         attachment_id: String,
@@ -189,14 +248,7 @@ impl AssetAccess {
             // response.
             // The name `issue_asset_url` gave the page, with `/` on every host. Node joins the two with
             // the host's separator, so on Windows it does not find a page in a folder.
-            let entry_relative_path = match base_relative_path.as_str() {
-                "." => entry_file_name,
-                folder => format!("{folder}/{entry_file_name}"),
-            };
-            let document = PreviewDocument {
-                workspace_root: workspace_root.clone(),
-                entry_relative_path,
-            };
+            let document = preview_document(&workspace_root, &base_relative_path, entry_file_name);
             self.preview_revisions
                 .observe(&document, &joined_relative_path)
                 .await;

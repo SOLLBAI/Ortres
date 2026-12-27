@@ -52,6 +52,18 @@ impl ProjectClones {
         }
     }
 
+    /// The clone of a project held here; `None` when Node's tracker has them.
+    pub fn snapshot(
+        &self,
+        project_id: &str,
+    ) -> Option<Option<super::project_clone_tracker::ProjectCloneSnapshot>> {
+        match self.settled.get() {
+            None => Some(None),
+            Some(None) => None,
+            Some(Some(clones)) => Some(clones.clones.get(project_id)),
+        }
+    }
+
     fn serving(&self) -> Result<Arc<SourceControlState>, Failure> {
         self.here()?
             .ok_or_else(|| Failure::Die(json!("ortresd does not serve project clones yet")))
