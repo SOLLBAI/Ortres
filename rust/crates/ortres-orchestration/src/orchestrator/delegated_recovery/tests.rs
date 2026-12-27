@@ -8,6 +8,7 @@ use crate::orchestrator::CancelDelegatedTaskInput;
 use crate::orchestrator::delegation::tasks::{child_of, request, task_id, working};
 use crate::orchestrator::helpers::spread;
 use crate::orchestrator::world::{World, claude, on, queue};
+use crate::provider_runtime_recovery_service::RecoveryTrigger;
 
 /// How far a command gets, in turns of the runtime, before something else happens.
 const POINTS: usize = 60;
@@ -207,5 +208,43 @@ async fn a_child_whose_session_cannot_be_released_still_tells_its_parent() {
         assert_eq!(released.is_empty(), is_broken, "{released:?}");
         assert_eq!(world.x().await["status"], "completed");
         assert_eq!(world.take_continuations().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_child_that_a_restart_skipped_tells_its_parent_once_its_continuation_ends() {
+    for quits in [false, true] {
+        let (world, child_run) = delegating(json!({})).await;
+        let child = child_of("x");
+        world.ended("a", 1, "completed").await;
+        assert!(world.worked().await.is_empty());
+        world.restarted_without(&child).await;
+        world.restarted().await;
+        assert_eq!(world.x().await["status"], "running");
+
+        if quits {
+            world.recovered(RecoveryTrigger::Shutdown).await;
+        }
+        world.recovered(RecoveryTrigger::Startup).await;
+        assert_eq!(world.run(&child, 1).await["status"], "cancelled");
+        world.restarted().await;
+        let waits = world.x().await;
+        assert_eq!(waits["status"], "running", "quits: {quits}");
+        assert_eq!(waits["result"], Value::Null, "quits: {quits}");
+
+        let commands = world.worked().await;
+        assert_eq!(commands.len(), 1, "quits: {quits}");
+        assert_eq!(commands[0]["restartContinuationOfRunId"], child_run["id"]);
+        world.dispatch(&commands[0]).await.unwrap();
+        world.attached(&child, 2, json!({})).await;
+        let continued = world.running(&child, 2).await;
+        world.restarted().await;
+        assert_eq!(world.x().await["status"], "running", "quits: {quits}");
+        assert!(world.take_continuations().is_empty(), "quits: {quits}");
+
+        world.ends_after(0, &continued).await;
+        world.settled().await;
+        assert_eq!(world.x().await["status"], "completed", "quits: {quits}");
+        assert_eq!(world.take_continuations().len(), 1, "quits: {quits}");
     }
 }

@@ -12,6 +12,8 @@ use ortres_store::thread_records::records::{ThreadRecords, get_thread_records};
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::Value;
 
+use crate::effect_outbox::sql::SqlEffectOutbox;
+use crate::effect_outbox::{EffectOutboxError, EffectOutboxV2Shape, PendingOrchestrationEffectV2};
 use crate::event_sink::EventSinkWriteError;
 use crate::event_sink::sql_context::SqlEventSink;
 use crate::event_sink::write_effect::{CommitCommandInput, WriteCause, WriteWithEffectsInput};
@@ -100,6 +102,24 @@ impl RecoveryProjections for SqlClient {
                 self.read(|connection| get_messages_by_id(connection, thread_id, &message_ids));
             Ok(messages.await?)
         })
+    }
+}
+
+/// `EffectOutboxV2`, and a write that Node does not have, for a thread that a pass skipped.
+pub trait RecoveryOutbox: EffectOutboxV2Shape {
+    /// Puts the settled effect with the id of `effect` back in line as `effect`.
+    fn reopen_settled(
+        &self,
+        effect: PendingOrchestrationEffectV2,
+    ) -> BoxFuture<'_, Result<(), EffectOutboxError>>;
+}
+
+impl RecoveryOutbox for SqlEffectOutbox {
+    fn reopen_settled(
+        &self,
+        effect: PendingOrchestrationEffectV2,
+    ) -> BoxFuture<'_, Result<(), EffectOutboxError>> {
+        Box::pin(self.reopen_settled_effect(effect))
     }
 }
 

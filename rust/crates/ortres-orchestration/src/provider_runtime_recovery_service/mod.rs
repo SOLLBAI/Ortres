@@ -24,7 +24,7 @@ mod reconcile_projection;
 mod recovery_tests;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-mod test_support;
+pub(crate) mod test_support;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -40,11 +40,10 @@ use ortres_store::thread_records::records::ThreadRecords;
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::{Value, json};
 
-use self::inputs::{RecoveryEvents, RecoveryProjections};
+use self::inputs::{RecoveryEvents, RecoveryOutbox, RecoveryProjections};
 use self::reconcile_projection::Reconciled;
 use crate::effect_outbox::{
-    EffectOutboxError, EffectOutboxV2Shape, OrchestrationEffectRequestV2,
-    PendingOrchestrationEffectV2,
+    EffectOutboxError, OrchestrationEffectRequestV2, PendingOrchestrationEffectV2,
 };
 use crate::effect_worker::error_cause;
 use crate::event_sink::write_effect::{WriteCause, WriteWithEffectsInput};
@@ -159,7 +158,7 @@ pub struct ProviderRuntimeRecoveryServices {
     pub settings: Arc<dyn RunExecutionServerSettings>,
     pub projections: Arc<dyn RecoveryProjections>,
     pub event_sink: Arc<dyn RecoveryEvents>,
-    pub outbox: Arc<dyn EffectOutboxV2Shape>,
+    pub outbox: Arc<dyn RecoveryOutbox>,
     pub now: Clock,
 }
 

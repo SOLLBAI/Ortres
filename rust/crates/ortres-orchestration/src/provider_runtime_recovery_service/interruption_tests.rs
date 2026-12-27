@@ -4,32 +4,19 @@
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 
 use futures::future::pending;
-use ortres_store::control_reads::{ProjectionStoreThreadNotFoundError, ProjectionStoreV2Error};
-use ortres_store::thread_records::records::get_thread_records;
 use tokio::sync::Notify;
 
 use super::test_support::*;
 use super::*;
-use crate::effect_outbox::OrchestrationEffectV2;
 use crate::effect_outbox::sql::SqlEffectOutbox;
-use crate::effect_worker::test_support::{FakeSettings, FakeThreads, records};
-use crate::effect_worker::{EffectExecutionError, EffectExecutor, EffectWorker, ThreadCallError};
+use crate::effect_worker::test_support::{FakeSettings, records, worked};
 use crate::event_sink::EventSinkWriteError;
 use crate::event_sink::sql_context::{EventSinkOptions, SqlEventSink, layer as event_sink_layer};
 use crate::event_sink::test_fixture::{NoHosts, database, event, thread};
 use crate::event_sink::write_effect::CommitCommandInput;
 use crate::provider_commit_batch::BoxError;
 use crate::provider_session_manager::test_fixture::codex_capabilities;
-use crate::restart_continuation::{
-    ContinueRestartedRunInput, RestartContinuationServices, continue_restarted_run,
-};
 use crate::sql_client::SqlClient;
-
-fn not_found(thread_id: &str) -> ProjectionStoreV2Error {
-    ProjectionStoreV2Error::ThreadNotFound(ProjectionStoreThreadNotFoundError {
-        thread_id: thread_id.to_owned(),
-    })
-}
 
 /// The real event sink and outbox on one database, which a crash can cut off before and after each
 /// write of the recovery.
@@ -113,6 +100,16 @@ impl Store {
         .to_vec()
     }
 
+    /// `<source run> <status> <process losses>` of every restart continuation.
+    fn continuations(&self) -> Vec<String> {
+        self.rows(
+            "SELECT payload_json ->> '$.sourceRunId' || ' ' || status || ' ' ||
+               (payload_json ->> '$.processLossCount')
+             FROM orchestration_v2_effect_outbox
+             WHERE effect_type = 'provider-runtime.continue' ORDER BY 1",
+        )
+    }
+
     async fn seed(&self, events: Vec<Value>) {
         let input = WriteWithEffectsInput {
             events,
@@ -121,44 +118,6 @@ impl Store {
         RecoveryEvents::write_with_effects(&self.sink, input)
             .await
             .unwrap();
-    }
-}
-
-impl RecoveryProjections for Store {
-    fn get_recovery_thread_ids(
-        &self,
-        kind: RecoveryKind,
-        include: Option<Vec<String>>,
-        exclude: Option<Vec<String>>,
-    ) -> BoxFuture<'_, Result<Vec<String>, ProjectionStoreV2Error>> {
-        self.sql.get_recovery_thread_ids(kind, include, exclude)
-    }
-
-    fn get_runtime_recovery_projection<'a>(
-        &'a self,
-        thread_id: &'a str,
-    ) -> BoxFuture<'a, Result<ThreadRecords, ProjectionStoreV2Error>> {
-        if self.broken_thread == Some(thread_id) {
-            return Box::pin(async move { Err(not_found(thread_id)) });
-        }
-        self.sql.get_runtime_recovery_projection(thread_id)
-    }
-
-    fn get_thread_records<'a>(
-        &'a self,
-        thread_id: &'a str,
-        fields: &'a [ProjectionRecordField],
-        filter: ProjectionRecordFilter,
-    ) -> BoxFuture<'a, Result<ThreadRecords, ProjectionStoreV2Error>> {
-        self.sql.get_thread_records(thread_id, fields, filter)
-    }
-
-    fn get_messages_by_id<'a>(
-        &'a self,
-        thread_id: &'a str,
-        message_ids: Vec<String>,
-    ) -> BoxFuture<'a, Result<HashMap<String, Value>, ProjectionStoreV2Error>> {
-        self.sql.get_messages_by_id(thread_id, message_ids)
     }
 }
 
@@ -204,7 +163,10 @@ fn service(store: &Arc<Store>) -> ProviderRuntimeRecoveryService {
     let now = clock(store);
     layer(ProviderRuntimeRecoveryServices {
         settings: Arc::new(FakeSettings::continuing(true)),
-        projections: store.clone(),
+        projections: Arc::new(BrokenThread {
+            sql: store.sql.clone(),
+            thread_id: store.broken_thread.map(str::to_owned),
+        }),
         event_sink: store.clone(),
         outbox: Arc::new(SqlEffectOutbox::new(store.sql.clone(), now.clone())),
         now,
@@ -219,67 +181,12 @@ async fn run_pass(store: Store, trigger: RecoveryTrigger) -> (Store, Vec<String>
     (store, summary.skipped_threads)
 }
 
-/// The worker's part in a restart continuation; every other effect just succeeds.
-struct Continuations {
-    threads: Arc<FakeThreads>,
-    settings: FakeSettings,
-    now: Clock,
-}
-
-impl EffectExecutor for Continuations {
-    fn execute(
-        &self,
-        effect: OrchestrationEffectV2,
-        _will_retry: bool,
-    ) -> BoxFuture<'_, Result<(), EffectExecutionError>> {
-        Box::pin(async move {
-            let OrchestrationEffectRequestV2::ProviderRuntimeContinue {
-                source_run_id,
-                process_loss_count,
-                ..
-            } = &effect.request
-            else {
-                return Ok(());
-            };
-            let services = RestartContinuationServices {
-                threads: self.threads.as_ref(),
-                settings: &self.settings,
-                now: &self.now,
-            };
-            let input = ContinueRestartedRunInput {
-                thread_id: &effect.thread_id,
-                source_run_id,
-                process_loss_count: *process_loss_count,
-                cause: None,
-            };
-            let continued = continue_restarted_run(services, input).await;
-            continued.map_err(|error| EffectExecutionError::Retry(format!("{error:?}")))
-        })
-    }
-}
-
 /// Lets the effect worker of a running server do all that waits, and names the runs it continued.
 async fn work(store: &Store) -> Vec<String> {
-    let sql = store.sql.clone();
-    let threads = Arc::new(FakeThreads::reading(move |thread_id, fields, filter| {
-        let connection = sql.connection();
-        let connection = connection.lock().unwrap();
-        get_thread_records(&connection, thread_id, fields, filter)
-            .map_err(|error| ThreadCallError::Failed(RunExecutionCause(json!(error.to_string()))))
-    }));
     let now = clock(store);
-    let worker = EffectWorker::new(
-        Arc::new(SqlEffectOutbox::new(store.sql.clone(), now.clone())),
-        Arc::new(Continuations {
-            threads: threads.clone(),
-            settings: FakeSettings::continuing(true),
-            now: now.clone(),
-        }),
-        "worker".to_owned(),
-        now,
-    );
-    worker.drain(100).await.unwrap();
-    let continued = threads.commands().into_iter().map(|command| {
+    let outbox = Arc::new(SqlEffectOutbox::new(store.sql.clone(), now.clone()));
+    let commands = worked(store.sql.clone(), outbox, now).await;
+    let continued = commands.into_iter().map(|command| {
         assert_eq!(command["type"], "message.dispatch");
         required(&command, "restartContinuationOfRunId").to_owned()
     });
@@ -521,8 +428,9 @@ async fn a_thread_that_cannot_be_read_does_not_undo_the_shutdown_of_the_others()
     assert_eq!(store.state()[0][2], "run:two cancelled");
 }
 
-#[tokio::test]
-async fn a_thread_skipped_at_shutdown_and_at_the_next_start_continues_once_it_recovers() {
+/// `crashed`, whose thread `two` neither the quit nor the next start could read. The worker of that
+/// start declined to continue it.
+async fn skipped_twice() -> Store {
     let store = Arc::new(crashed().await);
     service(&store).prepare_for_shutdown().await.unwrap();
     let mut store = Arc::into_inner(store).unwrap();
@@ -534,17 +442,72 @@ async fn a_thread_skipped_at_shutdown_and_at_the_next_start_continues_once_it_re
         assert_eq!(skipped, ["thread:two"]);
     }
     assert_eq!(work(&store).await, ["run:one"]);
+    assert_eq!(store.continuations()[1], "run:two succeeded 0");
     let state = store.state();
     assert_eq!(state[0][2], "run:two running");
     assert_eq!(state[2], ["session:shared stopped"]);
+    store.restarted()
+}
 
-    let (store, skipped) = run_pass(store.restarted(), RecoveryTrigger::Startup).await;
-    assert!(skipped.is_empty());
-    assert_eq!(store.state()[0][2], "run:two cancelled");
-    assert_eq!(work(&store).await, ["run:two"]);
+#[tokio::test]
+async fn a_thread_skipped_at_shutdown_and_at_the_next_start_continues_once_it_recovers() {
+    let crash = [RecoveryTrigger::Startup];
+    let quit = [RecoveryTrigger::Shutdown, RecoveryTrigger::Startup];
+    for (triggers, losses) in [(&crash[..], 1), (&quit[..], 0)] {
+        let mut store = skipped_twice().await;
+        for trigger in triggers {
+            if *trigger == RecoveryTrigger::Shutdown {
+                let running = Arc::new(store);
+                service(&running).prepare_for_shutdown().await.unwrap();
+                store = Arc::into_inner(running).unwrap();
+            }
+            let skipped;
+            (store, skipped) = run_pass(store, *trigger).await;
+            assert!(skipped.is_empty());
+            assert_eq!(store.state()[0][2], "run:two cancelled");
+            store = store.restarted();
+        }
+        assert_eq!(
+            store.continuations(),
+            [
+                "run:one succeeded 0".to_owned(),
+                format!("run:two pending {losses}")
+            ]
+        );
+        assert_eq!(work(&store).await, ["run:two"]);
 
-    let (store, _) = run_pass(store.restarted(), RecoveryTrigger::Startup).await;
-    assert!(work(&store).await.is_empty());
+        let (store, _) = run_pass(store.restarted(), RecoveryTrigger::Startup).await;
+        assert!(work(&store).await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_pass_cut_off_while_it_recovers_a_skipped_thread_still_continues_it_once() {
+    let (store, _) = run_pass(skipped_twice().await, RecoveryTrigger::Startup).await;
+    let expected = (store.state(), store.continuations());
+    let steps = store.steps.load(Ordering::SeqCst);
+    assert!(steps > 0);
+    for dies_at in 0..steps {
+        let mut store = skipped_twice().await;
+        store.dies_at = dies_at;
+        let store = Arc::new(store);
+        {
+            let service = service(&store);
+            tokio::select! {
+                biased;
+                _ = service.recover() => panic!("survived step {dies_at}"),
+                () = store.died.notified() => {}
+            }
+        }
+        let store = Arc::into_inner(store).unwrap().restarted();
+        let (store, _) = run_pass(store, RecoveryTrigger::Startup).await;
+        assert_eq!(
+            (store.state(), store.continuations()),
+            expected,
+            "cut off at step {dies_at}"
+        );
+        assert_eq!(work(&store).await, ["run:two"], "cut off at step {dies_at}");
+    }
 }
 
 #[tokio::test]
