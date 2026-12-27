@@ -54,7 +54,7 @@ fn os_uptime_seconds() -> Option<f64> {
             .take_while(char::is_ascii_digit)
             .collect();
         let boot = digits.parse::<f64>().ok()?;
-        return Some((current_time_ms() / 1000.0 - boot).max(0.0));
+        Some((current_time_ms() / 1000.0 - boot).max(0.0))
     }
     #[cfg(not(target_os = "macos"))]
     {
