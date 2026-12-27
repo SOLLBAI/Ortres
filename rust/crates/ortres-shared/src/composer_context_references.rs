@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use serde_json::Value;
 
 use crate::composer_context_legacy::upgrade_legacy_context_message::sanitize_composer_context_label;
 use crate::js_text::js_trim;
@@ -134,6 +135,34 @@ pub fn restore_attachment_only_bootstrap_prompt(text: &str, has_attachments: boo
     } else {
         text.to_owned()
     }
+}
+
+/// `remapComposerContextAttachments`: `before` and `after` are the same attachments, by position,
+/// and `context` is an `OrchestrationMessageContext`.
+pub fn remap_composer_context_attachments(
+    context: &Value,
+    before: &[Value],
+    after: &[Value],
+) -> Value {
+    let mut context = context.clone();
+    let records = context.get_mut("records").and_then(Value::as_array_mut);
+    for record in records.into_iter().flatten() {
+        if record["kind"] != "image" && record["kind"] != "file" {
+            continue;
+        }
+        let Some(attachment_id) = record.get_mut("attachmentId") else {
+            continue;
+        };
+        // `new Map(entries)`: a later attachment with the same id wins.
+        let renamed = before
+            .iter()
+            .zip(after)
+            .rfind(|(old, _)| old.get("id") == Some(&*attachment_id));
+        if let Some(id) = renamed.and_then(|(_, new)| new.get("id")) {
+            *attachment_id = id.clone();
+        }
+    }
+    context
 }
 
 #[cfg(test)]
