@@ -331,6 +331,45 @@ async fn streams_a_search_like_node() {
     }
 }
 
+/// Accented Latin, Cyrillic, CJK and emoji. The find reads the timeline, never the FTS5 table.
+#[tokio::test]
+async fn searches_several_scripts_like_node() {
+    let folder = "orchestration.searchThread";
+    let connection = recorded_database(folder);
+    connection
+        .execute_batch(&golden(&format!("{folder}/scripts.sql")))
+        .unwrap();
+    let world = Arc::new(stored(connection));
+    let listed: Vec<Value> =
+        serde_json::from_str(&golden(&format!("{folder}/scripts.cases.json"))).unwrap();
+    let recorded = golden(&format!("{folder}/scripts.node.ndjson"));
+    assert_eq!(listed.len(), recorded.lines().count());
+    // In the recorded order: a finished scan answers the next search of the same query.
+    for line in recorded.lines() {
+        let line: Value = serde_json::from_str(line).unwrap();
+        let input = read_search_thread(&line["payload"]).unwrap();
+        let node = &line["exit"]["ok"];
+        if line["method"] == "orchestration.searchThread" {
+            let answer = search_thread(&*world, input).await.unwrap();
+            assert_eq!(answer.to_string(), node.to_string(), "{}", line["name"]);
+            continue;
+        }
+        let chunks: Vec<_> = search_thread_stream(Arc::clone(&world), input)
+            .collect()
+            .await;
+        let answered: Vec<Value> = chunks
+            .into_iter()
+            .map(|chunk| chunk.expect("a frame").remove(0))
+            .collect();
+        assert_eq!(
+            Value::Array(answered).to_string(),
+            node["chunks"].to_string(),
+            "{}",
+            line["name"]
+        );
+    }
+}
+
 /// Nested deeper than the port's JSON reader goes. SQLite and Node both read it.
 async fn hands_back_with_an_unreadable_row(table: &str, key: &str, id: &str) {
     let connection = recorded_database("orchestration.searchThread");
