@@ -98,6 +98,36 @@ impl Drop for Running {
     }
 }
 
+/// The process a run started, whichever library started it.
+trait Leader {
+    /// Also reaps one that has ended.
+    fn is_running(&mut self) -> bool;
+    #[cfg(not(unix))]
+    fn kill(&mut self);
+}
+
+impl Leader for Child {
+    fn is_running(&mut self) -> bool {
+        matches!(self.try_wait(), Ok(None))
+    }
+
+    #[cfg(not(unix))]
+    fn kill(&mut self) {
+        let _ = self.start_kill();
+    }
+}
+
+impl Leader for std::process::Child {
+    fn is_running(&mut self) -> bool {
+        matches!(self.try_wait(), Ok(None))
+    }
+
+    #[cfg(not(unix))]
+    fn kill(&mut self) {
+        let _ = std::process::Child::kill(self);
+    }
+}
+
 /// Polls `ended` for at most `limit`, and answers whether it came true.
 fn ends_within(limit: Duration, mut ended: impl FnMut() -> bool) -> bool {
     let started = Instant::now();
@@ -129,16 +159,15 @@ impl Group {
     }
 
     /// macOS answers EPERM for a group of which only zombies are left.
-    fn is_gone(&self, leader: &mut Child) -> bool {
-        !matches!(leader.try_wait(), Ok(None))
-            && rustix::process::test_kill_process_group(self.0).is_err()
+    fn is_gone(&self, leader: &mut impl Leader) -> bool {
+        !leader.is_running() && rustix::process::test_kill_process_group(self.0).is_err()
     }
 }
 
 /// Ends the process group that `leader` leads, and waits until it is gone. It has `grace` to end by
 /// itself.
 #[cfg(unix)]
-fn end(child: &mut Child, leader: u32, grace: Duration) -> bool {
+fn end(child: &mut impl Leader, leader: u32, grace: Duration) -> bool {
     use rustix::process::Signal;
 
     let Some(group) = Group::led_by(leader) else {
@@ -154,7 +183,7 @@ fn end(child: &mut Child, leader: u32, grace: Duration) -> bool {
 
 /// Ends the process tree of `leader`, and waits until the leader is gone.
 #[cfg(not(unix))]
-fn end(child: &mut Child, leader: u32, grace: Duration) -> bool {
+fn end(child: &mut impl Leader, leader: u32, grace: Duration) -> bool {
     let taskkill = ortres_shared::windows_system::windows_system32_path(
         &|name| std::env::var(name).ok(),
         "taskkill.exe",
@@ -167,20 +196,42 @@ fn end(child: &mut Child, leader: u32, grace: Duration) -> bool {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    if !succeeds_within(command, KILL_GRACE) {
-        let _ = child.start_kill();
+    let is_told = finishes_within(command, KILL_GRACE).unwrap_or_else(|mut taskkill| {
+        let _ = taskkill.kill();
+        false
+    });
+    if !is_told {
+        child.kill();
     }
-    ends_within(grace, || !matches!(child.try_wait(), Ok(None)))
+    ends_within(grace, || !child.is_running())
 }
 
-/// Runs `command` for at most `limit`, and answers whether it succeeded.
+/// Runs `command` for at most `limit`, and answers whether it succeeded. One that takes longer is
+/// told to end, so that Git gives its locks up, and is gone with every process it started when this
+/// returns. That takes up to 15 seconds more.
 pub(crate) fn succeeds_within(mut command: std::process::Command, limit: Duration) -> bool {
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    finishes_within(command, limit).unwrap_or_else(|mut child| {
+        let leader = child.id();
+        if !end(&mut child, leader, END_GRACE) {
+            tracing::warn!(pid = leader, "A stopped Git process is still running");
+        }
+        false
+    })
+}
+
+/// Whether `command` succeeded. The error is the process that goes on after `limit`.
+fn finishes_within(
+    mut command: std::process::Command,
+    limit: Duration,
+) -> Result<bool, std::process::Child> {
     let command = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     let Ok(mut child) = command.spawn() else {
-        return false;
+        return Ok(false);
     };
     let mut succeeded = false;
     let ended = ends_within(limit, || match child.try_wait() {
@@ -190,10 +241,7 @@ pub(crate) fn succeeds_within(mut command: std::process::Command, limit: Duratio
             true
         }
     });
-    if !ended {
-        let _ = child.kill();
-    }
-    succeeded
+    if ended { Ok(succeeded) } else { Err(child) }
 }
 
 pub enum GitRun {

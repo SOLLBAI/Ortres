@@ -158,6 +158,41 @@ fn a_command_that_hangs_is_given_up() {
     assert!(started.elapsed() < limit);
 }
 
+/// The reset after a dropped restore: with its lock left, the user's next Git command fails.
+#[test]
+fn a_reset_that_waits_for_a_filter_leaves_neither_its_lock_nor_the_filter() {
+    let folder = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let mut git = std::process::Command::new("git");
+        git.args(args)
+            .current_dir(folder.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        git
+    };
+    let done = |args: &[&str]| assert!(git(args).status().unwrap().success(), "{args:?}");
+    let write = |name: &str, text: &str| std::fs::write(folder.path().join(name), text).unwrap();
+    done(&["init", "-q", "-b", "main"]);
+    write(".gitattributes", "*.slow filter=slow\n");
+    write("a.slow", "first\n");
+    done(&["add", "."]);
+    let user = ["-c", "user.name=T", "-c", "user.email=t@example.test"];
+    done(&[&user[..], &["commit", "-q", "-m", "init"]].concat());
+    // The filter runs while Git holds the lock, and ends by itself once the folder is gone.
+    let filter = "echo $$ > .git/pid.new; mv .git/pid.new .git/pid; \
+        while [ -e .git/pid ]; do sleep 0.01; done; cat";
+    done(&["config", "filter.slow.clean", filter]);
+    write("a.slow", "other\n");
+
+    let reset = git(&["reset", "--quiet", "--", "."]);
+    assert!(!succeeds_within(reset, Duration::from_secs(2)));
+
+    assert!(!is_running(&folder.path().join(".git/pid")));
+    assert!(!folder.path().join(".git/index.lock").exists());
+    done(&["config", "--unset", "filter.slow.clean"]);
+    done(&["reset", "--quiet", "--", "."]);
+}
+
 /// Prints more than the limit to `stream`, then does `next` again and again. `told` is what it does
 /// when nothing reads it any more, or when it is told to end.
 fn printing(stream: &str, next: &str, told: &str) -> Program {

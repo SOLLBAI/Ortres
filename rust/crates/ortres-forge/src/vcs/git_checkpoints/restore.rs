@@ -120,7 +120,7 @@ impl GitCheckpoints {
     /// `restoreCheckpoint`. `false`: there is no such checkpoint.
     ///
     /// Dropping it ends the Git it is in, and resets the index if one has changed the folder,
-    /// before the drop returns. That blocks the thread, for up to 45 seconds.
+    /// before the drop returns. That blocks the thread, for up to a minute.
     pub fn restore_checkpoint<'a>(
         &'a self,
         input: &'a RestoreInput,
