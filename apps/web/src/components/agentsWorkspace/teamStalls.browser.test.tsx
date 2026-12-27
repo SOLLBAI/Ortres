@@ -3,6 +3,7 @@ import * as Cause from "effect/Cause";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
+import { boardCards } from "./taskCards";
 import { queuedTasks } from "./taskQueue";
 import { startupHoldScope, teamStartupHold } from "./teamStartupHold";
 import type {
@@ -1110,4 +1111,335 @@ it("does not wake a manager whose plan waits for the user's approval", async () 
   }));
   await quietly(team, () => team.answer("lead", { text: "Please approve the plan." }));
   await vi.waitFor(() => expect(team.api().state.proposals).toHaveLength(1));
+});
+
+/** What the watcher reports for a run that wrote, sent and did nothing. */
+const SILENT = {
+  text: "Dev finished without a written answer.",
+  unanswered: true,
+  noReport: true,
+  silent: false,
+};
+const cardStates = (team: Team) =>
+  team.api().state.tasks.map((task) => [task.card, task.agentId, task.status]);
+
+it("fails a silent member's card after one Continue and gives the manager one turn", async () => {
+  const team = await openTeam({
+    projectId: "stall-silent-member",
+    tasks: [handed("dev", 1, "Fix login"), card(2, "Write tests")],
+    requests: [
+      { ...running("lead"), status: "done" },
+      running("dev", { handoffTaskId: "task-dev", depth: 1 }),
+    ],
+  });
+  await using _screen = team.screen;
+  team.answer("dev", SILENT);
+  await turnRuns(team, "dev", 1);
+  expect(turnsOf("lead")).toEqual([]);
+
+  team.answer("dev", SILENT);
+  await managerTurn(team, 1);
+  expect(turnsOf("lead")[0]).toContain("it ended its turn without writing anything");
+  expect(turnsOf("lead")[0]).not.toContain("did not start its task");
+  expect(cardStates(team)).toContainEqual([1, "dev", "failed"]);
+  await team.api().saveNow();
+  expect(turnsOf("lead")).toHaveLength(1);
+  expect(turnsOf("dev")).toHaveLength(1);
+
+  // The reminder names the card in To do only, and not the member the queue holds back.
+  team.answer("lead", { text: "Dev wrote nothing." });
+  await managerTurn(team, 2);
+  expect(idleWakes()).toHaveLength(1);
+  const reminder = idleWakes()[0]!.split("[Nobody in the team is working")[1];
+  expect(reminder).toContain("#2 Write tests");
+  expect(reminder).not.toContain("Fix login");
+  expect(reminder).toContain("Free now: @QA.");
+  const cards = boardCards(team.api().state, "team");
+  expect([1, 2].map((number) => cards.get(number)?.stage)).toEqual(["needs-you", "todo"]);
+});
+
+it.each([
+  ["takes back", (team: Team) => team.api().returnTeamCard("task-dev"), [1]],
+  ["removes", (team: Team) => team.api().editTaskQueue("team", REMOVE), []],
+] as const)(
+  "lets the manager's turn go on when the user %s the failed card it is told about",
+  async (name, act, todo) => {
+    const team = await openTeam({
+      projectId: `stall-told-${name}`,
+      group: { retryStopped: 0 },
+      tasks: [handed("dev", 1, "Fix login")],
+      requests: [
+        { ...running("lead"), status: "done" },
+        running("dev", { handoffTaskId: "task-dev", depth: 1 }),
+      ],
+    });
+    await using _screen = team.screen;
+    team.answer("dev", SILENT);
+    await managerTurn(team, 1);
+    act(team);
+    await vi.waitFor(() =>
+      expect(cardStates(team).filter(([, agentId]) => agentId === "dev")).toEqual(
+        todo.map((number) => [number, "dev", "stopped"]),
+      ),
+    );
+    const turn = team.api().state.groupRequests!.findLast((entry) => entry.agentId === "lead");
+    expect(turn).toMatchObject({ status: "running" });
+    expect(turn?.stopRequested).toBeUndefined();
+    team.answer("lead", { text: "Noted: Dev wrote nothing." });
+    await saveEdits(team);
+    expect(queuedTasks(team.api().state.tasks, "team").map((task) => task.card)).toEqual(todo);
+    expect(cardsSaved()).toEqual(todo);
+  },
+);
+
+it("does not wake the manager when the user takes a silent member's card back", async () => {
+  const team = await openTeam({
+    projectId: "stall-silent-return",
+    group: { retryStopped: 0 },
+    tasks: [handed("dev", 1, "Fix login")],
+    requests: [
+      { ...running("lead"), status: "done" },
+      running("dev", { handoffTaskId: "task-dev", depth: 1 }),
+    ],
+  });
+  await using _screen = team.screen;
+  team.answer("dev", SILENT);
+  await managerTurn(team, 1);
+  await quietly(team, () => team.answer("lead", { text: "Dev wrote nothing." }));
+  await quietly(team, () => team.api().returnTeamCard("task-dev"));
+  await vi.waitFor(() =>
+    expect(queuedTasks(team.api().state.tasks, "team").map((task) => task.card)).toEqual([1]),
+  );
+});
+
+it("puts a card the user took back in To do when its run ends silently before the stop", async () => {
+  const team = await openTeam({
+    projectId: "stall-silent-while-returning",
+    tasks: [handed("dev", 1, "Fix login")],
+    requests: [
+      { ...running("lead"), status: "done" },
+      running("dev", { handoffTaskId: "task-dev", depth: 1 }),
+    ],
+  });
+  await using _screen = team.screen;
+  team.api().returnTeamCard("task-dev");
+  await quietly(team, () => team.answer("dev", SILENT));
+  await vi.waitFor(() =>
+    expect(queuedTasks(team.api().state.tasks, "team").map((task) => task.card)).toEqual([1]),
+  );
+});
+
+it("reminds a manager that twice wrote nothing on work a member handed up", async () => {
+  const team = await openTeam({
+    projectId: "stall-silent-manager",
+    group: { retryStopped: 0 },
+    tasks: [{ ...handed("lead", 1, "Decide the copy"), assignedBy: "dev" }, card(2, "Write tests")],
+    requests: [running("lead", { handoffTaskId: "task-lead", depth: 1 })],
+  });
+  await using _screen = team.screen;
+  // Dev's turn about the reply gets a worktree of its own.
+  const worktree = { path: "/repo-dev", refName: "dev" };
+  mock.otherCommand.mockResolvedValue({ _tag: "Success", value: { worktree } });
+  team.answer("lead", SILENT);
+  await turnRuns(team, "dev", 1);
+  team.answer("dev", { text: "Copy picked: Sign in." });
+  await managerTurn(team, 1);
+  expect(idleWakes()).toHaveLength(1);
+});
+
+it.each([
+  ["a silent end", SILENT],
+  ["the stop itself", { succeeded: false, status: "interrupted", workSoFar: "" }],
+])("tells the manager on its next turn of a member the user stopped: %s", async (name, outcome) => {
+  const team = await openTeam({
+    projectId: `stall-user-stop-${name}`,
+    tasks: [handed("dev", 1, "Fix login"), card(2, "Write tests")],
+    requests: [
+      { ...running("lead"), status: "done" },
+      running("dev", { handoffTaskId: "task-dev", depth: 1, stopRequested: true }),
+    ],
+  });
+  await using _screen = team.screen;
+  await quietly(team, () => team.answer("dev", outcome));
+  await vi.waitFor(() => expect(cardStates(team)).toContainEqual([1, "dev", "stopped"]));
+  const [lead] = team.api().state.agents;
+  expect(lead?.pendingReplies?.map((reply) => reply.text)).toEqual([
+    expect.stringContaining("The user stopped this run before it finished"),
+  ]);
+});
+
+it.each([
+  ["takes back", (team: Team) => team.api().returnTeamCard("task-dev")],
+  ["removes", (team: Team) => team.api().editTaskQueue("team", REMOVE)],
+] as const)(
+  "does not tell a manager on Resume about a failed card the user %s meanwhile",
+  async (name, act) => {
+    const team = await openTeam({
+      projectId: `stall-held-${name}`,
+      group: { retryStopped: 0 },
+      tasks: [handed("dev", 1, "Fix login")],
+      requests: [
+        { ...running("lead"), status: "done" },
+        running("dev", { handoffTaskId: "task-dev", depth: 1 }),
+      ],
+    });
+    await using _screen = team.screen;
+    pause(team, "lead");
+    await quietly(team, () => team.answer("dev", SILENT));
+    await quietly(team, () => act(team));
+    const before = newClaims().length;
+    pause(team, "lead", false);
+    await team.api().saveNow();
+    // A card back in To do may bring the reminder about To do, and nothing else.
+    expect(
+      newClaims()
+        .slice(before)
+        .filter((id) => !id.startsWith("idle-wake-")),
+    ).toEqual([]);
+  },
+);
+
+it("takes the messages of a member with no last message as its report", async () => {
+  const team = await openTeam({
+    projectId: "stall-sends-only",
+    tasks: [handed("dev", 1, "Fix login")],
+    requests: [
+      { ...running("lead"), status: "done" },
+      running("dev", { handoffTaskId: "task-dev", depth: 1 }),
+    ],
+  });
+  await using _screen = team.screen;
+  team.answer("dev", {
+    text: "",
+    silent: true,
+    sends: [{ message: "Login fixed on fix/login." }],
+  });
+  await managerTurn(team, 1);
+  expect(turnsOf("lead")[0]).toContain("Login fixed on fix/login.");
+  expect(turnsOf("dev")).toEqual([]);
+  expect(cardStates(team)).toContainEqual([1, "dev", "completed"]);
+});
+
+const ended = (number: number, status: "completed" | "failed"): WorkspaceTask => ({
+  ...handed("dev", number, "Fix login"),
+  status,
+  finishedAt: AT,
+});
+const REMOVE = [{ kind: "remove" as const, key: "card #1" }];
+/** The save that edits schedule, now; while a manager works it takes in the server copy first. */
+async function saveEdits(team: Team) {
+  window.dispatchEvent(new Event("pagehide"));
+  await team.api().saveNow();
+}
+const devCards = (state: AgentsWorkspaceState) =>
+  state.tasks.flatMap((task) => (task.agentId === "dev" ? [task.card] : []));
+const cardsOnBoard = (team: Team) => devCards(team.api().state);
+const cardsSaved = () => {
+  const [call] = mock.saveTeamWorkspace.mock.calls.at(-1) as [{ input: { state: string } }];
+  return devCards(JSON.parse(call.input.state) as AgentsWorkspaceState);
+};
+
+// In each case the server copy read afterwards still has the card.
+it.each([
+  ["a finished turn", { text: "Removed.", queueOps: REMOVE }, undefined],
+  [
+    "a turn that failed",
+    { succeeded: false, status: "failed" as const, queueOps: REMOVE },
+    { retryStopped: 0 },
+  ],
+  [
+    "a turn told to continue",
+    {
+      succeeded: false,
+      status: "failed" as const,
+      failure: { class: "provider_error", message: "socket closed", code: null },
+      queueOps: REMOVE,
+    },
+    undefined,
+  ],
+])("keeps an ended card off the board once %s removed it", async (name, outcome, settings) => {
+  const team = await openTeam({
+    projectId: `stall-removed-${name}`,
+    tasks: [ended(1, "completed"), { ...ended(1, "failed"), id: "again" }],
+    requests: [running("lead")],
+    ...(settings === undefined ? {} : { group: settings }),
+  });
+  await using _screen = team.screen;
+  team.answer("lead", outcome);
+  await vi.waitFor(() => expect(cardsOnBoard(team)).toEqual([]));
+  await saveEdits(team);
+  expect(cardsSaved()).toEqual([]);
+});
+
+it("keeps the cards off the board that the user removed while the manager works", async () => {
+  const team = await openTeam({
+    projectId: "stall-removed-by-user",
+    tasks: [ended(1, "completed"), { ...card(2, "Write tests"), agentId: "dev" }],
+    requests: [running("lead")],
+  });
+  await using _screen = team.screen;
+  team.api().editTaskQueue("team", [...REMOVE, { kind: "remove", key: "k2" }]);
+  await vi.waitFor(() => expect(cardsOnBoard(team)).toEqual([]));
+  await saveEdits(team);
+  expect(cardsSaved()).toEqual([]);
+  team.answer("lead", { text: "Noted: nothing to do." });
+  await saveEdits(team);
+  expect(cardsSaved()).toEqual([]);
+});
+
+/** The manager's running turn on a message of the user's that names card #1. */
+const asked = (title: string): WorkspaceTask => {
+  const { assignedBy: _nobody, ...turn } = handed("lead", 1, title);
+  return turn;
+};
+
+it("lets the user remove a failed card while the manager answers about it", async () => {
+  const team = await openTeam({
+    projectId: "stall-asked-remove",
+    tasks: [ended(1, "failed"), asked("@Manager why did card #1 fail?")],
+    requests: [running("lead")],
+  });
+  await using _screen = team.screen;
+  expect(team.api().editTaskQueue("team", REMOVE)).toEqual([]);
+  await vi.waitFor(() => expect(cardsOnBoard(team)).toEqual([]));
+  team.answer("lead", { text: "Its provider failed." });
+  await saveEdits(team);
+  expect(cardsSaved()).toEqual([]);
+});
+
+it("stops the member, not the manager, when the user has the manager take a card back", async () => {
+  const team = await openTeam({
+    projectId: "stall-asked-return",
+    tasks: [handed("dev", 1, "Fix login"), asked("@Manager take card #1 back from Dev")],
+    requests: [running("lead"), running("dev", { handoffTaskId: "task-dev", depth: 1 })],
+  });
+  await using _screen = team.screen;
+  team.answer("lead", { text: "Done.", returns: [{ cards: [1], reason: "wrong member" }] });
+  const request = (agentId: string) =>
+    team.api().state.groupRequests!.find((entry) => entry.agentId === agentId);
+  await vi.waitFor(() => expect(request("dev")?.stopRequested).toBe(true));
+  expect(request("lead")?.stopRequested).toBeUndefined();
+  team.answer("dev", { succeeded: false, status: "interrupted", workSoFar: "half" });
+  await vi.waitFor(() =>
+    expect(queuedTasks(team.api().state.tasks, "team").map((task) => task.card)).toEqual([1]),
+  );
+});
+
+it("shows a removed card again when another tab had it tried again", async () => {
+  const input = {
+    projectId: "stall-removed-retried",
+    tasks: [ended(1, "failed")],
+    requests: [
+      running("lead"),
+      { ...running("dev", { handoffTaskId: "task-dev", depth: 1 }), status: "failed" as const },
+    ],
+  };
+  const team = await openTeam(input);
+  await using _screen = team.screen;
+  const other = await openTeam({ ...input, sameServer: true });
+  await using _otherScreen = other.screen;
+  expect(await other.api().retryFailedRequest("req-dev")).toBe(true);
+  await saveEdits(other);
+  team.answer("lead", { text: "Removed.", queueOps: REMOVE });
+  await vi.waitFor(() => expect(cardStates(team)).toEqual([[1, "dev", "running"]]));
 });

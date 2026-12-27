@@ -605,6 +605,7 @@ export function TeamChat({
                       key={message.id}
                       text={workspaceMessageText(message.text)}
                       ruleId={message.ruleId}
+                      was={message.ruleWas}
                       rules={rules}
                     />
                   );
