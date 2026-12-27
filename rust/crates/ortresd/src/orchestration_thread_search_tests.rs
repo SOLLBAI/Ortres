@@ -187,7 +187,7 @@ async fn streams_each_frame_and_ends() {
         .await;
     let totals: Vec<Value> = chunks
         .into_iter()
-        .map(|chunk| chunk.ok().expect("a frame")[0]["totalMatches"].clone())
+        .map(|chunk| chunk.expect("a frame")[0]["totalMatches"].clone())
         .collect();
     assert_eq!(totals, [json!(1), json!(3)]);
     assert!(threads.dropped.load(Ordering::SeqCst));
@@ -288,14 +288,6 @@ fn recorded_cases(method: &str) -> Vec<(Value, Value)> {
     cases
 }
 
-/// `snapshotSequence` counts the events of the recording server, which settled the old threads
-/// as it started.
-fn without_sequence(mut frame: Value) -> String {
-    assert!(frame["snapshotSequence"].is_u64(), "{frame}");
-    frame["snapshotSequence"] = json!(0);
-    frame.to_string()
-}
-
 #[tokio::test]
 async fn searches_a_thread_like_node() {
     let method = "orchestration.searchThread";
@@ -303,11 +295,7 @@ async fn searches_a_thread_like_node() {
     for (payload, node) in recorded_cases(method) {
         let input = read_search_thread(&payload).unwrap();
         let answer = search_thread(&world, input).await.unwrap();
-        assert_eq!(
-            without_sequence(answer),
-            without_sequence(node),
-            "{payload}"
-        );
+        assert_eq!(answer.to_string(), node.to_string(), "{payload}");
     }
 }
 
@@ -322,13 +310,13 @@ async fn streams_a_search_like_node() {
             .await;
         let answered: Vec<String> = chunks
             .into_iter()
-            .map(|chunk| without_sequence(chunk.ok().expect("a frame").remove(0)))
+            .map(|chunk| chunk.expect("a frame").remove(0).to_string())
             .collect();
         let expected: Vec<String> = node["chunks"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|frame| without_sequence(frame.clone()))
+            .map(Value::to_string)
             .collect();
         assert_eq!(answered, expected, "{payload}");
     }
