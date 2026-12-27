@@ -10,7 +10,9 @@ use crate::layout_command_approval_writes::{ApproveLayoutCommandsInput, approve_
 use crate::list_entries;
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::preview::port_scanner::rpc as preview_ports;
+use crate::provider::harness_discovery::rpc::{self as harness_discovery, DISCOVER_HARNESSES};
 use crate::proxy::AppState;
+use crate::server_discover_inference_servers::{self as discovery, DISCOVER_INFERENCE_SERVERS};
 use crate::source_control::source_control_rpc::{self, SourceControlRpc, SourceControlState};
 use crate::source_control::source_control_services::SourceControlServices;
 use crate::task_input::{Source, TaskWrite};
@@ -162,6 +164,12 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         .is_some_and(crate::server_list_text_generator_models::is_valid_input),
                     Some(UNINSTALL_ACP_BINARY) => {
                         payload.is_some_and(crate::acp_registry_catalog::is_valid_uninstall)
+                    }
+                    Some(DISCOVER_HARNESSES) => {
+                        payload.is_some_and(harness_discovery::is_valid_input)
+                    }
+                    Some(DISCOVER_INFERENCE_SERVERS) => {
+                        payload.is_some_and(discovery::is_valid_input)
                     }
                     Some(
                         tag @ (LIST_AGENT_ASSETS
@@ -687,6 +695,8 @@ pub fn may_hand_back(tag: &str) -> bool {
             | preview_ports::STOP_LOCAL_SERVER
             | preview_ports::SUBSCRIBE_LOCAL_SERVERS
             | UNINSTALL_ACP_BINARY
+            | DISCOVER_HARNESSES
+            | DISCOVER_INFERENCE_SERVERS
             | REPORT_CLIENT_ACTIVITY
             | LIST_AGENT_ASSETS
             | INSTALL_AGENT_SKILL
@@ -2519,6 +2529,24 @@ fn with_environment_tools(
                 return Err(hand_back_because(HandBack::Unsupported));
             }
             registry.prepare(vcs.node(), &payload).await
+        }
+        .boxed()
+    });
+    let harness_scopes = scopes.clone();
+    router = router.unary(DISCOVER_HARNESSES, move |payload, _| {
+        let scopes = harness_scopes.clone();
+        async move {
+            require_scope(&scopes, "providers:manage")?;
+            harness_discovery::discover(&payload).await
+        }
+        .boxed()
+    });
+    let (discovery_scopes, discovery_settings) = (scopes.clone(), state.settings.clone());
+    router = router.unary(DISCOVER_INFERENCE_SERVERS, move |payload, _| {
+        let (scopes, settings) = (discovery_scopes.clone(), discovery_settings.clone());
+        async move {
+            require_scope(&scopes, "settings:write")?;
+            discovery::discover(settings, &payload).await
         }
         .boxed()
     });
