@@ -39,7 +39,7 @@ pub(super) async fn caught<T>(work: impl Future<Output = Prepared<T>>) -> Prepar
         let message = panic.downcast_ref::<&str>().map(|text| (*text).to_owned());
         let message = message.or_else(|| panic.downcast_ref::<String>().cloned());
         let message = message.unwrap_or_else(|| "The preparation panicked.".to_owned());
-        let defect = ThreadManagementFailure::Defect(message.into());
+        let defect = ThreadManagementFailure::Defect(WriteCause::from(message).into());
         Err(Stopped::Failed(defect.into()))
     })
 }
