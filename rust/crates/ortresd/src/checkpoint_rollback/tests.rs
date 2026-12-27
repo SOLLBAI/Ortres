@@ -1001,9 +1001,15 @@ async fn the_orchestrator_reads_the_folder_itself_and_none_for_a_plain_worktree(
 /// Whether the process whose id is in `file` runs.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn is_running(file: &str) -> bool {
-    use rustix::process::{Pid, test_kill_process};
-    let pid = read(file).unwrap().trim().parse().unwrap();
-    test_kill_process(Pid::from_raw(pid).unwrap()).is_ok()
+    let pid = read(file).unwrap();
+    let ps = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", pid.trim()])
+        .output()
+        .unwrap();
+    // A zombie has ended and writes nothing. macOS calls a group of only zombies gone, and
+    // `kill(pid, 0)` still finds one until launchd reaps it.
+    let state = String::from_utf8(ps.stdout).unwrap();
+    !state.trim().is_empty() && !state.trim().starts_with('Z')
 }
 
 /// A project with a branch whose `a.slow` Git writes through a program that never ends and goes on

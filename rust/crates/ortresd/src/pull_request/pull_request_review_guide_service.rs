@@ -334,7 +334,7 @@ fn failure_detail(error: &Value) -> String {
 }
 
 /// `changeRequestHeadRef` of the provider's definition; the other hosts publish no such ref.
-fn change_request_head_ref(provider: &str, number: i64) -> Option<String> {
+pub(crate) fn change_request_head_ref(provider: &str, number: i64) -> Option<String> {
     let number = u64::try_from(number).ok()?;
     match provider {
         github::KIND => Some(github::Definition::new().change_request_head_ref(number)),
