@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use futures::future::{BoxFuture, FutureExt};
 use ortres_orchestration::dispatch_mode_limit::{ProviderInteractionMode, RuntimeMode};
-use ortres_orchestration::orchestrator::helpers::runs::subagent_result_for_run;
+use ortres_orchestration::orchestrator::{OrchestratorV2, subagent_result_for_run};
 use ortres_orchestration::run_execution_service::RunExecutionServerSettings;
 use ortres_orchestration::sql_client::Clock;
 use ortres_orchestration::thread_issue_service::{
@@ -19,15 +19,16 @@ use ortres_orchestration::thread_launch_service::{
     ThreadLaunchService, ThreadLaunchWorkspaceStrategy,
 };
 use ortres_orchestration::thread_management_service::{
-    ThreadManagementInterruptInput, ThreadManagementInterruptResult, ThreadManagementOrchestrator,
-    ThreadManagementSendInput, ThreadManagementSendMode, ThreadManagementService,
-    ThreadManagementWaitInput, ThreadManagementWaitResult,
+    ThreadManagementInterruptInput, ThreadManagementInterruptResult, ThreadManagementSendInput,
+    ThreadManagementSendMode, ThreadManagementService, ThreadManagementWaitInput,
+    ThreadManagementWaitResult,
 };
 use ortres_shared::project_settings::{
     LegacyProjectSettingsFields, ThreadEnvMode, resolve_project_settings,
 };
 use ortres_shared::usage_limits::{NewThreadModelInput, resolve_new_thread_model_selection};
-use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter, ThreadRecords};
+use ortres_store::thread_records::records::ThreadRecords;
+use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -84,13 +85,13 @@ pub trait AgentThreads: Send + Sync {
     ) -> BoxFuture<'a, Result<ThreadRecords, String>>;
 }
 
-impl<O: ThreadManagementOrchestrator> AgentThreads for ThreadManagementService<O> {
+impl AgentThreads for ThreadManagementService<OrchestratorV2> {
     fn get_thread_shell<'a>(
         &'a self,
         thread_id: &'a str,
     ) -> BoxFuture<'a, Result<Option<Value>, String>> {
         async move {
-            let shell = (**self).get_thread_shell(thread_id).await;
+            let shell = ThreadManagementService::get_thread_shell(self, thread_id).await;
             shell.map_err(|cause| cause.to_string())
         }
         .boxed()

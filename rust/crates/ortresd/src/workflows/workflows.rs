@@ -466,13 +466,13 @@ impl Workflows {
     }
 
     /// `watch`: one initial snapshot then never.
-    pub fn watch(&self) -> impl futures::Stream<Item = Value> + Unpin {
+    pub fn watch(&self) -> impl futures::Stream<Item = Value> + Unpin + use<> {
         futures::stream::iter([json!({ "workflows": [], "runs": [], "questions": [] })])
             .chain(futures::stream::pending())
     }
 
     /// `counts`: one initial zeroed count then never.
-    pub fn counts(&self) -> impl futures::Stream<Item = Value> + Unpin {
+    pub fn counts(&self) -> impl futures::Stream<Item = Value> + Unpin + use<> {
         futures::stream::iter([json!({ "needsYou": 0, "active": 0, "total": 0 })])
             .chain(futures::stream::pending())
     }
