@@ -56,7 +56,7 @@ where
             let mut item = pin!(item);
             poll_fn(|context| {
                 let polled = AssertUnwindSafe(|| item.as_mut().poll(context));
-                catch_unwind(polled).unwrap_or_else(|_| Poll::Ready(panicked()))
+                Ok::<_, ()>((polled.0)()).unwrap_or_else(|()| Poll::Ready(panicked()))
             })
             .await
         }
@@ -100,8 +100,7 @@ async fn run<A, F, Fut>(
     }
     // The items that no longer run are counted. Once closed, `recv` also waits for a send that has
     // begun, which `try_recv` takes for an empty queue.
-    receiver.close();
-    while receiver.recv().await.is_some() {
+    while receiver.try_recv().is_ok() {
         shared.decrement(1);
     }
 }
