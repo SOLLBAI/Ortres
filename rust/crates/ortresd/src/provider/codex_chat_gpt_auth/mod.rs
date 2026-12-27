@@ -330,7 +330,7 @@ fn is_registration_redirect_uri(value: &str) -> bool {
     (b'1'..=b'9').contains(&first) && bytes.len() <= 4 && bytes.all(|byte| byte.is_ascii_digit())
 }
 
-fn decode_credentials_object(
+pub(super) fn decode_credentials_object(
     object: &Map<String, Value>,
 ) -> Result<CodexChatGptCredentials, String> {
     let client_id = required_string(object, "clientId")?;
