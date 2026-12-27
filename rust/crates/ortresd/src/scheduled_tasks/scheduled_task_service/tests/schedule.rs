@@ -177,7 +177,10 @@ impl ScheduledTaskThreads for BusyThread {
         self.inner.launch(input)
     }
 
-    fn is_non_git_project<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, bool> {
+    fn is_non_git_project<'a>(
+        &'a self,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, String>> {
         self.inner.is_non_git_project(project_id)
     }
 

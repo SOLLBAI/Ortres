@@ -44,6 +44,7 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -135,6 +136,14 @@ export class ScheduledTaskWebhookOrigin extends Context.Reference<Effect.Effect<
     defaultValue: () => Effect.succeed({ relayHookBaseUrl: null }),
   },
 ) {}
+
+/**
+ * Runs what the service does on its own: recovery of interrupted runs and the scheduler. When
+ * ortresd may own the tables it holds this back (OrtresdScheduledTasks.ts).
+ */
+export class ScheduledTaskBackground extends Context.Reference<
+  (start: Effect.Effect<void, never, Scope.Scope>) => Effect.Effect<void, never, Scope.Scope>
+>("t3/scheduledTasks/ScheduledTaskBackground", { defaultValue: () => (start) => start }) {}
 
 class WebhookDeliverySkipped extends Schema.TaggedError<WebhookDeliverySkipped>()(
   "WebhookDeliverySkipped",
@@ -378,7 +387,7 @@ function errorMessage(error: unknown): string {
   return failure instanceof Error ? failure.message : String(failure);
 }
 
-function dispatchErrorMessage(cause: Cause.Cause<unknown>): string {
+export function dispatchErrorMessage(cause: Cause.Cause<unknown>): string {
   const failure = Cause.squash(cause);
   // Direct orchestration refusals are user-facing; nested defects can contain private data.
   return isOrchestratorDispatchError(failure) && typeof failure.cause === "string"
@@ -494,6 +503,7 @@ export const layer = Layer.effect(
     const secretRequests = yield* SecretRequests.SecretRequests;
     const scheduler = yield* Scheduler.Scheduler;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
+    const startBackground = yield* ScheduledTaskBackground;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");
     // Existing webhook tasks stay stored but report why they do not run.
@@ -1357,61 +1367,6 @@ export const layer = Layer.effect(
         { concurrency: 1, discard: true },
       );
     });
-
-    // Recover crash-left running rows that the due-task filter would otherwise skip forever.
-    yield* Effect.gen(function* () {
-      const rows = yield* selectAllRows();
-      const stuck = rows.filter((row) => row.last_run_status === "running");
-      if (stuck.length === 0) return;
-      const now = yield* localNow;
-      yield* Effect.forEach(
-        stuck,
-        (row) =>
-          Effect.gen(function* () {
-            const decoded = yield* Effect.result(decodeRow(row));
-            if (Result.isSuccess(decoded)) {
-              yield* sql`
-                UPDATE scheduled_tasks
-                SET last_run_status = 'failed',
-                    last_run_error = 'Run was interrupted by a server restart.',
-                    next_run_at = ${nextRunAfterRun(decoded.success, now)},
-                    updated_at = ${iso(now)},
-                    run_count = run_count + CASE WHEN EXISTS (
-                      SELECT 1 FROM scheduled_task_webhook_pending
-                      WHERE task_id IS ${row.task_id} AND state = 'running'
-                        AND delivery_id = scheduled_tasks.last_run_webhook_delivery_id
-                    ) THEN 0 ELSE 1 END
-                WHERE task_id IS ${row.task_id} AND last_run_status = 'running'
-              `;
-              return;
-            }
-            yield* Effect.logWarning(
-              "Recovering undecodable schedule task row without rescheduling",
-              { taskId: row.task_id, cause: decoded.failure },
-            );
-            yield* sql`
-              UPDATE scheduled_tasks
-              SET last_run_status = 'failed',
-                  last_run_error = 'Run was interrupted by a server restart.',
-                  updated_at = ${iso(now)},
-                  run_count = run_count + CASE WHEN EXISTS (
-                    SELECT 1 FROM scheduled_task_webhook_pending
-                    WHERE task_id IS ${row.task_id} AND state = 'running'
-                        AND delivery_id = scheduled_tasks.last_run_webhook_delivery_id
-                  ) THEN 0 ELSE 1 END
-              WHERE task_id IS ${row.task_id} AND last_run_status = 'running'
-            `;
-          }),
-        { concurrency: 1, discard: true },
-      );
-      yield* notifyChanged;
-    }).pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("Could not reset interrupted schedule task runs", { cause }),
-      ),
-    );
-
-    yield* scheduler.register("scheduled-tasks", runDueTasks());
 
     const list: ScheduledTaskService["Service"]["list"] = () =>
       listRows().pipe(
@@ -2677,7 +2632,66 @@ export const layer = Layer.effect(
         { discard: true },
       );
     });
-    yield* scheduler.register("webhook-coalescing", dispatchPending());
+    // Recover crash-left running rows that the due-task filter would otherwise skip forever.
+    const recoverInterruptedRuns = Effect.gen(function* () {
+      const rows = yield* selectAllRows();
+      const stuck = rows.filter((row) => row.last_run_status === "running");
+      if (stuck.length === 0) return;
+      const now = yield* localNow;
+      yield* Effect.forEach(
+        stuck,
+        (row) =>
+          Effect.gen(function* () {
+            const decoded = yield* Effect.result(decodeRow(row));
+            if (Result.isSuccess(decoded)) {
+              yield* sql`
+                UPDATE scheduled_tasks
+                SET last_run_status = 'failed',
+                    last_run_error = 'Run was interrupted by a server restart.',
+                    next_run_at = ${nextRunAfterRun(decoded.success, now)},
+                    updated_at = ${iso(now)},
+                    run_count = run_count + CASE WHEN EXISTS (
+                      SELECT 1 FROM scheduled_task_webhook_pending
+                      WHERE task_id IS ${row.task_id} AND state = 'running'
+                        AND delivery_id = scheduled_tasks.last_run_webhook_delivery_id
+                    ) THEN 0 ELSE 1 END
+                WHERE task_id IS ${row.task_id} AND last_run_status = 'running'
+              `;
+              return;
+            }
+            yield* Effect.logWarning(
+              "Recovering undecodable schedule task row without rescheduling",
+              { taskId: row.task_id, cause: decoded.failure },
+            );
+            yield* sql`
+              UPDATE scheduled_tasks
+              SET last_run_status = 'failed',
+                  last_run_error = 'Run was interrupted by a server restart.',
+                  updated_at = ${iso(now)},
+                  run_count = run_count + CASE WHEN EXISTS (
+                    SELECT 1 FROM scheduled_task_webhook_pending
+                    WHERE task_id IS ${row.task_id} AND state = 'running'
+                        AND delivery_id = scheduled_tasks.last_run_webhook_delivery_id
+                  ) THEN 0 ELSE 1 END
+              WHERE task_id IS ${row.task_id} AND last_run_status = 'running'
+            `;
+          }),
+        { concurrency: 1, discard: true },
+      );
+      yield* notifyChanged;
+    }).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not reset interrupted schedule task runs", { cause }),
+      ),
+    );
+
+    yield* startBackground(
+      Effect.gen(function* () {
+        yield* recoverInterruptedRuns;
+        yield* scheduler.register("scheduled-tasks", runDueTasks());
+        yield* scheduler.register("webhook-coalescing", dispatchPending());
+      }),
+    );
 
     return ScheduledTaskService.of({
       list,

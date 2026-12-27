@@ -214,7 +214,10 @@ struct WriteMidSave {
 }
 
 impl ScheduledTaskFolders for WriteMidSave {
-    fn is_scratch_project<'a>(&'a self, _project_id: &'a str) -> BoxFuture<'a, bool> {
+    fn is_scratch_project<'a>(
+        &'a self,
+        _project_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, String>> {
         async move {
             let enabled = i64::from(!self.pause);
             self.sql
@@ -226,7 +229,7 @@ impl ScheduledTaskFolders for WriteMidSave {
                 })
                 .await
                 .unwrap();
-            false
+            Ok(false)
         }
         .boxed()
     }
