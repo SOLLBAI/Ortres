@@ -155,7 +155,7 @@ pub fn layer(services: ProviderHostServices) -> ProviderHost {
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     use futures::StreamExt;
     use serde_json::json;
 
@@ -163,17 +163,17 @@ mod tests {
     use crate::background::{background_policy, host_power_monitor};
     use crate::server_lifecycle_events;
 
-    fn host_in(
+    pub(crate) fn services_in(
         directory: &std::path::Path,
         lifecycle_events: Option<ServerLifecycleEvents>,
-    ) -> ProviderHost {
+    ) -> ProviderHostServices {
         let at = |name: &str| directory.join(name).to_string_lossy().into_owned();
         let policy = background_policy::make(
             Arc::new(host_power_monitor::make(None)),
             Arc::new(|| std::future::ready(None).boxed()),
             Arc::new(|| 0),
         );
-        layer(ProviderHostServices {
+        ProviderHostServices {
             paths: ProviderHostPaths {
                 cwd: at("cwd"),
                 base_dir: at("base"),
@@ -192,7 +192,14 @@ mod tests {
             lifecycle_events,
             track_agent: None,
             manifest: None,
-        })
+        }
+    }
+
+    fn host_in(
+        directory: &std::path::Path,
+        lifecycle_events: Option<ServerLifecycleEvents>,
+    ) -> ProviderHost {
+        layer(services_in(directory, lifecycle_events))
     }
 
     #[tokio::test]

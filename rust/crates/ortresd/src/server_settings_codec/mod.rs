@@ -47,7 +47,7 @@ fn optional(name: &'static str, schema: Schema) -> Field {
     }
 }
 
-fn defaulted(name: &'static str, default: impl Into<Value>, schema: Schema) -> Field {
+pub(crate) fn defaulted(name: &'static str, default: impl Into<Value>, schema: Schema) -> Field {
     Field {
         name,
         presence: Presence::Default(default.into()),
@@ -55,7 +55,7 @@ fn defaulted(name: &'static str, default: impl Into<Value>, schema: Schema) -> F
     }
 }
 
-fn flag(name: &'static str, default: bool) -> Field {
+pub(crate) fn flag(name: &'static str, default: bool) -> Field {
     defaulted(name, default, Schema::Boolean)
 }
 
@@ -67,7 +67,7 @@ fn shape(fields: Vec<Field>) -> Struct {
     }
 }
 
-fn object(fields: Vec<Field>) -> Schema {
+pub(crate) fn object(fields: Vec<Field>) -> Schema {
     Schema::Struct(shape(fields))
 }
 
@@ -75,7 +75,7 @@ fn nullable(schema: Schema) -> Schema {
     Schema::Nullable(Box::new(schema))
 }
 
-fn array(item: Schema) -> Schema {
+pub(crate) fn array(item: Schema) -> Schema {
     Schema::Array(Box::new(item), |_| true)
 }
 
@@ -83,11 +83,11 @@ fn record(key: Schema, item: Schema) -> Schema {
     Schema::Record(Box::new(key), Box::new(item))
 }
 
-fn text() -> Schema {
+pub(crate) fn text() -> Schema {
     Schema::Text(|_| true)
 }
 
-fn trimmed() -> Schema {
+pub(crate) fn trimmed() -> Schema {
     Schema::Trimmed(|_| true)
 }
 
@@ -123,7 +123,7 @@ fn secret_value() -> Schema {
     Schema::Union(vec![trimmed(), secret_reference()])
 }
 
-fn secret(name: &'static str) -> Field {
+pub(crate) fn secret(name: &'static str) -> Field {
     defaulted(name, "", secret_value())
 }
 

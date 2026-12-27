@@ -49,6 +49,11 @@ mod mcp {
     pub mod mcp_invocation_context;
     pub mod mcp_session_registry;
     pub mod preview_automation_broker;
+    pub mod toolkits {
+        pub mod project {
+            pub mod tools;
+        }
+    }
 }
 mod environment {
     pub mod remote_open_targets;
@@ -190,8 +195,10 @@ mod managed_updates;
 mod marketplace;
 mod mcp_apps {
     pub mod mcp_app_model_context;
+    pub mod mcp_app_requests;
     #[path = "mcp_app_snapshot.rs"]
     pub mod mcp_app_snapshot;
+    pub mod mcp_sign_in;
 }
 #[path = "process/external_launcher/mod.rs"]
 mod external_launcher;
@@ -314,6 +321,7 @@ mod provider {
     pub mod antigravity_auth;
     pub mod antigravity_installation;
     pub mod antigravity_provider;
+    pub mod built_in_drivers;
     pub mod claude_code_model_routes;
     pub mod claude_provider;
     pub mod codex_app_server_client_factory;
@@ -341,7 +349,9 @@ mod provider {
     pub mod provider_compatibility;
     pub mod provider_credential_store;
     pub mod provider_host_live;
+    pub mod provider_installation;
     pub mod provider_instance_registry;
+    pub mod provider_instance_registry_hydration;
     pub mod provider_instance_registry_mutator;
     #[path = "provider_maintenance_command_coordinator.rs"]
     pub mod provider_maintenance_command_coordinator;
@@ -500,6 +510,7 @@ mod test_git_workflow;
 #[cfg(test)]
 #[path = "../../ortres-shared/src/test_program.rs"]
 mod test_program;
+mod thread_management_input;
 mod thread_projection_rpcs;
 mod thread_search_rpcs;
 use ortres_store::thread_titles;
@@ -559,6 +570,7 @@ mod workflows {
     #[path = "triggers.rs"]
     pub mod triggers;
     pub mod workflow;
+    pub mod workflow_agent_links;
     pub mod workflow_agents;
     pub mod workflow_forge;
     pub mod workflow_store;

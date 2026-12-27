@@ -36,11 +36,11 @@ pub type OmpDriverEnv = PiDriverEnv;
 pub type OmpAdapterV2DriverEnv = PiAdapterV2DriverEnv;
 
 /// `OmpSettings`, decoded, as the type the Pi code takes: TypeScript types it so too.
-fn decode_omp_settings(value: &Value) -> Result<PiSettings, String> {
+pub fn decode_omp_settings(value: &Value) -> Result<PiSettings, String> {
     decode_config(&json!(decode_config::<OmpSettings>(value)?))
 }
 
-fn default_omp_config() -> PiSettings {
+pub fn default_omp_config() -> PiSettings {
     PiSettings {
         binary_path: DEFAULT_OMP_SETTINGS.binary_path.clone(),
         ..PiSettings::default()

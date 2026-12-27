@@ -37,11 +37,12 @@ pub struct AgentModel {
 }
 
 /// `AgentLaunch`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentLaunch {
+    /// An `OrchestrationV2ThreadLaunchWorkspaceStrategy`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<String>,
+    pub workspace: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

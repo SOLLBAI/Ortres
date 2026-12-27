@@ -1,0 +1,429 @@
+//! `builtInDrivers.ts` has no TypeScript tests. The lists are read from its source here, and the
+//! instances run through the registry that takes the drivers.
+
+use std::future::ready;
+use std::pin::Pin;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use futures::channel::mpsc;
+use ortres_provider::provider_acp::server_adapter::make_acp_adapter_v2::AcpAdapterV2;
+use ortres_provider::provider_noname::server_api::{
+    NoNameChatInput, NoNameEvent, NoNameHealth, NoNameModels, NoNameRequestError,
+};
+use ortres_provider::provider_noname::server_bridge::NoNameClient;
+use pretty_assertions::assert_eq;
+
+use super::*;
+use crate::provider::drivers::antigravity_driver::driver_tests::{Fixture, soon};
+use crate::provider::provider_instance_registry::make_reconcile::{
+    ProviderInstanceRegistryInput, ProviderInstanceRegistryServices, SecretReader,
+    make_provider_instance_registry,
+};
+use crate::provider::provider_instance_registry_mutator::ProviderInstanceConfigMap;
+use crate::settings_secret_value::SecretReference;
+
+/// The names in `export const <list>: … = [ … ];`.
+fn typescript_list(list: &str) -> Vec<String> {
+    let source = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../apps/server/src/provider/builtInDrivers.ts"
+    );
+    let source = std::fs::read_to_string(source).unwrap();
+    let start = source.find(&format!("export const {list}")).unwrap();
+    let body = &source[start..];
+    let open = body.find("= [").unwrap() + 3;
+    let close = body.find("];").unwrap();
+    body[open..close]
+        .split(',')
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// `driverKind` of each driver that `builtInDrivers.ts` imports.
+fn kind_of(name: &str) -> &'static str {
+    match name {
+        "CodexDriver" => "codex",
+        "ClaudeDriver" => "claudeAgent",
+        "CursorDriver" => "cursor",
+        "GrokDriver" => "grok",
+        "FxDriver" => "fx",
+        "OpenCodeDriver" => "opencode",
+        "AntigravityDriver" => "antigravity",
+        "KiroDriver" => "kiro",
+        "PiDriver" => "pi",
+        "OmpDriver" => "omp",
+        "NoNameDriver" => "noname",
+        "MuseDriver" => "muse",
+        "AcpRegistryDriver" => "acpRegistry",
+        _ => panic!("{name} has no Rust driver"),
+    }
+}
+
+fn typescript_kinds(list: &str) -> Vec<&'static str> {
+    typescript_list(list)
+        .iter()
+        .map(|name| kind_of(name))
+        .collect()
+}
+
+fn kinds(drivers: &[BuiltInDriver]) -> Vec<&'static str> {
+    drivers.iter().map(|driver| driver.driver_kind).collect()
+}
+
+#[test]
+fn lists_the_drivers_of_the_typescript_in_its_order() {
+    assert_eq!(
+        kinds(&BUILT_IN_DRIVERS),
+        typescript_kinds("BUILT_IN_DRIVERS")
+    );
+    assert_eq!(BUILT_IN_DRIVERS.len(), 13);
+}
+
+#[test]
+fn lists_the_usage_drivers_of_the_typescript_in_its_order() {
+    assert_eq!(
+        kinds(&BUILT_IN_USAGE_DRIVERS),
+        typescript_kinds("BUILT_IN_USAGE_DRIVERS")
+    );
+}
+
+#[test]
+fn only_the_acp_registry_has_no_default_instance() {
+    let without: Vec<_> = BUILT_IN_DRIVERS
+        .iter()
+        .filter(|driver| driver.has_default_instance == Some(false))
+        .map(|driver| driver.driver_kind)
+        .collect();
+    assert_eq!(without, ["acpRegistry"]);
+}
+
+pub(crate) struct NoSecrets;
+
+impl SecretReader for NoSecrets {
+    fn read(&self, references: Vec<SecretReference>) -> BoxFuture<'_, Vec<Option<String>>> {
+        ready(vec![None; references.len()]).boxed()
+    }
+
+    fn invalidate(&self, _references: Vec<SecretReference>) -> BoxFuture<'_, ()> {
+        ready(()).boxed()
+    }
+}
+
+type Answer<'a, T> = Pin<Box<dyn Future<Output = Result<T, NoNameRequestError>> + Send + 'a>>;
+
+fn refused() -> NoNameRequestError {
+    NoNameRequestError {
+        path: "/api/health".to_owned(),
+        status: None,
+        detail: "refused".to_owned(),
+        cause: None,
+    }
+}
+
+/// A NoName server that is up while its flag says so.
+pub(crate) struct Server(pub(crate) Arc<AtomicBool>);
+
+impl NoNameClient for Server {
+    fn models(&self) -> Answer<'_, NoNameModels> {
+        let models = serde_json::from_value(json!({ "providers": [] })).unwrap();
+        Box::pin(ready(Ok(models)))
+    }
+
+    fn health(&self) -> Answer<'_, NoNameHealth> {
+        let up = self.0.load(Ordering::SeqCst);
+        let health = NoNameHealth {
+            ok: Some(true),
+            title: None,
+        };
+        Box::pin(ready(if up { Ok(health) } else { Err(refused()) }))
+    }
+
+    fn chat(
+        &self,
+        _input: NoNameChatInput,
+    ) -> BoxStream<'static, Result<NoNameEvent, NoNameRequestError>> {
+        panic!("nothing chats here")
+    }
+
+    fn approve<'a>(&'a self, _: &'a str, _: &'a str, _: &'a str) -> Answer<'a, ()> {
+        panic!("nothing is approved here")
+    }
+
+    fn answer<'a>(&'a self, _: &'a str, _: &'a str, _: &'a str) -> Answer<'a, ()> {
+        panic!("nothing is answered here")
+    }
+
+    fn cancel<'a>(&'a self, _: &'a str) -> Answer<'a, ()> {
+        panic!("nothing is cancelled here")
+    }
+}
+
+/// NoName's driver, and whether its server is up.
+pub(crate) fn no_name(fixture: &Fixture) -> (Arc<dyn AnyProviderDriver>, Arc<AtomicBool>) {
+    let env = fixture.env();
+    let up = Arc::new(AtomicBool::new(true));
+    let server = Arc::clone(&up);
+    let env = NoNameDriverEnv {
+        adapter: env.acp,
+        snapshot: env.snapshot,
+        make_no_name_client: Arc::new(move |_| Arc::new(Server(Arc::clone(&server)))),
+    };
+    (Arc::new(no_name_driver(&env)), up)
+}
+
+async fn registry(
+    driver: Arc<dyn AnyProviderDriver>,
+    entry: Value,
+) -> (ProviderInstanceRegistryServices, Scope) {
+    let scope = Scope::default();
+    let input = ProviderInstanceRegistryInput {
+        drivers: vec![driver],
+        config_map: ProviderInstanceConfigMap::from_iter([("lab".to_owned(), entry)]),
+        blocked_reason: None,
+    };
+    let services = make_provider_instance_registry(input, Arc::new(NoSecrets), scope.clone()).await;
+    (services, scope)
+}
+
+#[tokio::test]
+async fn gives_the_registry_a_live_instance() {
+    let fixture = Fixture::new();
+    let (driver, up) = no_name(&fixture);
+    let entry = json!({ "driver": "noname", "enabled": true, "displayName": "Lab" });
+    let (services, _scope) = registry(driver, entry).await;
+    let instance = services.registry.get_instance("lab").unwrap();
+    assert_eq!(instance.driver_kind, "noname");
+    assert!(instance.enabled);
+    assert_eq!((instance.display_name)().as_deref(), Some("Lab"));
+
+    let ready = (instance.snapshot.refresh)().await;
+    assert_eq!(ready["status"], "ready");
+    assert_eq!(ready["instanceId"], "lab");
+    assert_eq!((instance.snapshot.get_snapshot)().await, ready);
+    let awaiting = instance.snapshot.is_awaiting_first_check.as_ref().unwrap();
+    assert!(!awaiting().await);
+
+    let mut changes = (instance.snapshot.stream_changes)();
+    up.store(false, Ordering::SeqCst);
+    let down = (instance.snapshot.refresh)().await;
+    assert_ne!(down["status"], "ready");
+    assert_eq!(changes.next().await, Some(down));
+
+    let maintenance = (instance.snapshot.resolve_maintenance)(false).await;
+    assert_eq!(maintenance.provider, "noname");
+}
+
+#[tokio::test]
+async fn hands_on_the_members_the_registry_does_not_read() {
+    let fixture = Fixture::new();
+    let (driver, _up) = no_name(&fixture);
+    let entry = json!({ "driver": "noname", "enabled": false });
+    let (services, _scope) = registry(driver, entry).await;
+    let instance = services.registry.get_instance("lab").unwrap();
+    let members = instance.driver_members;
+    let members = members.downcast_ref::<BuiltInDriverMembers>().unwrap();
+    assert_eq!(
+        members.continuation_identity.continuation_key,
+        "noname:instance:lab"
+    );
+    assert!(members.orchestration_adapter.is::<AcpAdapterV2>());
+    assert!(members.consume_reset_credit.is_none());
+    assert!(matches!((members.refresh_usage)().await, Some(Ok(()))));
+}
+
+/// A follower of the changes holds the instance, so only the closed scope can end it.
+#[tokio::test]
+async fn ends_the_changes_of_a_removed_instance_that_is_still_held() {
+    let fixture = Fixture::new();
+    let (driver, _up) = no_name(&fixture);
+    let entry = json!({ "driver": "noname", "enabled": true });
+    let (services, _scope) = registry(driver, entry).await;
+    let held = services.registry.get_instance("lab").unwrap();
+    let last = (held.snapshot.refresh)().await;
+    let changes = (held.snapshot.stream_changes)();
+
+    services
+        .mutator
+        .reconcile(ProviderInstanceConfigMap::default())
+        .await;
+    assert!(services.registry.get_instance("lab").is_none());
+    let rest: Vec<Value> = soon(changes.collect()).await;
+    assert_eq!(rest, Vec::<Value>::new());
+    assert_eq!((held.snapshot.get_snapshot)().await, last);
+    let late: Vec<Value> = soon((held.snapshot.stream_changes)().collect()).await;
+    assert_eq!(late, Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn gives_the_registry_an_antigravity_instance() {
+    let fixture = Fixture::new();
+    let driver = Arc::new(antigravity_driver(&fixture.env()));
+    let entry = json!({ "driver": "antigravity", "enabled": false });
+    let (services, scope) = registry(driver, entry).await;
+    let instance = services.registry.get_instance("lab").unwrap();
+    let snapshot = (instance.snapshot.get_snapshot)().await;
+    assert_eq!(snapshot["driver"], "antigravity");
+    assert_eq!(snapshot["enabled"], false);
+    assert!(instance.refresh_models.is_some());
+    let changes = (instance.snapshot.stream_changes)();
+    scope.close().await;
+    soon(changes.collect::<Vec<_>>()).await;
+}
+
+#[tokio::test]
+async fn ends_the_workspace_reports_with_the_instance() {
+    let (reports, received) = mpsc::unbounded();
+    let (end, ended) = oneshot::channel::<()>();
+    let ended = ended.map(|_| ()).shared();
+    let rescans = workspace_rescans(received.boxed(), ended);
+    reports.unbounded_send("/work/a".to_owned()).unwrap();
+    reports.unbounded_send("/work/b".to_owned()).unwrap();
+    let mut first = rescans();
+    assert_eq!(first.next().await.as_deref(), Some("/work/a"));
+    drop(first);
+    let mut second = rescans();
+    assert_eq!(second.next().await.as_deref(), Some("/work/b"));
+    drop(end);
+    assert_eq!(soon(second.next()).await, None);
+    assert_eq!(soon(rescans().next()).await, None);
+}
+
+#[tokio::test]
+async fn closes_the_snapshot_and_its_reports_together() {
+    let closed = Arc::new(Mutex::new(0));
+    let fixture = Fixture::new();
+    let env = fixture.env();
+    let env = FxDriverEnv {
+        adapter: env.acp,
+        snapshot: env.snapshot,
+    };
+    let mut driver = driver(FX_DRIVER_KIND, &env, create_fx_provider_instance);
+    let create = driver.create;
+    let closes = Arc::clone(&closed);
+    driver.create = Box::new(move |input, scope| {
+        let creating = create(input, scope);
+        let closes = Arc::clone(&closes);
+        async move {
+            let mut created = creating.await?;
+            created.instance.workspace_rescans = Some(futures::stream::pending().boxed());
+            let close = created.close;
+            created.close = Box::new(move || {
+                *closes.lock().unwrap() += 1;
+                close();
+            });
+            Ok(created)
+        }
+        .boxed()
+    });
+    let entry = json!({ "driver": "fx", "enabled": false });
+    let (services, scope) = registry(Arc::new(driver), entry).await;
+    let instance = services.registry.get_instance("lab").unwrap();
+    assert_eq!(instance.driver_kind, "fx");
+    let mut reports = instance.workspace_rescans.as_ref().unwrap()();
+    assert_eq!(*closed.lock().unwrap(), 0);
+    scope.close().await;
+    assert_eq!(soon(reports.next()).await, None);
+    assert_eq!(*closed.lock().unwrap(), 1);
+}
+
+fn decode<Config: Serialize>(
+    decode: fn(&Value) -> Result<Config, String>,
+    config: Value,
+) -> Result<Value, String> {
+    decode(&config).map(|config| json!(config))
+}
+
+#[test]
+fn decodes_claude_settings_as_the_contract_does() {
+    assert_eq!(
+        decode(decode_claude_settings, json!({})).unwrap(),
+        json!({
+            "enabled": false, "binaryPath": "claude", "homePath": "", "customModels": [],
+            "launchArgs": "", "autoCompactWindow": "", "idleCompaction": "default",
+        })
+    );
+    let given = json!({
+        "enabled": true, "binaryPath": "  ", "homePath": " ~/work ", "customModels": ["one"],
+        "launchArgs": " --chrome ", "autoCompactWindow": " 300000 ", "idleCompaction": "off",
+        "dropped": 1,
+    });
+    assert_eq!(
+        decode(decode_claude_settings, given).unwrap(),
+        json!({
+            "enabled": true, "binaryPath": "claude", "homePath": "~/work",
+            "customModels": ["one"], "launchArgs": " --chrome ",
+            "autoCompactWindow": "300000", "idleCompaction": "off",
+        })
+    );
+    for (field, value) in [
+        ("autoCompactWindow", json!("99999")),
+        ("autoCompactWindow", json!("012345")),
+        ("autoCompactWindow", json!("1000001")),
+        ("idleCompaction", json!("later")),
+        ("enabled", json!("yes")),
+        ("binaryPath", json!(null)),
+    ] {
+        assert_eq!(
+            decode(decode_claude_settings, json!({ field: value })),
+            Err(format!("Invalid value for '{field}'"))
+        );
+    }
+    assert!(decode(decode_claude_settings, json!({ "customModels": [1] })).is_err());
+}
+
+#[test]
+fn decodes_antigravity_settings_as_the_contract_does() {
+    assert_eq!(
+        decode(decode_antigravity_settings, json!({})).unwrap(),
+        json!({
+            "enabled": false, "authMethod": "oauth-personal", "apiKey": "", "gcpProject": "",
+            "gcpLocation": "", "binaryPath": "", "customModels": [],
+        })
+    );
+    let reference = json!({ "provider": "op", "reference": "op://Private/Gemini/key" });
+    let given = json!({ "apiKey": reference, "binaryPath": " /opt/agy ", "gcpProject": " p " });
+    let decoded = decode(decode_antigravity_settings, given).unwrap();
+    assert_eq!(decoded["apiKey"], reference);
+    assert_eq!(decoded["binaryPath"], "/opt/agy");
+    assert_eq!(decoded["gcpProject"], "p");
+    assert_eq!(
+        decode(
+            decode_antigravity_settings,
+            json!({ "authMethod": "password" })
+        ),
+        Err("Invalid value for 'authMethod'".to_owned())
+    );
+}
+
+#[test]
+fn never_shows_a_refused_secret() {
+    let fixture = Fixture::new();
+    let driver = antigravity_driver(&fixture.env());
+    let refused = driver
+        .decode_config(&json!({ "apiKey": ["AIza-secret"] }))
+        .unwrap_err();
+    assert_eq!(refused, "Invalid value for 'apiKey'");
+    let refused = driver.decode_config(&json!("AIza-secret")).unwrap_err();
+    assert_eq!(refused, "Expected object");
+}
+
+#[test]
+fn passes_a_resolved_password_on_unchanged() {
+    let resolved = json!({ "binaryPath": "/opt/opencode", "serverPassword": " pass word " });
+    let settings = open_code_settings_from_decoded(&resolved).unwrap();
+    assert_eq!(settings.server_password, " pass word ");
+    assert_eq!(settings.binary_path, "/opt/opencode");
+}
+
+#[test]
+fn keeps_the_defaults_of_omp_apart_from_those_of_pi() {
+    assert_eq!(default_omp_config().binary_path, "omp");
+    let blank = decode(decode_omp_settings, json!({ "binaryPath": " " })).unwrap();
+    assert_eq!(blank["binaryPath"], "omp");
+    assert_eq!(
+        decode(decode_omp_settings, blank).unwrap()["binaryPath"],
+        "omp"
+    );
+}
