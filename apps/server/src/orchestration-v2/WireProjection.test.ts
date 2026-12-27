@@ -206,6 +206,13 @@ describe("orchestration V2 wire projection", () => {
     expect(other.type === "dynamic_tool" ? other.input : null).toMatchObject({ truncated: true });
   });
 
+  it("sends the longest team_rule_remove call whole, since the team chat removes those rules", () => {
+    const rules = Array.from({ length: 20 }, (_, index) => `${index}`.padEnd(300, "漢"));
+    const item = { ...base, toolName: "mcp__t3-code__team_rule_remove", input: { rules } };
+    const projected = projectTurnItemForWire(item);
+    expect(projected.type === "dynamic_tool" ? projected.input : null).toEqual({ rules });
+  });
+
   it("truncates detail at a UTF-8 boundary without changing the source", () => {
     const marker = "\n… output truncated for transport";
     const prefixBytes = 32_768 - Buffer.byteLength(marker);

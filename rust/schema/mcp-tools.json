@@ -5252,7 +5252,7 @@
     },
     {
       "name": "team_queue_remove",
-      "description": "Team manager only: take cards off the board for good, by key or `card #N`: ones still waiting in To do, or cancelled ones resting in Working. A member still working is not stopped (team_cancel).",
+      "description": "Team manager only: take cards off the board for good, by key or `card #N`, whatever column they are in: waiting, finished, stopped or cancelled. Name them all in one call. A card a member is still working on is refused; stop it with team_cancel first. If one card cannot be removed, none are.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5273,7 +5273,7 @@
         ]
       },
       "annotations": {
-        "title": "Remove queued team tasks",
+        "title": "Remove team cards",
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": false,
@@ -5369,6 +5369,68 @@
       },
       "annotations": {
         "title": "Read a team rule file",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "team_rule_remove",
+      "description": "Take rules off your team's list, for every member. Only when the user asks to drop or forget them; never on your own idea. The user sees it in the chat and can undo it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300,
+              "description": "The rule as it stands in your team's rules, word for word, without its number."
+            },
+            "minItems": 1,
+            "maxItems": 20
+          }
+        },
+        "required": [
+          "rules"
+        ]
+      },
+      "annotations": {
+        "title": "Remove team rules",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "team_rule_update",
+      "description": "Change the wording of one of your team's rules, for every member. Only when the user corrects or changes a rule; never on your own idea. When the user corrects a rule, change it here instead of adding a second rule that contradicts it. The user sees the change in the chat and can undo it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "The rule as it stands in your team's rules, word for word, without its number."
+          },
+          "newRule": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "What the rule says from now on: one short sentence, in the user's language."
+          }
+        },
+        "required": [
+          "rule",
+          "newRule"
+        ]
+      },
+      "annotations": {
+        "title": "Change a team rule",
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,

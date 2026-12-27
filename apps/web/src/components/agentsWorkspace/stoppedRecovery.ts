@@ -94,6 +94,18 @@ const withoutRequestId = (message: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** A handed-out task whose member ended its turns without writing or sending anything. */
+export const NO_REPORT_FAILURE = "no_report";
+
+export function noReportFailure(name: string): RunFailure {
+  return {
+    class: NO_REPORT_FAILURE,
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to the agent
+    message: `${name} ended its turn without writing anything, so nobody knows what it did`,
+    code: null,
+  };
+}
+
 /** A failure with its request id left out, so the same failure twice compares equal. */
 export function failureKey(failure: RunFailure): string {
   return `${failure.class}|${failure.code ?? ""}|${withoutRequestId(failure.message)}`;
@@ -665,11 +677,9 @@ export function joinUnfinishedReply(held: string | undefined, reply: string): st
 }
 
 /**
- * Why a member's answer to its task looks unfinished, or null when it looks done:
- * - `cut off`: the reply is empty, ends inside tool-call markup the harness never ran, or only says
- *   what the member will do next. Unstable providers end turns like this.
- * - `not pushed`: the task asks for a push and the reply never mentions pushing, nor that there was
- *   nothing new to push.
+ * Why a member's answer to its task looks unfinished, or null when it looks done. Unstable
+ * providers end a turn with no text, inside tool-call markup the harness never ran, or with only
+ * the next step.
  */
 export function unfinishedReason(input: {
   readonly task: string;

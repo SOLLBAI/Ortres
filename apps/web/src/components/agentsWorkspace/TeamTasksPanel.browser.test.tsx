@@ -9,7 +9,7 @@ import {
   displayStatus,
   isActiveTask,
 } from "./TeamTasksPanel";
-import type { BoardCard } from "./taskCards";
+import { type BoardCard, boardCards } from "./taskCards";
 import type { WorkspaceTask } from "./types";
 import { createAgent } from "./workspaceData";
 
@@ -785,6 +785,44 @@ it("puts a card where the team chat moved it, once, with its number and parent",
   expect(titles("Checking")).toEqual(["Fix the login"]);
   expect(titles("Done")).toEqual([]);
   await expect.element(page.getByText("#2", { exact: true })).toBeVisible();
+});
+
+it("keeps a failed card in Needs you, uncounted, after the manager's take-over turn", async () => {
+  const lead = { ...createAgent({ name: "Lead" }), groupId: "team" };
+  const dev = { ...createAgent({ name: "Dev" }), groupId: "team" };
+  const base = { progress: 0, startedAt: AT, finishedAt: AT, result: "" };
+  const tasks: ReadonlyArray<WorkspaceTask> = [
+    { ...base, id: "ok", agentId: dev.id, title: "Write tests", status: "completed" },
+    { ...base, id: "fix", agentId: dev.id, title: "Fix login", status: "failed" },
+  ].map((task, index) => ({ ...task, assignedBy: lead.id, card: index + 7 }) as WorkspaceTask);
+  const takeOver: WorkspaceTask = {
+    ...base,
+    id: "turn",
+    agentId: lead.id,
+    title: "[@Dev stopped before finishing: it ended its turn without writing anything]",
+    status: "completed",
+    card: 8,
+    supersedes: "fix",
+    takeover: true,
+  };
+  const saved = [...tasks, takeOver];
+  const cards = boardCards({ agents: [lead, dev], tasks: saved }, "team");
+  await using _screen = await render(
+    <div className="flex h-[640px] w-[1200px] flex-col">
+      <TeamTasksPanel
+        tasks={saved}
+        cards={cards}
+        members={[lead, dev]}
+        deputyName="Lead"
+        onSendTask={vi.fn()}
+      />
+    </div>,
+  );
+  await expect.element(page.getByText("1 of 2 tasks done")).toBeVisible();
+  expect(titles("Needs you")).toEqual(["Fix login"]);
+  expect(titles("Done")).toEqual(["Write tests"]);
+  // The chat's chip shows this stage.
+  expect(cards.get(8)?.stage).toBe("needs-you");
 });
 
 it("shows an empty team's board with its five columns and how cards get on it", async () => {
