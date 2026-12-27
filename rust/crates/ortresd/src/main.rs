@@ -79,6 +79,7 @@ mod antigravity_session_files;
 #[path = "provider/drivers/antigravity_skills/mod.rs"]
 mod antigravity_skills;
 mod assets;
+mod assets_persist_chat_attachments;
 mod attach;
 mod attachments_create_upload_url;
 mod attachments_delete;
