@@ -280,6 +280,8 @@ async fn interrupts_settlement_retries_when_the_worker_shuts_down() {
         .await
         .expect(name);
         assert!(outbox.calls(write) >= 2, "{name}");
+        // A settle that gives up lets the slot claim again.
+        assert_eq!(outbox.calls("claim"), 1, "{name}");
         drop(worker);
         // The retrying task held the other reference.
         assert_eq!(Arc::strong_count(&outbox), 1, "{name}");
