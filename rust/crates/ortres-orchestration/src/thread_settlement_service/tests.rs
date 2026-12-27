@@ -4,6 +4,7 @@ mod clean_up;
 mod decisions;
 mod fixture;
 mod lookups;
+mod projection;
 mod pull_requests;
 mod shutdown;
 mod worker;
