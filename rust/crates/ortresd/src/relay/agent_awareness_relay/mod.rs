@@ -29,6 +29,7 @@ use crate::cloud::environment_keys::EnvironmentSigningKey;
 use crate::project::project_service::ProjectService;
 
 pub use subagent_request::resolve_agent_awareness_relay_active_thread_ids;
+#[allow(unused_imports)]
 pub use top_level_thread_id::{AgentAwarenessRelay, AgentAwarenessRelayOptions};
 
 const RELAY_AGENT_ACTIVITY_DETAIL_MAX_LENGTH: usize = 160;

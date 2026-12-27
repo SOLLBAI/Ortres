@@ -30,6 +30,7 @@ pub(super) const CONFIRM_DELAY_MS: u64 = 5_000;
 const PUBLISH_TIMEOUT_MS: u64 = 10_000;
 
 pub(super) struct SubagentRequest {
+    pub(super) child_thread_id: String,
     pub(super) top_level_thread_id: String,
     pub(super) request_id: String,
 }
@@ -182,7 +183,8 @@ pub(super) struct RelayState {
     /// Android keys alerts by phase and time, so a child's unchanged request keeps its first alert
     /// time through parent renames, relinks and the parent's own requests.
     child_alert_by_thread: HashMap<String, SubagentAlert>,
-    pub(super) subagent_requests: HashMap<String, SubagentRequest>,
+    /// By child, in the order the children began to wait: the first of two equally new waits wins.
+    pub(super) subagent_requests: Vec<SubagentRequest>,
     published_relay_config: Option<RelayConfig>,
     // Confirm through the same worker so tombstones cannot race live updates; recovery clears the
     // deadline.

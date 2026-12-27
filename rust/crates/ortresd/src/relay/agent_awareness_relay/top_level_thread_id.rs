@@ -67,6 +67,12 @@ impl Relay {
         drop(retries);
     }
 
+    fn forget_subagent_request(&self, child_thread_id: &str) {
+        lock(&self.state)
+            .subagent_requests
+            .retain(|request| request.child_thread_id != child_thread_id);
+    }
+
     async fn find_top_level_thread_id(&self, child: &Value) -> Result<Option<String>, String> {
         let Some(id) = text(child, "id") else {
             return Ok(None);
@@ -97,12 +103,13 @@ impl Relay {
         let request_id = waiting_approval_id(thread_shell);
         let previous = lock(&self.state)
             .subagent_requests
-            .get(thread_id)
+            .iter()
+            .find(|request| request.child_thread_id == thread_id)
             .map(|request| request.top_level_thread_id.clone());
         // An unchanged wait still republishes its parent: a relink catch-up reaches it only here.
         let (Some(thread_shell), Some(request_id)) = (thread_shell, request_id) else {
             if let Some(top_level_thread_id) = previous {
-                lock(&self.state).subagent_requests.remove(thread_id);
+                self.forget_subagent_request(thread_id);
                 self.enqueue_thread_publish(&top_level_thread_id);
             }
             return Ok(());
@@ -114,13 +121,20 @@ impl Relay {
         let Some(top_level_thread_id) = top_level_thread_id else {
             return Ok(());
         };
-        lock(&self.state).subagent_requests.insert(
-            thread_id.to_owned(),
-            SubagentRequest {
+        {
+            let mut state = lock(&self.state);
+            let tracked = (state.subagent_requests.iter_mut())
+                .find(|request| request.child_thread_id == thread_id);
+            let request = SubagentRequest {
+                child_thread_id: thread_id.to_owned(),
                 top_level_thread_id: top_level_thread_id.clone(),
                 request_id: request_id.to_owned(),
-            },
-        );
+            };
+            match tracked {
+                Some(tracked) => *tracked = request,
+                None => state.subagent_requests.push(request),
+            }
+        }
         self.enqueue_thread_publish(&top_level_thread_id);
         Ok(())
     }
@@ -132,21 +146,22 @@ impl Relay {
         top_level_thread_id: &str,
     ) -> Result<Option<SubagentRequestAwareness>, String> {
         let mut pending: Option<SubagentRequestAwareness> = None;
-        let mut children: Vec<String> = lock(&self.state)
+        let children: Vec<String> = lock(&self.state)
             .subagent_requests
             .iter()
-            .filter(|(_, entry)| entry.top_level_thread_id == top_level_thread_id)
-            .map(|(child_id, _)| child_id.clone())
+            .filter(|entry| entry.top_level_thread_id == top_level_thread_id)
+            .map(|entry| entry.child_thread_id.clone())
             .collect();
-        children.sort();
         for child_id in children {
             let child = self.read_awareness_thread(&child_id).await?;
             let request_id = waiting_approval_id(child.as_ref());
             let (Some(child), Some(request_id)) = (child.as_ref(), request_id) else {
-                lock(&self.state).subagent_requests.remove(&child_id);
+                self.forget_subagent_request(&child_id);
                 continue;
             };
-            if let Some(entry) = lock(&self.state).subagent_requests.get_mut(&child_id) {
+            if let Some(entry) = (lock(&self.state).subagent_requests.iter_mut())
+                .find(|entry| entry.child_thread_id == child_id)
+            {
                 request_id.clone_into(&mut entry.request_id);
             }
             let updated_at = text(child, "updatedAt").unwrap_or_default();
