@@ -40,6 +40,7 @@ mod peer {
     pub mod peer_mcp_client;
     pub mod peer_thread_relay;
 }
+mod server_probe;
 mod server_runtime_startup;
 mod server_runtime_state;
 mod policy {
@@ -465,12 +466,14 @@ mod scheduling {
 }
 mod server_activation;
 pub(crate) use ortres_forge::server_azure_cli_launcher;
+mod server_get_storage_cleanup_report;
 mod server_get_thread_inference_stop;
 #[path = "git/server_git_workflow.rs"]
 mod server_git_workflow;
 mod server_lifecycle_events;
 mod server_list_text_generator_models;
 mod server_refresh_usage_rates;
+mod server_run_storage_cleanup;
 mod server_settings;
 pub(crate) use ortres_forge::server_source_control_host;
 pub(crate) use ortres_forge::server_source_control_provider;
@@ -508,6 +511,7 @@ mod agent_assets {
     pub mod rpc;
     pub mod skill_library;
 }
+mod storage_cleanup;
 #[path = "utils/subscribe_before_snapshot.rs"]
 mod subscribe_before_snapshot;
 mod task_detail;
