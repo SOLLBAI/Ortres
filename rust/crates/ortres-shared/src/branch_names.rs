@@ -133,6 +133,13 @@ pub fn sanitize_branch_fragment(raw: &str) -> String {
     }
 }
 
+/// `buildTemporaryWorktreeBranchName`, from random hex digits.
+pub fn build_temporary_worktree_branch_name(random_hex: &str) -> String {
+    let token = random_hex.to_lowercase();
+    let token = token.chars().filter(char::is_ascii_hexdigit).take(8);
+    format!("{WORKTREE_BRANCH_PREFIX}/{}", token.collect::<String>())
+}
+
 /// `formatGeneratedBranchName`.
 pub fn format_generated_branch_name(raw: &str, naming: Option<&BranchNamingOptions>) -> String {
     if naming.is_some_and(|naming| naming.mode == BranchNamingMode::Custom) {
@@ -339,6 +346,14 @@ mod tests {
                 "{prefix}"
             );
         }
+    }
+
+    #[test]
+    fn builds_a_temporary_worktree_branch_from_random_hex() {
+        assert_eq!(
+            build_temporary_worktree_branch_name("DEADBEEF-1234"),
+            "ortres/deadbeef"
+        );
     }
 
     #[test]

@@ -144,9 +144,10 @@ impl WorkspacePreviewRevisions {
             .map(|relative_path| join_workspace_path(document, relative_path))
             .collect();
         let revisions: Vec<Option<String>> = stream::iter(
+            // Owned paths: a borrowing closure leaves this future unprovably `Send`.
             file_paths
-                .iter()
-                .map(|file_path| read_file_revision(file_path)),
+                .into_iter()
+                .map(|file_path| async move { read_file_revision(&file_path).await }),
         )
         .buffered(REVISION_READ_CONCURRENCY)
         .collect()

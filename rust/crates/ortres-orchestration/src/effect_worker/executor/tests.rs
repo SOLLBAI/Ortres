@@ -1153,6 +1153,7 @@ async fn queues_a_declined_steer_with_the_requested_model() {
     fixture.threads = Arc::new(steered_threads(&json!({})));
     fixture.steer = Box::new(|| Err(steer_error(false, true)));
     let threads = fixture.threads.clone();
+    let inputs = fixture.inputs.clone();
     let executor = fixture.executor();
     executor
         .execute(
@@ -1170,6 +1171,15 @@ async fn queues_a_declined_steer_with_the_requested_model() {
         }),
     );
     assert_eq!(threads.commands(), [command]);
+    let steer = ProviderTurnSteerInput {
+        thread_id: THREAD.to_owned(),
+        provider_session_id: OLD_SESSION.to_owned(),
+        provider_thread_id: PROVIDER_THREAD.to_owned(),
+        provider_turn_id: PROVIDER_TURN.to_owned(),
+        message_id: MESSAGE.to_owned(),
+        model_selection: Some(serde_json::from_value(selection).unwrap()),
+    };
+    assert_eq!(inputs.list(), [format!("{steer:?}")]);
 }
 
 #[tokio::test]

@@ -168,6 +168,8 @@ mod git_worktree_remove;
 mod git_worktree_run;
 #[path = "guest/guest_attachments.rs"]
 mod guest_attachments;
+#[path = "guest/guest_share_rpc.rs"]
+mod guest_share_rpc;
 #[path = "guest/guest_share_service/mod.rs"]
 mod guest_share_service;
 #[path = "guest/guest_view.rs"]
@@ -204,6 +206,8 @@ mod marketplace;
 mod mcp_apps {
     pub mod mcp_app_model_context;
     pub mod mcp_app_requests;
+    #[path = "mcp_app_rpc.rs"]
+    pub mod mcp_app_rpc;
     #[path = "mcp_app_snapshot.rs"]
     pub mod mcp_app_snapshot;
     pub mod mcp_sign_in;
@@ -224,6 +228,8 @@ use ortres_store::older_settled;
 mod orchestration_get_native_child_work;
 mod orchestration_get_worktree_thread_ids;
 mod orchestration_subscribe_prompt_suggestion;
+mod orchestration_thread_search;
+mod orchestration_thread_stop;
 mod orchestration_worker_schedule;
 #[cfg(test)]
 mod orchestration_writes;
@@ -261,12 +267,11 @@ mod project {
     pub mod repository_identity;
     pub mod run_finalization_projects;
     pub mod scratch_thread_promotion;
+    pub mod scratch_thread_promotion_rpc;
     #[path = "t3_project_file_loader.rs"]
     pub mod t3_project_file_loader;
     pub mod thread_workspace_root;
     pub mod worktree_container;
-    #[path = "worktree_setup_tracker.rs"]
-    pub mod worktree_setup_tracker;
 }
 mod project_shells;
 mod preview {
@@ -356,6 +361,8 @@ mod provider {
     pub mod model_manifest;
     #[path = "project_settings_override_sweep.rs"]
     pub mod project_settings_override_sweep;
+    #[path = "provider_auth_rpc.rs"]
+    pub mod provider_auth_rpc;
     #[path = "provider_auth_service.rs"]
     pub mod provider_auth_service;
     #[path = "provider_compatibility.rs"]
@@ -363,6 +370,8 @@ mod provider {
     pub mod provider_credential_store;
     pub mod provider_host_live;
     pub mod provider_installation;
+    #[path = "provider_installation_rpc.rs"]
+    pub mod provider_installation_rpc;
     pub mod provider_instance_registry;
     pub mod provider_instance_registry_hydration;
     pub mod provider_instance_registry_mutator;
@@ -382,6 +391,8 @@ mod provider {
 }
 mod provider_chatgpt_handoff_subscribe;
 mod proxy;
+#[cfg(test)]
+mod read_rpc_golden_tests;
 mod pull_request {
     pub mod pull_request_change_breakdown;
     pub mod pull_request_provider_registry;
@@ -442,6 +453,8 @@ mod scheduling {
 mod server_activation;
 pub(crate) use ortres_forge::server_azure_cli_launcher;
 mod server_get_thread_inference_stop;
+#[path = "git/server_git_workflow.rs"]
+mod server_git_workflow;
 mod server_lifecycle_events;
 mod server_list_text_generator_models;
 mod server_refresh_usage_rates;
@@ -1205,6 +1218,8 @@ mod zip_archive;
 mod secrets {
     pub mod secret_check;
     pub mod secret_provider_definitions;
+    #[path = "secret_request_rpc.rs"]
+    pub mod secret_request_rpc;
     pub mod secret_requests;
     pub mod secret_resolver;
 }

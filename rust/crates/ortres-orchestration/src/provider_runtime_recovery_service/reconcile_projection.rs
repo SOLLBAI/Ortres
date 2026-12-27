@@ -42,7 +42,7 @@ use crate::restart_background_note::{
 };
 use crate::restart_continuation::{
     note_turn_item, restart_continuation_blocked, restart_continuation_run, restart_stop_requested,
-    roster_work, run_provider_threads, run_start_state,
+    roster_work, run_provider_threads, run_start_state, skipped_continuation_run,
 };
 use crate::run_execution_service::RunExecutionCause;
 
@@ -616,6 +616,13 @@ impl<'a> Settlement<'a> {
     }
 }
 
+/// The effect that continues a thread's lost run.
+struct Continuation {
+    effect: PendingOrchestrationEffectV2,
+    /// Whether the outbox has it as settled.
+    is_spent: bool,
+}
+
 /// What a cut run leaves open.
 struct KeptOpen<'a> {
     /// Nodes of questions that a new message can still answer.
@@ -933,24 +940,11 @@ impl ProviderRuntimeRecoveryService {
         settlement.note_cancelled_work();
         let events = settlement.events;
 
-        let continuation = if continue_after_restart && trigger == RecoveryTrigger::Startup {
-            restart_continuation_run(projection, now_ms)
+        let continuation = if continue_after_restart {
+            self.continuation(projection, trigger, now_ms, &command_id)
+                .await?
         } else {
             None
-        };
-        let effects = match continuation {
-            None => Vec::new(),
-            Some(run) => vec![PendingOrchestrationEffectV2 {
-                id: format!("effect:restart-continuation:{}", required(run, "id")),
-                command_id: command_id.clone(),
-                thread_id: thread_id.to_owned(),
-                request: OrchestrationEffectRequestV2::ProviderRuntimeContinue {
-                    source_run_id: required(run, "id").to_owned(),
-                    process_loss_count: Some(self.process_loss_count(thread_id, run).await?),
-                    cause: None,
-                },
-                available_at: None,
-            }],
         };
         let effect_types = PROCESS_BOUND_EFFECT_TYPES.map(str::to_owned).to_vec();
         let mut reconciled = Reconciled {
@@ -973,6 +967,22 @@ impl ProviderRuntimeRecoveryService {
             reconciled.retired_effects = cancelled.len() as u64;
             reconciled.cancelled_effect_ids = cancelled;
         } else {
+            if let Some(Continuation {
+                effect,
+                is_spent: true,
+            }) = &continuation
+            {
+                // Before the commit that cancels the run: a crash in between leaves an effect
+                // that the worker declines again.
+                let reopened = self.services.outbox.reopen_settled(effect.clone()).await;
+                reopened.map_err(|error| {
+                    failed(RecoveryOperation::Reconcile, Some(thread_id))(outbox_cause(error))
+                })?;
+            }
+            let effects = continuation
+                .map(|continuation| continuation.effect)
+                .into_iter()
+                .collect();
             let cancelled = self
                 .services
                 .event_sink
@@ -1133,6 +1143,69 @@ impl ProviderRuntimeRecoveryService {
         Ok(true)
     }
 
+    async fn stored_continuation(
+        &self,
+        thread_id: &str,
+        run_id: &str,
+    ) -> Result<Option<OrchestrationEffectV2>, ProviderRuntimeRecoveryError> {
+        self.services
+            .outbox
+            .get(format!("effect:restart-continuation:{run_id}"))
+            .await
+            .map_err(|error| {
+                failed(RecoveryOperation::Reconcile, Some(thread_id))(outbox_cause(error))
+            })
+    }
+
+    /// A pass that skips a thread leaves the continuation it had to the worker, which declines it
+    /// while the lost run still says that it runs. The pass that reads the thread again puts the
+    /// same effect back in line, also at shutdown: the rest of the server finds a continuation
+    /// that waits by this id, and the message it sends has an id of the run, so there is one.
+    async fn continuation(
+        &self,
+        projection: &ThreadRecords,
+        trigger: RecoveryTrigger,
+        now_ms: i64,
+        command_id: &str,
+    ) -> Result<Option<Continuation>, ProviderRuntimeRecoveryError> {
+        let Some(run) = skipped_continuation_run(projection, now_ms) else {
+            return Ok(None);
+        };
+        let thread_id = required(&projection.thread, "id");
+        let run_id = required(run, "id");
+        let stored = self.stored_continuation(thread_id, run_id).await?;
+        let is_spent = stored.is_some_and(|effect| {
+            !matches!(
+                effect.status,
+                OrchestrationEffectStatusV2::Pending | OrchestrationEffectStatusV2::Running
+            )
+        });
+        let is_lost_now = trigger == RecoveryTrigger::Startup
+            && restart_continuation_run(projection, now_ms).is_some();
+        if !is_spent && !is_lost_now {
+            return Ok(None);
+        }
+        let process_loss_count = match trigger {
+            RecoveryTrigger::Startup => self.process_loss_count(thread_id, run).await?,
+            // As `prepare_for_shutdown` has it.
+            RecoveryTrigger::Shutdown => 0,
+        };
+        Ok(Some(Continuation {
+            effect: PendingOrchestrationEffectV2 {
+                id: format!("effect:restart-continuation:{run_id}"),
+                command_id: command_id.to_owned(),
+                thread_id: thread_id.to_owned(),
+                request: OrchestrationEffectRequestV2::ProviderRuntimeContinue {
+                    source_run_id: run_id.to_owned(),
+                    process_loss_count: Some(process_loss_count),
+                    cause: None,
+                },
+                available_at: None,
+            },
+            is_spent,
+        }))
+    }
+
     /// How many crashes in a row the continued turn has seen, this one included.
     async fn process_loss_count(
         &self,
@@ -1146,14 +1219,7 @@ impl ProviderRuntimeRecoveryService {
         if matches!(text(run, "status"), Some("completed" | "waiting")) {
             return Ok(1);
         }
-        let previous = self
-            .services
-            .outbox
-            .get(format!("effect:restart-continuation:{source_run_id}"))
-            .await
-            .map_err(|error| {
-                failed(RecoveryOperation::Reconcile, Some(thread_id))(outbox_cause(error))
-            })?;
+        let previous = self.stored_continuation(thread_id, source_run_id).await?;
         Ok(match previous.map(|effect| effect.request) {
             Some(OrchestrationEffectRequestV2::ProviderRuntimeContinue {
                 process_loss_count,

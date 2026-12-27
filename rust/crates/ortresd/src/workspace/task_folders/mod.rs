@@ -10,7 +10,6 @@
 //! project's layout command have ended: see [`crate::git::ended_on_drop`].
 
 use std::collections::HashSet;
-use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -51,7 +50,7 @@ pub mod rpc;
 mod service_tests;
 pub mod store;
 #[cfg(test)]
-mod testkit;
+pub mod testkit;
 #[cfg(test)]
 mod tests;
 mod types;
@@ -163,13 +162,8 @@ fn fail_git(operation: &str, prefix: &str, cause: Value) -> TaskFolderError {
     }
 }
 
-/// `fail`, for a file system error that does not say which path it is about.
-fn fail(operation: &str, prefix: &str, cause: impl ToString) -> TaskFolderError {
-    fail_git(operation, prefix, Value::String(cause.to_string()))
-}
-
-fn restore_failed(cause: io::Error) -> TaskFolderError {
-    fail("create", "Could not restore the worktrees", cause)
+fn restore_failed(cause: Value) -> TaskFolderError {
+    fail_git("create", "Could not restore the worktrees", cause)
 }
 
 /// `fileSystem.makeDirectory(path, { recursive: true })`.
@@ -445,7 +439,7 @@ impl TaskFolderService {
             )
             .into());
         }
-        std::fs::create_dir_all(dirname(&checkout.worktree_path)).map_err(restore_failed)?;
+        make_directory(&dirname(&checkout.worktree_path)).map_err(restore_failed)?;
         recreate(checkout).await
     }
 
@@ -500,7 +494,7 @@ impl TaskFolderService {
                     "Restoring plain checkouts in place of the project's worktree layout"
                 ),
                 Some(LayoutCommand::Cleared(text)) => {
-                    std::fs::create_dir_all(&task_folder.root).map_err(restore_failed)?;
+                    make_directory(&task_folder.root).map_err(restore_failed)?;
                     self.restore_layout(&text, &input, &repositories).await;
                 }
             }
