@@ -3737,6 +3737,7 @@ dependencies = [
  "ortres-protocol",
  "ortres-provider",
  "ortres-shared",
+ "ortres-winfd",
  "pretty_assertions",
  "regex",
  "reqwest",

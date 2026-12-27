@@ -209,6 +209,19 @@ async fn hashes_an_untracked_file_that_was_rewritten_at_the_same_size() {
     assert_untracked_reuse(false, |_| {}, change).await;
 }
 
+/// As a program does that unpacks or copies a file with its time.
+#[tokio::test]
+async fn hashes_an_untracked_file_that_was_rewritten_at_the_same_size_and_time() {
+    let change = |repository: &TestRepository| {
+        let file = repository.path().join("nested/large.txt");
+        let time = modified(&file);
+        repository.write("nested/large.txt", "LINE\r\n".repeat(3 * 1024 * 1024));
+        set_time(&file, time);
+        assert_eq!(modified(&file), time);
+    };
+    assert_untracked_reuse(false, |_| {}, change).await;
+}
+
 #[tokio::test]
 async fn does_not_reuse_an_untracked_blob_that_became_ignored() {
     let change = |repository: &TestRepository| repository.write(".gitignore", "nested/\n");

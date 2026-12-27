@@ -126,82 +126,62 @@ fn last_slash_before(path: &str, from: isize) -> isize {
 }
 
 #[cfg(unix)]
-fn lstat_of(metadata: &std::fs::Metadata) -> Lstat {
-    use std::os::unix::fs::MetadataExt;
+fn lstat(path: &str) -> Option<Lstat> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let metadata = std::fs::symlink_metadata(path).ok()?;
     let size = metadata.size();
     let mtime_ns = i128::from(metadata.mtime()) * 1_000_000_000 + i128::from(metadata.mtime_nsec());
     let ctime_ns = i128::from(metadata.ctime()) * 1_000_000_000 + i128::from(metadata.ctime_nsec());
-    Lstat {
-        stat: format!(
-            "{}:{}:{}:{}:{}:{}",
-            metadata.dev(),
-            metadata.ino(),
-            metadata.mode(),
-            size,
-            mtime_ns,
-            ctime_ns
-        ),
+    let (dev, ino, mode) = (metadata.dev(), metadata.ino(), metadata.mode());
+    Some(Lstat {
+        stat: format!("{dev}:{ino}:{mode}:{size}:{mtime_ns}:{ctime_ns}"),
         size,
-        changed_ns: if mtime_ns > ctime_ns {
-            mtime_ns
-        } else {
-            ctime_ns
-        },
+        changed_ns: mtime_ns.max(ctime_ns),
         regular: metadata.is_file(),
-    }
+    })
 }
 
+/// A program can put back the time of the last write, and the creation time stays the same when a
+/// file is rewritten. Only the change time tells, which the standard library does not read.
 #[cfg(windows)]
-fn lstat_of(metadata: &std::fs::Metadata) -> Lstat {
-    use std::os::windows::fs::MetadataExt;
+fn lstat(path: &str) -> Option<Lstat> {
+    use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
+
+    const FILE_READ_ATTRIBUTES: u32 = 0x80;
+    /// Opens folders too.
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     /// 100-nanosecond ticks from 1601-01-01 to 1970-01-01.
     const WINDOWS_TO_UNIX_100NS: i128 = 116_444_736_000_000_000;
+
+    let file = (std::fs::OpenOptions::new())
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .ok()?;
+    let metadata = file.metadata().ok()?;
+    let change = ortres_winfd::file_change(&file).ok()?;
     let size = metadata.file_size();
     let mtime_ns = (i128::from(metadata.last_write_time()) - WINDOWS_TO_UNIX_100NS) * 100;
-    let ctime_ns = (i128::from(metadata.creation_time()) - WINDOWS_TO_UNIX_100NS) * 100;
-    Lstat {
-        stat: format!(
-            "0:0:{}:{}:{}:{}",
-            metadata.file_attributes(),
-            size,
-            mtime_ns,
-            ctime_ns
-        ),
+    let ctime_ns = (i128::from(change.change_time) - WINDOWS_TO_UNIX_100NS) * 100;
+    let (dev, ino, mode) = (change.volume, change.index, metadata.file_attributes());
+    Some(Lstat {
+        stat: format!("{dev}:{ino}:{mode}:{size}:{mtime_ns}:{ctime_ns}"),
         size,
-        changed_ns: if mtime_ns > ctime_ns {
-            mtime_ns
-        } else {
-            ctime_ns
-        },
+        changed_ns: mtime_ns.max(ctime_ns),
         regular: metadata.is_file(),
-    }
-}
-
-#[cfg(not(any(unix, windows)))]
-fn lstat_of(metadata: &std::fs::Metadata) -> Lstat {
-    let size = metadata.len();
-    let nanos = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |duration| i128::from(duration.as_nanos() as i64));
-    Lstat {
-        stat: format!("0:0:0:{}:{}:{}", size, nanos, nanos),
-        size,
-        changed_ns: nanos,
-        regular: metadata.is_file(),
-    }
+    })
 }
 
 async fn lstat_all(root: &str, paths: Vec<String>) -> Option<Vec<Option<Lstat>>> {
     let root = root.to_owned();
-    let lstat = move || {
+    let lstat_each = move || {
         (paths.iter())
-            .map(|path| std::fs::symlink_metadata(format!("{root}/{path}")).ok())
-            .map(|metadata| metadata.as_ref().map(lstat_of))
+            .map(|path| lstat(&format!("{root}/{path}")))
             .collect()
     };
-    off_thread(lstat).await.ok()
+    off_thread(lstat_each).await.ok()
 }
 
 /// Sets both times of the index file, in seconds.
