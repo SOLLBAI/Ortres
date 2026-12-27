@@ -55,8 +55,9 @@ async fn answer(case: &Value) -> Answer {
     let bytes = content(case);
     if let Some(bytes) = &bytes {
         std::fs::write(&path, bytes).unwrap();
-        let modified =
-            SystemTime::UNIX_EPOCH + Duration::from_millis(case["mtimeMs"].as_u64().unwrap());
+        // The recorder's `utimes` takes seconds as a double, which lands just under the millisecond.
+        let modified = SystemTime::UNIX_EPOCH
+            + Duration::from_micros(case["mtimeMs"].as_u64().unwrap() * 1000 - 1);
         let file = std::fs::File::options().write(true).open(&path).unwrap();
         file.set_modified(modified).unwrap();
     }

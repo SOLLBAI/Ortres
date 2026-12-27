@@ -273,7 +273,7 @@ fn document(head: bool, mut response: AssetResponse, body: Vec<u8>) -> AssetResp
 /// What `fileSystem.stat` says of a file served by its path.
 struct PathInfo {
     size: u64,
-    /// `info.mtime.getTime()`: Node rounds to the nearest millisecond here, and only here.
+    /// `info.mtime.getTime()`: Effect stats with `bigint`, which truncates to the millisecond.
     mtime_ms: i64,
 }
 
@@ -412,7 +412,6 @@ pub async fn asset_file_response(
     response.set("content-length", length.to_string());
     if let (Some(file), Some(info)) = (file, media) {
         if !is_media {
-            // A `BigIntStats` truncates to the millisecond.
             let Ok(mtime_ms) = i64::try_from(info.mtime_ns / 1_000_000) else {
                 return AssetResponse::internal_server_error();
             };
