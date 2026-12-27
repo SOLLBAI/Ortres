@@ -764,7 +764,6 @@ impl ScheduledTaskService {
             changes: watch::Sender::new(0),
             scope: Arc::downgrade(&scope),
         });
-        inner.recover_interrupted_runs().await;
         let mut ticks: Vec<Box<dyn std::any::Any + Send + Sync>> = Vec::new();
         if let Some(scheduler) = &inner.services.scheduler {
             let due = Arc::clone(&inner);

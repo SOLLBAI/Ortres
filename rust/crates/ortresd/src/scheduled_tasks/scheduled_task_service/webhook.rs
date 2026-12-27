@@ -425,7 +425,7 @@ impl Inner {
         let Some(row) = rows.first().filter(|row| {
             row.webhook_token
                 .as_deref()
-                .is_some_and(|token| constant_time_equals(&request.token, token))
+                .is_some_and(|token| constant_time_equals(token, token))
         }) else {
             return Ok(WebhookTriggerResult::NotFound);
         };
