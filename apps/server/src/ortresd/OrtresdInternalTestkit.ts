@@ -119,6 +119,7 @@ export const tableDeferrals = {
   "internal.devices.currentReadiness": () => Effect.die(deferral),
   "internal.devices.upstream": () => Effect.die(deferral),
   "internal.terminal.start": () => Effect.die("Unknown request tag"),
+  "internal.storageCleanup.sweep": () => Effect.die(deferral),
   "internal.terminal.open": () => Effect.die("Unknown request tag"),
   "internal.terminal.getShell": () => Effect.die("Unknown request tag"),
   "internal.terminal.write": () => Effect.die("Unknown request tag"),

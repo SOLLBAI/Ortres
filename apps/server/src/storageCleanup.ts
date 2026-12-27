@@ -26,6 +26,7 @@ import { writeFileStringAtomically } from "@ortres/shared/atomicWrite";
 import { resolveProjectSettings, resolveWorktreeCleanup } from "@ortres/shared/projectSettings";
 import { resolveWorktreeT3Home } from "@ortres/shared/devHome";
 import { makeDrainableWorker } from "@ortres/shared/DrainableWorker";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";
@@ -45,6 +46,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { parse as parseYaml } from "yaml";
 
 import * as ServerConfig from "./config.ts";
+import * as OrtresdInternal from "./ortresd/OrtresdInternal.ts";
+import * as OrtresdStorageCleanup from "./ortresd/OrtresdStorageCleanup.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -1020,17 +1023,20 @@ const make = Effect.gen(function* () {
 
   // Nothing watches an idle worktree, so its threads still record the branch it left.
   // Record the checked-out one so the next sweep can apply the rules to it.
+  const logReconcileFailure =
+    (cwd: string) =>
+    <E, R>(effect: Effect.Effect<void, E, R>) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to reconcile worktree branch", { cwd, cause }),
+        ),
+      );
   const followBranch = Effect.fn("StorageCleanup.followBranch")(
     function* (worktreePath: string) {
       const cwd = yield* fs.realPath(worktreePath);
       yield* reconcileBranch({ cwd, refName: yield* gitWorkflow.currentBranch(cwd) });
     },
-    (effect, worktreePath) =>
-      effect.pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Failed to reconcile worktree branch", { cwd: worktreePath, cause }),
-        ),
-      ),
+    (effect, worktreePath) => effect.pipe(logReconcileFailure(worktreePath)),
   );
 
   // Git status and non-forced worktree removal both skip assume-unchanged and skip-worktree files.
@@ -2437,6 +2443,18 @@ const make = Effect.gen(function* () {
       );
     }
   });
+  // These write this server's tables, so they run here also when ortresd sweeps.
+  const cleanThreadRecords = Effect.fn("StorageCleanup.cleanThreadRecords")(function* () {
+    // The sweep retries this after a failed effect or a delete that happened before a restart.
+    yield* cleanDeletedThreadHarnessState().pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("deleted thread harness cleanup failed", { cause }),
+      ),
+    );
+    yield* purgeDeletedThreadContent().pipe(
+      Effect.catch((cause) => Effect.logWarning("deleted thread content purge failed", { cause })),
+    );
+  });
   // Only deleted threads' worktrees wait on session stops: any stop while one waits, or a stop inside one kept for another reason.
   // A deletion stays pending until a sweep that started after it finishes.
   let deletedWorktreeWaits = true;
@@ -2496,15 +2514,7 @@ const make = Effect.gen(function* () {
     deletedWorktreeWaits = deletedWorktrees.waiting;
     keptDeletedWorktrees = deletedWorktrees.kept;
     sweptDeletions = deletionsAtStart;
-    // The sweep retries this after a failed effect or a delete that happened before a restart.
-    yield* cleanDeletedThreadHarnessState().pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("deleted thread harness cleanup failed", { cause }),
-      ),
-    );
-    yield* purgeDeletedThreadContent().pipe(
-      Effect.catch((cause) => Effect.logWarning("deleted thread content purge failed", { cause })),
-    );
+    yield* cleanThreadRecords();
     for (const category of [
       {
         kind: "browser-artifacts" as const,
@@ -2579,11 +2589,57 @@ const make = Effect.gen(function* () {
     yield* SubscriptionRef.set(reportRef, latestReport);
     return latestReport;
   });
+  // Absent in tests that build this service alone.
+  const ortresd = yield* Effect.serviceOption(OrtresdStorageCleanup.OrtresdStorageCleanup);
+  const ortresdSweep = Option.flatMap(ortresd, (service) => service.sweep);
+  if (Option.isSome(ortresd))
+    yield* ortresd.value.register({
+      settings: settingsService.getSettings,
+      paths: Effect.map(HostProcess.HomeDirectory, (homeDirectory) => ({
+        baseDir: config.baseDir,
+        stateDir: config.stateDir,
+        worktreesDir: config.worktreesDir,
+        browserArtifactsDir: config.browserArtifactsDir,
+        logsDir: config.logsDir,
+        homeDirectory,
+      })),
+      isLive: providerSessions.isLive,
+      pullRequest: (input) =>
+        gitManager.branchPullRequest(input, { refresh: true, includeHeadRepository: true }),
+      reconcileBranch: (input) => reconcileBranch(input).pipe(logReconcileFailure(input.cwd)),
+      threadRecords: cleanThreadRecords(),
+    });
+  const sweepInOrtresd = Effect.fn("StorageCleanup.sweepInOrtresd")(function* (
+    run: Option.Option.Value<typeof ortresdSweep>,
+    trigger: StorageCleanupReport["trigger"],
+  ) {
+    const deletionsAtStart = deletions;
+    const swept = yield* Effect.exit(run(trigger));
+    if (Exit.isFailure(swept)) {
+      // ortresd handed the sweep back before it looked at anything: it is this server's.
+      if (OrtresdInternal.isDeferral(swept.cause)) return yield* sweep(trigger);
+      return yield* Effect.die(Cause.squash(swept.cause));
+    }
+    const { report, waiting, kept } = swept.value;
+    deletedWorktreeWaits = waiting;
+    keptDeletedWorktrees = kept;
+    sweptDeletions = deletionsAtStart;
+    yield* SubscriptionRef.set(reportRef, report);
+    return report;
+  });
   const automaticSweepQueued = yield* Ref.make(false);
   const worker = yield* makeDrainableWorker(
     (completion: Deferred.Deferred<StorageCleanupReport, ServerSettingsError> | undefined) =>
       (completion === undefined ? Ref.set(automaticSweepQueued, false) : Effect.void).pipe(
-        Effect.andThen(sweep(completion === undefined ? "automatic" : "manual")),
+        Effect.andThen(
+          Effect.suspend(() => {
+            const trigger = completion === undefined ? "automatic" : "manual";
+            // Never both: ortresd's sweep and this one would delete at the same time.
+            return Option.isSome(ortresdSweep)
+              ? sweepInOrtresd(ortresdSweep.value, trigger)
+              : sweep(trigger);
+          }),
+        ),
         Effect.exit,
         Effect.flatMap((exit) =>
           completion === undefined

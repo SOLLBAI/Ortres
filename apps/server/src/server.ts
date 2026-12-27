@@ -180,6 +180,7 @@ import * as OrtresdUsagePlan from "./ortresd/OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./ortresd/OrtresdWorkflowCheck.ts";
 import * as OrtresdNodeRequests from "./ortresd/OrtresdNodeRequests.ts";
 import * as OrtresdTables from "./ortresd/OrtresdTables.ts";
+import * as OrtresdStorageCleanup from "./ortresd/OrtresdStorageCleanup.ts";
 import * as OrtresdTerminals from "./ortresd/OrtresdTerminals.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ReviewService from "./review/ReviewService.ts";
@@ -648,7 +649,8 @@ const layerVcs = Layer.empty.pipe(
   // Filled by `OrtresdDevices.layerDevice`, which is built below this.
   Layer.provideMerge(OrtresdDevices.layer),
   // Empty until the terminals below and `OrtresdTerminals.layerRegister`, next to the runtime, fill it.
-  Layer.provideMerge(OrtresdTerminals.layer),
+  // `StorageCleanup`, next to the runtime, registers what ortresd asks of it.
+  Layer.provideMerge(Layer.mergeAll(OrtresdTerminals.layer, OrtresdStorageCleanup.layer)),
   // Empty until `OrtresdProjectClones.layerRegister`, next to the runtime, fills it.
   Layer.provideMerge(OrtresdProjectClones.layer),
   // Empty until `OrtresdDispatch.layerRegister`, next to the runtime, fills it.
