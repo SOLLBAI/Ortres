@@ -87,6 +87,7 @@ async fn leaves_the_run_starting_when_a_session_open_failure_will_be_retried() {
     assert_eq!(last_run_status(&world), "starting");
 }
 
+// Here and below: Codex raises its ensure and resume errors, which have no `cause` in Rust yet.
 #[tokio::test]
 async fn fails_rather_than_retries_a_provider_thread_request_with_an_unknown_outcome() {
     let world = continuing(Options {
