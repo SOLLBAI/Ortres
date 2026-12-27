@@ -469,13 +469,46 @@ async fn asks_once_for_every_checkout_of_a_server_no_integration_claims() {
         ]
     );
 
-    elapsed.fetch_add(59 * 60, Ordering::SeqCst);
-    resolve_unknown(&registry, "a").await;
+    elapsed.fetch_add(59, Ordering::SeqCst);
+    join_all(["a", "b", "e"].map(|repository| resolve_unknown(&registry, repository))).await;
     assert_eq!(*asked.lock().expect("lock"), once);
 
-    elapsed.fetch_add(60, Ordering::SeqCst);
-    resolve_unknown(&registry, "a").await;
+    // The next minute costs one check for the server, not one for each project on it.
+    elapsed.fetch_add(1, Ordering::SeqCst);
+    join_all(["a", "b", "e"].map(|repository| resolve_unknown(&registry, repository))).await;
     assert_eq!(*asked.lock().expect("lock"), [once.clone(), once].concat());
+}
+
+#[tokio::test]
+async fn sees_a_sign_in_a_minute_after_nobody_claimed_the_server() {
+    let signed_in = Arc::new(AtomicBool::new(false));
+    let checks = Arc::new(AtomicUsize::new(0));
+    let (claims, count) = (Arc::clone(&signed_in), Arc::clone(&checks));
+    let elapsed = Arc::new(AtomicUsize::new(0));
+    let registry = registry_at(
+        &[],
+        vec![managed_github(Arc::new(move |context| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(claims.load(Ordering::SeqCst).then(|| github_info(&context)))
+        }))],
+        silent(),
+        Arc::clone(&elapsed),
+    );
+    assert_eq!(resolve_unknown(&registry, "a").await, "unknown");
+    signed_in.store(true, Ordering::SeqCst);
+    elapsed.fetch_add(59, Ordering::SeqCst);
+    assert_eq!(resolve_unknown(&registry, "a").await, "unknown");
+    elapsed.fetch_add(1, Ordering::SeqCst);
+    assert_eq!(resolve_unknown(&registry, "a").await, "github");
+    assert_eq!(checks.load(Ordering::SeqCst), 2);
+
+    // A server that was claimed is not asked about again for an hour.
+    elapsed.fetch_add(60 * 60 - 1, Ordering::SeqCst);
+    assert_eq!(resolve_unknown(&registry, "b").await, "github");
+    assert_eq!(checks.load(Ordering::SeqCst), 2);
+    elapsed.fetch_add(1, Ordering::SeqCst);
+    assert_eq!(resolve_unknown(&registry, "b").await, "github");
+    assert_eq!(checks.load(Ordering::SeqCst), 3);
 }
 
 #[tokio::test]
