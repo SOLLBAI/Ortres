@@ -162,6 +162,22 @@ impl OwnedTables {
         Some(reader.clone())
     }
 
+    /// Connections of its own for a service that writes tables of this process, asked for by
+    /// Node. Fails with `OrtresdDefer` when the database is Node's to write.
+    pub async fn connect(&self) -> Result<SqlClient, Failure> {
+        self.ensure_owned(Caller::Node).await?;
+        let location = self.location(Caller::Node).await?;
+        tokio::task::spawn_blocking(move || {
+            let open = |error: OpenError| defect(&error.to_string());
+            let writer = WritableDatabase::open(&location.path, location.migration_head);
+            let reader = Database::open(&location.path, location.migration_head);
+            Ok(SqlClient::new(writer.map_err(open)?.into_connection())
+                .with_reader(reader.map_err(open)?.into_connection()))
+        })
+        .await
+        .map_err(|join| defect(&join.to_string()))?
+    }
+
     /// Fails with `OrtresdDefer` unless these tables are ortresd's.
     pub async fn ensure_owned(&self, caller: Caller) -> Result<(), Failure> {
         self.with_owner(caller, |_| Ok(())).await

@@ -110,6 +110,17 @@ impl Drop for Reservation {
     }
 }
 
+/// The pause before a record that found the database busy is written again.
+const WRITE_AGAIN: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Whether another connection held the database past the busy timeout.
+fn is_busy(cause: &rusqlite::Error) -> bool {
+    matches!(
+        cause.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
 pub(super) fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
     panic
         .downcast_ref::<&str>()
@@ -239,12 +250,13 @@ impl Inner {
             Err(_) => task.clone(),
         };
         let next = self.next_run_after_run(&source, Some(started_at), now);
-        let released = self
-            .services
-            .sql
-            .run(|connection| {
-                connection.execute(
-                    "UPDATE scheduled_tasks
+        let released = loop {
+            let written = self
+                .services
+                .sql
+                .run(|connection| {
+                    connection.execute(
+                        "UPDATE scheduled_tasks
           SET last_run_status = 'failed',
               last_run_error = ?1,
               next_run_at = ?2,
@@ -254,10 +266,17 @@ impl Inner {
                 WHERE delivery_id = ?4 AND state = 'running'
               ) THEN 0 ELSE 1 END
           WHERE task_id = ?5 AND last_run_status = 'running'",
-                    params![message, next, format_iso(now), pending_delivery_id, task.id],
-                )
-            })
-            .await;
+                        params![message, next, format_iso(now), pending_delivery_id, task.id],
+                    )
+                })
+                .await;
+            match written {
+                Err(cause) if is_busy(&cause) && self.is_open() => {
+                    tokio::time::sleep(WRITE_AGAIN).await;
+                }
+                written => break written,
+            }
+        };
         match released {
             Ok(_) => self.notify_changed(),
             Err(cause) => tracing::warn!(
@@ -602,90 +621,95 @@ impl Inner {
             ScheduledTaskError::new(message).task(&task.id).cause(cause)
         };
         let sql = &self.services.sql;
-        let transaction = async {
-            let current = sql
-                .run(|connection| store::get_rows(connection, &task.id))
-                .await?
-                .first()
-                .map(|row| store::decode_row(row, origin.as_deref()))
-                .transpose()
-                .map_err(Recording::Decode)?;
-            let source = current.clone().unwrap_or_else(|| task.clone());
-            let from = match source.schedule {
-                // A manual run that starts before a one-time run must not use it up.
-                ScheduledTaskSchedule::Once { .. } => started_at,
-                _ => completed_at,
-            };
-            let completed = ScheduledTask {
-                updated_at: format_iso(completed_at).unwrap_or_default(),
-                last_run_at: Some(started_iso.clone()),
-                next_run_at: self.next_run_at(source.enabled, &source.schedule, from),
-                last_run_status: status,
-                last_run_error: error.map(str::to_owned),
-                run_count: source.run_count + 1,
-                ..source
-            };
-            let Some(current) = current else {
-                return Ok((completed, false));
-            };
-            let written = sql
-                .run(|connection| {
-                    if let Some(webhook) = webhook {
-                        let pending = connection
-                            .prepare(
-                                "SELECT 1 FROM scheduled_task_webhook_pending WHERE delivery_id = ?1",
-                            )?
-                            .exists(params![webhook.delivery_id])?;
-                        if pending {
-                            let state = if status == RunStatus::Succeeded {
-                                "completed"
-                            } else {
-                                "failed"
-                            };
-                            let counted = connection.execute(
-                                "UPDATE scheduled_task_webhook_pending SET state = ?1
-                WHERE delivery_id = ?2 AND state NOT IN ('completed', 'failed')",
-                                params![state, webhook.delivery_id],
-                            )?;
-                            if counted == 0 {
-                                return Ok(false);
+        loop {
+            let transaction = async {
+                let current = sql
+                    .run(|connection| store::get_rows(connection, &task.id))
+                    .await?
+                    .first()
+                    .map(|row| store::decode_row(row, origin.as_deref()))
+                    .transpose()
+                    .map_err(Recording::Decode)?;
+                let source = current.clone().unwrap_or_else(|| task.clone());
+                let from = match source.schedule {
+                    // A manual run that starts before a one-time run must not use it up.
+                    ScheduledTaskSchedule::Once { .. } => started_at,
+                    _ => completed_at,
+                };
+                let completed = ScheduledTask {
+                    updated_at: format_iso(completed_at).unwrap_or_default(),
+                    last_run_at: Some(started_iso.clone()),
+                    next_run_at: self.next_run_at(source.enabled, &source.schedule, from),
+                    last_run_status: status,
+                    last_run_error: error.map(str::to_owned),
+                    run_count: source.run_count + 1,
+                    ..source
+                };
+                let Some(current) = current else {
+                    return Ok((completed, false));
+                };
+                let written = sql
+                    .run(|connection| {
+                        if let Some(webhook) = webhook {
+                            let pending = connection
+                                .prepare(
+                                    "SELECT 1 FROM scheduled_task_webhook_pending WHERE delivery_id = ?1",
+                                )?
+                                .exists(params![webhook.delivery_id])?;
+                            if pending {
+                                let state = if status == RunStatus::Succeeded {
+                                    "completed"
+                                } else {
+                                    "failed"
+                                };
+                                let counted = connection.execute(
+                                    "UPDATE scheduled_task_webhook_pending SET state = ?1
+                    WHERE delivery_id = ?2 AND state NOT IN ('completed', 'failed')",
+                                    params![state, webhook.delivery_id],
+                                )?;
+                                if counted == 0 {
+                                    return Ok(false);
+                                }
                             }
                         }
-                    }
-                    // `started_at` in the guard keeps this off a row this run did not mark: a
-                    // task deleted mid-run and recreated under the same id is not stamped.
-                    connection
-                        .execute(
-                            "UPDATE scheduled_tasks
-        SET updated_at = ?1,
-            next_run_at = ?2,
-            last_run_status = ?3,
-            last_run_error = ?4,
-            run_count = run_count + 1
-        WHERE task_id = ?5
-          AND last_run_status = 'running'
-          AND last_run_at = ?6",
-                            params![
-                                completed.updated_at,
-                                completed.next_run_at,
-                                status.as_str(),
-                                error,
-                                task.id,
-                                started_iso
-                            ],
-                        )
-                        .map(|rows| rows > 0)
-                })
-                .await?;
-            // A row recreated mid-run is not this run's, so report what is stored.
-            Ok((if written { completed } else { current }, written))
-        };
-        sql.with_transaction(transaction)
-            .await
-            .map_err(|error| match error {
-                Recording::Decode(error) => error,
-                Recording::Sql(cause) => failed(cause),
-            })
+                        // `started_at` in the guard keeps this off a row this run did not mark: a
+                        // task deleted mid-run and recreated under the same id is not stamped.
+                        connection
+                            .execute(
+                                "UPDATE scheduled_tasks
+            SET updated_at = ?1,
+                next_run_at = ?2,
+                last_run_status = ?3,
+                last_run_error = ?4,
+                run_count = run_count + 1
+            WHERE task_id = ?5
+              AND last_run_status = 'running'
+              AND last_run_at = ?6",
+                                params![
+                                    completed.updated_at,
+                                    completed.next_run_at,
+                                    status.as_str(),
+                                    error,
+                                    task.id,
+                                    started_iso
+                                ],
+                            )
+                            .map(|rows| rows > 0)
+                    })
+                    .await?;
+                // A row recreated mid-run is not this run's, so report what is stored.
+                Ok((if written { completed } else { current }, written))
+            };
+            match sql.with_transaction(transaction).await {
+                Ok(recorded) => return Ok(recorded),
+                // Left unrecorded the task would read as running until a restart.
+                Err(Recording::Sql(cause)) if is_busy(&cause) && self.is_open() => {
+                    tokio::time::sleep(WRITE_AGAIN).await;
+                }
+                Err(Recording::Decode(error)) => return Err(error),
+                Err(Recording::Sql(cause)) => return Err(failed(cause)),
+            }
+        }
     }
 
     /// The part of `runTask` that runs while the task is reserved.
@@ -1001,6 +1025,11 @@ impl Inner {
             self.notify_changed();
         }
         Ok(())
+    }
+
+    /// Whether the service still takes work, so that a retry is worth another try.
+    fn is_open(&self) -> bool {
+        self.scope.upgrade().is_some_and(|scope| !scope.is_closed())
     }
 
     /// `runDueTasks`.
