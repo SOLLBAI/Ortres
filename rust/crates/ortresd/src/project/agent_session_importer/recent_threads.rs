@@ -6,6 +6,7 @@ use std::fmt;
 
 use futures::StreamExt;
 use ortres_orchestration::dispatch_mode_limit::{RuntimeMode, is_runtime_mode_above};
+use ortres_orchestration::event_sink::EventSinkWriteError;
 use ortres_orchestration::event_sink::write_effect::{
     NativeThreadRef, UnlessNativeThreadOwned, WriteWithEffectsInput,
 };
@@ -16,6 +17,7 @@ use ortres_shared::js_text::js_trim;
 use ortres_shared::project_settings::resolve_project_settings;
 use ortres_shared::server_settings::{DEFAULT_MODEL, default_model_by_provider};
 use ortres_store::control_reads::ControlReadError;
+use ortres_store::errors::describe_sql_cause;
 use ortres_store::provider_session_runtime::{
     self, AgentSessionImportSource, OnConflict, ProviderSessionRuntime,
     ProviderSessionRuntimeUpsertOptions, RecordImportedTranscriptInput,
@@ -162,6 +164,13 @@ fn scan_error<E: Into<BoxError>>(operation: ScanOperation) -> impl Fn(E) -> Agen
     }
 }
 
+/// What SQLite said under a failed write, which itself only counts its events. The rest of the cause
+/// stays out of the log: it can quote a message.
+pub(super) fn failed_statement(cause: &BoxError) -> Option<String> {
+    let write = cause.downcast_ref::<EventSinkWriteError>()?;
+    describe_sql_cause(write.cause.as_ref()?)
+}
+
 fn is_missing_thread(error: &OrchestratorError) -> bool {
     let cause = error
         .cause()
@@ -298,6 +307,7 @@ impl AgentSessionImporter {
                         provider = thread.source,
                         session_id = thread.provider_session_id,
                         cause = %cause,
+                        detail = failed_statement(&cause),
                         "Could not import an agent session"
                     );
                     result.skipped_count += 1;

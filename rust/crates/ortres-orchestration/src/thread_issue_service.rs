@@ -336,7 +336,9 @@ mod tests {
     }
 
     /// The threads that the stored projection links to the key.
-    impl LinkedIssueThreads for &World {
+    struct Stored<'a>(&'a World);
+
+    impl LinkedIssueThreads for Stored<'_> {
         type Error = String;
 
         async fn list_linked_issue_threads(&self, key: &ThreadIssueKey) -> Result<Value, String> {
@@ -354,7 +356,7 @@ mod tests {
                 key.scope.trim(),
                 key.key.trim(),
             );
-            Ok(json!({ "threads": self.rows(&query).await }))
+            Ok(json!({ "threads": self.0.rows(&query).await }))
         }
     }
 
@@ -364,7 +366,8 @@ mod tests {
         for thread in ["a", "b"] {
             world.dispatch(&create(thread, json!({}))).await.unwrap();
         }
-        let service = ThreadIssueService::new(&world.orchestrator, &world, || "uuid".into());
+        let service =
+            ThreadIssueService::new(&world.orchestrator, Stored(&world), || "uuid".into());
         let spelled = |host: &str, number: &str| ThreadIssueKey {
             host: host.into(),
             key: number.into(),

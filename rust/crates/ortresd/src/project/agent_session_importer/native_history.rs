@@ -1,5 +1,6 @@
 //! `importNativeHistory`.
 
+use std::collections::HashSet;
 use std::error::Error;
 use std::fmt;
 use std::time::Duration;
@@ -64,10 +65,12 @@ pub fn is_native_history_pending(history_origin: Option<&str>, has_run: bool) ->
 
 /// The messages of a snapshot that are worth keeping.
 fn history_messages(snapshot: &ProviderAdapterV2ThreadSnapshot) -> Vec<HistoryMessage> {
-    let reasoning_ids = snapshot
+    let reasoning_ids: HashSet<&str> = snapshot
         .reasoning_message_ids
-        .as_deref()
-        .unwrap_or_default();
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
     let messages = snapshot.messages.iter().filter_map(|message| {
         let text = message["text"].as_str().unwrap_or_default();
         let role = match message["role"].as_str() {
@@ -78,7 +81,8 @@ fn history_messages(snapshot: &ProviderAdapterV2ThreadSnapshot) -> Vec<HistoryMe
         if js_trim(text).is_empty() {
             return None;
         }
-        let is_reasoning = reasoning_ids.iter().any(|id| message["id"] == id.as_str());
+        let id = message["id"].as_str();
+        let is_reasoning = id.is_some_and(|id| reasoning_ids.contains(id));
         Some(HistoryMessage {
             role: if is_reasoning {
                 HistoryRole::Reasoning
@@ -151,7 +155,8 @@ impl AgentSessionImporter {
         Ok(pending.then_some(records))
     }
 
-    /// Opens the session only to read it: it is closed again before this returns.
+    /// Opens the session only to read it, and closes it before this returns. A runtime without a
+    /// `close` ends once it is dropped, which can be later.
     async fn read_native_thread(
         &self,
         input: ProviderAdapterV2OpenSessionInput,
