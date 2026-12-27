@@ -930,6 +930,46 @@ INSERT INTO orchestration_v2_projection_checkpoints VALUES ('k1','t1','s-repo',N
         );
     }
 
+    /// The cases of `orchestration.getTurnDiff/`, recorded from a running Node server.
+    #[tokio::test]
+    async fn answers_like_node_for_every_recorded_case() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = scenario_root(dir.path());
+        let connection = projection_database(&tracked_scenario(&root));
+        let cases: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../fixtures/golden/orchestration.getTurnDiff/cases.json"
+        ))
+        .expect("cases");
+        let node = include_str!("../../../fixtures/golden/orchestration.getTurnDiff/node.ndjson");
+        let expected: Vec<Value> = node
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("golden line"))
+            .collect();
+        assert_eq!(cases.len(), expected.len());
+        let escaped_root = serde_json::to_string(&root).expect("root");
+        let escaped_root = &escaped_root[1..escaped_root.len() - 1];
+        for (case, expected) in cases.iter().zip(expected) {
+            let payload = &case["payload"];
+            let request = if case["method"] == "orchestration.getFullThreadDiff" {
+                assert!(is_valid_full_thread_diff_input(payload));
+                Request::full_thread(payload)
+            } else {
+                assert!(is_valid_turn_diff_input(payload));
+                Request::turn(payload)
+            }
+            .expect("request");
+            let exit = match answer_for(&connection, &request).await.expect("answered") {
+                Ok(value) => json!({ "ok": value }),
+                Err(error) => {
+                    json!({ "err": { "_id": "Cause", "reasons": [{ "_tag": "Fail", "error": error }] } })
+                }
+            };
+            let text = exit.to_string().replace(escaped_root, "<root>");
+            let actual: Value = serde_json::from_str(&text).expect("json");
+            assert_eq!(actual, expected["exit"], "{}", case["name"]);
+        }
+    }
+
     /// Builds the tracked scenario in `ORTRES_TRACKED_RECORD_DIR` and writes `projection.json`
     /// for `record.mts`.
     #[test]

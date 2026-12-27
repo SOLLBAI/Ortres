@@ -1,0 +1,11 @@
+[
+  {
+    "name": "probe",
+    "method": "server.probe",
+    "payload": {}
+  },
+  {
+    "name": "probe without a payload",
+    "method": "server.probe"
+  }
+]
