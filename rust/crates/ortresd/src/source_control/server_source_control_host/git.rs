@@ -14,7 +14,9 @@ use tokio::sync::OwnedMutexGuard;
 
 use crate::forge::source_control_core::shared_definition::http_url::SourceControlDefinitionRegistry;
 use crate::git_command_error::{context_error, exit_error, option_like_ref_error, plain_error};
-use crate::git_execute::{GitFailure, GitResult, GitRun, execute_git, retry_while_config_locked};
+use crate::git_execute::{
+    DEFAULT_TIMEOUT, GitFailure, GitResult, GitRun, execute_git, retry_while_config_locked,
+};
 use crate::git_failure_detail::fetch_failure_detail;
 use crate::git_switch_ref::is_option_like_ref_name;
 use crate::git_worktree_run::ConfigLock;
@@ -58,6 +60,13 @@ impl ConfigLock for RepositoryLock<'_> {
     async fn release(&self, guard: Self::Guard) {
         drop(guard);
     }
+}
+
+/// What `refreshCheckedOutBranch` answers, without the head commit no caller here reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RefreshedBranch {
+    pub moved: bool,
+    pub on_target: bool,
 }
 
 pub struct HostGit {
@@ -217,7 +226,15 @@ impl HostGit {
         }
     }
 
-    async fn run(&self, run: GitRun<'_>) -> Result<GitResult, Value> {
+    pub(crate) fn executable(&self) -> &str {
+        &self.git
+    }
+
+    pub(crate) fn config_lock<'a>(&'a self, cwd: &'a str) -> impl ConfigLock + 'a {
+        RepositoryLock { host: self, cwd }
+    }
+
+    pub(crate) async fn run(&self, run: GitRun<'_>) -> Result<GitResult, Value> {
         execute_git(&self.git, &run)
             .await
             .map_err(|cause| failure(cause, run.operation, run.cwd, &run.args))
@@ -305,6 +322,123 @@ impl HostGit {
             )
             .await?;
         Ok(js_trim(&stdout).to_string())
+    }
+
+    /// `runGit` with a `fallbackErrorDetail`.
+    async fn checked(
+        &self,
+        operation: &str,
+        cwd: &str,
+        args: &[&str],
+        timeout: Option<Duration>,
+        fallback: &str,
+    ) -> Result<(), Value> {
+        let mut run = GitRun::new(operation, cwd, strings(args));
+        run.timeout = timeout;
+        run.fallback_error_detail = Some(fallback);
+        self.run(run).await.map(|_| ())
+    }
+
+    pub async fn fetch_ref_into_branch(
+        &self,
+        cwd: &str,
+        git_ref: &str,
+        branch: &str,
+    ) -> Result<(), Value> {
+        let remote = self.resolve_primary_remote_name(cwd).await?;
+        let refspec = format!("+{git_ref}:refs/heads/{branch}");
+        self.checked(
+            "GitVcsDriver.fetchRefIntoBranch",
+            cwd,
+            &["fetch", "--quiet", "--no-tags", "--", &remote, &refspec],
+            Some(DEFAULT_TIMEOUT),
+            "git fetch ref into branch failed",
+        )
+        .await
+    }
+
+    /// Without a destination the ref lands in the worktree's `FETCH_HEAD`, so it can be read while
+    /// its branch is checked out somewhere.
+    pub async fn fetch_ref_commit(&self, cwd: &str, git_ref: &str) -> Result<String, Value> {
+        let remote = self.resolve_primary_remote_name(cwd).await?;
+        self.checked(
+            "GitVcsDriver.fetchRefCommit",
+            cwd,
+            &["fetch", "--quiet", "--no-tags", "--", &remote, git_ref],
+            Some(DEFAULT_TIMEOUT),
+            "git fetch ref failed",
+        )
+        .await?;
+        self.resolve_commit(cwd, "FETCH_HEAD").await
+    }
+
+    /// `refreshCheckedOutBranch`: moves a clean checkout to `target`, and resets it only where its
+    /// head is `reset_when_head`.
+    pub async fn refresh_checked_out_branch(
+        &self,
+        cwd: &str,
+        target: &str,
+        reset_when_head: Option<&str>,
+    ) -> Result<RefreshedBranch, Value> {
+        let unmoved = |on_target| RefreshedBranch {
+            moved: false,
+            on_target,
+        };
+        let head = self.resolve_commit(cwd, "HEAD").await?;
+        if head == target {
+            return Ok(unmoved(true));
+        }
+        let changes = self
+            .stdout(
+                "GitVcsDriver.refreshCheckedOutBranch.status",
+                cwd,
+                &["status", "--porcelain"],
+                false,
+            )
+            .await?;
+        if !js_trim(&changes).is_empty() {
+            return Ok(unmoved(false));
+        }
+        let mut ancestor = GitRun::new(
+            "GitVcsDriver.refreshCheckedOutBranch.isAncestor",
+            cwd,
+            strings(&["merge-base", "--is-ancestor", &head, target]),
+        );
+        ancestor.allow_non_zero_exit = true;
+        let is_ancestor = self.run(ancestor).await?.exit_code == Some(0);
+        if !is_ancestor && Some(head.as_str()) != reset_when_head {
+            return Ok(unmoved(false));
+        }
+        if !is_ancestor {
+            // A rewritten head leaves no other way back to the commit reset away from.
+            self.checked(
+                "GitVcsDriver.refreshCheckedOutBranch.keepPrevious",
+                cwd,
+                &["update-ref", "refs/t3code/pre-refresh", &head],
+                Some(DEFAULT_TIMEOUT),
+                "git failed to record the previous checkout commit",
+            )
+            .await?;
+        }
+        // `reset --merge` refuses a tracked edit made since the check above. No timeout: a killed
+        // checkout leaves a half-written tree.
+        let move_args = if is_ancestor {
+            ["merge", "--ff-only", target]
+        } else {
+            ["reset", "--merge", target]
+        };
+        self.checked(
+            "GitVcsDriver.refreshCheckedOutBranch.move",
+            cwd,
+            &move_args,
+            None,
+            "git failed to move the checkout onto the pull request head",
+        )
+        .await?;
+        Ok(RefreshedBranch {
+            moved: true,
+            on_target: true,
+        })
     }
 
     pub async fn read_config_value(&self, cwd: &str, key: &str) -> Result<Option<String>, Value> {

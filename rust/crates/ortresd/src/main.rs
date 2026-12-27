@@ -153,6 +153,8 @@ pub(crate) use ortres_forge::git_command_error;
 pub(crate) use ortres_forge::git_execute;
 pub(crate) use ortres_forge::git_failure_detail;
 pub(crate) use ortres_forge::git_failure_reason;
+#[path = "git/git_prepare_pull_request_thread.rs"]
+mod git_prepare_pull_request_thread;
 mod git_pull;
 mod git_pull_run;
 mod git_ref_run;
