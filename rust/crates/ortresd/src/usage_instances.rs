@@ -672,7 +672,7 @@ fn may_resolve_executable(
 
 /// The `NodeCall` tag of `OrtresdUsagePlan.makeHandlers` (apps/server/src/ortresd).
 const USAGE_SUMMARY_PLAN: &str = "usageSummaryPlan";
-/// The plan only checks Node's caches and reads its registries.
+/// The plan only reads Node's registries.
 const PLAN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// What a `server.getUsageSummary` answer reads besides its payload.
@@ -681,6 +681,7 @@ pub struct SummarySources {
     pub files: std::sync::Arc<ortres_fs::metadata::MetadataHost>,
     pub db: std::sync::Arc<crate::db::Store>,
     pub node: std::sync::Arc<crate::node_calls::NodeCalls>,
+    pub state: std::sync::Arc<crate::usage_state::UsageState>,
 }
 
 /// Everything read off the host before Node is asked.
@@ -717,11 +718,6 @@ fn prepare(sources: &SummarySources) -> Option<Prepared> {
     })
 }
 
-/// A non-blank `ORTRES_DESKTOP_HOST_SCOPE` (the desktop always sets it) goes to Node.
-fn hands_back_for_host_scope(scope: Option<&str>) -> bool {
-    scope.is_some_and(|scope| !scope.trim().is_empty())
-}
-
 fn now_millis() -> Option<f64> {
     let since = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -729,10 +725,71 @@ fn now_millis() -> Option<f64> {
     Some(since.as_millis() as f64)
 }
 
-/// `server.getUsageSummary` for a payload `usage_summary::window_error` does not reject, as a
-/// cold `UsageService` answers it. Node is asked last, through `usageSummaryPlan`, for the local
-/// models and whether its usage service is cold; a warm one (a scan cache loaded, saved or being
-/// filled) answers from what it saved, which this port does not read. `None` hands back.
+/// `Date.now() - usageHistoryRetentionDays`, or 0 to keep everything.
+fn retention_cutoff(settings: &Value, now_ms: f64) -> Option<f64> {
+    match settings.get("usageHistoryRetentionDays") {
+        Some(Value::String(text)) if text == "unlimited" => Some(0.0),
+        days => {
+            let days = match days {
+                None => 92.0,
+                Some(days) => days.as_f64()?,
+            };
+            Some((now_ms - days * 24.0 * 60.0 * 60.0 * 1000.0).max(0.0))
+        }
+    }
+}
+
+/// The summary and, when retention still is what it was scanned with, the cutoff to prune at.
+fn scan(
+    payload: &Value,
+    sources: &SummarySources,
+    prepared: &Prepared,
+    local_models: &std::collections::HashSet<String>,
+    started: std::time::Instant,
+) -> Option<(Value, Option<f64>)> {
+    let history = sources.db.open_separate();
+    let state_dir = sources.files.server.state_dir.to_str()?;
+    let cutoff = retention_cutoff(&prepared.settings, now_millis()?)?;
+    let parts = crate::usage_service::scan_summary(
+        &crate::usage_service::UsageScan {
+            payload,
+            settings: &prepared.settings,
+            instances: &prepared.instances,
+            desktop_host_scope: prepared.desktop_host_scope.as_deref(),
+            home_directory: &sources.files.home,
+            host_id: &prepared.host_id,
+            local_models,
+            state_dir,
+            codex_history: history.as_ref().map(ortres_db::Database::connection),
+            state: &sources.state,
+            retention_cutoff_ms: cutoff,
+        },
+        &crate::usage_service::HostReads::default(),
+    )?;
+    let read_at = crate::iso::format(now_millis()?)?;
+    let duration = u64::try_from(started.elapsed().as_millis()).ok()?;
+    let summary = crate::usage_service::summary_json(
+        payload,
+        parts.buckets,
+        parts.sources,
+        parts.pricing,
+        &read_at,
+        duration,
+    )?;
+    let current = crate::server_settings::get_settings(
+        &sources.settings.path,
+        sources.settings.managed_policy,
+        crate::server_settings::SettingsClient::default(),
+    );
+    let unchanged = current.is_some_and(|current| {
+        current.get("usageHistoryRetentionDays")
+            == prepared.settings.get("usageHistoryRetentionDays")
+    });
+    Some((summary, unchanged.then_some(cutoff)))
+}
+
+/// `server.getUsageSummary` for a payload `usage_summary::window_error` does not reject. Node is
+/// asked through `usageSummaryPlan` for the local models its registries know. `None` hands back.
 pub async fn answer(payload: Value, sources: SummarySources) -> Option<Value> {
     let started = std::time::Instant::now();
     let sources = std::sync::Arc::new(sources);
@@ -742,55 +799,33 @@ pub async fn answer(payload: Value, sources: SummarySources) -> Option<Value> {
             .await
             .ok()??
     };
-    // `scanSummary` hands a desktop host scope to Node (`usage_service::scan_summary`); check it
-    // before `usageSummaryPlan`, which may start a cold scan in Node for nothing.
-    if hands_back_for_host_scope(prepared.desktop_host_scope.as_deref()) {
-        return None;
-    }
     let plan = sources
         .node
         .call(USAGE_SUMMARY_PLAN, payload.clone(), PLAN_TIMEOUT)
         .await
         .ok()?;
-    if plan.get("cold") != Some(&Value::Bool(true)) {
-        return None;
-    }
     let local_models = plan
         .get("localModels")?
         .as_array()?
         .iter()
         .map(|model| model.as_str().map(str::to_string))
         .collect::<Option<std::collections::HashSet<String>>>()?;
+    let (answered, answer) = tokio::sync::oneshot::channel();
+    // Not cancelled with the request: a finished scan warms the cache and saves it, after the
+    // answer has left.
     tokio::task::spawn_blocking(move || {
-        let history = sources.db.open_separate();
-        let state_dir = sources.files.server.state_dir.to_str()?;
-        let parts = crate::usage_service::scan_summary(
-            &crate::usage_service::UsageScan {
-                payload: &payload,
-                settings: &prepared.settings,
-                instances: &prepared.instances,
-                desktop_host_scope: prepared.desktop_host_scope.as_deref(),
-                home_directory: &sources.files.home,
-                host_id: &prepared.host_id,
-                local_models: &local_models,
-                state_dir,
-                codex_history: history.as_ref().map(ortres_db::Database::connection),
-            },
-            &crate::usage_service::HostReads::default(),
-        )?;
-        let read_at = crate::iso::format(now_millis()?)?;
-        let duration = u64::try_from(started.elapsed().as_millis()).ok()?;
-        crate::usage_service::summary_json(
-            &payload,
-            parts.buckets,
-            parts.sources,
-            parts.pricing,
-            &read_at,
-            duration,
-        )
-    })
-    .await
-    .ok()?
+        let Some((summary, cutoff)) = scan(&payload, &sources, &prepared, &local_models, started)
+        else {
+            return;
+        };
+        let state_dir = &sources.files.server.state_dir;
+        if let Some(cutoff) = cutoff {
+            sources.state.saved(state_dir).prune(cutoff);
+        }
+        let _ = answered.send(summary);
+        sources.state.persist(state_dir);
+    });
+    answer.await.ok()
 }
 
 #[cfg(test)]
@@ -798,14 +833,6 @@ pub async fn answer(payload: Value, sources: SummarySources) -> Option<Value> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_desktop_host_scope_hands_back_before_node_is_asked() {
-        // The desktop always sets ORTRES_DESKTOP_HOST_SCOPE; Node's usageSummaryPlan may start a
-        // cold scan, so the scope is checked first.
-        assert!(hands_back_for_host_scope(Some("desktop-host")));
-        assert!(!hands_back_for_host_scope(Some("  ")));
-        assert!(!hands_back_for_host_scope(None));
-    }
     use serde_json::json;
 
     fn host_with<'a>(
