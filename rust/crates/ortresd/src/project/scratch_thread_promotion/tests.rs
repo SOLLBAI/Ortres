@@ -5,7 +5,7 @@
 use std::sync::Mutex;
 
 use ortres_orchestration::orchestrator::{OrchestratorError, OrchestratorV2DispatchResult};
-use ortres_orchestration::thread_management_inputs::ThreadDispatchError;
+use ortres_orchestration::thread_management_service::ThreadManagementFailure;
 use ortres_store::thread_records::records::ThreadRecords;
 use pretty_assertions::assert_eq;
 use tokio::sync::Notify;
@@ -128,7 +128,7 @@ impl ThreadDispatch for Threads {
     fn dispatch<'a>(
         &'a self,
         command: &'a Value,
-    ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, ThreadDispatchError>> {
+    ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, ThreadManagementFailure>> {
         Box::pin(async move {
             assert_eq!(command["type"], "thread.project.adopt-folder");
             let thread_id = command["threadId"].as_str().unwrap();

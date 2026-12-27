@@ -34,7 +34,8 @@ use crate::orchestrator::OrchestratorError;
 use crate::provider_session_manager::ProviderSessionClock;
 use crate::run_execution_service::RunExecutionServerSettings;
 use crate::sql_client::SqlClient;
-use crate::thread_management_inputs::{ThreadDispatch, ThreadDispatchError, ThreadRecordReads};
+use crate::thread_management_inputs::{ThreadDispatch, ThreadRecordReads};
+use crate::thread_management_service::ThreadManagementFailure;
 
 const MAX_FAILURE_MESSAGE_LENGTH: usize = 300;
 
@@ -235,7 +236,7 @@ impl ThreadTitleRegenerationService {
         request_id: &str,
         kind: &TitleRegenerationKind,
         outcome: Outcome,
-    ) -> Result<(), ThreadDispatchError> {
+    ) -> Result<(), ThreadManagementFailure> {
         let (status, title, message) = match outcome {
             Outcome::Renamed(title) => ("renamed", Some(title), None),
             Outcome::Unchanged => ("unchanged", None, None),
@@ -447,7 +448,7 @@ impl ThreadTitleRegenerationService {
         thread_id: &str,
         request_id: &str,
         kind: &TitleRegenerationKind,
-    ) -> Result<(), ThreadDispatchError> {
+    ) -> Result<(), ThreadManagementFailure> {
         // `Schedule.exponential("2 seconds")`, twice, and only for a first title.
         let delays: &[u64] = match kind {
             TitleRegenerationKind::Initial { .. } => &[2, 4],

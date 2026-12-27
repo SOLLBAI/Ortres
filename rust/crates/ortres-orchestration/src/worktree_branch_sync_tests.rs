@@ -11,7 +11,7 @@ use tokio::sync::Notify;
 
 use super::*;
 use crate::orchestrator::OrchestratorV2DispatchResult;
-use crate::thread_management_inputs::ThreadDispatchError;
+use crate::thread_management_service::ThreadManagementFailure;
 
 #[derive(Default)]
 struct World {
@@ -84,7 +84,7 @@ impl ThreadDispatch for World {
     fn dispatch<'a>(
         &'a self,
         command: &'a Value,
-    ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, ThreadDispatchError>> {
+    ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, ThreadManagementFailure>> {
         Box::pin(async move {
             assert_eq!(command["type"], "thread.metadata.update");
             let thread_id = command["threadId"].as_str().unwrap();

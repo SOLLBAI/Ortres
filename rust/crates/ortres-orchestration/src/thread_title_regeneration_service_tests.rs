@@ -29,7 +29,7 @@ impl ThreadDispatch for Threads {
     fn dispatch<'a>(
         &'a self,
         command: &'a Value,
-    ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, ThreadDispatchError>> {
+    ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, ThreadManagementFailure>> {
         Box::pin(async move { Ok(self.0.dispatch(command).await?) })
     }
 }

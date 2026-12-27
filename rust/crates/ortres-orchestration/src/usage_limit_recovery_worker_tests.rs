@@ -9,7 +9,7 @@ use tokio::sync::Notify;
 use super::*;
 use crate::orchestrator::OrchestratorV2DispatchResult;
 use crate::provider_commit_batch::BoxError;
-use crate::thread_management_inputs::ThreadDispatchError;
+use crate::thread_management_service::ThreadManagementFailure;
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
 
@@ -114,14 +114,13 @@ impl ThreadDispatch for World {
     fn dispatch<'a>(
         &'a self,
         command: &'a Value,
-    ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, ThreadDispatchError>> {
+    ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, ThreadManagementFailure>> {
         Box::pin(async move {
             self.dispatched.lock().unwrap().push(command.clone());
             if self.fails(command["threadId"].as_str().unwrap()) {
-                return Err(ThreadDispatchError::Management {
-                    tag: "",
-                    error: "dispatch broke".into(),
-                });
+                return Err(ThreadManagementFailure::Defect(Arc::new(
+                    std::io::Error::other("dispatch broke"),
+                )));
             }
             Ok(OrchestratorV2DispatchResult {
                 sequence: 1,

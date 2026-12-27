@@ -4,13 +4,14 @@
 //! through the link and unlink commands the server's own surfaces (MCP) go through. A link
 //! records how the tracker named the issue when it was made; nothing refreshes it, and opening the
 //! issue reads its live state.
-//!
-//! `linkedThreads` is a read of the projection alone, which `ortresd` answers in
-//! `linked_threads`.
 
 use std::future::Future;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
+
+use crate::orchestrator::prelude::{list, thread_issue_keys_equal};
+use crate::orchestrator::{OrchestratorError, OrchestratorV2};
 
 /// The orchestrator the service links through.
 pub trait ThreadIssueOrchestrator {
@@ -24,6 +25,31 @@ pub trait ThreadIssueOrchestrator {
     fn dispatch(&self, command: Value) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
+impl ThreadIssueOrchestrator for Arc<OrchestratorV2> {
+    type Error = OrchestratorError;
+
+    async fn get_thread_shell(&self, thread_id: &str) -> Result<Option<Value>, OrchestratorError> {
+        OrchestratorV2::get_thread_shell(self, thread_id).await
+    }
+
+    async fn dispatch(&self, command: Value) -> Result<(), OrchestratorError> {
+        OrchestratorV2::dispatch(self, &command).await.map(drop)
+    }
+}
+
+/// `listLinkedIssueThreads` of `apps/server/src/issue/linkedThreads.ts`, a read of the projection
+/// alone.
+pub trait LinkedIssueThreads {
+    /// `IssueOperationError`.
+    type Error;
+
+    /// `IssueLinkedThreadsResult`. The parts of `key` may have spaces around them.
+    fn list_linked_issue_threads(
+        &self,
+        key: &ThreadIssueKey,
+    ) -> impl Future<Output = Result<Value, Self::Error>> + Send;
+}
+
 /// `ThreadIssueKey`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadIssueKey {
@@ -31,6 +57,17 @@ pub struct ThreadIssueKey {
     pub host: String,
     pub scope: String,
     pub key: String,
+}
+
+impl ThreadIssueKey {
+    fn to_value(&self) -> Value {
+        json!({
+            "tracker": self.tracker,
+            "host": self.host,
+            "scope": self.scope,
+            "key": self.key,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,27 +96,25 @@ pub struct LinkThreadIssueInput {
     pub source: ThreadIssueLinkSource,
 }
 
-/// Whether the shell's link `value` names `key`, as `threadIssueKeysEqual` compares.
-fn names(value: &Value, key: &ThreadIssueKey) -> bool {
-    let text = |name: &str| value.get(name).and_then(Value::as_str);
-    let same = |found: Option<&str>, wanted: &str| {
-        found.is_some_and(|found| found.trim().to_lowercase() == wanted.trim().to_lowercase())
-    };
-    text("tracker") == Some(key.tracker.as_str())
-        && same(text("host"), &key.host)
-        && same(text("scope"), &key.scope)
-        && text("key").map(str::trim) == Some(key.key.trim())
-}
-
-pub struct ThreadIssueService<O> {
+pub struct ThreadIssueService<O, L> {
     orchestrator: O,
+    linked_issue_threads: L,
     random_uuid: Box<dyn Fn() -> String + Send + Sync>,
 }
 
-impl<O: ThreadIssueOrchestrator + Sync> ThreadIssueService<O> {
-    pub fn new(orchestrator: O, random_uuid: impl Fn() -> String + Send + Sync + 'static) -> Self {
+impl<O, L> ThreadIssueService<O, L>
+where
+    O: ThreadIssueOrchestrator + Sync,
+    L: LinkedIssueThreads + Sync,
+{
+    pub fn new(
+        orchestrator: O,
+        linked_issue_threads: L,
+        random_uuid: impl Fn() -> String + Send + Sync + 'static,
+    ) -> Self {
         Self {
             orchestrator,
+            linked_issue_threads,
             random_uuid: Box::new(random_uuid),
         }
     }
@@ -93,11 +128,11 @@ impl<O: ThreadIssueOrchestrator + Sync> ThreadIssueService<O> {
 
     async fn is_linked(&self, thread_id: &str, key: &ThreadIssueKey) -> Result<bool, O::Error> {
         let thread = self.orchestrator.get_thread_shell(thread_id).await?;
-        Ok(thread
-            .as_ref()
-            .and_then(|thread| thread.get("issues"))
-            .and_then(Value::as_array)
-            .is_some_and(|issues| issues.iter().any(|link| names(link, key))))
+        let key = key.to_value();
+        Ok(thread.is_some_and(|thread| {
+            let mut issues = list(&thread, "issues").iter();
+            issues.any(|link| thread_issue_keys_equal(link, &key))
+        }))
     }
 
     /// Linking a linked issue is a no-op. Returns whether it was already linked.
@@ -142,34 +177,71 @@ impl<O: ThreadIssueOrchestrator + Sync> ThreadIssueService<O> {
             .await?;
         Ok(true)
     }
+
+    /// `linkedThreads`: every thread the issue is linked to, most recently active first.
+    pub async fn linked_threads(&self, key: &ThreadIssueKey) -> Result<Value, L::Error> {
+        self.linked_issue_threads
+            .list_linked_issue_threads(key)
+            .await
+    }
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
 
     use pretty_assertions::assert_eq;
 
     use super::*;
 
-    #[derive(Clone, Default)]
+    #[derive(Default)]
     struct Orchestrator {
-        shell: Option<Result<Value, String>>,
-        dispatched: Arc<Mutex<Vec<Value>>>,
+        shell: Option<Value>,
+        unreadable: bool,
+        dispatched: Mutex<Vec<Value>>,
     }
 
     impl ThreadIssueOrchestrator for Orchestrator {
-        type Error = String;
+        type Error = OrchestratorError;
 
-        async fn get_thread_shell(&self, _thread_id: &str) -> Result<Option<Value>, String> {
-            self.shell.clone().transpose()
+        async fn get_thread_shell(
+            &self,
+            thread_id: &str,
+        ) -> Result<Option<Value>, OrchestratorError> {
+            if self.unreadable {
+                return Err(OrchestratorError::Projection {
+                    thread_id: thread_id.to_owned(),
+                    cause: None,
+                });
+            }
+            Ok(self.shell.clone())
         }
 
-        async fn dispatch(&self, command: Value) -> Result<(), String> {
+        async fn dispatch(&self, command: Value) -> Result<(), OrchestratorError> {
             self.dispatched.lock().unwrap().push(command);
             Ok(())
         }
+    }
+
+    /// Answers with the key it was asked for, or fails.
+    struct LinkedThreads(Result<(), &'static str>);
+
+    impl LinkedIssueThreads for LinkedThreads {
+        type Error = &'static str;
+
+        async fn list_linked_issue_threads(
+            &self,
+            key: &ThreadIssueKey,
+        ) -> Result<Value, &'static str> {
+            self.0.map(|()| json!({ "threads": [{ "id": key.key }] }))
+        }
+    }
+
+    type Service = ThreadIssueService<Orchestrator, LinkedThreads>;
+
+    fn service(orchestrator: Orchestrator) -> Service {
+        ThreadIssueService::new(orchestrator, LinkedThreads(Ok(())), || "uuid".into())
     }
 
     fn key() -> ThreadIssueKey {
@@ -183,15 +255,15 @@ mod tests {
 
     #[tokio::test]
     async fn fails_an_unlink_whose_thread_cannot_be_read_instead_of_reporting_it_unlinked() {
-        let orchestrator = Orchestrator {
-            shell: Some(Err("projection".into())),
+        let service = service(Orchestrator {
+            unreadable: true,
             ..Orchestrator::default()
-        };
-        let service = ThreadIssueService::new(orchestrator, || "uuid".into());
-        assert_eq!(
-            service.unlink("thread-1", &key()).await,
-            Err("projection".to_string())
-        );
+        });
+        let error = service.unlink("thread-1", &key()).await.unwrap_err();
+        assert!(matches!(
+            error,
+            OrchestratorError::Projection { thread_id, .. } if thread_id == "thread-1"
+        ));
     }
 
     #[tokio::test]
@@ -205,13 +277,11 @@ mod tests {
             title: "Seven".into(),
             source: ThreadIssueLinkSource::Agent,
         };
-        let unlinked = Orchestrator::default();
-        let dispatched = Arc::clone(&unlinked.dispatched);
-        let service = ThreadIssueService::new(unlinked, || "uuid".into());
-        assert_eq!(service.unlink("thread-1", &key()).await, Ok(false));
-        assert_eq!(service.link(&link).await, Ok(false));
+        let unlinked = service(Orchestrator::default());
+        assert!(!unlinked.unlink("thread-1", &key()).await.unwrap());
+        assert!(!unlinked.link(&link).await.unwrap());
         assert_eq!(
-            *dispatched.lock().unwrap(),
+            *unlinked.orchestrator.dispatched.lock().unwrap(),
             [json!({
                 "type": "thread.issue.link",
                 "commandId": "server:thread-issue-link:thread-1:uuid",
@@ -228,18 +298,36 @@ mod tests {
             })]
         );
 
-        let linked = Orchestrator {
-            shell: Some(Ok(json!({ "issues": [{
+        let linked = service(Orchestrator {
+            shell: Some(json!({ "issues": [{
                 "tracker": "github", "host": "GitHub.com", "scope": "T3Tools/T3Code", "key": "7"
-            }] }))),
+            }] })),
             ..Orchestrator::default()
-        };
-        let dispatched = Arc::clone(&linked.dispatched);
-        let service = ThreadIssueService::new(linked, || "uuid".into());
-        assert_eq!(service.link(&link).await, Ok(true));
-        assert_eq!(service.unlink("thread-1", &key()).await, Ok(true));
-        let dispatched = dispatched.lock().unwrap();
-        assert_eq!(dispatched.len(), 1);
-        assert_eq!(dispatched[0]["type"], "thread.issue.unlink");
+        });
+        assert!(linked.link(&link).await.unwrap());
+        assert!(linked.unlink("thread-1", &key()).await.unwrap());
+        assert_eq!(
+            *linked.orchestrator.dispatched.lock().unwrap(),
+            [json!({
+                "type": "thread.issue.unlink",
+                "commandId": "server:thread-issue-unlink:thread-1:uuid",
+                "threadId": "thread-1",
+                "tracker": "github",
+                "host": "github.com",
+                "scope": "t3tools/t3code",
+                "key": "7",
+            })]
+        );
+    }
+
+    #[tokio::test]
+    async fn linked_threads_answers_what_the_projection_does() {
+        let found = service(Orchestrator::default());
+        let threads = found.linked_threads(&key()).await;
+        assert_eq!(threads, Ok(json!({ "threads": [{ "id": "7" }] })));
+        let failing = LinkedThreads(Err("Could not load linked threads."));
+        let failing = ThreadIssueService::new(Orchestrator::default(), failing, String::new);
+        let failed = failing.linked_threads(&key()).await;
+        assert_eq!(failed, Err("Could not load linked threads."));
     }
 }

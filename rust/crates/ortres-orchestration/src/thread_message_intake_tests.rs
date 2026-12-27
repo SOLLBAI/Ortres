@@ -9,8 +9,9 @@ use tokio::sync::Semaphore;
 
 use super::*;
 use crate::orchestrator::world::{World, create, message};
+use crate::thread_management_service::{SendDelivery, ThreadManagementSendMode};
 
-type Answer = Result<OrchestratorV2DispatchResult, ThreadDispatchError>;
+type Answer = Result<OrchestratorV2DispatchResult, ThreadManagementFailure>;
 type Answers = Box<dyn Fn(&Value) -> Answer + Send>;
 
 /// `ThreadManagementService`, which keeps what it was sent and answers what the test says.
@@ -30,7 +31,7 @@ struct Threads {
     stuck: bool,
 }
 
-fn ambiguous(command: &Value) -> ThreadDispatchError {
+fn ambiguous(command: &Value) -> ThreadManagementFailure {
     OrchestratorError::Dispatch {
         command_id: command["commandId"].as_str().unwrap().to_owned(),
         command_type: command["type"].as_str().unwrap().to_owned(),
@@ -39,7 +40,7 @@ fn ambiguous(command: &Value) -> ThreadDispatchError {
     .into()
 }
 
-fn rejected(command: &Value) -> ThreadDispatchError {
+fn rejected(command: &Value) -> ThreadManagementFailure {
     OrchestratorError::CommandPreviouslyRejected {
         command_id: command["commandId"].as_str().unwrap().to_owned(),
         command_type: command["type"].as_str().unwrap().to_owned(),
@@ -94,13 +95,34 @@ impl ThreadDispatch for Threads {
 }
 
 impl MessageIntakeThreads for Threads {
-    fn has_receipt<'a>(
+    fn send_to_thread<'a>(
         &'a self,
-        command_id: &'a str,
-    ) -> BoxFuture<'a, Result<bool, OrchestratorError>> {
+        input: &'a ThreadManagementSendInput,
+    ) -> BoxFuture<'a, Result<ThreadManagementSendResult, ThreadManagementFailure>> {
+        let command = json!({"commandId": input.command_id, "type": "message.dispatch"});
+        let sent = |attachments: &[Value]| {
+            Ok(ThreadManagementSendResult {
+                dispatch: OrchestratorV2DispatchResult::default(),
+                projection: ThreadRecords::default(),
+                message: json!({ "attachments": attachments }),
+                run: Value::Null,
+                turn_item: None,
+                delivery: SendDelivery::Started,
+            })
+        };
+        let answer = match input.thread_id.as_str() {
+            "sent" => sent(&input.attachments),
+            "replayed" => sent(&[]),
+            "refused" => Err(rejected(&command)),
+            _ => Err(ambiguous(&command)),
+        };
+        Box::pin(async move { answer })
+    }
+
+    fn has_receipt<'a>(&'a self, command_id: &'a str) -> BoxFuture<'a, bool> {
         let receipts = self.receipts.lock().unwrap();
         let has = receipts.iter().any(|receipt| receipt == command_id);
-        Box::pin(async move { Ok(has) })
+        Box::pin(async move { has })
     }
 
     fn get_messages_by_id<'a>(
@@ -607,33 +629,28 @@ async fn a_message_sent_twice_is_taken_in_once_with_one_copy_of_its_file() {
 async fn a_send_to_a_thread_keeps_only_the_files_of_the_message_it_answers_with() {
     let harness = harness(Threads::default());
     let upload = harness.upload(&[1, 2, 3]);
-    let send = async |thread_id: &str, answer: fn(Vec<Value>) -> Result<Value, bool>| {
-        let sent = harness.intake.send_to_thread(
-            thread_id,
-            std::slice::from_ref(&upload),
-            async |attachments| {
-                answer(attachments).map_err(|refused| {
-                    let command = json!({"commandId": "send", "type": "message.dispatch"});
-                    if refused {
-                        rejected(&command)
-                    } else {
-                        ambiguous(&command)
-                    }
-                })
-            },
-            |message| message,
-        );
-        let _ = sent.await;
-        harness.files_of(thread_id).len()
-    };
-    let new_message = |attachments: Vec<Value>| Ok(json!({"attachments": attachments}));
-    assert_eq!(send("sent", new_message).await, 1);
-    assert_eq!(
-        send("replayed", |_| Ok(json!({"attachments": []}))).await,
-        0
-    );
-    assert_eq!(send("refused", |_| Err(true)).await, 0);
-    assert_eq!(send("unclear", |_| Err(false)).await, 1);
+    for (thread_id, files) in [("sent", 1), ("replayed", 0), ("refused", 0), ("unclear", 1)] {
+        let input = ThreadManagementSendInput {
+            project_id: "p".to_owned(),
+            command_id: "send".to_owned(),
+            thread_id: thread_id.to_owned(),
+            message_id: "message".to_owned(),
+            scheduled_task_id: None,
+            sender_thread_id: None,
+            linked_sender: None,
+            text: "Hello".to_owned(),
+            attachments: vec![upload.clone()],
+            model_selection: None,
+            mode: ThreadManagementSendMode::Auto,
+            fresh_context: false,
+            output_schema: None,
+            created_by: "agent".to_owned(),
+            creation_source: "mcp".to_owned(),
+        };
+        let sent = harness.intake.send_to_thread(&input).await;
+        assert_eq!(sent.is_ok(), ["sent", "replayed"].contains(&thread_id));
+        assert_eq!(harness.files_of(thread_id).len(), files, "{thread_id}");
+    }
 }
 
 #[tokio::test]

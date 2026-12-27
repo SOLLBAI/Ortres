@@ -6,7 +6,6 @@
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
-use std::future::Future;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
@@ -23,7 +22,11 @@ use crate::attachment_claims::{
 use crate::command_policy::{MessageInput, is_provider_sign_out_prompt};
 use crate::event_sink::write_effect::WriteCause;
 use crate::orchestrator::{OrchestratorError, OrchestratorV2DispatchResult};
-use crate::thread_management_inputs::{ThreadDispatch, ThreadDispatchError, ThreadRecordReads};
+use crate::thread_management_inputs::{ThreadDispatch, ThreadRecordReads};
+use crate::thread_management_service::{
+    ThreadManagement, ThreadManagementFailure, ThreadManagementSendInput,
+    ThreadManagementSendResult,
+};
 
 /// `AuthProvidersManageScope`.
 const PROVIDERS_MANAGE_SCOPE: &str = "providers:manage";
@@ -31,10 +34,13 @@ const PROVIDERS_MANAGE_SCOPE: &str = "providers:manage";
 /// The rest of `ThreadManagementService` that a message needs.
 pub trait MessageIntakeThreads: ThreadRecordReads + ThreadDispatch {
     /// `hasReceipt`.
-    fn has_receipt<'a>(
+    fn has_receipt<'a>(&'a self, command_id: &'a str) -> BoxFuture<'a, bool>;
+
+    /// `sendToThread`.
+    fn send_to_thread<'a>(
         &'a self,
-        command_id: &'a str,
-    ) -> BoxFuture<'a, Result<bool, OrchestratorError>>;
+        input: &'a ThreadManagementSendInput,
+    ) -> BoxFuture<'a, Result<ThreadManagementSendResult, ThreadManagementFailure>>;
 
     /// `getMessagesById`.
     fn get_messages_by_id<'a>(
@@ -49,6 +55,35 @@ pub trait MessageIntakeThreads: ThreadRecordReads + ThreadDispatch {
         thread_id: &'a str,
         options: &'a SnapshotWindowOptions,
     ) -> BoxFuture<'a, Result<ThreadSnapshotWindow, OrchestratorError>>;
+}
+
+impl MessageIntakeThreads for ThreadManagement {
+    fn has_receipt<'a>(&'a self, command_id: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(Self::has_receipt(self, command_id))
+    }
+
+    fn send_to_thread<'a>(
+        &'a self,
+        input: &'a ThreadManagementSendInput,
+    ) -> BoxFuture<'a, Result<ThreadManagementSendResult, ThreadManagementFailure>> {
+        Box::pin(Self::send_to_thread(self, input))
+    }
+
+    fn get_messages_by_id<'a>(
+        &'a self,
+        thread_id: &'a str,
+        message_ids: &'a [String],
+    ) -> BoxFuture<'a, Result<HashMap<String, Value>, OrchestratorError>> {
+        Box::pin(Self::get_messages_by_id(self, thread_id, message_ids))
+    }
+
+    fn get_thread_snapshot_window<'a>(
+        &'a self,
+        thread_id: &'a str,
+        options: &'a SnapshotWindowOptions,
+    ) -> BoxFuture<'a, Result<ThreadSnapshotWindow, OrchestratorError>> {
+        Box::pin(Self::get_thread_snapshot_window(self, thread_id, options))
+    }
 }
 
 /// `appendUserInputAttachmentPaths`. It fails with the `issue` of its error.
@@ -98,7 +133,7 @@ pub enum ThreadMessageIntakeError {
     Claim(AttachmentClaimError),
     /// `EnvironmentAuthorizationError`: the scope that the caller lacks.
     MissingScope(&'static str),
-    Dispatch(ThreadDispatchError),
+    Dispatch(ThreadManagementFailure),
     Launch(ThreadLaunchFailure),
 }
 
@@ -144,8 +179,8 @@ impl From<AttachmentClaimError> for ThreadMessageIntakeError {
     }
 }
 
-impl From<ThreadDispatchError> for ThreadMessageIntakeError {
-    fn from(error: ThreadDispatchError) -> Self {
+impl From<ThreadManagementFailure> for ThreadMessageIntakeError {
+    fn from(error: ThreadManagementFailure) -> Self {
         Self::Dispatch(error)
     }
 }
@@ -185,8 +220,8 @@ fn launch_was_not_accepted(failure: &ThreadLaunchFailure) -> bool {
         return true;
     };
     let cause_tag = cause
-        .downcast_ref::<ThreadDispatchError>()
-        .map(ThreadDispatchError::tag)
+        .downcast_ref::<ThreadManagementFailure>()
+        .map(ThreadManagementFailure::tag)
         .or_else(|| {
             cause
                 .downcast_ref::<OrchestratorError>()
@@ -426,7 +461,7 @@ impl ThreadMessageIntake {
             return Ok(command);
         }
         // A retry of an accepted edit replays its receipt, even after its run left the queue.
-        if threads.has_receipt(&text("commandId")).await? {
+        if threads.has_receipt(&text("commandId")).await {
             return Ok(command);
         }
         let thread_id = text("threadId");
@@ -604,7 +639,7 @@ impl ThreadMessageIntake {
         let attachments = decode(&command["attachments"])?;
         let command_id = command["commandId"].as_str().unwrap_or_default();
         // An accepted edit's retry replays its receipt even if a later cleanup removed its files.
-        if is_edit && !threads.has_receipt(command_id).await? {
+        if is_edit && !threads.has_receipt(command_id).await {
             self.check_kept_files(&attachments).await?;
         }
         let thread_id = command["threadId"].as_str().unwrap_or_default();
@@ -622,32 +657,23 @@ impl ThreadMessageIntake {
         .await
     }
 
-    /// `sendToThread`: `send` is `ThreadManagementService.sendToThread` with these attachments, and
-    /// `message` the message of its result.
-    pub async fn send_to_thread<Sent, Sending>(
+    /// `sendToThread`.
+    pub async fn send_to_thread(
         &self,
-        thread_id: &str,
-        attachments: &[Value],
-        send: impl FnOnce(Vec<Value>) -> Sending,
-        message: impl Fn(&Sent) -> &Value,
-    ) -> Result<Sent, ThreadMessageIntakeError>
-    where
-        Sending: Future<Output = Result<Sent, ThreadDispatchError>>,
-    {
-        let attachments = attachments
-            .iter()
-            .map(|attachment| serde_json::from_value(attachment.clone()))
-            .collect::<Result<Vec<ChatAttachment>, _>>()
-            .map_err(|cause| {
-                AttachmentClaimError::with_cause("Invalid attachments.", cause.to_string())
-            })?;
-        let (attachments, claims) = self.claim(thread_id, attachments).await?;
+        input: &ThreadManagementSendInput,
+    ) -> Result<ThreadManagementSendResult, ThreadMessageIntakeError> {
+        let attachments = decode(&Value::Array(input.attachments.clone()))?;
+        let (attachments, claims) = self.claim(&input.thread_id, attachments).await?;
+        let input = ThreadManagementSendInput {
+            attachments: encode(&attachments),
+            ..input.clone()
+        };
         let claimed = claims.hand_over();
-        match send(encode(&attachments)).await {
-            Ok(sent) => {
-                let accepted = flattened(std::iter::once(&message(&sent)["attachments"]));
+        match self.services.threads.send_to_thread(&input).await {
+            Ok(result) => {
+                let accepted = flattened(std::iter::once(&result.message["attachments"]));
                 self.release_unused(claimed, &accepted).await;
-                Ok(sent)
+                Ok(result)
             }
             Err(error) => {
                 if dispatch_was_not_accepted(error.tag()) {
