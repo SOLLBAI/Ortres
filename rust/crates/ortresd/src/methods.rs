@@ -95,6 +95,7 @@ const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
 const ATTACHMENTS_CREATE_UPLOAD_URL: &str = "attachments.createUploadUrl";
 const ATTACHMENTS_DELETE: &str = "attachments.delete";
 const ASSETS_CREATE_URL: &str = "assets.createUrl";
+const ASSETS_PERSIST_CHAT_ATTACHMENTS: &str = "assets.persistChatAttachments";
 const GET_SETTINGS: &str = "server.getSettings";
 use crate::server_list_text_generator_models::LIST_TEXT_GENERATOR_MODELS;
 const SERVER_PROBE: &str = "server.probe";
@@ -347,6 +348,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     }
                     Some(ATTACHMENTS_CREATE_UPLOAD_URL) => {
                         payload.is_some_and(crate::attachments_create_upload_url::is_valid_input)
+                    }
+                    Some(ASSETS_PERSIST_CHAT_ATTACHMENTS) => {
+                        payload.is_some_and(crate::assets_persist_chat_attachments::is_valid_input)
                     }
                     Some(ATTACHMENTS_DELETE) => {
                         payload.is_some_and(crate::attachments_delete::is_valid_input)
@@ -746,6 +750,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | ATTACHMENTS_CREATE_UPLOAD_URL
             | ATTACHMENTS_DELETE
             | ASSETS_CREATE_URL
+            | ASSETS_PERSIST_CHAT_ATTACHMENTS
             | GET_SETTINGS
             | LIST_TEXT_GENERATOR_MODELS
             | SUBSCRIBE_VCS_BRANCH
@@ -1144,6 +1149,8 @@ pub fn router(
     let upload_url_dirs = files.clone();
     let delete_attachment_scopes = scopes.clone();
     let delete_attachment_dirs = files.clone();
+    let persist_attachment_scopes = scopes.clone();
+    let persist_attachment_dirs = files.clone();
     let lifecycle_scopes = scopes.clone();
     let subscribe_scopes = scopes.clone();
     let subscribe_tables = state.tables.clone();
@@ -1785,6 +1792,19 @@ pub fn router(
                     payload,
                     dirs.server.state_dir.clone(),
                     dirs.server.secrets_dir.clone(),
+                )
+                .await
+            }
+            .boxed()
+        })
+        .unary(ASSETS_PERSIST_CHAT_ATTACHMENTS, move |payload, _| {
+            let scopes = persist_attachment_scopes.clone();
+            let dirs = persist_attachment_dirs.clone();
+            async move {
+                require_scope(&scopes, "orchestration:operate")?;
+                crate::assets_persist_chat_attachments::answer(
+                    payload,
+                    dirs.server.state_dir.clone(),
                 )
                 .await
             }
