@@ -117,10 +117,10 @@ async fn input_for(
         AssetResource::DraftWorkspaceFile { cwd, .. } => workspace_root = Some(cwd.clone()),
         AssetResource::ProjectFavicon { cwd, .. } => {
             let project = context.find_active_by_workspace_root(cwd).await;
-            let project = project.map_err(&resolution)?.ok_or_else(not_found)?;
+            let project = project.map_err(resolution)?.ok_or_else(not_found)?;
             // Clone projects precede their files; clients retry asset URLs after clone completion.
             let clone = context.clone_state(&project.project_id).await;
-            if let Some(clone) = clone.map_err(&resolution)?
+            if let Some(clone) = clone.map_err(resolution)?
                 && clone.destination_path == project.workspace_root
             {
                 project_checkout = Some(if clone.done {
@@ -134,9 +134,9 @@ async fn input_for(
         AssetResource::WorkspaceFile { thread_id, .. }
         | AssetResource::MediaFile { thread_id, .. } => {
             let thread = context.get_thread_records(thread_id).await;
-            let thread = thread.map_err(&resolution)?;
+            let thread = thread.map_err(resolution)?;
             let project = context.get_by_id(&thread.project_id).await;
-            let root = project.map_err(&resolution)?.ok_or_else(not_found)?;
+            let root = project.map_err(resolution)?.ok_or_else(not_found)?;
             workspace_root = Some(thread.worktree_path.unwrap_or(root));
         }
     }

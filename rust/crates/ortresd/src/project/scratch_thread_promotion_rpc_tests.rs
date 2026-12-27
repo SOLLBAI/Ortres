@@ -55,5 +55,5 @@ async fn refuses_with_the_reason_and_what_caused_it() {
         r#"{"_tag":"OrchestrationDispatchCommandError","message":"Thread not found.","cause":{"name":"ScratchThreadPromotionError","message":"Thread not found."}}"#
     );
     let unread = refusal("unread").await;
-    assert_eq!(unread["cause"]["cause"]["name"], "SqlError");
+    assert_eq!(unread["cause"]["cause"]["name"], "effect/sql/SqlError");
 }
