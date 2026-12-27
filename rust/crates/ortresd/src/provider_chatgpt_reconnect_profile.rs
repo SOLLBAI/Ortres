@@ -127,6 +127,8 @@ mod tests {
     impl Home {
         fn new(settings: &Value) -> Self {
             let directory = tempfile::tempdir().expect("tempdir");
+            let mut settings = settings.clone();
+            settings["projectSettingsFolded"] = json!(true);
             std::fs::write(directory.path().join("settings.json"), settings.to_string())
                 .expect("settings");
             Self { directory }
