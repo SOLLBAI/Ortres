@@ -845,6 +845,32 @@ async fn the_first_frame_starts_at_the_reading_position_too() {
     assert_eq!(frames[0].as_ref().unwrap().matched, None);
 }
 
+#[tokio::test]
+async fn a_row_node_refuses_after_the_match_fails_behind_the_first_frame() {
+    let store = Store::setup().await;
+    let items = vec![item("match", 1, "needle"), item("broken", 2, "nothing")];
+    store.put(items).await;
+    store
+        .sql
+        .run(|connection| {
+            let changed = connection.execute(
+                "UPDATE orchestration_v2_projection_turn_items SET payload_json = '{}' \
+                 WHERE turn_item_id = 'broken'",
+                [],
+            );
+            assert_eq!(changed.unwrap(), 1);
+        })
+        .await;
+    let frames: Vec<_> = (store.find)
+        .search_thread_stream(query("needle"))
+        .collect()
+        .await;
+    assert_eq!(frames.len(), 2);
+    let first = frames[0].as_ref().unwrap().matched.as_ref().unwrap();
+    assert_eq!(first.entry_id, "match");
+    assert!(frames[1].is_err());
+}
+
 // "finds matches beyond the recent history window"
 #[tokio::test]
 async fn finds_matches_beyond_the_recent_history_window() {
