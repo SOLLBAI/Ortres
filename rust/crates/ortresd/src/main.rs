@@ -609,6 +609,7 @@ mod workflows {
     pub mod workflow_agent_links;
     pub mod workflow_agent_threads;
     pub mod workflow_agents;
+    pub mod workflow_engine;
     pub mod workflow_forge;
     pub mod workflow_runtime;
     pub mod workflow_store;
