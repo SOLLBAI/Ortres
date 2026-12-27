@@ -48,12 +48,6 @@ impl AcpRegistryAuthController {
         self.state.invalidate_enrichment_cache().await;
         refresh(&self.state, &self.snapshot).await;
     }
-
-    /// `snapshot.refresh` of the instance.
-    pub async fn refresh(&self) {
-        refresh(&self.state, &self.snapshot).await;
-        self.controller.refresh_methods().await;
-    }
 }
 
 pub(crate) fn make_auth_controller(

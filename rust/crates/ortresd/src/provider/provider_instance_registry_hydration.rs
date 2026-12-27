@@ -5,6 +5,7 @@
 //! The settings service that writes is still Node's, so [`ServerSettingsService`] is an input.
 
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex};
 
 use futures::future::{BoxFuture, FutureExt as _, join_all};
@@ -362,24 +363,26 @@ pub async fn layer_settings_watcher(
     let mut secret_providers = initial_settings.map(vault_configs);
     let watching = tokio::spawn(async move {
         while settings_changes.next().await.is_some() {
-            // The subscription predates the seed read, so a queued change can be older than the
-            // seed. A failed current read must leave the registry intact.
-            let current = match server_settings.get_settings().await {
-                Ok(current) => current,
-                Err(cause) => {
-                    tracing::error!(%cause, "ProviderInstanceRegistry reconcile failed");
-                    continue;
+            let following = async {
+                // The subscription predates the seed read, so a queued change can be older than
+                // the seed. A failed current read must leave the registry intact.
+                let current = server_settings.get_settings().await?;
+                mutator
+                    .reconcile(derive_provider_instance_config_map(&current))
+                    .await;
+                // Reconcile leaves instances parked on an unreadable secret alone, and a corrected
+                // secret provider is what can make them readable.
+                let next = Some(vault_configs(&current));
+                if secret_providers != next {
+                    secret_providers = next;
+                    mutator.reload_secrets(None).await;
                 }
+                Ok::<_, String>(())
             };
-            mutator
-                .reconcile(derive_provider_instance_config_map(&current))
-                .await;
-            // Reconcile leaves instances parked on an unreadable secret alone, and a corrected
-            // secret provider is what can make them readable.
-            let next = Some(vault_configs(&current));
-            if secret_providers != next {
-                secret_providers = next;
-                mutator.reload_secrets(None).await;
+            // A driver that panics must not end the watch: later settings would do nothing.
+            let followed = AssertUnwindSafe(following).catch_unwind().await;
+            if let Err(cause) = followed.unwrap_or_else(|_| Err("It panicked.".to_owned())) {
+                tracing::error!(%cause, "ProviderInstanceRegistry reconcile failed");
             }
         }
     });
@@ -453,7 +456,9 @@ async fn layer_with_drivers(
             disallowed_driver_reason(policy.as_ref(), driver)
         })),
     };
-    let services = make_provider_instance_registry(input, env.secrets, scope.clone()).await;
+    // A scope of its own: in the watcher's, an instance rebuilt later would close before the
+    // watcher stops, and a queued change could then create one in a closed scope.
+    let services = make_provider_instance_registry(input, env.secrets, scope.fork()).await;
     layer_settings_watcher(
         settings_changes,
         initial_settings.as_ref(),

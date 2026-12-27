@@ -10,13 +10,15 @@ use pretty_assertions::assert_eq;
 use super::*;
 use crate::provider::built_in_drivers::tests::{NoSecrets, Server, no_name};
 use crate::provider::drivers::antigravity_driver::driver_tests::{Fixture, soon};
+use crate::provider::errors::ProviderDriverError;
 use crate::provider::harness_discovery::scan_desktop_apps::{
     AcpLaunch, DiscoveredHarness, HarnessDiscoveryResult,
 };
 use crate::provider::provider_host_live::ProviderHostServices;
 use crate::provider::provider_host_live::tests::services_in;
+use crate::provider::provider_instance_registry::{ProviderDriverCreateInput, ProviderInstance};
 use crate::server_settings_codec::{decode_server_settings, default_server_settings};
-use crate::settings_secret_value::SecretReference;
+use crate::settings_secret_value::{SecretReference, SecretReferenceField};
 
 const INSTANCE_ID: &str = "codex_work";
 
@@ -526,10 +528,13 @@ async fn names_a_new_replay_agent_and_skips_a_server_without_the_script() {
 struct Mutator {
     reconciled: tokio::sync::mpsc::UnboundedSender<ProviderInstanceConfigMap>,
     reloads: AtomicUsize,
+    /// The next reconcile panics.
+    panics: AtomicBool,
 }
 
 impl ProviderInstanceRegistryMutator for Mutator {
     fn reconcile(&self, config_map: ProviderInstanceConfigMap) -> BoxFuture<'_, ()> {
+        assert!(!self.panics.swap(false, Ordering::SeqCst), "a driver's bug");
         let _ = self.reconciled.send(config_map);
         ready(()).boxed()
     }
@@ -566,6 +571,7 @@ impl Watch {
         let mutator = Arc::new(Mutator {
             reconciled: sender,
             reloads: AtomicUsize::new(0),
+            panics: AtomicBool::new(false),
         });
         let scope = Scope::default();
         layer_settings_watcher(
@@ -664,6 +670,18 @@ async fn leaves_the_registry_alone_when_the_settings_cannot_be_read() {
 }
 
 #[tokio::test]
+async fn follows_the_change_after_a_reconcile_that_panicked() {
+    let settings = Arc::new(Settings::new(json!({})));
+    let mut watch = Watch::new(&settings, None).await;
+    watch.mutator.panics.store(true, Ordering::SeqCst);
+    for _ in 0..2 {
+        watch.changes.unbounded_send(()).unwrap();
+    }
+    assert!(soon(watch.reconciled.recv()).await.is_some());
+    assert!(!watch.mutator.panics.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
 async fn stops_watching_with_its_scope() {
     let settings = Arc::new(Settings::new(json!({})));
     let mut watch = Watch::new(&settings, None).await;
@@ -685,17 +703,24 @@ async fn gives_drivers_track_agent_when_a_host_without_port_discovery_was_built_
     assert!(hydrated.track_agent.is_some());
 }
 
-/// `layer` with NoName's driver alone.
-async fn hydrate(
-    settings: &Arc<Settings>,
-    host_environment: HashMap<String, String>,
-) -> (
+type Hydrated = (
     ProviderInstanceRegistryServices,
     Scope,
     HashMap<String, String>,
-) {
+);
+
+/// `layer` with NoName's driver alone.
+async fn hydrate(settings: &Arc<Settings>, host_environment: HashMap<String, String>) -> Hydrated {
     let fixture = Fixture::new();
     let (driver, _up) = no_name(&fixture);
+    hydrate_with(settings, host_environment, driver).await
+}
+
+async fn hydrate_with(
+    settings: &Arc<Settings>,
+    host_environment: HashMap<String, String>,
+    driver: Arc<dyn AnyProviderDriver>,
+) -> Hydrated {
     let scope = Scope::default();
     let env = ProviderInstanceRegistryHydrationEnv {
         server_settings: Arc::clone(settings) as _,
@@ -761,6 +786,71 @@ async fn follows_a_save_made_while_the_registry_was_built() {
     while !services.registry.get_instance("noname").unwrap().enabled {
         soon(changes.recv()).await.unwrap();
     }
+}
+
+/// Its instances note, as they close, whether the settings are still followed.
+struct Noting {
+    driver: Arc<dyn AnyProviderDriver>,
+    settings: Arc<Settings>,
+    followed: Arc<Mutex<Vec<bool>>>,
+}
+
+impl AnyProviderDriver for Noting {
+    fn driver_kind(&self) -> &str {
+        self.driver.driver_kind()
+    }
+
+    fn secret_reference_fields(&self) -> &[SecretReferenceField] {
+        self.driver.secret_reference_fields()
+    }
+
+    fn decode_config(&self, config: &Value) -> Result<Value, String> {
+        self.driver.decode_config(config)
+    }
+
+    fn default_config(&self) -> Value {
+        self.driver.default_config()
+    }
+
+    fn create(
+        &self,
+        input: ProviderDriverCreateInput,
+        scope: Scope,
+    ) -> BoxFuture<'_, Result<ProviderInstance, ProviderDriverError>> {
+        let (settings, followed) = (Arc::clone(&self.settings), Arc::clone(&self.followed));
+        async move {
+            scope
+                .add_finalizer(move || async move {
+                    followed.lock().unwrap().push(settings.is_watched());
+                })
+                .await;
+            self.driver.create(input, scope).await
+        }
+        .boxed()
+    }
+}
+
+/// Otherwise a change queued by then could create an instance that nothing closes.
+#[tokio::test]
+async fn stops_following_before_it_closes_an_instance_rebuilt_since() {
+    let instances = |enabled: bool| json!({ "noname": { "driver": "noname", "enabled": enabled } });
+    let settings = Arc::new(Settings::of_instances(instances(false)));
+    let followed = Arc::new(Mutex::new(Vec::new()));
+    let fixture = Fixture::new();
+    let (driver, _up) = no_name(&fixture);
+    let driver = Arc::new(Noting {
+        driver,
+        settings: Arc::clone(&settings),
+        followed: Arc::clone(&followed),
+    });
+    let (services, scope, _) = hydrate_with(&settings, HashMap::new(), driver).await;
+    let mut changes = services.registry.subscribe_changes();
+    settings.update("providerInstances", instances(true));
+    while !services.registry.get_instance("noname").unwrap().enabled {
+        soon(changes.recv()).await.unwrap();
+    }
+    scope.close().await;
+    assert_eq!(followed.lock().unwrap().last(), Some(&false));
 }
 
 #[tokio::test]

@@ -473,7 +473,7 @@ fn decode_contract<Config: DeserializeOwned>(
     schema: &Schema,
     config: &Value,
 ) -> Result<Config, String> {
-    let decoded = schema.decode(config).ok_or_else(|| {
+    let mut decoded = schema.decode(config).ok_or_else(|| {
         let refused = schema.fields().iter().find(|field| {
             let value = config.get(field.name);
             value.is_some_and(|value| field.schema.decode(value).is_none())
@@ -483,7 +483,8 @@ fn decode_contract<Config: DeserializeOwned>(
             |field| format!("Invalid value for '{}'", field.name),
         )
     })?;
-    deserialize_custom_models(&decoded["customModels"]).map_err(|error| error.to_string())?;
+    let models = deserialize_custom_models(&decoded["customModels"]);
+    decoded["customModels"] = json!(models.map_err(|error| error.to_string())?);
     decode_config(&decoded)
 }
 
@@ -684,6 +685,19 @@ fn acp_registry_driver(
                     }
                 };
                 created.acp_session_management = made.session_management;
+                if let Some(auth) = made.auth {
+                    let refresh = created.snapshot.refresh;
+                    // The lookup of the sign-in methods at creation may have failed.
+                    created.snapshot.refresh = Arc::new(move || {
+                        let (refreshing, auth) = (refresh(), auth.clone());
+                        async move {
+                            let snapshot = refreshing.await;
+                            auth.controller.refresh_methods().await;
+                            snapshot
+                        }
+                        .boxed()
+                    });
+                }
                 Ok(created)
             }
             .boxed()
