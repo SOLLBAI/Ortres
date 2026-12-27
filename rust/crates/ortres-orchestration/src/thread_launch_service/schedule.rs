@@ -11,6 +11,7 @@ use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter
 use serde_json::json;
 
 use super::errors::{ThreadLaunchFailure, failure_detail};
+use super::prepare::caught;
 use super::{PreparationInput, Reservation, ThreadLaunch, ThreadLaunchWorkspaceStrategy};
 use crate::event_sink::stream::StreamInput;
 use crate::orchestrator::OrchestratorError;
@@ -210,7 +211,8 @@ impl ThreadLaunch {
             let _reservation = reservation;
             let command_id = input.command_id.clone();
             let run_id = run_id.as_deref();
-            let prepared = launch.prepare(input, &thread_id, run_id, &interrupt).await;
+            let prepared = launch.prepare(input, &thread_id, run_id, &interrupt);
+            let prepared = caught(prepared).await;
             if let Err(stopped) = prepared {
                 let detail = cause_detail(&stopped);
                 launch

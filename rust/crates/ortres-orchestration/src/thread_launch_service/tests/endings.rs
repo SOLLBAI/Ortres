@@ -135,6 +135,78 @@ async fn a_worktree_that_git_could_not_finish_is_taken_back() {
 }
 
 #[tokio::test]
+async fn a_preparation_that_panics_fails_its_run_and_takes_its_worktree_back() {
+    let harness = Harness::with(Options {
+        git: FakeGit {
+            create_worktree: Box::new(|_, progress| {
+                progress.on_worktree_claimed(WORKTREE);
+                panic!("Git is broken.")
+            }),
+            ..FakeGit::default()
+        },
+        ..Options::default()
+    })
+    .await;
+    let launch = worktree_launch(Some("feature"));
+    harness.launch(launch).await.unwrap();
+    harness.settled().await;
+    assert_eq!(*harness.calls.removed_worktrees.lock().unwrap(), [WORKTREE]);
+    assert_eq!(*harness.calls.deleted_branches.lock().unwrap(), ["feature"]);
+    assert_eq!(
+        harness.setup(THREAD).unwrap().phase,
+        WorktreeSetupPhase::Failed
+    );
+    let projection = harness.world.projection(THREAD).await;
+    assert_eq!(projection["runs"][0]["status"], json!("failed"));
+    assert_eq!(
+        failure_message(&projection),
+        "Workspace preparation failed: Git is broken."
+    );
+}
+
+#[tokio::test]
+async fn a_clean_up_that_panics_still_fails_the_run() {
+    let git = FakeGit {
+        remove_worktree: Box::new(|_, _| panic!("Git is broken.")),
+        ..FakeGit::default()
+    };
+    let harness = launched_into_setup(git, Some("feature")).await;
+    assert!(harness.cancel(THREAD).await);
+    assert_eq!(harness.run(THREAD).await["status"], json!("failed"));
+}
+
+#[tokio::test]
+async fn a_cancel_while_the_setup_script_runs_closes_its_terminal() {
+    let waited_for = Arc::new(Notify::new());
+    let harness = Harness::with(Options {
+        run_setup: Box::new({
+            let waited_for = Arc::clone(&waited_for);
+            move |_| {
+                let waited_for = Arc::clone(&waited_for);
+                let completion = Box::pin(async move {
+                    waited_for.notify_one();
+                    std::future::pending().await
+                });
+                ok(Some(started(false, Some(completion))))
+            }
+        }),
+        ..Options::default()
+    })
+    .await;
+    let launch = worktree_launch(Some("feature"));
+    harness.launch(launch).await.unwrap();
+    harness.world.ends(waited_for.notified()).await;
+    assert!(harness.calls.closed_terminals.lock().unwrap().is_empty());
+    assert!(harness.cancel(THREAD).await);
+    assert_eq!(
+        *harness.calls.closed_terminals.lock().unwrap(),
+        [(THREAD.to_owned(), "setup-setup".to_owned())]
+    );
+    assert_eq!(*harness.calls.removed_worktrees.lock().unwrap(), [WORKTREE]);
+    assert_eq!(harness.run(THREAD).await["status"], json!("failed"));
+}
+
+#[tokio::test]
 async fn a_failed_setup_script_keeps_the_worktree_and_a_retry_reuses_it() {
     let exits = std::sync::Mutex::new(vec![0, 1]);
     let harness = Harness::with(Options {
@@ -159,6 +231,8 @@ async fn a_failed_setup_script_keeps_the_worktree_and_a_retry_reuses_it() {
         json!(WORKTREE)
     );
     assert!(harness.calls.removed_worktrees.lock().unwrap().is_empty());
+    // The user reads there why it failed.
+    assert!(harness.calls.closed_terminals.lock().unwrap().is_empty());
 
     let retry = harness.preparation("launch:ending:retry", THREAD, &failed);
     let retried = harness.launches.retry_preparation(retry);

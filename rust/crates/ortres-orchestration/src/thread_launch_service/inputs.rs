@@ -167,7 +167,8 @@ pub enum CreateWorktreeError {
 /// `GitVcsDriver.CreateWorktreeProgress`, and the `onClaimed` and `onRepository` of
 /// `TaskFolders.create`. The callee must not hold a lock over these calls that a removal takes.
 pub trait CreateWorktreeProgress: Send + Sync {
-    /// The worktree exists: from here on the launch owns its clean-up.
+    /// This call made the branch, and the checkout succeeded: from here on the launch owns their
+    /// clean-up, which deletes the branch by force. An earlier call could cost a user's branch.
     fn on_worktree_claimed(&self, path: &str);
     fn on_checkout_progress(&self, percent: i64);
     fn on_submodules_started(&self);
@@ -219,7 +220,8 @@ pub trait LaunchGit: Send + Sync {
     ) -> Answer<'a, Option<WorktreeBaseCommit>>;
 
     /// Dropping the future cancels it. Git must have ended by then, or [`Self::remove_worktree`]
-    /// must wait for that; a worktree that was not claimed yet removes itself.
+    /// must wait for that. A creation that ends before it claimed its worktree deletes the branch it
+    /// made; a cancelled one removes the worktree too.
     fn create_worktree<'a>(
         &'a self,
         input: CreateWorktreeInput,
@@ -266,8 +268,9 @@ pub struct CreateTaskFolder {
 pub trait PlannedTaskFolder: Send + Sync {
     fn project_is_repository(&self) -> bool;
 
-    /// `TaskFolders.create` of this plan, which answers the project folder's worktree. Dropping the
-    /// future cancels it: what it made then removes itself, and a removal waits for that.
+    /// `TaskFolders.create` of this plan, which answers the project folder's worktree. A creation
+    /// that fails rolls itself back, and deletes only the branches it made. Dropping the future
+    /// cancels it: the rollback goes on, and a removal waits for that.
     fn create(&self, input: CreateTaskFolder) -> Answer<'_, CreatedWorktree>;
 }
 
@@ -289,7 +292,8 @@ pub trait LaunchTaskFolders: Send + Sync {
     /// Answers the name that the branches now have.
     fn rename_branch(&self, input: RenameBranchInput) -> Answer<'_, String>;
 
-    /// `remove` with `force` and `forget`: the paths that it kept.
+    /// `remove` with `force` and `forget`: the paths that it kept. It does nothing for a folder
+    /// that is not recorded any more, as one that rolled itself back.
     fn remove<'a>(&'a self, input: RemoveTaskFolder<'a>) -> Answer<'a, Vec<String>>;
 
     /// `projectCommandsForLink`.
@@ -321,11 +325,17 @@ pub struct StartedSetupScript {
     pub script_command: String,
     pub terminal_id: String,
     pub r#async: bool,
-    /// Answers the exit code. Dropping it once it was polled stops the script.
+    /// Answers the exit code. Dropping it once it was polled stops the writer of the command and
+    /// closes the terminal.
     pub completion: Option<BoxFuture<'static, Option<i64>>>,
 }
 
-/// `ProjectSetupScriptRunner.runForThread`: `None` when no script runs.
+/// `ProjectSetupScriptRunner.runForThread`: `None` when no script runs, which includes a thread of
+/// a fenced link (`skipped-for-link`). The runner reads the thread for that itself.
+///
+/// The last thing it does before it answers is to start the writer of the command, which waits for
+/// the shell: after an error, no script runs. The terminal opens in `worktree_path`, with
+/// `COLORTERM` and `ORTRES_TERMINAL_SHELL` empty, `NO_COLOR=1` and `FORCE_COLOR=0`.
 pub trait LaunchSetupScripts: Send + Sync {
     fn run_for_thread(&self, input: RunSetupScript) -> Answer<'_, Option<StartedSetupScript>>;
 }

@@ -830,10 +830,15 @@ impl Harness {
         stages.find(|stage| stage.id == id).unwrap()
     }
 
-    /// `setupTracker.cancel`: returns once the preparation has cleaned up.
+    /// `setupTracker.cancel`, which returns once the preparation has cleaned up. This waits for the
+    /// failure of its run too.
     pub async fn cancel(&self, thread_id: &str) -> bool {
         let tracker = &self.launches.launch.services.setup_tracker;
-        self.world.ends(tracker.cancel(thread_id)).await
+        let cancelled = self.world.ends(tracker.cancel(thread_id)).await;
+        if cancelled {
+            self.settled().await;
+        }
+        cancelled
     }
 }
 

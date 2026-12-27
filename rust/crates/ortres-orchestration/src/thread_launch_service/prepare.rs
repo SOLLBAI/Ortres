@@ -1,10 +1,11 @@
 //! `prepareInBackground`: the workspace of a thread, from the fetch to the release of its first
 //! run, and what is taken back when that fails or is cancelled.
 
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use futures::TryFutureExt;
 use futures::future::BoxFuture;
+use futures::{FutureExt, TryFutureExt};
 use ortres_provider::provider_core::server_random_uuid::random_uuid_v4;
 use ortres_shared::branch_names::{
     BranchNamingMode, BranchNamingOptions, build_temporary_worktree_branch_name,
@@ -20,6 +21,7 @@ use super::{PreparationInput, ThreadLaunch, ThreadLaunchWorkspaceStrategy};
 use crate::event_sink::write_effect::WriteCause;
 use crate::orchestrator::OrchestratorV2DispatchResult;
 use crate::provider_session_manager::fibers::{Alive, Fiber, Interrupt, OwnedFiber, Stopped};
+use crate::thread_management_service::ThreadManagementFailure;
 use crate::worktree_setup_tracker::{
     SetupFiber, WorktreeSetupPhase, WorktreeSetupStageId, WorktreeSetupStageStatus,
 };
@@ -28,6 +30,18 @@ type Prepared<T> = Result<T, Stopped<ThreadLaunchFailure>>;
 
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A panic of `work` as the defect that Node's `Effect.onError` and `Effect.catchCause` see.
+pub(super) async fn caught<T>(work: impl Future<Output = Prepared<T>>) -> Prepared<T> {
+    let done = AssertUnwindSafe(work).catch_unwind().await;
+    done.unwrap_or_else(|panic| {
+        let message = panic.downcast_ref::<&str>().map(|text| (*text).to_owned());
+        let message = message.or_else(|| panic.downcast_ref::<String>().cloned());
+        let message = message.unwrap_or_else(|| "The preparation panicked.".to_owned());
+        let defect = ThreadManagementFailure::Defect(message.into());
+        Err(Stopped::Failed(defect.into()))
+    })
 }
 
 /// What this preparation made, as far as it is known.
@@ -173,14 +187,13 @@ impl ThreadLaunch {
             input,
         };
         let mut progress = Progress::default();
-        let prepared = self
-            .prepare_steps(
-                &preparation,
-                &mut progress,
-                &project_commands_now,
-                &interrupt,
-            )
-            .await;
+        let steps = self.prepare_steps(
+            &preparation,
+            &mut progress,
+            &project_commands_now,
+            &interrupt,
+        );
+        let prepared = caught(steps).await;
         if let Err(failure) = &prepared {
             self.take_back(&preparation, &progress, project_commands_now, failure)
                 .await;

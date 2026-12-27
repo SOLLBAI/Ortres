@@ -429,6 +429,8 @@ async fn holds_every_message_after_the_setup(ending: &str) {
         .map(|run| (run["status"].as_str().unwrap(), run["queueHeld"] == true))
         .collect();
     assert_eq!(waiting, [("queued", true); 4], "{ending}");
+    let worktree_path = after["thread"].get("worktreePath");
+    assert_eq!(worktree_path, Some(&json!(null)), "{ending}");
 }
 
 #[tokio::test]

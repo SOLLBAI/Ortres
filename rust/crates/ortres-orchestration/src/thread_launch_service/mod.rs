@@ -284,7 +284,9 @@ impl ThreadLaunchService {
         prepared.await;
     }
 
-    /// Closes `preparationScope`: interrupts the preparations and waits for their clean-up.
+    /// Closes `preparationScope`: interrupts the preparations and waits for their clean-up,
+    /// without a time limit. Await it before the orchestrator, the event sink and the database go,
+    /// which the clean-up still writes to.
     pub async fn close(&self) {
         self.launch.work.interrupt_all();
         self.launch.work.settled().await;

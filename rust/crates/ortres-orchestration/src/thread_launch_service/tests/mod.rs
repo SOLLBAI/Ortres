@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+// The cases at 389, 460 and 552 of `ThreadLaunchService.test.ts` go through `ScheduledTasks`, which
+// has no Rust port.
 mod branch_name;
 mod cancel;
 mod claim;
