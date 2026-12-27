@@ -1,5 +1,7 @@
 //! `media-file` and `draft-workspace-file`: files a thread shows from anywhere on the host.
 
+use pretty_assertions::assert_eq;
+
 use super::*;
 
 #[tokio::test]

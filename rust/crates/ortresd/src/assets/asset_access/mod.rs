@@ -5,12 +5,11 @@
 //! A URL is all its holder needs, so every check made when it is issued is made again when it is
 //! opened: files and links change in between.
 
-pub mod contracts;
-
 mod claims;
-mod issue_asset_url;
-mod resolve_asset;
-mod resolve_canonical_file;
+pub mod contracts;
+pub mod issue_asset_url;
+pub mod resolve_asset;
+pub mod resolve_canonical_file;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,10 +22,6 @@ use ortres_shared::image_dimensions::{
 };
 use serde_json::Value;
 
-pub use issue_asset_url::{IssueAssetUrlInput, ProjectCheckout};
-pub use resolve_asset::{RenderIntent, ResolvedAsset, ResolvedFile};
-pub use resolve_canonical_file::{AssetFileSystem, AssetFiles};
-
 use crate::assets::asset_signer::AssetSigner;
 use crate::assets::media_file::{OpenMediaFile, open_media_file, read_media_file_header};
 use crate::assets::native_app_icon_resolver::NativeAppIconResolver;
@@ -36,6 +31,7 @@ use crate::forge::source_control_core::shared_definition::http_url::SourceContro
 use crate::mcp_apps::mcp_app_snapshot::{MCP_APP_MAX_HTML_BYTES, base64_decode};
 use crate::project::project_favicon_resolver::ProjectFaviconResolver;
 use crate::workspace_paths::path_extname;
+use resolve_canonical_file::AssetFiles;
 
 pub const ASSET_ROUTE_PREFIX: &str = "/api/assets";
 

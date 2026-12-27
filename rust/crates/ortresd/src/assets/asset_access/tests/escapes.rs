@@ -1,5 +1,7 @@
 //! What a guest might try with a URL of their own, and what a refusal tells them.
 
+use pretty_assertions::assert_eq;
+
 use super::*;
 
 async fn page_token(fixture: &Fixture, folder: &Folder) -> String {

@@ -1,6 +1,8 @@
 //! Attachments, project icons, theme backgrounds, tool images, and media that a host keeps behind
 //! a credential.
 
+use pretty_assertions::assert_eq;
+
 use super::*;
 use crate::auth_utils::{base64_url_decode_utf8, base64_url_encode};
 
@@ -346,7 +348,7 @@ async fn serves_a_host_s_credentialed_media_through_that_host_s_driver() {
     else {
         panic!("expected hosted media");
     };
-    assert_eq!(hosted.definition.kind(), "github");
+    assert_eq!(hosted.definition.definition().kind, "github");
     assert_eq!(url, hosted.media.fetch_url);
     assert_eq!(cwd, "/repo");
     assert_eq!(repository, None);

@@ -1,6 +1,8 @@
 //! URLs signed by the TypeScript server, with 32 bytes of 7 as its key and `NOW` as its clock.
 //! Servers of both kinds read the same key file, so a URL made by one must open in the other.
 
+use pretty_assertions::assert_eq;
+
 use super::super::claims::{AssetClaims, AssetClaimsKind, decode_claims, encode_asset_claims};
 use super::*;
 use crate::auth_utils::base64_url_encode;

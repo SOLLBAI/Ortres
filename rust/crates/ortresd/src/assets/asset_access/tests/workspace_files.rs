@@ -2,6 +2,8 @@
 
 use std::collections::HashSet;
 
+use pretty_assertions::assert_eq;
+
 use super::*;
 use crate::assets::workspace_preview_revisions::MAX_TRACKED_FILES_PER_DOCUMENT;
 

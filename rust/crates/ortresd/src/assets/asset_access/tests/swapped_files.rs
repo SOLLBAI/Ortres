@@ -4,6 +4,8 @@
 
 use std::sync::Mutex;
 
+use pretty_assertions::assert_eq;
+
 use super::*;
 
 /// Runs `swap` once, right after the first lookup of `path`.

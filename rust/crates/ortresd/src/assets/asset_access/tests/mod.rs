@@ -17,6 +17,9 @@ use tempfile::TempDir;
 use tokio::io::AsyncReadExt;
 
 use super::contracts::*;
+use super::issue_asset_url::{IssueAssetUrlInput, ProjectCheckout};
+use super::resolve_asset::{RenderIntent, ResolvedAsset, ResolvedFile};
+use super::resolve_canonical_file::AssetFileSystem;
 use super::*;
 use crate::assets::media_file::{realpath_walk, stream_media_file};
 use crate::assets::{asset_signer, native_app_icon_resolver, workspace_preview_revisions};
