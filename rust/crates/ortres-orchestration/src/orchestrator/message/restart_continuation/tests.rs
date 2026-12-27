@@ -4,7 +4,8 @@ use crate::orchestrator::message::queue_message::tests::{
     agent, ask_to_stop, busy, change_run, change_thread, change_turn, run_of, working,
 };
 use crate::orchestrator::prelude::*;
-use crate::orchestrator::world::{World, codex, message, queue};
+use crate::orchestrator::world::{World, codex, message, on, queue};
+use crate::provider_runtime_recovery_service::RecoveryTrigger;
 
 const SOURCE: &str = "run:thread:a:ordinal:1";
 
@@ -152,6 +153,31 @@ async fn thread_stop_keeps_a_restart_continuation_of_the_stopped_run_from_starti
     let result = world.dispatch(&command).await.unwrap();
     assert_eq!(World::event_types(&result), ["thread.metadata-updated"]);
     assert_eq!(run_count(&world).await, 1);
+}
+
+/// The thread was skipped by the restart before, so its continuation runs for the second time.
+#[tokio::test]
+async fn a_stop_between_the_recovery_and_the_worker_keeps_the_thread_stopped() {
+    for (quits, stops) in [(false, true), (true, true), (false, false)] {
+        let world = working(codex()).await;
+        assert!(world.worked().await.is_empty());
+        world.restarted_without("a").await;
+        if quits {
+            world.recovered(RecoveryTrigger::Shutdown).await;
+        }
+        world.recovered(RecoveryTrigger::Startup).await;
+        assert_eq!(world.run("a", 1).await["status"], "cancelled");
+        if stops {
+            let stop = on("a", "thread.stop", json!({}));
+            world.dispatch(&stop).await.unwrap();
+        }
+        let commands = world.worked().await;
+        assert_eq!(commands.is_empty(), stops, "quits: {quits}");
+        // What a worker that read the thread before the Stop still sends.
+        world.dispatch(&continuation("late", SOURCE)).await.unwrap();
+        let runs = if stops { 1 } else { 2 };
+        assert_eq!(run_count(&world).await, runs, "quits: {quits}");
+    }
 }
 
 #[tokio::test]

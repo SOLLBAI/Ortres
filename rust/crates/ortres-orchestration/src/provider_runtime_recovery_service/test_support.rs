@@ -4,13 +4,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
-use ortres_store::control_reads::ProjectionStoreV2Error;
+use ortres_store::control_reads::{ProjectionStoreThreadNotFoundError, ProjectionStoreV2Error};
 use ortres_store::recovery_thread_ids::RecoveryKind;
 use ortres_store::thread_records::records::ThreadRecords;
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::Value;
 
-use super::inputs::{RecoveryEvents, RecoveryProjections};
+use super::inputs::{RecoveryEvents, RecoveryOutbox, RecoveryProjections};
 use super::{ProviderRuntimeRecoveryService, ProviderRuntimeRecoveryServices, layer};
 use crate::effect_outbox::{
     EffectOutboxError, EffectOutboxV2Shape, OrchestrationEffectRequestV2,
@@ -19,6 +19,7 @@ use crate::effect_outbox::{
 use crate::effect_worker::test_support::{FakeSettings, records};
 use crate::event_sink::EventSinkWriteError;
 use crate::event_sink::write_effect::{CommitCommandInput, WriteCause, WriteWithEffectsInput};
+use crate::sql_client::SqlClient;
 
 /// 2026-10-03T12:00:00.000Z
 pub(super) const NOW: i64 = 1_791_028_800_000;
@@ -108,7 +109,7 @@ impl FakeStore {
     }
 
     /// `ids <kind> <include> <exclude>`, `begin`, `rollback`, `commit <thread>`, `cancel <thread>`,
-    /// `signal <ids>`, `write <events> <effects>` and `drain`, in order.
+    /// `signal <ids>`, `reopen <id>`, `write <events> <effects>` and `drain`, in order.
     pub(super) fn calls(&self) -> Vec<String> {
         self.log.lock().unwrap().calls.clone()
     }
@@ -179,6 +180,56 @@ pub(super) fn continue_request(
         process_loss_count: Some(process_loss_count),
         cause: None,
     }
+}
+
+/// The reads of a database in which one thread cannot be recovered.
+pub(crate) struct BrokenThread {
+    pub(crate) sql: SqlClient,
+    pub(crate) thread_id: Option<String>,
+}
+
+impl RecoveryProjections for BrokenThread {
+    fn get_recovery_thread_ids(
+        &self,
+        kind: RecoveryKind,
+        include: Option<Vec<String>>,
+        exclude: Option<Vec<String>>,
+    ) -> BoxFuture<'_, Result<Vec<String>, ProjectionStoreV2Error>> {
+        self.sql.get_recovery_thread_ids(kind, include, exclude)
+    }
+
+    fn get_runtime_recovery_projection<'a>(
+        &'a self,
+        thread_id: &'a str,
+    ) -> BoxFuture<'a, Result<ThreadRecords, ProjectionStoreV2Error>> {
+        if self.thread_id.as_deref() == Some(thread_id) {
+            return Box::pin(async move { Err(not_found(thread_id)) });
+        }
+        self.sql.get_runtime_recovery_projection(thread_id)
+    }
+
+    fn get_thread_records<'a>(
+        &'a self,
+        thread_id: &'a str,
+        fields: &'a [ProjectionRecordField],
+        filter: ProjectionRecordFilter,
+    ) -> BoxFuture<'a, Result<ThreadRecords, ProjectionStoreV2Error>> {
+        self.sql.get_thread_records(thread_id, fields, filter)
+    }
+
+    fn get_messages_by_id<'a>(
+        &'a self,
+        thread_id: &'a str,
+        message_ids: Vec<String>,
+    ) -> BoxFuture<'a, Result<HashMap<String, Value>, ProjectionStoreV2Error>> {
+        self.sql.get_messages_by_id(thread_id, message_ids)
+    }
+}
+
+pub(super) fn not_found(thread_id: &str) -> ProjectionStoreV2Error {
+    ProjectionStoreV2Error::ThreadNotFound(ProjectionStoreThreadNotFoundError {
+        thread_id: thread_id.to_owned(),
+    })
 }
 
 impl RecoveryProjections for FakeStore {
@@ -287,6 +338,16 @@ impl RecoveryEvents for FakeStore {
             }
             result
         })
+    }
+}
+
+impl RecoveryOutbox for FakeStore {
+    fn reopen_settled(
+        &self,
+        effect: PendingOrchestrationEffectV2,
+    ) -> BoxFuture<'_, Result<(), EffectOutboxError>> {
+        self.call(format!("reopen {}", effect.id));
+        Box::pin(async { Ok(()) })
     }
 }
 

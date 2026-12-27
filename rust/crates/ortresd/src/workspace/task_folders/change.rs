@@ -12,7 +12,7 @@ use super::interrupt::{Interrupt, apart};
 use super::links::{occupied, open_linked_path, symlink};
 use super::plan::free_branch_name;
 use super::types::{AddRepository, RenameTaskFolderBranch};
-use super::{TaskFolderService, fail, fail_git, make_directory, mapped, refusal};
+use super::{TaskFolderService, fail_git, make_directory, mapped, refusal};
 use crate::git_worktree_run::CreateWorktreeInput;
 use crate::known_workspaces::is_within_root;
 use crate::layout_command_approvals::TaskFolderError;
@@ -52,11 +52,8 @@ impl TaskFolderService {
             .await;
         // The reader is not sure what Node would read.
         let shell = read.ok_or_else(|| {
-            fail(
-                ADD,
-                "Could not read the thread",
-                "The stored thread is not one to rely on.",
-            )
+            let cause = Value::from("The stored thread is not one to rely on.");
+            fail_git(ADD, "Could not read the thread", cause)
         })?;
         let member = |name: &str| Some(shell.as_ref()?[name].as_str()?.to_owned());
         let thread = member("worktreePath").zip(member("branch"));
@@ -177,7 +174,7 @@ impl TaskFolderService {
         let opened = if inside_linked_project {
             let relative = path_relative(project_root, &repository_path);
             open_linked_path(files, project_root, &task_folder.project_path, &relative)
-                .map_err(|cause| fail(ADD, "Could not prepare the folder", cause))?
+                .map_err(|cause| fail_git(ADD, "Could not prepare the folder", cause))?
         } else {
             true
         };

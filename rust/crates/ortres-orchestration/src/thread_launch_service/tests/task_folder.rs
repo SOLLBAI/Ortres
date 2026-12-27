@@ -250,6 +250,47 @@ async fn an_agent_s_launch_runs_a_project_s_approved_layout_command_only_when_th
     );
 }
 
+/// No TypeScript case has a thread and a first message of two different authors.
+#[tokio::test]
+async fn who_sent_the_first_message_asked_for_the_run_whoever_made_the_thread() {
+    use ProjectCommands::{AgentBelowFullAccess as Below, Permitted};
+
+    let asked = Asked::default();
+    let harness = Harness::with(Options {
+        task_folders: layout_folders(&asked),
+        ..Options::default()
+    })
+    .await;
+    let asker = create("thread:asker", json!({ "runtimeMode": "auto" }));
+    send(asker, Arc::clone(&harness.threads)).await.unwrap();
+    for thread_id in ["thread:of-user", "thread:of-agent"] {
+        let author = thread_id.strip_prefix("thread:of-").unwrap();
+        let empty = create(thread_id, json!({ "createdBy": author }));
+        send(empty, Arc::clone(&harness.threads)).await.unwrap();
+    }
+
+    let by_agent = ThreadLaunchInput {
+        reuse_existing_thread: true,
+        ..from_thread(agent_launch("of-user"), "thread:asker")
+    };
+    let (run, _) = prepared(&harness, by_agent).await;
+    assert_eq!(run["status"], json!("failed"));
+    assert_eq!(*asked.lock().unwrap(), [Below]);
+    let again = retried(&harness, "launch:of-user:retry", "thread:of-user", &run).await;
+    assert_eq!(again["status"], json!("failed"));
+    assert_eq!(*asked.lock().unwrap(), [Below; 2]);
+
+    let by_user = ThreadLaunchInput {
+        reuse_existing_thread: true,
+        created_by: "user".to_owned(),
+        creation_source: "web".to_owned(),
+        ..agent_launch("of-agent")
+    };
+    let (run, _) = prepared(&harness, by_user).await;
+    assert_eq!(run["status"], json!("starting"));
+    assert_eq!(*asked.lock().unwrap(), [Below, Below, Permitted]);
+}
+
 #[tokio::test]
 async fn an_agent_s_launch_leaves_a_project_s_layout_command_unrun_when_the_thread_that_asked_leaves_full_access_before_the_worktree_is_made()
  {

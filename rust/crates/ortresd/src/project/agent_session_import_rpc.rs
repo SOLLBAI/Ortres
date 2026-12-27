@@ -162,6 +162,37 @@ mod tests {
         }
     }
 
+    /// Node with one session of the project on its disk, imported once.
+    #[test]
+    fn answers_as_node_was_recorded_to_answer() {
+        let recorded = include_str!("../../../../fixtures/golden/agentSessions.import/node.ndjson");
+        let counted = |imported_count| {
+            Ok(AgentSessionImportResult {
+                imported_count,
+                skipped_count: 0,
+            })
+        };
+        let mut answered = 0;
+        for line in recorded.lines() {
+            let case: Value = serde_json::from_str(line).unwrap();
+            let project_id = read_input(&case["payload"]).unwrap().project_id;
+            let imported = match case["name"].as_str().unwrap() {
+                "import.notFound" => Err(AgentSessionImportError::ProjectNotFound { project_id }),
+                "import.changed" => Err(AgentSessionImportError::ProjectChanged { project_id }),
+                "import.one" => counted(1),
+                _ => counted(0),
+            };
+            let exit = &case["exit"];
+            let expected = match exit.get("err") {
+                Some(cause) => Err(Failure::Fail(cause["reasons"][0]["error"].clone())),
+                None => Ok(exit["ok"].clone()),
+            };
+            assert_eq!(answer(imported), expected, "{line}");
+            answered += 1;
+        }
+        assert_eq!(answered, 5);
+    }
+
     #[test]
     fn tells_what_a_scan_stopped_at() {
         let told = |operation: ScanOperation, cause: BoxError| {

@@ -52,6 +52,7 @@ pub(crate) mod clock;
 pub mod commands;
 mod provider_events;
 mod recorded_service;
+mod restart;
 pub mod services;
 mod tests;
 

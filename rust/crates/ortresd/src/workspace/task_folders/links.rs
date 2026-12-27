@@ -6,11 +6,28 @@
 use std::io;
 use std::path::MAIN_SEPARATOR;
 
+use ortres_protocol::message::error_defect;
+use serde_json::Value;
+
+use super::make_directory;
 use crate::known_workspaces::is_within_root;
+use crate::nested_defect::{file_system_defect, symlink_defect};
 use crate::remove_empty_directory::remove_empty_directory;
 use crate::workspace::workspace_folders::FolderFileSystem;
 use crate::workspace_paths::path_resolve;
 use crate::worktrees_directory::{dirname, join};
+
+fn read_directory(fs: &dyn FolderFileSystem, path: &str) -> Result<Vec<String>, Value> {
+    (fs.read_directory(path)).map_err(|cause| file_system_defect("readDirectory", path, &cause))
+}
+
+fn is_directory(fs: &dyn FolderFileSystem, path: &str) -> Result<bool, Value> {
+    (fs.is_directory(path)).map_err(|cause| file_system_defect("stat", path, &cause))
+}
+
+fn remove_link(path: &str) -> Result<(), Value> {
+    unlink(path).map_err(|cause| file_system_defect("remove", path, &cause))
+}
 
 /// Whether something is at `target` that a new checkout cannot take over.
 pub(super) fn occupied(fs: &dyn FolderFileSystem, target: &str) -> bool {
@@ -32,9 +49,9 @@ pub(super) fn link_folder(
     target: &str,
     tracked_repositories: &[String],
     skip: Option<&str>,
-) -> io::Result<()> {
-    std::fs::create_dir_all(target)?;
-    for name in fs.read_directory(source)? {
+) -> Result<(), Value> {
+    make_directory(target)?;
+    for name in read_directory(fs, source)? {
         let entry = join(source, &name);
         let link = join(target, &name);
         if name == ".git"
@@ -47,7 +64,7 @@ pub(super) fn link_folder(
         if (tracked_repositories.iter()).any(|repository| is_within_root(repository, &entry)) {
             link_folder(fs, &entry, &link, tracked_repositories, None)?;
         } else {
-            symlink(&entry, &link)?;
+            symlink(&entry, &link).map_err(|cause| symlink_defect(&entry, &link, &cause))?;
         }
     }
     Ok(())
@@ -61,7 +78,7 @@ pub(super) fn open_linked_path(
     source: &str,
     target: &str,
     relative: &str,
-) -> io::Result<bool> {
+) -> Result<bool, Value> {
     let segments: Vec<&str> = relative.split(MAIN_SEPARATOR).collect();
     let mut source = source.to_owned();
     let mut target = target.to_owned();
@@ -73,12 +90,12 @@ pub(super) fn open_linked_path(
             if path_resolve(&[&dirname(&target), &link.to_string_lossy()]) != source {
                 return Ok(false);
             }
-            unlink(&target)?;
+            remove_link(&target)?;
             if !last {
                 link_folder(fs, &source, &target, &[], segments.get(index + 1).copied())?;
             }
         } else if !last {
-            std::fs::create_dir_all(&target)?;
+            make_directory(&target)?;
         }
     }
     Ok(true)
@@ -86,36 +103,37 @@ pub(super) fn open_linked_path(
 
 /// `removeLinks`. Unlinks links and removes the folders that leaves empty; files and checkouts
 /// stay.
-pub(super) fn remove_links(fs: &dyn FolderFileSystem, target: &str) -> io::Result<bool> {
+pub(super) fn remove_links(fs: &dyn FolderFileSystem, target: &str) -> Result<bool, Value> {
     if std::fs::read_link(target).is_ok() {
-        unlink(target)?;
+        remove_link(target)?;
         return Ok(true);
     }
     if !fs.exists(target) {
         return Ok(true);
     }
-    if !fs.is_directory(target)? || fs.exists(&join(target, ".git")) {
+    if !is_directory(fs, target)? || fs.exists(&join(target, ".git")) {
         return Ok(false);
     }
     let mut empty = true;
-    for name in fs.read_directory(target)? {
+    for name in read_directory(fs, target)? {
         if !remove_links(fs, &join(target, &name))? {
             empty = false;
         }
     }
-    Ok(empty && remove_empty_directory(target).map_err(io::Error::other)?)
+    let failed = |error| error_defect("RemoveEmptyDirectoryError", &format!("{error}"));
+    Ok(empty && remove_empty_directory(target).map_err(failed)?)
 }
 
 /// `holdsOnlyLinks`: whether [`remove_links`] would leave nothing, as only links and folders of
 /// links are inside.
-pub(super) fn holds_only_links(fs: &dyn FolderFileSystem, target: &str) -> io::Result<bool> {
+pub(super) fn holds_only_links(fs: &dyn FolderFileSystem, target: &str) -> Result<bool, Value> {
     if std::fs::read_link(target).is_ok() || !fs.exists(target) {
         return Ok(true);
     }
-    if !fs.is_directory(target)? || fs.exists(&join(target, ".git")) {
+    if !is_directory(fs, target)? || fs.exists(&join(target, ".git")) {
         return Ok(false);
     }
-    for name in fs.read_directory(target)? {
+    for name in read_directory(fs, target)? {
         if !holds_only_links(fs, &join(target, &name))? {
             return Ok(false);
         }

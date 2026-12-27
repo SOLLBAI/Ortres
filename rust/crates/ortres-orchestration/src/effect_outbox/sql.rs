@@ -176,6 +176,23 @@ fn claimable_candidate_predicate(
     )
 }
 
+/// The `payload_json` and `available_at` of an effect that waits.
+fn stored_request(
+    operation: &str,
+    effect: &PendingOrchestrationEffectV2,
+    now: &str,
+) -> Outbox<(String, String)> {
+    let invalid = |message: String| outbox_error(operation, None, Value::String(message));
+    let payload = encode_request(&effect.request).map_err(|error| invalid(error.to_string()))?;
+    let available_at = match &effect.available_at {
+        None => now.to_owned(),
+        Some(at) => iso_millis(at)
+            .map(format_iso_millis)
+            .ok_or_else(|| invalid(format!("Invalid availableAt timestamp: {at}")))?,
+    };
+    Ok((payload, available_at))
+}
+
 /// How a worker leaves the effect it runs.
 struct Settlement<'a> {
     operation: &'static str,
@@ -298,24 +315,56 @@ impl SqlEffectOutbox {
         Ok(true)
     }
 
+    /// Puts a settled effect back in line as `effect`, which has its id. An unsettled one stays as
+    /// it is. Node has no such write: only an effect that does nothing twice may run again.
+    pub(crate) async fn reopen_settled_effect(
+        &self,
+        effect: PendingOrchestrationEffectV2,
+    ) -> Outbox<()> {
+        let now = self.now_iso();
+        let (payload, available_at) = stored_request("reopen-settled", &effect, &now)?;
+        self.client
+            .run(|connection| {
+                connection
+                    .prepare_cached(
+                        "UPDATE orchestration_v2_effect_outbox
+                         SET
+                           command_id = ?1,
+                           payload_json = ?2,
+                           status = 'pending',
+                           attempt_count = 0,
+                           available_at = ?3,
+                           lease_owner = NULL,
+                           created_at = ?4,
+                           updated_at = ?4,
+                           completed_at = NULL,
+                           last_error = NULL
+                         WHERE effect_id = ?5
+                           AND status IN ('succeeded', 'failed', 'cancelled')",
+                    )?
+                    .execute(params![
+                        effect.command_id,
+                        payload,
+                        available_at,
+                        now,
+                        effect.id,
+                    ])
+            })
+            .await
+            .map(|_| ())
+            .map_err(sql_error("reopen-settled"))
+    }
+
     async fn enqueue_effects(&self, effects: Vec<PendingOrchestrationEffectV2>) -> Outbox<()> {
-        let invalid = |message: String| outbox_error("enqueue", None, Value::String(message));
         let now = self.now_iso();
         let rows = effects
             .iter()
             .map(|effect| {
-                let payload =
-                    encode_request(&effect.request).map_err(|error| invalid(error.to_string()))?;
+                let (payload, available_at) = stored_request("enqueue", effect, &now)?;
                 let effect_type = json!(effect.request)["type"]
                     .as_str()
                     .unwrap_or_default()
                     .to_owned();
-                let available_at = match &effect.available_at {
-                    None => now.clone(),
-                    Some(at) => iso_millis(at)
-                        .map(format_iso_millis)
-                        .ok_or_else(|| invalid(format!("Invalid availableAt timestamp: {at}")))?,
-                };
                 Ok((effect, effect_type, payload, available_at))
             })
             .collect::<Outbox<Vec<_>>>()?;
@@ -815,5 +864,104 @@ impl EffectOutboxV2Shape for SqlEffectOutbox {
 
     fn prune_settled(&self) -> BoxFuture<'_, Outbox<u64>> {
         Box::pin(self.prune())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    use pretty_assertions::assert_eq;
+
+    use super::super::OrchestrationEffectRequestV2;
+    use super::*;
+    use crate::event_sink::test_fixture::database;
+
+    fn continuation(command_id: &str, losses: i64) -> PendingOrchestrationEffectV2 {
+        PendingOrchestrationEffectV2 {
+            id: "effect:continue".to_owned(),
+            command_id: command_id.to_owned(),
+            thread_id: "thread".to_owned(),
+            request: OrchestrationEffectRequestV2::ProviderRuntimeContinue {
+                source_run_id: "run".to_owned(),
+                process_loss_count: Some(losses),
+                cause: None,
+            },
+            available_at: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn reopens_only_a_settled_effect_and_runs_it_like_a_new_one() {
+        let time = Arc::new(AtomicI64::new(1_791_028_800_000));
+        let clock = time.clone();
+        let outbox = SqlEffectOutbox::new(
+            SqlClient::new(database()),
+            Arc::new(move || clock.load(Ordering::SeqCst)),
+        );
+        let stored = || async { outbox.get("effect:continue".to_owned()).await.unwrap() };
+        let claim = || async {
+            let claimed = outbox.claim_next("worker".to_owned(), None, None).await;
+            claimed.unwrap().map(|effect| effect.id)
+        };
+        let settled = ["succeed", "fail", "cancel"];
+        outbox
+            .reopen_settled_effect(continuation("missing", 1))
+            .await
+            .unwrap();
+        assert_eq!(stored().await, None);
+
+        outbox
+            .enqueue(vec![continuation("first", 0)])
+            .await
+            .unwrap();
+        for (losses, settle) in (1..).zip(settled) {
+            let waits = stored().await;
+            let reopened = continuation(settle, losses);
+            outbox
+                .reopen_settled_effect(reopened.clone())
+                .await
+                .unwrap();
+            assert_eq!(stored().await, waits, "pending before {settle}");
+            assert_eq!(claim().await.as_deref(), Some("effect:continue"));
+            let runs = stored().await;
+            outbox
+                .reopen_settled_effect(reopened.clone())
+                .await
+                .unwrap();
+            assert_eq!(stored().await, runs, "running before {settle}");
+
+            let (id, worker) = ("effect:continue".to_owned(), "worker".to_owned());
+            match settle {
+                "succeed" => assert!(outbox.succeed(id, worker).await.unwrap()),
+                "fail" => assert!(outbox.fail(id, worker, "broke".to_owned()).await.unwrap()),
+                _ => {
+                    let types = vec!["provider-runtime.continue".to_owned()];
+                    let cancelled =
+                        outbox.cancel_unsettled("thread".to_owned(), types, "off".to_owned());
+                    assert_eq!(cancelled.await.unwrap(), ["effect:continue"]);
+                }
+            }
+            assert_eq!(claim().await, None, "{settle}");
+            time.fetch_add(1000, Ordering::SeqCst);
+            outbox
+                .reopen_settled_effect(reopened.clone())
+                .await
+                .unwrap();
+            let effect = stored().await.unwrap();
+            assert_eq!(effect.request, reopened.request, "{settle}");
+            assert_eq!(effect.command_id, settle);
+            assert_eq!(effect.status, OrchestrationEffectStatusV2::Pending);
+            assert_eq!(effect.attempt_count, 0);
+            assert_eq!(effect.lease_owner, None);
+            assert_eq!(
+                effect.available_at,
+                format_iso_millis(time.load(Ordering::SeqCst))
+            );
+            assert_eq!((effect.completed_at, effect.last_error), (None, None));
+        }
+        assert_eq!(claim().await.as_deref(), Some("effect:continue"));
     }
 }

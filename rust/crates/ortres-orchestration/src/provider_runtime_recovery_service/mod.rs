@@ -7,7 +7,16 @@
 //! reconciled is skipped and named in the summary, where Node ends the whole pass. And a pass over
 //! several threads stops their provider sessions last: threads share a session, and one that a
 //! crash cuts off half way must find the session of the remaining threads as it was.
+//!
+//! A skipped thread goes on with its turn once a later pass reads it, with two limits. When the
+//! server crashed, so that nothing was prepared, and the pass that skipped the thread stopped its
+//! session for the other threads on it, the later pass only cancels the run: the store then looks
+//! as if the session had stopped before the crash. And a row whose JSON is nested deeper than the
+//! 128 levels that serde_json reads, which Node takes, makes every pass skip its thread.
 
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod branch_tests;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod continuation_tests;
@@ -21,7 +30,7 @@ mod reconcile_projection;
 mod recovery_tests;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-mod test_support;
+pub(crate) mod test_support;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -37,11 +46,10 @@ use ortres_store::thread_records::records::ThreadRecords;
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::{Value, json};
 
-use self::inputs::{RecoveryEvents, RecoveryProjections};
+use self::inputs::{RecoveryEvents, RecoveryOutbox, RecoveryProjections};
 use self::reconcile_projection::Reconciled;
 use crate::effect_outbox::{
-    EffectOutboxError, EffectOutboxV2Shape, OrchestrationEffectRequestV2,
-    PendingOrchestrationEffectV2,
+    EffectOutboxError, OrchestrationEffectRequestV2, PendingOrchestrationEffectV2,
 };
 use crate::effect_worker::error_cause;
 use crate::event_sink::write_effect::{WriteCause, WriteWithEffectsInput};
@@ -143,7 +151,11 @@ pub struct ProviderRuntimeReconciliationSummary {
     pub closed_requests: usize,
     pub retired_effects: u64,
     pub requeued_effects: u64,
-    /// The threads that failed. Nothing of theirs was written, so the next pass takes them again.
+    /// The threads that failed twice. Until the next pass takes them again, their lost runs still
+    /// say that they run. Node fails recovery instead, before `prepareTrial` in
+    /// `serverRuntimeStartup.ts`, so an updated server that cannot read a thread goes back to the
+    /// version before. When this is not empty, the caller must therefore fail an update trial, and
+    /// tell the user which threads were skipped.
     pub skipped_threads: Vec<String>,
 }
 
@@ -152,7 +164,7 @@ pub struct ProviderRuntimeRecoveryServices {
     pub settings: Arc<dyn RunExecutionServerSettings>,
     pub projections: Arc<dyn RecoveryProjections>,
     pub event_sink: Arc<dyn RecoveryEvents>,
-    pub outbox: Arc<dyn EffectOutboxV2Shape>,
+    pub outbox: Arc<dyn RecoveryOutbox>,
     pub now: Clock,
 }
 
@@ -266,10 +278,14 @@ impl ProviderRuntimeRecoveryService {
                 None => self.reconcile_one_by_one(group, pass, &mut totals).await,
             }
             // Eventless outbox cancellations also wait for the group's durable commit.
-            let cancelled = std::mem::take(&mut totals.cancelled_effect_ids);
-            if !cancelled.is_empty() {
-                self.services.outbox.signal_cancellations(cancelled).await;
-            }
+            self.signal_cancellations(&mut totals).await;
+        }
+        // Once more, for a fault that has passed. The sessions and the outbox still are as these
+        // threads left them.
+        let skipped = std::mem::take(&mut totals.summary.skipped_threads);
+        if !skipped.is_empty() {
+            self.reconcile_one_by_one(&skipped, pass, &mut totals).await;
+            self.signal_cancellations(&mut totals).await;
         }
         let Totals {
             mut summary,
@@ -304,6 +320,13 @@ impl ProviderRuntimeRecoveryService {
         summary.retired_effects += cancelled;
         summary.requeued_effects = requeued;
         Ok(summary)
+    }
+
+    async fn signal_cancellations(&self, totals: &mut Totals) {
+        let cancelled = std::mem::take(&mut totals.cancelled_effect_ids);
+        if !cancelled.is_empty() {
+            self.services.outbox.signal_cancellations(cancelled).await;
+        }
     }
 
     async fn write(
