@@ -35,6 +35,7 @@ use crate::workspace::workspace_folders::{
     FolderFileSystem, HostFolderFileSystem, ProjectFolders, TaskFolder, TaskFolderRepository,
     project_folders,
 };
+use crate::workspace::workspace_lease::{ENDING, Ending};
 use crate::workspace_paths::{path_relative, path_resolve};
 use crate::worktrees_directory::{dirname, join};
 
@@ -111,6 +112,7 @@ pub struct TaskFolderService {
     /// Folders whose creation ended before the project's layout command started, while their
     /// record is still there: a later removal has nothing of the project's to tear down either.
     never_laid_out: Mutex<HashSet<String>>,
+    ending: &'static Ending,
     #[cfg(test)]
     pub hooks: Hooks,
 }
@@ -200,6 +202,7 @@ impl TaskFolderService {
             file_system: Arc::new(HostFolderFileSystem),
             layout_locks: keyed_lock::make(),
             never_laid_out: Mutex::default(),
+            ending: &ENDING,
             #[cfg(test)]
             hooks: Hooks::default(),
         }

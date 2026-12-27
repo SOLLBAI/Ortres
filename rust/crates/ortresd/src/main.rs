@@ -669,10 +669,12 @@ async fn close_agents_after<T>(serving: impl std::future::Future<Output = T>) ->
     result
 }
 
+/// How long half-made task folders have to be put back. The desktop app ends ortresd 5 s after it
+/// asked it to stop. One that takes longer stays recorded in `task_folders` with what it holds, as
+/// after a killed Node, whose storage cleanup lists folders that no thread uses.
+const PUT_BACK_GRACE: std::time::Duration = std::time::Duration::from_secs(4);
+
 /// An agent that does not end must not keep this process, so the wait has a limit.
-///
-/// Nothing here waits for `workspace_lease::outlive` work yet. It has to before a rollback is
-/// connected: see `checkpoint_rollback`.
 async fn close_agents() {
     let closed = async {
         let engines = inference::local_engine_manager::LOCAL_ENGINES.get();
@@ -689,6 +691,14 @@ async fn close_agents() {
             async {
                 if let Some(devices) = devices {
                     devices.close().await;
+                }
+            },
+            async {
+                if !workspace::workspace_lease::ENDING
+                    .close(PUT_BACK_GRACE)
+                    .await
+                {
+                    tracing::warn!("a change to a worktree was still running when ortresd stopped");
                 }
             }
         )

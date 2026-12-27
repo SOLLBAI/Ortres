@@ -6,8 +6,10 @@ use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use futures::StreamExt;
 use futures::future::BoxFuture;
 use ortres_orchestration::sql_client::SqlClient;
+use ortres_protocol::Exit;
 use ortres_store::project_store::apply_project_event;
 use ortres_store::projection_apply::ProjectionWriter;
 use serde_json::{Value, json};
@@ -62,6 +64,20 @@ pub fn link_target(path: &str) -> String {
     let target = std::fs::read_link(path).unwrap();
     let target = target.to_str().unwrap();
     target.strip_prefix(r"\\?\").unwrap_or(target).to_owned()
+}
+
+/// Node's side of `vcs`: what `answer` says to each request's tag and payload.
+pub fn answer_as_node(vcs: &Arc<VcsState>, answer: impl Fn(&str, &Value) -> Exit + Send + 'static) {
+    let mut requests = vcs.node().subscribe();
+    let node = Arc::clone(vcs.node());
+    tokio::spawn(async move {
+        while let Some(Ok(batch)) = requests.next().await {
+            for request in batch {
+                let exit = answer(request["tag"].as_str().unwrap(), &request["payload"]);
+                node.answer(request["id"].as_u64().unwrap(), exit);
+            }
+        }
+    });
 }
 
 /// Revoke in the project's settings, for the `create` command.

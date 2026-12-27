@@ -11,8 +11,9 @@ use super::TaskFolderService;
 use super::types::{AddRepository, ProjectCommandsNow, ProjectFolderWorktree};
 use crate::layout_command_approvals::TaskFolderError;
 use crate::list_refs::trim_ascii;
+use crate::methods::{HandBack, hand_back_because};
 use crate::vcs_branch::VcsState;
-use crate::vcs_write::{refresh_status_after, refresh_status_after_removal};
+use crate::vcs_write::{WriteLease, WriteLock, refresh_status_after, refresh_status_after_removal};
 use crate::workspace::restore_missing_worktree::ProjectCommands;
 
 const OPERATE_SCOPES: [&str; 2] = ["orchestration:operate", "terminal:operate"];
@@ -128,7 +129,7 @@ pub async fn create_worktree(
 /// Whether the worktree was a task folder, which is then gone with its repositories' worktrees.
 pub async fn remove_worktree(
     vcs: &Arc<VcsState>,
-    service: &TaskFolderService,
+    service: &Arc<TaskFolderService>,
     input: &RemoveWorktree,
     project_commands: ProjectCommandsNow,
 ) -> Result<bool, Failure> {
@@ -149,12 +150,17 @@ pub async fn remove_worktree(
 
 /// Node refreshes no status after it.
 pub async fn add_task_folder_repository(
+    vcs: &Arc<VcsState>,
     service: &Arc<TaskFolderService>,
     input: AddRepository,
 ) -> Result<Value, Failure> {
-    let added = service.add_repository(input).await;
-    let task_folder = added.map_err(|error| Failure::Fail(error.to_json()))?;
-    Ok(json!(task_folder))
+    let failed = |error: TaskFolderError| Failure::Fail(error.to_json());
+    let requested = service.requested_addition(input).await.map_err(failed)?;
+    // Node's storage cleanup, rewinds and restores write the same record under it.
+    let lease = WriteLease::acquire(vcs.node(), &requested.workspace, WriteLock::Workspace).await;
+    let lease = lease.ok_or_else(|| hand_back_because(HandBack::Lease))?;
+    let added = service.add_repository(requested, lease).await;
+    Ok(json!(added.map_err(failed)?))
 }
 
 #[cfg(test)]
