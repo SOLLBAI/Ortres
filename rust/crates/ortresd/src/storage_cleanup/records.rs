@@ -1,0 +1,346 @@
+//! The database rows and checkpoint refs of deleted threads.
+
+use std::collections::HashSet;
+
+use ortres_fs::read_file::node_realpath;
+use ortres_orchestration::sql_client::SqlClient;
+use ortres_shared::js_text::js_trim;
+use rusqlite::params;
+
+use super::inputs::StorageCleanupInputs;
+use super::{CleanupError, DELETED_THREAD_TITLE};
+use crate::auth_utils::base64_url_encode;
+use crate::checkpoint_turn_range::checkpoint_ref_for_scope_ordinal;
+use crate::git_execute::GitRun;
+
+fn failed(error: impl std::fmt::Display) -> CleanupError {
+    CleanupError::Failed(error.to_string())
+}
+
+/// `cleanDeletedThreadHarnessState`. Every statement runs on its own.
+pub async fn clean_deleted_thread_harness_state(
+    sql: &SqlClient,
+    inputs: &dyn StorageCleanupInputs,
+) -> Result<(), CleanupError> {
+    sql.run(|connection| {
+        connection.execute(
+            "
+      DELETE FROM orchestration_v2_projection_provider_session_bindings
+      WHERE thread_id IN (
+        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
+      )
+    ",
+            [],
+        )
+    })
+    .await
+    .map_err(failed)?;
+    let orphaned_sessions = sql
+        .run(|connection| {
+            connection
+                .prepare(
+                    "
+      SELECT session.provider_session_id AS \"providerSessionId\"
+      FROM orchestration_v2_projection_provider_sessions AS session
+      WHERE session.thread_id IN (
+        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_provider_session_bindings AS binding
+        WHERE binding.provider_session_id = session.provider_session_id
+      )
+    ",
+                )?
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .await
+        .map_err(failed)?;
+    for provider_session_id in orphaned_sessions {
+        // A failed detach can leave a live process; its row keeps the worktree protected.
+        if inputs.is_live(&provider_session_id).await {
+            continue;
+        }
+        sql.run(|connection| {
+            connection.execute(
+                "
+        DELETE FROM orchestration_v2_projection_provider_sessions
+        WHERE provider_session_id = ?
+      ",
+                [&provider_session_id],
+            )
+        })
+        .await
+        .map_err(failed)?;
+    }
+    for statement in [
+        "
+      DELETE FROM provider_session_runtime
+      WHERE thread_id IN (
+        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
+      )
+    ",
+        "
+      DELETE FROM projection_thread_sessions
+      WHERE thread_id IN (
+        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
+      )
+    ",
+    ] {
+        sql.run(|connection| connection.execute(statement, []))
+            .await
+            .map_err(failed)?;
+    }
+    Ok(())
+}
+
+const PURGEABLE: &str = "
+        WITH RECURSIVE retained(thread_id) AS (
+          SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+          UNION
+          SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
+          FROM orchestration_v2_projection_threads t
+          JOIN retained ON retained.thread_id = t.thread_id
+          WHERE json_extract(t.payload_json, '$.forkedFrom.threadId') IS NOT NULL
+        )
+        SELECT t.thread_id FROM orchestration_v2_projection_threads t
+        WHERE t.deleted_at IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM retained WHERE retained.thread_id = t.thread_id)
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_effect_outbox e
+            WHERE e.thread_id = t.thread_id AND e.status IN ('pending', 'running')
+          )
+      ";
+
+/// `purgeDeletedThreadContent`.
+pub async fn purge_deleted_thread_content(sql: &SqlClient) -> Result<(), CleanupError> {
+    // Each statement is safe to repeat; the title changes last, so a failed sweep retries.
+    for delete in [
+        "DELETE FROM orchestration_v2_projection_messages WHERE thread_id IN (",
+        "DELETE FROM orchestration_v2_projection_turn_items WHERE thread_id IN (",
+        "DELETE FROM orchestration_v2_turn_item_positions WHERE thread_id IN (",
+        "DELETE FROM orchestration_v2_projection_turn_item_counts WHERE thread_id IN (",
+        "DELETE FROM orchestration_v2_projection_nodes WHERE thread_id IN (",
+        "DELETE FROM orchestration_v2_projection_plans WHERE thread_id IN (",
+        "DELETE FROM orchestration_v2_projection_runtime_requests WHERE thread_id IN (",
+        "DELETE FROM orchestration_v2_projection_context_handoffs WHERE thread_id IN (",
+    ] {
+        let statement = format!("{delete}{PURGEABLE})");
+        sql.run(|connection| connection.execute(&statement, []))
+            .await
+            .map_err(failed)?;
+    }
+    let statement = format!(
+        "
+        UPDATE orchestration_v2_projection_threads
+        SET title = ?,
+          payload_json = json_set(payload_json, '$.title', ?)
+        WHERE thread_id IN ({PURGEABLE}) AND title IS NOT ?
+      "
+    );
+    sql.run(|connection| {
+        connection.execute(
+            &statement,
+            params![
+                DELETED_THREAD_TITLE,
+                DELETED_THREAD_TITLE,
+                DELETED_THREAD_TITLE
+            ],
+        )
+    })
+    .await
+    .map_err(failed)?;
+    Ok(())
+}
+
+struct CheckpointRow {
+    thread_id: String,
+    worktree_path: Option<String>,
+    workspace_root: Option<String>,
+    scope_id: Option<String>,
+    cwd: Option<String>,
+}
+
+/// Ref prefixes by directory or repository, in the order first seen.
+type Targets = Vec<(String, String, HashSet<String>)>;
+
+fn add_target(targets: &mut Targets, key: String, cwd: &str, prefixes: &HashSet<String>) {
+    match targets.iter_mut().find(|(known, _, _)| *known == key) {
+        Some((_, _, owned)) => owned.extend(prefixes.iter().cloned()),
+        None => targets.push((key, cwd.to_owned(), prefixes.clone())),
+    }
+}
+
+/// `cleanCheckpointRefs`.
+pub async fn clean_checkpoint_refs(
+    sql: &SqlClient,
+    inputs: &dyn StorageCleanupInputs,
+) -> Result<(), CleanupError> {
+    // Forks display their source history even after its thread is deleted. Keep
+    // that ancestry, including deleted intermediate forks and archived children.
+    let rows = sql
+        .read(|connection| {
+            connection
+                .prepare(
+                    "
+      WITH RECURSIVE retained_checkpoint_threads(thread_id) AS (
+        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+        UNION
+        SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
+        FROM orchestration_v2_projection_threads t
+        JOIN retained_checkpoint_threads retained ON retained.thread_id = t.thread_id
+        WHERE json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
+      )
+      SELECT t.thread_id AS \"threadId\",
+        json_extract(t.payload_json, '$.worktreePath') AS \"worktreePath\",
+        p.workspace_root AS \"workspaceRoot\", s.scope_id AS \"scopeId\",
+        json_extract(s.payload_json, '$.cwd') AS cwd
+      FROM orchestration_v2_projection_threads t
+      LEFT JOIN projection_projects p ON p.project_id = t.project_id
+      LEFT JOIN orchestration_v2_projection_checkpoint_scopes s ON s.thread_id = t.thread_id
+      WHERE t.deleted_at IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM retained_checkpoint_threads WHERE thread_id = t.thread_id)
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_effect_outbox e
+          WHERE e.thread_id = t.thread_id AND e.status IN ('pending', 'running')
+        )
+    ",
+                )?
+                .query_map([], |row| {
+                    Ok(CheckpointRow {
+                        thread_id: row.get(0)?,
+                        worktree_path: row.get(1)?,
+                        workspace_root: row.get(2)?,
+                        scope_id: row.get(3)?,
+                        cwd: row.get(4)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .await
+        .map_err(failed)?;
+    let mut targets = Targets::new();
+    for row in rows {
+        // Derive ownership from tombstones, never from absence in this database:
+        // another T3 home can own refs in the same Git repository.
+        let mut prefixes = HashSet::from([format!(
+            "refs/t3/checkpoints/{}/turn/",
+            base64_url_encode(&row.thread_id)
+        )]);
+        if let Some(scope_id) = &row.scope_id {
+            let mut first = checkpoint_ref_for_scope_ordinal(scope_id, 0);
+            first.pop();
+            prefixes.insert(first);
+        }
+        // A worktree may already be gone; its refs live in the shared repository.
+        for cwd in [row.cwd, row.worktree_path, row.workspace_root]
+            .into_iter()
+            .flatten()
+        {
+            let key = super::resolve(&cwd);
+            add_target(&mut targets, key.clone(), &key, &prefixes);
+        }
+    }
+    let mut repositories = Targets::new();
+    for (_, cwd, prefixes) in &targets {
+        match common_dir(inputs, cwd).await {
+            Ok(Some(common_dir)) => add_target(&mut repositories, common_dir, cwd, prefixes),
+            Ok(None) => {}
+            Err(cause) => tracing::warn!(%cause, "checkpoint repository inspection failed"),
+        }
+    }
+    for (_, cwd, prefixes) in &repositories {
+        if let Err(cause) = delete_refs(inputs, cwd, prefixes).await {
+            tracing::warn!(%cause, "checkpoint ref cleanup failed");
+        }
+    }
+    Ok(())
+}
+
+async fn common_dir(
+    inputs: &dyn StorageCleanupInputs,
+    cwd: &str,
+) -> Result<Option<String>, CleanupError> {
+    let exists = tokio::fs::try_exists(cwd)
+        .await
+        .map_err(|error| CleanupError::file("access", cwd, &error))?;
+    if !exists {
+        return Ok(None);
+    }
+    let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    let mut run = GitRun::new(
+        "StorageCleanup.checkpointRepository",
+        cwd,
+        args.map(str::to_owned).to_vec(),
+    );
+    run.allow_non_zero_exit = true;
+    let result = inputs.execute(run).await?;
+    if result.exit_code != Some(0) {
+        return Ok(None);
+    }
+    let directory = js_trim(&result.stdout);
+    node_realpath(directory)
+        .map(Some)
+        .map_err(|error| CleanupError::file("realPath", directory, &error))
+}
+
+/// `^(0|[1-9]\d*)$`.
+fn is_ordinal(text: &str) -> bool {
+    !text.is_empty()
+        && text.bytes().all(|byte| byte.is_ascii_digit())
+        && (text == "0" || !text.starts_with('0'))
+}
+
+async fn delete_refs(
+    inputs: &dyn StorageCleanupInputs,
+    cwd: &str,
+    prefixes: &HashSet<String>,
+) -> Result<(), CleanupError> {
+    let args = [
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/t3/checkpoints/",
+        "refs/t3/orchestration-v2/checkpoints/",
+    ];
+    let mut run = GitRun::new(
+        "StorageCleanup.listCheckpointRefs",
+        cwd,
+        args.map(str::to_owned).to_vec(),
+    );
+    run.max_output = 16 * 1024 * 1024;
+    let result = inputs.execute(run).await?;
+    let refs: Vec<&str> = result
+        .stdout
+        .split('\n')
+        .filter(|name| {
+            let ordinal_start = name.rfind('/').map_or(0, |slash| slash + 1);
+            let (prefix, ordinal) = name.split_at(ordinal_start);
+            prefixes.contains(prefix) && is_ordinal(ordinal)
+        })
+        .collect();
+    if refs.is_empty() {
+        return Ok(());
+    }
+    // Remove a symbolic checkpoint itself, never its branch/tag target.
+    let args = ["update-ref", "--no-deref", "-z", "--stdin"];
+    let mut run = GitRun::new(
+        "StorageCleanup.deleteCheckpointRefs",
+        cwd,
+        args.map(str::to_owned).to_vec(),
+    );
+    run.stdin = Some(
+        refs.iter()
+            .map(|name| format!("delete {name}\0\0"))
+            .collect(),
+    );
+    inputs.execute(run).await?;
+    tracing::info!(
+        ref_count = refs.len(),
+        "storage cleanup removed checkpoint refs"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "records_tests.rs"]
+mod tests;

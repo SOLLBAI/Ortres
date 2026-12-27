@@ -1184,7 +1184,7 @@ fn refuse(cwd: &str, detail: &str) -> GitFailure {
 }
 
 /// `annexedAdminDir`: the admin directory a git-annex `.git` symlink points to.
-fn annexed_admin_dir(worktree_path: &str) -> Option<String> {
+pub(crate) fn annexed_admin_dir(worktree_path: &str) -> Option<String> {
     let link = std::fs::read_link(join(worktree_path, ".git")).ok()?;
     let admin_dir = resolve_in(worktree_path, &link.to_string_lossy())?;
     let gitdir = std::fs::read_to_string(join(&admin_dir, "gitdir")).ok()?;
@@ -1409,6 +1409,17 @@ fn remove_leftover_links(target: &str) -> std::io::Result<bool> {
         Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => Ok(false),
         Err(error) => Err(error),
     }
+}
+
+/// `removeLinkedWorktree` for a caller that reads git's answer itself.
+pub(crate) async fn remove_linked_worktree_result(
+    git: &str,
+    cwd: &str,
+    worktree_path: &str,
+    force: bool,
+) -> Result<GitResult, GitFailure> {
+    let removal = remove_linked_worktree(git, cwd, worktree_path, force).await?;
+    Ok(removal.result)
 }
 
 /// `GitVcsDriver.removeWorktree`.

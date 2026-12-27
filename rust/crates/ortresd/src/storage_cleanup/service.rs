@@ -1,0 +1,500 @@
+//! One sweep at a time, its report, and what asks for the next one.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use futures::StreamExt as _;
+use futures::future::BoxFuture;
+use futures::stream::BoxStream;
+use ortres_orchestration::sql_client::SqlClient;
+use ortres_shared::drainable_worker::{DrainableWorker, make_drainable_worker};
+use ortres_shared::server_settings::ServerSettings;
+use ortres_store::payload_scalars::format_iso_millis;
+use serde_json::Value;
+use tokio::sync::{oneshot, watch};
+use tokio::task::AbortHandle;
+
+use super::files::{Removed, clean_files};
+use super::inputs::StorageCleanupInputs;
+use super::leftovers::{leftovers_path, retry_leftovers};
+use super::measure::OnReadDirectory;
+use super::records::{
+    clean_checkpoint_refs, clean_deleted_thread_harness_state, purge_deleted_thread_content,
+};
+use super::{
+    CleanupError, Counts, Kind, Outcome, REPORT_ENTRY_LIMIT, Report, ReportEntry, Trigger,
+    any_worktree_policy, inside, path_key, same_project_worktree_policies,
+};
+
+const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
+/// Milliseconds since the epoch.
+pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
+
+/// What `ServerConfig` and the host give.
+#[derive(Debug, Clone, Default)]
+pub struct CleanupConfig {
+    pub base_dir: String,
+    pub state_dir: String,
+    pub worktrees_dir: String,
+    pub browser_artifacts_dir: String,
+    pub logs_dir: String,
+    /// `HostProcess.HomeDirectory`.
+    pub home_directory: String,
+}
+
+/// A terminal as far as it protects a folder.
+#[derive(Debug, Clone)]
+pub struct LiveTerminal {
+    pub status: String,
+    pub worktree_path: Option<String>,
+    pub cwd: String,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Which session stops can free a deleted thread's worktree.
+struct Waiting {
+    deleted_worktree_waits: bool,
+    kept_deleted_worktrees: Vec<String>,
+    deletions: u64,
+    swept_deletions: u64,
+}
+
+/// What a sweep works with.
+pub struct Cleanup {
+    pub(super) inputs: Arc<dyn StorageCleanupInputs>,
+    pub(super) sql: SqlClient,
+    pub(super) config: CleanupConfig,
+    clock: Clock,
+    terminals: Mutex<HashMap<(String, String), LiveTerminal>>,
+    /// Oldest measurement first.
+    orphan_sizes: Mutex<Vec<(String, Option<u64>)>>,
+    waiting: Mutex<Waiting>,
+    on_read_directory: Mutex<Option<OnReadDirectory>>,
+}
+
+impl Cleanup {
+    pub(super) fn now(&self) -> i64 {
+        (self.clock)()
+    }
+
+    pub(super) fn orphan_sizes(&self) -> MutexGuard<'_, Vec<(String, Option<u64>)>> {
+        locked(&self.orphan_sizes)
+    }
+
+    pub(super) fn live_terminals(&self) -> Vec<LiveTerminal> {
+        locked(&self.terminals).values().cloned().collect()
+    }
+
+    pub(super) fn on_read_directory(&self) -> Option<OnReadDirectory> {
+        locked(&self.on_read_directory).clone()
+    }
+
+    pub(super) fn leftovers_path(&self) -> String {
+        leftovers_path(&self.config.state_dir)
+    }
+
+    fn note_terminal(&self, terminal: &Value) {
+        let text = |key: &str| terminal[key].as_str().map(str::to_owned);
+        let (Some(thread_id), Some(terminal_id)) = (text("threadId"), text("terminalId")) else {
+            return;
+        };
+        locked(&self.terminals).insert(
+            (thread_id, terminal_id),
+            LiveTerminal {
+                status: text("status").unwrap_or_default(),
+                worktree_path: text("worktreePath"),
+                cwd: text("cwd").unwrap_or_default(),
+            },
+        );
+    }
+
+    /// A `TerminalMetadataStreamEvent`.
+    fn note_terminal_event(&self, event: &Value) {
+        match event["type"].as_str() {
+            Some("snapshot") => {
+                locked(&self.terminals).clear();
+                for terminal in event["terminals"].as_array().into_iter().flatten() {
+                    self.note_terminal(terminal);
+                }
+            }
+            Some("upsert") => self.note_terminal(&event["terminal"]),
+            _ => {
+                let text = |key: &str| event[key].as_str().unwrap_or_default().to_owned();
+                locked(&self.terminals).remove(&(text("threadId"), text("terminalId")));
+            }
+        }
+    }
+
+    async fn clean_file_category(
+        &self,
+        settings: &ServerSettings,
+        kind: Kind,
+        now: i64,
+        entries: &mut Vec<ReportEntry>,
+    ) {
+        let (root, days_key, label) = match kind {
+            Kind::Logs => (&self.config.logs_dir, "logsAfterDays", "rotated logs"),
+            _ => (
+                &self.config.browser_artifacts_dir,
+                "browserArtifactsAfterDays",
+                "browser artifacts",
+            ),
+        };
+        let days = (settings.get("storageCleanup"))
+            .and_then(|cleanup| cleanup.get(days_key))
+            .and_then(Value::as_i64);
+        if days.is_none() {
+            return;
+        }
+        let mut removed = Removed::default();
+        let cleaned = clean_files(
+            self.inputs.as_ref(),
+            root,
+            days,
+            now,
+            kind == Kind::Logs,
+            &mut removed,
+        )
+        .await;
+        let mut entry = ReportEntry {
+            kind,
+            bytes: (removed.files > 0).then_some(removed.bytes),
+            files: (removed.files > 0).then_some(removed.files),
+            ..ReportEntry::worktree(None)
+        };
+        match cleaned {
+            Ok(()) if removed.files == 0 => "No expired files".clone_into(&mut entry.reason),
+            Ok(()) => {
+                entry.outcome = Outcome::Removed;
+                entry.reason = format!("Removed {} {label}", removed.files);
+            }
+            Err(error) => {
+                entry.outcome = Outcome::Failed;
+                entry.reason = error.reason();
+                tracing::warn!(?kind, %error, "storage file cleanup failed");
+            }
+        }
+        entries.push(entry);
+    }
+
+    /// `sweep`.
+    async fn sweep(&self, trigger: Trigger) -> Result<Report, CleanupError> {
+        let deletions_at_start = locked(&self.waiting).deletions;
+        let now = self.now();
+        let settings = self.inputs.get_settings().await?;
+        let mut entries = Vec::new();
+        let inputs = self.inputs.as_ref();
+        if let Err(error) = Box::pin(clean_checkpoint_refs(&self.sql, inputs)).await {
+            tracing::warn!(%error, "checkpoint ref cleanup failed");
+        }
+        let leftovers = self.leftovers_path();
+        if let Err(error) = Box::pin(retry_leftovers(inputs, &leftovers, &mut entries)).await {
+            let reason = format!(
+                "Could not read the record of leftover git metadata: {}",
+                error.reason()
+            );
+            entries.push(ReportEntry::worktree(Some(leftovers)).with(Outcome::Failed, reason));
+            tracing::warn!(%error, "storage cleanup could not read leftover git metadata");
+        }
+        let worktrees = Box::pin(self.clean_worktrees(&settings, now, &mut entries, trigger));
+        let (waits, kept) = match worktrees.await {
+            Ok(worktrees) => (worktrees.waiting, worktrees.kept),
+            Err(error) => {
+                entries.push(ReportEntry::worktree(None).with(Outcome::Failed, error.reason()));
+                tracing::warn!(%error, "worktree cleanup failed");
+                (true, Vec::new())
+            }
+        };
+        {
+            let mut waiting = locked(&self.waiting);
+            waiting.deleted_worktree_waits = waits;
+            waiting.kept_deleted_worktrees = kept;
+            waiting.swept_deletions = deletions_at_start;
+        }
+        // The sweep retries this after a failed effect or a delete before a restart.
+        if let Err(error) = Box::pin(clean_deleted_thread_harness_state(&self.sql, inputs)).await {
+            tracing::warn!(%error, "deleted thread harness cleanup failed");
+        }
+        if let Err(error) = Box::pin(purge_deleted_thread_content(&self.sql)).await {
+            tracing::warn!(%error, "deleted thread content purge failed");
+        }
+        for kind in [Kind::BrowserArtifacts, Kind::Logs] {
+            Box::pin(self.clean_file_category(&settings, kind, now, &mut entries)).await;
+        }
+        let mut counts = Counts::default();
+        let mut bytes_freed = 0;
+        for entry in &entries {
+            match entry.outcome {
+                Outcome::Removed => counts.removed += 1,
+                Outcome::Kept => counts.kept += 1,
+                Outcome::Failed => counts.failed += 1,
+            }
+            if entry.outcome != Outcome::Kept {
+                bytes_freed += entry.bytes.unwrap_or(0);
+            }
+        }
+        entries.sort_by_key(|entry| match entry.outcome {
+            Outcome::Failed => 0,
+            Outcome::Removed => 1,
+            Outcome::Kept if entry.kind == Kind::Worktree && entry.thread_id.is_none() => 2,
+            Outcome::Kept => 3,
+        });
+        let omitted_count = entries.len().saturating_sub(REPORT_ENTRY_LIMIT);
+        entries.truncate(REPORT_ENTRY_LIMIT);
+        Ok(Report {
+            trigger,
+            started_at: format_iso_millis(now),
+            finished_at: format_iso_millis(self.now()),
+            entries,
+            omitted_count,
+            counts,
+            bytes_freed,
+        })
+    }
+}
+
+type Completion = Option<oneshot::Sender<Result<Report, CleanupError>>>;
+
+/// What [`StorageCleanup::start`] listens to.
+pub struct StartSources {
+    /// `ServerActivation`: nothing is swept before it.
+    pub activated: BoxFuture<'static, ()>,
+    /// `subscribeChanges`.
+    pub settings_changes: BoxStream<'static, ServerSettings>,
+    /// `streamDomainEvents`, encoded.
+    pub domain_events: BoxStream<'static, Value>,
+}
+
+/// `StorageCleanup`.
+pub struct StorageCleanup {
+    cleanup: Arc<Cleanup>,
+    worker: Arc<DrainableWorker<Completion>>,
+    reports: watch::Sender<Option<Report>>,
+    automatic_sweep_queued: Arc<AtomicBool>,
+    tasks: Mutex<Vec<AbortHandle>>,
+}
+
+impl Drop for StorageCleanup {
+    fn drop(&mut self) {
+        for task in locked(&self.tasks).drain(..) {
+            task.abort();
+        }
+    }
+}
+
+fn request_sweep(queued: &AtomicBool, worker: &DrainableWorker<Completion>) {
+    if !queued.swap(true, Ordering::SeqCst) {
+        worker.enqueue(None);
+    }
+}
+
+impl StorageCleanup {
+    pub fn new(
+        inputs: Arc<dyn StorageCleanupInputs>,
+        sql: SqlClient,
+        config: CleanupConfig,
+        clock: Clock,
+    ) -> Arc<Self> {
+        let cleanup = Arc::new(Cleanup {
+            inputs,
+            sql,
+            config,
+            clock,
+            terminals: Mutex::default(),
+            orphan_sizes: Mutex::default(),
+            waiting: Mutex::new(Waiting {
+                deleted_worktree_waits: true,
+                kept_deleted_worktrees: Vec::new(),
+                deletions: 0,
+                swept_deletions: 0,
+            }),
+            on_read_directory: Mutex::default(),
+        });
+        let reports = watch::Sender::new(None);
+        let automatic_sweep_queued = Arc::new(AtomicBool::new(false));
+        let worker = {
+            let cleanup = Arc::clone(&cleanup);
+            let reports = reports.clone();
+            let queued = Arc::clone(&automatic_sweep_queued);
+            make_drainable_worker(move |completion: Completion| {
+                let cleanup = Arc::clone(&cleanup);
+                let reports = reports.clone();
+                let queued = Arc::clone(&queued);
+                async move {
+                    let trigger = if completion.is_none() {
+                        queued.store(false, Ordering::SeqCst);
+                        Trigger::Automatic
+                    } else {
+                        Trigger::Manual
+                    };
+                    let swept = Box::pin(cleanup.sweep(trigger)).await;
+                    if let Ok(report) = &swept {
+                        reports.send_replace(Some(report.clone()));
+                    }
+                    match completion {
+                        // The caller may have gone; the sweep ran all the same.
+                        Some(completion) => drop(completion.send(swept)),
+                        None => {
+                            if let Err(error) = swept {
+                                tracing::warn!(%error, "storage cleanup failed");
+                            }
+                        }
+                    }
+                    Ok(())
+                }
+            })
+        };
+        Arc::new(Self {
+            cleanup,
+            worker: Arc::new(worker),
+            reports,
+            automatic_sweep_queued,
+            tasks: Mutex::default(),
+        })
+    }
+
+    /// `runNow`. Dropping it leaves the sweep running.
+    pub async fn run_now(&self) -> Result<Report, CleanupError> {
+        let (completion, done) = oneshot::channel();
+        self.worker.enqueue(Some(completion));
+        done.await
+            .unwrap_or_else(|_| Err(CleanupError::Failed("storage cleanup stopped".to_owned())))
+    }
+
+    /// `latestReport`.
+    pub fn latest_report(&self) -> Option<Report> {
+        self.reports.borrow().clone()
+    }
+
+    /// `reports`.
+    pub fn reports(&self) -> watch::Receiver<Option<Report>> {
+        self.reports.subscribe()
+    }
+
+    /// `drain`.
+    pub async fn drain(&self) {
+        self.worker.drain().await;
+    }
+
+    /// The listener of `subscribeMetadata`.
+    pub fn note_terminal_event(&self, event: &Value) {
+        self.cleanup.note_terminal_event(event);
+    }
+
+    #[cfg(test)]
+    pub fn set_on_read_directory(&self, hook: OnReadDirectory) {
+        *locked(&self.cleanup.on_read_directory) = Some(hook);
+    }
+
+    /// `start`: a sweep now and every hour, on a changed policy, and when a deletion may have
+    /// freed a worktree.
+    pub async fn start(&self, sources: StartSources) -> Result<(), CleanupError> {
+        let StartSources {
+            activated,
+            mut settings_changes,
+            mut domain_events,
+        } = sources;
+        let last_settings = Arc::new(Mutex::new(self.cleanup.inputs.get_settings().await?));
+        let activated = futures::FutureExt::shared(activated);
+        let (queued, worker) = (
+            Arc::clone(&self.automatic_sweep_queued),
+            Arc::clone(&self.worker),
+        );
+        let parked = activated.clone();
+        let hourly = tokio::spawn(async move {
+            parked.await;
+            loop {
+                request_sweep(&queued, &worker);
+                worker.drain().await;
+                tokio::time::sleep(SWEEP_INTERVAL).await;
+            }
+        });
+        let (queued, worker) = (
+            Arc::clone(&self.automatic_sweep_queued),
+            Arc::clone(&self.worker),
+        );
+        let (parked, last) = (activated.clone(), Arc::clone(&last_settings));
+        let changed = tokio::spawn(async move {
+            parked.await;
+            while let Some(settings) = settings_changes.next().await {
+                {
+                    let mut last = locked(&last);
+                    if settings.get("storageCleanup") == last.get("storageCleanup")
+                        && settings.get("worktreeCleanup") == last.get("worktreeCleanup")
+                        && same_project_worktree_policies(&settings, &last)
+                    {
+                        continue;
+                    }
+                    *last = settings;
+                }
+                request_sweep(&queued, &worker);
+            }
+        });
+        let (queued, worker) = (
+            Arc::clone(&self.automatic_sweep_queued),
+            Arc::clone(&self.worker),
+        );
+        let cleanup = Arc::clone(&self.cleanup);
+        let events = tokio::spawn(async move {
+            activated.await;
+            while let Some(event) = domain_events.next().await {
+                if wants_sweep(&cleanup, &last_settings, &event).await {
+                    request_sweep(&queued, &worker);
+                }
+            }
+            tracing::warn!("Storage cleanup event stream ended");
+        });
+        locked(&self.tasks).extend(
+            [hourly, changed, events]
+                .iter()
+                .map(tokio::task::JoinHandle::abort_handle),
+        );
+        Ok(())
+    }
+}
+
+/// Whether a domain event may have freed something.
+async fn wants_sweep(
+    cleanup: &Cleanup,
+    last_settings: &Mutex<ServerSettings>,
+    event: &Value,
+) -> bool {
+    let payload = &event["payload"];
+    let status = payload["status"].as_str();
+    {
+        let mut waiting = locked(&cleanup.waiting);
+        if event["type"] == "thread.deleted" {
+            waiting.deletions += 1;
+            return true;
+        }
+        if event["type"] != "provider-session.updated"
+            || !matches!(status, Some("stopped" | "error"))
+        {
+            return false;
+        }
+        if !waiting.deleted_worktree_waits && waiting.deletions == waiting.swept_deletions {
+            let cwd = path_key(payload["cwd"].as_str().unwrap_or_default());
+            let held = waiting
+                .kept_deleted_worktrees
+                .iter()
+                .any(|worktree| path_key(worktree) == cwd || inside(worktree, &cwd));
+            if !held {
+                return false;
+            }
+        }
+    }
+    if !any_worktree_policy(&locked(last_settings), |rules| rules.worktree_on_delete) {
+        return false;
+    }
+    if status == Some("error") {
+        let id = payload["id"].as_str().unwrap_or_default();
+        return !cleanup.inputs.is_live(id).await;
+    }
+    true
+}
