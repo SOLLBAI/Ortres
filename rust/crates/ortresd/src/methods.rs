@@ -100,6 +100,7 @@ const SEARCH_THREAD_STREAM: &str = "orchestration.searchThreadStream";
 const PROJECTS_ENSURE_SCRATCH: &str = "projects.ensureScratch";
 const PROJECTS_CREATE_NEW: &str = "projects.createNew";
 const PROJECTS_CREATE_FROM_THREAD: &str = "projects.createFromThread";
+const GUEST_SHARE_CREATE: &str = "guestShare.create";
 const SEARCH_ACP_REGISTRY: &str = "server.searchAcpRegistry";
 const PREPARE_ACP_AGENT: &str = "server.prepareAcpRegistryAgent";
 const REPORT_CLIENT_ACTIVITY: &str = "server.reportClientActivity";
@@ -248,6 +249,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                             payload,
                         )
                         .is_some()
+                    }),
+                    Some(GUEST_SHARE_CREATE) => payload.is_some_and(|payload| {
+                        crate::guest_share_rpc::read_create(payload).is_some()
                     }),
                     Some(SEARCH_THREADS) => payload.is_some_and(|payload| {
                         crate::thread_search_rpcs::parse_search_threads(payload).is_some()
@@ -762,6 +766,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | PROJECTS_ENSURE_SCRATCH
             | PROJECTS_CREATE_NEW
             | PROJECTS_CREATE_FROM_THREAD
+            | GUEST_SHARE_CREATE
             | GET_TURN_ITEM
             | GET_THREAD_PROJECTION
             | GET_THREAD_FAMILY
@@ -2607,6 +2612,7 @@ fn with_environment_tools(
     });
     router = thread_search_routes(router, scopes, state);
     router = project_folder_routes(router, scopes, state);
+    router = guest_share_routes(router, scopes, state);
     let registry_scopes = scopes.clone();
     let (registry, vcs) = (state.acp_registry.clone(), state.vcs.clone());
     router = router.unary(SEARCH_ACP_REGISTRY, move |payload, _| {
@@ -2900,6 +2906,32 @@ fn project_folder_routes(router: Router, scopes: &Arc<Vec<String>>, state: &AppS
             let thread_id =
                 crate::project::scratch_thread_promotion_rpc::read_create_from_thread(&payload);
             node_projects::create_from_thread(&host, sources, thread_id.ok_or_else(gate)?).await
+        }
+        .boxed()
+    })
+}
+
+fn guest_share_routes(router: Router, scopes: &Arc<Vec<String>>, state: &AppState) -> Router {
+    let (scopes, vcs, db) = (scopes.clone(), state.vcs.clone(), state.db.clone());
+    let secrets_dir = state.files.server.secrets_dir.clone();
+    let read_settings = crate::source_control::source_control_services::settings_file(
+        state.settings.path.clone(),
+        state.settings.managed_policy,
+    );
+    router.unary(GUEST_SHARE_CREATE, move |payload, _| {
+        let scopes = scopes.clone();
+        let sources = crate::node_guest_shares::Sources {
+            node: vcs.node().clone(),
+            db: db.clone(),
+            read_settings: read_settings.clone(),
+            secrets_dir: secrets_dir.clone(),
+        };
+        async move {
+            for scope in crate::guest_share_rpc::REQUIRED_SCOPES {
+                require_scope(&scopes, scope)?;
+            }
+            let thread_id = crate::guest_share_rpc::read_create(&payload);
+            crate::node_guest_shares::create(sources, thread_id.ok_or_else(gate)?).await
         }
         .boxed()
     })

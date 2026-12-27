@@ -188,6 +188,8 @@ mod inference_image_verdicts;
 #[path = "inference/inference_stops.rs"]
 mod inference_stops;
 mod internal;
+#[path = "guest/node_guest_shares.rs"]
+mod node_guest_shares;
 pub(crate) use ortres_forge::iso;
 mod keybinding_shortcut;
 mod keybinding_when;
