@@ -72,11 +72,7 @@ fn cell(value: ValueRef<'_>) -> Value {
 
 fn rows(connection: &Connection, sql: &str, params: impl Params) -> rusqlite::Result<Vec<Row>> {
     let mut statement = connection.prepare(sql)?;
-    let columns: Vec<String> = statement
-        .column_names()
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let columns: Vec<String> = statement.column_names().map(str::to_owned).collect();
     let mut read = statement.query(params)?;
     let mut all = Vec::new();
     while let Some(row) = read.next()? {

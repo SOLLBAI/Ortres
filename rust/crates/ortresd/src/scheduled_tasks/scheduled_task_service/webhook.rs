@@ -968,7 +968,7 @@ impl Inner {
                     .collect::<rusqlite::Result<_>>()
             })
             .await
-            .map_err(|cause| dedupe_error(cause))?;
+            .map_err(dedupe_error)?;
         // Workers can leave rows behind to retry, so keep polling while any are claimed.
         if tasks.is_empty() {
             let next: Option<i64> = self

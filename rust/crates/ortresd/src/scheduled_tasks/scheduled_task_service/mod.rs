@@ -2,12 +2,12 @@
 
 #![allow(dead_code)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
+use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream};
-use futures::{FutureExt, StreamExt};
 use jiff::tz::TimeZone;
 use ortres_orchestration::sql_client::{Clock, SqlClient};
 use ortres_orchestration::thread_launch_service::ThreadLaunchWorkspaceStrategy;
@@ -34,8 +34,10 @@ mod types;
 mod webhook;
 
 pub use inputs::*;
+#[allow(unused_imports)]
 pub use run::{RunNowResult, list_due_tasks};
 pub use scope::Scope;
+#[allow(unused_imports)]
 pub use store::WEBHOOK_ROUTE_PREFIX;
 pub use types::*;
 pub use webhook::{WebhookTriggerRequest, WebhookTriggerResult};
