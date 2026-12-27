@@ -6,18 +6,28 @@ use std::sync::Arc;
 use futures::StreamExt;
 use futures::future::{BoxFuture, FutureExt};
 use futures::stream::{self, BoxStream};
+use jiff::tz::TimeZone;
+use ortres_orchestration::orchestrator::OutputSchemas;
+use ortres_orchestration::sql_client::{Clock, SqlClient};
 use serde_json::Value;
 use tokio::sync::watch;
+use tokio::task::AbortHandle;
 
+use super::super::workflow_agent_links::PeerCalls;
+use super::super::workflow_agent_threads::{self, WorkflowAgentThreadsServices};
+use super::super::workflow_engine::{self, EngineDefinition, EngineOptions, SkippedRunsKept};
 use super::super::workflows::{
     Delivery, ListFilter, OFF, Reply, RunPredicate, SignalAddress, SignalOptions, SignalOutcome,
     StartOptions, StartResult, StoredValue, UnfinishedRun, WorkflowsService, off,
 };
 use super::problems::is_definition_file;
 use super::{
-    Definition, Runtime, WorkflowDefinitionChangeResult, WorkflowDefinitionFiles,
-    WorkflowDefinitionProblem, WorkflowDefinitions,
+    DEFINITIONS_OVERRIDE, Definition, DiskFiles, Kept, Runtime, RuntimeOptions,
+    WorkflowDefinitionChangeResult, WorkflowDefinitionFiles, WorkflowDefinitionProblem,
+    WorkflowDefinitions, WorkflowDefinitionsLoader, make,
 };
+use crate::milestones::milestone_hub::MilestoneHub;
+use crate::pull_request::pull_request_service::pull_request_merge_event::Sleep;
 
 /// `Context<Workflows | WorkflowDefinitions>`, with the end of the scope it was made in.
 #[derive(Clone)]
@@ -321,5 +331,155 @@ impl WorkflowDefinitions for Gate {
 
     fn remove<'a>(&'a self, name: &'a str) -> BoxFuture<'a, WorkflowDefinitionChangeResult> {
         async move { self.0.definitions().await.remove(name).await }.boxed()
+    }
+}
+
+/// The members of `ServerSettingsService` that [`layer`] reads.
+pub trait LabsSettings: Send + Sync {
+    /// `getSettings`: the decoded `ServerSettings`.
+    fn get_settings(&self) -> BoxFuture<'_, Result<Value, String>>;
+    /// `subscribeChanges`: every change after this resolves is queued.
+    fn subscribe_changes(&self) -> BoxFuture<'_, BoxStream<'static, ()>>;
+}
+
+/// `definitionsOverride`.
+pub fn definitions_override() -> Option<PathBuf> {
+    std::env::var_os(DEFINITIONS_OVERRIDE).map(PathBuf::from)
+}
+
+/// What `layer` takes from its context.
+pub struct LayerOptions<D, P> {
+    /// [`definitions_override`].
+    pub definitions_override: Option<PathBuf>,
+    /// `ServerConfig.workflowsDir`.
+    pub workflows_dir: PathBuf,
+    pub sql: SqlClient,
+    pub settings: Arc<dyn LabsSettings>,
+    /// What `WorkflowAgentThreads.layer` takes. Its forge is the engine's too.
+    pub services: WorkflowAgentThreadsServices<P>,
+    pub loader: Arc<dyn WorkflowDefinitionsLoader<D>>,
+    pub schemas: Arc<dyn OutputSchemas>,
+    pub hub: Option<MilestoneHub>,
+    pub clock: Clock,
+    pub sleep: Sleep,
+    pub zone: TimeZone,
+}
+
+/// The `Workflows` and `WorkflowDefinitions` of [`layer`], with the end of its scope.
+pub struct WorkflowLayer {
+    pub gate: Gate,
+    following: AbortHandle,
+}
+
+impl WorkflowLayer {
+    pub async fn close(&self) {
+        self.following.abort();
+        self.gate.close().await;
+    }
+}
+
+impl Drop for WorkflowLayer {
+    fn drop(&mut self) {
+        self.following.abort();
+    }
+}
+
+async fn setting(settings: &dyn LabsSettings, key: &str) -> Option<Value> {
+    settings.get_settings().await.ok()?.get(key).cloned()
+}
+
+async fn workflows_enabled(settings: &dyn LabsSettings) -> Option<bool> {
+    let settings = settings.get_settings().await.ok()?;
+    Some(settings.get("workflowsEnabled").and_then(Value::as_bool) == Some(true))
+}
+
+/// The workflow service for this server, and its definition files: those in the `workflows`
+/// folder of the T3 home, or wherever `ORTRES_WORKFLOWS` points instead. A file that does not
+/// load is reported and never stops the server. Nothing runs until `workflowsEnabled` is on.
+pub async fn layer<D, P>(options: LayerOptions<D, P>) -> WorkflowLayer
+where
+    D: Definition + EngineDefinition,
+    P: PeerCalls + Send + Sync + 'static,
+{
+    let LayerOptions {
+        definitions_override,
+        workflows_dir,
+        sql,
+        settings,
+        services,
+        loader,
+        schemas,
+        hub,
+        clock,
+        sleep,
+        zone,
+    } = options;
+    let target = definitions_override.unwrap_or(workflows_dir);
+    let changes = settings.subscribe_changes().await;
+    let skipped_runs_kept: SkippedRunsKept = {
+        let settings = Arc::clone(&settings);
+        Arc::new(move || {
+            let settings = Arc::clone(&settings);
+            async move {
+                let kept = setting(settings.as_ref(), "workflowSkippedRunsKept").await;
+                kept.and_then(|kept| kept.as_i64())
+            }
+            .boxed()
+        })
+    };
+    let forge = services.forge.clone();
+    let engine = Arc::new(workflow_engine::layer(EngineOptions {
+        sql: sql.clone(),
+        clock,
+        sleep: Arc::clone(&sleep),
+        zone,
+        hub,
+        forge: Some(forge),
+        agents: Arc::new(workflow_agent_threads::make(services)),
+        schemas,
+        skipped_runs_kept: Some(skipped_runs_kept),
+    }));
+    let kept: Kept = Arc::new(move || {
+        let sql = sql.clone();
+        async move {
+            let rows = sql.run(|connection| {
+                connection.query_row("SELECT EXISTS(SELECT 1 FROM workflow_runs)", [], |row| {
+                    row.get::<_, bool>(0)
+                })
+            });
+            rows.await.unwrap_or(true)
+        }
+        .boxed()
+    });
+    let runtime: MakeRuntime = {
+        let target = target.clone();
+        Arc::new(move || {
+            let options = RuntimeOptions {
+                target: target.clone(),
+                files: Arc::new(DiskFiles),
+                loader: Arc::clone(&loader),
+                engine: engine.clone(),
+                kept: Arc::clone(&kept),
+                sleep: Arc::clone(&sleep),
+            };
+            async move { Ok(Context::from(make(options).await)) }.boxed()
+        })
+    };
+    let gated = gate(runtime, target);
+    let enabled = workflows_enabled(settings.as_ref()).await.unwrap_or(false);
+    gated.turn(enabled).await;
+    let changes = changes
+        .filter_map(move |()| {
+            let settings = Arc::clone(&settings);
+            async move { workflows_enabled(settings.as_ref()).await }
+        })
+        .boxed();
+    let following = {
+        let gated = gated.clone();
+        tokio::spawn(async move { gated.follow(enabled, changes).await }).abort_handle()
+    };
+    WorkflowLayer {
+        gate: gated,
+        following,
     }
 }

@@ -1,5 +1,6 @@
-//! The runtime's cases of `WorkflowRuntime.test.ts`, over a loader, an engine and runs made up
-//! here. Four cases are left out, since they test the Node module loader, which stays in Node:
+//! The runtime's cases of `WorkflowRuntime.test.ts`, over a loader made up here. Those that need
+//! an engine run on the real one; the case with a stand-in engine there, and the cases of the
+//! runtime's own, keep the runs made up here. Four cases are left out, since they test the Node module loader, which stays in Node:
 //! "a file that never finishes loading...", "a file loads whatever kinds its asks name...",
 //! "a file given up on registers nothing..." and "a file without imports or exports loads again...".
 
@@ -14,20 +15,33 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::future::{BoxFuture, FutureExt};
 use futures::stream::{self, BoxStream};
+use jiff::tz::TimeZone;
+use ortres_orchestration::sql_client::Clock;
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, watch};
 
+use super::super::workflow::ask_kinds::{
+    AskKinds, DefinitionServices, RunEnd, RunHandler, WorkflowDefinition, WorkflowOptions, workflow,
+};
+use super::super::workflow::sleep::{WaitOptions, wait_as};
+use super::super::workflow::{ANY_JSON, Cause, RunContext};
+use super::super::workflow_agents::{AgentResult, WorkflowAgents};
+use super::super::workflow_engine::tests::{Agents, Schemas};
+use super::super::workflow_engine::{self, EngineDefinition, EngineOptions, EngineTrigger};
+use super::super::workflow_store::tests::Fixture;
 use super::super::workflows::{
     Delivery, ListFilter, OFF, Reply, RunPredicate, SignalAddress, SignalOptions, SignalOutcome,
     StartOptions, StartResult, StoredValue, UnfinishedRun, WorkflowError,
     WorkflowNotRegisteredError, WorkflowRunNotFoundError, Workflows, WorkflowsService, disabled,
 };
 use super::{
-    Context, Definition, DefinitionsLoader, DiskFiles, Engine, Kept, MakeRuntime, RunningEngine,
-    Runtime, RuntimeOptions, WorkflowDefinitionChangeResult, WorkflowDefinitionFiles,
-    WorkflowDefinitions, WorkflowDefinitionsLoadError, WorkflowFiles, gate, make,
+    Definition, DiskFiles, Engine, Kept, LabsSettings, LayerOptions, RunningEngine, Runtime,
+    RuntimeOptions, WorkflowDefinitionChangeResult, WorkflowDefinitionFiles, WorkflowDefinitions,
+    WorkflowDefinitionsLoadError, WorkflowDefinitionsLoader, WorkflowFiles, layer, make,
 };
 use crate::pull_request::pull_request_service::pull_request_merge_event::Sleep;
+use crate::workflows::step_services::InStep;
+use crate::workflows::workflow_agent_threads::tests::idle_services;
 
 const HOLD: &str = "workflow hold 1\n";
 static DISK: DiskFiles = DiskFiles;
@@ -76,6 +90,99 @@ struct Def {
     name: String,
     version: i64,
     says: Option<String>,
+    flow: Flow,
+}
+
+type Flow = Arc<WorkflowDefinition<Value, Value>>;
+
+/// `helper` waits on an agent's turn, the way an agent step does: `agent()` is not ported.
+fn flow(name: &str, version: i64, says: Option<String>) -> Option<Flow> {
+    let options = WorkflowOptions {
+        version,
+        payload: ANY_JSON.clone(),
+        returns: ANY_JSON.clone(),
+        resume_after: Some(Vec::new()),
+        triggers: Vec::new(),
+        asks: None,
+        on_end: None,
+    };
+    let agent = name == "helper";
+    let body = Arc::new(move |_: Value, run: RunContext| {
+        let says = says.clone();
+        async move {
+            if let Some(says) = says {
+                return Ok::<Value, Cause>(json!(says));
+            }
+            let watched = agent.then(|| {
+                json!({ "agent": {
+                    "step": "go",
+                    "turn": { "threadId": "thread-1", "turnId": "turn-1" },
+                    "owesOutput": false,
+                    "onFailure": "pause",
+                } })
+            });
+            let options = WaitOptions {
+                returns: ANY_JSON.clone(),
+                schema: json!({}),
+                timeout: None,
+                channel: None,
+                request: Some(json!({})),
+                watch: watched,
+            };
+            let kind = if agent { "agent" } else { "wait" };
+            let value = wait_as(&run, kind, "go", &options).await?;
+            let value = value.unwrap_or(Value::Null);
+            Ok(match value.pointer("/result/reply") {
+                Some(reply) if agent => reply.clone(),
+                _ => value,
+            })
+        }
+        .boxed()
+    });
+    workflow(name, options, body).ok().map(Arc::new)
+}
+
+impl EngineDefinition for Def {
+    fn resume_after(&self) -> &[Duration] {
+        self.flow.resume_after()
+    }
+
+    fn triggers(&self) -> Vec<EngineTrigger> {
+        self.flow.triggers()
+    }
+
+    fn asks(&self) -> &AskKinds {
+        self.flow.asks()
+    }
+
+    fn has_on_end(&self) -> bool {
+        self.flow.has_on_end()
+    }
+
+    fn encode_payload(&self, input: Value) -> BoxFuture<'static, Result<Value, String>> {
+        self.flow.encode_payload(input)
+    }
+
+    fn hook_key(
+        &self,
+        hook: &str,
+        request: &Value,
+    ) -> BoxFuture<'static, Result<Option<String>, String>> {
+        self.flow.hook_key(hook, request)
+    }
+
+    fn layer(&self, services: DefinitionServices) -> RunHandler {
+        EngineDefinition::layer(&self.flow, services)
+    }
+
+    fn on_end(
+        &self,
+        input: Value,
+        end: RunEnd,
+        services: InStep,
+    ) -> BoxFuture<'static, Result<(), Cause>> {
+        self.flow.on_end(input, end, services)
+    }
 }
 
 impl Definition for Def {
@@ -117,15 +224,20 @@ fn parse(module: &Path, load: u64) -> Result<Vec<Def>, WorkflowDefinitionsLoadEr
                     ),
                 ));
             }
-            ["workflow", name, version, rest @ ..] => definitions.push(Def {
-                name: (*name).to_owned(),
-                version: version.parse().map_err(|_| shape())?,
-                says: match rest {
+            ["workflow", name, version, rest @ ..] => {
+                let version = version.parse().map_err(|_| shape())?;
+                let says = match rest {
                     [] => None,
                     ["says", text @ ..] if !text.is_empty() => Some(text.join(" ")),
                     _ => return Err(shape()),
-                },
-            }),
+                };
+                definitions.push(Def {
+                    name: (*name).to_owned(),
+                    version,
+                    says: says.clone(),
+                    flow: flow(name, version, says).ok_or_else(shape)?,
+                });
+            }
             _ => return Err(shape()),
         }
     }
@@ -140,7 +252,7 @@ struct Loader {
     hold: Mutex<Option<(String, Arc<Hold>)>>,
 }
 
-impl DefinitionsLoader<Def> for Loader {
+impl WorkflowDefinitionsLoader<Def> for Loader {
     fn load_definitions(
         &self,
         module: PathBuf,
@@ -508,7 +620,7 @@ impl Parts {
         RuntimeOptions {
             target: self.directory.clone(),
             files: Arc::clone(&self.files) as Arc<dyn WorkflowFiles>,
-            loader: Arc::clone(&self.loader) as Arc<dyn DefinitionsLoader<Def>>,
+            loader: Arc::clone(&self.loader) as Arc<dyn WorkflowDefinitionsLoader<Def>>,
             engine: Arc::new(FakeEngine(Arc::clone(&self.engines))),
             kept,
             sleep,
@@ -529,6 +641,81 @@ impl Parts {
 
     fn tell_of_a_change(&self) {
         self.files.changes.send_replace(());
+    }
+}
+
+/// What the real engine runs over: a database, and a clock that stands still.
+struct Real {
+    database: Fixture,
+    agents: Arc<Agents>,
+}
+
+impl Real {
+    fn new() -> Self {
+        Self {
+            database: Fixture::new(),
+            agents: Arc::new(Agents {
+                answer: watch::Sender::new(None),
+                interrupted: Mutex::default(),
+            }),
+        }
+    }
+
+    fn clock(&self) -> Clock {
+        let now = Arc::clone(&self.database.now);
+        Arc::new(move || now.load(Ordering::SeqCst))
+    }
+
+    /// The engine's short looks and settles only give others their turn; its sweep never comes.
+    fn sleep() -> Sleep {
+        Arc::new(|duration: Duration| {
+            if duration < Duration::from_secs(1) {
+                tokio::task::yield_now().boxed()
+            } else {
+                std::future::pending().boxed()
+            }
+        })
+    }
+
+    /// `parts.options()`, with the real engine over this database.
+    fn options(&self, parts: &Parts) -> RuntimeOptions<Def> {
+        let engine = workflow_engine::layer(EngineOptions {
+            sql: self.database.sql.clone(),
+            clock: self.clock(),
+            sleep: Self::sleep(),
+            zone: TimeZone::UTC,
+            hub: None,
+            forge: None,
+            agents: Arc::clone(&self.agents) as Arc<dyn WorkflowAgents>,
+            schemas: Arc::new(Schemas),
+            skipped_runs_kept: None,
+        });
+        RuntimeOptions {
+            engine: Arc::new(engine),
+            ..parts.options()
+        }
+    }
+
+    async fn runtime(&self, parts: &Parts) -> Runtime<Def> {
+        within(make(self.options(parts))).await
+    }
+}
+
+struct Settings {
+    enabled: watch::Sender<bool>,
+}
+
+impl LabsSettings for Settings {
+    fn get_settings(&self) -> BoxFuture<'_, Result<Value, String>> {
+        let settings = json!({ "workflowsEnabled": *self.enabled.borrow() });
+        std::future::ready(Ok(settings)).boxed()
+    }
+
+    fn subscribe_changes(&self) -> BoxFuture<'_, BoxStream<'static, ()>> {
+        let changes = stream::unfold(self.enabled.subscribe(), |mut changes| async move {
+            changes.changed().await.ok().map(|()| ((), changes))
+        });
+        std::future::ready(changes.boxed()).boxed()
     }
 }
 
@@ -635,7 +822,8 @@ fn taken() -> WorkflowDefinitionChangeResult {
 #[tokio::test]
 async fn every_file_in_the_folder_defines_workflows_and_a_saved_file_is_verified_before_it_runs() {
     let (_home, parts) = setup();
-    let runtime = parts.runtime().await;
+    let real = Real::new();
+    let runtime = real.runtime(&parts).await;
     let held = start(&runtime, "hold", "h").await.unwrap();
     until(&runtime, &held, "waiting").await;
 
@@ -736,7 +924,7 @@ async fn every_file_in_the_folder_defines_workflows_and_a_saved_file_is_verified
     // With no file left, nothing runs, and the runs that ended can still be read.
     assert_eq!(within(runtime.remove("hold.ts")).await, taken());
     assert_eq!(
-        within(runtime.get(&held)).await.unwrap()["status"],
+        within(runtime.get(&held)).await.unwrap()["run"]["status"],
         "completed"
     );
     let listed: Vec<Value> = (within(runtime.list(None)).await.unwrap().into_iter())
@@ -804,7 +992,8 @@ async fn a_folder_that_cannot_be_listed_keeps_its_workflows_and_is_looked_at_aga
 #[tokio::test]
 async fn a_change_held_back_by_a_run_goes_in_once_that_run_ends_with_no_further_edit() {
     let (_home, parts) = setup();
-    let runtime = parts.runtime().await;
+    let real = Real::new();
+    let runtime = real.runtime(&parts).await;
     let held = start(&runtime, "hold", "h").await.unwrap();
     until(&runtime, &held, "waiting").await;
     parts.write("hold.ts", &greet("hello"));
@@ -824,7 +1013,8 @@ async fn a_reload_does_not_wait_for_an_agent_that_is_still_at_work_and_its_step_
 {
     let (_home, parts) = setup();
     parts.write("helper.ts", "workflow helper 1\n");
-    let runtime = parts.runtime().await;
+    let real = Real::new();
+    let runtime = real.runtime(&parts).await;
     let helped = start(&runtime, "helper", "a").await.unwrap();
     until(&runtime, &helped, "waiting").await;
     let waiter = tokio::spawn({
@@ -832,22 +1022,23 @@ async fn a_reload_does_not_wait_for_an_agent_that_is_still_at_work_and_its_step_
         let helped = helped.clone();
         async move { until(&runtime, &helped, "completed").await }
     });
-    let mut waiting = parts.engines.waiting.subscribe();
-    within(waiting.wait_for(|waiting| *waiting >= 1))
-        .await
-        .unwrap();
 
     let saved = within(runtime.save("greet.ts", &greet("hello"))).await;
     assert!(saved.changed);
-    assert_eq!(parts.engines.closed(), [true, false]);
     assert_eq!(
-        within(runtime.get(&helped)).await.unwrap()["status"],
+        within(runtime.get(&helped)).await.unwrap()["run"]["status"],
         "waiting"
     );
     assert!(!waiter.is_finished());
 
     // The turn ends after the reload, and the new engine carries its result into the run.
-    parts.engines.finish(&helped, "all done");
+    real.agents.answer.send_replace(Some(Ok(AgentResult {
+        ending: "completed".to_owned(),
+        detail: String::new(),
+        reply: "all done".to_owned(),
+        output: None,
+    })));
+    within(runtime.sweep()).await.unwrap();
     let done = within(waiter).await.unwrap();
     assert_eq!(done["result"], "all done");
     within(runtime.close()).await;
@@ -863,14 +1054,35 @@ async fn workflows_are_off_until_turned_on_and_a_run_left_waiting_when_they_are_
             .filter(|name| *name == "counted.ts")
             .count()
     };
-    let made: MakeRuntime = Arc::new({
-        let parts = parts.clone();
-        move || {
-            let options = parts.options();
-            async move { Ok(Context::from(make(options).await)) }.boxed()
-        }
+    let real = Real::new();
+    let settings = Arc::new(Settings {
+        enabled: watch::Sender::new(false),
     });
-    let gated = gate(made, parts.directory.clone());
+    let layered = layer(LayerOptions {
+        definitions_override: Some(parts.directory.clone()),
+        workflows_dir: parts.at("unused"),
+        sql: real.database.sql.clone(),
+        settings: Arc::clone(&settings) as Arc<dyn LabsSettings>,
+        services: idle_services(),
+        loader: Arc::clone(&parts.loader) as Arc<dyn WorkflowDefinitionsLoader<Def>>,
+        schemas: Arc::new(Schemas),
+        hub: None,
+        clock: real.clock(),
+        sleep: Real::sleep(),
+        zone: TimeZone::UTC,
+    });
+    let layered = within(layered).await;
+    let gated = layered.gate.clone();
+    // The setting is changed, and what the layer then does is waited for.
+    let turn = async |on: bool| {
+        settings.enabled.send_replace(on);
+        within(async {
+            while gated.list(None).await.is_ok() != on {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+    };
 
     let off = start(&gated, "hold", "h").await.unwrap_err();
     assert_eq!(off.message(), OFF);
@@ -878,19 +1090,19 @@ async fn workflows_are_off_until_turned_on_and_a_run_left_waiting_when_they_are_
     assert!(within(gated.read()).await.files.is_empty());
     assert_eq!(loads(), 0);
 
-    within(gated.turn(true)).await;
+    turn(true).await;
     assert_eq!(loads(), 1);
     let held = start(&gated, "hold", "h").await.unwrap();
     until(&gated, &held, "waiting").await;
 
-    within(gated.turn(false)).await;
+    turn(false).await;
     assert_eq!(go(&gated, &held).await.unwrap_err().message(), OFF);
 
-    within(gated.turn(true)).await;
+    turn(true).await;
     go(&gated, &held).await.unwrap();
     let freed = until(&gated, &held, "completed").await;
     assert_eq!(freed["result"], "go on");
-    within(gated.close()).await;
+    within(layered.close()).await;
 }
 
 #[tokio::test]
