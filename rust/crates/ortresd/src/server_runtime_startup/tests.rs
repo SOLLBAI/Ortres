@@ -344,9 +344,11 @@ async fn keeps_bootstrap_launch_failures_separate_from_project_failures() {
         } else {
             "codex"
         };
-        let selection = (scenario == "disabled-default")
-            .then(|| json!({ "instanceId": instance_id, "model": "custom-model" }))
-            .unwrap_or(Value::Null);
+        let selection = if scenario == "disabled-default" {
+            json!({ "instanceId": instance_id, "model": "custom-model" })
+        } else {
+            Value::Null
+        };
         let fake = Arc::new(Fake {
             settings: json!({
                 "defaultModelSelection": selection,
