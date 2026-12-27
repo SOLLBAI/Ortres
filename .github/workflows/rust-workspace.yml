@@ -107,13 +107,15 @@ jobs:
       # On windows-latest %TEMP% is the 8.3 short path C:\Users\RUNNER~1\...,
       # and tests that compare a temp path with its canonical form fail. The
       # runner's own temp directory has no short-name segment.
+      #
+      # --no-fail-fast: a round takes 18 minutes, so it has to show every crate that fails.
       - name: Test
         if: ${{ matrix.part != 'release' }}
         working-directory: rust
         env:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
-        run: cargo test --locked ${{ matrix.packages }}
+        run: cargo test --locked --no-fail-fast ${{ matrix.packages }}
 
       # main builds with the settings we ship. A pull request leaves link-time optimization out, which
       # alone takes five minutes: a fault that only shows with it is found on main.
