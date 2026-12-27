@@ -212,6 +212,7 @@ impl DayFormatter {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
