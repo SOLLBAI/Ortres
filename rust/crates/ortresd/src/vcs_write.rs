@@ -274,7 +274,8 @@ impl WriteLease {
         renew_once(&self.node, &self.id, &self.held).await == Ok(Value::Bool(true))
     }
 
-    /// Whether Node confirmed a `Library` or `AgentProfiles` lease recently enough to write.
+    /// Whether Node confirmed a `Library` or `AgentProfiles` lease, or one that was renewed with
+    /// [`Self::renews`], recently enough to write.
     pub fn is_held(&self) -> bool {
         self.held.is_held()
     }

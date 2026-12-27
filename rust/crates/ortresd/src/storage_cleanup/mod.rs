@@ -24,6 +24,7 @@ mod folder_tests;
 pub mod git_checks;
 pub mod inputs;
 pub mod leftovers;
+pub mod live;
 pub mod measure;
 pub mod orphans;
 pub mod records;

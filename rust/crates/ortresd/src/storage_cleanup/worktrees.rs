@@ -21,6 +21,7 @@ use super::git_checks::{
     worktree_admin_dir, worktree_repository,
 };
 use super::inputs::CleanupProject;
+use super::inputs::{CleanupLease, held};
 use super::leftovers::{note_leftover, remove_recursively};
 use super::measure::{InspectRepositories, measure_worktree, measure_worktree_bounded};
 use super::orphans::{OrphanRun, is_linked_worktree};
@@ -380,6 +381,7 @@ impl Cleanup {
         sweep: &Sweep<'_>,
         judged: &Judged<'_>,
         checkout: &str,
+        lease: &dyn CleanupLease,
     ) -> (Verdict, Option<u64>) {
         let inputs = self.inputs.as_ref();
         let rules = &judged.rules;
@@ -417,6 +419,7 @@ impl Cleanup {
                 return Ok((verdict(submodules.reason, submodules.force), bytes));
             }
             if rules.worktree_keep_when == "tracked-changes" && !submodules.force {
+                held(lease)?;
                 cleanup_git(inputs, checkout, &["clean", "-ffdx"], "git clean").await?;
             }
             let keep = if submodules.force {
@@ -639,6 +642,7 @@ impl Cleanup {
             judged.keep(out, &reason);
             return Ok(());
         }
+        let lease = self.inputs.workspace_lease(worktree_path).await?;
         with_workspace_lease(worktree_path, async {
             // Walked again under the lease: a repository deleted with the folder is gone for good.
             if let Some(reason) = measure().await.reason {
@@ -667,6 +671,7 @@ impl Cleanup {
                 judged.keep(out, "settings changed since check");
                 return Ok(());
             }
+            held(&*lease)?;
             remove_recursively(worktree_path).await?;
             judged.removed(out, removal_reason, inspection.bytes);
             // The stored path stays so the next turn recreates the folder, empty.
@@ -697,6 +702,7 @@ impl Cleanup {
             judged.keep(out, &blocked);
             return Ok(());
         }
+        let lease = self.inputs.workspace_lease(&judged.worktree_path).await?;
         with_workspace_lease(&judged.worktree_path, async {
             if let Some(blocked) = Box::pin(self.blocked_since_check(
                 sweep,
@@ -717,6 +723,7 @@ impl Cleanup {
             let checkout_bytes = Mutex::new(HashMap::<String, Option<u64>>::new());
             let admin_dirs = Mutex::new(HashMap::<String, String>::new());
             // Each checkout passes the checks a single worktree does, or it stays.
+            let lease = &*lease;
             let inspect = checkout_inspection(|checkout: TaskFolderCheckout| {
                 let (checkout_bytes, admin_dirs) = (&checkout_bytes, &admin_dirs);
                 Box::pin(async move {
@@ -724,12 +731,17 @@ impl Cleanup {
                     if let Ok(admin_dir) = worktree_admin_dir(self.inputs.as_ref(), &path).await {
                         locked(admin_dirs).insert(path.clone(), admin_dir);
                     }
-                    let (verdict, bytes) = self.inspect_checkout(sweep, judged, &path).await;
+                    let (mut verdict, bytes) =
+                        self.inspect_checkout(sweep, judged, &path, lease).await;
+                    if let Err(error) = held(lease) {
+                        verdict.keep = Some(error.reason());
+                    }
                     locked(checkout_bytes).insert(path, bytes);
                     verdict
                 })
             });
             let origin = judged.candidate.thread.get("linkOrigin");
+            held(lease)?;
             let result = self
                 .inputs
                 .remove_task_folder(
@@ -1256,6 +1268,7 @@ impl Cleanup {
             judged.keep(out, &reason);
             return Ok(());
         }
+        let lease = inputs.workspace_lease(worktree_path).await?;
         with_workspace_lease(worktree_path, async {
             if let Some(reason) = self.worktree_path_reason(sweep, worktree_path).await? {
                 judged.keep(out, &reason);
@@ -1302,14 +1315,16 @@ impl Cleanup {
             }
             let repository = worktree_repository(inputs, worktree_path).await?;
             // Forced removal already discards local files; do not widen its final-check window.
+            held(&*lease)?;
             if rules.worktree_keep_when == "tracked-changes" && !submodules.force {
                 cleanup_git(inputs, worktree_path, &["clean", "-ffdx"], "git clean").await?;
             }
             let admin_dir = worktree_admin_dir(inputs, worktree_path).await?;
             // Git requires force for submodules; the recursive checks above cannot make the
             // removal atomic.
+            held(&*lease)?;
             if let Err(error) = inputs
-                .remove_linked_worktree(&repository, worktree_path, submodules.force)
+                .remove_linked_worktree(&repository, worktree_path, submodules.force, &*lease)
                 .await
             {
                 note_leftover(&self.leftovers_path(), &admin_dir, &judged.entry).await;

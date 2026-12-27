@@ -16,7 +16,7 @@ use ortres_fs::read_file::node_realpath;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
-use super::inputs::{Answer, CleanupProject, StorageCleanupInputs};
+use super::inputs::{Answer, CleanupLease, CleanupProject, StorageCleanupInputs};
 use super::service::{CleanupConfig, StartSources, StorageCleanup};
 use super::testkit::*;
 use super::{BranchPullRequest, CleanupError, Outcome, Report, ReportEntry};
@@ -180,6 +180,12 @@ pub(super) struct RealRemoval {
 }
 
 impl StorageCleanupInputs for RealRemoval {
+    fn workspace_lease<'a>(&'a self, path: &'a str) -> Answer<'a, Box<dyn CleanupLease>> {
+        self.fake.workspace_lease(path)
+    }
+    fn clean_thread_records(&self) -> Answer<'_, ()> {
+        self.fake.clean_thread_records()
+    }
     fn get_settings(&self) -> Answer<'_, ortres_shared::server_settings::ServerSettings> {
         self.fake.get_settings()
     }
@@ -263,6 +269,7 @@ impl StorageCleanupInputs for RealRemoval {
         repository: &'a str,
         worktree_path: &'a str,
         force: bool,
+        lease: &'a dyn CleanupLease,
     ) -> Answer<'a, ()> {
         Box::pin(async move {
             crate::git_worktree_run::remove_linked_worktree_for_cleanup(
@@ -270,6 +277,7 @@ impl StorageCleanupInputs for RealRemoval {
                 repository,
                 worktree_path,
                 force,
+                &|| lease.is_held(),
             )
             .await
             .map_err(|failure| match failure {
@@ -537,6 +545,10 @@ async fn removes_a_task_folders_clean_worktrees_and_keeps_the_one_with_uncommitt
         json!({ "branch": "task", "worktreePath": root }),
     )]);
     let (api, web) = (format!("{root}/dist/api"), format!("{root}/dist/web"));
+    f.fake.leases_lost.store(true, Ordering::SeqCst);
+    swept(&f).await;
+    assert!(f.exists(&web) && f.exists(&api), "removed without a lease");
+    f.fake.leases_lost.store(false, Ordering::SeqCst);
 
     let report = swept(&f).await;
 
@@ -1053,6 +1065,10 @@ async fn manual_cleanup_removes_a_clean_orphan_worktree() {
             write(&format!("{orphan}/tracked.txt"), "unsaved\n");
         }
         age_tree(&orphan);
+        f.fake.leases_lost.store(true, Ordering::SeqCst);
+        swept(&f).await;
+        assert!(f.exists(&orphan), "removed without a lease: {variant}");
+        f.fake.leases_lost.store(false, Ordering::SeqCst);
 
         let report = swept(&f).await;
 

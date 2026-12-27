@@ -19,7 +19,28 @@ pub struct CleanupProject {
     pub workspace_root: String,
 }
 
+/// Node's lease on a workspace, held until it is dropped.
+pub trait CleanupLease: Send + Sync {
+    /// Whether Node confirmed it recently enough to delete under it.
+    fn is_held(&self) -> bool;
+}
+
+/// Nothing is deleted under a lease Node may have given to someone else.
+pub fn held(lease: &dyn CleanupLease) -> Result<(), CleanupError> {
+    if lease.is_held() {
+        return Ok(());
+    }
+    Err(CleanupError::Failed(
+        "The workspace lease was lost".to_owned(),
+    ))
+}
+
 pub trait StorageCleanupInputs: Send + Sync {
+    /// `withWorkspaceLease` of Node, which turn starts, rewinds and terminals there take.
+    fn workspace_lease<'a>(&'a self, path: &'a str) -> Answer<'a, Box<dyn CleanupLease>>;
+    /// `cleanDeletedThreadHarnessState` and `purgeDeletedThreadContent`: Node writes those
+    /// tables.
+    fn clean_thread_records(&self) -> Answer<'_, ()>;
     /// `getSettings`.
     fn get_settings(&self) -> Answer<'_, ServerSettings>;
     /// `ProjectStore.listShells`.
@@ -77,10 +98,12 @@ pub trait StorageCleanupInputs: Send + Sync {
     /// `GitVcsDriver.listWorktreePaths`.
     fn list_worktree_paths<'a>(&'a self, cwd: &'a str) -> Answer<'a, Vec<String>>;
     /// `removeLinkedWorktree`, run by `cleanupGit`.
+    /// Nothing more is removed or pruned once `lease` is no longer held.
     fn remove_linked_worktree<'a>(
         &'a self,
         repository: &'a str,
         worktree_path: &'a str,
         force: bool,
+        lease: &'a dyn CleanupLease,
     ) -> Answer<'a, ()>;
 }

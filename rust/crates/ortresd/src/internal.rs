@@ -300,6 +300,15 @@ where
     }
 }
 
+/// `internal.storageCleanup.sweep` (OrtresdStorageCleanup.ts).
+fn with_storage_cleanup(router: Router, vcs: &Arc<VcsState>, tables: &Arc<OwnedTables>) -> Router {
+    let (vcs, tables) = (vcs.clone(), tables.clone());
+    router.unary("internal.storageCleanup.sweep", move |payload, _| {
+        let (vcs, tables) = (vcs.clone(), tables.clone());
+        async move { crate::storage_cleanup::live::sweep(&vcs, &tables, &payload).await }.boxed()
+    })
+}
+
 /// What Node's `VcsStatusBroadcaster` asks of ortresd. A read that fails with
 /// `OrtresdDefer` (a stream's only ever before its first value) is Node's to run.
 fn router(
@@ -336,6 +345,7 @@ fn router(
         vcs.node(),
         Some(Arc::new(crate::terminal_native_pty::NativePty)),
     );
+    let router = with_storage_cleanup(router, &vcs, &tables);
     let router = TABLE_WRITES.iter().fold(router, |router, tag| {
         let (tables, node) = (tables.clone(), vcs.node().clone());
         router.unary(tag, move |payload, _| {

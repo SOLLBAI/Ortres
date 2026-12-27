@@ -181,6 +181,10 @@ async fn removes_an_idle_no_project_threads_scratch_folder_past_the_retention() 
     f.set_policy(json!({ "worktreeKeepWhen": "tracked-changes" }));
     f.set_threads(vec![scratch_thread(&folder)]);
     store(&f, &[]).await;
+    f.fake.leases_lost.store(true, Ordering::SeqCst);
+    f.run().await;
+    assert!(f.exists(&folder), "removed without a lease");
+    f.fake.leases_lost.store(false, Ordering::SeqCst);
     let report = f.run().await;
     assert_eq!(report.entries.len(), 1, "{report:?}");
     assert_eq!(report.entries[0].path.as_deref(), Some(folder.as_str()));
@@ -1114,4 +1118,49 @@ async fn keeps_external_rotated_logs_when_a_scanned_directory_is_replaced_by_a_s
     assert_eq!(entry.outcome, crate::storage_cleanup::Outcome::Kept);
     assert_eq!(entry.reason, "No expired files");
     assert!(std::fs::symlink_metadata(&nested).unwrap().is_symlink());
+}
+
+/// The whole answer, as text, so that null keys and the key order count. Only the times are masked.
+#[tokio::test]
+async fn answers_a_manual_run_as_node_recorded_it() {
+    let golden = include_str!("../../../../fixtures/golden/server.runStorageCleanup/node.ndjson");
+    let mut cases = golden
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap());
+    let mut recorded = cases.next().unwrap()["exit"]["ok"].take();
+    assert!(cases.next().is_none(), "every recorded case is compared");
+
+    let f = fixture().await;
+    git(&f.repo, &["worktree", "remove", &f.worktree]).await;
+    f.set_threads(Vec::new());
+    let folders = [
+        format!("{}/repo/leftover-branch", f.config.worktrees_dir),
+        format!("{}/scratch/old-folder", f.config.base_dir),
+    ];
+    for folder in &folders {
+        mkdir(folder);
+        // One whole block, which every file system stores as such.
+        write(&format!("{folder}/notes.txt"), &"n".repeat(4096));
+        utime(folder);
+    }
+    let mut answer =
+        crate::server_get_storage_cleanup_report::encode_report(&f.run().await).unwrap();
+    for entry in answer["entries"].as_array_mut().unwrap() {
+        let path = entry["path"].as_str().unwrap().replace('\\', "/");
+        let path = path
+            .replace(
+                &f.config.worktrees_dir.replace('\\', "/"),
+                "<base>/worktrees",
+            )
+            .replace(&f.config.base_dir.replace('\\', "/"), "<base>");
+        entry["path"] = json!(path);
+    }
+    for report in [&mut recorded, &mut answer] {
+        for time in ["startedAt", "finishedAt"] {
+            assert!(report[time].is_string());
+            report[time] = json!("<time>");
+        }
+    }
+    assert_eq!(answer.to_string(), recorded.to_string());
+    assert!(folders.iter().all(|folder| f.exists(folder)));
 }

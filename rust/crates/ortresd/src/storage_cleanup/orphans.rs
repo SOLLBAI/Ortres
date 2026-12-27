@@ -16,6 +16,7 @@ use ortres_shared::server_settings::ServerSettings;
 
 use super::git_checks::{local_changes_reason, worktree_admin_dir, worktree_repository};
 use super::inputs::CleanupProject;
+use super::inputs::held;
 use super::leftovers::note_leftover;
 use super::measure::{
     InspectRepositories, measure_worktree, measure_worktree_bounded, modified_millis, parent_key,
@@ -349,6 +350,7 @@ impl Cleanup {
         if let Some(reason) = inspection.reason {
             return Ok(Some(Removal::Keep(reason)));
         }
+        let lease = inputs.workspace_lease(worktree_path).await?;
         with_workspace_lease(worktree_path, async {
             let keep = |reason: &str| Ok(Some(Removal::Keep(reason.to_owned())));
             let path = worktree_path.to_owned();
@@ -363,8 +365,9 @@ impl Cleanup {
                 return keep(&changes);
             }
             let admin_dir = worktree_admin_dir(inputs, worktree_path).await?;
+            held(&*lease)?;
             if let Err(error) = inputs
-                .remove_linked_worktree(&repository, worktree_path, false)
+                .remove_linked_worktree(&repository, worktree_path, false, &*lease)
                 .await
             {
                 note_leftover(&self.leftovers_path(), &admin_dir, entry).await;
