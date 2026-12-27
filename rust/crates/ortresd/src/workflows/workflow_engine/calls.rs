@@ -14,15 +14,14 @@ use serde_json::{Value, json};
 use super::turns::{TurnWatch, settle_turn};
 use super::{Core, DOWN, Done, Fault, Held, NOT_OUR_RUN, Payload, hold, lock, runs};
 use crate::scheduled_tasks::webhook_verification::constant_time_equals;
-use crate::workflows::options::duration_of;
+use crate::workflows::options::{duration_of, format_iso_after, js_string};
 use crate::workflows::run_references::step_references;
 use crate::workflows::step_services::{EveryoneAt, RunFilter, RunSummary, for_step};
 use crate::workflows::workflow::ask_kinds::{END_STEP, RunEnd};
 use crate::workflows::workflow::{Cause, EndOutcome, text};
 use crate::workflows::workflow_store::waits::MailPut;
 use crate::workflows::workflow_store::{
-    CurrentPause, MailDeliverOutcome, RunRow, RunningThread, WaitRow, format_iso, json_text,
-    json_value,
+    CurrentPause, MailDeliverOutcome, RunRow, RunningThread, WaitRow, json_text, json_value,
 };
 use crate::workflows::workflows::{
     Delivery, SignalAddress, SignalOptions, SignalOutcome, StartOptions, StartResult,
@@ -100,11 +99,13 @@ impl Core {
             }
         }
         let ttl = match &options.ttl {
-            None => DEFAULT_SIGNAL_TTL,
-            Some(ttl) => duration_of("signal's ttl", ttl).map_err(Fault::input)?,
+            None => DEFAULT_SIGNAL_TTL.as_millis() as f64,
+            // `fromInputUnsafe`, so not `durationOf`'s message.
+            Some(ttl) => duration_of("signal's ttl", ttl)
+                .map_err(|_| Fault::Broke(format!("Invalid Input: {}", js_string(ttl))))?,
         };
-        let ttl = i64::try_from(ttl.as_millis()).unwrap_or(i64::MAX);
-        let expires_at = format_iso((self.clock)().saturating_add(ttl))?;
+        let expires_at = format_iso_after((self.clock)(), ttl)
+            .ok_or_else(|| Fault::Broke("Invalid time value".to_owned()))?;
         if self.store.signal_seen(id).await? {
             return Ok(SignalOutcome::Delivered);
         }

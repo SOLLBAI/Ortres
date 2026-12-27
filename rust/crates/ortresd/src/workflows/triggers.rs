@@ -5,11 +5,12 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use ortres_shared::js_json;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::scheduled_tasks::schedule::{ScheduledTaskSchedule, parse_time_of_day};
-use crate::workflows::options::{check_options, duration_of};
+use crate::workflows::options::{check_options, duration_of, number_text};
 
 /// `Tick`: the time a scheduled run was due, which is not the time it started.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,7 +87,7 @@ impl<Fires> std::fmt::Debug for Trigger<Fires> {
 }
 
 fn json_stringify(value: &Value) -> String {
-    serde_json::to_string(value).unwrap_or_else(|_| "null".to_owned())
+    js_json::stringify(value).unwrap_or_else(|_| "null".to_owned())
 }
 
 fn value_as_integer(value: &Value) -> Option<i64> {
@@ -115,18 +116,19 @@ fn js_join(items: &[Value]) -> String {
 /// `every`: a run every so often, counted from when the last one was started. At least a minute.
 pub fn every(interval: &Value) -> Result<Trigger<Tick>, String> {
     let what = format!("every({})", json_stringify(interval));
-    let duration = duration_of(&what, interval)?;
-    let every_ms = duration.as_millis();
+    let every_ms = duration_of(&what, interval)?;
     // The sweep would quietly stretch a shorter one to a minute.
-    if every_ms < 60_000 {
+    if every_ms < 60_000.0 {
         return Err(format!("{what} is shorter than the shortest, one minute."));
     }
-    let every_ms = i64::try_from(every_ms).unwrap_or(i64::MAX);
     Ok(Trigger::Schedule {
         trigger: ScheduleTrigger {
             kind: "schedule".to_owned(),
-            id: format!("every:{every_ms}"),
-            schedule: ScheduledTaskSchedule::Interval { every_ms },
+            id: format!("every:{}", number_text(every_ms)),
+            // The schedule keeps whole milliseconds, and no more than an i64 holds.
+            schedule: ScheduledTaskSchedule::Interval {
+                every_ms: every_ms as i64,
+            },
         },
         fires: None,
     })
@@ -386,6 +388,31 @@ mod tests {
         assert_eq!(
             every(&json!("soon")).unwrap_err(),
             "every(\"soon\") cannot read \"soon\" as a duration. Write one such as \"5 minutes\"."
+        );
+    }
+
+    #[test]
+    fn every_takes_each_way_to_write_a_duration() {
+        let scheduled = |interval: Value| match every(&interval) {
+            Ok(Trigger::Schedule { trigger, .. }) => (trigger.id, trigger.schedule),
+            Ok(_) => panic!("expected schedule trigger"),
+            Err(problem) => panic!("{problem}"),
+        };
+        for interval in [json!({"hours": 2}), json!([7200, 0]), json!("2 hours")] {
+            assert_eq!(scheduled(interval).0, "every:7200000");
+        }
+        assert_eq!(scheduled(json!(90_000.5)).0, "every:90000.5");
+        assert_eq!(scheduled(json!("Infinity")).0, "every:Infinity");
+        for short in [json!("-5 minutes"), json!("-Infinity"), json!({})] {
+            assert_eq!(
+                every(&short).unwrap_err(),
+                format!("every({short}) is shorter than the shortest, one minute.")
+            );
+        }
+        assert!(
+            every(&json!("5 MINUTES"))
+                .unwrap_err()
+                .contains("cannot read")
         );
     }
 
