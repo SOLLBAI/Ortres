@@ -749,7 +749,9 @@ async fn start(
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use pretty_assertions::assert_eq;
-    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+    use tokio::io::AsyncWriteExt as _;
+    #[cfg(any(windows, target_os = "linux"))]
+    use tokio::io::{AsyncBufReadExt as _, BufReader};
     use tokio::sync::mpsc;
 
     use super::*;
