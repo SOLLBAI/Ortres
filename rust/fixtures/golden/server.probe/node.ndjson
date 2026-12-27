@@ -1,0 +1,2 @@
+{"name":"probe","method":"server.probe","payload":{},"exit":{"ok":{"serverTime":"2026-12-27T07:52:37.928Z"}}}
+{"name":"probe without a payload","method":"server.probe","exit":{"ok":{"serverTime":"2026-12-27T07:52:37.931Z"}}}
