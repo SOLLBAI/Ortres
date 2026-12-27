@@ -11,13 +11,14 @@ use super::*;
 use crate::orchestrator::world::{World, create, message};
 
 type Answer = Result<OrchestratorV2DispatchResult, ThreadDispatchError>;
+type Answers = Box<dyn Fn(&Value) -> Answer + Send>;
 
 /// `ThreadManagementService`, which keeps what it was sent and answers what the test says.
 #[derive(Default)]
 struct Threads {
     captured: Mutex<Vec<Value>>,
     /// What `dispatch` answers. Without it, a failure that may follow a commit.
-    answer: Mutex<Option<Box<dyn Fn(&Value) -> Answer + Send>>>,
+    answer: Mutex<Option<Answers>>,
     receipts: Mutex<Vec<String>>,
     runtime_requests: Mutex<Vec<Value>>,
     runs: Mutex<Vec<Value>>,
@@ -406,7 +407,10 @@ async fn releases_claimed_copies_when_dispatch_replays_an_earlier_accepted_respo
     );
     harness.dispatch(command).await.unwrap();
     let name = format!("{earlier_id}.png");
-    assert_eq!(harness.files_of("thread-replay"), [name.clone()]);
+    assert_eq!(
+        harness.files_of("thread-replay"),
+        std::slice::from_ref(&name)
+    );
     let earlier = std::fs::read(harness.folder.0.join(name)).unwrap();
     assert_eq!(earlier, [4, 4, 4]);
     harness.assert_uploaded(&upload);
@@ -501,9 +505,7 @@ async fn refuses_a_queued_edit_that_keeps_a_file_another_edit_already_deleted() 
     assert_eq!(harness.captured().len(), 1);
     // A retry of the accepted edit replays its receipt even after a later cleanup removed its file.
     std::fs::remove_file(harness.folder.0.join(format!("{kept_id}.png"))).unwrap();
-    let mut receipts = harness.threads.receipts.lock().unwrap();
-    receipts.push("edit:1".to_owned());
-    drop(receipts);
+    *harness.threads.receipts.lock().unwrap() = vec!["edit:1".to_owned()];
     harness.dispatch(edit(json!([kept]))).await.unwrap_err();
     assert_eq!(harness.captured().len(), 2);
 }

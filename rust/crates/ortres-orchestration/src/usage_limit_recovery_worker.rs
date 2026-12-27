@@ -260,4 +260,5 @@ impl UsageLimitRecoveryWorker {
 
 #[cfg(test)]
 #[path = "usage_limit_recovery_worker_tests.rs"]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;

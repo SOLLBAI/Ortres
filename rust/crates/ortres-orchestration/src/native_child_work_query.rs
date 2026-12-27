@@ -296,4 +296,5 @@ impl NativeChildWorkQuery {
 
 #[cfg(test)]
 #[path = "native_child_work_query_tests.rs"]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;
