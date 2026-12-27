@@ -723,5 +723,10 @@ fn loss_cause(cause: &str) -> BackgroundWorkLossCause {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#[allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::result_large_err,
+    clippy::unwrap_used
+)]
 mod tests;
