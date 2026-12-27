@@ -219,8 +219,6 @@ async fn the_status_is_read_again_after_a_task_folder_is_made_or_removed() {
     assert_eq!(status(&path), None);
     let removed = remove_worktree(&vcs, &world.service, &removal, permitted()).await;
     assert_eq!(removed, Ok(true));
-    // The reader has no answer for a folder that is gone. The refresh has not started yet.
-    std::fs::create_dir_all(&path).unwrap();
     until(|| status(&path).is_some_and(|status| status["isRepo"] == false)).await;
 
     // The caller makes or removes a single worktree, and reads its status then. A refresh starts
