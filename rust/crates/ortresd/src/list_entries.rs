@@ -208,12 +208,17 @@ fn cause(name: &str, message: &str) -> Value {
 }
 
 /// Node puts libuv's errno text in the message, e.g. `ENOENT: no such file or directory, realpath '<path>'`.
-fn node_fs_error(error: &std::io::Error, syscall: &str, path: &str) -> Value {
+pub(crate) fn node_fs_error(error: &std::io::Error, syscall: &str, path: &str) -> Value {
     use std::io::ErrorKind;
     let errno = match error.kind() {
         ErrorKind::NotFound => "ENOENT: no such file or directory",
         ErrorKind::NotADirectory => "ENOTDIR: not a directory",
+        // EACCES has the same number on every Unix; Windows answers EPERM.
+        ErrorKind::PermissionDenied if cfg!(unix) && error.raw_os_error() == Some(13) => {
+            "EACCES: permission denied"
+        }
         ErrorKind::PermissionDenied => "EPERM: operation not permitted",
+        ErrorKind::InvalidFilename => "ENAMETOOLONG: name too long",
         _ => return cause("Error", &format!("{error}, {syscall} '{path}'")),
     };
     cause("Error", &format!("{errno}, {syscall} '{path}'"))

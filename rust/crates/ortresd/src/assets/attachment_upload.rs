@@ -351,7 +351,7 @@ pub(crate) fn parse_thread_segment_from_attachment_id(attachment_id: &str) -> Op
 }
 
 /// `parseAttachmentFileExtension` from `attachmentStore.ts`.
-fn parse_attachment_file_extension(attachment_id: &str) -> Option<String> {
+pub(crate) fn parse_attachment_file_extension(attachment_id: &str) -> Option<String> {
     parse_attachment_id(attachment_id).and_then(|(_, ext)| ext)
 }
 
