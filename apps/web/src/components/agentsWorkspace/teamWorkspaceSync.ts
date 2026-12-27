@@ -1,8 +1,10 @@
+import { isWaitingInQueue } from "./taskQueue";
 import type {
   AgentsWorkspaceState,
   WorkspaceAgent,
   WorkspaceGroup,
   WorkspaceProposal,
+  WorkspaceTask,
   WorkspaceTombstones,
 } from "./types";
 
@@ -125,6 +127,22 @@ export function resolveWorkspaceOnLoad(
     state: local.pendingLocalEdits ? local.state : server.state,
     savingEnabled: true,
   };
+}
+
+/**
+ * The server copy without the cards that were taken off the board here since it was saved. A card
+ * that another tab started or tried again meanwhile stays: a member is on it.
+ */
+export function withoutRemovedTasks(
+  remote: AgentsWorkspaceState,
+  removed: ReadonlyMap<string, WorkspaceTask>,
+): AgentsWorkspaceState {
+  const tasks = remote.tasks.filter((task) => {
+    const before = removed.get(task.id);
+    if (before === undefined) return true;
+    return isWaitingInQueue(before) ? !isWaitingInQueue(task) : task.startedAt !== before.startedAt;
+  });
+  return tasks.length === remote.tasks.length ? remote : { ...remote, tasks };
 }
 
 /**

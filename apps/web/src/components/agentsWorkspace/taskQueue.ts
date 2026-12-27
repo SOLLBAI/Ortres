@@ -8,6 +8,7 @@
 import {
   cardOfKey,
   cardReference,
+  cardHolders,
   isCancelOnlyTask,
   memberHeldAfterFailure,
   sameCardWork,
@@ -249,7 +250,7 @@ export function runningWorkOwner(
  * that match no waiting task are reported back as notes for the chat, not guessed at.
  */
 export function applyQueueOps(
-  state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "cards">,
+  state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "cards" | "groupRequests">,
   input: {
     readonly groupId: string;
     readonly managerId: string;
@@ -306,6 +307,33 @@ export function applyQueueOps(
   const onCard = (task: WorkspaceTask, card: number) =>
     task.card === card &&
     (task.queue === undefined ? teamIds.has(task.agentId) : task.queue.groupId === input.groupId);
+  /** Runs that wait for the user's Continue: their tasks read as stopped, yet a member has them. */
+  const waitingRuns = new Set(
+    (state.groupRequests ?? []).flatMap((request) =>
+      request.status === "running" && request.interrupted !== undefined
+        ? [request.handoffTaskId]
+        : [],
+    ),
+  );
+  const inHand = (task: WorkspaceTask) => isInHand(task) || waitingRuns.has(task.id);
+  /** Takes tasks off the board; a card that waited for finished ones among them no longer does. */
+  const takeOff = (gone: ReadonlySet<WorkspaceTask>) => {
+    const before = tasks;
+    tasks = before.flatMap((task) => {
+      if (gone.has(task)) return [];
+      const { queue } = task;
+      const after = queue?.after ?? [];
+      const met = satisfiedDependencies(task, before);
+      const waits = after.map((key) => {
+        const finished = met.get(key);
+        return finished === undefined || !gone.has(finished);
+      });
+      if (queue === undefined || !waits.includes(false)) return [task];
+      const left = (list: ReadonlyArray<string>) => list.filter((_, index) => waits[index]);
+      const afterIds = queue.afterIds === undefined ? {} : { afterIds: left(queue.afterIds) };
+      return [{ ...task, queue: { ...queue, after: left(after), ...afterIds } }];
+    });
+  };
   const cardTaken = (card: number) =>
     (state.cards ?? []).some(
       (candidate) => candidate.groupId === input.groupId && candidate.number === card,
@@ -463,17 +491,40 @@ export function applyQueueOps(
     const index = waiting(op.key);
     const current = tasks[index];
     if (current?.queue === undefined) {
-      const card = op.kind === "remove" ? cardOfKey(op.key) : null;
-      const resting = card === null ? undefined : restingCard(tasks, (task) => onCard(task, card));
-      if (resting !== undefined && card !== null) {
-        tasks = tasks.filter((task) => !onCard(task, card));
-        continue;
+      if (op.kind === "remove") {
+        const card =
+          cardOfKey(op.key) ??
+          tasks.findLast(
+            (task) => task.queue?.groupId === input.groupId && sameKey(task.queue.key, op.key),
+          )?.card;
+        const held = card === undefined ? [] : tasks.filter((task) => onCard(task, card));
+        if (cardHolders(held, input.managerId).some(inHand)) {
+          notes.push(
+            msg("Not removed: a member is still working on card #{card}.", { card: card! }),
+          );
+          continue;
+        }
+        if (held.length > 0) {
+          takeOff(new Set(held));
+          continue;
+        }
       }
       notes.push(msg("No task called {key} is waiting in the queue.", { key: op.key }));
       continue;
     }
     if (op.kind === "remove") {
-      tasks = tasks.filter((_, at) => at !== index);
+      const rest = tasks.filter(
+        (task) => task !== current && current.card !== undefined && onCard(task, current.card),
+      );
+      // Earlier work stands on its own when it finished; what was taken back leaves with the card.
+      const keepsCard = cardHolders([current, ...rest], input.managerId).some(
+        (task) => task !== current && (inHand(task) || task.status === "completed"),
+      );
+      const gone = new Set([
+        current,
+        ...rest.filter((task) => !keepsCard || task.returned === true),
+      ]);
+      takeOff(gone);
       continue;
     }
     if (op.kind === "reorder") {
@@ -651,16 +702,9 @@ export function placeInQueue(
   return rest;
 }
 
-/** The newest task on a card that was cancelled and nobody took over: it rests in Working. */
-function restingCard(
-  tasks: ReadonlyArray<WorkspaceTask>,
-  onCard: (task: WorkspaceTask) => boolean,
-): WorkspaceTask | undefined {
-  const latest = tasks.findLast(onCard);
-  return latest?.status === "stopped" && latest.cancelled === true && latest.returned !== true
-    ? latest
-    : undefined;
-}
+/** Whether a member has this task now, running or about to start. */
+const isInHand = (task: WorkspaceTask): boolean =>
+  task.status === "running" || (task.status === "queued" && !isWaitingInQueue(task));
 
 /** The waiting tasks of a team, in the order they are given out. */
 export function queuedTasks(

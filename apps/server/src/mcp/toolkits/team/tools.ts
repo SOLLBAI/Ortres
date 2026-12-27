@@ -300,7 +300,7 @@ const TeamQueueMoveTool = Tool.make("team_queue_move", {
 
 const TeamQueueRemoveTool = Tool.make("team_queue_remove", {
   description:
-    "Team manager only: take cards off the board for good, by key or `card #N`: ones still waiting in To do, or cancelled ones resting in Working. A member still working is not stopped (team_cancel).",
+    "Team manager only: take cards off the board for good, by key or `card #N`, whatever column they are in: waiting, finished, stopped or cancelled. Name them all in one call. A card a member is still working on is refused; stop it with team_cancel first. If one card cannot be removed, none are.",
   parameters: Schema.Struct({
     keys: Schema.Array(QueueKey).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
   }),
@@ -309,7 +309,7 @@ const TeamQueueRemoveTool = Tool.make("team_queue_remove", {
   failureMode: "return",
   dependencies: queueDependencies,
 })
-  .annotate(Tool.Title, "Remove queued team tasks")
+  .annotate(Tool.Title, "Remove team cards")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
@@ -572,6 +572,45 @@ const TeamRuleAddTool = Tool.make("team_rule_add", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
+const ExistingRule = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).annotate({
+  description: "The rule as it stands in your team's rules, word for word, without its number.",
+});
+
+const TeamRuleUpdateTool = Tool.make("team_rule_update", {
+  ...shared,
+  description:
+    "Change the wording of one of your team's rules, for every member. Only when the user corrects or changes a rule; never on your own idea. When the user corrects a rule, change it here instead of adding a second rule that contradicts it. The user sees the change in the chat and can undo it.",
+  parameters: Schema.Struct({
+    rule: ExistingRule,
+    newRule: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300)).annotate({
+      description: "What the rule says from now on: one short sentence, in the user's language.",
+    }),
+  }),
+  success: Schema.Struct({ message: Schema.String }),
+})
+  .annotate(Tool.Title, "Change a team rule")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
+
+const TeamRuleRemoveTool = Tool.make("team_rule_remove", {
+  ...shared,
+  description:
+    "Take rules off your team's list, for every member. Only when the user asks to drop or forget them; never on your own idea. The user sees it in the chat and can undo it.",
+  parameters: Schema.Struct({
+    rules: Schema.Array(ExistingRule).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
+  }),
+  success: Schema.Struct({ message: Schema.String }),
+})
+  .annotate(Tool.Title, "Remove team rules")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
+
 const TeamRuleReadTool = Tool.make("team_rule_read", {
   ...shared,
   description:
@@ -592,6 +631,8 @@ const TeamRuleReadTool = Tool.make("team_rule_read", {
 
 export const TeamToolkit = Toolkit.make(
   TeamRuleAddTool,
+  TeamRuleUpdateTool,
+  TeamRuleRemoveTool,
   TeamRuleReadTool,
   TeamSendTool,
   TeamCancelTool,

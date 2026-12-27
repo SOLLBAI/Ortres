@@ -3,10 +3,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { sessionTurnText } from "./groupChat";
 import { plansPolicy } from "./managerPackage";
 import {
-  addRulesFromChat,
+  applyRuleChanges,
   newRuleFile,
   ruleFileProblem,
+  restoreRule,
   runRules,
+  type TeamRuleChange,
   TEAM_RULE_LIMIT,
   withRule,
 } from "./teamUserRules";
@@ -103,16 +105,52 @@ describe("adding rules", () => {
       messages: {},
       updatedAt: "2026-12-22T00:00:00.000Z",
     }) as unknown as AgentsWorkspaceState;
-  const add = (group: WorkspaceGroup, rules: ReadonlyArray<string>) => {
+  const change = (group: WorkspaceGroup, changes: ReadonlyArray<TeamRuleChange>) => {
     let id = 0;
-    return addRulesFromChat(state(group), {
+    return applyRuleChanges(state(group), {
       groupId: "team-1",
       agentId: "mia",
-      rules,
+      changes,
       at: "2026-12-22T00:00:00.000Z",
       newId: () => `id-${(id += 1)}`,
     });
   };
+
+  const add = (group: WorkspaceGroup, rules: ReadonlyArray<string>) =>
+    change(
+      group,
+      rules.map((rule) => ({ kind: "add", rule })),
+    );
+
+  it("changes and removes rules from the chat, and puts either back as it was", () => {
+    const open = { id: "open", text: "Open issues are not started", addedBy: "Mia" };
+    const tests = { id: "tests", text: "Run the tests" };
+    const next = change(team({ rules: [open, tests] }), [
+      { kind: "update", rule: "open issues are not started", newRule: "Open issues may be done" },
+      { kind: "remove", rule: "Run the tests" },
+      { kind: "remove", rule: "Never written" },
+    ]);
+    const rules = next.groups[0]!.rules!;
+    expect(rules).toEqual([{ ...open, text: "Open issues may be done" }]);
+    expect(next.messages["team-1"]).toEqual([
+      expect.objectContaining({ ruleId: "open", ruleWas: open.text }),
+      expect.objectContaining({ ruleId: "tests", ruleWas: tests.text }),
+    ]);
+    expect(restoreRule(restoreRule(rules, open), tests)).toEqual([open, tests]);
+  });
+
+  it("does not change a rule into one the team already has", () => {
+    const group = team({
+      rules: [
+        { id: "a", text: "Run the tests" },
+        { id: "b", text: "Reply in Vietnamese" },
+      ],
+    });
+    expect(
+      change(group, [{ kind: "update", rule: "Run the tests", newRule: "reply in vietnamese" }])
+        .groups[0],
+    ).toBe(group);
+  });
 
   it("adds a rule from the chat with a card that points at it", () => {
     const next = add(team(), ["Run the tests", "run the tests"]);
@@ -135,7 +173,7 @@ describe("adding rules", () => {
       input: { rule },
     });
     const view = { turnItems: [item("completed", "Keep"), item("failed", "Drop")] };
-    expect(runRules(view as never, "run")).toEqual(["Keep"]);
+    expect(runRules(view as never, "run")).toEqual([{ kind: "add", rule: "Keep" }]);
   });
 });
 

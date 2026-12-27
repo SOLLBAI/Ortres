@@ -1,9 +1,11 @@
+import { cardHolders } from "@ortres/shared/teamWork";
 import { msg } from "gt-react";
 
 import type { SessionTurnView } from "./groupChat";
 import { cardText } from "./taskCards";
 import { isAnyMember, isWaitingInQueue, placeInQueue } from "./taskQueue";
 import type { TeamCancel } from "./teamCancel";
+import { boardTasks } from "./teamTaskBoard";
 import { teamToolPattern } from "./teamToolName";
 import type { AgentsWorkspaceState, WorkspaceMessage, WorkspaceTask } from "./types";
 
@@ -62,17 +64,28 @@ export function runReturns(view: SessionTurnView, runId: string): ReadonlyArray<
 
 const plainName = (name: string) => name.trim().replace(/^@/, "").trim().toLowerCase();
 
-/** The member task on a team's card nobody took over yet: the one holding it now. */
+/**
+ * The member task that holds a team's card now: the one running, else the one the board shows
+ * (boardTasks). A member's later answer about the card, handed out by nobody, does not hold it.
+ */
 function holderOf(
-  state: Pick<AgentsWorkspaceState, "agents" | "tasks">,
+  state: Pick<AgentsWorkspaceState, "agents" | "groups" | "tasks">,
   groupId: string,
   card: number,
 ): WorkspaceTask | undefined {
   const memberIds = new Set(
     state.agents.filter((agent) => agent.groupId === groupId).map((agent) => agent.id),
   );
-  return state.tasks.findLast(
-    (task) => task.card === card && !isWaitingInQueue(task) && memberIds.has(task.agentId),
+  const onCard = cardHolders(
+    state.tasks.filter(
+      (task) => task.card === card && !isWaitingInQueue(task) && memberIds.has(task.agentId),
+    ),
+    state.groups.find((group) => group.id === groupId)?.deputyId,
+  );
+  return (
+    onCard.findLast((task) => task.status === "running") ??
+    boardTasks(onCard).at(-1) ??
+    onCard.at(-1)
   );
 }
 

@@ -107,25 +107,60 @@ export function teamUserRulesText(group: RuleFields): string {
 export const teamUserRulesKey = (text: string): string =>
   text === "" ? "" : `${text.length}:${fnv1a32(text)}`;
 
-export const RULE_ADD_TOOL = teamToolPattern("team_rule_add");
+export const RULE_CHANGE_TOOL = teamToolPattern("team_rule_(add|update|remove)");
 
-/** The rules a run added with team_rule_add calls the server accepted, in order. */
-export function runRules(view: SessionTurnView, runId: string): ReadonlyArray<string> {
-  return (view.turnItems ?? []).flatMap((item): ReadonlyArray<string> => {
+/** A change to the team's rules a member was asked for; `rule` is a rule's text as it stands. */
+export type TeamRuleChange =
+  | { readonly kind: "add"; readonly rule: string }
+  | { readonly kind: "update"; readonly rule: string; readonly newRule: string }
+  | { readonly kind: "remove"; readonly rule: string };
+
+const cleaned = (value: unknown): string => (typeof value === "string" ? cleanRuleText(value) : "");
+
+/** The rule changes of a run: its team_rule_* calls the server accepted, in order. */
+export function runRules(view: SessionTurnView, runId: string): ReadonlyArray<TeamRuleChange> {
+  return (view.turnItems ?? []).flatMap((item): ReadonlyArray<TeamRuleChange> => {
     if (item.runId !== runId || item.type !== "dynamic_tool" || item.status === "failed") return [];
-    if (!RULE_ADD_TOOL.test(item.toolName ?? "")) return [];
-    const { rule } = (item.input ?? {}) as { readonly rule?: unknown };
-    return typeof rule === "string" && cleanRuleText(rule) !== "" ? [cleanRuleText(rule)] : [];
+    const kind = RULE_CHANGE_TOOL.exec(item.toolName ?? "")?.[1];
+    if (kind === undefined) return [];
+    const input = (item.input ?? {}) as {
+      readonly rule?: unknown;
+      readonly newRule?: unknown;
+      readonly rules?: unknown;
+    };
+    if (kind === "remove") {
+      return (Array.isArray(input.rules) ? input.rules : []).flatMap((entry) => {
+        const rule = cleaned(entry);
+        return rule === "" ? [] : [{ kind, rule }];
+      });
+    }
+    const rule = cleaned(input.rule);
+    if (rule === "") return [];
+    if (kind === "add") return [{ kind, rule }];
+    const newRule = cleaned(input.newRule);
+    return newRule === "" ? [] : [{ kind: "update", rule, newRule }];
   });
 }
 
-/** Adds the rules a member was asked to remember, each with a card in the chat to undo it. */
-export function addRulesFromChat(
+/** A rule put back as it was, whether it was changed or removed since. */
+export function restoreRule(
+  rules: ReadonlyArray<TeamRule>,
+  rule: TeamRule,
+): ReadonlyArray<TeamRule> {
+  return rules.some((existing) => existing.id === rule.id)
+    ? rules.map((existing) =>
+        existing.id === rule.id ? { ...existing, text: rule.text } : existing,
+      )
+    : (withRule(rules, rule) ?? rules);
+}
+
+/** Applies the rule changes a member was asked for, each with a card in the chat to undo it. */
+export function applyRuleChanges(
   state: AgentsWorkspaceState,
   input: {
     readonly groupId: string;
     readonly agentId: string;
-    readonly rules: ReadonlyArray<string>;
+    readonly changes: ReadonlyArray<TeamRuleChange>;
     readonly at: string;
     readonly newId: () => string;
   },
@@ -133,21 +168,56 @@ export function addRulesFromChat(
   const group = state.groups.find((candidate) => candidate.id === input.groupId);
   const agent = state.agents.find((candidate) => candidate.id === input.agentId);
   if (group === undefined || agent === undefined || group.rulesFromChat === false) return state;
+  const name = agent.name;
   let rules = group.rules ?? [];
   const cards: Array<WorkspaceMessage> = [];
-  for (const text of input.rules) {
-    const id = input.newId();
-    const next = withRule(rules, { id, text, addedBy: agent.name });
-    if (next === null) continue;
-    rules = next;
+  const post = (text: string, rule: Pick<WorkspaceMessage, "ruleId" | "ruleWas">) =>
     cards.push({
       id: input.newId(),
       role: "system",
-      text: msg("@{name} added a rule: {rule}", { name: agent.name, rule: text }),
+      text,
       at: input.at,
       visibility: "group",
-      ruleId: id,
+      ...rule,
     });
+  for (const change of input.changes) {
+    if (change.kind === "add") {
+      const id = input.newId();
+      const next = withRule(rules, { id, text: change.rule, addedBy: name });
+      if (next === null) continue;
+      rules = next;
+      post(msg("@{name} added a rule: {rule}", { name, rule: change.rule }), { ruleId: id });
+      continue;
+    }
+    const existing = rules.find((rule) => sameRule(rule.text, change.rule));
+    if (existing === undefined) continue;
+    const others = rules.filter((rule) => rule.id !== existing.id);
+    if (change.kind === "remove") {
+      rules = others;
+      post(msg("@{name} removed a rule: {rule}", { name, rule: existing.text }), {
+        ruleId: existing.id,
+        ruleWas: existing.text,
+      });
+      continue;
+    }
+    if (
+      change.newRule === existing.text ||
+      change.newRule.length > TEAM_RULE_MAX_LENGTH ||
+      others.some((rule) => sameRule(rule.text, change.newRule))
+    ) {
+      continue;
+    }
+    rules = rules.map((rule) =>
+      rule.id === existing.id ? { ...rule, text: change.newRule } : rule,
+    );
+    post(
+      msg("@{name} changed a rule: {rule} (it was: {before})", {
+        name,
+        rule: change.newRule,
+        before: existing.text,
+      }),
+      { ruleId: existing.id, ruleWas: existing.text },
+    );
   }
   if (cards.length === 0) return state;
   return {
