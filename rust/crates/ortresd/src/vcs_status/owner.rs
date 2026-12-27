@@ -311,6 +311,12 @@ impl Owner {
         self.inner().wants_branch_changes(cwd)
     }
 
+    /// The local status that a refresh left, without reading one.
+    #[cfg(test)]
+    pub(crate) fn cached_local(&self, cwd: &str) -> Option<Value> {
+        Some(self.cached(cwd)?.local?.value.clone())
+    }
+
     #[cfg(test)]
     fn cached_cwds(&self) -> Vec<String> {
         self.inner().cache.order.values().cloned().collect()

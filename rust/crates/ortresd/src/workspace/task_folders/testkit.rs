@@ -6,8 +6,10 @@ use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use futures::StreamExt;
 use futures::future::BoxFuture;
 use ortres_orchestration::sql_client::SqlClient;
+use ortres_protocol::Exit;
 use ortres_store::project_store::apply_project_event;
 use ortres_store::projection_apply::ProjectionWriter;
 use serde_json::{Value, json};
@@ -19,8 +21,10 @@ use crate::layout_command_approvals::{TaskFolderError, command_hash};
 use crate::project::project_service::test_fixture::{
     Fixture, NoHosts, TestSettings, git, native, native_thread_created, temp_directory,
 };
+use crate::server_git_workflow::testkit::server_git;
 use crate::task_folder::layout_commands_answer;
 use crate::test_git_workflow::{Hook, TestGitWorkflow};
+use crate::vcs_branch::VcsState;
 use crate::workspace::restore_missing_worktree::{
     ProjectCommands, RecreateCause, RestoreTaskFolderInput, TaskFolderCheckout, TaskFolders,
 };
@@ -62,6 +66,20 @@ pub fn link_target(path: &str) -> String {
     target.strip_prefix(r"\\?\").unwrap_or(target).to_owned()
 }
 
+/// Node's side of `vcs`: what `answer` says to each request's tag and payload.
+pub fn answer_as_node(vcs: &Arc<VcsState>, answer: impl Fn(&str, &Value) -> Exit + Send + 'static) {
+    let mut requests = vcs.node().subscribe();
+    let node = Arc::clone(vcs.node());
+    tokio::spawn(async move {
+        while let Some(Ok(batch)) = requests.next().await {
+            for request in batch {
+                let exit = answer(request["tag"].as_str().unwrap(), &request["payload"]);
+                node.answer(request["id"].as_u64().unwrap(), exit);
+            }
+        }
+    });
+}
+
 /// Revoke in the project's settings, for the `create` command.
 pub async fn revoke_create_command(sql: SqlClient) {
     let revoke = "DELETE FROM layout_command_approvals WHERE project_id = ?1 AND kind = 'create'";
@@ -89,18 +107,39 @@ impl World {
     }
 
     pub fn with_policy(layout_commands_off_by: Option<&str>) -> Self {
+        Self::over(layout_commands_off_by, |_, _, _, workflow| workflow)
+    }
+
+    /// The service over the Git that the product gives it.
+    pub fn over_server_git(vcs: &Arc<VcsState>) -> Self {
+        Self::over(None, |sql, settings, worktrees_dir, _| {
+            let server_settings = Arc::clone(settings) as _;
+            Arc::new(server_git(vcs, sql, server_settings, worktrees_dir))
+        })
+    }
+
+    fn over(
+        layout_commands_off_by: Option<&str>,
+        git: impl FnOnce(
+            &SqlClient,
+            &Arc<TestSettings>,
+            &str,
+            Arc<TestGitWorkflow>,
+        ) -> Arc<dyn TaskFolderGit>,
+    ) -> Self {
         let (folder, root) = temp_directory("task-folders-");
         let (worktrees, worktrees_dir) = temp_directory("task-folders-worktrees-");
         let sql = Fixture::new().deps.sql;
         let settings = Arc::new(TestSettings::default());
         let workflow = Arc::new(TestGitWorkflow::new(&worktrees_dir));
+        let git = git(&sql, &settings, &worktrees_dir, Arc::clone(&workflow));
         let service = Arc::new(TaskFolderService::new(TaskFolderServiceDeps {
             sql: sql.clone(),
             store: TaskFolderStore {
                 sql: sql.clone(),
                 now: Arc::new(|| NOW.to_owned()),
             },
-            git: Arc::clone(&workflow) as _,
+            git,
             server_settings: Arc::clone(&settings) as _,
             worktrees_dir: worktrees_dir.clone(),
             home_directory: "/nonexistent".to_owned(),

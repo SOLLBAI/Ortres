@@ -85,7 +85,8 @@ impl TaskFolderService {
         input: CreateTaskFolder,
     ) -> Result<CreatedTaskFolder, TaskFolderError> {
         let service = Arc::clone(self);
-        apart("create", |interrupt| service.create_apart(input, interrupt)).await
+        let create = |interrupt| service.create_apart(input, interrupt);
+        apart(self.ending, "create", create).await
     }
 
     async fn create_apart(
@@ -391,7 +392,7 @@ impl Creation {
             let linked = (self.service)
                 .on_disk(move |files| link_folder(files, &source, &target, &tracked, None))
                 .await;
-            linked.map_err(|cause| super::fail("create", COULD_NOT_CREATE, cause))?;
+            linked.map_err(failed)?;
         }
         // A repository inside another waits for the one that holds it.
         let mut levels: BTreeMap<usize, Vec<&ProjectTrackedFolder>> = BTreeMap::new();

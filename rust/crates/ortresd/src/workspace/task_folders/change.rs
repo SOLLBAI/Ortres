@@ -12,7 +12,7 @@ use super::interrupt::{Interrupt, apart};
 use super::links::{occupied, open_linked_path, symlink};
 use super::plan::free_branch_name;
 use super::types::{AddRepository, RenameTaskFolderBranch};
-use super::{TaskFolderService, fail, fail_git, make_directory, mapped, refusal};
+use super::{TaskFolderService, fail_git, make_directory, mapped, refusal};
 use crate::git_worktree_run::CreateWorktreeInput;
 use crate::known_workspaces::is_within_root;
 use crate::layout_command_approvals::TaskFolderError;
@@ -30,10 +30,20 @@ fn refused(detail: impl Into<String>) -> TaskFolderError {
 }
 
 /// The members of a thread this service reads.
-struct Thread {
+pub(super) struct Thread {
     project_id: String,
-    worktree_path: String,
+    pub(super) worktree_path: String,
     branch: String,
+}
+
+/// A repository to add to a thread's task folder, once `workspace` is leased.
+pub struct RequestedAddition {
+    input: AddRepository,
+    thread: Thread,
+    start_from_origin: bool,
+    root: String,
+    /// The path that storage cleanup and file rewind lease too: the thread's worktree.
+    pub workspace: String,
 }
 
 /// A worktree about to be added to a task folder.
@@ -46,17 +56,14 @@ struct Addition {
 }
 
 impl TaskFolderService {
-    async fn worktree_thread(&self, thread_id: &str) -> Result<Thread, TaskFolderError> {
+    pub(super) async fn worktree_thread(&self, thread_id: &str) -> Result<Thread, TaskFolderError> {
         let read = (self.deps.sql)
             .read(|connection| get_thread_shell_by_value(connection, thread_id))
             .await;
         // The reader is not sure what Node would read.
         let shell = read.ok_or_else(|| {
-            fail(
-                ADD,
-                "Could not read the thread",
-                "The stored thread is not one to rely on.",
-            )
+            let cause = Value::from("The stored thread is not one to rely on.");
+            fail_git(ADD, "Could not read the thread", cause)
         })?;
         let member = |name: &str| Some(shell.as_ref()?[name].as_str()?.to_owned());
         let thread = member("worktreePath").zip(member("branch"));
@@ -82,39 +89,65 @@ impl TaskFolderService {
         })
     }
 
-    /// Gives a tracked Git folder its worktree in a thread's task folder, on the thread's branch.
-    pub async fn add_repository(
-        self: &Arc<Self>,
-        input: AddRepository,
-    ) -> Result<TaskFolder, TaskFolderError> {
-        let service = Arc::clone(self);
-        let add = |interrupt| async move { service.add_repository_apart(&input, &interrupt).await };
-        apart(ADD, add).await
-    }
-
-    async fn add_repository_apart(
+    /// Finds the task folder an addition is for. It writes nothing.
+    pub async fn requested_addition(
         &self,
-        input: &AddRepository,
-        interrupt: &Interrupt,
-    ) -> Result<TaskFolder, TaskFolderError> {
+        input: AddRepository,
+    ) -> Result<RequestedAddition, TaskFolderError> {
         let thread = self.worktree_thread(&input.thread_id).await?;
         let start_from_origin = match input.start_from_origin {
             Some(start_from_origin) => start_from_origin,
             None => self.starts_from_origin(ADD, &thread.project_id).await?,
         };
         let found = self.require_task_folder(ADD, &thread.worktree_path).await?;
-        // The same lease storage cleanup and file rewind take: the thread's worktree path.
-        let lease = path_resolve(&[&found.project_path]);
+        Ok(RequestedAddition {
+            input,
+            thread,
+            start_from_origin,
+            workspace: path_resolve(&[&found.project_path]),
+            root: found.root,
+        })
+    }
+
+    /// Gives a tracked Git folder its worktree in a thread's task folder, on the thread's branch.
+    /// `node_lease` is Node's lease on the workspace. It is held until the worktree is there, or
+    /// what a failure or a dropped call left is put back.
+    pub async fn add_repository(
+        self: &Arc<Self>,
+        requested: RequestedAddition,
+        node_lease: impl Send + 'static,
+    ) -> Result<TaskFolder, TaskFolderError> {
+        let service = Arc::clone(self);
+        let add = |interrupt| async move {
+            let added = service.add_repository_apart(requested, &interrupt).await;
+            drop(node_lease);
+            added
+        };
+        apart(self.ending, ADD, add).await
+    }
+
+    async fn add_repository_apart(
+        &self,
+        requested: RequestedAddition,
+        interrupt: &Interrupt,
+    ) -> Result<TaskFolder, TaskFolderError> {
+        let RequestedAddition {
+            input,
+            thread,
+            start_from_origin,
+            root,
+            workspace,
+        } = requested;
         let add = async {
             interrupt.check()?;
             // Read again under the lease: another add may have landed.
-            let task_folder = self.require_task_folder(ADD, &found.root).await?;
+            let task_folder = self.require_task_folder(ADD, &root).await?;
             let branch = self.checked_out_branch(&task_folder, thread.branch).await;
             let addition = (self.prepare(&task_folder, &input.repository_path, branch)).await?;
             self.check_out_addition(task_folder, &addition, start_from_origin, interrupt)
                 .await
         };
-        with_workspace_lease(&lease, add).await
+        with_workspace_lease(&workspace, add).await
     }
 
     /// The thread's record lags a rename of its branch, so a checkout says which one it is.
@@ -177,7 +210,7 @@ impl TaskFolderService {
         let opened = if inside_linked_project {
             let relative = path_relative(project_root, &repository_path);
             open_linked_path(files, project_root, &task_folder.project_path, &relative)
-                .map_err(|cause| fail(ADD, "Could not prepare the folder", cause))?
+                .map_err(|cause| fail_git(ADD, "Could not prepare the folder", cause))?
         } else {
             true
         };
@@ -279,7 +312,7 @@ impl TaskFolderService {
     ) -> Result<String, TaskFolderError> {
         let service = Arc::clone(self);
         let rename = |interrupt| async move { service.rename_apart(input, &interrupt).await };
-        apart("create", rename).await
+        apart(self.ending, "create", rename).await
     }
 
     async fn rename_apart(

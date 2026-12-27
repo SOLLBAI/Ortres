@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 //! The methods of `apps/server/src/git/GitWorkflowService.ts` that the ported code around it
-//! calls. The service itself has no Rust version yet.
+//! calls. The product's is [`crate::server_git_workflow::ServerGitWorkflow`].
 //!
 //! An error is the `GitCommandError` or `GitManagerError` as JSON, with its `cause`.
 

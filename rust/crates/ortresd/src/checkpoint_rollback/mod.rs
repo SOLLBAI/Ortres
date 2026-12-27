@@ -7,8 +7,8 @@
 //! Nothing in the app runs a rollback yet. Before something does:
 //! - Its future has to be dropped inside `spawn_blocking`. A drop waits for Git to end and removes
 //!   files, and ortresd's runtime has one thread: all of it would stand still for as long.
-//! - `close_agents` in `main.rs` has to wait for the work that [`workspace_lease::outlive`] runs.
-//!   The process exits after it, and a rollback that a stopping server interrupts would leave the
+//! - It has to watch [`workspace_lease::Ending::stopping`], as a creation of a task folder does. A
+//!   server that stops waits a few seconds for it, and one that goes on longer would leave the
 //!   folders half restored.
 
 use std::io::ErrorKind;
