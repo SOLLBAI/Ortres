@@ -159,6 +159,8 @@ mod git_worktree_remove;
 mod git_worktree_run;
 #[path = "guest/guest_attachments.rs"]
 mod guest_attachments;
+#[path = "guest/guest_share_service/mod.rs"]
+mod guest_share_service;
 #[path = "guest/guest_view.rs"]
 mod guest_view;
 mod http_cors;

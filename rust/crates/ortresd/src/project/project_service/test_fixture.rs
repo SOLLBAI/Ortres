@@ -39,7 +39,7 @@ impl ChangeRequestHosts for NoHosts {
 }
 
 /// The schema and rows Node's migrations leave behind.
-fn database() -> Connection {
+pub(crate) fn database() -> Connection {
     let schema: Value = serde_json::from_str(include_str!(
         "../../../../../fixtures/golden/orchestration_writes/schema.json"
     ))

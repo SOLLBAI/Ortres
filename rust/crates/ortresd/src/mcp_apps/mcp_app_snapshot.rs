@@ -109,7 +109,7 @@ fn attachment_id_extension_suffix(extension: Option<&str>) -> String {
     }
 }
 
-fn create_attachment_id(thread_id: &str, extension: Option<&str>) -> Option<String> {
+pub(crate) fn create_attachment_id(thread_id: &str, extension: Option<&str>) -> Option<String> {
     let thread_segment = to_safe_thread_attachment_segment(thread_id)?;
     Some(format!(
         "{thread_segment}-{}{}",

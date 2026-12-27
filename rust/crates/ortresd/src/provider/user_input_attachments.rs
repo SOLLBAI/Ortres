@@ -63,7 +63,7 @@ pub type ProviderUserInputAnswers = BTreeMap<String, Value>;
 
 /// `attachmentFileExtension` from `attachmentStore.ts`: the lowercased
 /// extension of `file_name` when it matches `/^\.[a-z0-9]{1,10}$/`, else `.bin`.
-fn attachment_file_extension(file_name: &str) -> String {
+pub(crate) fn attachment_file_extension(file_name: &str) -> String {
     let extension = Path::new(file_name)
         .extension()
         .map(|ext| format!(".{}", ext.to_string_lossy().to_lowercase()))
