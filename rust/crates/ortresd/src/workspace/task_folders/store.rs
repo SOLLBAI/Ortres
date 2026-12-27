@@ -1,12 +1,14 @@
-//! `findContaining` and `put` of `apps/server/src/workspace/TaskFolderStore.ts`.
+//! `apps/server/src/workspace/TaskFolderStore.ts`.
 
 use std::sync::Arc;
 
 use ortres_orchestration::sql_client::SqlClient;
+use ortres_protocol::message::error_defect;
 use rusqlite::{Connection, params};
 use serde_json::Value;
 
 use crate::layout_command_approvals::TaskFolderError;
+use crate::nested_defect::sql_defect;
 use crate::project::project_service::blocking;
 use crate::task_folder::{candidates, task_folder_answer};
 use crate::workspace::workspace_folders::TaskFolder;
@@ -20,12 +22,20 @@ pub struct TaskFolderStore {
     pub now: Arc<dyn Fn() -> String + Send + Sync>,
 }
 
-fn failed(cause: impl ToString) -> TaskFolderError {
+fn failed_with(cause: Value) -> TaskFolderError {
     TaskFolderError {
         operation: "read".to_owned(),
         detail: "Could not read task folders.".to_owned(),
-        cause: Some(Value::String(cause.to_string())),
+        cause: Some(cause),
     }
+}
+
+fn failed(cause: impl ToString) -> TaskFolderError {
+    failed_with(error_defect("Error", &cause.to_string()))
+}
+
+fn sql_failed(cause: rusqlite::Error) -> TaskFolderError {
+    failed_with(sql_defect(&cause))
 }
 
 /// The folder in the answer of [`task_folder_answer`], which wraps it as `{ "taskFolder": … }`.
@@ -70,7 +80,35 @@ fn put_row(
             ],
         )
         .map(|_| ())
-        .map_err(failed)
+        .map_err(sql_failed)
+}
+
+fn list_rows(connection: &Connection) -> Result<Vec<TaskFolder>, TaskFolderError> {
+    let list = "SELECT root, project_id, project_root, anchor, project_path, project_is_worktree,
+                  repositories_json
+                FROM task_folders ORDER BY root";
+    let mut statement = connection.prepare(list).map_err(sql_failed)?;
+    let rows = statement.query_map([], |row| {
+        let task_folder = TaskFolder {
+            root: row.get(0)?,
+            project_id: row.get(1)?,
+            project_root: row.get(2)?,
+            anchor: row.get(3)?,
+            project_path: row.get(4)?,
+            project_is_worktree: row.get(5)?,
+            repositories: Vec::new(),
+        };
+        Ok((task_folder, row.get::<_, String>(6)?))
+    });
+    (rows.map_err(sql_failed)?)
+        .map(|row| {
+            let (task_folder, repositories) = row.map_err(sql_failed)?;
+            Ok(TaskFolder {
+                repositories: serde_json::from_str(&repositories).map_err(failed)?,
+                ..task_folder
+            })
+        })
+        .collect()
 }
 
 impl TaskFolderStore {
@@ -100,6 +138,16 @@ impl TaskFolderStore {
         self.sql
             .run(|connection| put_row(connection, task_folder, &real_root, &created_at))
             .await
+    }
+
+    pub async fn list(&self) -> Result<Vec<TaskFolder>, TaskFolderError> {
+        self.sql.read(list_rows).await
+    }
+
+    pub async fn remove(&self, root: &str) -> Result<(), TaskFolderError> {
+        let delete = "DELETE FROM task_folders WHERE root = ?1";
+        let deleted = (self.sql).run(|connection| connection.execute(delete, [root]));
+        deleted.await.map(|_| ()).map_err(sql_failed)
     }
 }
 

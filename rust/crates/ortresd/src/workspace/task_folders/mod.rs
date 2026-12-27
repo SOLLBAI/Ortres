@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
-//! `find` and `restore` of `apps/server/src/workspace/TaskFolders.ts`. The rest of the service has
-//! no Rust version yet.
+//! `apps/server/src/workspace/TaskFolders.ts`: the folder that holds one thread's worktrees of a
+//! project's repositories. Its `layoutCommands` are answered by [`crate::task_folder`].
 //!
 //! The steps of a restore that change files run on the caller's thread, not on the blocking pool:
 //! a pool thread would go on after a dropped restore gave its lease up.
@@ -10,54 +10,99 @@
 //! project's layout command have ended: see [`crate::git::ended_on_drop`].
 
 use std::collections::HashSet;
+use std::io;
 use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::future::BoxFuture;
+use ortres_orchestration::project_commands::ProjectTrackedFolder;
 use ortres_orchestration::sql_client::SqlClient;
-use ortres_shared::host_process::is_windows;
 use ortres_shared::keyed_lock::{self, KeyedLock};
 use ortres_shared::t3_project_file::parse_t3_project_file;
-use ortres_shared::windows_system::windows_system32_path;
+use ortres_store::project_store::{
+    ProjectRow, ProjectStoreV2Error, find_active_project_by_workspace_root, get_project,
+};
 use serde_json::{Map, Value};
 
-use crate::git::{Collect, collect, ended_on_drop};
 use crate::known_workspaces::is_within_root;
-use crate::layout_command_approvals::{TaskFolderError, WorktreeLayoutCommandKind, is_approved};
-use crate::project::project_service::blocking;
+use crate::layout_command_approvals::{TaskFolderError, WorktreeLayoutCommandKind};
+use crate::nested_defect::{defect, file_system_defect};
+use crate::project::project_service::defect::store_defect;
+use crate::project::project_service::{ServerSettingsService, blocking};
 use crate::workspace::restore_missing_worktree::{
-    ProjectCommands, RecreateCause, RecreateCheckout, RestoreTaskFolderInput, TaskFolderCheckout,
-    TaskFolders,
+    RecreateCause, RecreateCheckout, RestoreTaskFolderInput, TaskFolderCheckout, TaskFolders,
 };
 use crate::workspace::workspace_folders::{
-    FolderFileSystem, GetProjectFn, HostFolderFileSystem, ProjectFolders, TaskFolder,
-    TaskFolderRepository, project_folders,
+    FolderFileSystem, HostFolderFileSystem, ProjectFolders, TaskFolder, TaskFolderRepository,
+    project_folders,
 };
-use crate::workspace_paths::path_resolve;
+use crate::workspace_paths::{path_relative, path_resolve};
 use crate::worktrees_directory::{dirname, join};
 
+mod change;
+mod create;
+mod interrupt;
+mod layout_command;
+mod links;
+mod plan;
+mod remove;
+pub mod rpc;
+#[cfg(test)]
+mod service_tests;
 pub mod store;
 #[cfg(test)]
+mod testkit;
+#[cfg(test)]
 mod tests;
+mod types;
 
+pub use layout_command::project_commands_for_agent;
+pub use types::*;
+
+use layout_command::{LayoutCommand, LayoutRun};
+use links::link_folder;
 use store::TaskFolderStore;
 
 const T3_PROJECT_FILE_NAME: &str = "t3.json";
-const LAYOUT_COMMAND_TIMEOUT: Duration = Duration::from_millis(600_000);
-/// `DEFAULT_MAX_OUTPUT_BYTES` of `VcsProcess.ts`.
-const LAYOUT_COMMAND_MAX_OUTPUT: usize = 1_000_000;
+/// Each worktree is a checkout: enough at once to finish four repositories together, few enough to
+/// leave Git's server-wide process slots to running threads.
+const REPOSITORY_CONCURRENCY: usize = 4;
 
 /// What the service takes from its context.
 pub struct TaskFolderServiceDeps {
     pub sql: SqlClient,
     pub store: TaskFolderStore,
-    /// `ProjectStoreV2.get`.
-    pub get_project: GetProjectFn,
+    pub git: Arc<dyn TaskFolderGit>,
+    pub server_settings: Arc<dyn ServerSettingsService>,
+    /// `ServerConfig.worktreesDir`.
+    pub worktrees_dir: String,
     /// `HostProcess.HomeDirectory`.
     pub home_directory: String,
     /// `ManagedPolicy.deniedBy(managedPolicy, "worktreeLayoutCommands")`.
     pub layout_commands_off_by: Option<String>,
+    /// `managedRuntimeModeDenial(managedPolicy.summary, "full-access")`, set when the
+    /// administrator's limit leaves no thread in Full access.
+    pub full_access_off: Option<String>,
+}
+
+/// What a test runs in between, or makes fail.
+#[cfg(test)]
+#[derive(Default)]
+pub struct Hooks {
+    /// After each read of an approval.
+    pub on_approval_read: Mutex<Option<crate::test_git_workflow::Hook>>,
+    /// Before a layout command starts.
+    pub on_layout_command: Mutex<Option<crate::test_git_workflow::Hook>>,
+    /// What dropping a record fails with.
+    pub forget_error: Mutex<Option<TaskFolderError>>,
+}
+
+#[cfg(test)]
+async fn run_hook(hook: &Mutex<Option<crate::test_git_workflow::Hook>>) {
+    let hook = (hook.lock().unwrap_or_else(PoisonError::into_inner)).clone();
+    if let Some(hook) = hook {
+        hook().await;
+    }
 }
 
 pub struct TaskFolderService {
@@ -65,28 +110,84 @@ pub struct TaskFolderService {
     file_system: Arc<dyn FolderFileSystem>,
     /// One at a time per project: the commands share the project folder, and its workspace files.
     layout_locks: KeyedLock<String>,
+    /// Folders whose creation ended before the project's layout command started, while their
+    /// record is still there: a later removal has nothing of the project's to tear down either.
+    never_laid_out: Mutex<HashSet<String>>,
+    #[cfg(test)]
+    pub hooks: Hooks,
 }
 
-/// What `layoutCommand` answers: the text that may run, or why it stays unrun, worded to end a
-/// sentence about the command.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum LayoutCommand {
-    Cleared(String),
-    Refused(String),
+/// The members of a project's row this service reads.
+struct StoredProject {
+    project_id: String,
+    title: String,
+    folders: ProjectFolders,
 }
 
-/// `fail`, for a file system error.
-fn fail(operation: &str, prefix: &str, cause: impl ToString) -> TaskFolderError {
-    let cause = cause.to_string();
-    TaskFolderError {
-        operation: operation.to_owned(),
-        detail: format!("{prefix}: {cause}"),
-        cause: Some(Value::String(cause)),
+impl From<ProjectRow> for StoredProject {
+    fn from(row: ProjectRow) -> Self {
+        Self {
+            project_id: row.project_id,
+            title: row.title,
+            folders: ProjectFolders {
+                workspace_root: row.workspace_root,
+                // The store decoded the column as this list.
+                tracked_folders: serde_json::from_value(row.tracked_folders).unwrap_or_default(),
+            },
+        }
     }
 }
 
-fn restore_failed(cause: std::io::Error) -> TaskFolderError {
+/// An error of this service's own, without a cause.
+fn refusal(operation: &str, detail: String) -> TaskFolderError {
+    TaskFolderError {
+        operation: operation.to_owned(),
+        detail,
+        cause: None,
+    }
+}
+
+/// `failureDetail`, for an error as JSON.
+fn failure_detail(cause: &Value) -> String {
+    match cause["detail"].as_str() {
+        Some(detail) => detail.to_owned(),
+        None => (defect(cause)["message"].as_str().unwrap_or_default()).to_owned(),
+    }
+}
+
+/// `fail`, for an error as JSON.
+fn fail_git(operation: &str, prefix: &str, cause: Value) -> TaskFolderError {
+    TaskFolderError {
+        operation: operation.to_owned(),
+        detail: format!("{prefix}: {}", failure_detail(&cause)),
+        cause: Some(defect(&cause)),
+    }
+}
+
+/// `fail`, for a file system error that does not say which path it is about.
+fn fail(operation: &str, prefix: &str, cause: impl ToString) -> TaskFolderError {
+    fail_git(operation, prefix, Value::String(cause.to_string()))
+}
+
+fn restore_failed(cause: io::Error) -> TaskFolderError {
     fail("create", "Could not restore the worktrees", cause)
+}
+
+/// `fileSystem.makeDirectory(path, { recursive: true })`.
+fn make_directory(path: &str) -> Result<(), Value> {
+    std::fs::create_dir_all(path).map_err(|cause| file_system_defect("makeDirectory", path, &cause))
+}
+
+/// Where the task folder at `root` holds what is at `source`.
+fn mapped(root: &str, anchor: &str, source: &str) -> String {
+    match path_relative(anchor, source).as_str() {
+        "" => root.to_owned(),
+        relative => join(root, relative),
+    }
+}
+
+fn project_not_read(operation: &str, cause: &ProjectStoreV2Error) -> TaskFolderError {
+    fail_git(operation, "Could not read the project", store_defect(cause))
 }
 
 impl From<TaskFolderError> for RecreateCause {
@@ -105,7 +206,14 @@ impl TaskFolderService {
             deps,
             file_system: Arc::new(HostFolderFileSystem),
             layout_locks: keyed_lock::make(),
+            never_laid_out: Mutex::default(),
+            #[cfg(test)]
+            hooks: Hooks::default(),
         }
+    }
+
+    fn never_laid_out(&self) -> MutexGuard<'_, HashSet<String>> {
+        (self.never_laid_out.lock()).unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn store(&self) -> &TaskFolderStore {
@@ -136,112 +244,35 @@ impl TaskFolderService {
         parse_t3_project_file(&self.file_system.read_file_string(&path).ok()?)
     }
 
-    /// `layoutCommand` for `create`: the project's command as its file holds it now. The text
-    /// checked is the text run, so a file that changes in between changes nothing.
-    async fn layout_command(
-        &self,
-        task_folder: &TaskFolder,
-        project_commands: ProjectCommands,
-    ) -> Option<LayoutCommand> {
-        let kind = WorktreeLayoutCommandKind::Create;
-        let file = self.project_file(&task_folder.project_root)?;
-        let text = file.get("worktreeLayout")?.get(kind.as_str())?.as_str()?;
-        let refuse = |refusal: &str| Some(LayoutCommand::Refused(refusal.to_owned()));
-        if project_commands == ProjectCommands::RequestNotPermitted {
-            return refuse("which this request is not permitted to run.");
-        }
-        if let Some(organization) = &self.deps.layout_commands_off_by {
-            return refuse(&format!(
-                "and {organization}'s policy does not allow project worktree layout commands."
-            ));
-        }
-        let approved = self
-            .deps
-            .sql
-            .read(|connection| is_approved(connection, &task_folder.project_id, kind, text))
-            .await
-            // An approval that cannot be read is not one.
-            .unwrap_or_else(|error| {
-                tracing::warn!(cause = ?error.cause, "{}", error.detail);
-                false
-            });
-        if !approved {
-            return refuse(
-                "which nobody has approved as it is written now. Review and approve it in the web or desktop app, under Worktree layout in the project's settings or when starting a worktree thread there.",
-            );
-        }
-        Some(LayoutCommand::Cleared(text.to_owned()))
+    /// Whether the project lays its own thread folder out.
+    fn has_worktree_layout(&self, project_root: &str) -> bool {
+        let file = self.project_file(project_root);
+        file.is_some_and(|file| file.get("worktreeLayout").is_some_and(|it| !it.is_null()))
     }
 
-    /// `runLayoutCommand` of a restore, which goes on without the command when it fails.
-    async fn run_layout_command(
+    /// The layout command of a restore, which goes on without the command when it fails.
+    async fn restore_layout(
         &self,
         text: &str,
         input: &RestoreTaskFolderInput<'_>,
         repositories: &[TaskFolderRepository],
     ) {
-        let task_folder = &input.task_folder;
-        let run = async {
-            // The wait for a turn can be long: who asked, the file and the approval are read again
-            // once it comes, and only the text that passes then is run.
-            let now = self.layout_command(task_folder, input.project_commands);
-            match now.await {
-                Some(LayoutCommand::Cleared(now)) if now == text => {}
-                Some(LayoutCommand::Refused(refusal)) => return Err(refusal),
-                _ => {
-                    return Err(
-                        "which changed while this request waited for its turn. Try again."
-                            .to_owned(),
-                    );
-                }
-            }
-            let (command, args) = if is_windows() {
-                let variable = |name: &str| std::env::var(name).ok();
-                let command = windows_system32_path(&variable, "cmd.exe");
-                (command, vec!["/d", "/s", "/c", text])
-            } else {
-                ("sh".to_owned(), vec!["-c", text])
-            };
-            let repositories: Vec<_> = (repositories.iter())
-                .map(|repository| repository.repository_path.as_str())
-                .collect();
-            let repositories = repositories.join("\n");
-            let env: [(&str, &str); 6] = [
-                ("T3_PROJECT_ROOT", task_folder.project_root.as_str()),
-                ("T3_WORKTREE_ROOT", &task_folder.root),
-                ("T3_WORKTREE_PROJECT_PATH", &task_folder.project_path),
-                ("T3_WORKTREE_BRANCH", input.branch),
-                ("T3_WORKTREE_BASE", ""),
-                ("T3_WORKTREE_REPOSITORIES", &repositories),
-            ];
-            // It runs in the environment Git gets, as `VcsProcess` runs both.
-            let collected = ended_on_drop(collect(
-                &command,
-                &args,
-                &task_folder.project_root,
-                &env,
-                None,
-                Some(LAYOUT_COMMAND_TIMEOUT),
-                LAYOUT_COMMAND_MAX_OUTPUT,
-                true,
-            ));
-            match collected.await {
-                Collect::Done(done) if done.code == Some(0) => Ok(()),
-                Collect::Done(done) => Err(format!("which exited with code {:?}", done.code)),
-                Collect::TimedOut => Err("which timed out".to_owned()),
-                _ => Err("which could not be run".to_owned()),
-            }
+        let repositories: Vec<_> = (repositories.iter())
+            .map(|repository| repository.repository_path.clone())
+            .collect();
+        let run = LayoutRun {
+            operation: "create",
+            kind: WorktreeLayoutCommandKind::Create,
+            project_commands: &input.project_commands.into(),
+            task_folder: &input.task_folder,
+            branch: input.branch,
+            base_branch: None,
+            repositories: &repositories,
         };
-        let ran = self
-            .layout_locks
-            .with_lock(task_folder.project_root.clone(), run)
-            .await;
-        if let Err(reason) = ran {
-            tracing::warn!(
-                root = task_folder.root,
-                reason,
-                "The project's worktree layout command failed"
-            );
+        let ran = self.run_layout_command(&run, text, async { Ok(Some(|| {})) });
+        if let Err(error) = ran.await {
+            let root = &input.task_folder.root;
+            tracing::warn!(root, cause = ?error.cause, "{}", error.detail);
         }
     }
 
@@ -268,31 +299,74 @@ impl TaskFolderService {
         }
     }
 
-    /// `linkedGitDir`, as whether there is one: the checkout is a worktree linked to its repository.
-    fn is_linked(&self, checkout: &TaskFolderCheckout) -> bool {
-        let Some(git_dir) = self.git_dir_pointer(&checkout.worktree_path) else {
-            return false;
-        };
+    /// `linkedGitDir`: the checkout's own Git directory when it is a worktree linked to its
+    /// repository.
+    fn linked_git_dir(&self, checkout: &TaskFolderCheckout) -> Option<String> {
+        let git_dir = self.git_dir_pointer(&checkout.worktree_path)?;
         let common = self.real(&self.common_git_dir(&checkout.repository_path));
         if !is_within_root(&self.real(&git_dir), &join(&common, "worktrees")) {
-            return false;
+            return None;
         }
         // Git registers one path per worktree: a copy of the checkout elsewhere points here too.
         let registered = self.read(&git_dir, "gitdir");
         let registered = registered.trim();
-        !registered.is_empty()
-            && self.real(&dirname(registered)) == self.real(&checkout.worktree_path)
+        let is_registered = !registered.is_empty()
+            && self.real(&dirname(registered)) == self.real(&checkout.worktree_path);
+        is_registered.then_some(git_dir)
     }
 
-    async fn read_project(&self, project_id: &str) -> Result<ProjectFolders, TaskFolderError> {
-        let project = (self.deps.get_project)(project_id.to_owned())
-            .await
-            .map_err(|cause| fail("create", "Could not read the project", cause))?;
-        project.ok_or_else(|| TaskFolderError {
-            operation: "create".to_owned(),
-            detail: format!("Project {project_id} was not found."),
-            cause: None,
-        })
+    /// What a layout command leaves must be a checkout this service can later remove, restore and
+    /// rename: a worktree linked to the repository, on the thread's branch. `None` when it is.
+    fn unadoptable(&self, checkout: &TaskFolderCheckout, branch: &str) -> Option<String> {
+        let TaskFolderCheckout {
+            worktree_path,
+            repository_path,
+        } = checkout;
+        let Some(git_dir) = self.linked_git_dir(checkout) else {
+            return Some(format!(
+                "{worktree_path} is not a Git worktree of {repository_path}"
+            ));
+        };
+        let on_branch = self.read(&git_dir, "HEAD").trim() == format!("ref: refs/heads/{branch}");
+        (!on_branch).then(|| format!("{worktree_path} is not on the branch {branch}"))
+    }
+
+    async fn read_project(
+        &self,
+        operation: &str,
+        project_id: &str,
+    ) -> Result<StoredProject, TaskFolderError> {
+        let read = (self.deps.sql)
+            .read(|connection| get_project(connection, project_id, false))
+            .await;
+        match read {
+            Ok(Some(row)) => Ok(row.into()),
+            Ok(None) => Err(refusal(
+                operation,
+                format!("Project {project_id} was not found."),
+            )),
+            Err(cause) => Err(project_not_read(operation, &cause)),
+        }
+    }
+
+    /// `projects.findActiveByWorkspaceRoot`, for `plan`.
+    async fn find_active_by_workspace_root(
+        &self,
+        workspace_root: &str,
+    ) -> Result<Option<StoredProject>, TaskFolderError> {
+        let read = (self.deps.sql)
+            .read(|connection| find_active_project_by_workspace_root(connection, workspace_root))
+            .await;
+        let row = read.map_err(|cause| project_not_read("plan", &cause))?;
+        Ok(row.map(StoredProject::from))
+    }
+
+    /// `trackedFolders`: read from disk each time.
+    async fn tracked_folders(&self, project: &ProjectFolders) -> Vec<ProjectTrackedFolder> {
+        let file_system = Arc::clone(&self.file_system);
+        let home = self.deps.home_directory.clone();
+        let project = project.clone();
+        blocking(move || project_folders(file_system.as_ref(), &home, &project)).await
     }
 
     /// Whether a package manager replaced an excluded dependency's worktree with its own clone.
@@ -328,8 +402,8 @@ impl TaskFolderService {
         if !task_folder.repositories.iter().any(is_cloned) {
             return Ok(task_folder.repositories.clone());
         }
-        let project = self.read_project(&task_folder.project_id).await?;
-        let explicit: HashSet<_> = (project.tracked_folders.iter())
+        let project = self.read_project("create", &task_folder.project_id).await?;
+        let explicit: HashSet<_> = (project.folders.tracked_folders.iter())
             .filter(|folder| folder.discovered != Some(true))
             .map(|folder| path_resolve(&[&folder.path]))
             .collect();
@@ -350,31 +424,6 @@ impl TaskFolderService {
         Ok(repositories)
     }
 
-    /// `linkFolder`. Stands in for a folder that is not a repository: every entry links to the
-    /// original, so nothing is copied, except the folders that lead to a tracked repository, which
-    /// are real so a worktree can sit in them.
-    fn link_folder(
-        &self,
-        source: &str,
-        target: &str,
-        tracked_repositories: &[String],
-    ) -> std::io::Result<()> {
-        std::fs::create_dir_all(target)?;
-        for name in self.file_system.read_directory(source)? {
-            let entry = join(source, &name);
-            let link = join(target, &name);
-            if name == ".git" || tracked_repositories.contains(&entry) || self.exists(&link) {
-                continue;
-            }
-            if (tracked_repositories.iter()).any(|repository| is_within_root(repository, &entry)) {
-                self.link_folder(&entry, &link, tracked_repositories)?;
-            } else {
-                symlink(&entry, &link)?;
-            }
-        }
-        Ok(())
-    }
-
     async fn recreate_missing(
         &self,
         checkout: TaskFolderCheckout,
@@ -382,20 +431,19 @@ impl TaskFolderService {
     ) -> Result<(), RecreateCause> {
         if self.is_repository(&checkout.worktree_path) {
             // Another checkout in its place is not the thread's: resuming there would work on it.
-            if self.is_linked(&checkout) {
+            if self.linked_git_dir(&checkout).is_some() {
                 return Ok(());
             }
             let TaskFolderCheckout {
                 worktree_path,
                 repository_path,
             } = checkout;
-            return Err(TaskFolderError {
-                operation: "create".to_owned(),
-                detail: format!(
+            return Err(refusal(
+                "create",
+                format!(
                     "{worktree_path} holds a checkout that is not a worktree of {repository_path}. Move it away to restore the thread's worktree."
                 ),
-                cause: None,
-            }
+            )
             .into());
         }
         std::fs::create_dir_all(dirname(&checkout.worktree_path)).map_err(restore_failed)?;
@@ -408,11 +456,8 @@ impl TaskFolderService {
         task_folder: &TaskFolder,
         repositories: &[TaskFolderRepository],
     ) -> Result<(), TaskFolderError> {
-        let project = self.read_project(&task_folder.project_id).await?;
-        let file_system = Arc::clone(&self.file_system);
-        let home = self.deps.home_directory.clone();
-        let tracked =
-            blocking(move || project_folders(file_system.as_ref(), &home, &project)).await;
+        let project = self.read_project("create", &task_folder.project_id).await?;
+        let tracked = self.tracked_folders(&project.folders).await;
         // A recorded repository the project no longer tracks still gets its worktree, never a link.
         let tracked: Vec<_> = (tracked.iter())
             .map(|folder| path_resolve(&[&folder.path]))
@@ -423,10 +468,12 @@ impl TaskFolderService {
                     .map(|entry| entry.repository_path.clone()),
             )
             .collect();
-        self.link_folder(
+        link_folder(
+            self.file_system.as_ref(),
             &task_folder.project_root,
             &task_folder.project_path,
             &tracked,
+            None,
         )
         .map_err(restore_failed)
     }
@@ -439,7 +486,13 @@ impl TaskFolderService {
         // A project that lays its own folder out rebuilds it; whatever is still missing after that
         // comes back as a plain checkout below.
         if !present {
-            let layout = self.layout_command(task_folder, input.project_commands);
+            let commands = input.project_commands.into();
+            let layout = self.layout_command(
+                &task_folder.project_id,
+                &task_folder.project_root,
+                WorktreeLayoutCommandKind::Create,
+                &commands,
+            );
             match layout.await {
                 None => {}
                 Some(LayoutCommand::Refused(reason)) => tracing::info!(
@@ -449,7 +502,7 @@ impl TaskFolderService {
                 ),
                 Some(LayoutCommand::Cleared(text)) => {
                     std::fs::create_dir_all(&task_folder.root).map_err(restore_failed)?;
-                    self.run_layout_command(&text, &input, &repositories).await;
+                    self.restore_layout(&text, &input, &repositories).await;
                 }
             }
         }
@@ -472,22 +525,6 @@ impl TaskFolderService {
             self.recreate_missing(checkout, input.recreate).await?;
         }
         Ok(())
-    }
-}
-
-/// `fileSystem.symlink`.
-#[cfg(unix)]
-fn symlink(target: &str, link: &str) -> std::io::Result<()> {
-    std::os::unix::fs::symlink(target, link)
-}
-
-/// `fileSystem.symlink`. Node tells Windows what kind of link to make by what it points at.
-#[cfg(windows)]
-fn symlink(target: &str, link: &str) -> std::io::Result<()> {
-    if std::fs::metadata(target).is_ok_and(|entry| entry.is_dir()) {
-        std::os::windows::fs::symlink_dir(target, link)
-    } else {
-        std::os::windows::fs::symlink_file(target, link)
     }
 }
 
