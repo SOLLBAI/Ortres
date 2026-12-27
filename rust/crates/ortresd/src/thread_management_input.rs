@@ -14,7 +14,8 @@ use ortres_orchestration::provider_session_manager::{
     ProviderSessionManagerV2Result, ProviderSessionManagerV2Shape,
 };
 use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2SessionRuntime;
-use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter, ThreadRecords};
+use ortres_store::thread_records::records::ThreadRecords;
+use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::Value;
 
 /// `ThreadManagementService`.
@@ -64,4 +65,12 @@ impl<T: ProviderSessionManagerV2Shape + ?Sized> LiveProviderSessions for T {
     fn get(&self, provider_session_id: &str) -> BoxFuture<'static, LiveProviderSession> {
         ProviderSessionManagerV2Shape::get(self, provider_session_id)
     }
+}
+
+/// `isTerminalRunStatus` of `ThreadManagementService.ts`.
+pub fn is_terminal_run_status(status: &str) -> bool {
+    matches!(
+        status,
+        "completed" | "failed" | "cancelled" | "interrupted" | "rolled_back"
+    )
 }

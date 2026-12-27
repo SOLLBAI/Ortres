@@ -488,7 +488,7 @@ pub(crate) mod tests {
         ProviderAdapterV2RollbackThreadInput, ProviderAdapterV2SessionRuntime,
         ProviderAdapterV2ThreadSnapshot,
     };
-    use ortres_store::thread_records::ThreadRecords;
+    use ortres_store::thread_records::records::ThreadRecords;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 

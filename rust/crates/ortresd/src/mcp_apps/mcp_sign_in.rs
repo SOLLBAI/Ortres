@@ -255,7 +255,7 @@ mod tests {
     use ortres_orchestration::orchestrator::OrchestratorV2DispatchResult;
     use ortres_orchestration::run_execution_service::RunExecutionCause;
     use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2McpSignInStartResult;
-    use ortres_store::thread_records::ThreadRecords;
+    use ortres_store::thread_records::records::ThreadRecords;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 

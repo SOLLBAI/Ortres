@@ -1190,6 +1190,7 @@ mod zip_archive;
 mod secrets {
     pub mod secret_check;
     pub mod secret_provider_definitions;
+    pub mod secret_requests;
     pub mod secret_resolver;
 }
 mod text_generation {

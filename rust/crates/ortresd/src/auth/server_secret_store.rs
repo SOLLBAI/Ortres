@@ -152,7 +152,7 @@ impl std::error::Error for SecretStoreError {}
 
 /// Effect's `chmod` on Unix; on other platforms Node's `fs.chmod` only clears the read-only bit,
 /// and every mode this store sets has the owner write bit.
-fn chmod(path: &Path, _mode: u32) -> io::Result<()> {
+pub(crate) fn chmod(path: &Path, _mode: u32) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
