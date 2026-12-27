@@ -986,7 +986,9 @@ fn decodes_the_settings_with_their_defaults() {
             ..CodexSettings::default()
         }
     );
-    assert!(decode(json!({ "setupMode": "other" })).is_err());
+    for refused in [json!("other"), Value::Null] {
+        assert!(decode(json!({ "setupMode": refused })).is_err());
+    }
 }
 
 #[tokio::test]

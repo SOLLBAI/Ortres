@@ -365,7 +365,7 @@ impl ProviderInstallation {
         installation: &dyn ManagedInstallation,
     ) {
         let previous = lock(&self.account_check_operation).replace(operation_id.to_owned());
-        if previous.as_deref() == Some("") {
+        if previous.as_deref() == Some(operation_id) {
             return;
         }
         let changes = installation.changes();

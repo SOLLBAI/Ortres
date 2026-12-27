@@ -5,7 +5,7 @@ use std::sync::Arc;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::adapter_event::ProviderAdapterV2Event;
 use crate::provider_adapter_error::ProviderAdapterV2Error;
@@ -142,6 +142,9 @@ pub struct ProviderAdapterV2McpTool {
     pub _meta: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub annotations: Option<Value>,
+    /// What else the agent said of the tool, such as its description. Apps get it as it is.
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -751,14 +754,18 @@ mod tests {
             input_schema: json!({ "type": "object" }),
             _meta: Some(json!({ "version": 1 })),
             annotations: None,
+            rest: Map::from_iter([("description".into(), json!("Searches."))]),
         };
+        let encoded = json!({
+            "name": "search",
+            "inputSchema": { "type": "object" },
+            "_meta": { "version": 1 },
+            "description": "Searches.",
+        });
+        assert_eq!(serde_json::to_value(&tool).unwrap(), encoded);
         assert_eq!(
-            serde_json::to_value(&tool).unwrap(),
-            json!({
-                "name": "search",
-                "inputSchema": { "type": "object" },
-                "_meta": { "version": 1 },
-            })
+            serde_json::from_value::<ProviderAdapterV2McpTool>(encoded).unwrap(),
+            tool
         );
 
         let result = ProviderAdapterV2McpCallToolResult {

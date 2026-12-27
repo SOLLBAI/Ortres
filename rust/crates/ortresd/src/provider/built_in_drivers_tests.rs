@@ -1,17 +1,45 @@
 //! `builtInDrivers.ts` has no TypeScript tests. The lists are read from its source here, and the
 //! instances run through the registry that takes the drivers.
 
+use std::collections::HashMap;
 use std::future::ready;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::channel::mpsc;
 use ortres_provider::provider_acp::server_adapter::make_acp_adapter_v2::AcpAdapterV2;
+use ortres_provider::provider_acp_registry::server_acp_registry_support::AcpRegistryError;
+use ortres_provider::provider_acp_registry::server_acp_registry_support::paths::AcpRegistryInspection;
+use ortres_provider::provider_acp_registry::server_acp_registry_support::with_cline_thinking::ResolvedAcpRegistryAgent;
+use ortres_provider::provider_acp_registry::server_adapter::acp_registry_adapter::KiloAcp;
+use ortres_provider::provider_acp_registry::server_auth::{
+    AcpAuthRuntimeFactory, AcpRegistryAuthCatalog, Runtime as AuthRuntime,
+};
+use ortres_provider::provider_acp_registry::server_driver::AcpRegistryAuthController;
+use ortres_provider::provider_acp_registry::server_kilo_serve::KiloServeEnv;
+use ortres_provider::provider_acp_registry::server_probe::acp_registry_probe_result::{
+    AcpError, AcpRegistryCatalog, AcpSessionRuntime, AcpSessionRuntimeFactory,
+    AcpSessionRuntimeOptions,
+};
+use ortres_provider::provider_core::server_driver_snapshot::DriverSnapshotServices;
+use ortres_provider::provider_core::server_provider_continuation_requests;
 use ortres_provider::provider_noname::server_api::{
     NoNameChatInput, NoNameEvent, NoNameHealth, NoNameModels, NoNameRequestError,
 };
 use ortres_provider::provider_noname::server_bridge::NoNameClient;
+use ortres_provider::provider_opencode::server_adapter::input_provider_session_id::OpenCodeAdapterV2DriverServices;
+use ortres_provider::provider_opencode::server_adapter::task_session_id::OpenCodeProviderHost;
+use ortres_provider::provider_opencode::server_open_code_runtime::squashed;
+use ortres_provider::provider_opencode::server_open_code_runtime_environment::ProcessEnv;
+use ortres_provider::provider_opencode::server_open_code_server_ledger;
+use ortres_provider::provider_opencode::server_v2_open_code2_client::OpenCode2Client;
+use ortres_provider::provider_opencode::server_v2_open_code2_service::{
+    OpenCodeService, ServiceFuture,
+};
+use ortres_provider::server_mcp_provider_sessions;
+use ortres_provider::settings::AcpRegistrySettings;
+use ortres_shared::agent_scope::AgentScope;
 use pretty_assertions::assert_eq;
 
 use super::*;
@@ -272,6 +300,174 @@ async fn gives_the_registry_an_antigravity_instance() {
     soon(changes.collect::<Vec<_>>()).await;
 }
 
+/// A catalog that cannot be read until its flag says so, and then has no agent set up.
+struct Catalog(AtomicBool);
+
+impl AcpRegistryCatalog for Catalog {
+    fn resolve<'a>(
+        &'a self,
+        _: &'a AcpRegistrySettings,
+        _: &'a str,
+        _: &'a HashMap<String, String>,
+    ) -> BoxFuture<'a, Result<ResolvedAcpRegistryAgent, AcpRegistryError>> {
+        panic!("no agent is set up")
+    }
+}
+
+impl AcpRegistryAuthCatalog for Catalog {
+    fn inspect<'a>(
+        &'a self,
+        _: &'a AcpRegistrySettings,
+        _: &'a HashMap<String, String>,
+    ) -> BoxFuture<'a, Result<AcpRegistryInspection, AcpRegistryError>> {
+        let inspected = if self.0.load(Ordering::SeqCst) {
+            Ok(AcpRegistryInspection::Unconfigured)
+        } else {
+            Err(AcpRegistryError {
+                reason: "registry_unavailable".to_owned(),
+                detail: "offline".to_owned(),
+            })
+        };
+        ready(inspected).boxed()
+    }
+}
+
+struct NoAgents;
+
+impl AcpSessionRuntimeFactory for NoAgents {
+    fn build(
+        &self,
+        _: AcpSessionRuntimeOptions,
+    ) -> BoxFuture<'_, Result<Arc<dyn AcpSessionRuntime>, AcpError>> {
+        panic!("no agent is set up")
+    }
+}
+
+impl AcpAuthRuntimeFactory for NoAgents {
+    fn build(
+        &self,
+        _: AcpSessionRuntimeOptions,
+    ) -> BoxFuture<'_, Result<Arc<dyn AuthRuntime>, AcpError>> {
+        panic!("no agent is set up")
+    }
+}
+
+struct NoService;
+
+impl OpenCodeService for NoService {
+    fn discover(&self, _: String, _: Option<String>) -> ServiceFuture<Option<String>> {
+        panic!("no OpenCode runs here")
+    }
+
+    fn stop(&self, _: String) -> ServiceFuture<Result<(), String>> {
+        panic!("no OpenCode runs here")
+    }
+
+    fn ensure(
+        &self,
+        _: String,
+        _: Vec<String>,
+        _: ProcessEnv,
+    ) -> ServiceFuture<Result<(), String>> {
+        panic!("no OpenCode runs here")
+    }
+}
+
+/// What only an instance on `kilo serve` uses.
+fn unused_kilo_serve(snapshot: DriverSnapshotServices, folder: &str) -> KiloServeEnv {
+    let runtime = squashed::layer_live(
+        server_open_code_server_ledger::layer_test(),
+        Arc::new(AgentScope),
+    );
+    KiloServeEnv {
+        open_code: OpenCodeDriverEnv {
+            adapter: OpenCodeAdapterV2DriverServices {
+                runtime: Arc::new(runtime),
+                id_allocator: Arc::default(),
+                host: OpenCodeProviderHost {
+                    cwd: folder.to_owned(),
+                    base_dir: folder.to_owned(),
+                    compatibility: Arc::new(|_, _| None),
+                    resolve_attachment_path: Arc::new(|_| None),
+                    resolve_extracted_text_path: None,
+                },
+                mcp_sessions: server_mcp_provider_sessions::layer(),
+                continuation_requests: server_provider_continuation_requests::layer(),
+                log_warning: Arc::new(|_, _| {}),
+                native_event_logger: None,
+                gateway_access: None,
+                server_owner: None,
+                host_environment: HashMap::new(),
+                home: folder.to_owned(),
+                platform: ortres_shared::host_process::platform().to_owned(),
+            },
+            snapshot,
+            http_get: Arc::new(|_, _| panic!("no OpenCode runs here")),
+            open_code2_client: OpenCode2Client::make(Arc::new(|_| panic!("no OpenCode runs here"))),
+            open_code2_adapter: None,
+            id_allocator: Arc::default(),
+            log_info: Arc::new(|_, _| {}),
+            service: Arc::new(NoService),
+            go_usage_url: String::new(),
+            sleep: Arc::new(|_| futures::future::pending().boxed()),
+        },
+        post_json: Arc::new(|_, _, _| panic!("no Kilo runs here")),
+        provider_status_cache_dir: folder.to_owned(),
+    }
+}
+
+async fn sign_in_message(auth: &AcpRegistryAuthController) -> String {
+    let mut states = pin!(auth.controller.subscribe("client"));
+    loop {
+        if let Some(message) = states.next().await.unwrap().message {
+            return message;
+        }
+    }
+}
+
+/// The lookup at creation can fail, for one while the machine is offline.
+#[tokio::test]
+async fn looks_a_registry_agents_sign_in_methods_up_again_on_a_refresh() {
+    let fixture = Fixture::new();
+    let env = fixture.env();
+    let folder = env.acp.home.clone();
+    let catalog = Arc::new(Catalog(AtomicBool::new(false)));
+    let env = AcpRegistryDriverEnv {
+        adapter: env.acp,
+        snapshot: env.snapshot.clone(),
+        catalog: Arc::clone(&catalog) as _,
+        runtimes: Arc::new(NoAgents),
+        auth_runtimes: Arc::new(NoAgents),
+        pty: None,
+        runtime_coordinator: None,
+        kilo: KiloAcp::default(),
+        continuation_requests: Arc::new(|_| ready(()).boxed()),
+        kilo_serve: unused_kilo_serve(env.snapshot, &folder),
+        cwd: folder,
+    };
+    let driver = Arc::new(acp_registry_driver(&env));
+    let config = json!({ "agentId": "test-agent" });
+    let entry = json!({ "driver": "acpRegistry", "enabled": true, "config": config });
+    let (services, _scope) = registry(driver, entry).await;
+    let instance = services.registry.get_instance("lab").unwrap();
+    let members = Arc::clone(&instance.driver_members);
+    let members = members.downcast_ref::<BuiltInDriverMembers>().unwrap();
+    let auth = members.auth.as_ref().unwrap();
+    let auth = auth.downcast_ref::<AcpRegistryAuthController>().unwrap();
+    assert_eq!(
+        soon(sign_in_message(auth)).await,
+        "Could not inspect the selected ACP agent."
+    );
+
+    catalog.0.store(true, Ordering::SeqCst);
+    let refreshed = (instance.snapshot.refresh)().await;
+    assert_eq!(refreshed["driver"], "acpRegistry");
+    assert_eq!(
+        soon(sign_in_message(auth)).await,
+        "Prepare this ACP agent before signing in."
+    );
+}
+
 #[tokio::test]
 async fn ends_the_workspace_reports_with_the_instance() {
     let (reports, received) = mpsc::unbounded();
@@ -383,11 +579,15 @@ fn decodes_antigravity_settings_as_the_contract_does() {
         })
     );
     let reference = json!({ "provider": "op", "reference": "op://Private/Gemini/key" });
-    let given = json!({ "apiKey": reference, "binaryPath": " /opt/agy ", "gcpProject": " p " });
+    let given = json!({
+        "apiKey": reference, "binaryPath": " /opt/agy ", "gcpProject": " p ",
+        "customModels": [{ "slug": " m " }],
+    });
     let decoded = decode(decode_antigravity_settings, given).unwrap();
     assert_eq!(decoded["apiKey"], reference);
     assert_eq!(decoded["binaryPath"], "/opt/agy");
     assert_eq!(decoded["gcpProject"], "p");
+    assert_eq!(decoded["customModels"], json!([{ "slug": "m" }]));
     assert_eq!(
         decode(
             decode_antigravity_settings,

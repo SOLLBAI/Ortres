@@ -214,7 +214,7 @@ impl<P: PeerCalls> WorkflowAgentLinks<P> {
                 .await;
             match answer {
                 Ok(success) => return Ok(success),
-                Err(error) if retries < RETRY_TIMES => {
+                Err(error) if retries < RETRY_TIMES && !is_final(&error) => {
                     (self.sleep)(wait).await;
                     wait *= 2;
                     retries += 1;

@@ -25,6 +25,7 @@ use serde_json::{Map, Value};
 use crate::mcp_apps::mcp_app_model_context::{
     MCP_APP_MODEL_CONTEXT_MAX_BYTES, McpAppModelContextError, McpAppModelContextInput,
 };
+use crate::provider::model_manifest::optional;
 use crate::thread_management_input::{LiveProviderSessions, ThreadManagement, ThreadTurnItems};
 
 /// `McpAppModelContext.set`.
@@ -174,9 +175,9 @@ pub struct McpAppUpdateModelContextInput {
     pub thread_id: String,
     pub item_id: String,
     pub conversation_thread_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "optional")]
     pub content: Option<Vec<Value>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "optional")]
     pub structured_content: Option<Map<String, Value>>,
 }
 
@@ -355,7 +356,7 @@ impl McpAppRequests {
         let tool = self
             .find_tool(&input.thread_id, &resolved, &input.name)
             .await?;
-        if tool.is_none() {
+        if !tool.is_some_and(|tool| mcp_app_tool_callable_by_app(tool._meta.as_ref())) {
             return Err(McpAppRequestError::new(
                 &input.thread_id,
                 McpAppRequestErrorReason::ToolNotCallable,
@@ -714,6 +715,7 @@ pub(crate) mod tests {
                     input_schema: json!({"type": "object"}),
                     _meta: meta,
                     annotations,
+                    rest: Map::from_iter([("description".to_owned(), json!("Does it."))]),
                 }
             };
             let tools = vec![
@@ -872,9 +874,25 @@ pub(crate) mod tests {
                     "name": "refresh",
                     "inputSchema": {"type": "object"},
                     "annotations": {"readOnlyHint": true},
+                    "description": "Does it.",
                 },
             })
         );
+    }
+
+    #[test]
+    fn a_model_context_that_is_null_is_refused_and_does_not_clear_the_context() {
+        let decode = |field: &str, value: Value| {
+            let mut input = json!({
+                "threadId": THREAD_ID, "itemId": ITEM_ID, "conversationThreadId": THREAD_ID,
+            });
+            input[field] = value;
+            serde_json::from_value::<McpAppUpdateModelContextInput>(input).is_ok()
+        };
+        assert!(decode("content", json!([])));
+        assert!(decode("structuredContent", json!({})));
+        assert!(!decode("content", Value::Null));
+        assert!(!decode("structuredContent", Value::Null));
     }
 
     #[tokio::test]

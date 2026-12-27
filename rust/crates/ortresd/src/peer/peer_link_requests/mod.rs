@@ -413,7 +413,7 @@ impl PeerLinkRequests {
     async fn usable_link(&self, environment_id: &str) -> Result<Option<PeerLink>, PeerLinkError> {
         let linked = self.dependencies.peer_links.get(environment_id).await?;
         let now = (self.dependencies.now)();
-        Ok(linked.filter(|link| link.expires_at >= now))
+        Ok(linked.filter(|link| link.expires_at > now))
     }
 
     async fn record(
@@ -643,7 +643,7 @@ impl PeerLinkRequests {
             turn_item_id,
             answer,
         } = input;
-        drop(self.answer_locks.lock(turn_item_id.clone()).await);
+        let _answering = self.answer_locks.lock(turn_item_id.clone()).await;
         let card = {
             let _lifecycle = self.lifecycle_locks.lock(thread_id.clone()).await;
             self.read_card(&thread_id, &turn_item_id)
