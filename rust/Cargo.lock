@@ -3785,6 +3785,7 @@ dependencies = [
  "ortres-shared",
  "ortres-store",
  "pretty_assertions",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",

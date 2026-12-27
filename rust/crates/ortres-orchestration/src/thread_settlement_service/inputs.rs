@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::provider_commit_batch::BoxError;
 use crate::provider_session_manager::ProviderSessionClock;
-use crate::pull_request_sync_reactor::inputs::{
+use crate::pull_request_sync_reactor::{
     BackgroundOrchestrator, PullRequestProjections, PullRequestSummaries, RandomUuid,
     ServerActivation, SourceControlDefinitions,
 };
