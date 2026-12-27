@@ -78,7 +78,10 @@ impl ScheduledTaskThreads for Hooked {
         .boxed()
     }
 
-    fn is_non_git_project<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, bool> {
+    fn is_non_git_project<'a>(
+        &'a self,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, String>> {
         self.fake.is_non_git_project(project_id)
     }
 

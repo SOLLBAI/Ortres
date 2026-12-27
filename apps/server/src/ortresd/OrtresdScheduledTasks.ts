@@ -96,6 +96,8 @@ const ACTIVATE_RETRY = Duration.seconds(2);
 const UNCONFIRMED =
   "The change to the scheduled task could not be confirmed. Read the task before trying again.";
 
+const UNDECIDED = "Scheduled tasks are not ready yet. Try again shortly.";
+
 const isUnanswered = Schema.is(RpcClientError.RpcClientError);
 
 const unanswered = (taskId: ScheduledTaskId | undefined, cause: unknown) =>
@@ -156,8 +158,14 @@ const layerProxy = (owned: Deferred.Deferred<boolean>) =>
       const byOwner = <A, E>(
         there: Effect.Effect<A, E>,
         local: Effect.Effect<A, E>,
-      ): Effect.Effect<A, E> =>
-        Deferred.await(owned).pipe(Effect.flatMap((owns) => (owns ? there : local)));
+      ): Effect.Effect<A, E | ScheduledTaskError> =>
+        Deferred.await(owned).pipe(
+          Effect.timeoutOrElse({
+            duration: CHANGE_TIMEOUT,
+            orElse: () => Effect.fail(new ScheduledTaskError({ message: UNDECIDED })),
+          }),
+          Effect.flatMap((owns) => (owns ? there : local)),
+        );
 
       const answered = <A>(
         write: Effect.Effect<A, ScheduledTaskError | RpcClientError.RpcClientError>,

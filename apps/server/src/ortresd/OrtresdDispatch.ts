@@ -31,7 +31,7 @@ const Project = {
 };
 
 /** What a due scheduled task launches: the fields `runTask` sets. */
-const ScheduledLaunch = Schema.Struct({
+export const ScheduledLaunch = Schema.Struct({
   commandId: CommandId,
   projectId: ProjectId,
   title: Schema.String,
@@ -48,7 +48,7 @@ const ScheduledLaunch = Schema.Struct({
   creationSource: OrchestrationV2CreationSource,
 });
 /** What it sends to the thread it is bound to. */
-const ScheduledSend = Schema.Struct({
+export const ScheduledSend = Schema.Struct({
   projectId: ProjectId,
   commandId: CommandId,
   threadId: ThreadId,

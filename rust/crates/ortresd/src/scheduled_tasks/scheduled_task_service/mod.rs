@@ -447,18 +447,26 @@ impl Inner {
         if matches!(
             workspace_strategy,
             ThreadLaunchWorkspaceStrategy::Worktree { .. }
-        ) && (self
-            .services
-            .folders
-            .is_scratch_project(&input.project_id)
-            .await
-            || self
-                .services
-                .threads
-                .is_non_git_project(&input.project_id)
-                .await)
-        {
-            workspace_strategy = ThreadLaunchWorkspaceStrategy::Root { branch: None };
+        ) {
+            let unread = |cause: String| {
+                ScheduledTaskError::new("Could not read the project's folder.")
+                    .task(&id)
+                    .cause(cause)
+            };
+            let folders = &self.services.folders;
+            if folders
+                .is_scratch_project(&input.project_id)
+                .await
+                .map_err(unread)?
+                || self
+                    .services
+                    .threads
+                    .is_non_git_project(&input.project_id)
+                    .await
+                    .map_err(unread)?
+            {
+                workspace_strategy = ThreadLaunchWorkspaceStrategy::Root { branch: None };
+            }
         }
         // Editing a title or prompt must not postpone (or resurrect) a due run: only schedule and
         // enabled changes restart the clock.

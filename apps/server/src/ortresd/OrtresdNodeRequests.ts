@@ -74,6 +74,10 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "orchestrationDispatch",
   // ortresd asks it before every tick.
   "scheduledTaskReady",
+  // A save asks these in turn while its caller counts.
+  "scheduledTaskProjectFolder",
+  "scheduledTaskConsumeSecret",
+  "scheduledTaskWebhookOrigin",
 ]);
 const RETRY_BASE = Duration.seconds(1);
 const RETRY_MAX = Duration.seconds(30);

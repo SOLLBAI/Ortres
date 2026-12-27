@@ -5,6 +5,7 @@
 //! The service has a thread of its own: its SQLite calls may wait for Node's write lock, and a
 //! request a client dropped still runs to its end there.
 
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,8 +39,12 @@ use crate::scheduled_tasks::scheduled_task_service::{
 };
 use crate::webhook_template::WebhookRequest;
 
-/// `Scheduler.ts`'s tick.
-const TICK: Duration = Duration::from_secs(5);
+/// `Scheduler.ts`'s tick. A test's stand-in for Node paces the ticks itself.
+const TICK: Duration = if cfg!(test) {
+    Duration::from_millis(10)
+} else {
+    Duration::from_secs(5)
+};
 /// How long an ordinary question to Node may take.
 const ANSWER: Duration = Duration::from_secs(30);
 /// A launch prepares worktrees, which no deadline of ours should cut short.
@@ -47,6 +52,12 @@ const DISPATCH: Duration = Duration::from_secs(60 * 60);
 /// A Node that stopped answering is usually one being shut down, taking this process with it.
 /// Its run then stays `running`, and the next start records it as interrupted, as Node does.
 const NODE_GONE_GRACE: Duration = Duration::from_secs(60);
+/// The pause before an unanswered dispatch is asked again.
+const ASK_AGAIN: Duration = if cfg!(test) {
+    Duration::from_millis(10)
+} else {
+    Duration::from_secs(1)
+};
 const UNANSWERED: &str = "The server did not answer while the task was starting.";
 
 pub static SCHEDULED_TASKS: Host = Host {
@@ -168,9 +179,13 @@ where
             .call("scheduledTaskReady", json!({}), ANSWER)
             .await
             .is_ok()
-            && let Err(cause) = tick().await
         {
-            tracing::warn!(?cause, "Scheduled task tick failed");
+            match AssertUnwindSafe(tick()).catch_unwind().await {
+                Ok(Ok(())) => {}
+                Ok(Err(cause)) => tracing::warn!(?cause, "Scheduled task tick failed"),
+                // The next tick still runs.
+                Err(_) => tracing::error!("Scheduled task tick panicked"),
+            }
         }
         tokio::time::sleep(TICK).await;
     }
@@ -209,24 +224,38 @@ struct NodeInputs {
 }
 
 impl NodeInputs {
-    /// Node answers a refusal as a value, so an error here means it was not heard from.
+    /// Node answers a refusal as a value, so an error here means it was not heard from. It may
+    /// still have applied the command, so it is asked again with the same ids, which its
+    /// receipts apply only once.
     async fn dispatch(&self, op: &str, input: Value) -> Result<Value, String> {
-        match dispatch_within(&self.node, op, input, DISPATCH).await {
-            Ok(answer) => Ok(answer),
-            Err(refusal) => {
+        let mut give_up = None;
+        loop {
+            let refusal = match dispatch_within(&self.node, op, input.clone(), DISPATCH).await {
+                Ok(answer) => return Ok(answer),
+                Err(refusal) => refusal,
+            };
+            let now = tokio::time::Instant::now();
+            let deadline = *give_up.get_or_insert_with(|| {
                 tracing::warn!(%refusal, "Node did not answer a scheduled launch");
-                tokio::time::sleep(NODE_GONE_GRACE).await;
-                Err(UNANSWERED.to_owned())
+                now + NODE_GONE_GRACE
+            });
+            if now >= deadline {
+                return Err(UNANSWERED.to_owned());
             }
+            tokio::time::sleep(ASK_AGAIN).await;
         }
     }
 
-    async fn folder(&self, project_id: &str, fact: &str) -> bool {
+    /// Silence is no answer either way: the save that asked fails.
+    async fn folder(&self, project_id: &str, fact: &str) -> Result<bool, String> {
         let payload = json!({ "projectId": project_id });
         let answer = self
             .node
             .call("scheduledTaskProjectFolder", payload, ANSWER);
-        answer.await.is_ok_and(|answer| answer[fact] == true)
+        match answer.await {
+            Ok(answer) => Ok(answer[fact] == true),
+            Err(_) => Err("The server did not answer about the project's folder.".to_owned()),
+        }
     }
 
     async fn records(
@@ -265,7 +294,6 @@ fn launch_payload(input: &ThreadLaunchInput) -> Value {
             "messageId": message.message_id,
             "scheduledTaskId": message.scheduled_task_id,
             "text": message.text,
-            "attachments": message.attachments,
         });
     }
     payload
@@ -284,7 +312,10 @@ impl ScheduledTaskThreads for NodeInputs {
         .boxed()
     }
 
-    fn is_non_git_project<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, bool> {
+    fn is_non_git_project<'a>(
+        &'a self,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, String>> {
         self.folder(project_id, "nonGit").boxed()
     }
 
@@ -300,8 +331,6 @@ impl ScheduledTaskThreads for NodeInputs {
                 "messageId": input.message_id,
                 "scheduledTaskId": input.scheduled_task_id,
                 "text": input.text,
-                "attachments": input.attachments,
-                "mode": "queue",
                 "createdBy": input.created_by,
                 "creationSource": input.creation_source,
             });
@@ -377,13 +406,24 @@ impl ScheduledTaskThreads for NodeInputs {
         async move {
             let deadline = tokio::time::Instant::now() + Duration::from_millis(input.timeout_ms);
             loop {
-                let records = self
-                    .get_thread_records(
-                        &input.thread_id,
-                        &[ProjectionRecordField::Runs],
-                        ProjectionRecordFilter::default(),
-                    )
-                    .await?;
+                let fields = [ProjectionRecordField::Runs];
+                let filter = ProjectionRecordFilter::default();
+                let records = match self.records(&input.thread_id, &fields, &filter).await {
+                    Ok(Some(records)) => records,
+                    Ok(None) => {
+                        return Err(format!(
+                            "No orchestration projection exists for thread {}.",
+                            input.thread_id
+                        ));
+                    }
+                    // A busy database must not end the watch on a run.
+                    Err(cause) if tokio::time::Instant::now() >= deadline => return Err(cause),
+                    Err(cause) => {
+                        tracing::debug!(%cause, "Could not read a scheduled run; reading again");
+                        tokio::time::sleep(TICK).await;
+                        continue;
+                    }
+                };
                 let run = records
                     .runs
                     .into_iter()
@@ -402,7 +442,10 @@ impl ScheduledTaskThreads for NodeInputs {
 }
 
 impl ScheduledTaskFolders for NodeInputs {
-    fn is_scratch_project<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, bool> {
+    fn is_scratch_project<'a>(
+        &'a self,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, String>> {
         self.folder(project_id, "scratch").boxed()
     }
 }

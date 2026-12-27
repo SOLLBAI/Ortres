@@ -2384,7 +2384,7 @@ fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppS
 
 /// The `scheduledTasks.*` changes and list. Until Node made `ortresd` their writer, they are
 /// handed back.
-fn with_scheduled_tasks(mut router: Router, scopes: &Arc<Vec<String>>) -> Router {
+pub(crate) fn with_scheduled_tasks(mut router: Router, scopes: &Arc<Vec<String>>) -> Router {
     fn hosted() -> Result<Hosted, Failure> {
         SCHEDULED_TASKS
             .get()
