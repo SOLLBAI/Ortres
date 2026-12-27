@@ -22,6 +22,9 @@ struct Behaviour {
     no_hold: bool,
     /// Node no longer has the hold it granted.
     lapsed: bool,
+    protected: Vec<String>,
+    /// How many `providerInstallChanged` Node fails before it takes one.
+    refused_changes: usize,
     managed_directory: Option<PathBuf>,
 }
 
@@ -50,7 +53,7 @@ impl FakeNode {
                     for request in chunk {
                         let tag = request["tag"].as_str().unwrap_or_default().to_owned();
                         let payload = request["payload"].clone();
-                        let exit = answer(&lock(&behaviour), &tag, &payload);
+                        let exit = answer(&mut lock(&behaviour), &tag, &payload);
                         lock(&asked).push((tag, payload));
                         calls.answer(request["id"].as_u64().unwrap_or_default(), exit);
                     }
@@ -83,7 +86,7 @@ impl FakeNode {
     }
 }
 
-fn answer(behaviour: &Behaviour, tag: &str, payload: &Value) -> Exit {
+fn answer(behaviour: &mut Behaviour, tag: &str, payload: &Value) -> Exit {
     match tag {
         HOLD if behaviour.no_hold => Exit::Failure(Vec::new()),
         HOLD => {
@@ -100,6 +103,10 @@ fn answer(behaviour: &Behaviour, tag: &str, payload: &Value) -> Exit {
             Exit::Success(json!({ "leased": behaviour.leased }))
         }
         HOLD_RENEW => Exit::Success(json!(!behaviour.lapsed)),
+        CHANGED if behaviour.refused_changes > 0 => {
+            behaviour.refused_changes -= 1;
+            Exit::Failure(Vec::new())
+        }
         HOLD_RELEASE | CHANGED => Exit::Success(Value::Null),
         PLAN if payload["instanceId"] == "refused" => Exit::Success(json!({ "refused": {
             "_tag": "ProviderSetupError",
@@ -109,7 +116,7 @@ fn answer(behaviour: &Behaviour, tag: &str, payload: &Value) -> Exit {
         } })),
         PLAN => Exit::Success(json!({ "plan": {
             "driver": payload["instanceId"],
-            "protectedPaths": [],
+            "protectedPaths": behaviour.protected,
             "updateChecks": false,
         } })),
         _ => Exit::Failure(Vec::new()),
@@ -259,6 +266,7 @@ async fn start_up_installs_the_pinned_codex_and_keeps_what_is_leased() {
     let managed = install_old(temp.path());
     // Node runs an agent from the old release.
     lock(&node.behaviour).leased = vec![format!("/elsewhere/tools/codex/{OLD}")];
+    lock(&node.behaviour).refused_changes = 1;
 
     let host = built(&node, temp.path(), download_server().await).await;
     let state = until_succeeded(&host).await;
@@ -270,7 +278,8 @@ async fn start_up_installs_the_pinned_codex_and_keeps_what_is_leased() {
         !managed.join("0.164.0").exists(),
         "the unused release stayed"
     );
-    node.asked_for(CHANGED, 1).await;
+    // Sent again after the one Node failed.
+    node.asked_for(CHANGED, 2).await;
     let changed = lock(&node.asked)
         .iter()
         .find(|(tag, _)| tag == CHANGED)
@@ -327,6 +336,48 @@ async fn a_removal_needs_node_s_hold_and_no_lease() {
     }
     assert!(host.remove(CODEX).await.is_err());
     assert!(managed.join(PINNED).join("bin/codex").is_file());
+}
+
+#[tokio::test]
+async fn a_removal_keeps_a_runtime_that_holds_another_instance_s_binary() {
+    let node = FakeNode::new();
+    let temp = tempfile::tempdir().expect("temp");
+    let managed = temp.path().join("tools/codex");
+    let host = built(&node, temp.path(), download_server().await).await;
+    write_package(&managed.join(PINNED), PINNED);
+    let binary = managed.join(PINNED).join("bin/codex");
+    lock(&node.behaviour).protected = vec![binary.to_string_lossy().into_owned()];
+
+    let refused = host.remove(CODEX).await.expect_err("removed");
+
+    assert!(refused.detail.contains("custom path inside managed Codex"));
+    assert!(binary.is_file());
+}
+
+#[tokio::test]
+async fn start_up_sweeps_only_old_antigravity_downloads() {
+    let node = FakeNode::new();
+    let temp = tempfile::tempdir().expect("temp");
+    let versions = temp
+        .path()
+        .join("tools/antigravity-acp/darwin-arm64/versions");
+    let [old, new, other] =
+        [".install-Ab12cd", ".install-Zz99zz", ".install-by-hand"].map(|name| versions.join(name));
+    for directory in [&old, &new, &other] {
+        write(&directory.join("download"), "half");
+    }
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(48 * 60 * 60);
+    for directory in [&old, &other] {
+        std::fs::File::open(directory)
+            .and_then(|folder| folder.set_modified(long_ago))
+            .expect("age");
+    }
+
+    built(&node, temp.path(), download_server().await).await;
+
+    assert!(!old.exists(), "the old download stayed");
+    assert!(new.is_dir(), "a download that may still run was removed");
+    assert!(other.is_dir(), "another folder was removed");
 }
 
 #[tokio::test]

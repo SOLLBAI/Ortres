@@ -24,7 +24,7 @@ use serde_json::Value;
 use super::super::acp::antigravity_acp_support::{
     AntigravityAcpRuntimeInput, make_antigravity_acp_runtime,
 };
-use super::super::codex_installation::lock;
+use super::super::codex_installation::{STAGING_STALE_AFTER_MS, lock};
 use super::cleanup::TempDirectory;
 use super::{
     ActiveRelease, AntigravityExecutable, AntigravityInstallation, AntigravityInstallationError,
@@ -605,6 +605,48 @@ impl AntigravityInstallation {
         Ok(())
     }
 
+    /// Removes the staging directories that an install cut off by a quit left behind. Only old
+    /// ones: another process may be downloading into a new one, which it does without the lock.
+    pub(crate) async fn sweep_stale_staging(&self) {
+        if self.has_symlinked_managed_root() || !self.versions_directory.is_dir() {
+            return;
+        }
+        let Some(held) = self.hold().await else {
+            return;
+        };
+        let Ok(_permit) = self.gate.try_lock() else {
+            return;
+        };
+        let sweep = self.with_managed_lock("activate", async {
+            let now = (self.services.now)();
+            for entry in std::fs::read_dir(&self.versions_directory)? {
+                let entry = entry?;
+                if !is_staging_name(&entry.file_name().to_string_lossy()) {
+                    continue;
+                }
+                // Neither call follows a link.
+                let metadata = entry.metadata()?;
+                let age = metadata
+                    .modified()?
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .and_then(|since| i64::try_from(since.as_millis()).ok())
+                    .map_or(0, |modified| now - modified);
+                let path = entry.path();
+                if !metadata.is_dir() || age < STAGING_STALE_AFTER_MS || !held.may_remove(&path) {
+                    continue;
+                }
+                if let Err(error) = self.remove_release_directory(&path).await {
+                    tracing::debug!(%error, "Could not remove an old Antigravity download");
+                }
+            }
+            anyhow::Ok(())
+        });
+        if let Err(error) = sweep.await.unwrap_or_else(|error| Err(error.into())) {
+            tracing::debug!(%error, "Could not sweep old Antigravity downloads");
+        }
+    }
+
     /// `pruneInactiveReleases`.
     pub(crate) async fn prune_inactive_releases(&self) {
         let Some(held) = self.hold().await else {
@@ -624,6 +666,13 @@ impl AntigravityInstallation {
             tracing::debug!(%error, "Could not prune Antigravity releases");
         }
     }
+}
+
+/// `.install-` and the six characters that `TempDirectory` adds.
+fn is_staging_name(name: &str) -> bool {
+    name.strip_prefix(".install-").is_some_and(|tail| {
+        tail.len() == 6 && tail.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    })
 }
 
 #[cfg(test)]

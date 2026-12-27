@@ -26,6 +26,7 @@ import * as NodeUtil from "node:util";
 
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import * as ModelManifest from "./ModelManifest.ts";
+import * as OrtresdInstallOwner from "../ortresd/OrtresdInstallOwner.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { makeProviderMaintenanceCommandCoordinator } from "./providerMaintenanceCommandCoordinator.ts";
@@ -306,6 +307,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   const antigravityInstallation = yield* Effect.serviceOption(
     AntigravityInstallation.AntigravityInstallation,
   );
+  const ortresdInstalls = yield* OrtresdInstallOwner.OrtresdInstalls;
   const runMaintenanceCommand = (
     update: ProviderMaintenanceCommandAction,
     onProgress: (line: string) => Effect.Effect<void>,
@@ -428,7 +430,10 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         }),
         targetVersion,
       });
-      const install = antigravityInstallation.value;
+      const install = Option.match(ortresdInstalls, {
+        onNone: () => antigravityInstallation.value,
+        onSome: (client) => OrtresdInstallOwner.installationOf(client, instanceId),
+      });
       const started = yield* install.start.pipe(
         Effect.mapError(
           (cause) =>

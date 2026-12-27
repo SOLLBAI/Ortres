@@ -22,6 +22,7 @@ import * as CodexInstallation from "./CodexInstallation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import { deriveProviderInstanceConfigMap } from "./ProviderInstanceRegistryHydration.ts";
+import * as OrtresdInstallOwner from "../ortresd/OrtresdInstallOwner.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { mergeProviderInstanceEnvironment } from "@ortres/provider-core/server/instanceEnvironment";
@@ -311,7 +312,34 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     return yield* installation.state;
   });
 
-  return { start, cancel, subscribe, remove, plan, changed };
+  const local = { start, cancel, subscribe, remove, plan, changed };
+  const ortresd = yield* OrtresdInstallOwner.OrtresdInstalls;
+  if (Option.isNone(ortresd)) return local;
+  // Two installers would delete each other's files, so every request goes to the one in ortresd,
+  // which asks `plan` for the checks above and reports back through `changed`.
+  const client = ortresd.value;
+  const forward = OrtresdInstallOwner.setupError;
+  const forwarded: typeof local = {
+    start: (input) =>
+      client["internal.providerInstall.start"](input).pipe(
+        Effect.mapError(forward(input.instanceId, "install")),
+      ),
+    cancel: (input) =>
+      client["internal.providerInstall.cancel"](input).pipe(
+        Effect.mapError(forward(input.instanceId, "cancel-install")),
+      ),
+    subscribe: (input) =>
+      client["internal.providerInstall.subscribe"](input).pipe(
+        Stream.mapError(forward(input.instanceId, "observe-install")),
+      ),
+    remove: (input) =>
+      client["internal.providerInstall.remove"](input).pipe(
+        Effect.mapError(forward(input.instanceId, "remove-install")),
+      ),
+    plan,
+    changed,
+  };
+  return forwarded;
 });
 
 export const layer = Layer.effect(ProviderInstallation, make());

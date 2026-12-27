@@ -52,6 +52,7 @@ pub async fn make_antigravity_installation(
             });
         }
     }
+    installation.sweep_stale_staging().await;
     // A startup install prunes when it activates; pruning now could delete the release it is
     // verifying.
     if !is_running(&installation.state.borrow().clone()) {
