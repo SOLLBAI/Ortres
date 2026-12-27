@@ -7,7 +7,7 @@
 use futures::future::{BoxFuture, FutureExt};
 use ortres_orchestration::thread_management_service::{
     ForceStopThreadError, ForceStopThreadResult, StopWorkflowError, StopWorkflowInput,
-    ThreadManagementOrchestrator, ThreadManagementService,
+    ThreadManagement, ThreadManagementOrchestrator, ThreadManagementService,
 };
 use ortres_protocol::Failure;
 use ortres_shared::js_text::js_trim;
@@ -32,7 +32,7 @@ impl<O: ThreadManagementOrchestrator> ThreadStops for ThreadManagementService<O>
         &'a self,
         input: &'a StopWorkflowInput,
     ) -> BoxFuture<'a, Result<(), StopWorkflowError>> {
-        ThreadManagementService::stop_workflow(self, input).boxed()
+        ThreadManagement::stop_workflow(self, input).boxed()
     }
 
     fn force_stop_thread<'a>(

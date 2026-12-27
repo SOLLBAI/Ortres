@@ -108,7 +108,7 @@ pub fn read_remove_method(payload: &Value) -> Option<(String, String)> {
 
 fn whole_between(value: &Value, max: u16) -> Option<u16> {
     let number = value.as_f64()?;
-    (number.fract() == 0.0 && number >= 1.0 && number <= f64::from(max)).then(|| number as u16)
+    (number.fract() == 0.0 && number >= 1.0 && number <= f64::from(max)).then_some(number as u16)
 }
 
 /// `ProviderAuthResponse`.

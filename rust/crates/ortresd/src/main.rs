@@ -167,6 +167,8 @@ mod git_worktree_remove;
 mod git_worktree_run;
 #[path = "guest/guest_attachments.rs"]
 mod guest_attachments;
+#[path = "guest/guest_share_rpc.rs"]
+mod guest_share_rpc;
 #[path = "guest/guest_share_service/mod.rs"]
 mod guest_share_service;
 #[path = "guest/guest_view.rs"]
@@ -203,6 +205,8 @@ mod marketplace;
 mod mcp_apps {
     pub mod mcp_app_model_context;
     pub mod mcp_app_requests;
+    #[path = "mcp_app_rpc.rs"]
+    pub mod mcp_app_rpc;
     #[path = "mcp_app_snapshot.rs"]
     pub mod mcp_app_snapshot;
     pub mod mcp_sign_in;
@@ -361,6 +365,8 @@ mod provider {
     pub mod provider_credential_store;
     pub mod provider_host_live;
     pub mod provider_installation;
+    #[path = "provider_installation_rpc.rs"]
+    pub mod provider_installation_rpc;
     pub mod provider_instance_registry;
     pub mod provider_instance_registry_hydration;
     pub mod provider_instance_registry_mutator;
@@ -1201,6 +1207,8 @@ mod zip_archive;
 mod secrets {
     pub mod secret_check;
     pub mod secret_provider_definitions;
+    #[path = "secret_request_rpc.rs"]
+    pub mod secret_request_rpc;
     pub mod secret_requests;
     pub mod secret_resolver;
 }
