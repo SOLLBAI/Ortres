@@ -17,12 +17,67 @@
     }
   },
   {
-    "name": "after an entry",
+    "name": "one match on",
     "method": "orchestration.searchThread",
     "payload": {
       "threadId": "tl",
       "query": "ans",
       "offset": 1
+    }
+  },
+  {
+    "name": "after an entry",
+    "method": "orchestration.searchThread",
+    "payload": {
+      "threadId": "tl",
+      "query": "answer",
+      "start": {
+        "entryId": "entry:item-tl-07",
+        "occurrence": 0
+      }
+    }
+  },
+  {
+    "name": "past the last match of an entry",
+    "method": "orchestration.searchThread",
+    "payload": {
+      "threadId": "tl",
+      "query": "answer",
+      "start": {
+        "entryId": "entry:item-tl-10a",
+        "occurrence": 1
+      }
+    }
+  },
+  {
+    "name": "a skill by its display name",
+    "method": "orchestration.searchThread",
+    "payload": {
+      "threadId": "tl",
+      "query": "deploy everything",
+      "skills": [
+        {
+          "name": "ship-it",
+          "displayName": "Deploy Everything"
+        }
+      ]
+    }
+  },
+  {
+    "name": "the same words without the skill",
+    "method": "orchestration.searchThread",
+    "payload": {
+      "threadId": "tl",
+      "query": "deploy everything"
+    }
+  },
+  {
+    "name": "a dark theme",
+    "method": "orchestration.searchThread",
+    "payload": {
+      "threadId": "tl",
+      "query": "answer",
+      "theme": "dark"
     }
   },
   {

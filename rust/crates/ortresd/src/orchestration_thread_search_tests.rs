@@ -261,7 +261,7 @@ fn golden(path: &str) -> String {
     std::fs::read_to_string(folder.join(path)).expect(path)
 }
 
-fn recorded_world(method: &str) -> Stored {
+fn recorded_database(method: &str) -> Connection {
     let connection = Connection::open_in_memory().unwrap();
     for file in [
         "shell_snapshot/schema.sql".to_owned(),
@@ -270,7 +270,15 @@ fn recorded_world(method: &str) -> Stored {
     ] {
         connection.execute_batch(&golden(&file)).unwrap();
     }
+    connection
+}
+
+fn stored(connection: Connection) -> Stored {
     Stored(ThreadFind::new(SqlClient::new(connection), read_index()))
+}
+
+fn recorded_world(method: &str) -> Stored {
+    stored(recorded_database(method))
 }
 
 /// What Node answered each case (`apps/server/scripts/rust-rpc-golden.ts`).
@@ -320,4 +328,40 @@ async fn streams_a_search_like_node() {
             .collect();
         assert_eq!(answered, expected, "{payload}");
     }
+}
+
+/// Nested deeper than the port's JSON reader goes. SQLite and Node both read it.
+async fn hands_back_with_an_unreadable_row(table: &str, key: &str, id: &str) {
+    let connection = recorded_database("orchestration.searchThread");
+    let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+    let changed = connection
+        .execute(
+            &format!(
+                "UPDATE {table} SET payload_json = \
+                 substr(payload_json, 1, length(payload_json) - 1) || ',\"deep\":' || ?1 || '}}' \
+                 WHERE {key} = ?2"
+            ),
+            [deep.as_str(), id],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    let world = Arc::new(stored(connection));
+    let input = read_search_thread(&json!({ "threadId": "tl", "query": "hello" })).unwrap();
+    let handed_back = hand_back_because(HandBack::Unsupported);
+    let answer = search_thread(&*world, input.clone()).await;
+    assert_eq!(answer, Err(handed_back.clone()));
+    let chunks: Vec<_> = search_thread_stream(world, input).collect().await;
+    assert_eq!(chunks, [Err(handed_back)]);
+}
+
+#[tokio::test]
+async fn hands_back_when_the_index_cannot_be_read() {
+    let table = "orchestration_v2_projection_threads";
+    hands_back_with_an_unreadable_row(table, "thread_id", "tl").await;
+}
+
+#[tokio::test]
+async fn hands_back_before_the_first_frame_when_a_later_message_cannot_be_read() {
+    let table = "orchestration_v2_projection_turn_items";
+    hands_back_with_an_unreadable_row(table, "turn_item_id", "item-tl-10a").await;
 }

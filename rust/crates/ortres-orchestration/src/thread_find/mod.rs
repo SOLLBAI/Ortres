@@ -748,6 +748,20 @@ impl Scan {
         })
     }
 
+    /// Node decodes every row before it answers, so a row this port cannot read must fail the
+    /// search before a first frame leaves.
+    async fn decode_uncounted(&mut self) -> Result<(), ControlReadError> {
+        for index in 0..self.rows.len() {
+            if self.documents[index].is_none()
+                && let FindSource::Payload(row) = &self.rows[index]
+            {
+                decode_item(&self.input.thread_id, &row.payload)?;
+                tokio::task::yield_now().await;
+            }
+        }
+        Ok(())
+    }
+
     async fn count(
         &mut self,
         index: usize,
@@ -882,7 +896,7 @@ impl ThreadFind {
         caches: &FindCaches,
     ) -> Result<Snapshot, ControlReadError> {
         self.sql
-            .run(|connection| {
+            .read(|connection| {
                 // Inside a caller's transaction the reads already see one state.
                 let _transaction = connection
                     .is_autocommit()
@@ -979,7 +993,13 @@ impl ThreadFind {
         let opened = async move {
             Ok::<_, ControlReadError>(match find.open(input).await? {
                 Search::Completed(result) => (Some(result), None),
-                Search::Scan(mut scan) => (scan.first_frame().await?, Some(scan)),
+                Search::Scan(mut scan) => {
+                    let first = scan.first_frame().await?;
+                    if first.is_some() {
+                        scan.decode_uncounted().await?;
+                    }
+                    (first, Some(scan))
+                }
             })
         };
         stream::once(opened)

@@ -4,6 +4,8 @@
 //! `apps/server/src/ws.ts`. Searching hydrates an imported v1 transcript first, which writes
 //! orchestration events, so they can be answered here only once Node stops writing them.
 
+use std::error::Error;
+use std::iter;
 use std::sync::Arc;
 
 use futures::channel::mpsc;
@@ -24,6 +26,7 @@ use ortres_store::timeline_page::{VisibleIndexRead, read_visible_index};
 use serde_json::{Value, json};
 
 use crate::mcp_apps::mcp_app_rpc::cause_defect;
+use crate::methods::{HandBack, hand_back_because};
 
 const QUERY_MAX_LENGTH: usize = 200;
 const SKILL_NAME_MAX_LENGTH: usize = 200;
@@ -166,8 +169,21 @@ pub fn read_search_thread(payload: &Value) -> Option<OrchestrationV2SearchThread
     })
 }
 
-/// `OrchestrationV2SearchThreadError`.
+/// A stored row this port cannot read, though Node may.
+fn hands_back(error: &(dyn Error + 'static)) -> bool {
+    iter::successors(Some(error), |error| (*error).source()).any(|error| {
+        matches!(
+            error.downcast_ref(),
+            Some(ControlReadError::Read(read)) if matches!(read.cause, ReadCause::HandBack)
+        )
+    })
+}
+
+/// `OrchestrationV2SearchThreadError`, or the request handed back to Node.
 fn search_error(error: &OrchestratorError) -> Failure {
+    if hands_back(error) {
+        return hand_back_because(HandBack::Unsupported);
+    }
     Failure::Fail(json!({
         "_tag": "OrchestrationV2SearchThreadError",
         "cause": cause_defect(error),
@@ -188,7 +204,8 @@ pub async fn search_thread(
     encode(threads.search_thread(input).await)
 }
 
-/// `orchestration.searchThreadStream`. Dropping the stream drops the search.
+/// `orchestration.searchThreadStream`. A search that hands back says so as its only chunk.
+/// Dropping the stream drops the search.
 pub fn search_thread_stream(
     threads: Arc<impl ThreadSearches + 'static>,
     input: OrchestrationV2SearchThreadInput,

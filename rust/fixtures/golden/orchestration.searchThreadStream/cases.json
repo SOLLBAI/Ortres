@@ -17,6 +17,25 @@
     }
   },
   {
+    "name": "first frame from an entry",
+    "method": "orchestration.searchThreadStream",
+    "payload": {
+      "threadId": "tl",
+      "query": "answer",
+      "start": {
+        "entryId": "entry:item-tl-10a",
+        "occurrence": 0
+      },
+      "theme": "light",
+      "skills": [
+        {
+          "name": "ship-it",
+          "displayName": "Deploy Everything"
+        }
+      ]
+    }
+  },
+  {
     "name": "nothing",
     "method": "orchestration.searchThreadStream",
     "payload": {
