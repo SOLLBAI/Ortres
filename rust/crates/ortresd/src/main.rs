@@ -542,6 +542,8 @@ mod vcs_branch;
 mod vcs_driver_registry;
 #[path = "vcs/vcs_project_config.rs"]
 mod vcs_project_config;
+#[path = "vcs/vcs_pull.rs"]
+mod vcs_pull;
 mod vcs_status;
 mod vcs_write;
 mod watch_directory_replacements;

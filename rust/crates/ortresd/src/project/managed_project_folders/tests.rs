@@ -22,6 +22,7 @@ use super::super::project_service::test_fixture::{Fixture, git, native, temp_dir
 use super::super::project_service::{ProjectEventSink, ProjectServiceDeps, make as make_projects};
 use super::*;
 use crate::device::device_service::test_hosts::Logged;
+use crate::owned_tables::testing::tables;
 use crate::test_git_workflow::{TestGitWorkflow, execute};
 use crate::vcs_driver_registry::{VcsError, VcsProcessErrorContext, VcsProcessRun, vcs_process};
 
@@ -656,4 +657,145 @@ fn draws_an_icon_from_any_typed_name() {
         assert!(icon.contains(initials), "{icon}");
         assert!(icon.contains(&format!("font-size={font_size}")), "{icon}");
     }
+}
+
+/// The recorded answers of `method`, below `base`, with `<root>/base` as Node's data folder.
+fn recorded(method: &str, base: &str) -> Vec<Value> {
+    let recorded = match method {
+        "projects.ensureScratch" => {
+            include_str!("../../../../../fixtures/golden/projects.ensureScratch/node.ndjson")
+        }
+        _ => include_str!("../../../../../fixtures/golden/projects.createNew/node.ndjson"),
+    };
+    (recorded.lines())
+        .map(|line| {
+            let mut case: Value = serde_json::from_str(line).unwrap();
+            if let Some(root) = case["exit"]["ok"].get_mut("workspaceRoot") {
+                let folder = root.as_str().unwrap().strip_prefix("<root>/base").unwrap();
+                *root = json!(native(format!("{base}{folder}")));
+            }
+            case
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn answers_the_recorded_requests_for_a_scratch_project_as_node_does() {
+    let harness = harness(HarnessOptions::default());
+    let mut ids = BTreeSet::new();
+    for case in recorded("projects.ensureScratch", &harness.base_dir) {
+        let answer = rpc::ensure_scratch(&harness.folders).await.unwrap();
+        let id = answer["projectId"].as_str().unwrap().to_owned();
+        assert_eq!(answer, json!({ "projectId": id }), "{}", case["name"]);
+        assert_eq!(
+            id.len(),
+            case["exit"]["ok"]["projectId"].as_str().unwrap().len()
+        );
+        ids.insert(id);
+    }
+    assert_eq!(ids.len(), 1);
+}
+
+#[tokio::test]
+async fn answers_the_recorded_requests_for_a_new_project_as_node_does() {
+    let harness = harness(HarnessOptions::default());
+    let cases = recorded("projects.createNew", &harness.base_dir);
+    assert_eq!(cases.len(), 3);
+    for case in cases {
+        let name = rpc::read_name(&case["payload"]).expect("payload");
+        let mut answer = rpc::create_new(&harness.folders, name).await.unwrap();
+        // The id is new each time.
+        assert_eq!(answer["projectId"].as_str().unwrap().len(), 36);
+        answer["projectId"] = case["exit"]["ok"]["projectId"].clone();
+        assert_eq!(answer, case["exit"]["ok"], "{}", case["name"]);
+    }
+}
+
+#[tokio::test]
+async fn a_scratch_project_that_cannot_be_made_fails_as_a_dispatch() {
+    let (folder, checkout) = temp_directory("t3-scratch-repo-");
+    git(&checkout, &["init", "--quiet"]);
+    let (harness, _fixture) = harness_at(folder, checkout, HarnessOptions::default());
+    let failure = harness.folders.ensure_scratch_project().await.unwrap_err();
+    assert_eq!(
+        rpc::ensure_scratch(&harness.folders).await,
+        Err(ortres_protocol::Failure::Fail(json!({
+            "_tag": "OrchestrationDispatchCommandError",
+            "message": failure.message(),
+            "cause": { "name": "ScratchUnavailableError", "message": failure.message() },
+        })))
+    );
+}
+
+#[test]
+fn a_new_projects_name_is_trimmed_and_has_at_most_200_characters() {
+    let read = |name: Value| rpc::read_name(&json!({ "name": name }));
+    assert_eq!(read(json!(" My App\n")).as_deref(), Some("My App"));
+    // Counted as JavaScript does: this one is two units.
+    let longest = "🐙".repeat(100);
+    assert_eq!(read(json!(longest)), Some(longest.clone()));
+    for refused in [json!(format!("{longest}x")), json!(" "), json!(1)] {
+        assert_eq!(read(refused.clone()), None, "{refused}");
+    }
+    assert_eq!(rpc::read_name(&json!({})), None);
+}
+
+fn state_dir(base_dir: &str) -> String {
+    native(format!("{base_dir}/userdata"))
+}
+
+fn unanswered() -> Result<Value, ortres_protocol::Failure> {
+    use crate::methods::{HandBack, hand_back_because};
+    Err(hand_back_because(HandBack::Unsupported))
+}
+
+#[tokio::test]
+async fn answers_for_a_scratch_project_that_exists_and_makes_its_folder_again() {
+    let (_folder, base_dir) = temp_directory("t3-managed-folders-");
+    let root = scratch_folder_root(&base_dir);
+    let tables = tables().with_projects(&[("scratch", &root)]);
+    let vcs = crate::vcs_driver_registry::layer();
+    let answer = rpc::existing_scratch_project(&vcs, &state_dir(&base_dir), tables.store()).await;
+    assert_eq!(answer, Ok(json!({ "projectId": "scratch" })));
+    assert!(exists(&root));
+}
+
+#[tokio::test]
+async fn leaves_the_first_scratch_project_and_a_data_folder_in_a_checkout_to_node() {
+    let (_folder, base_dir) = temp_directory("t3-managed-folders-");
+    let root = scratch_folder_root(&base_dir);
+    let vcs = crate::vcs_driver_registry::layer();
+    let state_dir = state_dir(&base_dir);
+    let none = tables().with_projects(&[("other", &native(format!("{base_dir}/other")))]);
+    let answer = rpc::existing_scratch_project(&vcs, &state_dir, none.store());
+    assert_eq!(answer.await, unanswered());
+
+    std::fs::remove_dir(&root).unwrap();
+    git(&base_dir, &["init", "--quiet"]);
+    let tables = tables().with_projects(&[("scratch", &root)]);
+    let vcs = crate::vcs_driver_registry::layer();
+    let answer = rpc::existing_scratch_project(&vcs, &state_dir, tables.store());
+    assert_eq!(answer.await, unanswered());
+    assert!(!exists(&root));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn answers_for_the_scratch_project_at_the_target_of_a_symlinked_folder_first() {
+    let (_folder, base_dir) = temp_directory("t3-managed-folders-");
+    let root = scratch_folder_root(&base_dir);
+    let target = format!("{base_dir}/visible-chats");
+    std::fs::create_dir(&target).unwrap();
+    std::os::unix::fs::symlink(&target, &root).unwrap();
+    let vcs = crate::vcs_driver_registry::layer();
+    let tables = tables().with_projects(&[("link", &root)]);
+    let ask = async || {
+        rpc::existing_scratch_project(&vcs, &state_dir(&base_dir), tables.store())
+            .await
+            .unwrap()["projectId"]
+            .clone()
+    };
+    assert_eq!(ask().await, "link");
+    tables.add_project("target", &target);
+    assert_eq!(ask().await, "target");
 }

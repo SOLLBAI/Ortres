@@ -6,18 +6,10 @@ use super::*;
 use crate::methods::{HandBack, hand_back_because};
 use crate::owned_tables::testing::{HEAD, TestTables, tables, tables_expecting};
 
-const TABLES: &str = "
+const APPROVALS: &str = "
     CREATE TABLE layout_command_approvals (
       project_id TEXT NOT NULL, kind TEXT NOT NULL, command_hash TEXT NOT NULL,
-      approved_at TEXT NOT NULL, PRIMARY KEY (project_id, kind));
-    CREATE TABLE projection_projects (
-      project_id TEXT PRIMARY KEY, title TEXT NOT NULL,
-      has_custom_title INTEGER NOT NULL DEFAULT 0, workspace_root TEXT NOT NULL,
-      default_model_selection_json TEXT, default_thread_env_mode TEXT,
-      auto_pull INTEGER NOT NULL DEFAULT 0, favicon_path TEXT, project_icon_json TEXT,
-      scripts_json TEXT NOT NULL DEFAULT '[]', tracked_folders_json TEXT NOT NULL DEFAULT '[]',
-      pinned_at TEXT, archived_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-      deleted_at TEXT);";
+      approved_at TEXT NOT NULL, PRIMARY KEY (project_id, kind));";
 
 struct World {
     tables: TestTables,
@@ -29,9 +21,9 @@ impl World {
     fn over(tables: TestTables) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let root = folder.path().to_str().unwrap().to_owned();
-        tables.node().execute_batch(TABLES).unwrap();
+        tables.node().execute_batch(APPROVALS).unwrap();
         Self {
-            tables,
+            tables: tables.with_projects(&[]),
             root,
             _folder: folder,
         }
@@ -44,15 +36,7 @@ impl World {
     fn project(&self, id: &str, folder: &str) {
         let root = Path::new(&self.root).join(folder);
         std::fs::create_dir_all(&root).unwrap();
-        self.tables
-            .node()
-            .execute(
-                "INSERT INTO projection_projects
-                   (project_id, title, workspace_root, created_at, updated_at)
-                 VALUES (?1, ?1, ?2, '2026-06-21T00:00:00.000Z', '2026-06-21T00:00:00.000Z')",
-                [id, root.to_str().unwrap()],
-            )
-            .unwrap();
+        self.tables.add_project(id, root.to_str().unwrap());
     }
 
     fn write_layout(&self, folder: &str, contents: &str) {

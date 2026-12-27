@@ -1,0 +1,3 @@
+{"name":"new.first","method":"projects.createNew","payload":{"name":" My  App! "},"exit":{"ok":{"projectId":"1e17767e-5617-4166-af3e-fccdc9f4ac48","workspaceRoot":"<root>/base/projects/my-app"}}}
+{"name":"new.same","method":"projects.createNew","payload":{"name":"My App!"},"exit":{"ok":{"projectId":"6e008343-23f1-438d-9025-4f2f1a7d94a7","workspaceRoot":"<root>/base/projects/my-app-2"}}}
+{"name":"new.symbols","method":"projects.createNew","payload":{"name":"???"},"exit":{"ok":{"projectId":"59a5b313-3987-4500-9085-4502d1ca596b","workspaceRoot":"<root>/base/projects/project"}}}

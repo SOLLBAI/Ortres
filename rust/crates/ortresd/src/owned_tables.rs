@@ -243,6 +243,16 @@ pub mod testing {
           PRIMARY KEY (project_id, request_id)
         );";
     pub const HEAD: i64 = 144;
+    const PROJECTS: &str = "
+        CREATE TABLE projection_projects (
+          project_id TEXT PRIMARY KEY, title TEXT NOT NULL,
+          has_custom_title INTEGER NOT NULL DEFAULT 0, workspace_root TEXT NOT NULL,
+          default_model_selection_json TEXT, default_thread_env_mode TEXT,
+          auto_pull INTEGER NOT NULL DEFAULT 0, favicon_path TEXT, project_icon_json TEXT,
+          scripts_json TEXT NOT NULL DEFAULT '[]', tracked_folders_json TEXT NOT NULL DEFAULT '[]',
+          pinned_at TEXT, archived_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+          deleted_at TEXT
+        );";
 
     pub struct TestTables {
         pub owned: Arc<OwnedTables>,
@@ -251,6 +261,23 @@ pub mod testing {
     }
 
     impl TestTables {
+        /// Adds Node's project table, with an active project at each root.
+        pub fn with_projects(self, projects: &[(&str, &str)]) -> Self {
+            self.node().execute_batch(PROJECTS).expect("projects");
+            for (project_id, workspace_root) in projects {
+                self.add_project(project_id, workspace_root);
+            }
+            self
+        }
+
+        pub fn add_project(&self, project_id: &str, workspace_root: &str) {
+            let add = "INSERT INTO projection_projects
+                 (project_id, title, workspace_root, created_at, updated_at)
+               VALUES (?1, ?1, ?2, '2026-06-21T00:00:00.000Z', '2026-06-21T00:00:00.000Z')";
+            let added = self.node().execute(add, [project_id, workspace_root]);
+            added.expect("project");
+        }
+
         /// A connection of its own, as Node holds one.
         pub fn node(&self) -> Connection {
             let connection = Connection::open(&self.path).expect("open");
