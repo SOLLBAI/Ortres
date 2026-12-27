@@ -190,6 +190,54 @@ it.effect.each([false, true])(
   },
 );
 
+it.effect.each([
+  { toTurnCount: 2, baseline: "refs/t3/test/ordinal/1" },
+  // Nothing exists before the only captured turn, so the missing baseline stays git's to report.
+  { toTurnCount: 1, baseline: undefined },
+])(
+  "starts at the first checkpoint that exists when turn 0 has none (to turn $toTurnCount)",
+  ({ toTurnCount, baseline }) => {
+    const checkpoint = (ordinal: number, appRunOrdinal: number | null) => ({
+      scopeId: firstScopeId,
+      runId: appRunOrdinal === null ? null : appRunOrdinal === 1 ? firstRunId : secondRunId,
+      ordinalWithinScope: ordinal,
+      appRunOrdinal,
+      status: ordinal === 0 ? ("missing" as const) : ("ready" as const),
+      ref: CheckpointRef.make(`refs/t3/test/ordinal/${ordinal}`),
+    });
+    const diffCheckpoints = vi.fn((_input: CheckpointStore.DiffCheckpointsInput) =>
+      Effect.succeed("diff"),
+    );
+    const layer = layerFor({
+      projection: Effect.succeed({
+        runs: [
+          { id: firstRunId, ordinal: 1, status: toTurnCount === 1 ? "completed" : "failed" },
+          { id: secondRunId, ordinal: 2, status: "completed" },
+        ],
+        checkpointScopes: [
+          { id: firstScopeId, runId: secondRunId, kind: "root_run", cwd: "/repo" },
+        ],
+        // The first turn failed before the agent started, so it captured nothing.
+        checkpoints:
+          toTurnCount === 1
+            ? [checkpoint(0, null), checkpoint(1, 1)]
+            : [checkpoint(0, null), checkpoint(1, null), checkpoint(2, 2)],
+      }),
+      diffCheckpoints,
+    });
+
+    return Effect.gen(function* () {
+      const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+      yield* query.getFullThreadDiff({ threadId, toTurnCount });
+      assert.strictEqual(
+        diffCheckpoints.mock.calls[0]?.[0].fromCheckpointRef,
+        baseline ??
+          (yield* checkpointRefForScopeOrdinal({ scopeId: firstScopeId, ordinalWithinScope: 0 })),
+      );
+    }).pipe(Effect.provide(layer));
+  },
+);
+
 const layerVcsProcess = VcsProcess.layer.pipe(Layer.provide(NodeServices.layer));
 const layerStore = CheckpointStore.layer.pipe(
   Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(layerVcsProcess))),
