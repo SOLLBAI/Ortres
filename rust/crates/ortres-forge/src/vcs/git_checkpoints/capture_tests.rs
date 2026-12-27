@@ -464,6 +464,30 @@ async fn checkpoint_publication_preserves_gits_shared_object_directory_permissio
     repository.git(&["fsck", "--full"]);
 }
 
+#[test]
+fn private_objects_that_cannot_be_made_answer_the_error_of_node() {
+    let folder = tempfile::tempdir().unwrap();
+    let missing = folder.path().join("missing");
+    let Err(error) = PrivateObjects::create(&missing) else {
+        panic!("there is no such folder");
+    };
+
+    let error = error.storage_error("/repo", "isolate");
+
+    let path = missing.join("tmp_objdir-t3-checkpoint-");
+    assert_eq!(error["_tag"], "VcsCheckpointStorageError");
+    assert_eq!(error["stage"], "isolate");
+    assert_eq!(error["cause"]["name"], "PlatformError");
+    assert_eq!(
+        error["cause"]["message"],
+        format!(
+            "NotFound: FileSystem.makeTempDirectory ({})",
+            path.display()
+        )
+    );
+    assert_eq!(error["cause"]["cause"]["name"], "Error");
+}
+
 #[cfg(unix)] // Windows has no permission bits.
 #[test]
 fn the_private_objects_are_for_this_user_only() {
@@ -844,7 +868,11 @@ exec git "$@"
         }
 
         fn checkpoints(&self) -> GitCheckpoints {
-            GitCheckpoints::new(self.folder.path().join("git").to_str().unwrap())
+            let git = self.folder.path().join("git");
+            let mut checkpoints = GitCheckpoints::new(git.to_str().unwrap());
+            // After a staging that took 100 ms or more, a capture asks Git for the new files too.
+            checkpoints.now_ms = Box::new(|| 0);
+            checkpoints
         }
 
         fn lines(&self, name: &str) -> Vec<String> {

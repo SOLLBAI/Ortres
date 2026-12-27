@@ -24,18 +24,21 @@ use crate::vcs_process::{git_config_env, host_environment};
 /// first.
 struct PrivateObjects(Option<TempDir>);
 
+const PRIVATE_OBJECTS_PREFIX: &str = "tmp_objdir-t3-checkpoint-";
+
 impl PrivateObjects {
     fn create(shared_objects: &Path) -> Result<Self, FileError> {
         let mut folder = tempfile::Builder::new();
-        folder.prefix("tmp_objdir-t3-checkpoint-");
+        folder.prefix(PRIVATE_OBJECTS_PREFIX);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
             folder.permissions(std::fs::Permissions::from_mode(0o700));
         }
+        let path = shared_objects.join(PRIVATE_OBJECTS_PREFIX);
         (folder.tempdir_in(shared_objects))
             .map(|folder| Self(Some(folder)))
-            .map_err(FileError::of("makeTempDirectory", shared_objects))
+            .map_err(FileError::of("makeTempDirectory", &path))
     }
 
     fn path(&self) -> &Path {
