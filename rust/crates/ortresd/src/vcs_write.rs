@@ -246,7 +246,7 @@ impl WriteLease {
         // Only these ask `is_held`, and the wait may have used up the lease's time, so it counts
         // from a renewal.
         let renewed = match lock {
-            WriteLock::Library | WriteLock::AgentProfiles | WriteLock::Workspace if given => {
+            WriteLock::Library | WriteLock::AgentProfiles if given => {
                 renew_once(node, &id, &held).await == Ok(Value::Bool(true))
             }
             _ => given,
@@ -267,13 +267,12 @@ impl WriteLease {
     }
 
     /// Renews at once; whether Node still had the lease.
-    #[cfg(test)]
     pub async fn renews(&self) -> bool {
         renew_once(&self.node, &self.id, &self.held).await == Ok(Value::Bool(true))
     }
 
-    /// Whether Node confirmed a `Library`, `AgentProfiles` or `Workspace` lease recently enough to
-    /// write.
+    /// Whether Node confirmed a `Library` or `AgentProfiles` lease, or one that was renewed with
+    /// [`Self::renews`], recently enough to write.
     pub fn is_held(&self) -> bool {
         self.held.is_held()
     }

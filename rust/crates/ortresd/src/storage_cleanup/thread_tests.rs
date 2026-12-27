@@ -590,11 +590,14 @@ async fn ownership_removes_a_subagent_worktree_shipped_through_its_parents_pull_
             "lineage": subagent_of("thread-1"),
         }));
         fixture.set_threads(vec![child, parent]);
-        // A lookup Node does not answer is never "no pull request": everything stays.
-        *fixture.fake.questions.lock().unwrap() = Some(Arc::default());
-        fixture.run().await;
-        assert_eq!((strategy, fixture.exists(worktree)), (strategy, true));
-        *fixture.fake.questions.lock().unwrap() = None;
+        if strategy == "squash" {
+            // A lookup Node does not answer is never "no pull request": everything stays. Merged
+            // commits are on the default branch, so nothing is looked up for them.
+            *fixture.fake.questions.lock().unwrap() = Some(Arc::default());
+            fixture.run().await;
+            assert!(fixture.exists(worktree));
+            *fixture.fake.questions.lock().unwrap() = None;
+        }
 
         let report = fixture.run().await;
         let outcome = (report.entries.iter())

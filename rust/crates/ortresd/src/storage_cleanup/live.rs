@@ -183,6 +183,10 @@ pub(super) async fn node_lease(
 ) -> Result<Box<dyn CleanupLease>, CleanupError> {
     let lease = WriteLease::acquire(node, path, WriteLock::Workspace).await;
     let lease = lease.ok_or_else(|| failed("The workspace is in use"))?;
+    // The wait may have used up the lease's time, and `is_held` counts from a renewal.
+    if !lease.renews().await {
+        return Err(failed("The workspace is in use"));
+    }
     Ok(Box::new(Lease(lease)))
 }
 
