@@ -1,0 +1,34 @@
+[
+  {
+    "name": "off-saveDefinition",
+    "method": "workflows.saveDefinition",
+    "payload": {
+      "name": "greet.ts",
+      "source": "const { workflow } = T3;\nworkflow(\"greet\", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>\n  Effect.succeed(\"hello\"),\n);\n"
+    }
+  },
+  {
+    "name": "empty-saveDefinition-broken",
+    "method": "workflows.saveDefinition",
+    "payload": {
+      "name": "broken.ts",
+      "source": "T3.workflow(\n  'x',\n];\n"
+    }
+  },
+  {
+    "name": "empty-saveDefinition-misnamed",
+    "method": "workflows.saveDefinition",
+    "payload": {
+      "name": "../greet.ts",
+      "source": "const { workflow } = T3;\nworkflow(\"greet\", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>\n  Effect.succeed(\"hello\"),\n);\n"
+    }
+  },
+  {
+    "name": "loaded-saveDefinition",
+    "method": "workflows.saveDefinition",
+    "payload": {
+      "name": "greet.ts",
+      "source": "const { workflow } = T3;\nworkflow(\"greet\", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>\n  Effect.succeed(\"hello\"),\n);\n"
+    }
+  }
+]

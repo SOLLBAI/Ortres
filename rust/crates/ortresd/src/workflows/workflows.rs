@@ -8,8 +8,11 @@
 //! as `serde_json::Value` here, and only the disabled/off services are implemented.
 
 use std::fmt;
+use std::sync::Arc;
 
 use futures::StreamExt;
+use futures::future::{BoxFuture, FutureExt};
+use futures::stream::BoxStream;
 use ortres_shared::js_json::number_text;
 use rusqlite::ToSql;
 use rusqlite::types::Assign;
@@ -463,19 +466,141 @@ impl Workflows {
     }
 
     /// `watch`: one initial snapshot then never.
-    pub fn watch(&self) -> impl futures::Stream<Item = Value> + Unpin {
+    pub fn watch(&self) -> impl futures::Stream<Item = Value> + Unpin + use<> {
         futures::stream::iter([json!({ "workflows": [], "runs": [], "questions": [] })])
             .chain(futures::stream::pending())
     }
 
     /// `counts`: one initial zeroed count then never.
-    pub fn counts(&self) -> impl futures::Stream<Item = Value> + Unpin {
+    pub fn counts(&self) -> impl futures::Stream<Item = Value> + Unpin + use<> {
         futures::stream::iter([json!({ "needsYou": 0, "active": 0, "total": 0 })])
             .chain(futures::stream::pending())
     }
 
     pub fn sweep(&self) -> Result<(), WorkflowError> {
         Ok(())
+    }
+}
+
+pub type Reply<'a, T> = BoxFuture<'a, Result<T, WorkflowError>>;
+
+/// What `waitFor` waits for in a run.
+pub type RunPredicate = Arc<dyn Fn(&Value) -> bool + Send + Sync>;
+
+/// The `Workflows` service: what `WorkflowEngine.ts` provides for a set of definitions, and what
+/// `WorkflowRuntime.ts` hands on across reloads.
+pub trait WorkflowsService: Send + Sync {
+    fn start<'a>(
+        &'a self,
+        workflow: &'a str,
+        input: Value,
+        options: StartOptions,
+    ) -> Reply<'a, StartResult>;
+    fn signal<'a>(
+        &'a self,
+        address: SignalAddress,
+        value: Value,
+        options: SignalOptions,
+    ) -> Reply<'a, SignalOutcome>;
+    fn answer<'a>(&'a self, run_id: &'a str, name: &'a str, value: Value) -> Reply<'a, ()>;
+    fn resume<'a>(&'a self, run_id: &'a str) -> Reply<'a, ()>;
+    fn cancel<'a>(&'a self, run_id: &'a str, reason: Option<&'a str>) -> Reply<'a, ()>;
+    fn get<'a>(&'a self, run_id: &'a str) -> Reply<'a, Value>;
+    fn list<'a>(&'a self, filter: Option<ListFilter>) -> Reply<'a, Vec<Value>>;
+    fn wait_for<'a>(&'a self, run_id: &'a str, done: RunPredicate) -> Reply<'a, Value>;
+    fn questions<'a>(&'a self) -> Reply<'a, Vec<Value>>;
+    fn unfinished<'a>(&'a self) -> BoxFuture<'a, Vec<UnfinishedRun>>;
+    fn hooks<'a>(&'a self) -> Reply<'a, Vec<Value>>;
+    fn deliver<'a>(&'a self, delivery: Delivery) -> Reply<'a, Option<StartResult>>;
+    fn stored<'a>(&'a self, prefix: &'a str) -> Reply<'a, Vec<StoredValue>>;
+    fn store_set<'a>(&'a self, key: &'a str, value: Value) -> Reply<'a, ()>;
+    fn store_delete<'a>(&'a self, key: &'a str) -> Reply<'a, ()>;
+    fn watch(&self) -> BoxStream<'static, Value>;
+    fn counts(&self) -> BoxStream<'static, Value>;
+    fn sweep<'a>(&'a self) -> Reply<'a, ()>;
+}
+
+impl WorkflowsService for Workflows {
+    fn start<'a>(
+        &'a self,
+        workflow: &'a str,
+        input: Value,
+        options: StartOptions,
+    ) -> Reply<'a, StartResult> {
+        std::future::ready(Workflows::start(self, workflow, input, options)).boxed()
+    }
+
+    fn signal<'a>(
+        &'a self,
+        address: SignalAddress,
+        value: Value,
+        options: SignalOptions,
+    ) -> Reply<'a, SignalOutcome> {
+        std::future::ready(Workflows::signal(self, address, value, options)).boxed()
+    }
+
+    fn answer<'a>(&'a self, run_id: &'a str, name: &'a str, value: Value) -> Reply<'a, ()> {
+        std::future::ready(Workflows::answer(self, run_id, name, value)).boxed()
+    }
+
+    fn resume<'a>(&'a self, run_id: &'a str) -> Reply<'a, ()> {
+        std::future::ready(Workflows::resume(self, run_id)).boxed()
+    }
+
+    fn cancel<'a>(&'a self, run_id: &'a str, reason: Option<&'a str>) -> Reply<'a, ()> {
+        std::future::ready(Workflows::cancel(self, run_id, reason)).boxed()
+    }
+
+    fn get<'a>(&'a self, run_id: &'a str) -> Reply<'a, Value> {
+        std::future::ready(Workflows::get(self, run_id)).boxed()
+    }
+
+    fn list<'a>(&'a self, filter: Option<ListFilter>) -> Reply<'a, Vec<Value>> {
+        std::future::ready(Workflows::list(self, filter)).boxed()
+    }
+
+    fn wait_for<'a>(&'a self, run_id: &'a str, done: RunPredicate) -> Reply<'a, Value> {
+        Workflows::wait_for(self, run_id, move |run| done(run)).boxed()
+    }
+
+    fn questions<'a>(&'a self) -> Reply<'a, Vec<Value>> {
+        std::future::ready(Workflows::questions(self)).boxed()
+    }
+
+    fn unfinished<'a>(&'a self) -> BoxFuture<'a, Vec<UnfinishedRun>> {
+        std::future::ready(Workflows::unfinished(self)).boxed()
+    }
+
+    fn hooks<'a>(&'a self) -> Reply<'a, Vec<Value>> {
+        std::future::ready(Workflows::hooks(self)).boxed()
+    }
+
+    fn deliver<'a>(&'a self, delivery: Delivery) -> Reply<'a, Option<StartResult>> {
+        std::future::ready(Workflows::deliver(self, delivery)).boxed()
+    }
+
+    fn stored<'a>(&'a self, prefix: &'a str) -> Reply<'a, Vec<StoredValue>> {
+        std::future::ready(Workflows::stored(self, prefix)).boxed()
+    }
+
+    fn store_set<'a>(&'a self, key: &'a str, value: Value) -> Reply<'a, ()> {
+        std::future::ready(Workflows::store_set(self, key, value)).boxed()
+    }
+
+    fn store_delete<'a>(&'a self, key: &'a str) -> Reply<'a, ()> {
+        std::future::ready(Workflows::store_delete(self, key)).boxed()
+    }
+
+    fn watch(&self) -> BoxStream<'static, Value> {
+        Workflows::watch(self).boxed()
+    }
+
+    fn counts(&self) -> BoxStream<'static, Value> {
+        Workflows::counts(self).boxed()
+    }
+
+    fn sweep<'a>(&'a self) -> Reply<'a, ()> {
+        std::future::ready(Workflows::sweep(self)).boxed()
     }
 }
 
