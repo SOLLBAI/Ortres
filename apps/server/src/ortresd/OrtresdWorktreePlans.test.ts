@@ -81,6 +81,19 @@ it.effect("a worktree that is no task folder's gets the settings createWorktree 
   }),
 );
 
+it.effect("the thread of a pull request's worktree reaches the settings lookup", () =>
+  Effect.gen(function* () {
+    const { vcsCreateWorktreePlan, asked } = yield* handlers();
+    yield* vcsCreateWorktreePlan({
+      cwd: "/repo",
+      refName: "HEAD",
+      path: null,
+      threadId: "thread",
+    }).pipe(Effect.provideService(HostProcess.HomeDirectory, "/home/me"));
+    assert.propertyVal(asked[0], "threadId", "thread");
+  }),
+);
+
 it.effect("a task folder's worktree, or a failed plan, is left to this server", () =>
   Effect.gen(function* () {
     const { vcsCreateWorktreePlan, asked } = yield* handlers();

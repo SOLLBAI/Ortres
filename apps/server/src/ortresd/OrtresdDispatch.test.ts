@@ -10,6 +10,7 @@ import fixture from "../../../../rust/fixtures/scheduled_dispatch.json" with { t
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 
@@ -18,7 +19,16 @@ const request = {
   input: { commandId: "c", projectId: "p", title: "T", workspaceRoot: "/a" },
 };
 
+const setupRuns: Array<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput> = [];
+
 const services = Layer.mergeAll(
+  Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
+    runForThread: (input) =>
+      Effect.sync(() => {
+        setupRuns.push(input);
+        return { status: "no-script" } as const;
+      }),
+  }),
   Layer.mock(ProjectService.ProjectService)({
     create: (input) =>
       Effect.fail(
@@ -44,6 +54,13 @@ describe("OrtresdDispatch", () => {
       const registry = yield* OrtresdDispatch.OrtresdDispatch;
       yield* registry.register(yield* OrtresdDispatch.make);
       assert.deepEqual(yield* handlers.orchestrationDispatch({ op: "ready" }), { ok: null });
+
+      const setup = { threadId: "thread", projectCwd: "/a", worktreePath: "/b" };
+      assert.deepEqual(
+        yield* handlers.orchestrationDispatch({ op: "projectSetupScript", input: setup }),
+        { ok: null },
+      );
+      assert.deepEqual(setupRuns as ReadonlyArray<object>, [setup]);
 
       const refused = yield* handlers.orchestrationDispatch(request);
       assert.isTrue("error" in refused);

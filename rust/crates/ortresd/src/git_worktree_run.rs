@@ -94,6 +94,10 @@ pub trait ConfigLock: Sync {
     /// Holds the lock until `release`; `None` when it could not be taken.
     fn hold(&self) -> impl Future<Output = Option<Self::Guard>> + Send;
     fn release(&self, guard: Self::Guard) -> impl Future<Output = ()> + Send;
+    /// Whether a write must be left out when the lock is not given.
+    fn required(&self) -> bool {
+        false
+    }
 }
 
 /// No lock, for a caller that is alone with the repository.
@@ -105,6 +109,22 @@ impl ConfigLock for NoConfigLock {
         Some(())
     }
     async fn release(&self, (): ()) {}
+}
+
+/// `under_lock`, or `None` with nothing run where the lock is required and not given.
+pub(crate) async fn when_locked<L: ConfigLock, T>(
+    lock: &L,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    let guard = lock.hold().await;
+    if guard.is_none() && lock.required() {
+        return None;
+    }
+    let result = work.await;
+    if let Some(guard) = guard {
+        lock.release(guard).await;
+    }
+    Some(result)
 }
 
 /// Runs `work` under the lock when it can be taken, and without it otherwise: for the writes
@@ -408,6 +428,28 @@ fn decode_project_file(
         );
     }
     Ok(file)
+}
+
+/// Whether `create_worktree_claimed` reads the `t3.json` at `git_ref` as Node does, so that it
+/// does not hand back over it.
+pub(crate) async fn reads_project_file(git: &str, cwd: &str, git_ref: &str) -> bool {
+    let show = vec!["show".to_string(), format!("{git_ref}:t3.json")];
+    let mut run = GitRun::new("GitVcsDriver.createWorktree.readProjectFile", cwd, show);
+    run.allow_non_zero_exit = true;
+    match execute_git(git, &run).await {
+        Ok(shown) => decode_project_file(cwd, git_ref, &shown).is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// Whether the folder new worktrees go in is one this server resolves as Node does.
+pub(crate) fn plans_plain_parent(options: &CreateWorktreeOptions<'_>) -> bool {
+    match worktrees_parent(options) {
+        Ok(Some(parent)) => is_plain_root(&parent),
+        // Node refuses the setting with the same words.
+        Ok(None) => true,
+        Err(()) => false,
+    }
 }
 
 fn strip_dot_slashes(path: &str) -> &str {
@@ -1083,7 +1125,14 @@ async fn init_submodules<L: ConfigLock>(git: &str, worktree_path: &str, mode: &s
         vec!["submodule".to_string(), "init".to_string()],
     );
     // Registering submodule URLs writes the shared config; the clones that follow do not.
-    let updated = match under_lock(lock, run_git(git, &init, true)).await {
+    let Some(initialized) = when_locked(lock, run_git(git, &init, true)).await else {
+        tracing::warn!(
+            worktree_path,
+            "submodules left out: the config lock was not given"
+        );
+        return;
+    };
+    let updated = match initialized {
         Ok(_) => update_submodules(git, worktree_path, mode, &[]).await,
         Err(error) => Err(error),
     };

@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 
@@ -64,6 +65,14 @@ const Request = Schema.Union([
   Schema.Struct({ op: Schema.Literal("scheduledTaskLaunch"), input: ScheduledLaunch }),
   Schema.Struct({ op: Schema.Literal("scheduledTaskSend"), input: ScheduledSend }),
   Schema.Struct({ op: Schema.Literal("ready") }),
+  Schema.Struct({
+    op: Schema.Literal("projectSetupScript"),
+    input: Schema.Struct({
+      threadId: ThreadId,
+      projectCwd: Schema.String,
+      worktreePath: Schema.String,
+    }),
+  }),
   Schema.Struct({ op: Schema.Literal("projectCreate"), input: Schema.Struct(Project) }),
   Schema.Struct({ op: Schema.Literal("projectBootstrap"), input: Schema.Struct(Project) }),
   Schema.Struct({
@@ -135,6 +144,7 @@ export const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const launches = yield* ThreadLaunchService.ThreadLaunchService;
   const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+  const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const answer = <E extends { readonly message: string }>(run: Effect.Effect<unknown, E>) =>
     run.pipe(
       Effect.map((value): DispatchAnswer => ({ ok: value })),
@@ -155,6 +165,9 @@ export const make = Effect.gen(function* () {
     switch (request.op) {
       case "ready":
         return Effect.succeed({ ok: null });
+      // A pull request's new or moved worktree; ortresd logs a failure and goes on.
+      case "projectSetupScript":
+        return answer(setupScripts.runForThread(request.input).pipe(Effect.as(null)));
       case "projectCreate":
         return answer(
           projects.create(request.input).pipe(Effect.map((project) => ({ projectId: project.id }))),

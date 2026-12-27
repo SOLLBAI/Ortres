@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -194,12 +195,28 @@ impl SourceControlProvider for Fake {
     }
 }
 
-/// Says when it is dropped.
-struct Lease(Arc<Notify>);
+/// Says when it is dropped, and is gone once `lost`.
+struct Held {
+    released: Option<Arc<Notify>>,
+    lost: Arc<AtomicBool>,
+}
 
-impl Drop for Lease {
+impl Lease for Held {
+    fn check(&self) -> LeaseCheck {
+        let lost = Arc::clone(&self.lost);
+        Arc::new(move || Box::pin(std::future::ready(!lost.load(Ordering::SeqCst))))
+    }
+
+    fn release(self: Box<Self>) -> BoxFuture<'static, ()> {
+        Box::pin(async move { drop(self) })
+    }
+}
+
+impl Drop for Held {
     fn drop(&mut self) {
-        self.0.notify_one();
+        if let Some(released) = &self.released {
+            released.notify_one();
+        }
     }
 }
 
@@ -212,7 +229,17 @@ struct Inputs {
     told: Calls,
     busy: bool,
     released: Arc<Notify>,
-    set_up: Arc<Notify>,
+    lost: Arc<AtomicBool>,
+}
+
+impl Inputs {
+    fn lease<'a>(&self) -> BoxFuture<'a, Result<Box<dyn Lease>, Failure>> {
+        let lease: Box<dyn Lease> = Box::new(Held {
+            released: Some(Arc::clone(&self.released)),
+            lost: Arc::clone(&self.lost),
+        });
+        Box::pin(std::future::ready(Ok(lease)))
+    }
 }
 
 impl PreparePullRequestInputs for Inputs {
@@ -232,9 +259,12 @@ impl PreparePullRequestInputs for Inputs {
     fn with_checkout_lease<'a>(
         &'a self,
         _: &'a str,
-    ) -> BoxFuture<'a, Result<Box<dyn Send>, Failure>> {
-        let lease = Box::new(Lease(Arc::clone(&self.released))) as Box<dyn Send>;
-        Box::pin(std::future::ready(Ok(lease)))
+    ) -> BoxFuture<'a, Result<Box<dyn Lease>, Failure>> {
+        self.lease()
+    }
+
+    fn with_ref_writes<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Box<dyn Lease>, Failure>> {
+        self.lease()
     }
 
     fn refresh_status_upstream<'a>(&'a self, _: &'a str) -> BoxFuture<'a, ()> {
@@ -245,14 +275,14 @@ impl PreparePullRequestInputs for Inputs {
         &'a self,
         _: &'a str,
         _: Option<&'a str>,
-    ) -> BoxFuture<'a, PullRequestWorktreePlan> {
-        Box::pin(std::future::ready(PullRequestWorktreePlan {
+    ) -> BoxFuture<'a, Result<PullRequestWorktreePlan, Failure>> {
+        Box::pin(std::future::ready(Ok(PullRequestWorktreePlan {
             worktrees_directory: String::new(),
             default_worktrees_dir: self.worktrees.clone(),
             home: self.worktrees.clone(),
             submodules: None,
             fast_checkout: false,
-        }))
+        })))
     }
 
     fn run_for_thread<'a>(
@@ -263,7 +293,6 @@ impl PreparePullRequestInputs for Inputs {
     ) -> BoxFuture<'a, Result<(), String>> {
         let mut setups = self.setups.lock().unwrap();
         setups.push(format!("{thread_id} {worktree_path}"));
-        self.set_up.notify_one();
         let ran = match self.setup_fails {
             true => Err("terminal start failed".to_owned()),
             false => Ok(()),
@@ -477,12 +506,14 @@ impl Manager {
         mode: &str,
         thread_id: Option<&str>,
     ) -> Result<Value, Failure> {
-        let payload = json!({
+        let mut payload = json!({
             "cwd": repo.dir,
             "reference": number.to_string(),
             "mode": mode,
-            "threadId": thread_id,
         });
+        if let Some(thread_id) = thread_id {
+            payload["threadId"] = json!(thread_id);
+        }
         let input = PreparePullRequestThreadInput::read(&payload).unwrap();
         prepare_pull_request_thread(&self.services, input).await
     }
@@ -1541,14 +1572,25 @@ async fn a_dropped_worktree_request_still_leaves_a_whole_worktree() {
     let mut repo = Repo::new();
     let (_, pull_head, told) = existing_branch(&mut repo, "behind");
     let inputs = Inputs::default();
-    let set_up = Arc::clone(&inputs.set_up);
+    let released = Arc::clone(&inputs.released);
     let manager = Manager::with(&repo, told, inputs, "git".to_owned());
+    // Git has begun to write the worktree.
+    let begun = async {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while std::fs::read_dir(&repo.worktrees).unwrap().next().is_none() {
+            assert!(Instant::now() < deadline, "no worktree was begun");
+            tokio::task::yield_now().await;
+        }
+    };
 
     {
         let request = std::pin::pin!(manager.run_thread(&repo, 88, "worktree", Some("thread-1")));
-        assert!(futures::poll!(request).is_pending());
+        tokio::select! {
+            done = request => panic!("finished before it was dropped: {done:?}"),
+            () = begun => {}
+        }
     }
-    set_up.notified().await;
+    released.notified().await;
 
     let setup = manager.setups.lock().unwrap().join("");
     let worktree = setup.strip_prefix("thread-1 ").unwrap();
@@ -1559,6 +1601,81 @@ async fn a_dropped_worktree_request_still_leaves_a_whole_worktree() {
             .git(&["worktree", "list", "--porcelain"])
             .contains("locked")
     );
+}
+
+#[tokio::test]
+async fn a_request_dropped_before_its_first_write_changes_nothing() {
+    for mode in ["local", "worktree"] {
+        let set = local_pull_request(|head| Some(head.to_owned()), false);
+        let repo = &set.repo;
+        repo.git(&["checkout", "main"]);
+        let before = repo.git(&["for-each-ref"]);
+        let inputs = Inputs::default();
+        let released = Arc::clone(&inputs.released);
+        let told = scenario(pull_request(91, "feature/pr-safe"));
+        let manager = Manager::with(repo, told, inputs, "git".to_owned());
+
+        {
+            let request = std::pin::pin!(manager.run(repo, 91, mode));
+            assert!(futures::poll!(request).is_pending());
+        }
+        released.notified().await;
+
+        assert_eq!(repo.git(&["branch", "--show-current"]), "main", "{mode}");
+        assert_eq!(repo.git(&["for-each-ref"]), before, "{mode}");
+        assert!(manager.setups.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_lost_checkout_lease_stops_the_writes_that_follow() {
+    let set = local_pull_request(|head| Some(head.to_owned()), false);
+    let repo = &set.repo;
+    repo.git(&["checkout", "main"]);
+    let (reached, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let mut pull = pull_request(91, "feature/pr-safe");
+    pull.head_sha = Some(set.pull_head.clone());
+    let mut told = scenario(pull);
+    told.gate = Some((Arc::clone(&reached), Arc::clone(&release)));
+    let inputs = Inputs::default();
+    let lost = Arc::clone(&inputs.lost);
+    let manager = Manager::with(repo, told, inputs, "git".to_owned());
+
+    let request = manager.run(repo, 91, "local");
+    let lose = async {
+        reached.notified().await;
+        lost.store(true, Ordering::SeqCst);
+        release.notify_one();
+    };
+    let (result, ()) = tokio::join!(request, lose);
+
+    assert_eq!(
+        failure_of(result)["detail"],
+        "The server's lock on this checkout was lost."
+    );
+    // The host's checkout had run; nothing marks the branch after it.
+    let marked = run_git(
+        &repo.dir,
+        &["config", "branch.feature/pr-safe.t3-pull-request"],
+    );
+    assert!(!marked.0);
+}
+
+#[tokio::test]
+async fn a_config_lock_node_does_not_give_writes_nothing() {
+    let repo = Repo::new();
+    let definitions = Arc::new(built_in_source_control_definitions().unwrap());
+    let host = HostGit::new("git".to_owned(), definitions).locked_by(Arc::default());
+
+    let written = host
+        .write_config_value(&repo.dir, "branch.main.t3-pull-request", "x")
+        .await;
+
+    assert_eq!(
+        written.unwrap_err()["detail"],
+        "The server did not give the repository's config lock."
+    );
+    assert!(!run_git(&repo.dir, &["config", "branch.main.t3-pull-request"]).0);
 }
 
 #[test]
@@ -1577,7 +1694,12 @@ fn reads_the_input_as_node_does() {
         json!({ "cwd": "/r", "reference": "4", "mode": "other" }),
         json!({ "cwd": "/r", "reference": "  ", "mode": "local" }),
         json!({ "cwd": "/r", "reference": "4", "mode": "local", "threadId": "" }),
+        json!({ "cwd": "/r", "reference": "4", "mode": "local", "threadId": null }),
     ] {
         assert_eq!(PreparePullRequestThreadInput::read(&refused), None);
     }
 }
+
+#[cfg(unix)]
+#[path = "git_prepare_pull_request_golden_tests.rs"]
+mod golden;

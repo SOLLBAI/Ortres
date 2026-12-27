@@ -133,7 +133,14 @@ pub(crate) mod test_node {
     }
 
     pub(crate) fn start(answer: impl Fn(&str, &Value) -> Exit + Send + 'static) -> FakeNode {
-        let node = Arc::new(NodeCalls::default());
+        start_on(Arc::new(NodeCalls::default()), answer)
+    }
+
+    /// `start` on calls someone else holds, as `VcsState` does.
+    pub(crate) fn start_on(
+        node: Arc<NodeCalls>,
+        answer: impl Fn(&str, &Value) -> Exit + Send + 'static,
+    ) -> FakeNode {
         let mut requests = node.subscribe();
         let calls = Arc::clone(&node);
         let log = Arc::new(Mutex::new(Vec::new()));

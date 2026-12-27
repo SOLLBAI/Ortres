@@ -1,12 +1,12 @@
-#![allow(dead_code)]
-
 //! `git.preparePullRequestThread`: the handler of `apps/server/src/ws.ts`, `ensureGit` and the
 //! checkout lease of `GitWorkflowService.ts`, and `preparePullRequestThread` of `GitManager.ts`.
-//! It makes branches and worktrees in the user's repository, so no route reaches it yet.
+//! It makes branches and worktrees in the user's repository: whatever must be left to Node is
+//! left to it before the first write.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Arc, LazyLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use futures::future::BoxFuture;
@@ -21,13 +21,14 @@ use crate::forge::source_control_core::server_source_control_rate_limit::interac
 use crate::forge::source_control_core::shared_definition::http_url::SourceControlDefinitionRegistry;
 use crate::forge::source_control_github::server_git_hub_repository_resolution::is_ssh_remote_url;
 use crate::git_command_error::{context_error, exit_error};
-use crate::git_execute::GitRun;
+use crate::git_execute::{GitFailure, GitRun};
 use crate::git_resolve_pull_request::{
     normalize_pull_request_reference, provider_failure, to_resolved_pull_request,
     unresolved_repository,
 };
 use crate::git_worktree_run::{
-    CreateWorktreeInput, CreateWorktreeOptions, create_worktree_claimed,
+    CreateWorktreeInput, CreateWorktreeOptions, create_worktree_claimed, plans_plain_parent,
+    reads_project_file,
 };
 use crate::list_refs::{has_project_vcs_config, trim_ascii};
 use crate::methods::{HandBack, hand_back_because};
@@ -38,14 +39,41 @@ use crate::server_source_control_provider::{
     ChangeRequest, CheckoutChangeRequestInput, GetChangeRequestInput, GetRepositoryCloneUrlsInput,
     SourceControlProviderError,
 };
-use crate::source_control::server_source_control_host::git::HostGit;
+use crate::source_control::server_source_control_host::git::{
+    HostGit, LeaseCheck, checkout_still_held, under_checkout,
+};
 use crate::source_control::source_control_provider_registry::SourceControlProviderRegistry;
 use crate::vcs_driver_registry::VcsDriverRegistry;
+use crate::vcs_write::WorktreePlan;
 use crate::workspace::workspace_lease::outlive;
 
 const OPERATION: &str = "preparePullRequestThread";
 const WORKFLOW_OPERATION: &str = "GitWorkflowService.preparePullRequestThread";
 const CHECKED_OUT_HERE: &str = "This PR branch is already checked out in the main repo. Use Local, or switch the main repo off that branch before creating a worktree thread.";
+
+const LEFT: &str = "The request was interrupted before anything was changed.";
+const NOT_AFTER_WRITES: &str = "The worktree could not be prepared. Try again.";
+const LEASE_LOST: &str = "The server's lock on this checkout was lost.";
+
+/// One request at a time for a pull request's worktree: a retry would otherwise be handed the
+/// worktree the first request is still filling.
+static WORKTREE_TURNS: LazyLock<Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>> =
+    LazyLock::new(Mutex::default);
+
+async fn worktree_turn(key: String) -> tokio::sync::OwnedMutexGuard<()> {
+    let turn = {
+        let mut turns = WORKTREE_TURNS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        turns.retain(|_, turn| turn.strong_count() > 0);
+        turns.get(&key).and_then(Weak::upgrade).unwrap_or_else(|| {
+            let turn = Arc::default();
+            turns.insert(key, Arc::downgrade(&turn));
+            turn
+        })
+    };
+    turn.lock_owned().await
+}
 
 static HEAD_SHA: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new("(?i)^[0-9a-f]{7,64}$").ok());
@@ -75,7 +103,7 @@ impl PreparePullRequestThreadInput {
                 _ => return None,
             },
             thread_id: match payload.get("threadId") {
-                None | Some(Value::Null) => None,
+                None => None,
                 Some(value) => Some(trimmed(value)?),
             },
         })
@@ -83,38 +111,46 @@ impl PreparePullRequestThreadInput {
 }
 
 /// `worktreeCreationOptions`, with the folders `createWorktree` of the driver knows itself.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct PullRequestWorktreePlan {
-    pub worktrees_directory: String,
-    pub default_worktrees_dir: String,
-    pub home: String,
-    pub submodules: Option<String>,
-    pub fast_checkout: bool,
+pub type PullRequestWorktreePlan = WorktreePlan;
+
+/// A lease of Node's; dropping it gives it back too.
+pub trait Lease: Send {
+    fn check(&self) -> LeaseCheck;
+    fn release(self: Box<Self>) -> BoxFuture<'static, ()>;
 }
 
 /// What Node still owns around this method.
 pub trait PreparePullRequestInputs: Send + Sync {
-    /// `assertCheckoutIdle` of `sharedCheckoutGuard.ts`.
+    /// `assertCheckoutIdle` of `sharedCheckoutGuard.ts`; a hand-back where it does not pass.
     fn assert_checkout_idle<'a>(
         &'a self,
         operation: &'a str,
         cwd: &'a str,
     ) -> BoxFuture<'a, Result<(), Failure>>;
 
-    /// `withCheckoutLease` on the root of `cwd`'s repository; dropping the answer gives it up.
+    /// `withCheckoutLease` on the root of `cwd`'s repository.
     fn with_checkout_lease<'a>(
         &'a self,
         cwd: &'a str,
-    ) -> BoxFuture<'a, Result<Box<dyn Send>, Failure>>;
+    ) -> BoxFuture<'a, Result<Box<dyn Lease>, Failure>>;
+
+    /// No lock: its give-back makes Node forget what it knows of the repository's refs, as
+    /// `withListRefsInvalidation` does after each of Node's writes.
+    fn with_ref_writes<'a>(
+        &'a self,
+        cwd: &'a str,
+    ) -> BoxFuture<'a, Result<Box<dyn Lease>, Failure>>;
 
     /// `refreshStatusUpstream` of `statusDetails`; its failures are only logged.
     fn refresh_status_upstream<'a>(&'a self, cwd: &'a str) -> BoxFuture<'a, ()>;
 
+    /// Asked before anything is written; a hand-back where Node cannot say, or where it could not
+    /// run the thread's setup script.
     fn worktree_creation_options<'a>(
         &'a self,
         cwd: &'a str,
         thread_id: Option<&'a str>,
-    ) -> BoxFuture<'a, PullRequestWorktreePlan>;
+    ) -> BoxFuture<'a, Result<PullRequestWorktreePlan, Failure>>;
 
     /// `ProjectSetupScriptRunner.runForThread`, its failure as text.
     fn run_for_thread<'a>(
@@ -289,11 +325,21 @@ struct Request {
     local_branch: String,
     /// Read for a worktree only.
     plan: PullRequestWorktreePlan,
+    /// The caller went away.
+    left: Arc<AtomicBool>,
 }
 
 impl Request {
     fn git(&self) -> &HostGit {
         &self.services.git
+    }
+
+    /// Asked right before the first write: a caller who left by then gets none.
+    fn still_wanted(&self) -> Result<(), Failure> {
+        if self.left.load(Ordering::SeqCst) {
+            return Err(Fault::Git(manager_error(OPERATION, &self.input.cwd, LEFT)).into());
+        }
+        Ok(())
     }
 
     async fn read_remote_url(&self, cwd: &str, remote: &str) -> Result<Option<String>, Value> {
@@ -588,6 +634,11 @@ impl Request {
         let cwd = self.input.cwd.as_str();
         self.ensure_no_tracked_changes().await.map_err(Fault::Git)?;
         let provider = (self.services.providers.resolve(cwd).await).map_err(Fault::from)?;
+        self.still_wanted()?;
+        // The host's CLI writes outside `HostGit`.
+        if !checkout_still_held().await {
+            return Err(Fault::Git(manager_error(OPERATION, cwd, LEASE_LOST)).into());
+        }
         provider
             .checkout_change_request(CheckoutChangeRequestInput {
                 cwd: cwd.to_owned(),
@@ -706,7 +757,12 @@ impl Request {
         Ok(prepared(on_target))
     }
 
-    async fn find_local_head_branch(&self, root: &str) -> Result<Option<LocalRef>, Failure> {
+    /// `wrote`: the request can no longer be handed to Node.
+    async fn find_local_head_branch(
+        &self,
+        root: &str,
+        wrote: bool,
+    ) -> Result<Option<LocalRef>, Failure> {
         let mut names = vec![self.local_branch.as_str()];
         if self.pull_request.head_ref_name != self.local_branch {
             names.push(&self.pull_request.head_ref_name);
@@ -721,7 +777,10 @@ impl Request {
                 }
                 let listed = crate::list_refs::answer(self.git().executable(), &payload).await;
                 let Some(Ok(listed)) = listed else {
-                    return Err(hand_back_because(HandBack::Unsupported));
+                    return Err(match wrote {
+                        true => self.not_prepared(),
+                        false => hand_back_because(HandBack::Unsupported),
+                    });
                 };
                 for branch in listed["refs"].as_array().into_iter().flatten() {
                     if branch["name"] != name {
@@ -746,6 +805,10 @@ impl Request {
         Ok(None)
     }
 
+    fn not_prepared(&self) -> Failure {
+        Fault::Git(manager_error(OPERATION, &self.input.cwd, NOT_AFTER_WRITES)).into()
+    }
+
     /// The found branch's checkout: reused elsewhere, refused in the main repository.
     async fn answer_for_checkout(
         &self,
@@ -765,7 +828,12 @@ impl Request {
         self.reuse_worktree(path.clone(), name).await.map(Some)
     }
 
-    async fn create_worktree<C, F>(&self, claim: Option<C>) -> Result<(String, String), Failure>
+    /// `wrote`: the request can no longer be handed to Node.
+    async fn create_worktree<C, F>(
+        &self,
+        claim: Option<C>,
+        wrote: bool,
+    ) -> Result<(String, String), Failure>
     where
         C: FnOnce(String) -> F + Send,
         F: Future<Output = ()> + Send,
@@ -779,19 +847,15 @@ impl Request {
             base_ref_name: None,
             path: None,
         };
-        let options = CreateWorktreeOptions {
-            worktrees_directory: &plan.worktrees_directory,
-            default_worktrees_dir: &plan.default_worktrees_dir,
-            home: &plan.home,
-            submodules: plan.submodules.as_deref(),
-            fast_checkout: plan.fast_checkout,
-            on_checked_out: None,
-        };
+        let options = worktree_options(plan);
         let lock = self.git().config_lock(cwd);
         let created =
             create_worktree_claimed(self.git().executable(), input, options, &lock, claim)
                 .await
-                .map_err(crate::vcs_write::failure)?;
+                .map_err(|cause| match (cause, wrote) {
+                    (GitFailure::HandBack, true) => self.not_prepared(),
+                    (cause, _) => crate::vcs_write::failure(cause),
+                })?;
         let text = |key: &str| {
             created["worktree"][key]
                 .as_str()
@@ -900,11 +964,43 @@ impl Request {
             .collect())
     }
 
+    /// Hands back, before any branch is written, a head whose `t3.json` only Node reads. A head
+    /// that cannot be fetched by its ref is not looked at.
+    async fn ensure_project_file_readable(
+        &self,
+        existing: Option<&LocalRef>,
+    ) -> Result<(), Failure> {
+        let cwd = self.input.cwd.as_str();
+        let git_ref = match existing {
+            // A checkout there is reused, so no worktree is made.
+            Some(LocalRef {
+                worktree_path: Some(_),
+                ..
+            }) => return Ok(()),
+            Some(branch) => format!("refs/heads/{}", branch.name),
+            None => {
+                let Ok(head) = self.change_request_head_ref(cwd).await else {
+                    return Ok(());
+                };
+                match self.git().fetch_ref_commit(cwd, &head).await {
+                    Ok(commit) => commit,
+                    Err(_) => return Ok(()),
+                }
+            }
+        };
+        match reads_project_file(self.git().executable(), cwd, &git_ref).await {
+            true => Ok(()),
+            false => Err(hand_back_because(HandBack::Unsupported)),
+        }
+    }
+
     async fn worktree_checkout(mut self, root: &str) -> Result<Prepared, Failure> {
         let local_branches = self.local_branches().await.map_err(Fault::Git)?;
         self.local_branch = worktree_local_branch_name(&self.pull_request, &local_branches);
 
-        let existing = self.find_local_head_branch(root).await?;
+        let existing = self.find_local_head_branch(root, false).await?;
+        self.still_wanted()?;
+        self.ensure_project_file_readable(existing.as_ref()).await?;
         if let Some(prepared) = self.answer_for_checkout(existing.as_ref(), root).await? {
             return Ok(prepared);
         }
@@ -922,7 +1018,7 @@ impl Request {
                     tracing::warn!(%cause, "the new worktree's refresh stopped");
                 }
             };
-            let (path, branch) = self.create_worktree(Some(claim)).await?;
+            let (path, branch) = self.create_worktree(Some(claim), false).await?;
             self.run_setup_script(&path).await;
             return Ok(Prepared {
                 branch,
@@ -932,12 +1028,12 @@ impl Request {
         }
 
         self.materialize().await?;
-        let fetched = self.find_local_head_branch(root).await?;
+        let fetched = self.find_local_head_branch(root, true).await?;
         if let Some(prepared) = self.answer_for_checkout(fetched.as_ref(), root).await? {
             return Ok(prepared);
         }
         let unclaimed = None::<fn(String) -> std::future::Ready<()>>;
-        let (path, branch) = self.create_worktree(unclaimed).await?;
+        let (path, branch) = self.create_worktree(unclaimed, true).await?;
         self.configure_worktree_upstream(&path)
             .await
             .map_err(Fault::Git)?;
@@ -950,10 +1046,22 @@ impl Request {
     }
 }
 
+fn worktree_options(plan: &PullRequestWorktreePlan) -> CreateWorktreeOptions<'_> {
+    CreateWorktreeOptions {
+        worktrees_directory: &plan.worktrees_directory,
+        default_worktrees_dir: &plan.default_worktrees_dir,
+        home: &plan.home,
+        submodules: plan.submodules.as_deref(),
+        fast_checkout: plan.fast_checkout,
+        on_checked_out: None,
+    }
+}
+
 /// `GitManager.preparePullRequestThread`.
 async fn prepare(
     services: &PreparePullRequestServices,
     input: PreparePullRequestThreadInput,
+    left: Arc<AtomicBool>,
 ) -> Result<Value, Failure> {
     let cwd = input.cwd.clone();
     let _invalidate = Invalidate {
@@ -972,9 +1080,10 @@ async fn prepare(
         plan = services
             .inputs
             .worktree_creation_options(&cwd, input.thread_id.as_deref())
-            .await;
+            .await?;
         if !ortres_fs::read_file::is_plain_root(&cwd)
             || has_project_vcs_config(&cwd)
+            || !plans_plain_parent(&worktree_options(&plan))
             || (plan.fast_checkout && cfg!(target_os = "macos"))
         {
             return Err(hand_back_because(HandBack::Unsupported));
@@ -997,10 +1106,12 @@ async fn prepare(
         pull_request,
         local_branch: String::new(),
         plan,
+        left,
     };
     let prepared = if request.input.local {
         request.local_checkout().await?
     } else {
+        let _turn = worktree_turn(format!("{root}\n{}", request.pull_request.number)).await;
         request.worktree_checkout(&root).await?
     };
     let key = format!("branch.{}.t3-pull-request", prepared.branch);
@@ -1019,15 +1130,26 @@ async fn prepare(
     }))
 }
 
+/// Sets its flag when the request is dropped.
+struct Leaving(Arc<AtomicBool>);
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 /// `git.preparePullRequestThread`.
 pub async fn prepare_pull_request_thread(
     services: &PreparePullRequestServices,
     input: PreparePullRequestThreadInput,
 ) -> Result<Value, Failure> {
     let services = services.clone();
-    // A caller who goes away does not stop it: Git or a host's CLI killed half way leaves a
-    // locked worktree, an index.lock or a half-written tree, and frees the lease too early.
-    outlive(async move { run(&services, input).await })
+    let left = Arc::new(AtomicBool::new(false));
+    let _leaving = Leaving(Arc::clone(&left));
+    // A caller who goes away does not stop it once it writes: Git or a host's CLI killed half way
+    // leaves a locked worktree, an index.lock or a half-written tree, and frees the lease early.
+    outlive(async move { run(&services, input, left).await })
         .await
         .unwrap_or_else(|error| {
             let message = error.to_string();
@@ -1038,7 +1160,12 @@ pub async fn prepare_pull_request_thread(
 async fn run(
     services: &PreparePullRequestServices,
     input: PreparePullRequestThreadInput,
+    left: Arc<AtomicBool>,
 ) -> Result<Value, Failure> {
+    // Git runs here without an inherited config, where Node's still has it.
+    if std::env::vars_os().any(|(key, _)| key.eq_ignore_ascii_case("GIT_CONFIG_COUNT")) {
+        return Err(hand_back_because(HandBack::Unsupported));
+    }
     let cwd = input.cwd.clone();
     if input.local {
         services
@@ -1060,11 +1187,19 @@ async fn run(
             }
             other => other,
         })?;
-    let _lease = match input.local {
-        true => Some(services.inputs.with_checkout_lease(&cwd).await?),
-        false => None,
+    let local = input.local;
+    let lease = match local {
+        true => services.inputs.with_checkout_lease(&cwd).await?,
+        false => services.inputs.with_ref_writes(&cwd).await?,
     };
-    let result = interactively(Box::pin(prepare(services, input))).await?;
+    let held = lease.check();
+    let work = interactively(Box::pin(prepare(services, input, left)));
+    let result = match local {
+        true => under_checkout(held, work).await,
+        false => work.await,
+    };
+    lease.release().await;
+    let result = result?;
     services.inputs.refresh_git_status(&cwd).await;
     Ok(result)
 }

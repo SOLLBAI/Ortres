@@ -267,7 +267,6 @@ impl WriteLease {
     }
 
     /// Renews at once; whether Node still had the lease.
-    #[cfg(test)]
     pub async fn renews(&self) -> bool {
         renew_once(&self.node, &self.id, &self.held).await == Ok(Value::Bool(true))
     }
@@ -282,6 +281,16 @@ impl WriteLease {
     pub fn still_held(&self) -> crate::shared_file_turn::StillHeld {
         let held = Arc::clone(&self.held);
         Arc::new(move || held.is_held())
+    }
+
+    /// `renews`, for work that outlives a borrow.
+    pub fn check(&self) -> crate::source_control::server_source_control_host::git::LeaseCheck {
+        let (node, id) = (Arc::clone(&self.node), self.id.clone());
+        let held = Arc::clone(&self.held);
+        Arc::new(move || {
+            let (node, id, held) = (Arc::clone(&node), id.clone(), Arc::clone(&held));
+            Box::pin(async move { renew_once(&node, &id, &held).await == Ok(Value::Bool(true)) })
+        })
     }
 
     /// Node drops its ref caches, then the lock is released.
@@ -484,16 +493,17 @@ impl ConfigLock for LeasedConfigLock<'_> {
 }
 
 /// `CreateWorktreeOptions` as `GitManager.createWorktree` fills them, from Node's plan.
-struct WorktreePlan {
-    worktrees_directory: String,
-    default_worktrees_dir: String,
-    home: String,
-    submodules: Option<String>,
-    fast_checkout: bool,
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct WorktreePlan {
+    pub(crate) worktrees_directory: String,
+    pub(crate) default_worktrees_dir: String,
+    pub(crate) home: String,
+    pub(crate) submodules: Option<String>,
+    pub(crate) fast_checkout: bool,
 }
 
 impl WorktreePlan {
-    fn parse(plan: &Value) -> Option<Self> {
+    pub(crate) fn parse(plan: &Value) -> Option<Self> {
         let text = |key: &str| plan.get(key).and_then(Value::as_str).map(str::to_string);
         Some(Self {
             worktrees_directory: text("worktreesDirectory")?,
