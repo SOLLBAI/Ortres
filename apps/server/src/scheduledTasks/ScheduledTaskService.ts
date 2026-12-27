@@ -2690,7 +2690,7 @@ export const layer = Layer.effect(
         yield* recoverInterruptedRuns;
         yield* scheduler.register("scheduled-tasks", runDueTasks());
         yield* scheduler.register("webhook-coalescing", dispatchPending());
-      }),
+      }).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
     );
 
     return ScheduledTaskService.of({

@@ -30,12 +30,12 @@ const run = Effect.fn("run")(function* (ortresdOwns: boolean) {
         ),
       );
       return ScheduledTaskService.ScheduledTaskService.of({
-        delete: (input) =>
+        delete: (input: { readonly id: typeof id }) =>
           Effect.sync(() => {
             calls.push("delete here");
             return { id: input.id };
           }),
-      } as ScheduledTaskService.ScheduledTaskService["Service"]);
+      } as unknown as ScheduledTaskService.ScheduledTaskService["Service"]);
     }),
   );
   const client = yield* RpcTest.makeClient(OrtresdInternal.OrtresdInternalRpcs, {
@@ -65,7 +65,9 @@ const run = Effect.fn("run")(function* (ortresdOwns: boolean) {
           Layer.mergeAll(
             Layer.succeed(OrtresdInternal.OrtresdInternal, client),
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/unused",
+            }),
             Layer.mock(SecretRequests.SecretRequests)({}),
             ManagedPolicy.layerTest(),
           ),
