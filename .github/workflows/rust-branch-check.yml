@@ -4,6 +4,7 @@ name: Rust branch check
 # has to build ortresd on their own machine. Started by hand:
 #   gh workflow run rust-branch-check.yml --ref <branch>                   the whole workspace
 #   gh workflow run rust-branch-check.yml --ref <branch> -f package=<crate>  one crate, much sooner
+# With -f os=windows-latest it runs the tests on Windows instead of Linux, without lint.
 # A pull request still needs every job of rust-workspace.yml.
 
 on:
@@ -13,26 +14,31 @@ on:
         description: Crate to check. Empty checks the whole workspace.
         type: string
         default: ""
+      os:
+        description: Machine to test on. Only Linux lints.
+        type: choice
+        options: [ubuntu-24.04, windows-latest]
+        default: ubuntu-24.04
 
 permissions:
   contents: read
 
 concurrency:
-  group: rust-branch-check-${{ github.ref }}
+  group: rust-branch-check-${{ github.ref }}-${{ inputs.os }}
   cancel-in-progress: true
 
 jobs:
   # rust-cache puts the job's id in its key: this one shares the caches that main saves, the one of
   # ortresd's tests under a key of its own.
   rust-workspace:
-    name: Rust branch check (${{ matrix.check }})
-    runs-on: ubuntu-24.04
+    name: Rust branch check (${{ matrix.check }}, ${{ inputs.os }})
+    runs-on: ${{ inputs.os }}
     timeout-minutes: 45
     # A lint does not hide what the tests say, and neither waits for the other.
     strategy:
       fail-fast: false
       matrix:
-        check: [lint, test]
+        check: ${{ fromJSON(inputs.os == 'windows-latest' && '["test"]' || '["lint", "test"]') }}
     env:
       PACKAGE: ${{ inputs.package }}
     steps:
@@ -83,6 +89,10 @@ jobs:
       - name: Test
         if: ${{ !cancelled() && matrix.check == 'test' }}
         working-directory: rust
+        shell: bash
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
         run: |
           if [ -n "$PACKAGE" ]; then
             cargo test --locked -p "$PACKAGE" --no-fail-fast
