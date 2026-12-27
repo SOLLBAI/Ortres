@@ -20,9 +20,7 @@ use super::files::{Removed, clean_files};
 use super::inputs::StorageCleanupInputs;
 use super::leftovers::{leftovers_path, retry_leftovers};
 use super::measure::OnReadDirectory;
-use super::records::{
-    clean_checkpoint_refs, clean_deleted_thread_harness_state, purge_deleted_thread_content,
-};
+use super::records::clean_checkpoint_refs;
 use super::{
     CleanupError, Counts, Kind, Outcome, REPORT_ENTRY_LIMIT, Report, ReportEntry, Trigger,
     any_worktree_policy, inside, path_key, same_project_worktree_policies,
@@ -219,10 +217,7 @@ impl Cleanup {
             waiting.swept_deletions = deletions_at_start;
         }
         // The sweep retries this after a failed effect or a delete before a restart.
-        if let Err(error) = Box::pin(clean_deleted_thread_harness_state(&self.sql, inputs)).await {
-            tracing::warn!(%error, "deleted thread harness cleanup failed");
-        }
-        if let Err(error) = Box::pin(purge_deleted_thread_content(&self.sql)).await {
+        if let Err(error) = inputs.clean_thread_records().await {
             tracing::warn!(%error, "deleted thread content purge failed");
         }
         for kind in [Kind::BrowserArtifacts, Kind::Logs] {
@@ -260,7 +255,7 @@ impl Cleanup {
     }
 }
 
-type Completion = Option<oneshot::Sender<Result<Report, CleanupError>>>;
+type Completion = Option<(Trigger, oneshot::Sender<Result<Report, CleanupError>>)>;
 
 /// What [`StorageCleanup::start`] listens to.
 pub struct StartSources {
@@ -302,6 +297,17 @@ impl StorageCleanup {
         config: CleanupConfig,
         clock: Clock,
     ) -> Arc<Self> {
+        Self::with_reports(inputs, sql, config, clock, watch::Sender::new(None))
+    }
+
+    /// [`Self::new`], with reports that can be followed before there is an instance.
+    pub fn with_reports(
+        inputs: Arc<dyn StorageCleanupInputs>,
+        sql: SqlClient,
+        config: CleanupConfig,
+        clock: Clock,
+        reports: watch::Sender<Option<Report>>,
+    ) -> Arc<Self> {
         let cleanup = Arc::new(Cleanup {
             inputs,
             sql,
@@ -317,7 +323,6 @@ impl StorageCleanup {
             }),
             on_read_directory: Mutex::default(),
         });
-        let reports = watch::Sender::new(None);
         let automatic_sweep_queued = Arc::new(AtomicBool::new(false));
         let worker = {
             let cleanup = Arc::clone(&cleanup);
@@ -328,11 +333,12 @@ impl StorageCleanup {
                 let reports = reports.clone();
                 let queued = Arc::clone(&queued);
                 async move {
-                    let trigger = if completion.is_none() {
-                        queued.store(false, Ordering::SeqCst);
-                        Trigger::Automatic
-                    } else {
-                        Trigger::Manual
+                    let trigger = match &completion {
+                        None => {
+                            queued.store(false, Ordering::SeqCst);
+                            Trigger::Automatic
+                        }
+                        Some((trigger, _)) => *trigger,
                     };
                     let swept = Box::pin(cleanup.sweep(trigger)).await;
                     if let Ok(report) = &swept {
@@ -340,7 +346,7 @@ impl StorageCleanup {
                     }
                     match completion {
                         // The caller may have gone; the sweep ran all the same.
-                        Some(completion) => drop(completion.send(swept)),
+                        Some((_, completion)) => drop(completion.send(swept)),
                         None => {
                             if let Err(error) = swept {
                                 tracing::warn!(%error, "storage cleanup failed");
@@ -362,10 +368,24 @@ impl StorageCleanup {
 
     /// `runNow`. Dropping it leaves the sweep running.
     pub async fn run_now(&self) -> Result<Report, CleanupError> {
+        self.run(Trigger::Manual).await
+    }
+
+    /// One sweep after those already queued. Dropping it leaves the sweep running.
+    pub async fn run(&self, trigger: Trigger) -> Result<Report, CleanupError> {
         let (completion, done) = oneshot::channel();
-        self.worker.enqueue(Some(completion));
+        self.worker.enqueue(Some((trigger, completion)));
         done.await
             .unwrap_or_else(|_| Err(CleanupError::Failed("storage cleanup stopped".to_owned())))
+    }
+
+    /// Whether a deleted thread's worktree waits for a session to stop, and those kept.
+    pub fn waiting(&self) -> (bool, Vec<String>) {
+        let waiting = locked(&self.cleanup.waiting);
+        (
+            waiting.deleted_worktree_waits,
+            waiting.kept_deleted_worktrees.clone(),
+        )
     }
 
     /// `latestReport`.

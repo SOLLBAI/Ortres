@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! `server.getStorageCleanupReport` of `apps/server/src/ws.ts`: `StorageCleanup.reports`, the last
 //! sweep's report and then every one that is set.
 
@@ -10,14 +8,13 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::storage_cleanup::Report;
-use crate::storage_cleanup::service::StorageCleanup;
 
 pub fn is_valid_input(payload: &Value) -> bool {
     payload.is_object()
 }
 
-pub fn subscribe(cleanup: &StorageCleanup) -> ChunkStream {
-    changes(cleanup.reports())
+pub fn subscribe() -> ChunkStream {
+    changes(crate::storage_cleanup::live::reports())
 }
 
 /// `StorageCleanupReport` as Node sends it: `bytesFreed` comes last, as in the schema.

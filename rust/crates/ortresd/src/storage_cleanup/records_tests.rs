@@ -12,7 +12,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::git_execute::{GitFailure, GitResult, execute_git};
 use crate::storage_cleanup::BranchPullRequest;
-use crate::storage_cleanup::inputs::{Answer, CleanupProject};
+use crate::storage_cleanup::inputs::{Answer, CleanupLease, CleanupProject};
 use crate::storage_cleanup::testkit::{AT, database, execute, insert};
 use crate::workspace::task_folders::{RemoveTaskFolder, TaskFolderRemoval};
 use crate::workspace::workspace_folders::TaskFolder;
@@ -27,6 +27,12 @@ fn unused<'a, T: Send + 'a>() -> Answer<'a, T> {
 }
 
 impl StorageCleanupInputs for Fake {
+    fn workspace_lease<'a>(&'a self, _path: &'a str) -> Answer<'a, Box<dyn CleanupLease>> {
+        unused()
+    }
+    fn clean_thread_records(&self) -> Answer<'_, ()> {
+        unused()
+    }
     fn get_settings(&self) -> Answer<'_, ServerSettings> {
         unused()
     }
@@ -113,6 +119,7 @@ impl StorageCleanupInputs for Fake {
         _repository: &'a str,
         _worktree_path: &'a str,
         _force: bool,
+        _lease: &'a dyn CleanupLease,
     ) -> Answer<'a, ()> {
         unused()
     }
