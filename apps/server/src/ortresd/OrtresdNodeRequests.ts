@@ -24,6 +24,7 @@ import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as OrtresdAcpRegistry from "./OrtresdAcpRegistry.ts";
 import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
+import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 import * as OrtresdGitHubAppTokens from "./OrtresdGitHubAppTokens.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
@@ -45,13 +46,14 @@ export type NodeRequestHandlers = Readonly<
 const CONCURRENCY = 8;
 /** Past ortresd's own 35 s wait, so a stuck request cannot hold a slot for good. */
 const HANDLER_TIMEOUT = Duration.seconds(40);
-/** No deadline: killing git mid-checkout would strand a half-updated tree. */
+/**
+ * No deadline: killing git mid-checkout would strand a half-updated tree, and a command cut off
+ * here would leave ortresd not knowing whether it happened.
+ */
 const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "autoPull",
   "terminalRestoreWorktree",
-  // A launch prepares worktrees.
-  "scheduledTaskLaunch",
-  "scheduledTaskSend",
+  "orchestrationDispatch",
 ]);
 /**
  * Answered beside the slots. Requests that wait for a lock may fill all of them, and the holder
@@ -67,10 +69,11 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   // They wait for nothing, and a user is waiting for them to stop a server.
   "previewServerState",
   "previewCommandStop",
-  // A launch can wait on ortresd, which asks back for slots.
+  // A command can wait on ortresd, which asks back for slots: a due task's launch prepares
+  // its worktree.
+  "orchestrationDispatch",
+  // ortresd asks it before every tick.
   "scheduledTaskReady",
-  "scheduledTaskLaunch",
-  "scheduledTaskSend",
 ]);
 const RETRY_BASE = Duration.seconds(1);
 const RETRY_MAX = Duration.seconds(30);
@@ -299,6 +302,7 @@ export const layer = Layer.effectDiscard(
     OrtresdLocalEngines.makeHandlers,
     OrtresdPortDiscovery.makeHandlers,
     OrtresdDevices.makeHandlers,
+    OrtresdDispatch.makeHandlers,
     OrtresdTerminals.makeHandlers,
     OrtresdScheduledTasks.makeHandlers,
   ]).pipe(

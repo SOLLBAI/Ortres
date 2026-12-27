@@ -1,18 +1,4 @@
-import {
-  CommandId,
-  MessageId,
-  ModelSelection,
-  OrchestrationV2Actor,
-  OrchestrationV2CreationSource,
-  ProjectId,
-  ProviderInteractionMode,
-  RuntimeMode,
-  ScheduledTask,
-  ScheduledTaskError,
-  ScheduledTaskId,
-  SecretRef,
-  ThreadId,
-} from "@ortres/contracts";
+import { ProjectId, ScheduledTaskError, ScheduledTaskId, SecretRef } from "@ortres/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -25,7 +11,6 @@ import * as Stream from "effect/Stream";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -37,7 +22,8 @@ import { wireInput } from "./OrtresdTables.ts";
 /**
  * When ortresd started this server it is the one scheduler and the one writer of the scheduled
  * task tables. This server keeps the reads and the webhook route, sends every change there, and
- * does for ortresd what needs threads, projects and secrets.
+ * does for ortresd what needs projects and secrets. A due task's thread is launched by
+ * `OrtresdDispatch.ts`.
  */
 
 type Handlers = Readonly<Record<string, (payload: unknown) => Effect.Effect<unknown>>>;
@@ -50,8 +36,6 @@ const Collaborators = Context.Reference<{ handlers: Handlers | null }>(
 
 const REQUESTS = [
   "scheduledTaskReady",
-  "scheduledTaskLaunch",
-  "scheduledTaskSend",
   "scheduledTaskProjectFolder",
   "scheduledTaskConsumeSecret",
   "scheduledTaskWebhookOrigin",
@@ -73,37 +57,6 @@ export const makeHandlers = Effect.gen(function* () {
   ) as Handlers;
 });
 
-const decodeLaunch = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    commandId: CommandId,
-    projectId: ProjectId,
-    title: Schema.String,
-    modelSelection: ModelSelection,
-    runtimeMode: RuntimeMode,
-    interactionMode: ProviderInteractionMode,
-    workspaceStrategy: ScheduledTask.fields.workspaceStrategy,
-    initialMessage: Schema.Struct({
-      messageId: MessageId,
-      scheduledTaskId: ScheduledTaskId,
-      text: Schema.String,
-    }),
-    createdBy: OrchestrationV2Actor,
-    creationSource: OrchestrationV2CreationSource,
-  }),
-);
-const decodeSend = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    projectId: ProjectId,
-    commandId: CommandId,
-    threadId: ThreadId,
-    messageId: MessageId,
-    scheduledTaskId: ScheduledTaskId,
-    text: Schema.String,
-    freshContext: Schema.optionalKey(Schema.Boolean),
-    createdBy: OrchestrationV2Actor,
-    creationSource: OrchestrationV2CreationSource,
-  }),
-);
 const decodeProject = Schema.decodeUnknownEffect(Schema.Struct({ projectId: ProjectId }));
 const decodeSecret = Schema.decodeUnknownEffect(
   Schema.Struct({ ref: SecretRef, projectId: ProjectId }),
@@ -111,40 +64,11 @@ const decodeSecret = Schema.decodeUnknownEffect(
 
 const makeCollaboratorHandlers = Effect.gen(function* () {
   const launches = yield* ThreadLaunchService.ThreadLaunchService;
-  const threads = yield* ThreadManagementService.ThreadManagementService;
   const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const secrets = yield* SecretRequests.SecretRequests;
   const webhookOrigin = yield* ScheduledTaskService.ScheduledTaskWebhookOrigin;
   return {
     scheduledTaskReady: () => Effect.succeed(true),
-    scheduledTaskLaunch: (payload) =>
-      decodeLaunch(payload).pipe(
-        Effect.flatMap((input) =>
-          launches.launch({
-            ...input,
-            initialMessage: { ...input.initialMessage, attachments: [] },
-          }),
-        ),
-        Effect.map((launched) => ({ threadId: launched.threadId })),
-        Effect.catchCause((cause) =>
-          Effect.succeed({ error: ScheduledTaskService.dispatchErrorMessage(cause) }),
-        ),
-      ),
-    scheduledTaskSend: (payload) =>
-      decodeSend(payload).pipe(
-        Effect.flatMap((input) =>
-          threads.sendToThread({ ...input, attachments: [], mode: "queue" }),
-        ),
-        Effect.as({}),
-        Effect.catchCause((cause) =>
-          Effect.succeed({
-            error: ScheduledTaskService.dispatchErrorMessage(cause),
-            notFound:
-              (Cause.squash(cause) as { readonly _tag?: unknown } | null)?._tag ===
-              "ThreadManagementThreadNotFoundError",
-          }),
-        ),
-      ),
     scheduledTaskProjectFolder: (payload) =>
       decodeProject(payload).pipe(
         Effect.orDie,

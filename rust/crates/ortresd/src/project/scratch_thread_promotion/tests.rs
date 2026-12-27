@@ -17,6 +17,7 @@ use super::super::project_service::ProjectCreateInput;
 use super::super::project_service::test_fixture::{Fixture, native, temp_directory};
 use super::*;
 use crate::git_execute::{GitResult, GitRun};
+use crate::project::project_service::ProjectService;
 use crate::test_git_workflow::TestGitWorkflow;
 use crate::vcs_driver_registry::vcs_process;
 
@@ -197,18 +198,18 @@ impl Harness {
             base_dir: base_dir.clone(),
             git_workflow: Arc::new(TestGitWorkflow::over(vcs_process(), &worktrees_dir)),
             git: Arc::new(NoGit),
-            projects: Arc::clone(&projects),
+            projects: projects.clone(),
             now: Arc::clone(&fixture.deps.now),
         }));
         let scratch = managed_folders.ensure_scratch_project().await.unwrap();
         let threads = Arc::new(Threads::default());
         let promotion = Arc::new(ScratchThreadPromotion {
             managed_folders,
-            projects: Arc::clone(&projects),
+            projects: projects.clone(),
             shells: Arc::clone(&threads) as Arc<dyn ThreadShells>,
             snapshots: Arc::clone(&threads) as Arc<dyn ShellSnapshotReads>,
             records: Arc::clone(&threads) as Arc<dyn ThreadRecordReads>,
-            threads: Arc::clone(&threads) as Arc<dyn ThreadDispatch>,
+            threads: threads.clone(),
             tasks: Arc::clone(&threads) as Arc<dyn ThreadTaskMoves>,
         });
         Self {

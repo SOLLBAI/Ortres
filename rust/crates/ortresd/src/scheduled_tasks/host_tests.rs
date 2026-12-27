@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 use super::*;
 use crate::owned_tables::testing::{HEAD, tables_expecting};
 use ortres_forge::node_calls::ChunkStream;
@@ -54,11 +55,11 @@ fn send(fresh_context: bool) -> ThreadManagementSendInput {
 #[tokio::test]
 async fn a_send_takes_node_s_refusal_as_node_words_it() {
     let inputs = inputs(node_answering(|tag, payload| {
-        assert_eq!(tag, "scheduledTaskSend");
-        assert_eq!(payload["mode"], "queue");
-        match payload.get("freshContext") {
-            Some(_) => json!({ "error": "gone", "notFound": true }),
-            None => json!({}),
+        assert_eq!(tag, "orchestrationDispatch");
+        assert_eq!(payload["op"], "scheduledTaskSend");
+        match payload["input"].get("freshContext") {
+            Some(_) => json!({ "ok": { "error": "gone", "notFound": true } }),
+            None => json!({ "ok": {} }),
         }
     }));
     assert_eq!(inputs.send_to_thread(send(false)).await, Ok(()));

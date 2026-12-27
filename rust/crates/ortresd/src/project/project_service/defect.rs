@@ -15,6 +15,7 @@ impl ProjectServiceError {
             Self::Operation(error) => {
                 caused_by(self.tag(), &self.message(), error.cause.to_defect())
             }
+            Self::Node(refusal) => refusal.defect.clone(),
             _ => error_defect(self.tag(), &self.message()),
         }
     }

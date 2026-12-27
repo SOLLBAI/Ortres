@@ -12,7 +12,7 @@ use futures::future::BoxFuture;
 use futures::stream::{BoxStream, StreamExt};
 use futures::{FutureExt, future, stream};
 use jiff::tz::TimeZone;
-use ortres_forge::node_calls::{NodeCallError, NodeCalls};
+use ortres_forge::node_calls::NodeCalls;
 use ortres_orchestration::sql_client::SqlClient;
 use ortres_orchestration::thread_launch_service::ThreadLaunchInput;
 use ortres_orchestration::thread_management_service::{
@@ -27,6 +27,7 @@ use tokio::runtime::Handle;
 use tokio::sync::OnceCell;
 
 use crate::managed_settings::make_managed_settings::unmanaged_settings;
+use crate::node_dispatch::dispatch_within;
 use crate::owned_tables::OwnedTables;
 use crate::payload_signer::base64url_decode;
 use crate::policy::managed_policy::ManagedPolicy;
@@ -208,13 +209,12 @@ struct NodeInputs {
 }
 
 impl NodeInputs {
-    async fn dispatch(&self, tag: &str, payload: Value) -> Result<Value, String> {
-        match self.node.call(tag, payload, DISPATCH).await {
+    /// Node answers a refusal as a value, so an error here means it was not heard from.
+    async fn dispatch(&self, op: &str, input: Value) -> Result<Value, String> {
+        match dispatch_within(&self.node, op, input, DISPATCH).await {
             Ok(answer) => Ok(answer),
-            // The request never went out.
-            Err(NodeCallError::Busy) => Err("The server is too busy to start the task.".to_owned()),
-            Err(NodeCallError::Failed(_)) => Err("The server could not start the task.".to_owned()),
-            Err(_) => {
+            Err(refusal) => {
+                tracing::warn!(%refusal, "Node did not answer a scheduled launch");
                 tokio::time::sleep(NODE_GONE_GRACE).await;
                 Err(UNANSWERED.to_owned())
             }
@@ -375,8 +375,7 @@ impl ScheduledTaskThreads for NodeInputs {
         input: ThreadManagementWaitInput,
     ) -> BoxFuture<'_, Result<Option<Value>, String>> {
         async move {
-            let deadline =
-                tokio::time::Instant::now() + Duration::from_millis(input.timeout_ms as u64);
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(input.timeout_ms);
             loop {
                 let records = self
                     .get_thread_records(

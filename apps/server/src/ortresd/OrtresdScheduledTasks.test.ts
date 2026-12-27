@@ -6,7 +6,6 @@ import * as Layer from "effect/Layer";
 import { RpcTest } from "effect/rpc";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -66,7 +65,6 @@ const run = Effect.fn("run")(function* (ortresdOwns: boolean) {
           Layer.mergeAll(
             Layer.succeed(OrtresdInternal.OrtresdInternal, client),
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
             Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({}),
             Layer.mock(SecretRequests.SecretRequests)({}),
             ManagedPolicy.layerTest(),
