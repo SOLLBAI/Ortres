@@ -544,6 +544,8 @@ mod usage_transcript;
 #[path = "vcs/vcs_automatic_fetch_interval.rs"]
 mod vcs_automatic_fetch_interval;
 mod vcs_branch;
+#[path = "vcs/checkpoint_store.rs"]
+mod vcs_checkpoint_store;
 #[path = "vcs/driver_registry.rs"]
 mod vcs_driver_registry;
 #[path = "vcs/vcs_project_config.rs"]
@@ -1143,8 +1145,6 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
 }
 #[path = "provider/acp/antigravity_child_work/mod.rs"]
 mod antigravity_child_work;
-#[path = "vcs/checkpoint_untracked_blobs/mod.rs"]
-mod checkpoint_untracked_blobs;
 mod cli;
 mod environment_theme;
 mod keybindings_file;
@@ -1170,6 +1170,7 @@ pub(crate) use ortres_forge::server_diff_file_revisions;
 pub(crate) use ortres_forge::server_issue_tracker;
 pub(crate) use ortres_forge::server_pull_request_provider;
 pub(crate) use ortres_forge::server_secret_resolver;
+pub(crate) use ortres_forge::vcs_process;
 #[path = "service_launcher/mod.rs"]
 mod service_launcher;
 #[path = "triage/triage_prompt.rs"]

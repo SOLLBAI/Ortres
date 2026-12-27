@@ -4,13 +4,12 @@
 //! (`probeWorkTree`, `detectRepository`) and `VcsProcess.ts` (`run`) that detection goes through.
 //! `VcsProcess`'s permits are shared by all of the server's processes and are not taken here.
 
-use ortres_shared::host_process::repaired_environment;
 use std::ffi::OsString;
 use std::fmt;
 use std::future::Future;
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures::FutureExt as _;
@@ -18,12 +17,15 @@ use futures::future::BoxFuture;
 use indexmap::IndexMap;
 use ortres_shared::host_process;
 use ortres_shared::js_text::js_trim;
-use regex::Regex;
+use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 use tokio::process::Command;
 use tokio::sync::OnceCell;
 
-use crate::project::repository_identity::{git_config_env, git_env};
+use crate::vcs_process::{
+    self, DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT, GIT_INDEX_LOCKED_DETAIL, has_stderr_line,
+    host_environment, is_index_locked, is_transient_git_exit, server_git_env,
+};
 use crate::vcs_project_config::{self, VcsProjectConfigResolveInput};
 use crate::workspace_paths::{path_is_absolute, path_relative, path_resolve};
 
@@ -32,16 +34,9 @@ const DETECTION_CACHE_CAPACITY: usize = 2_048;
 // undetectable changes.
 const DETECTION_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 
-const DEFAULT_TIMEOUT: Duration = Duration::from_millis(30_000);
-const DEFAULT_MAX_OUTPUT_BYTES: usize = 1_000_000;
-
 /// Operation of the error raised when Git cannot say whether a cwd is a work tree.
 pub const WORK_TREE_PROBE_OPERATION: &str = "GitVcsDriver.probeWorkTree";
 const DETECT_OPERATION: &str = "GitVcsDriver.detectRepository";
-
-/// Shown to users when a Git command fails because another process holds the index lock.
-pub const GIT_INDEX_LOCKED_DETAIL: &str =
-    "Git's index is locked. Wait for other Git operations to finish, then try again.";
 
 // ---- `packages/contracts/src/vcs.ts` ----
 
@@ -53,11 +48,36 @@ pub struct VcsProcessErrorContext {
     pub argument_count: Option<usize>,
 }
 
+impl VcsProcessErrorContext {
+    fn encode(&self, tag: &str) -> Value {
+        let mut error = json!({
+            "_tag": tag,
+            "operation": self.operation,
+            "command": self.command,
+            "cwd": self.cwd,
+        });
+        if let Some(argument_count) = self.argument_count {
+            error["argumentCount"] = json!(argument_count);
+        }
+        error
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VcsProcessExitFailureKind {
     Authentication,
     RateLimited,
     CommandFailed,
+}
+
+impl VcsProcessExitFailureKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Authentication => "authentication",
+            Self::RateLimited => "rate-limited",
+            Self::CommandFailed => "command-failed",
+        }
+    }
 }
 
 /// The `VcsError` members detection can raise.
@@ -152,6 +172,74 @@ impl VcsError {
     }
 }
 
+impl VcsError {
+    /// The error as its schema encodes it.
+    pub fn encode(&self) -> Value {
+        match self {
+            Self::ProcessSpawn { context, cause, .. } => {
+                let mut error = context.encode(self.tag());
+                error["cause"] = vcs_process::defect(cause);
+                error
+            }
+            Self::ProcessExit {
+                context,
+                exit_code,
+                detail,
+                failure_kind,
+                retryable,
+                stderr_length,
+                stderr_truncated,
+            } => {
+                let mut error = context.encode(self.tag());
+                error["exitCode"] = json!(exit_code);
+                error["detail"] = json!(detail);
+                if let Some(failure_kind) = failure_kind {
+                    error["failureKind"] = json!(failure_kind.as_str());
+                }
+                if *retryable {
+                    error["retryable"] = json!(true);
+                }
+                if let Some(stderr_length) = stderr_length {
+                    error["stderrLength"] = json!(stderr_length);
+                }
+                if let Some(stderr_truncated) = stderr_truncated {
+                    error["stderrTruncated"] = json!(stderr_truncated);
+                }
+                error
+            }
+            Self::ProcessTimeout {
+                context,
+                timeout_ms,
+            } => {
+                let mut error = context.encode(self.tag());
+                error["timeoutMs"] = json!(u64::try_from(*timeout_ms).unwrap_or(u64::MAX));
+                error
+            }
+            Self::ProcessOutputRead {
+                context,
+                stream,
+                cause,
+            } => {
+                let mut error = context.encode(self.tag());
+                error["stream"] = json!(stream);
+                error["cause"] = vcs_process::defect(cause);
+                error
+            }
+            Self::ProcessMissingExitCode { context } => context.encode(self.tag()),
+            Self::UnsupportedOperation {
+                operation,
+                kind,
+                detail,
+            } => json!({
+                "_tag": self.tag(),
+                "operation": operation,
+                "kind": kind,
+                "detail": detail,
+            }),
+        }
+    }
+}
+
 impl fmt::Display for VcsError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.message())
@@ -214,50 +302,18 @@ pub type VcsProcessRun = Arc<
     dyn Fn(VcsProcessInput) -> BoxFuture<'static, Result<VcsProcessOutput, VcsError>> + Send + Sync,
 >;
 
-fn is_match(pattern: &LazyLock<Option<Regex>>, text: &str) -> bool {
-    pattern.as_ref().is_some_and(|regex| regex.is_match(text))
-}
-
-static LOCK_EXISTS: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r#"(?i)unable to create [^\n]*\.lock['"]?: file exists"#).ok());
-static FILE_VANISHED: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:unable to stat|lstat\(|error: open\()[^\n]+: no such file or directory")
-        .ok()
-});
-static INDEX_LOCKED: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(
-        r#"(?i)(?:\A|[\r\n])fatal: unable to create ['"][^\r\n]*[/\\]index\.lock['"]: file exists\.?(?:[\r\n]|\z)"#,
-    )
-    .ok()
-});
-
-fn classify_non_zero_exit(stderr: &str) -> VcsProcessExitFailureKind {
-    let normalized = stderr.to_lowercase();
-    let has = |texts: &[&str]| texts.iter().any(|text| normalized.contains(text));
-    if has(&[
-        "authentication failed",
-        "not logged in",
-        "no oauth token",
-        "unauthorized",
-    ]) {
-        VcsProcessExitFailureKind::Authentication
-    } else if has(&[
-        "api rate limit",
-        "rate limit exceeded",
-        "secondary rate limit",
-        "too many requests",
-        "http 429",
-    ]) {
-        VcsProcessExitFailureKind::RateLimited
-    } else {
-        VcsProcessExitFailureKind::CommandFailed
+fn failure_kind(stderr: &str) -> VcsProcessExitFailureKind {
+    match vcs_process::classify_non_zero_exit(stderr, None).as_str() {
+        "authentication" => VcsProcessExitFailureKind::Authentication,
+        "rate-limited" => VcsProcessExitFailureKind::RateLimited,
+        _ => VcsProcessExitFailureKind::CommandFailed,
     }
 }
 
 // Classify before discarding stderr; keep paths and process output out of errors.
 fn exit_error(context: Box<VcsProcessErrorContext>, output: &VcsProcessOutput) -> VcsError {
-    let failure_kind = classify_non_zero_exit(&output.stderr);
-    let detail = if is_match(&INDEX_LOCKED, &output.stderr) {
+    let failure_kind = failure_kind(&output.stderr);
+    let detail = if is_index_locked(&output.stderr) {
         GIT_INDEX_LOCKED_DETAIL
     } else {
         match failure_kind {
@@ -272,41 +328,9 @@ fn exit_error(context: Box<VcsProcessErrorContext>, output: &VcsProcessOutput) -
         detail: detail.to_owned(),
         failure_kind: Some(failure_kind),
         retryable: failure_kind == VcsProcessExitFailureKind::CommandFailed
-            && (is_match(&LOCK_EXISTS, &output.stderr) || is_match(&FILE_VANISHED, &output.stderr)),
+            && is_transient_git_exit(&output.stderr),
         stderr_length: Some(output.stderr.encode_utf16().count()),
         stderr_truncated: Some(output.stderr_truncated),
-    }
-}
-
-/// The environment of a Git process: `unsetInheritedRepositoryEnv`, the command's own variables,
-/// then `serverGitConfigEnv`.
-fn server_git_env(
-    inherited: &[(OsString, OsString)],
-    command_env: &[(&'static str, &'static str)],
-    platform: &str,
-) -> Vec<(OsString, OsString)> {
-    let mut env = git_env(inherited, platform);
-    // Failures are read by English patterns; without LANG, macOS Git follows the system language.
-    let mut added: Vec<(OsString, OsString)> = vec![("LANGUAGE".into(), "C".into())];
-    added.extend(
-        command_env
-            .iter()
-            .map(|(name, value)| ((*name).into(), (*value).into())),
-    );
-    set_all(&mut env, added);
-    // A failing `gc --auto` reruns after every fetch and strands a full-size `tmp_pack_*` each
-    // time, so frequent background Git calls could fill the disk.
-    for (key, value) in [("maintenance.auto", "false"), ("gc.auto", "0")] {
-        let added = git_config_env(&env, key, value, platform);
-        set_all(&mut env, added);
-    }
-    env
-}
-
-fn set_all(env: &mut Vec<(OsString, OsString)>, added: Vec<(OsString, OsString)>) {
-    for (name, value) in added {
-        env.retain(|(other, _)| *other != name);
-        env.push((name, value));
     }
 }
 
@@ -403,8 +427,7 @@ async fn run_git(
 /// `VcsProcess.make` for Git commands, started with this process's environment.
 pub fn vcs_process() -> VcsProcessRun {
     Arc::new(|input| {
-        let inherited = repaired_environment().merged(std::env::vars_os().collect::<Vec<_>>());
-        let env = server_git_env(&inherited, &input.env, host_process::platform());
+        let env = server_git_env(&host_environment(), &input.env, host_process::platform());
         run_git(input, env).boxed()
     })
 }
@@ -421,13 +444,6 @@ pub trait VcsDriver: Send + Sync {
 
 pub struct GitVcsDriver {
     run: VcsProcessRun,
-}
-
-// Trace output and deprecation warnings can precede Git's own message, so check every line.
-fn has_stderr_line(stderr: &str, prefixes: &[&str]) -> bool {
-    stderr
-        .split('\n')
-        .any(|line| prefixes.iter().any(|prefix| line.starts_with(prefix)))
 }
 
 /// Git's answer without the newline that ends it; a path may itself end in whitespace.

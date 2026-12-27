@@ -44,11 +44,10 @@ pub struct CheckpointFolder {
 /// The members of `apps/server/src/checkpointing/CheckpointStore.ts` that a rollback calls. An
 /// error is the `CheckpointStoreError` as JSON.
 ///
-/// No product implementation exists yet: the checkpoint part of `GitVcsDriver.ts` has no Rust
-/// version, so only tests implement this and [`CheckpointService`] cannot run in the app.
+/// The app's is [`crate::vcs_checkpoint_store::VcsCheckpointStore`].
 ///
 /// Dropping a future must end the Git it started, before the drop returns: the folder is put back
-/// right after. `ortres_forge::git::ended_on_drop` does that.
+/// right after. `ortres_forge::git::ended_on_drop` does that. It blocks the thread for as long.
 pub trait CheckpointStore: Send + Sync {
     fn has_checkpoint_ref<'a>(
         &'a self,

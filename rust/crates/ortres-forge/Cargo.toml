@@ -41,6 +41,9 @@ uuid = { version = "1", features = ["v4"] }
 [target."cfg(unix)".dependencies]
 rustix = { version = "1", features = ["process"] }
 
+[target."cfg(windows)".dependencies]
+ortres-winfd = { path = "../ortres-winfd" }
+
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
 pretty_assertions = "1"
