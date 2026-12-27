@@ -80,3 +80,9 @@ invalid. Node's worktrees of the first two held `a.txt` alone, the third every f
 ## `agentSessions.import`
 
 Recorded with `enableAgentHistoryImport` on and one session of the project in a throwaway home.
+
+## `provider.chatgpt.reconnect-profile`
+
+Recorded on a throwaway home with two managed Codex instances, `empty` with nothing saved and
+`work` with a made-up connection written into the home's secret store, and with the network denied
+as above. No value in it is real.
