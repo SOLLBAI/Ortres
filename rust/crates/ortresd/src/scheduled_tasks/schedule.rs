@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, ToSpan, Zoned, civil};
+use jiff::{Timestamp, ToSpan, ZonedDateTime, civil};
 use ortres_shared::date_parse::date_parse;
 use ortres_shared::js_text::js_trim;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -83,8 +83,8 @@ pub fn parse_time_of_day(value: &str) -> Option<(i64, i64)> {
 
 /// Effect's `compatible` disambiguation: a skipped wall time moves forward by the gap, a repeated
 /// one takes its first occurrence.
-fn instant(wall: civil::DateTime, zone: &TimeZone) -> Option<Zoned> {
-    zone.to_ambiguous_zoned(wall).compatible().ok()
+fn instant(wall: civil::DateTime, zone: &TimeZone) -> Option<ZonedDateTime> {
+    zone.to_ambiguous_zoned_datetime(wall).compatible().ok()
 }
 
 /// The next `time_of_day` after `from` on one of `weekdays`, at most a week ahead.
@@ -96,7 +96,7 @@ fn next_fixed_time(
 ) -> Option<DateTime> {
     let from_wall = Timestamp::from_millisecond(from.0)
         .ok()?
-        .to_zoned(zone.clone())
+        .to_zoned_datetime(zone.clone())
         .datetime();
     let time = civil::Time::new(i8::try_from(hour).ok()?, i8::try_from(minute).ok()?, 0, 0).ok()?;
     for offset in 0..=7 {
