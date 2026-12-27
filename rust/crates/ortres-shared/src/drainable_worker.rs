@@ -55,16 +55,7 @@ async fn run<A, F, Fut>(
     loop {
         tokio::select! {
             biased;
-            _ = cancelled(&mut cancel) => {
-                let mut dropped = 0usize;
-                while receiver.try_recv().is_ok() {
-                    dropped += 1;
-                }
-                if dropped > 0 {
-                    shared.decrement(dropped);
-                }
-                break;
-            }
+            _ = cancelled(&mut cancel) => break,
             item = receiver.recv() => {
                 let Some(item) = item else {
                     break;
@@ -75,13 +66,6 @@ async fn run<A, F, Fut>(
                     biased;
                     _ = cancelled(&mut cancel) => {
                         shared.decrement(1);
-                        let mut dropped = 0usize;
-                        while receiver.try_recv().is_ok() {
-                            dropped += 1;
-                        }
-                        if dropped > 0 {
-                            shared.decrement(dropped);
-                        }
                         break;
                     }
                     result = &mut future => {
@@ -93,6 +77,12 @@ async fn run<A, F, Fut>(
                 }
             }
         }
+    }
+    // The items that no longer run are counted. Once closed, `recv` also waits for a send that has
+    // begun, which `try_recv` takes for an empty queue.
+    receiver.close();
+    while receiver.recv().await.is_some() {
+        shared.decrement(1);
     }
 }
 
@@ -130,12 +120,14 @@ impl<A> DrainableWorker<A> {
         let Some(sender) = lock(&self.sender).as_ref().cloned() else {
             return false;
         };
-        if sender.send(item).is_err() {
-            return false;
-        }
+        // Counted before it is sent: the worker can finish an item before `send` returns.
         self.shared
             .outstanding
             .send_modify(|outstanding| *outstanding += 1);
+        if sender.send(item).is_err() {
+            self.shared.decrement(1);
+            return false;
+        }
         true
     }
 
@@ -178,7 +170,7 @@ impl<A> Drop for DrainableWorker<A> {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use std::time::Duration;
 
@@ -297,5 +289,37 @@ mod tests {
             *lock(&processed),
             vec!["first".to_owned(), "second".to_owned()]
         );
+    }
+
+    /// Far more than a drain needs, so that only one that hangs reaches it.
+    const HANGS_AFTER: Duration = Duration::from_secs(20);
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn drains_after_many_items_that_end_at_once() {
+        let worker = make_drainable_worker(|_: usize| async { Ok(()) });
+        for item in 0..200_000 {
+            assert!(worker.enqueue(item));
+        }
+        tokio::time::timeout(HANGS_AFTER, worker.drain())
+            .await
+            .expect("every item is counted before the worker ends it");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn drains_after_a_close_that_races_an_enqueue() {
+        for round in 0..2_000 {
+            let worker = Arc::new(make_drainable_worker(|_: ()| async { Ok(()) }));
+            let enqueuing = [(); 3].map(|()| {
+                let worker = Arc::clone(&worker);
+                std::thread::spawn(move || while worker.enqueue(()) {})
+            });
+            worker.close().await;
+            for enqueuing in enqueuing {
+                enqueuing.join().unwrap();
+            }
+            tokio::time::timeout(HANGS_AFTER, worker.drain())
+                .await
+                .unwrap_or_else(|_| panic!("an item is still counted after round {round}"));
+        }
     }
 }
