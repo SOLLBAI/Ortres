@@ -869,7 +869,7 @@ impl Inner {
     ) -> Result<RunResult, RunError> {
         // Read before reserving: nothing between the reservation and its release may fail.
         let started_at = self.now();
-        if !lock(&self.active_runs).insert(task.id.clone()) && trigger == Trigger::Scheduled {
+        if !lock(&self.active_runs).insert(task.id.clone()) {
             if trigger != Trigger::Scheduled {
                 return Err(ScheduledTaskError::new("Schedule task is already running.")
                     .task(&task.id)
