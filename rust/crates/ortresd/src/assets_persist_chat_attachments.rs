@@ -191,5 +191,6 @@ pub async fn answer(payload: Value, state_dir: PathBuf) -> Result<Value, Failure
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #[path = "assets_persist_chat_attachments_tests.rs"]
 mod tests;
