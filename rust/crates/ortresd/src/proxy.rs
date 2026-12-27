@@ -46,6 +46,9 @@ pub struct AppState {
     /// The source control and issue services; `None` leaves their methods with Node.
     pub source_control:
         Option<Arc<crate::source_control::source_control_services::SourceControlServices>>,
+    /// The pull request methods answered here; `None` leaves them with Node.
+    pub pull_requests:
+        Option<Arc<crate::pull_request::pull_request_service::live::PullRequestLive>>,
     /// The repository methods over the same services.
     pub source_control_rpc: Option<crate::source_control::source_control_rpc::SourceControlRpc>,
     /// The project clones; `None` leaves their methods with Node.

@@ -1,0 +1,169 @@
+[
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ViewerPermissions($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}}",
+      "operationName": "ViewerPermissions",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":true,\"autoMergeAllowed\":false,\"viewerPermission\":\"WRITE\",\"pullRequest\":{\"viewerCanUpdate\":true,\"viewerDidAuthor\":false,\"headRepository\":null}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestSubject($owner:String!$name:String!$number:Int!$subjectId:ID!){repository(owner:$owner name:$name){pullRequest(number:$number){id}}node(id:$subjectId){__typename id...on IssueComment{pullRequest{id}}...on PullRequestReviewComment{reviewCommentPullRequest:pullRequest{id}}...on PullRequestReview{reviewPullRequest:pullRequest{id}}...on PullRequestReviewThread{threadPullRequest:pullRequest{id}}}}",
+      "operationName": "PullRequestSubject",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7,
+        "subjectId": "T1"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"pullRequest\":{\"id\":\"PR_7\"}},\"node\":{\"__typename\":\"PullRequestReviewThread\",\"id\":\"T1\",\"threadPullRequest\":{\"id\":\"PR_7\"}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "mutation ResolveReviewThread($threadId:ID!){resolveReviewThread(input:{threadId:$threadId}){thread{isResolved}}}",
+      "operationName": "ResolveReviewThread",
+      "variables": {
+        "threadId": "T1"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"resolveReviewThread\":{\"thread\":{\"isResolved\":true}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ViewerPermissions($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}}",
+      "operationName": "ViewerPermissions",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":true,\"autoMergeAllowed\":false,\"viewerPermission\":\"WRITE\",\"pullRequest\":{\"viewerCanUpdate\":true,\"viewerDidAuthor\":false,\"headRepository\":null}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestSubject($owner:String!$name:String!$number:Int!$subjectId:ID!){repository(owner:$owner name:$name){pullRequest(number:$number){id}}node(id:$subjectId){__typename id...on IssueComment{pullRequest{id}}...on PullRequestReviewComment{reviewCommentPullRequest:pullRequest{id}}...on PullRequestReview{reviewPullRequest:pullRequest{id}}...on PullRequestReviewThread{threadPullRequest:pullRequest{id}}}}",
+      "operationName": "PullRequestSubject",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7,
+        "subjectId": "T1"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"pullRequest\":{\"id\":\"PR_7\"}},\"node\":{\"__typename\":\"PullRequestReviewThread\",\"id\":\"T1\",\"threadPullRequest\":{\"id\":\"PR_7\"}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "mutation UnresolveReviewThread($threadId:ID!){unresolveReviewThread(input:{threadId:$threadId}){thread{isResolved}}}",
+      "operationName": "UnresolveReviewThread",
+      "variables": {
+        "threadId": "T1"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"unresolveReviewThread\":{\"thread\":{\"isResolved\":false}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ViewerPermissions($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}}",
+      "operationName": "ViewerPermissions",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 8
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":true,\"autoMergeAllowed\":false,\"viewerPermission\":\"READ\",\"pullRequest\":{\"viewerCanUpdate\":false,\"viewerDidAuthor\":false,\"headRepository\":null}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ViewerPermissions($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}}",
+      "operationName": "ViewerPermissions",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":true,\"autoMergeAllowed\":false,\"viewerPermission\":\"WRITE\",\"pullRequest\":{\"viewerCanUpdate\":true,\"viewerDidAuthor\":false,\"headRepository\":null}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestSubject($owner:String!$name:String!$number:Int!$subjectId:ID!){repository(owner:$owner name:$name){pullRequest(number:$number){id}}node(id:$subjectId){__typename id...on IssueComment{pullRequest{id}}...on PullRequestReviewComment{reviewCommentPullRequest:pullRequest{id}}...on PullRequestReview{reviewPullRequest:pullRequest{id}}...on PullRequestReviewThread{threadPullRequest:pullRequest{id}}}}",
+      "operationName": "PullRequestSubject",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7,
+        "subjectId": "T9"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"pullRequest\":{\"id\":\"PR_7\"}},\"node\":{\"__typename\":\"PullRequestReviewThread\",\"id\":\"T9\",\"threadPullRequest\":{\"id\":\"PR_7\"}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "mutation ResolveReviewThread($threadId:ID!){resolveReviewThread(input:{threadId:$threadId}){thread{isResolved}}}",
+      "operationName": "ResolveReviewThread",
+      "variables": {
+        "threadId": "T9"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"errors\":[{\"message\":\"Could not resolve to a node.\"}]}"
+    }
+  }
+]

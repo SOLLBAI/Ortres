@@ -38,6 +38,7 @@ import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
 import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -417,6 +418,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
           Layer.mergeAll(
             layerHandlerServices({}),
             registry,
+            Layer.mock(PullRequestService.PullRequestService)({}),
             Layer.mock(TaskFolders.TaskFolders)({}),
             Layer.mock(WorkspaceEntries.WorkspaceEntries)({}),
             Layer.mock(ServerSettings.ServerSettingsService)({}),

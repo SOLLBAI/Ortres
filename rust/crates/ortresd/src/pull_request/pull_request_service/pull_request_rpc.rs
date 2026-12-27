@@ -87,8 +87,9 @@ pub trait PullRequestSyncReactor: Send + Sync {
 #[derive(Clone)]
 pub struct PullRequestRpc {
     pub pull_requests: PullRequestService,
-    pub review_guides: PullRequestReviewGuideService,
-    pub sync: Arc<dyn PullRequestSyncReactor>,
+    /// `None` while their methods stay with Node.
+    pub review_guides: Option<PullRequestReviewGuideService>,
+    pub sync: Option<Arc<dyn PullRequestSyncReactor>>,
 }
 
 type Decode = fn(&Value) -> Option<Value>;
@@ -472,7 +473,7 @@ fn payload_fields(method: &str) -> Option<Vec<&'static [Field]>> {
     Some(vec![REFERENCE, own])
 }
 
-fn decode_payload(method: &str, payload: &Value) -> Option<Value> {
+pub fn decode_payload(method: &str, payload: &Value) -> Option<Value> {
     record(payload, &payload_fields(method)?)
 }
 
@@ -550,8 +551,10 @@ impl PullRequestRpc {
     }
 
     async fn request_sync(&self, reference: &Value) {
-        if let Some(key) = self.resolve_sync_key(reference).await {
-            self.sync.request_sync(key).await;
+        if let Some(sync) = &self.sync
+            && let Some(key) = self.resolve_sync_key(reference).await
+        {
+            sync.request_sync(key).await;
         }
     }
 
@@ -606,12 +609,12 @@ impl PullRequestRpc {
                     .await
             }
             "pullRequests.reviewGuide" => {
-                self.as_viewer(input, || self.review_guides.get(input))
-                    .await
+                let guides = self.review_guides.as_ref().ok_or_else(hand_back)?;
+                self.as_viewer(input, || guides.get(input)).await
             }
             "pullRequests.generateReviewGuide" => {
-                self.as_viewer(input, || self.review_guides.generate(input))
-                    .await
+                let guides = self.review_guides.as_ref().ok_or_else(hand_back)?;
+                self.as_viewer(input, || guides.generate(input)).await
             }
             "pullRequests.threadComments" => {
                 self.as_viewer(input, || service.thread_comments(input))

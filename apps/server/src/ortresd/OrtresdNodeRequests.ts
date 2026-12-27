@@ -31,6 +31,7 @@ import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
+import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
@@ -312,6 +313,7 @@ export const layer = Layer.effectDiscard(
     OrtresdInstallation.makeHandlers,
     OrtresdGitHubAppTokens.makeHandlers,
     OrtresdProjectClones.makeHandlers,
+    OrtresdPullRequests.makeHandlers,
     OrtresdWorkspaceEntries.makeHandlers,
     OrtresdLocalEngines.makeHandlers,
     OrtresdPortDiscovery.makeHandlers,

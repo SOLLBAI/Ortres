@@ -1,0 +1,29 @@
+[
+  {
+    "name": "viewed",
+    "method": "pullRequests.filesViewed",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7
+    }
+  },
+  {
+    "name": "heldAnswer",
+    "method": "pullRequests.filesViewed",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7
+    }
+  },
+  {
+    "name": "noSuchPullRequest",
+    "method": "pullRequests.filesViewed",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 9
+    }
+  }
+]

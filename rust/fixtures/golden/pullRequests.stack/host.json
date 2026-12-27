@@ -1,0 +1,38 @@
+[
+  {
+    "method": "GET",
+    "path": "repos/acme/web/stacks?pull_request=7",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "body": "[{\"number\":3,\"url\":\"https://api.github.com/repos/acme/web/stacks/3\",\"base\":{\"ref\":\"main\"},\"pull_requests\":[{\"number\":7,\"head\":{\"ref\":\"feature\",\"sha\":\"2222222222222222222222222222222222222222\"},\"state\":\"open\",\"draft\":false},{\"number\":11,\"head\":{\"ref\":\"feature-2\",\"sha\":\"1111111111111111111111111111111111111111\"},\"state\":\"open\",\"draft\":true}]}]"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "repos/acme/web/stacks/3",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "body": "{\"number\":3,\"url\":\"https://api.github.com/repos/acme/web/stacks/3\",\"base\":{\"ref\":\"main\"},\"pull_requests\":[{\"number\":7,\"head\":{\"ref\":\"feature\",\"sha\":\"2222222222222222222222222222222222222222\"},\"state\":\"open\",\"draft\":false},{\"number\":11,\"head\":{\"ref\":\"feature-2\",\"sha\":\"1111111111111111111111111111111111111111\"},\"state\":\"open\",\"draft\":true}]}"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "repos/acme/web/stacks?pull_request=8",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "body": "[]"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "repos/acme/web/stacks?pull_request=9",
+    "body": null,
+    "answer": {
+      "status": 422,
+      "body": "{\"message\":\"Validation Failed\"}"
+    }
+  }
+]

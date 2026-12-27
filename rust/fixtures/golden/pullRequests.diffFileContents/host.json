@@ -1,0 +1,76 @@
+[
+  {
+    "method": "GET",
+    "path": "repos/acme/web/pulls/7",
+    "diff": true,
+    "body": null,
+    "answer": {
+      "status": 200,
+      "body": "diff --git a/src/a.ts b/src/a.ts\nindex 1111111..2222222 100644\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-one\n+two\ndiff --git a/src/b.ts b/src/b.ts\nnew file mode 100644\nindex 0000000..3333333\n--- /dev/null\n+++ b/src/b.ts\n@@ -0,0 +1 @@\n+new\n"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "repos/acme/web/pulls/7",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "body": "{\"base\":{\"sha\":\"1111111111111111111111111111111111111111\"},\"head\":{\"sha\":\"2222222222222222222222222222222222222222\"}}"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "repos/acme/web/compare/1111111111111111111111111111111111111111...2222222222222222222222222222222222222222?per_page=1&page=2",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "body": "{\"merge_base_commit\":{\"sha\":\"1111111111111111111111111111111111111111\"}}"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "repos/acme/web/contents/src/a.ts?ref=1111111111111111111111111111111111111111",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "body": "one\n"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "repos/acme/web/contents/src/a.ts?ref=2222222222222222222222222222222222222222",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "body": "two\n"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "repos/acme/web/pulls/7",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "body": "{\"base\":{\"sha\":\"1111111111111111111111111111111111111111\"},\"head\":{\"sha\":\"2222222222222222222222222222222222222222\"}}"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "repos/acme/web/contents/src/b.ts?ref=2222222222222222222222222222222222222222",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "body": "new\n"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "repos/acme/web/pulls/9",
+    "diff": true,
+    "body": null,
+    "answer": {
+      "status": 404,
+      "body": "{\"message\":\"Not Found\"}"
+    }
+  }
+]
