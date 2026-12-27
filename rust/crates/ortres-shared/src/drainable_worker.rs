@@ -100,8 +100,7 @@ async fn run<A, F, Fut>(
     }
     // The items that no longer run are counted. Once closed, `recv` also waits for a send that has
     // begun, which `try_recv` takes for an empty queue.
-    receiver.close();
-    while receiver.recv().await.is_some() {
+    while receiver.try_recv().is_ok() {
         shared.decrement(1);
     }
 }

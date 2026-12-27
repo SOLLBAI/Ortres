@@ -33,7 +33,6 @@ impl ScopeRef {
         let mut closed = self.0.clone();
         async move {
             tokio::select! {
-                biased;
                 _ = closed.changed() => {}
                 () = fiber => {}
             }
