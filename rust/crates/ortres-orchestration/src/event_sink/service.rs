@@ -3,6 +3,7 @@
 //! `EventSinkV2` in `apps/server/src/orchestration-v2/EventSink.ts` (`EventSinkV2.of`): the writes of
 //! [`super::write_effect`] and the reads, with the errors callers see.
 
+use std::error::Error;
 use std::future::Future;
 
 use futures::stream::{BoxStream, StreamExt};
@@ -17,24 +18,82 @@ use super::write_effect::{
     WriteWithEffectsInput,
 };
 use super::{EventSinkStreamError, EventSinkWriteError};
-use crate::command_receipt_store::{CommandReceiptV2, ProjectCommandReceiptV2};
+use crate::command_receipt_store::{
+    CommandReceiptStoreV2Error, CommandReceiptV2, ProjectCommandReceiptV2,
+};
 use crate::effect_outbox::EffectOutboxError;
 use crate::event_store::{EventStoreV2Error, OrchestrationV2StoredEvent};
-use crate::provider_commit_batch::{AfterFn, BoxError, CanBatchFn, ProcessFn, StreamPriority};
+use crate::provider_commit_batch::{
+    AfterFn, BoxError, CanBatchFn, CommitBatchError, ProcessFn, StreamPriority,
+};
+use crate::turn_item_position_store::TurnItemPositionStoreError;
 
 type Written<T> = Result<T, EventSinkWriteError>;
 
+/// The `_tag`, fields and `message` that Node's error would carry: the sentence for the user and
+/// the retry checks are read from the chain.
 fn cause_value(cause: &WriteCause) -> Value {
+    encoded_error(cause.as_ref())
+}
+
+fn encoded_error(cause: &(dyn Error + 'static)) -> Value {
     if let Some(error) = cause.downcast_ref::<rusqlite::Error>() {
         return ortres_store::errors::sqlite_error_cause(error);
     }
     if let Some(error) = cause.downcast_ref::<EventStoreV2Error>() {
         return read_cause(error);
     }
-    cause
-        .downcast_ref::<EffectOutboxError>()
-        .and_then(|error| serde_json::to_value(error).ok())
-        .unwrap_or_else(|| json!({ "message": cause.to_string() }))
+    if let Some(error) = cause.downcast_ref::<EffectOutboxError>()
+        && let Ok(value) = serde_json::to_value(error)
+    {
+        return value;
+    }
+    if let Some(error) = cause.downcast_ref::<CommandReceiptStoreV2Error>() {
+        return match error {
+            CommandReceiptStoreV2Error::Write(error) => tagged(
+                "CommandReceiptStoreWriteError",
+                json!({ "commandId": error.command_id }),
+                error.message(),
+                error.cause.clone(),
+            ),
+            CommandReceiptStoreV2Error::Read(error) => tagged(
+                "CommandReceiptStoreReadError",
+                json!({ "commandId": error.command_id }),
+                error.message(),
+                error.cause.clone(),
+            ),
+        };
+    }
+    if let Some(error) = cause.downcast_ref::<TurnItemPositionStoreError>() {
+        return tagged(
+            "TurnItemPositionStoreError",
+            json!({ "threadId": error.thread_id, "turnItemId": error.turn_item_id }),
+            error.to_string(),
+            error.cause.clone().map(|cause| json!({ "message": cause })),
+        );
+    }
+    if let Some(error) = cause.downcast_ref::<CommitBatchError>() {
+        return tagged(
+            "CommitBatchError",
+            json!({}),
+            error.to_string(),
+            Some(json!({ "message": error.cause })),
+        );
+    }
+    let mut value = json!({ "message": cause.to_string() });
+    if let Some(source) = cause.source() {
+        value["cause"] = encoded_error(source);
+    }
+    value
+}
+
+fn tagged(tag: &str, mut fields: Value, message: String, cause: Option<Value>) -> Value {
+    fields["_tag"] = Value::from(tag);
+    fields["message"] = Value::from(message);
+    if let Some(cause) = cause {
+        fields["cause"] = cause;
+    }
+    fields
 }
 
 fn write_error(
@@ -727,5 +786,24 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(*processed.lock().unwrap(), [json!(1), json!(2)]);
+    }
+
+    #[test]
+    fn a_write_cause_keeps_the_tag_and_the_nested_cause() {
+        let error: WriteCause = Box::new(CommandReceiptStoreV2Error::Read(
+            crate::command_receipt_store::CommandReceiptStoreReadError {
+                command_id: "command".to_owned(),
+                cause: Some(json!({ "message": "disk is full" })),
+            },
+        ));
+        assert_eq!(
+            cause_value(&error),
+            json!({
+                "_tag": "CommandReceiptStoreReadError",
+                "commandId": "command",
+                "message": "Failed to read orchestration V2 command receipt command.",
+                "cause": { "message": "disk is full" },
+            })
+        );
     }
 }
