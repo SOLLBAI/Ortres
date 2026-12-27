@@ -1,8 +1,8 @@
 //! `UsageService`'s scan cache (`fileCache`, `sourceCache`, `coveredSince`) as `ortresd` holds it.
 //!
 //! Node keeps writing `usage-scan-cache-v17.json` for the requests handed back to it, so this is a
-//! file of its own, `ortresd-usage-scan-cache-v17.json`; Node's is only read, to take over the
-//! history it saved (transcripts deleted since are only known there).
+//! file of its own, `ortresd-usage-scan-cache-v17.json`. Each side only reads the other's, to
+//! take over the history it saved (transcripts deleted since are only known there).
 
 use crate::usage_scan_cache::{
     CachedFile, LEGACY_SCAN_CACHE_FILE_NAMES, SCAN_CACHE_FILE_NAME, ScanCacheFormats,

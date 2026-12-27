@@ -255,6 +255,32 @@ fn takes_over_the_history_node_saved_and_leaves_its_file_alone() {
 }
 
 #[test]
+fn of_two_saved_reads_of_a_deleted_transcript_the_later_wins() {
+    let home = Home::new();
+    let steps = &home.scenario["steps"];
+    let input = steps[0]["input"].clone();
+    home.change(&steps[0]);
+    let own = home.at("state").join(OWN_CACHE_FILE_NAME);
+    let node = home.at("state").join(SCAN_CACHE_FILE_NAME);
+    let first = UsageState::default();
+    home.scan(&first, &input, None).expect("scan");
+    first.persist(&home.at("state"));
+    std::fs::rename(&own, &node).expect("rename");
+    // `a.jsonl` grows after Node saved it, so only ortresd's file has the last request.
+    home.change(&json!({ "append": steps[2]["append"] }));
+    let second = UsageState::default();
+    home.scan(&second, &input, None).expect("scan");
+    second.persist(&home.at("state"));
+    std::fs::remove_file(home.at("claude/projects/proj/a.jsonl")).expect("remove");
+
+    let parts = home
+        .scan(&UsageState::default(), &input, None)
+        .expect("scan");
+    // 27 from the first step, 13 and 23 appended.
+    assert_eq!(output_tokens(&home.summary(&input, parts)), 63.0);
+}
+
+#[test]
 fn a_desktop_host_scope_names_each_source() {
     let home = Home::new();
     let input = home.scenario["steps"][0]["input"].clone();

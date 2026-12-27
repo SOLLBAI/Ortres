@@ -64,6 +64,7 @@ import {
   dedupeWithinFile,
   LEGACY_SCAN_CACHE_FILE_NAMES,
   makeScanCacheWriter,
+  ORTRESD_SCAN_CACHE_FILE_NAME,
   pruneScanCache,
   SCAN_CACHE_FILE_NAME,
   type CachedFile,
@@ -436,6 +437,30 @@ export const make = Effect.gen(function* () {
           Effect.flatMap((raw) => decodeScanCacheFile(raw)),
           Effect.catchCause(() => Effect.succeed(null)),
         );
+      // Of two saved reads of one file, the later one wins.
+      const takeOver = (document: unknown, current: boolean, peer: boolean) => {
+        const decoded = decodeScanCache(document, transcriptFormats);
+        for (const [filePath, entry] of decoded) {
+          const held = fileCache.get(filePath);
+          // An archive this server read replaces the original's records in ortresd's file.
+          if ((peer && fileCache.has(`${filePath}.zst`)) || (held && !isLaterRead(entry, held)))
+            continue;
+          fileCache.set(filePath, entry);
+        }
+        const saved = (document as { readonly files?: unknown }).files;
+        const complete =
+          typeof saved === "object" && saved !== null && Object.keys(saved).length === decoded.size;
+        const sources = decodeCachedSources(document);
+        if (Option.isNone(sources)) return;
+        for (const [key, source] of Object.entries(sources.value.sources)) {
+          if (!sourceCache.has(key)) sourceCache.set(key, source);
+        }
+        // Coverage describes the saved files, so it needs every one, in this version's format.
+        if (current && complete && decoded.size > 0) {
+          for (const [key, since] of Object.entries(sources.value.coveredSince ?? {}))
+            coveredSince.set(key, Math.min(since, coveredSince.get(key) ?? Infinity));
+        }
+      };
       let document = yield* readDocument(scanCachePath);
       const current = document !== null;
       for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
@@ -443,22 +468,10 @@ export const make = Effect.gen(function* () {
         document = yield* readDocument(path.join(config.stateDir, fileName));
         cacheDirty = document !== null;
       }
-      if (document === null) return;
-      const decoded = decodeScanCache(document, transcriptFormats);
-      for (const [path, entry] of decoded) fileCache.set(path, entry);
-      const saved = (document as { readonly files?: unknown }).files;
-      const complete =
-        typeof saved === "object" && saved !== null && Object.keys(saved).length === decoded.size;
-      const sources = decodeCachedSources(document);
-      if (Option.isSome(sources)) {
-        for (const [key, source] of Object.entries(sources.value.sources))
-          sourceCache.set(key, source);
-        // Coverage describes the saved files, so it needs every one, in this version's format.
-        if (current && complete && fileCache.size > 0) {
-          for (const [key, since] of Object.entries(sources.value.coveredSince ?? {}))
-            coveredSince.set(key, since);
-        }
-      }
+      if (document !== null) takeOver(document, current, false);
+      // What ortresd read while it answered, including transcripts deleted since.
+      const ortresd = yield* readDocument(path.join(config.stateDir, ORTRESD_SCAN_CACHE_FILE_NAME));
+      if (ortresd !== null) takeOver(ortresd, true, true);
     }),
   );
 

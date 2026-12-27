@@ -55,7 +55,11 @@ import * as UsageService from "./UsageService.ts";
 import { DESKTOP_HOST_SCOPE_ENV, physicalSourceIdOf } from "./usageTranscriptReader.ts";
 import * as MuseSdk from "../../../../packages/provider-muse/src/server/sdk.ts";
 import { MuseUsageHome } from "@ortres/provider-muse/server";
-import { makeScanCacheWriter, SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
+import {
+  makeScanCacheWriter,
+  SCAN_CACHE_FILE_NAME,
+  ORTRESD_SCAN_CACHE_FILE_NAME,
+} from "./usageScanCache.ts";
 
 vi.mock("node:fs/promises", { spy: true });
 vi.mock("../../../../packages/provider-muse/src/server/sdk.ts", async (importOriginal) => {
@@ -757,6 +761,36 @@ describe("UsageService", () => {
       }).pipe(
         Effect.scoped,
         Effect.provide(layerService({ prefix: "usage-compressed-codex", home, settings })),
+      );
+    }),
+  );
+
+  it.effect("keeps the later read that ortresd saved of a transcript deleted since", () =>
+    Effect.gen(function* () {
+      const { home, transcript, settings } = yield* setup;
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const cache = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+        const scan = Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const tokens = totalOutputTokens(yield* service.readSummary(WINDOW));
+          yield* service.awaitPersisted;
+          return tokens;
+        });
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeCopy(PARTIAL_USAGE)));
+        assert.strictEqual(yield* scan, 3);
+        const older = yield* Effect.promise(() => NodeFSP.readFile(cache));
+        yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeCopy(COMPLETE_USAGE)));
+        assert.strictEqual(yield* scan, 264);
+        yield* Effect.promise(async () => {
+          await NodeFSP.rename(cache, NodePath.join(stateDir, ORTRESD_SCAN_CACHE_FILE_NAME));
+          await NodeFSP.writeFile(cache, older);
+          await NodeFSP.rm(transcript);
+        });
+        assert.strictEqual(yield* scan, 264);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-ortresd-cache", home, settings })),
       );
     }),
   );
