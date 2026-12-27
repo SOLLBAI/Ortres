@@ -231,6 +231,32 @@ struct Attempt {
 }
 
 impl CodexChatGptAuth {
+    async fn reconnect_profile(
+        &self,
+        method_id: &str,
+    ) -> SetupResult<Option<ChatGptReconnectProfile>> {
+        if method_id == CHANGE_ACCOUNT {
+            return Ok(None);
+        }
+        let registrations = self.read_registrations().await?;
+        let sessions = self.read_sessions().await?;
+        let named = method_id.strip_prefix(PROFILE_METHOD);
+        let active = find_session(&sessions, sessions.active_client_id.as_deref());
+        let client_id = named
+            .or_else(|| active.map(|active| active.client_id.as_str()))
+            .or(registrations.last_client_id.as_deref());
+        let Some(registration) = find_registration(&registrations, client_id) else {
+            if named.is_some() {
+                return Err(self.failure("export", "This saved connection is no longer available."));
+            }
+            return Ok(None);
+        };
+        let id_token = find_session(&sessions, client_id)
+            .and_then(|session| session.id_token.clone())
+            .filter(|token| !token.is_empty());
+        Ok(Some(reconnecting(registration.clone(), id_token)))
+    }
+
     /// One turn at the connection, in this process.
     async fn permit(&self) -> SetupResult<OwnedSemaphorePermit> {
         let permit = Arc::clone(&self.lock).acquire_owned().await;
@@ -957,27 +983,7 @@ impl ChatGptAuth {
         &self,
         method_id: &str,
     ) -> SetupResult<Option<ChatGptReconnectProfile>> {
-        if method_id == CHANGE_ACCOUNT {
-            return Ok(None);
-        }
-        let auth = &self.connection;
-        let registrations = auth.read_registrations().await?;
-        let sessions = auth.read_sessions().await?;
-        let named = method_id.strip_prefix(PROFILE_METHOD);
-        let active = find_session(&sessions, sessions.active_client_id.as_deref());
-        let client_id = named
-            .or_else(|| active.map(|active| active.client_id.as_str()))
-            .or(registrations.last_client_id.as_deref());
-        let Some(registration) = find_registration(&registrations, client_id) else {
-            if named.is_some() {
-                return Err(auth.failure("export", "This saved connection is no longer available."));
-            }
-            return Ok(None);
-        };
-        let id_token = find_session(&sessions, client_id)
-            .and_then(|session| session.id_token.clone())
-            .filter(|token| !token.is_empty());
-        Ok(Some(reconnecting(registration.clone(), id_token)))
+        self.connection.reconnect_profile(method_id).await
     }
 
     pub async fn export_profile(&self) -> SetupResult<ChatGptTransferredProfile> {
@@ -1051,6 +1057,26 @@ impl From<&ChatGptAuth> for codex_managed_provider::CodexChatGptAuth {
             profile_key: Arc::new(profile_key),
         }
     }
+}
+
+/// `reconnectProfile` over what is saved for `instance_id`. It only reads, and needs no sign-in
+/// controller: Node keeps that.
+pub async fn saved_reconnect_profile(
+    secrets: Arc<ServerSecretStore>,
+    instance_id: &str,
+    method_id: &str,
+) -> SetupResult<Option<ChatGptReconnectProfile>> {
+    let options = CodexChatGptAuthOptions {
+        instance_id: instance_id.to_owned(),
+        discovery_url: None,
+        resource: None,
+        default_return_url: None,
+        reconnect_profile: None,
+        expected_profile_key: None,
+    };
+    // The environment id only names this host to OpenAI, and nothing here sends a request.
+    let auth = CodexChatGptAuth::new(options, ChatGptAuthClient::live(), secrets, "");
+    auth.reconnect_profile(method_id).await
 }
 
 /// `makeCodexChatGptAuth`. Closing `scope` ends a running sign-in.
