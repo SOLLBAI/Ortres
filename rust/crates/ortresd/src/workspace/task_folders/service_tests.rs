@@ -1749,3 +1749,33 @@ async fn a_path_that_cannot_be_resolved_is_looked_up_by_what_holds_it() {
     let found = world.find(&below(&at(&root, "api"))).await;
     assert_eq!(found.expect("it is found").root, root);
 }
+
+// Not a case of `TaskFolders.test.ts`.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_recorded_behind_a_link_is_found_by_its_name_once_the_link_leads_elsewhere() {
+    let world = World::new();
+    let shop = world.path("shop");
+    let api = world.repository("shop/api");
+    world.set_project(&shop, &[&api]).await;
+    let mut task_folder = world.create("feature", None, None).await.task_folder;
+    let link = world.path("link");
+    let lead_to = |folder: &str| {
+        let folder = world.path(folder);
+        std::fs::create_dir_all(at(&folder, "feature/api")).unwrap();
+        std::os::unix::fs::symlink(folder, &link).unwrap();
+    };
+
+    lead_to("before");
+    task_folder.root = at(&link, "feature");
+    world.service.store().put(&task_folder).await.unwrap();
+    std::fs::remove_file(&link).unwrap();
+    lead_to("after");
+
+    let by_name = world.find(&at(&task_folder.root, "api")).await;
+    assert_eq!(by_name.expect("it is found").root, task_folder.root);
+    let where_it_was = world.find(&world.path("before/feature/api")).await;
+    assert_eq!(where_it_was.expect("it is found").root, task_folder.root);
+    let where_it_is = world.find(&world.path("after/feature/api")).await;
+    assert_eq!(where_it_is, None);
+}
