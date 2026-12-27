@@ -26,6 +26,7 @@ import * as NodeUtil from "node:util";
 
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import * as ModelManifest from "./ModelManifest.ts";
+import * as OrtresdInstallOwner from "../ortresd/OrtresdInstallOwner.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { makeProviderMaintenanceCommandCoordinator } from "./providerMaintenanceCommandCoordinator.ts";
@@ -306,6 +307,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   const antigravityInstallation = yield* Effect.serviceOption(
     AntigravityInstallation.AntigravityInstallation,
   );
+  const ortresdInstalls = yield* OrtresdInstallOwner.OrtresdInstalls;
   const runMaintenanceCommand = (
     update: ProviderMaintenanceCommandAction,
     onProgress: (line: string) => Effect.Effect<void>,
@@ -428,16 +430,25 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         }),
         targetVersion,
       });
-      const install = antigravityInstallation.value;
-      const started = yield* install.start.pipe(
-        Effect.mapError(
-          (cause) =>
-            new ServerProviderUpdateError({
-              provider,
-              reason: cause.message,
-            }),
-        ),
-      );
+      const refused = (cause: { readonly message: string }) =>
+        new ServerProviderUpdateError({ provider, reason: cause.message });
+      const local = antigravityInstallation.value;
+      const install = Option.match(ortresdInstalls, {
+        onNone: () => ({
+          start: local.start.pipe(Effect.mapError(refused)),
+          changes: local.changes,
+          state: local.state,
+        }),
+        onSome: (client) => {
+          const remote = OrtresdInstallOwner.installationOf(client, instanceId);
+          return {
+            start: remote.start.pipe(Effect.mapError(refused)),
+            changes: remote.changes.pipe(Stream.mapError(refused)),
+            state: remote.state.pipe(Effect.mapError(refused)),
+          };
+        },
+      });
+      const started = yield* install.start;
       const isInstalling = (phase: string) =>
         phase === "downloading" || phase === "extracting" || phase === "verifying";
       const settledState = isInstalling(started.phase)

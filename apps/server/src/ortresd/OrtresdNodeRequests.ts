@@ -26,6 +26,7 @@ import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
 import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 import * as OrtresdGitHubAppTokens from "./OrtresdGitHubAppTokens.ts";
+import * as OrtresdInstallation from "./OrtresdInstallation.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
@@ -68,6 +69,8 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "acpRegistryUninstallLeaseRelease",
   "acpRegistryPrepareLeaseRenew",
   "acpRegistryPrepareLeaseRelease",
+  "providerInstallHoldRenew",
+  "providerInstallHoldRelease",
   // They wait for nothing, and a user is waiting for them to stop a server.
   "previewServerState",
   "previewCommandStop",
@@ -306,6 +309,7 @@ export const layer = Layer.effectDiscard(
     OrtresdUsagePlan.makeHandlers,
     OrtresdWorkflowCheck.makeHandlers,
     OrtresdAcpRegistry.makeHandlers,
+    OrtresdInstallation.makeHandlers,
     OrtresdGitHubAppTokens.makeHandlers,
     OrtresdProjectClones.makeHandlers,
     OrtresdWorkspaceEntries.makeHandlers,

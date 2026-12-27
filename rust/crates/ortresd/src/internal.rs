@@ -367,6 +367,7 @@ fn router(
     });
     let router = router.stream(devices::INTERNAL_STREAM, |_, _| devices::internal_stream());
     let router = crate::preview::port_scanner::rpc::routes(router);
+    let router = crate::provider_install::internal_routes(router);
     let router = project_clone_host::routes(router, &project_clone_host::PROJECT_CLONES);
     let router = crate::scheduled_tasks::host::routes(router, &tables, vcs.node());
     router

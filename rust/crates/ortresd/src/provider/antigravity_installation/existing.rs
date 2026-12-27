@@ -3,6 +3,7 @@
 //! Port of `apps/server/src/provider/AntigravityInstallation.ts` lines 918–1369: `install`,
 //! which downloads, verifies, publishes and repairs a release, `refreshRelease` and `start`.
 
+use super::super::runtime_hold::HeldRuntime;
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
 use std::path::Path;
@@ -105,6 +106,10 @@ fn write_new(path: &Path, contents: &str) -> std::io::Result<()> {
 /// Whether anything is at `path`, a link that leads nowhere included.
 pub(super) fn is_present(path: &Path) -> std::io::Result<bool> {
     Ok(is_symlink(path) || path.try_exists()?)
+}
+
+fn not_held() -> AntigravityInstallationError {
+    installation_error("activate", NOT_ACTIVATED, None)
 }
 
 fn executable_name(asset: &AntigravityCliReleaseAsset) -> &str {
@@ -253,11 +258,12 @@ impl AntigravityInstallation {
         }
         let published = {
             let pointer = TempDirectory::make(self, &self.managed_directory, "active.json.")?;
+            let held = self.hold().await.ok_or_else(not_held)?;
             // `cancel` takes the gate too, so it never interrupts a publish.
             let _permit = self.gate.lock().await;
             self.with_managed_lock(
                 "activate",
-                self.publish(asset, &destination, staging.path(), pointer.path()),
+                self.publish(asset, &destination, staging.path(), pointer.path(), &held),
             )
             .await?
             .map_err(wrap_failure("activate", NOT_PUBLISHED))?
@@ -450,10 +456,11 @@ impl AntigravityInstallation {
     ) -> Result<(), AntigravityInstallationError> {
         let activated = async {
             let pointer = TempDirectory::make(self, &self.managed_directory, "active.json.")?;
+            let held = self.hold().await.ok_or_else(not_held)?;
             let _permit = self.gate.lock().await;
             self.with_managed_lock(
                 "activate",
-                self.write_and_activate(asset, destination, pointer.path()),
+                self.write_and_activate(asset, destination, pointer.path(), &held),
             )
             .await?
         };
@@ -468,6 +475,7 @@ impl AntigravityInstallation {
         asset: &AntigravityCliReleaseAsset,
         destination: &Path,
         pointer_directory: &Path,
+        held: &HeldRuntime,
     ) -> anyhow::Result<()> {
         self.ensure_real_managed_root("activate")?;
         self.ensure_eligible(&asset.version)?;
@@ -488,8 +496,11 @@ impl AntigravityInstallation {
         let files = &self.options.host.files;
         files.before_write(&pointer_path).await?;
         write_new(&pointer_path, &encode_active_release(&active)?)?;
+        if !held.is_held() {
+            return Err(not_held().into());
+        }
         files.rename(pointer_path, self.active_path.clone()).await?;
-        if let Err(error) = self.prune_inactive_releases_body().await {
+        if let Err(error) = self.prune_inactive_releases_body(held).await {
             tracing::debug!(%error, "Could not prune Antigravity releases");
         }
         self.report_installed(&asset.version);
@@ -504,6 +515,7 @@ impl AntigravityInstallation {
         destination: &Path,
         staging: &Path,
         pointer_directory: &Path,
+        held: &HeldRuntime,
     ) -> anyhow::Result<Option<AntigravityExecutable>> {
         self.ensure_real_managed_root("activate")?;
         if !is_present(destination)? {
@@ -513,10 +525,12 @@ impl AntigravityInstallation {
             match renamed {
                 Ok(()) => {
                     if let Err(error) = self
-                        .write_and_activate(asset, destination, pointer_directory)
+                        .write_and_activate(asset, destination, pointer_directory, held)
                         .await
                     {
-                        if let Err(error) = self.remove_release_directory(destination).await {
+                        if held.may_remove(destination)
+                            && let Err(error) = self.remove_release_directory(destination).await
+                        {
                             tracing::debug!(%error, "Could not remove an inactive Antigravity release");
                         }
                         return Err(error);
@@ -547,7 +561,9 @@ impl AntigravityInstallation {
             return Ok(Some(executable));
         }
         // `acquire` cannot lease a broken release, but an already-running session may hold one.
-        if lock(&self.leases).contains_key(destination.to_string_lossy().as_ref()) {
+        if lock(&self.leases).contains_key(destination.to_string_lossy().as_ref())
+            || held.is_leased(destination)
+        {
             return Err(installation_error(
                 "activate",
                 "Stop Antigravity sessions and sign-in flows before reinstalling its managed runtime.",
@@ -555,7 +571,7 @@ impl AntigravityInstallation {
             )
             .into());
         }
-        self.repair(asset, destination, staging, pointer_directory)
+        self.repair(asset, destination, staging, pointer_directory, held)
             .await?;
         Ok(None)
     }
@@ -567,7 +583,11 @@ impl AntigravityInstallation {
         destination: &Path,
         staging: &Path,
         pointer_directory: &Path,
+        held: &HeldRuntime,
     ) -> Result<(), AntigravityInstallationError> {
+        if !held.may_remove(destination) {
+            return Err(not_held());
+        }
         let displaced = staging.join("displaced");
         self.unlock_directory_tree(destination);
         self.rename_when_released(destination, &displaced)
@@ -595,10 +615,15 @@ impl AntigravityInstallation {
             ));
         }
         if let Err(cause) = self
-            .write_and_activate(asset, destination, pointer_directory)
+            .write_and_activate(asset, destination, pointer_directory, held)
             .await
         {
-            let rolled_back = match self.remove_release_directory(destination).await {
+            let removed = if held.may_remove(destination) {
+                self.remove_release_directory(destination).await
+            } else {
+                Err(std::io::Error::other("Node's install hold ended"))
+            };
+            let rolled_back = match removed {
                 Ok(()) => self.rename_when_released(&displaced, destination).await,
                 Err(error) => Err(error),
             };

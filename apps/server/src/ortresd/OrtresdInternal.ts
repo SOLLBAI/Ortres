@@ -117,6 +117,7 @@ import { environmentRefreshes, readRepairedEnvironment } from "../os-jank.ts";
 import { OrtresdResourceRpcs } from "./OrtresdResourceRpcs.ts";
 import { OrtresdDevicesRpcs } from "./OrtresdDevicesRpcs.ts";
 import { OrtresdProjectClonesRpcs } from "./OrtresdProjectClonesRpcs.ts";
+import { OrtresdProviderInstallRpcs } from "./OrtresdProviderInstallRpcs.ts";
 import { OrtresdScheduledTasksRpcs } from "./OrtresdScheduledTasksRpcs.ts";
 
 /** `GitRemoteStatusDetails` (apps/server/src/vcs/GitVcsDriver.ts), in its key order. */
@@ -779,6 +780,7 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
   OrtresdResourceRpcs,
   OrtresdDevicesRpcs,
   OrtresdProjectClonesRpcs,
+  OrtresdProviderInstallRpcs,
   OrtresdScheduledTasksRpcs,
 ) {}
 

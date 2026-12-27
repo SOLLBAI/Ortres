@@ -29,6 +29,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as NodeCrypto from "node:crypto";
 import * as ServerConfig from "../config.ts";
+import { ortresdOwnsInstalls } from "../ortresd/OrtresdInstallOwner.ts";
 import { selectManagedRelease } from "./managedRelease.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 
@@ -162,6 +163,13 @@ interface CodexInstallationService {
    * through `state.version` when it is newer than the managed install.
    */
   readonly checkForUpdate: Effect.Effect<void>;
+  /**
+   * Runs `use` with the keys of the leased runtimes while no lease can be taken, for ortresd
+   * to replace or delete the managed one.
+   */
+  readonly whileHeld: <A, E, R>(
+    use: (leased: ReadonlyArray<string>) => Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E, R>;
   readonly remove: (
     protectedBinaryPaths?: ReadonlyArray<string>,
   ) => Effect.Effect<void, CodexInstallationError>;
@@ -174,13 +182,18 @@ export class CodexInstallation extends Context.Service<
     CodexInstallation,
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
-      return yield* makeCodexInstallation({ baseDir: config.baseDir });
+      return yield* makeCodexInstallation({
+        baseDir: config.baseDir,
+        ortresdOwnsInstalls: yield* ortresdOwnsInstalls,
+      });
     }),
   );
 }
 export interface CodexInstallationOptions {
   readonly baseDir: string;
   readonly releaseAsset?: CodexReleaseAsset | null;
+  /** ortresd installs and cleans up the managed runtime, so this server does neither on start. */
+  readonly ortresdOwnsInstalls?: boolean;
   readonly validate?: (
     executable: CodexExecutable,
     expectedVersion: string,
@@ -994,7 +1007,8 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         .readDirectory(managedDirectory)
         .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
       const now = yield* Clock.currentTimeMillis;
-      for (const entry of entries) {
+      // ortresd's own staging directories carry these names.
+      for (const entry of options.ortresdOwnsInstalls ? [] : entries) {
         if (!entry.startsWith(".install-") && !entry.startsWith(".active-")) continue;
         const target = path.join(managedDirectory, entry);
         const info = yield* fs.stat(target).pipe(Effect.option);
@@ -1028,7 +1042,11 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         }) satisfies ProviderInstallState,
     );
     // A supported older runtime still resolves, so a raised pin needs its own update.
-    if (asset && compareSemverVersions(installed.version, asset.version) < 0)
+    if (
+      !options.ortresdOwnsInstalls &&
+      asset &&
+      compareSemverVersions(installed.version, asset.version) < 0
+    )
       yield* start.pipe(Effect.ignore);
   }).pipe(
     Effect.catch(() =>
@@ -1045,7 +1063,14 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   );
 
   // A startup install prunes when it activates; pruning now could delete the release it is verifying.
-  if (!isRunning(yield* SubscriptionRef.get(state))) yield* pruneInactiveReleases;
+  if (!options.ortresdOwnsInstalls && !isRunning(yield* SubscriptionRef.get(state)))
+    yield* pruneInactiveReleases;
+
+  const whileHeld = Effect.fn("CodexInstallation.whileHeld")(function* <A, E, R>(
+    use: (leased: ReadonlyArray<string>) => Effect.Effect<A, E, R>,
+  ) {
+    return yield* gate.withPermit(Effect.suspend(() => use([...leases.keys()])));
+  });
 
   return CodexInstallation.of({
     managedDirectory,
@@ -1057,6 +1082,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     state: SubscriptionRef.get(state),
     changes: SubscriptionRef.changes(state),
     checkForUpdate,
+    whileHeld,
     remove,
   });
 });
