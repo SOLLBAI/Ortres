@@ -6,9 +6,9 @@
 //! With no definitions there is no engine, unless runs from before are kept: then one with nothing
 //! registered serves their history.
 //!
-//! Two things come from outside. [`DefinitionsLoader`] is `loadDefinitions`: TypeScript imports a
+//! Two things come from outside. [`WorkflowDefinitionsLoader`] is `loadDefinitions`: TypeScript imports a
 //! file in the server's own Node process, which Rust cannot do. [`Engine`] is the layer of
-//! `WorkflowEngine.ts`, which has no Rust version yet.
+//! `WorkflowEngine.ts`, in `workflow_engine`.
 
 mod files;
 mod gate;
@@ -26,7 +26,10 @@ use serde::{Deserialize, Serialize};
 #[allow(unused_imports)]
 pub use files::{DiskFiles, WorkflowFiles};
 #[allow(unused_imports)]
-pub use gate::{Context, Gate, MakeRuntime, gate};
+pub use gate::{
+    Context, Gate, LabsSettings, LayerOptions, MakeRuntime, WorkflowLayer, definitions_override,
+    gate, layer,
+};
 #[allow(unused_imports)]
 pub use runtime::{Kept, Runtime, RuntimeOptions, make};
 
@@ -67,7 +70,7 @@ impl std::error::Error for WorkflowDefinitionsLoadError {}
 
 /// `loadDefinitions(module, load)`: the workflows a file defines. `load` tells one loading of a
 /// file from the next, and the loader gives up on a file that does not finish loading.
-pub trait DefinitionsLoader<D>: Send + Sync {
+pub trait WorkflowDefinitionsLoader<D>: Send + Sync {
     fn load_definitions(
         &self,
         module: PathBuf,

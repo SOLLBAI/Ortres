@@ -279,7 +279,7 @@ pub(super) fn select_remote_url(
 }
 
 /// `Duration.format` of a whole number of milliseconds.
-fn format_duration(duration: Duration) -> String {
+pub(crate) fn format_duration(duration: Duration) -> String {
     let total = duration.as_millis();
     let parts = [
         (total / 86_400_000, "d"),
