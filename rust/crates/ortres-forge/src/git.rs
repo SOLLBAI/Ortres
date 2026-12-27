@@ -209,9 +209,7 @@ fn end(child: &mut impl Leader, leader: u32, grace: Duration) -> bool {
 /// Runs `command` for at most `limit`, and answers whether it succeeded. One that takes longer is
 /// told to end, so that Git gives its locks up, and is gone with every process it started when this
 /// returns. That takes up to 15 seconds more.
-pub(crate) fn succeeds_within(mut command: std::process::Command, limit: Duration) -> bool {
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+pub(crate) fn succeeds_within(command: std::process::Command, limit: Duration) -> bool {
     finishes_within(command, limit).unwrap_or_else(|mut child| {
         let leader = child.id();
         if !end(&mut child, leader, END_GRACE) {
@@ -230,6 +228,8 @@ fn finishes_within(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
     let Ok(mut child) = command.spawn() else {
         return Ok(false);
     };
