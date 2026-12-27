@@ -98,8 +98,8 @@ pub type GetProviders = Arc<dyn Fn() -> BoxFuture<'static, Vec<Value>> + Send + 
 /// Whether `instance.acpSessionManagement` is there; see [`acp_session_management`].
 pub type HasSessionManagement = Arc<dyn Fn(&ProviderInstance) -> bool + Send + Sync>;
 
-/// `AcpRegistryImportSessionInput`, decoded. `title` and `updated_at` are `None` when absent or
-/// `null`.
+/// `AcpRegistryImportSessionInput`, decoded. `title` and `updated_at` are `None` when absent and
+/// `Some(None)` when `null`.
 #[derive(Debug, Clone)]
 pub struct AcpRegistryImportSessionInput {
     pub instance_id: String,
@@ -316,20 +316,19 @@ impl AcpRegistrySessions {
         }
 
         let model = self.default_model(&input.instance_id).await;
-        let title = input.title.flatten();
         let mut metadata = Map::new();
         metadata.insert("itemIdentityVersion".to_owned(), json!(2));
-        if let Some(title) = &title {
+        if let Some(title) = &input.title {
             metadata.insert("title".to_owned(), json!(title));
         }
-        if let Some(updated_at) = input.updated_at.flatten() {
+        if let Some(updated_at) = &input.updated_at {
             metadata.insert("updatedAt".to_owned(), json!(updated_at));
         }
         let launch = json!({
             "commandId": uuid::Uuid::new_v4().to_string(),
             "threadId": thread_id,
             "projectId": input.project_id,
-            "title": title.as_deref().unwrap_or("Imported ACP session"),
+            "title": input.title.as_ref().and_then(Option::as_deref).unwrap_or("Imported ACP session"),
             "modelSelection": { "instanceId": input.instance_id, "model": model },
             "runtimeMode": "approval-required",
             "interactionMode": "default",

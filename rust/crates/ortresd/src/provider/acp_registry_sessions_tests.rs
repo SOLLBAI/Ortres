@@ -412,6 +412,23 @@ async fn keeps_the_title_and_time_and_a_thread_without_its_history() {
 }
 
 #[tokio::test]
+async fn passes_a_null_title_and_time_on_as_null() {
+    let fixture = fixture();
+    let given = AcpRegistryImportSessionInput {
+        title: Some(None),
+        updated_at: Some(None),
+        ..input()
+    };
+    fixture.sessions.import_session(given).await.unwrap();
+    let launch = fixture.world.launches.lock().unwrap()[0].clone();
+    assert_eq!(launch["title"], "Imported ACP session");
+    assert_eq!(
+        launch["importedNativeThread"]["metadata"],
+        json!({ "itemIdentityVersion": 2, "title": null, "updatedAt": null })
+    );
+}
+
+#[tokio::test]
 async fn answers_with_the_thread_that_already_owns_the_session() {
     let fixture = fixture();
     own(&fixture, "elsewhere", "2026-01-01T00:00:00.000Z", None).await;
