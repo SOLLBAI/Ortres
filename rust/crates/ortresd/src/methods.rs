@@ -184,9 +184,10 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(GET_DIFF_FILE_CONTENTS) => {
                         payload.is_some_and(is_valid_diff_file_contents)
                     }
-                    Some(PEER_LINK_NAMES | AGENT_SESSIONS_SCAN | GET_SETTINGS | SERVER_PROBE) => {
+                    Some(PEER_LINK_NAMES | AGENT_SESSIONS_SCAN | GET_SETTINGS) => {
                         payload.is_some_and(Value::is_object)
                     }
+                    Some(SERVER_PROBE) => payload.is_some_and(crate::server_probe::is_valid_input),
                     Some(SUBSCRIBE_SERVER_LIFECYCLE) => payload.is_some_and(Value::is_object),
                     Some(GET_WORKFLOW_SCRIPT) => payload.is_some_and(is_valid_workflow_script),
                     Some(GET_THREAD_TITLES | GET_THREAD_LINK_METADATA) => {
@@ -1883,9 +1884,7 @@ pub fn router(
             let scopes = probe_scopes.clone();
             async move {
                 require_scope(&scopes, "orchestration:read")?;
-                Ok(json!({
-                    "serverTime": crate::provider::unavailable_provider_snapshot::now_iso()
-                }))
+                Ok(crate::server_probe::answer())
             }
             .boxed()
         })
@@ -3179,6 +3178,27 @@ mod tests {
             .map(|payload| payload.remove("headRef"));
         assert!(!is_local(&request(missing), &session));
         assert!(may_hand_back(GET_DIFF_FILE_CONTENTS));
+    }
+
+    #[test]
+    fn settings_and_turn_diffs_forward_inputs_node_rejects() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let taken = |tag: &str, payload: Value| {
+            is_local(
+                &json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] }),
+                &session,
+            )
+        };
+        assert!(taken(GET_SETTINGS, json!({})));
+        assert!(!taken(GET_SETTINGS, json!(null)));
+        let turns = json!({ "threadId": "t", "fromTurnCount": 0, "toTurnCount": 1 });
+        assert!(taken(GET_TURN_DIFF, turns.clone()));
+        assert!(taken(GET_FULL_THREAD_DIFF, turns));
+        assert!(!taken(
+            GET_TURN_DIFF,
+            json!({ "threadId": "t", "toTurnCount": 1 })
+        ));
+        assert!(!taken(GET_FULL_THREAD_DIFF, json!({ "threadId": "t" })));
     }
 
     #[test]
