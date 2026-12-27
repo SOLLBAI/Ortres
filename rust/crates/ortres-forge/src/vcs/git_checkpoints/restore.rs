@@ -24,6 +24,15 @@ fn some_line_starts_with(text: &str, start: &str) -> bool {
     text.lines().any(|line| line.starts_with(start))
 }
 
+/// Whether `git clean` removed something and may have uncovered more. Not when it removed the
+/// folder itself, as Windows lets it: then it went with everything in it, and once it is made again
+/// Git would only remove it again.
+fn may_uncover_more(cleaned: &str) -> bool {
+    (cleaned.lines())
+        .filter_map(|line| line.strip_prefix("Removing "))
+        .any(|path| path != "./")
+}
+
 /// The files that `ls-files -v -z` tells as skip-worktree, one `S <path>` or `s <path>` after the
 /// other. The index can be huge, so only those records are kept.
 #[derive(Default)]
@@ -205,16 +214,15 @@ impl GitCheckpoints {
             })
         };
         let mut cleaned = clean().await?;
-        let removed = |stdout: &str| some_line_starts_with(stdout, "Removing ");
         // Removing a new .gitignore exposes the files it hid; clean again until nothing is left.
         for _ in 1..4 {
-            if cleaned.exit_code != 0 || !removed(&cleaned.text()) {
+            if cleaned.exit_code != 0 || !may_uncover_more(&cleaned.text()) {
                 break;
             }
             recreate_workspace(cwd)?;
             cleaned = clean().await?;
         }
-        if cleaned.exit_code == 0 && removed(&cleaned.text()) {
+        if cleaned.exit_code == 0 && may_uncover_more(&cleaned.text()) {
             recreate_workspace(cwd)?;
             let args = [LONG_PATHS, &["clean", "-dn", "--"]].concat();
             let remaining = self.execute(Run {

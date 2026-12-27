@@ -139,6 +139,18 @@ fn start_capture(repository: &TestRepository) -> Captured {
     tokio::spawn(async move { checkpoints().capture_checkpoint(&input).await })
 }
 
+/// A file of 2 MiB that Git writes as a pack.
+fn write_media(repository: &TestRepository, path: &str) -> Vec<u8> {
+    repository.git(&["config", "core.bigFileThreshold", "1m"]);
+    // Git for Windows sets this to true, and what Git may have to convert it does not put in a
+    // pack.
+    repository.git(&["config", "core.autocrlf", "false"]);
+    let mut media = vec![0; 2 * 1024 * 1024];
+    getrandom::fill(&mut media).unwrap();
+    repository.write(path, &media);
+    media
+}
+
 /// Ends a capture that waits at the barrier.
 async fn end_capture(captured: Captured, barrier: &Barrier, stop: Stop) {
     match stop {
@@ -180,10 +192,7 @@ async fn bulk_staging_cleans_operation_owned_packs(stop: Stop) {
     capture(&repository, REF).await;
     let original = repository.git(&["rev-parse", REF]);
     let user = user_state(&repository);
-    repository.git(&["config", "core.bigFileThreshold", "1m"]);
-    let mut payload = vec![0; 2 * 1024 * 1024];
-    getrandom::fill(&mut payload).unwrap();
-    repository.write("a-media.bin", &payload);
+    let payload = write_media(&repository, "a-media.bin");
 
     // Git keeps bulk-checkin's pack open while the next path's clean filter runs.
     let barrier = Barrier::new();
@@ -222,7 +231,7 @@ async fn bulk_staging_cleans_operation_owned_packs(stop: Stop) {
     assert_eq!(names(&objects.join("pack")), shared_packs);
     assert_eq!(std::fs::read(&shared_pack).unwrap(), shared_bytes);
     assert_eq!(repository.git(&["rev-parse", concurrent_ref]), concurrent);
-    assert!(!private.exists());
+    assert!(!private.exists(), "{:?}", names(&private));
     assert_nothing_left(&repository);
     let other = std::fs::read_to_string(&other_pack).unwrap();
     assert_eq!(other, "owned by another Git operation");
@@ -415,10 +424,7 @@ async fn checkpoint_publication_interrupt_preserves_existing_refs_and_permits_re
 #[tokio::test]
 async fn checkpoint_publication_falls_back_to_rename_where_hardlinks_are_unavailable() {
     let repository = fixture();
-    repository.git(&["config", "core.bigFileThreshold", "1m"]);
-    let mut media = vec![0; 2 * 1024 * 1024];
-    getrandom::fill(&mut media).unwrap();
-    repository.write("media.bin", &media);
+    write_media(&repository, "media.bin");
     let mut unlinked = checkpoints();
     unlinked.link = Arc::new(|_, _| Err(std::io::ErrorKind::PermissionDenied.into()));
 

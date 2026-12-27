@@ -225,6 +225,44 @@ async fn restores_empty_checkpoints_without_changing_paths_outside_the_workspace
     }
 }
 
+#[test]
+fn a_clean_that_removed_the_folder_itself_uncovers_nothing() {
+    assert!(!may_uncover_more("Removing ./\n"));
+    assert!(!may_uncover_more("Skipping repository ./own\n"));
+    assert!(may_uncover_more(
+        "Skipping repository ./own\nRemoving ./d/\n"
+    ));
+    assert!(may_uncover_more("Removing .gitignore\n"));
+}
+
+/// Windows does not let Git remove a folder that a terminal is in.
+#[tokio::test]
+async fn restores_an_empty_checkpoint_of_a_nested_folder_that_a_program_is_in() {
+    let repository = checkpoint_fixture();
+    let folder = repository.path().join("nested");
+    std::fs::create_dir(&folder).unwrap();
+    let cwd = folder.to_str().unwrap();
+    capture(&checkpoints(), cwd).await;
+    // It reads its stdin until that is closed.
+    let mut program = std::process::Command::new("sort")
+        .current_dir(&folder)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    for is_staged in [false, true] {
+        repository.write("nested/added.txt", "new\n");
+        if is_staged {
+            repository.git(&["add", "nested/added.txt"]);
+        }
+        assert_eq!(restore(cwd).await, Ok(true), "{is_staged}");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+    }
+
+    drop(program.stdin.take());
+    program.wait().unwrap();
+}
+
 #[tokio::test]
 async fn restores_a_checkpoint_before_the_first_commit_without_staging_its_files() {
     for nested in [false, true] {
@@ -392,31 +430,36 @@ async fn a_submodule_that_fails_does_not_hide_that_the_folder_is_restored() {
 
 #[tokio::test]
 async fn leaves_folders_with_checkpoints_of_their_own_as_they_are() {
+    // As a pattern the folder's name is that of the two files. Windows allows no `*` in a name.
+    let own = "own [ab]";
+    let in_own = |name: &str| format!("{own}/{name}");
     let repository = checkpoint_fixture();
     let cwd = repository.cwd();
-    for folder in ["own *", "own other"] {
-        repository.write(&format!("{folder}/file.txt"), "captured\n");
+    for path in [&in_own("file.txt"), "own a"] {
+        repository.write(path, "captured\n");
     }
     capture(&checkpoints(), &cwd).await;
-    for folder in ["own *", "own other"] {
-        repository.write(&format!("{folder}/file.txt"), "later\n");
-        repository.write(&format!("{folder}/added.txt"), "new\n");
+    for path in [&in_own("file.txt"), "own a"] {
+        repository.write(path, "later\n");
+    }
+    for path in [&in_own("added.txt"), "own b"] {
+        repository.write(path, "new\n");
     }
     repository.git(&["add", "."]);
 
     let input = RestoreInput {
-        exclude_paths: vec!["own *".to_owned()],
+        exclude_paths: vec![own.to_owned()],
         ..input(&cwd)
     };
     let restored = checkpoints().restore_checkpoint(&input).await;
 
     assert_eq!(restored, Ok(true));
     let read = |path: &str| repository.read(path);
-    assert_eq!(read("own */file.txt").as_deref(), Some("later\n"));
-    assert_eq!(read("own */added.txt").as_deref(), Some("new\n"));
-    assert_eq!(read("own other/file.txt").as_deref(), Some("captured\n"));
-    assert_eq!(read("own other/added.txt"), None);
-    assert_eq!(staged(&repository), "own */added.txt\nown */file.txt");
+    assert_eq!(read(&in_own("file.txt")).as_deref(), Some("later\n"));
+    assert_eq!(read(&in_own("added.txt")).as_deref(), Some("new\n"));
+    assert_eq!(read("own a").as_deref(), Some("captured\n"));
+    assert_eq!(read("own b"), None);
+    assert_eq!(staged(&repository), "own [ab]/added.txt\nown [ab]/file.txt");
 }
 
 #[tokio::test]
