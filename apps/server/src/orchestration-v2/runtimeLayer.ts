@@ -66,7 +66,7 @@ import * as ThreadIssueService from "./ThreadIssueService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
-import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as OrtresdScheduledTasks from "../ortresd/OrtresdScheduledTasks.ts";
 import * as OrtresdTables from "../ortresd/OrtresdTables.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -342,7 +342,7 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
-const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
+const layerScheduledTaskProvided = OrtresdScheduledTasks.layerScheduledTaskService.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerThreadLaunchProvided,

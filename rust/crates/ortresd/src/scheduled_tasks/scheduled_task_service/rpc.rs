@@ -1,6 +1,6 @@
 //! The `scheduledTasks.*` changes and list of `apps/server/src/ws.ts`, over
 //! `ScheduledTaskService`. A task's `webhook` holds its URL token: never log an answer. They
-//! write these tables, so they can be answered here only once Node stops writing them.
+//! write these tables, so they are answered here only once `scheduled_tasks::host` is active.
 
 use futures::future;
 use futures::stream::{BoxStream, StreamExt};
@@ -32,7 +32,7 @@ pub fn read_upsert(payload: &Value) -> Option<ScheduledTaskUpsertInput> {
     ScheduledTaskUpsertInput::from_value(payload)
 }
 
-fn failure(error: &ScheduledTaskError) -> Failure {
+pub fn failure(error: &ScheduledTaskError) -> Failure {
     let mut encoded = json!({"_tag": "ScheduledTaskError", "message": error.message});
     if let Some(task_id) = &error.task_id {
         encoded["taskId"] = json!(task_id);

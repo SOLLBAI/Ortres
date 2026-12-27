@@ -14,6 +14,8 @@ use crate::provider::harness_discovery::rpc::{self as harness_discovery, DISCOVE
 use crate::project::node_projects;
 use crate::proxy::AppState;
 use crate::server_discover_inference_servers::{self as discovery, DISCOVER_INFERENCE_SERVERS};
+use crate::scheduled_tasks::host::{Hosted, SCHEDULED_TASKS};
+use crate::scheduled_tasks::scheduled_task_service::rpc as scheduled;
 use crate::source_control::source_control_rpc::{self, SourceControlRpc, SourceControlState};
 use crate::source_control::source_control_services::SourceControlServices;
 use crate::task_input::{Source, TaskWrite};
@@ -75,6 +77,12 @@ const TASKS_ADD_UPDATE: &str = "tasks.addUpdate";
 const TASKS_DELETE: &str = "tasks.delete";
 const LIST_WEBHOOK_DELIVERIES: &str = "scheduledTasks.listWebhookDeliveries";
 const GET_WEBHOOK_DELIVERY: &str = "scheduledTasks.getWebhookDelivery";
+const SCHEDULED_TASKS_SUBSCRIBE: &str = "scheduledTasks.subscribe";
+const SCHEDULED_TASKS_UPSERT: &str = "scheduledTasks.upsert";
+const SCHEDULED_TASKS_SET_ENABLED: &str = "scheduledTasks.setEnabled";
+const SCHEDULED_TASKS_DELETE: &str = "scheduledTasks.delete";
+const SCHEDULED_TASKS_RUN_NOW: &str = "scheduledTasks.runNow";
+const SCHEDULED_TASKS_ROTATE_WEBHOOK_TOKEN: &str = "scheduledTasks.rotateWebhookToken";
 const TEAM_WORKSPACE_GET: &str = "teamWorkspace.get";
 const TEAM_WORKSPACE: &str = "teamWorkspace.";
 const TEAM_WORKSPACE_SAVE: &str = "teamWorkspace.save";
@@ -302,6 +310,17 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(GET_WEBHOOK_DELIVERY) => {
                         payload.is_some_and(crate::webhook_deliveries::is_valid_get)
                     }
+                    Some(SCHEDULED_TASKS_SUBSCRIBE) => payload.is_some_and(Value::is_object),
+                    Some(SCHEDULED_TASKS_UPSERT) => {
+                        payload.is_some_and(|payload| scheduled::read_upsert(payload).is_some())
+                    }
+                    Some(SCHEDULED_TASKS_SET_ENABLED) => payload
+                        .is_some_and(|payload| scheduled::read_set_enabled(payload).is_some()),
+                    Some(
+                        SCHEDULED_TASKS_DELETE
+                        | SCHEDULED_TASKS_RUN_NOW
+                        | SCHEDULED_TASKS_ROTATE_WEBHOOK_TOKEN,
+                    ) => payload.is_some_and(|payload| scheduled::read_id(payload).is_some()),
                     Some(TEAM_WORKSPACE_GET) => {
                         payload.is_some_and(crate::team_workspace::is_valid_input)
                     }
@@ -774,6 +793,12 @@ pub fn may_hand_back(tag: &str) -> bool {
             | TEAM_WORKSPACE_MOVE_TEAM
             | LIST_WEBHOOK_DELIVERIES
             | GET_WEBHOOK_DELIVERY
+            | SCHEDULED_TASKS_SUBSCRIBE
+            | SCHEDULED_TASKS_UPSERT
+            | SCHEDULED_TASKS_SET_ENABLED
+            | SCHEDULED_TASKS_DELETE
+            | SCHEDULED_TASKS_RUN_NOW
+            | SCHEDULED_TASKS_ROTATE_WEBHOOK_TOKEN
             | TEAM_WORKSPACE_GET
             | WORKSPACE_TASK_FOLDER
             | WORKSPACE_LAYOUT_COMMANDS
@@ -2366,8 +2391,70 @@ fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppS
             .boxed()
         });
     }
+    router = with_scheduled_tasks(router, scopes);
     router = with_task_folder_additions(router, scopes, &state.vcs, &state.git, &state.tables);
     with_layout_approvals(router, scopes, &state.tables)
+}
+
+/// The `scheduledTasks.*` changes and list. Until Node made `ortresd` their writer, they are
+/// handed back.
+pub(crate) fn with_scheduled_tasks(mut router: Router, scopes: &Arc<Vec<String>>) -> Router {
+    fn hosted() -> Result<Hosted, Failure> {
+        SCHEDULED_TASKS
+            .get()
+            .ok_or_else(|| hand_back_because(HandBack::Db))
+    }
+    let subscribe_scopes = scopes.clone();
+    router = router.stream(SCHEDULED_TASKS_SUBSCRIBE, move |_, _| {
+        let hosted = require_scope(&subscribe_scopes, "orchestration:read").and_then(|()| hosted());
+        let can_operate = require_scope(&subscribe_scopes, "orchestration:operate").is_ok();
+        match hosted {
+            Ok(hosted) => scheduled::subscribe(&hosted.service, can_operate)
+                .map(|list| list.map(|list| vec![list]))
+                .boxed(),
+            Err(failure) => stream::once(async { Err(failure) }).boxed(),
+        }
+    });
+    for tag in [
+        SCHEDULED_TASKS_UPSERT,
+        SCHEDULED_TASKS_SET_ENABLED,
+        SCHEDULED_TASKS_DELETE,
+        SCHEDULED_TASKS_RUN_NOW,
+        SCHEDULED_TASKS_ROTATE_WEBHOOK_TOKEN,
+    ] {
+        let scopes = scopes.clone();
+        router = router.unary(tag, move |payload, _| {
+            let scopes = scopes.clone();
+            async move {
+                require_scope(&scopes, "orchestration:operate")?;
+                let hosted = hosted()?;
+                if tag == SCHEDULED_TASKS_UPSERT {
+                    let input = scheduled::read_upsert(&payload).ok_or_else(gate)?;
+                    return hosted
+                        .run(async move |service| scheduled::upsert(&service, input).await)
+                        .await?;
+                }
+                if tag == SCHEDULED_TASKS_SET_ENABLED {
+                    let (id, enabled) = scheduled::read_set_enabled(&payload).ok_or_else(gate)?;
+                    return hosted
+                        .run(async move |service| {
+                            scheduled::set_enabled(&service, id, enabled).await
+                        })
+                        .await?;
+                }
+                let id = scheduled::read_id(&payload).ok_or_else(gate)?;
+                hosted
+                    .run(async move |service| match tag {
+                        SCHEDULED_TASKS_DELETE => scheduled::delete(&service, id).await,
+                        SCHEDULED_TASKS_RUN_NOW => scheduled::run_now(&service, id).await,
+                        _ => scheduled::rotate_webhook_token(&service, id).await,
+                    })
+                    .await?
+            }
+            .boxed()
+        });
+    }
+    router
 }
 
 fn with_task_folder_additions(

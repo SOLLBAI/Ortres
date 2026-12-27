@@ -32,7 +32,8 @@ pub trait ScheduledTaskThreads: Send + Sync {
     fn launch(&self, input: ThreadLaunchInput) -> BoxFuture<'_, Result<String, String>>;
 
     /// `isNonGitProject`.
-    fn is_non_git_project<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, bool>;
+    fn is_non_git_project<'a>(&'a self, project_id: &'a str)
+    -> BoxFuture<'a, Result<bool, String>>;
 
     /// `sendToThread`.
     fn send_to_thread(
@@ -109,8 +110,11 @@ impl ScheduledTaskThreads for ThreadServices {
         .boxed()
     }
 
-    fn is_non_git_project<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, bool> {
-        self.launches.is_non_git_project(project_id).boxed()
+    fn is_non_git_project<'a>(
+        &'a self,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, String>> {
+        self.launches.is_non_git_project(project_id).map(Ok).boxed()
     }
 
     fn send_to_thread(
@@ -192,22 +196,38 @@ impl ScheduledTaskThreads for ThreadServices {
 
 /// `ManagedProjectFolders`.
 pub trait ScheduledTaskFolders: Send + Sync {
-    fn is_scratch_project<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, bool>;
+    fn is_scratch_project<'a>(&'a self, project_id: &'a str)
+    -> BoxFuture<'a, Result<bool, String>>;
 }
 
 impl ScheduledTaskFolders for ManagedProjectFolders {
-    fn is_scratch_project<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, bool> {
-        ManagedProjectFolders::is_scratch_project(self, project_id).boxed()
+    fn is_scratch_project<'a>(
+        &'a self,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool, String>> {
+        ManagedProjectFolders::is_scratch_project(self, project_id)
+            .map(Ok)
+            .boxed()
     }
 }
 
 /// `SecretRequests.consume`. The answer is the secret; a failure is its message.
 pub trait ScheduledTaskSecrets: Send + Sync {
-    fn consume(&self, reference: &str, project_id: &str) -> Result<String, String>;
+    fn consume<'a>(
+        &'a self,
+        reference: &'a str,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>>;
 }
 
 impl ScheduledTaskSecrets for SecretRequests {
-    fn consume(&self, reference: &str, project_id: &str) -> Result<String, String> {
-        SecretRequests::consume(self, reference, project_id).map_err(|error| error.to_string())
+    fn consume<'a>(
+        &'a self,
+        reference: &'a str,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        let consumed =
+            SecretRequests::consume(self, reference, project_id).map_err(|error| error.to_string());
+        futures::future::ready(consumed).boxed()
     }
 }

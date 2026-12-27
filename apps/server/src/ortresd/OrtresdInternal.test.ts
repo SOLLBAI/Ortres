@@ -233,15 +233,10 @@ it.live("sends ortresd the repaired variables at start and after each refresh", 
     const sent = yield* Queue.unbounded<Readonly<Record<string, string>>>();
     sentEnvironments = sent;
     const env: NodeJS.ProcessEnv = { Path: "/first", JAVA_HOME: "/jdk", API_TOKEN: "secret" };
-    yield* connect(yield* listen, SECRET).pipe(
-      Effect.provideService(HostProcess.Environment, env),
-    );
+    yield* connect(yield* listen, SECRET).pipe(Effect.provideService(HostProcess.Environment, env));
     assert.deepStrictEqual(yield* Queue.take(sent), { PATH: "/first", JAVA_HOME: "/jdk" });
     env.Path = "/second";
     yield* PubSub.publish(environmentRefreshes, undefined);
     assert.deepStrictEqual(yield* Queue.take(sent), { PATH: "/second", JAVA_HOME: "/jdk" });
-  }).pipe(
-    Effect.ensuring(Effect.sync(() => (sentEnvironments = undefined))),
-    Effect.scoped,
-  ),
+  }).pipe(Effect.ensuring(Effect.sync(() => (sentEnvironments = undefined))), Effect.scoped),
 );
