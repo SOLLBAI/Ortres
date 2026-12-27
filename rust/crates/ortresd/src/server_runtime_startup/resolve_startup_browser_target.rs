@@ -461,9 +461,8 @@ impl ServerRuntimeStartup {
 
 impl Drop for ServerRuntimeStartup {
     fn drop(&mut self) {
-        if lock(&self.task).take().is_none() {
-            return;
-        }
+        // Also after a `shutdown` that was cut off.
+        lock(&self.task).take();
         let startup = &self.startup;
         startup
             .command_gate

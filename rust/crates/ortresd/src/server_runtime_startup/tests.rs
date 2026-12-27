@@ -80,6 +80,7 @@ struct Fake {
     prepared: Signal,
     commit_trial: Signal,
     worker_stopped: Signal,
+    hydrated: Signal,
     calls: Mutex<Vec<&'static str>>,
 }
 
@@ -101,6 +102,7 @@ impl Default for Fake {
             prepared: Signal::new(),
             commit_trial,
             worker_stopped: Signal::new(),
+            hydrated: Signal::new(),
             calls: Mutex::new(Vec::new()),
         }
     }
@@ -147,6 +149,7 @@ impl StartupInputs for Fake {
         ready(Ok(LegacyV1ImportSummary::default()))
     }
     fn import_pending_transcripts(&self) -> BoxFuture<'_, LegacyV1ImportSummary> {
+        self.hydrated.succeed();
         ready(LegacyV1ImportSummary::default())
     }
     fn recover(&self) -> BoxFuture<'_, Result<ProviderRuntimeReconciliationSummary, StartupCause>> {
@@ -587,9 +590,7 @@ async fn dropping_the_startup_stops_what_it_forked_and_fails_waiting_commands() 
         async move { gate.await_command_ready().await }
     });
     // The HTTP listener never answers, so startup holds here with its forks running.
-    for _ in 0..50 {
-        tokio::task::yield_now().await;
-    }
+    fake.hydrated.wait().await;
     drop(startup);
     fake.worker_stopped.wait().await;
     assert!(waiting.await.unwrap().is_err());
