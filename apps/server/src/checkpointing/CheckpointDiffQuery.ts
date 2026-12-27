@@ -394,14 +394,29 @@ export const make = Effect.gen(function* () {
         input.fromTurnCount === 0
           ? projection.checkpointScopes.find((scope) => scope.kind === "root_run")
           : undefined;
+      // A first turn that never started leaves turn 0 missing: start at the next checkpoint.
+      const laterStart = projection.checkpoints.some(
+        (checkpoint) =>
+          checkpoint.scopeId === firstScope?.id &&
+          checkpoint.ordinalWithinScope === 0 &&
+          checkpoint.status === "missing",
+      )
+        ? projection.checkpoints.find(
+            (checkpoint) =>
+              checkpoint.status === "ready" &&
+              checkpoint.scopeId === firstScope?.id &&
+              checkpoint.ordinalWithinScope < toCheckpoint.ordinalWithinScope,
+          )
+        : undefined;
       const fromCheckpointRef =
         input.fromTurnCount === 0
           ? firstScope === undefined
             ? undefined
-            : yield* checkpointRefForScopeOrdinal({
+            : (laterStart?.ref ??
+              (yield* checkpointRefForScopeOrdinal({
                 scopeId: firstScope.id,
                 ordinalWithinScope: 0,
-              }).pipe(Effect.provideService(Digest.Digest, digest))
+              }).pipe(Effect.provideService(Digest.Digest, digest))))
           : (
               parentCheckpoint ??
               readyCheckpoints.find(
