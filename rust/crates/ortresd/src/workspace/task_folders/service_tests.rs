@@ -3,7 +3,6 @@
 //! `TaskFolders.test.ts`, on real Git. The restores of a folder laid out by hand are in
 //! `tests.rs`.
 
-#[cfg(unix)]
 use std::sync::Arc;
 
 #[cfg(unix)]
@@ -22,9 +21,9 @@ use tokio::sync::{Semaphore, mpsc};
 #[cfg(unix)]
 use tokio::task::JoinHandle;
 
+use super::TaskFolderService;
 use super::testkit::*;
 use super::types::*;
-#[cfg(unix)]
 use crate::layout_command_approvals::TaskFolderError;
 use crate::project::project_service::test_fixture::native;
 #[cfg(unix)]
@@ -32,7 +31,7 @@ use crate::workspace::restore_missing_worktree::TaskFolderCheckout;
 use crate::workspace::restore_missing_worktree::{ProjectCommands, RecreateCause};
 use crate::workspace::workspace_folders::{TaskFolder, TaskFolderRepository};
 #[cfg(unix)]
-use crate::workspace::workspace_lease::with_workspace_lease;
+use crate::workspace::workspace_lease::{Ending, with_workspace_lease};
 use crate::worktrees_directory::{dirname, join};
 
 fn at(base: &str, relative: &str) -> String {
@@ -871,6 +870,14 @@ fn add(repository_path: &str) -> AddRepository {
     }
 }
 
+async fn add_to(
+    service: &Arc<TaskFolderService>,
+    input: AddRepository,
+) -> Result<TaskFolder, TaskFolderError> {
+    let requested = service.requested_addition(input).await?;
+    service.add_repository(requested, ()).await
+}
+
 #[tokio::test]
 async fn adds_a_repository_to_an_existing_task_folder_on_the_threads_branch() {
     let world = World::new();
@@ -890,7 +897,7 @@ async fn adds_a_repository_to_an_existing_task_folder_on_the_threads_branch() {
     let late = world.repository("shop/tools/late");
     let taken = world.repository("shop/taken");
 
-    let with_web = world.service.add_repository(add(&web)).await.unwrap();
+    let with_web = add_to(&world.service, add(&web)).await.unwrap();
     assert_eq!(
         worktree_paths(&with_web),
         [at(&root, "api"), at(&root, "web")]
@@ -900,7 +907,7 @@ async fn adds_a_repository_to_an_existing_task_folder_on_the_threads_branch() {
     // The thread's record can lag a rename of its branch; the checkouts say which one it is.
     world.set_thread(&root, "name-before-the-rename").await;
     // The link that stood for `tools` becomes a folder: the worktree, and links to the rest.
-    world.service.add_repository(add(&late)).await.unwrap();
+    add_to(&world.service, add(&late)).await.unwrap();
     assert!(!is_link(&at(&root, "tools")));
     assert_eq!(
         link_target(&at(&root, "tools/run.sh")),
@@ -922,7 +929,7 @@ async fn adds_a_repository_to_an_existing_task_folder_on_the_threads_branch() {
         (&web, "already has a worktree"),
         (&nowhere, "is not a tracked folder"),
     ] {
-        let error = world.service.add_repository(add(repository_path)).await;
+        let error = add_to(&world.service, add(repository_path)).await;
         let error = error.unwrap_err();
         assert!(error.detail.contains(detail), "{}", error.detail);
     }
@@ -932,11 +939,7 @@ async fn adds_a_repository_to_an_existing_task_folder_on_the_threads_branch() {
     // A repository with no commit gets no worktree, and the link it stood behind comes back.
     let unborn = at(&shop, "unborn");
     world.run(&unborn, &["init", "-q", "-b", "main"]);
-    world
-        .service
-        .add_repository(add(&unborn))
-        .await
-        .unwrap_err();
+    add_to(&world.service, add(&unborn)).await.unwrap_err();
     assert_eq!(link_target(&at(&root, "unborn")), unborn);
 
     // A copy of a checkout Git registered elsewhere is not the thread's worktree: it is not
@@ -1497,7 +1500,7 @@ async fn a_dropped_add_repository_puts_the_link_back() {
     let input = add(&web);
 
     let _block = hanging
-        .abort(&world, async move { service.add_repository(input).await })
+        .abort(&world, async move { add_to(&service, input).await })
         .await;
 
     assert_eq!(link_target(&link), web);
@@ -1567,6 +1570,47 @@ async fn a_creation_dropped_during_its_layout_command_ends_the_command_and_undoe
 // Not a case of `TaskFolders.test.ts`.
 #[cfg(unix)]
 #[tokio::test]
+async fn a_server_that_stops_waits_until_a_running_creation_is_put_back() {
+    let mut world = World::new();
+    let ending: &'static Ending = Box::leak(Box::default());
+    Arc::get_mut(&mut world.service).unwrap().ending = ending;
+    let project = layout_project(&world).await;
+    let hanging = Hanging::new(&world);
+    let create = format!(
+        "git worktree add -q -b \"$T3_WORKTREE_BRANCH\" \"$T3_WORKTREE_PROJECT_PATH\"\n{}",
+        hanging.script()
+    );
+    world.write_layout(&create, None);
+    world.approve_layout_commands().await;
+    let request = new_worktree(&project, "main", Some("one"));
+    let creation = || {
+        let (service, request) = (Arc::clone(&world.service), request.clone());
+        async move { (service.create_for_project_folder(&request, permitted())).await }
+    };
+
+    // Its caller still waits.
+    let running = tokio::spawn(creation());
+    let started = hanging.started.clone();
+    let hung = tokio::task::spawn_blocking(move || read(&started)).await;
+    assert_eq!(hung.unwrap(), "started\n");
+    assert!(ending.close(std::time::Duration::from_secs(30)).await);
+
+    assert_eq!(world.worktree_count(&project), 1);
+    assert_eq!(branches(&world, &project), ["main"]);
+    assert_eq!(world.service.store().list().await.unwrap(), []);
+    running.await.unwrap().unwrap_err();
+    // Nothing new is started, with or without a command.
+    std::fs::remove_file(at(&project, "t3.json")).unwrap();
+    let library = world.repository("library");
+    world.set_project(&project, &[&library]).await;
+    world.try_create("two", None, None).await.unwrap_err();
+    assert_eq!(world.service.store().list().await.unwrap(), []);
+    assert_eq!(branches(&world, &library), ["main"]);
+}
+
+// Not a case of `TaskFolders.test.ts`.
+#[cfg(unix)]
+#[tokio::test]
 async fn a_checkout_the_rollback_cannot_remove_stays_recorded_and_the_rest_goes() {
     let world = World::new();
     let shop = world.path("shop");
@@ -1619,10 +1663,7 @@ async fn two_repositories_added_at_once_are_both_recorded_and_one_added_twice_is
     world.set_thread(&root, "feature").await;
 
     let service = &world.service;
-    let (first, second) = tokio::join!(
-        service.add_repository(add(&web)),
-        service.add_repository(add(&docs))
-    );
+    let (first, second) = tokio::join!(add_to(service, add(&web)), add_to(service, add(&docs)));
     first.unwrap();
     second.unwrap();
     let found = world.find(&root).await.expect("it is recorded");
@@ -1634,10 +1675,7 @@ async fn two_repositories_added_at_once_are_both_recorded_and_one_added_twice_is
     }
 
     let late = world.repository("shop/late");
-    let answers = tokio::join!(
-        service.add_repository(add(&late)),
-        service.add_repository(add(&late))
-    );
+    let answers = tokio::join!(add_to(service, add(&late)), add_to(service, add(&late)));
     let refused = match answers {
         (Ok(_), Err(refused)) | (Err(refused), Ok(_)) => refused.detail,
         answers => panic!("one of them is refused: {answers:?}"),
@@ -1723,7 +1761,7 @@ async fn a_linked_folder_nobody_may_read_is_named_in_the_error() {
 
     // Its entries can be reached, not listed.
     std::fs::set_permissions(&tools, PermissionsExt::from_mode(0o300)).unwrap();
-    let failed = world.service.add_repository(add(&late)).await.unwrap_err();
+    let failed = add_to(&world.service, add(&late)).await.unwrap_err();
     std::fs::set_permissions(&tools, PermissionsExt::from_mode(0o755)).unwrap();
 
     let cause = unreadable("PermissionDenied", &tools, "EACCES: permission denied");

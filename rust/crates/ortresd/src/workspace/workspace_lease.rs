@@ -5,6 +5,7 @@
 
 use std::io::ErrorKind;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use ortres_fs::read_file::node_realpath;
 use ortres_shared::keyed_lock::{self, KeyedLock};
@@ -21,8 +22,15 @@ tokio::task_local! {
     static OUTLIVING: Arc<Outliving>;
 }
 
-/// Counts the [`outlive`] work under a lease or a reservation, and under those taken inside it.
+/// Counts the [`outlive`] work under a lease or a reservation, and under those taken inside it, or
+/// that of the whole server.
 struct Outliving(watch::Sender<usize>);
+
+impl Default for Outliving {
+    fn default() -> Self {
+        Self(watch::Sender::new(0))
+    }
+}
 
 /// One piece of work that is counted.
 struct Outlives(Arc<Outliving>);
@@ -41,16 +49,50 @@ impl Drop for Outlives {
 }
 
 /// Runs `work` in a task of its own, for work that must reach its end when its caller is dropped,
-/// as an Effect finalizer does. The leases and reservations around the caller stay held until then.
-///
-/// A server that stops does not wait for it yet: see `close_agents` in `main.rs`.
+/// as an Effect finalizer does. The leases and reservations around the caller stay held until then,
+/// and a server that stops waits for it: see [`Ending`].
 pub fn outlive<T: Send + 'static>(work: impl Future<Output = T> + Send + 'static) -> JoinHandle<T> {
-    let outlives = OUTLIVING.try_with(Arc::clone).ok().map(Outlives::new);
-    tokio::spawn(async move {
-        let done = work.await;
-        drop(outlives);
-        done
-    })
+    ENDING.outlive(work)
+}
+
+/// How a server that stops treats the work that outlives its callers.
+#[derive(Default)]
+pub struct Ending {
+    outliving: Arc<Outliving>,
+    stopping: watch::Sender<bool>,
+}
+
+/// This server's.
+pub static ENDING: LazyLock<Ending> = LazyLock::new(Ending::default);
+
+impl Ending {
+    /// [`outlive`].
+    pub fn outlive<T: Send + 'static>(
+        &self,
+        work: impl Future<Output = T> + Send + 'static,
+    ) -> JoinHandle<T> {
+        let leases = OUTLIVING.try_with(Arc::clone).ok().map(Outlives::new);
+        let server = Outlives::new(Arc::clone(&self.outliving));
+        tokio::spawn(async move {
+            let done = work.await;
+            drop((leases, server));
+            done
+        })
+    }
+
+    /// Turns `true` once the server stops, for work that can put back what it changed.
+    pub fn stopping(&self) -> watch::Receiver<bool> {
+        self.stopping.subscribe()
+    }
+
+    /// Tells the work that the server stops, and waits for its end. `false` when some still runs
+    /// after `limit`.
+    pub async fn close(&self, limit: Duration) -> bool {
+        self.stopping.send_replace(true);
+        let mut running = self.outliving.0.subscribe();
+        let ended = running.wait_for(|running| *running == 0);
+        tokio::time::timeout(limit, ended).await.is_ok()
+    }
 }
 
 /// A lease or a reservation. Dropped while [`outlive`] work still runs, it is given up after it.
@@ -77,9 +119,7 @@ impl<Guard: Send + 'static> Drop for Held<Guard> {
 }
 
 async fn holding<T>(guard: impl Send + 'static, effect: impl Future<Output = T>) -> T {
-    let outliving = OUTLIVING
-        .try_with(Arc::clone)
-        .unwrap_or_else(|_| Arc::new(Outliving(watch::Sender::new(0))));
+    let outliving = OUTLIVING.try_with(Arc::clone).unwrap_or_default();
     let _held = Held {
         guard: Some(guard),
         outliving: Arc::clone(&outliving),
@@ -295,6 +335,27 @@ mod tests {
         lease.await;
         drop(turn.await);
         assert!(!is_leased(&root));
+    }
+
+    #[tokio::test]
+    async fn a_server_that_stops_waits_for_work_without_a_caller_up_to_a_limit() {
+        let ending = Ending::default();
+        let stopping = ending.stopping();
+        let release = Arc::new(Notify::new());
+        let work = Arc::clone(&release);
+        drop(ending.outlive(async move { work.notified().await }));
+        {
+            let mut closing = pin!(ending.close(Duration::from_secs(30)));
+            for _ in 0..100 {
+                assert!(poll!(closing.as_mut()).is_pending());
+                tokio::task::yield_now().await;
+            }
+            assert!(*stopping.borrow());
+            release.notify_one();
+            assert!(closing.await);
+        }
+        drop(ending.outlive(std::future::pending::<()>()));
+        assert!(!ending.close(Duration::from_millis(1)).await);
     }
 
     #[tokio::test]

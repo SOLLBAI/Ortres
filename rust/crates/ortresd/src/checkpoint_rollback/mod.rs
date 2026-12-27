@@ -9,8 +9,8 @@
 //!   files, and ortresd's runtime has one thread: all of it would stand still for as long. The
 //!   restore of `CheckpointService` runs in a task of its own, so an interrupted one ends its Git
 //!   and resets the index on that thread wherever the rollback is dropped.
-//! - `close_agents` in `main.rs` has to wait for the work that [`workspace_lease::outlive`] runs.
-//!   The process exits after it, and a rollback that a stopping server interrupts would leave the
+//! - It has to watch [`workspace_lease::Ending::stopping`], as a creation of a task folder does. A
+//!   server that stops waits a few seconds for it, and one that goes on longer would leave the
 //!   folders half restored.
 
 use std::io::ErrorKind;

@@ -154,7 +154,6 @@ import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import * as LayoutCommandApprovals from "./workspace/LayoutCommandApprovals.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
-import * as TaskFolderStore from "./workspace/TaskFolderStore.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
@@ -177,6 +176,7 @@ import * as OrtresdResourceMonitor from "./ortresd/OrtresdResourceMonitor.ts";
 import * as OrtresdUsagePlan from "./ortresd/OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./ortresd/OrtresdWorkflowCheck.ts";
 import * as OrtresdNodeRequests from "./ortresd/OrtresdNodeRequests.ts";
+import * as OrtresdTables from "./ortresd/OrtresdTables.ts";
 import * as OrtresdTerminals from "./ortresd/OrtresdTerminals.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ReviewService from "./review/ReviewService.ts";
@@ -593,7 +593,7 @@ const layerReview = ReviewService.layer.pipe(
 const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      TaskFolderStore.layer,
+      OrtresdTables.layerTaskFolderStore,
       LayoutCommandApprovals.layer,
       ManagedPolicy.layer,
       ProjectStore.layer,
@@ -691,7 +691,7 @@ const layerWorkspace = Layer.mergeAll(
   layerWorkspaceEntries,
   layerWorkspaceFileSystem,
   WorkspaceFolders.layer.pipe(
-    Layer.provide(Layer.merge(ProjectStore.layer, TaskFolderStore.layer)),
+    Layer.provide(Layer.merge(ProjectStore.layer, OrtresdTables.layerTaskFolderStore)),
   ),
 );
 

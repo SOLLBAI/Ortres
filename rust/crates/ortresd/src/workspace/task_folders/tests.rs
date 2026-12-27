@@ -50,6 +50,7 @@ impl World {
             sql: sql.clone(),
             store: TaskFolderStore {
                 sql: sql.clone(),
+                owned: None,
                 now: Arc::new(|| NOW.to_owned()),
             },
             git: Arc::new(TestGitWorkflow::new("/nonexistent")),

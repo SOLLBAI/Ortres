@@ -72,6 +72,11 @@ The flow id and the expiry are masked when compared, and a state sent twice in a
 `workspace::task_folders::rpc`: folders made, repositories added, folders removed. `stderrLength`
 is left out of the comparison, since Git's own words differ between its versions.
 
+`worktree.projectFile.*` check out a branch `pf/comment`, `pf/trailing` or `pf/invalid` of that
+repository. Each adds `extra.txt`, the pattern file `sparse` (`/a.txt`) and a `t3.json` that names
+it, with a comment, with a trailing comma, or with `"defaultThreadEnvMode": 1`, which makes the file
+invalid. Node's worktrees of the first two held `a.txt` alone, the third every file.
+
 ## `agentSessions.import`
 
 Recorded with `enableAgentHistoryImport` on and one session of the project in a throwaway home.
