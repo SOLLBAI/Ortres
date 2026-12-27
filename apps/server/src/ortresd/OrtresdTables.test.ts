@@ -1,11 +1,14 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   ProjectId,
   TaskError,
+  TaskFolderError,
   TaskId,
   TeamWorkspaceError,
   type TaskCreateInput,
+  type TaskFolder,
 } from "@ortres/contracts";
 import * as NodeSqliteClient from "@ortres/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -20,6 +23,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as TaskService from "../tasks/TaskService.ts";
 import * as TeamWorkspaceService from "../team/TeamWorkspaceService.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
 import * as OrtresdTables from "./OrtresdTables.ts";
@@ -29,11 +33,12 @@ const deferral = { _tag: "OrtresdDefer" };
 
 type Client = Context.Service.Shape<typeof OrtresdInternal.OrtresdInternal>;
 
-/** Both services over ortresd's client, with `overrides` in place of the fake's deferrals. */
+/** The services over ortresd's client, with `overrides` in place of the fake's deferrals. */
 const layerWith = (overrides: Partial<Client> = {}) =>
   Layer.mergeAll(
     OrtresdTables.layerTaskServiceProxy.pipe(Layer.provide(TaskService.layer)),
     OrtresdTables.layerTeamWorkspaceServiceProxy.pipe(Layer.provide(TeamWorkspaceService.layer)),
+    OrtresdTables.layerTaskFolderStoreProxy.pipe(Layer.provide(TaskFolderStore.layer)),
   ).pipe(
     Layer.provide(
       Layer.effect(
@@ -67,7 +72,11 @@ const layerWith = (overrides: Partial<Client> = {}) =>
       ),
     ),
     Layer.provideMerge(
-      Layer.mergeAll(NodeSqliteClient.layer({ filename: ":memory:" }), NodeCrypto.layer),
+      Layer.mergeAll(
+        NodeSqliteClient.layer({ filename: ":memory:" }),
+        NodeCrypto.layer,
+        NodeServices.layer,
+      ),
     ),
   );
 
@@ -89,6 +98,16 @@ it("sends no undefined and no half emoji", () => {
   );
 });
 
+const folder: TaskFolder = {
+  root: "/trees/topic",
+  projectId,
+  projectRoot: "/shop",
+  anchor: "/shop",
+  projectPath: "/trees/topic",
+  projectIsWorktree: true,
+  repositories: [],
+};
+
 it.effect("writes here when ortresd leaves the tables to this server", () =>
   Effect.gen(function* () {
     yield* runMigrations();
@@ -101,6 +120,11 @@ it.effect("writes here when ortresd leaves the tables to this server", () =>
     assert.strictEqual(Array.from(lists)[0]?.tasks.length, 1);
     const saved = yield* teams.save({ projectId, state: "{}" });
     assert.strictEqual((yield* teams.get({ projectId })).revision, saved.revision);
+    const folders = yield* TaskFolderStore.TaskFolderStore;
+    yield* folders.put(folder);
+    assert.deepStrictEqual(yield* folders.findContaining(folder.root), folder);
+    yield* folders.remove(folder.root);
+    assert.deepStrictEqual(yield* folders.list, []);
   }).pipe(Effect.provide(layerWith())),
 );
 
@@ -136,6 +160,33 @@ it.effect("a write ortresd did not answer fails and is not repeated here", () =>
     ),
   ),
 );
+
+it.effect("sends task folder writes to ortresd, and an unanswered one fails", () => {
+  const sent: Array<unknown> = [];
+  return Effect.gen(function* () {
+    yield* runMigrations();
+    const folders = yield* TaskFolderStore.TaskFolderStore;
+    yield* folders.put(folder);
+    const unremoved = yield* Effect.flip(folders.remove(folder.root));
+    assert.instanceOf(unremoved, TaskFolderError);
+    assert.strictEqual(unremoved.message, "Could not read task folders.");
+    assert.deepStrictEqual(sent, [folder]);
+    // Stored by ortresd, not here.
+    assert.deepStrictEqual(yield* folders.list, []);
+  }).pipe(
+    Effect.provide(
+      layerWith({
+        "internal.taskFolders.put": ((input: TaskFolder) =>
+          Effect.sync(() => {
+            sent.push(input);
+            return null;
+          })) as unknown as Client["internal.taskFolders.put"],
+        "internal.taskFolders.remove": (() =>
+          lost) as unknown as Client["internal.taskFolders.remove"],
+      }),
+    ),
+  );
+});
 
 it.effect("passes ortresd's refusals on and asks it to check a client's workflow edits", () => {
   const saves: Array<boolean> = [];

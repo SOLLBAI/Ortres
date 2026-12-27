@@ -43,7 +43,9 @@ mod change;
 mod create;
 mod interrupt;
 pub mod layout_command;
+mod left_to_node;
 mod links;
+pub mod live;
 mod plan;
 mod remove;
 pub mod rpc;
@@ -164,6 +166,10 @@ fn fail_git(operation: &str, prefix: &str, cause: Value) -> TaskFolderError {
     }
 }
 
+fn declares_layout(project_file: Map<String, Value>) -> bool {
+    (project_file.get("worktreeLayout")).is_some_and(|layout| !layout.is_null())
+}
+
 fn restore_failed(cause: Value) -> TaskFolderError {
     fail_git("create", "Could not restore the worktrees", cause)
 }
@@ -242,8 +248,7 @@ impl TaskFolderService {
 
     /// Whether the project lays its own thread folder out.
     fn has_worktree_layout(&self, project_root: &str) -> bool {
-        let file = self.project_file(project_root);
-        file.is_some_and(|file| file.get("worktreeLayout").is_some_and(|it| !it.is_null()))
+        self.project_file(project_root).is_some_and(declares_layout)
     }
 
     /// The layout command of a restore, which goes on without the command when it fails.

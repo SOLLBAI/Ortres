@@ -1,4 +1,10 @@
-import { TaskError, TeamWorkspaceError, type ProjectId, type TaskId } from "@ortres/contracts";
+import {
+  TaskError,
+  TaskFolderError,
+  TeamWorkspaceError,
+  type ProjectId,
+  type TaskId,
+} from "@ortres/contracts";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -10,10 +16,12 @@ import * as RpcClientError from "effect/rpc/RpcClientError";
 
 import * as TaskService from "../tasks/TaskService.ts";
 import * as TeamWorkspaceService from "../team/TeamWorkspaceService.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 
 /**
- * Sends every task and team write to ortresd, their one writer (owned_tables.rs); reads stay here.
+ * Sends every task, team and task folder write to ortresd, their one writer (owned_tables.rs);
+ * reads stay here.
  * A write runs here only when ortresd defers. An unanswered one fails: it may have been stored.
  */
 
@@ -171,6 +179,37 @@ export const layerTeamWorkspaceServiceProxy = Layer.effect(
   }),
 );
 
+const unansweredTaskFolder = (cause: unknown) =>
+  new TaskFolderError({ operation: "read", detail: "Could not read task folders.", cause });
+
+/** Over the `TaskFolderStore` that reads and writes here. */
+export const layerTaskFolderStoreProxy = Layer.effect(
+  TaskFolderStore.TaskFolderStore,
+  Effect.gen(function* () {
+    const here = yield* TaskFolderStore.TaskFolderStore;
+    const ortresd = yield* OrtresdInternal.OrtresdInternal;
+
+    return TaskFolderStore.TaskFolderStore.of({
+      findContaining: here.findContaining,
+      list: here.list,
+      put: Effect.fn("TaskFolderStore.put")(function* (taskFolder) {
+        yield* forward(
+          ortresd["internal.taskFolders.put"](wireInput(taskFolder)),
+          here.put(taskFolder),
+          unansweredTaskFolder,
+        );
+      }),
+      remove: Effect.fn("TaskFolderStore.remove")(function* (root) {
+        yield* forward(
+          ortresd["internal.taskFolders.remove"](wireInput({ root })),
+          here.remove(root),
+          unansweredTaskFolder,
+        );
+      }),
+    });
+  }),
+);
+
 /** `TaskService`, writing through ortresd when it started this server. */
 export const layerTaskService = Layer.unwrap(
   Effect.map(
@@ -195,6 +234,21 @@ export const layerTeamWorkspaceService = Layer.unwrap(
       onSome: () =>
         layerTeamWorkspaceServiceProxy.pipe(
           Layer.provide(TeamWorkspaceService.layer),
+          Layer.provide(OrtresdInternal.layerFromConfig),
+        ),
+    }),
+  ),
+);
+
+/** `TaskFolderStore`, writing through ortresd when it started this server. */
+export const layerTaskFolderStore = Layer.unwrap(
+  Effect.map(
+    OrtresdInternal.OrtresdInternalConfig,
+    Option.match({
+      onNone: () => TaskFolderStore.layer,
+      onSome: () =>
+        layerTaskFolderStoreProxy.pipe(
+          Layer.provide(TaskFolderStore.layer),
           Layer.provide(OrtresdInternal.layerFromConfig),
         ),
     }),

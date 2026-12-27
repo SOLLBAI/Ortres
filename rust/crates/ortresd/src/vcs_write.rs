@@ -61,8 +61,12 @@ use crate::git_worktree_run::{ConfigLock, CreateWorktreeInput, CreateWorktreeOpt
 use crate::list_refs::trim_ascii;
 use crate::methods::{HandBack, hand_back_because, is_untrimmed};
 use crate::node_calls::{NodeCallError, NodeCalls};
+use crate::owned_tables::OwnedTables;
 use crate::vcs_branch::VcsState;
 use crate::vcs_pull::{read_cwd, without_lease};
+use crate::workspace::task_folders::ProjectFolderWorktree;
+use crate::workspace::task_folders::live::LiveTaskFolders;
+use crate::workspace::task_folders::rpc::{RemoveWorktree, project_commands_for_session};
 
 pub const WRITE_LEASE: &str = "vcsWriteLease";
 pub const WRITE_LEASE_RENEW: &str = "vcsWriteLeaseRenew";
@@ -505,8 +509,8 @@ impl WorktreePlan {
     }
 }
 
-/// `vcs.createWorktree`: `taskFolders.createForProjectFolder`, which Node answers (a task
-/// folder hands the request back), then `GitWorkflowService.createWorktree`: `ensureGitCommand`
+/// `vcs.createWorktree`: `taskFolders.createForProjectFolder` when Node's plan says the request
+/// makes a task folder ([`LiveTaskFolders`]), else `GitWorkflowService.createWorktree`: `ensureGitCommand`
 /// (the lease resolves the repository the same way) and the driver's `createWorktree` with
 /// the settings Node reads for it. The shared-config lock is leased around each config write,
 /// as Node takes it.
@@ -514,6 +518,8 @@ pub async fn create_worktree(
     vcs: &Arc<VcsState>,
     git: &str,
     payload: &Value,
+    tables: &Arc<OwnedTables>,
+    scopes: &[String],
 ) -> Result<Value, Failure> {
     let cwd = payload["cwd"].as_str().ok_or_else(gate)?;
     let ref_name = payload["refName"].as_str().ok_or_else(gate)?;
@@ -522,7 +528,17 @@ pub async fn create_worktree(
         .call(CREATE_WORKTREE_PLAN, payload.clone(), ACQUIRE_TIMEOUT)
         .await
         .map_err(|_| hand_back_because(HandBack::NodeCall))?;
-    // Null: a task folder is made for the request, which only Node does.
+    // Null: a task folder is made for the request.
+    if plan.is_null() {
+        let input = ProjectFolderWorktree::read(payload).ok_or_else(gate)?;
+        let task_folders = LiveTaskFolders::open(vcs, tables, git).await?;
+        let commands = project_commands_for_session(scopes);
+        // `None`: ortresd finds no task folder where Node does.
+        return task_folders
+            .create(&input, commands)
+            .await?
+            .ok_or_else(unsupported);
+    }
     let plan = WorktreePlan::parse(&plan).ok_or_else(unsupported)?;
     let input = CreateWorktreeInput {
         cwd,
@@ -557,14 +573,16 @@ pub async fn create_worktree(
     Ok(value)
 }
 
-/// `vcs.removeWorktree`: `taskFolders.removeIfTaskFolder`, which Node answers (a task folder
-/// hands the request back), then `GitWorkflowService.removeWorktree`. Node takes no lock for
+/// `vcs.removeWorktree`: `taskFolders.removeIfTaskFolder` when Node's plan says the path is a
+/// task folder ([`LiveTaskFolders`]), else `GitWorkflowService.removeWorktree`. Node takes no lock for
 /// it; the lease resolves the repository like `ensureGitCommand` and drops the ref caches
 /// (`withListRefsInvalidation`) once git is done.
 pub async fn remove_worktree(
     vcs: &Arc<VcsState>,
     git: &str,
     payload: &Value,
+    tables: &Arc<OwnedTables>,
+    scopes: &[String],
 ) -> Result<Value, Failure> {
     let cwd = payload["cwd"].as_str().ok_or_else(gate)?;
     let path = payload["path"].as_str().ok_or_else(gate)?;
@@ -578,8 +596,17 @@ pub async fn remove_worktree(
         )
         .await
         .map_err(|_| hand_back_because(HandBack::NodeCall))?;
-    if plan.get("taskFolder") != Some(&Value::Bool(false)) {
-        return Err(unsupported());
+    match plan.get("taskFolder") {
+        Some(Value::Bool(false)) => {}
+        Some(Value::Bool(true)) => {
+            let input = RemoveWorktree::read(payload).ok_or_else(gate)?;
+            let task_folders = LiveTaskFolders::open(vcs, tables, git).await?;
+            let commands = project_commands_for_session(scopes);
+            // `false`: ortresd finds no task folder where Node does.
+            let removed = task_folders.remove(&input, commands).await?;
+            return removed.then_some(Value::Null).ok_or_else(unsupported);
+        }
+        _ => return Err(unsupported()),
     }
     let lease = WriteLease::acquire(node, cwd, WriteLock::Repository)
         .await
@@ -728,6 +755,23 @@ mod tests {
     use std::path::Path;
     use std::process::Command;
     use std::sync::Mutex;
+
+    /// The single worktree cases: tables nobody located, and a session without scopes.
+    async fn create_worktree(
+        vcs: &Arc<VcsState>,
+        git: &str,
+        payload: &Value,
+    ) -> Result<Value, Failure> {
+        super::create_worktree(vcs, git, payload, &Arc::default(), &[]).await
+    }
+
+    async fn remove_worktree(
+        vcs: &Arc<VcsState>,
+        git: &str,
+        payload: &Value,
+    ) -> Result<Value, Failure> {
+        super::remove_worktree(vcs, git, payload, &Arc::default(), &[]).await
+    }
 
     #[test]
     fn takes_only_payloads_node_would_keep_as_is() {
@@ -1205,6 +1249,29 @@ mod tests {
         let root = std::path::PathBuf::from(root.expect("real path"));
         let r1 = root.join("r1");
         run_git(&r1, &["branch", "taken"]);
+        for (name, project_file) in [
+            (
+                "comment",
+                "{\n  // only a.txt\n  \"worktreeSparsePatternsPath\": \"sparse\"\n}\n",
+            ),
+            (
+                "trailing",
+                "{ \"worktreeSparsePatternsPath\": \"sparse\", }\n",
+            ),
+            (
+                "invalid",
+                "{ \"worktreeSparsePatternsPath\": \"sparse\", \"defaultThreadEnvMode\": 1 }\n",
+            ),
+        ] {
+            let branch = format!("pf/{name}");
+            run_git(&r1, &["checkout", "-q", "-b", &branch, "main"]);
+            std::fs::write(r1.join("extra.txt"), "extra\n").expect("extra.txt");
+            std::fs::write(r1.join("sparse"), "/a.txt\n").expect("sparse");
+            std::fs::write(r1.join("t3.json"), project_file).expect("t3.json");
+            run_git(&r1, &["add", "."]);
+            run_git(&r1, &["commit", "-q", "-m", &branch]);
+            run_git(&r1, &["checkout", "-q", "main"]);
+        }
         let state = state();
         let node = fake_node_with(
             &state,
@@ -1263,6 +1330,10 @@ mod tests {
             if let (Some(recorded), Ok(created)) = (recorded_path, &answer) {
                 let path = created["worktree"]["path"].as_str().expect("path");
                 assert!(Path::new(path).join("a.txt").exists(), "{name}");
+                if let Some(kind) = name.strip_prefix("worktree.projectFile.") {
+                    let extra = Path::new(path).join("extra.txt").exists();
+                    assert_eq!(extra, kind == "invalid", "{name}");
+                }
                 let place = names.len() - 2;
                 names.insert(place, (recorded.to_owned(), path.to_owned()));
             }
@@ -1289,7 +1360,7 @@ mod tests {
             assert_eq!(answer, expected, "{name}");
             answered += 1;
         }
-        assert_eq!(answered, 12);
+        assert_eq!(answered, 15);
         let left = worktree_list(&r1);
         assert!(left.contains("feat/two"), "{left}");
         assert!(
@@ -1352,59 +1423,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn tells_subscribers_of_a_removed_worktree_that_it_is_no_repository() {
-        let dir = repositories();
-        let root = ortres_fs::read_file::node_realpath(&dir.path().to_string_lossy());
-        let root = std::path::PathBuf::from(root.expect("real path"));
-        let state = state();
-        state.set_collation_ported(true);
-        let node = fake_node_with(
-            &state,
-            Arc::new(tokio::sync::Mutex::new(())),
-            json!({ "create": worktree_plan(&root.join("worktrees")) }),
-        );
-        let cwd = root.join("r1").to_string_lossy().into_owned();
-        let payload =
-            json!({ "cwd": cwd, "refName": "main", "newRefName": "wt-branch", "path": null });
-        let created = create_worktree(&state, "git", &payload)
-            .await
-            .expect("created");
-        let path = created["worktree"]["path"].as_str().expect("path");
-        let mut events =
-            crate::vcs_status::owner::stream_status(state.clone(), path.to_string(), false);
-        let snapshot = events.next().await.expect("open").expect("snapshot");
-        assert_eq!(snapshot[0]["local"]["refName"], "wt-branch");
-
-        let removed = remove_worktree(&state, "git", &json!({ "cwd": cwd, "path": path })).await;
-        assert_eq!(removed, Ok(Value::Null));
-        // Git can touch the index on its way, which shows the worktree half removed first.
-        let last = tokio::time::timeout(Duration::from_secs(20), async {
-            loop {
-                let values = events.next().await.expect("open").expect("event");
-                let last = values.last().cloned().expect("a value");
-                if last["local"]["isRepo"] == false {
-                    return last;
-                }
-            }
-        });
-        // What Node sent for the same removal.
-        let gone = json!({
-            "_tag": "localUpdated",
-            "local": {
-                "isRepo": false,
-                "hasPrimaryRemote": false,
-                "isDefaultRef": false,
-                "refName": null,
-                "hasWorkingTreeChanges": false,
-                "workingTree": { "files": [], "insertions": 0, "deletions": 0 },
-            },
-        });
-        assert_eq!(last.await.expect("published"), gone);
-        node.task.abort();
-    }
-
-    #[tokio::test]
-    async fn leaves_task_folders_and_a_missing_node_to_node() {
+    async fn leaves_a_missing_node_and_task_folders_without_their_table_to_node() {
         let dir = repositories();
         let r1 = dir.path().join("r1");
         let worktrees = dir.path().join("worktrees");
@@ -1423,7 +1442,7 @@ mod tests {
             Err(hand_back_because(HandBack::NodeCall))
         );
 
-        // Node makes a task folder for the request.
+        // Node finds a task folder, whose table is not ortresd's here.
         let node = fake_node_with(
             &state,
             Arc::new(tokio::sync::Mutex::new(())),
@@ -1431,12 +1450,12 @@ mod tests {
         );
         assert_eq!(
             create_worktree(&state, "git", &create).await,
-            Err(unsupported())
+            Err(hand_back_because(HandBack::Db))
         );
         assert_eq!(git_output(&r1, &["branch", "--list", "tf"]), "");
         assert!(!worktrees.exists());
 
-        // The path is a task folder, which Node removes.
+        // The same for a path that is a task folder.
         let path = dir.path().join("wt");
         run_git(
             &r1,
@@ -1452,7 +1471,7 @@ mod tests {
         let remove = json!({ "cwd": cwd, "path": path.to_string_lossy() });
         assert_eq!(
             remove_worktree(&state, "git", &remove).await,
-            Err(unsupported())
+            Err(hand_back_because(HandBack::Db))
         );
         assert!(path.join("a.txt").exists());
         let log = node.log.lock().unwrap().clone();

@@ -41,7 +41,7 @@ const acpRegistryUnknown = {
   "internal.acpRegistry.forkThread": () => Effect.die("Unknown request tag"),
 };
 
-/** The writes of a fake ortresd that leaves the task and team tables to this server. */
+/** The writes of a fake ortresd that leaves the tables it would own to this server. */
 export const tableDeferrals = {
   ...acpRegistryUnknown,
   "internal.host.environment": () => Effect.succeed(null),
@@ -137,6 +137,8 @@ export const tableDeferrals = {
   "internal.teamWorkspace.claimRequest": () => Effect.die(deferral),
   "internal.teamWorkspace.releaseRequest": () => Effect.die(deferral),
   "internal.teamWorkspace.moveTeam": () => Effect.die(deferral),
+  "internal.taskFolders.put": () => Effect.die(deferral),
+  "internal.taskFolders.remove": () => Effect.die(deferral),
 };
 
 /** The rest of a fake ortresd that only a test of other methods connects to. */

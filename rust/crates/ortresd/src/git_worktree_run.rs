@@ -7,8 +7,8 @@
 //! not own is answered with `GitFailure::HandBack` before the first write:
 //!
 //! - `fast_checkout` on macOS (Node's clonefile checkout cache stays in Node);
-//! - a `t3.json` at the ref that `task_folder::project_file` is unsure about (Node's
-//!   lenient decode, or an invalid file Node only warns about);
+//! - a `t3.json` at the ref that the Rust parser may read otherwise than Node's
+//!   (`parsers_may_differ`);
 //! - paths that are not a plain `C:\…` (Windows) or `/…` root, which `path.resolve`
 //!   would read in ways not ported here.
 //!
@@ -25,6 +25,8 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use ortres_fs::read_file::{is_plain_root, node_realpath, resolve_absolute, separator};
+use ortres_shared::js_text::js_trim;
+use ortres_shared::t3_project_file::parse_t3_project_file;
 use serde_json::{Map, Value, json};
 
 use crate::git_branch_run::{create_branch_at, delete_local_branch, prune_worktrees};
@@ -46,7 +48,6 @@ use crate::git_worktree_remove::{
     remove_args, replace_failed_detail, status_args, trash_name,
 };
 use crate::list_refs::{remote_names, trim_ascii};
-use crate::task_folder::project_file;
 
 const CREATE_OPERATION: &str = "GitVcsDriver.createWorktree";
 const REMOVE_OPERATION: &str = "GitVcsDriver.removeWorktree";
@@ -285,12 +286,128 @@ fn random_u24() -> u32 {
 
 // ---------------------------------------------------------------- createWorktree
 
-/// `t3.json` at the ref: `Ok(None)` when git has none, `Err(())` when unsure (hand back).
-fn decode_project_file(result: &GitResult) -> Result<Option<Map<String, Value>>, ()> {
+/// `T3_PROJECT_FILE_PATH_MAX_LENGTH`, the shorter of the two length limits of `t3.json`.
+const PATH_MAX_LENGTH: usize = 512;
+
+/// Where the string literal opened at `start` ends.
+fn literal_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut at = start + 1;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'"' => return Some(at + 1),
+            b'\\' => at += 2,
+            _ => at += 1,
+        }
+    }
+    None
+}
+
+/// Node also measures a string before trimming it, so one padded past its limit makes the whole
+/// file invalid there.
+fn has_padded_long_string(contents: &str) -> bool {
+    let bytes = contents.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        let next = bytes.get(at + 1);
+        if bytes[at] == b'"'
+            && let Some(end) = literal_end(bytes, at)
+        {
+            let literal = &contents[at..end];
+            if literal.len() > PATH_MAX_LENGTH
+                && serde_json::from_str::<String>(literal)
+                    .is_ok_and(|text| utf16_len(&text) > PATH_MAX_LENGTH && js_trim(&text) != text)
+            {
+                return true;
+            }
+            at = end;
+        } else if bytes[at] == b'/' && next == Some(&b'/') {
+            while at < bytes.len() && !matches!(bytes[at], b'\r' | b'\n') {
+                at += 1;
+            }
+        } else if bytes[at] == b'/'
+            && next == Some(&b'*')
+            && let Some(close) = contents[at + 2..].find("*/")
+        {
+            at += close + 4;
+        } else {
+            at += 1;
+        }
+    }
+    false
+}
+
+/// What `JSON.parse` reads and `serde_json` refuses: lone surrogates, numbers out of range and
+/// nesting from 128 deep. It over-counts, which only hands an invalid file to Node.
+fn beyond_serde_json(contents: &str) -> bool {
+    let bytes = contents.as_bytes();
+    let surrogate = contents.match_indices("\\u").any(|(at, _)| {
+        matches!(bytes.get(at + 2), Some(b'd' | b'D'))
+            && matches!(
+                bytes.get(at + 3),
+                Some(b'8' | b'9' | b'a'..=b'f' | b'A'..=b'F')
+            )
+    });
+    let long_number = contents
+        .split(|c: char| !c.is_ascii_digit())
+        .any(|digits| digits.len() >= 100);
+    let large_exponent = bytes.windows(2).enumerate().any(|(at, pair)| {
+        if !(pair[0].is_ascii_digit() && matches!(pair[1], b'e' | b'E')) {
+            return false;
+        }
+        let rest = &bytes[at + 2..];
+        let rest = match rest.first() {
+            Some(b'+' | b'-') => &rest[1..],
+            _ => rest,
+        };
+        rest.len() >= 3 && rest[..3].iter().all(u8::is_ascii_digit)
+    });
+    let open = bytes.iter().filter(|&&b| matches!(b, b'[' | b'{')).count();
+    surrogate || long_number || large_exponent || open > 127
+}
+
+/// Whether Node's `parseT3ProjectFile` may answer otherwise than the Rust port, which answered
+/// `decoded`.
+pub(crate) fn parsers_may_differ(contents: &str, decoded: bool) -> bool {
+    // Node's string pattern stops at a backslash before a line break, so it strips what follows.
+    let broken_escape = contents
+        .match_indices('\\')
+        .any(|(at, _)| contents[at + 1..].starts_with(['\n', '\r', '\u{2028}', '\u{2029}']));
+    // With `raw_value`, `serde_json` gives this key a meaning of its own, escaped or not.
+    let private_key = contents.contains("serde_json::private")
+        || contents
+            .match_indices("\\u00")
+            .any(|(at, _)| matches!(contents.as_bytes().get(at + 4), Some(b'2'..=b'7')));
+    broken_escape
+        || private_key
+        || if decoded {
+            has_padded_long_string(contents)
+        } else {
+            beyond_serde_json(contents)
+        }
+}
+
+/// `t3.json` at the ref: `Ok(None)` when git has none or it does not decode, `Err(())` to hand
+/// back.
+fn decode_project_file(
+    cwd: &str,
+    git_ref: &str,
+    result: &GitResult,
+) -> Result<Option<Map<String, Value>>, ()> {
     if result.exit_code != Some(0) {
         return Ok(None);
     }
-    project_file(result.stdout.as_bytes()).map(Some).ok_or(())
+    let file = parse_t3_project_file(&result.stdout);
+    if parsers_may_differ(&result.stdout, file.is_some()) {
+        return Err(());
+    }
+    if file.is_none() {
+        tracing::warn!(
+            cwd,
+            "ref" = git_ref,
+            "t3.json is invalid; checking out the full worktree"
+        );
+    }
+    Ok(file)
 }
 
 fn strip_dot_slashes(path: &str) -> &str {
@@ -506,7 +623,7 @@ pub async fn create_worktree_locked<L: ConfigLock>(
     );
     project_run.allow_non_zero_exit = true;
     let project = execute_git(git, &project_run).await?;
-    let file = decode_project_file(&project).map_err(|()| GitFailure::HandBack)?;
+    let file = decode_project_file(cwd, git_ref, &project).map_err(|()| GitFailure::HandBack)?;
     let sparse_patterns = read_sparse_patterns(git, cwd, input.ref_name, file.as_ref()).await?;
 
     let lock = match input.new_ref_name {
@@ -1764,8 +1881,8 @@ mod tests {
     async fn hands_back_what_it_does_not_own_before_git_writes() {
         let f = fixture();
 
-        // A t3.json Node reads leniently (a comment) is Node's.
-        std::fs::write(join(&f.repo, "t3.json"), "{ // c\n}\n").expect("t3.json");
+        // Node's string pattern does not match this comment's quote the way the Rust port does.
+        std::fs::write(join(&f.repo, "t3.json"), "{\"$schema\": \"/*\\\n*/\"}").expect("t3.json");
         run(&f.repo, &["add", "."]);
         run(&f.repo, &["commit", "-q", "-m", "t3"]);
         assert_eq!(
@@ -1778,6 +1895,93 @@ mod tests {
             Err(GitFailure::HandBack)
         );
         assert!(!branch_exists(&f.repo, "b2"));
+    }
+
+    #[test]
+    fn hands_back_only_the_project_files_node_may_read_otherwise() {
+        let differs = |contents: &str| {
+            parsers_may_differ(contents, parse_t3_project_file(contents).is_some())
+        };
+        let padded = format!("{{\"iconPath\": \"{}a\"}}", " ".repeat(512));
+        let deep = format!("{{\"x\": {}{}}}", "[".repeat(200), "]".repeat(200));
+        let long_number = format!("{{\"x\": {}}}", "9".repeat(400));
+        for contents in [
+            padded.as_str(),
+            deep.as_str(),
+            long_number.as_str(),
+            r#"{"x": 1e400}"#,
+            r#"{"x": "\ud800"}"#,
+            "{\"x\": \"/*\\\n*/\"}",
+            r#"{"$serde_json::private::RawValue": "{}"}"#,
+            r#"{"$\u0073erde_json::private::RawValue": "{}"}"#,
+        ] {
+            assert!(differs(contents), "{contents}");
+        }
+        let long_command = format!(
+            "// \"\n{{\"scripts\": [{{\"name\": \"a\", \"command\": \"{}\"}}]}}",
+            "c".repeat(600)
+        );
+        let commented = format!("/* \"{}\" */ {{}}", " ".repeat(600));
+        for contents in [
+            long_command.as_str(),
+            commented.as_str(),
+            "{ // c\n \"iconPath\": \" a \", }",
+            r#"{"x": 1e40, "iconPath": "a", "iconPath": "b"}"#,
+            "\u{feff}{}",
+            "{\"x\": \"\u{fffd}\"}",
+            "not json",
+        ] {
+            assert!(!differs(contents), "{contents}");
+        }
+    }
+
+    /// Commits `t3.json` and a pattern file that keeps only `keep/`, and answers whether a new
+    /// worktree on a branch `name` left the rest out.
+    async fn checks_out_sparsely_with(f: &Fixture, name: &str, project_file: &str) -> bool {
+        std::fs::create_dir_all(join(&f.repo, "keep")).expect("keep dir");
+        std::fs::write(join(&join(&f.repo, "keep"), "k.txt"), "k\n").expect("k.txt");
+        std::fs::write(join(&f.repo, "sparse"), "/keep/\n").expect("sparse");
+        std::fs::write(join(&f.repo, "t3.json"), project_file).expect("t3.json");
+        run(&f.repo, &["add", "."]);
+        run(&f.repo, &["commit", "-q", "-m", name]);
+        let path = join(&f.root, name);
+        create_worktree(
+            "git",
+            input(&f.repo, "main", Some(name), Some(&path)),
+            options(&f.root),
+        )
+        .await
+        .expect("worktree");
+        assert!(exists(&join(&join(&path, "keep"), "k.txt")));
+        !exists(&join(&path, "a.txt"))
+    }
+
+    #[tokio::test]
+    async fn reads_a_t3_json_with_a_comment() {
+        let f = fixture();
+        let file = "{\n  // only keep/\n  \"worktreeSparsePatternsPath\": \"sparse\"\n}\n";
+        assert!(checks_out_sparsely_with(&f, "commented", file).await);
+    }
+
+    #[tokio::test]
+    async fn reads_a_t3_json_with_a_trailing_comma() {
+        let f = fixture();
+        let file = "{ \"worktreeSparsePatternsPath\": \"sparse\", }\n";
+        assert!(checks_out_sparsely_with(&f, "comma", file).await);
+    }
+
+    #[tokio::test]
+    async fn checks_out_everything_when_t3_json_is_invalid() {
+        let f = fixture();
+        let file = "{ \"worktreeSparsePatternsPath\": \"sparse\", \"defaultThreadEnvMode\": 1 }";
+        assert!(!checks_out_sparsely_with(&f, "invalid", file).await);
+    }
+
+    #[tokio::test]
+    async fn trims_the_sparse_patterns_path() {
+        let f = fixture();
+        let file = "{ \"worktreeSparsePatternsPath\": \"  ./sparse\\t\" }";
+        assert!(checks_out_sparsely_with(&f, "untrimmed", file).await);
     }
 
     #[tokio::test]
