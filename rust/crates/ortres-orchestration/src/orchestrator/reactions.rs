@@ -15,7 +15,7 @@ use crate::event_sink::EventSinkStreamError;
 use crate::event_sink::stream::{StreamEvent, StreamInput};
 use thread_reactions::ThreadReactions;
 
-mod thread_reactions;
+pub(crate) mod thread_reactions;
 
 /// The scopes of the reactions. Dropping them ends what still runs.
 pub(super) struct Reactions {
