@@ -21,6 +21,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use ortres_provider::provider_core::server_id_allocator::IdAllocatorV2;
@@ -29,19 +30,22 @@ use ortres_store::shell_thread_rows::ShellRowOptions;
 use ortres_store::thread_records::records::ThreadRecords;
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 
 use crate::dispatch_mode_limit::{DispatchModesImpl, ProviderInteractionMode, RuntimeMode};
 use crate::event_sink::stream::{StreamEvent, StreamInput};
 use crate::event_sink::write_effect::WriteCause;
 use crate::orchestrator::prelude::{list, text};
-use crate::orchestrator::world::services::WorldSettings;
+use crate::orchestrator::world::services::{WorldOutputSchemas, WorldSettings};
 use crate::orchestrator::world::{World, WorldOptions, codex};
-use crate::orchestrator::{OrchestratorError, OrchestratorV2DispatchResult};
+use crate::orchestrator::{OrchestratorError, OrchestratorV2DispatchResult, OutputSchemas};
 use crate::provider_commit_batch::BoxError;
 use crate::run_execution_service::RunExecutionServerSettings;
 use crate::thread_launch_service::*;
-use crate::thread_management_service::ThreadManagementService;
-use crate::thread_management_service::tests::fixture::over;
+use crate::thread_management_service::tests::fixture::over_world;
+use crate::thread_management_service::{
+    ThreadManagementSendInput, ThreadManagementSendMode, ThreadManagementService,
+};
 use crate::worktree_setup_tracker::{
     self, WorktreeSetupSnapshot, WorktreeSetupStage, WorktreeSetupStageId,
 };
@@ -90,10 +94,25 @@ fn unused<T>(member: &str) -> T {
     panic!("{member} is not mocked")
 }
 
+/// `Deferred.succeed(entered)`, then `Deferred.await(allow)`, as a setup script that starts none.
+pub fn held_setup(entered: &Arc<Notify>, allow: &Arc<Notify>) -> Box<RunSetup> {
+    let (entered, allow) = (Arc::clone(entered), Arc::clone(allow));
+    Box::new(move |_| {
+        let (entered, allow) = (Arc::clone(&entered), Arc::clone(&allow));
+        Box::pin(async move {
+            entered.notify_one();
+            allow.notified().await;
+            Ok(None)
+        })
+    })
+}
+
 /// What the launch asked of the services outside, in order.
 #[derive(Default)]
 pub struct Calls {
     pub created_worktrees: Mutex<Vec<CreateWorktreeInput>>,
+    /// The `cwd`, the ref and the remote of `fetchWorktreeBaseCommit`.
+    pub fetched_bases: Mutex<Vec<(String, String, WorktreeBaseRemote)>>,
     /// The paths.
     pub removed_worktrees: Mutex<Vec<String>>,
     pub deleted_branches: Mutex<Vec<String>>,
@@ -212,10 +231,12 @@ impl LaunchGit for RecordedGit {
 
     fn fetch_worktree_base_commit<'a>(
         &'a self,
-        _cwd: &'a str,
+        cwd: &'a str,
         ref_name: &'a str,
         remote: &'a WorktreeBaseRemote,
     ) -> Answer<'a, Option<WorktreeBaseCommit>> {
+        let call = (cwd.to_owned(), ref_name.to_owned(), remote.clone());
+        self.calls.fetched_bases.lock().unwrap().push(call);
         (self.git.fetch_worktree_base_commit)(ref_name, remote)
     }
 
@@ -318,6 +339,7 @@ impl LaunchTextGeneration for RecordedNames {
 
 /// `Layer.mock(ManagedProjectFolders)`.
 pub struct FakeManagedFolders {
+    /// Whether [`PROJECT`] is Scratch.
     pub is_scratch: bool,
     /// Takes the thread and the text that names the folder.
     pub folder_for_thread: Box<Named<Option<String>>>,
@@ -333,8 +355,8 @@ impl Default for FakeManagedFolders {
 }
 
 impl LaunchManagedFolders for FakeManagedFolders {
-    fn is_scratch_project<'a>(&'a self, _project_id: &'a str) -> BoxFuture<'a, bool> {
-        now(self.is_scratch)
+    fn is_scratch_project<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, bool> {
+        now(self.is_scratch && project_id == PROJECT)
     }
 
     fn folder_for_thread<'a>(
@@ -566,6 +588,7 @@ pub struct Options {
     pub launch_settings: Option<Box<GetSettings>>,
     pub max_runtime_mode: Option<&'static str>,
     pub providers: Vec<ServerProvider>,
+    pub output_schemas: Arc<dyn OutputSchemas>,
     /// Stands between the launch and `dispatch`. Pass a command on with [`send`].
     pub dispatch: Option<Box<Intercept>>,
 }
@@ -583,6 +606,7 @@ impl Default for Options {
             launch_settings: None,
             max_runtime_mode: None,
             providers: Vec::new(),
+            output_schemas: Arc::new(WorldOutputSchemas),
             dispatch: None,
         }
     }
@@ -610,14 +634,19 @@ impl Harness {
     }
 
     pub async fn with(options: Options) -> Self {
+        let mut settings = options.settings;
+        // A provider that the settings do not name is off.
+        let codex = json!({ "codex": { "driver": "codex", "enabled": true } });
+        let settings_map = settings.as_object_mut().unwrap();
+        settings_map.entry("providerInstances").or_insert(codex);
         let world = World::with(WorldOptions {
             max_runtime_mode: options.max_runtime_mode,
-            settings: options.settings,
+            settings,
             ..WorldOptions::default()
         })
         .await;
         world.project(OTHER_PROJECT).await;
-        let threads = Arc::new(over(&world));
+        let threads = Arc::new(over_world(&world, options.output_schemas));
         let calls = Arc::new(Calls::default());
         let clones = Arc::new(FakeClones::default());
         let git = Arc::new(RecordedGit {
@@ -656,7 +685,7 @@ impl Harness {
                 calls: Arc::clone(&calls),
             }),
             receipts: Arc::new(world.sql.clone()),
-            ids: Arc::new(IdAllocatorV2),
+            ids: Arc::new(IdAllocatorV2::default()),
             event_sink: Arc::clone(&world.sink),
             managed_folders: Arc::new(options.managed_folders),
             task_folders: Arc::new(options.task_folders),
@@ -724,6 +753,67 @@ impl Harness {
         }
     }
 
+    /// `threads.dispatch` of a command that must be taken.
+    pub async fn dispatch(&self, command: &Value) -> OrchestratorV2DispatchResult {
+        let dispatched = self.world.ends(self.threads.dispatch(command)).await;
+        dispatched.unwrap()
+    }
+
+    /// The first stored event of the thread that `is_wanted` takes, those of before included.
+    pub async fn stored(&self, thread_id: &str, is_wanted: impl Fn(&Value) -> bool) -> StreamEvent {
+        let input = StreamInput {
+            thread_id: Some(thread_id.to_owned()),
+            ..StreamInput::default()
+        };
+        let mut events = self.threads.stream_stored_events_from(input);
+        let found = async {
+            loop {
+                let stored = events.next().await.unwrap().unwrap();
+                if is_wanted(&stored) {
+                    return stored;
+                }
+            }
+        };
+        self.world.ends(found).await
+    }
+
+    /// `preparationSettled`: once preparation releases the run, or fails it.
+    pub async fn preparation_settled(&self, thread_id: &str) -> Value {
+        self.stored(thread_id, |stored| {
+            let command_id = text(stored, "commandId");
+            let released = command_id.is_some_and(|id| id.ends_with(":release"));
+            stored["event"]["type"] == "run.updated"
+                && (released || stored["event"]["payload"]["status"] == "failed")
+        })
+        .await;
+        self.world.projection(thread_id).await
+    }
+
+    /// `updateSettings` that turns the codex instance off for [`PROJECT`].
+    pub fn disable_codex(&self) {
+        let codex = json!({ "providerInstances": { "codex": { "enabled": false } } });
+        let mut settings = self.world.settings.values.lock().unwrap();
+        let overrides = json!({ PROJECT: codex });
+        settings.insert("projectSettingsOverrides".to_owned(), overrides);
+    }
+
+    /// `setupTracker.stream`, up to the first snapshot that `reached` accepts.
+    pub async fn setup_reaches(
+        &self,
+        thread_id: &str,
+        reached: impl Fn(&WorktreeSetupSnapshot) -> bool,
+    ) -> WorktreeSetupSnapshot {
+        let updates = self
+            .launches
+            .launch
+            .services
+            .setup_tracker
+            .stream(thread_id);
+        let updates = updates.filter_map(|update| now(update.filter(&reached)));
+        let mut updates = std::pin::pin!(updates);
+        self.world.ends(updates.next()).await.unwrap()
+    }
+
     /// `setupTracker.get`.
     pub fn setup(&self, thread_id: &str) -> Option<WorktreeSetupSnapshot> {
         self.launches.launch.services.setup_tracker.get(thread_id)
@@ -770,6 +860,33 @@ pub fn input(command: &str, thread: &str, message: Option<&str>) -> ThreadLaunch
         link_origin: None,
         delegated_from: None,
         workflow_run: None,
+    }
+}
+
+/// A user's `sendToThread` in [`PROJECT`], without attachments.
+pub fn send_input(
+    command_id: &str,
+    thread_id: &str,
+    message_id: &str,
+    text: &str,
+    mode: ThreadManagementSendMode,
+) -> ThreadManagementSendInput {
+    ThreadManagementSendInput {
+        project_id: PROJECT.to_owned(),
+        command_id: command_id.to_owned(),
+        thread_id: thread_id.to_owned(),
+        message_id: message_id.to_owned(),
+        scheduled_task_id: None,
+        sender_thread_id: None,
+        linked_sender: None,
+        text: text.to_owned(),
+        attachments: Vec::new(),
+        model_selection: None,
+        mode,
+        fresh_context: false,
+        output_schema: None,
+        created_by: "user".to_owned(),
+        creation_source: "web".to_owned(),
     }
 }
 

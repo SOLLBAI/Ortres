@@ -576,7 +576,10 @@ impl ThreadWorktreeRestore for FakeWorktreeRestore {
 }
 
 /// The service on the orchestrator of a test world.
-pub(crate) fn over(world: &OrchestratorWorld) -> ThreadManagementService {
+pub(crate) fn over_world(
+    world: &OrchestratorWorld,
+    output_schemas: Arc<dyn OutputSchemas>,
+) -> ThreadManagementService {
     layer(ThreadManagementServices {
         orchestrator: Arc::clone(&world.orchestrator),
         thread_dispatch: Arc::clone(&world.thread_dispatch),
@@ -586,7 +589,7 @@ pub(crate) fn over(world: &OrchestratorWorld) -> ThreadManagementService {
         server_settings: Arc::clone(&world.settings) as _,
         receipts: Arc::new(world.sql.clone()),
         worktree_restore: Arc::new(FakeWorktreeRestore { fails: false }),
-        output_schemas: Arc::new(WorldOutputSchemas),
+        output_schemas,
         change_request_hosts: Arc::new(WorldHosts),
         clock: Arc::clone(&world.clock) as _,
         project_turn_item_for_detail: Arc::new(|item| item),
