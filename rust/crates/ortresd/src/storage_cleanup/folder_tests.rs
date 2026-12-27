@@ -315,7 +315,10 @@ pub(super) async fn automatic_report(f: &Fixture) -> Report {
     };
     f.service.start(sources).await.unwrap();
     let mut reports = f.service.reports();
-    let report = reports.wait_for(Option::is_some).await.unwrap().clone();
+    let report = within("startup sweep", reports.wait_for(Option::is_some))
+        .await
+        .unwrap()
+        .clone();
     f.service.drain().await;
     report.unwrap()
 }
@@ -838,7 +841,7 @@ async fn keeps_orphan_results_visible_when_thread_results_fill_the_report() {
     for index in 0..205 {
         mkdir(&format!("{root}/busy-{index}"));
     }
-    let orphans = ["one", "two"].map(|name| format!("{root}/repository/{name}"));
+    let orphans = ["one", "two"].map(|name| native(&format!("{root}/repository/{name}")));
     for orphan in &orphans {
         mkdir(orphan);
         utime(orphan);
@@ -908,7 +911,7 @@ async fn continues_reporting_when_a_project_root_cannot_be_probed() {
     let entry = &report.entries[0];
     assert_eq!(
         (entry.path.as_deref(), entry.outcome, entry.bytes),
-        (Some(orphan.as_str()), Outcome::Kept, Some(0))
+        (Some(native(&orphan).as_str()), Outcome::Kept, Some(0))
     );
 }
 
@@ -1345,7 +1348,7 @@ async fn reports_ordinary_folders_with_an_honest_reason_and_keeps_their_files() 
     let report = swept(&f).await;
     assert_eq!(report.entries.len(), 1, "{report:?}");
     let entry = &report.entries[0];
-    assert_eq!(entry.path.as_deref(), Some(folder.as_str()));
+    assert_eq!(entry.path, Some(native(&folder)));
     assert_eq!(
         said(entry),
         (
@@ -1391,7 +1394,7 @@ async fn reports_linked_worktrees_nested_deeper_inside_a_plain_folder() {
 async fn still_reports_a_plain_folder_whose_nested_worktree_registration_is_stale() {
     let f = live_fixture().await;
     f.set_threads(Vec::new());
-    let replay = format!("{}/repository/replay", f.config.worktrees_dir);
+    let replay = native(&format!("{}/repository/replay", f.config.worktrees_dir));
     let worktree = format!("{replay}/1376");
     git(&f.repo, &["worktree", "add", "-b", "locked", &worktree]).await;
     git(&f.repo, &["worktree", "lock", &worktree]).await;
@@ -1438,7 +1441,7 @@ async fn measures_new_orphans_first_and_rotates_cached_refreshes_when_the_budget
     let first = f.run().await;
     assert_eq!(bytes_of(&first, &later), Some(size));
 
-    let slow = format!("{cached}/build");
+    let slow = native(&format!("{cached}/build"));
     let now = Arc::clone(&f.now);
     f.service
         .set_on_read_directory(Arc::new(move |directory: &str| {
@@ -1502,7 +1505,7 @@ async fn continues_after_an_inaccessible_directorys_git_probe() {
     assert_eq!(
         (entry.path.as_deref(), entry.outcome, entry.bytes),
         (
-            Some(orphan.as_str()),
+            Some(native(&orphan).as_str()),
             Outcome::Kept,
             Some(allocated(&format!("{orphan}/file")))
         )

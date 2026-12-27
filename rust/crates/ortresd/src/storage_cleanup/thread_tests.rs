@@ -101,7 +101,7 @@ pub(super) async fn run_paused(fixture: &Fixture, change: impl FnOnce()) -> Repo
                 let mut gate = locked(&gate);
                 if let Some(measuring) = gate.0.take() {
                     measuring.send(()).unwrap();
-                    let _ = gate.1.recv();
+                    let _ = gate.1.recv_timeout(DEADLINE);
                 }
             }
         }));
@@ -113,7 +113,7 @@ pub(super) async fn run_paused(fixture: &Fixture, change: impl FnOnce()) -> Repo
         .unwrap();
     change();
     resume.send(()).unwrap();
-    run.await.unwrap().unwrap()
+    within("cleanup", run).await.unwrap().unwrap()
 }
 
 // V2 storage cleanup eligibility

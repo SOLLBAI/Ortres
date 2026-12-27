@@ -38,6 +38,7 @@ fn pause_at(
     let (measuring, waiting) = mpsc::unbounded_channel();
     let (resume, resumed) = std::sync::mpsc::channel();
     let gate = Mutex::new(Some(resumed));
+    let directory = native(&directory);
     f.service
         .set_on_read_directory(Arc::new(move |listed: &str| {
             if listed != directory {
@@ -46,7 +47,7 @@ fn pause_at(
             let resumed = gate.lock().unwrap().take();
             if let Some(resumed) = resumed {
                 measuring.send(()).unwrap();
-                let _ = resumed.recv();
+                let _ = resumed.recv_timeout(DEADLINE);
             }
         }));
     (waiting, resume)
@@ -99,7 +100,11 @@ async fn sweeps_on_runtime_retirement_rather_than_live_error_metadata() {
         };
         f.service.start(sources).await.unwrap();
         let mut reports = f.service.reports();
-        drop(reports.wait_for(Option::is_some).await.unwrap());
+        drop(
+            within("startup sweep", reports.wait_for(Option::is_some))
+                .await
+                .unwrap(),
+        );
         f.service.drain().await;
         let reads = || f.fake.counts.snapshot_reads.load(Ordering::SeqCst);
         let checks = || f.fake.counts.session_live_checks.load(Ordering::SeqCst);
@@ -107,7 +112,7 @@ async fn sweeps_on_runtime_retirement_rather_than_live_error_metadata() {
         let publish = async |event: Value| {
             let (processed, done) = oneshot::channel();
             events.send((event, processed)).unwrap();
-            done.await.unwrap();
+            within("the event", done).await.unwrap();
             f.service.drain().await;
         };
         let swept_once = usize::from(on_delete);
@@ -237,8 +242,8 @@ async fn keeps_an_idle_no_project_threads_scratch_folder() {
         utime(&leftover);
         let scratch = node_realpath(&scratch).unwrap();
         let (folder, leftover) = (
-            format!("{scratch}/quiet-otter"),
-            format!("{scratch}/leftover"),
+            native(&format!("{scratch}/quiet-otter")),
+            native(&format!("{scratch}/leftover")),
         );
         f.state().project_roots = vec![scratch];
         if let Some(policy) = row.policy {
@@ -286,7 +291,7 @@ async fn keeps_a_threads_worktree_folder_that_lost_its_git_link() {
 
 fn only<'a>(report: &'a Report, path: &str) -> &'a ReportEntry {
     assert_eq!(report.entries.len(), 1, "{report:?}");
-    assert_eq!(report.entries[0].path.as_deref(), Some(path));
+    assert_eq!(report.entries[0].path, Some(native(path)));
     &report.entries[0]
 }
 
@@ -395,11 +400,11 @@ async fn keeps_a_worktree_protected_by_a_missing_project_root() {
             }
             let cleanup = run_in_background(&f);
             if timing == "while-measuring" {
-                measuring.recv().await.unwrap();
+                within("the walk", measuring.recv()).await.unwrap();
                 f.state().project_roots = roots;
                 resume.send(()).unwrap();
             }
-            let report = cleanup.await.unwrap();
+            let report = within("cleanup", cleanup).await.unwrap();
             assert_eq!(
                 said(&report.entries[0]),
                 (Outcome::Kept, "Contains a project checkout"),
@@ -550,7 +555,7 @@ async fn lets_a_turn_acquire_the_checkout_during_accounting_and_protects_its_new
     store(&f, &[&f.worktree]).await;
     let (mut measuring, resume) = pause_at(&f, f.worktree.clone());
     let cleanup = run_in_background(&f);
-    measuring.recv().await.unwrap();
+    within("the walk", measuring.recv()).await.unwrap();
     with_workspace_lease(&f.worktree, async {
         f.set_threads(vec![shell(json!({
             "branch": "feature",
@@ -560,7 +565,7 @@ async fn lets_a_turn_acquire_the_checkout_during_accounting_and_protects_its_new
     })
     .await;
     resume.send(()).unwrap();
-    let report = cleanup.await.unwrap();
+    let report = within("cleanup", cleanup).await.unwrap();
     assert_eq!(said(&report.entries[0]), (Outcome::Kept, CHANGED));
     assert_eq!(report.entries[0].bytes, None);
     assert!(f.exists(&f.worktree));
@@ -612,12 +617,12 @@ async fn removes_an_eligible_worktree_whose_ignored_files_take_over_30_seconds_t
     // Stands in for a flat Bun or npm node_modules with hundreds of thousands of files.
     let (mut walking, resume) = pause_at(&f, format!("{}/node_modules", f.worktree));
     let cleanup = run_in_background(&f);
-    walking.recv().await.unwrap();
+    within("the walk", walking.recv()).await.unwrap();
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(31)).await;
     tokio::time::resume();
     resume.send(()).unwrap();
-    let report = cleanup.await.unwrap();
+    let report = within("cleanup", cleanup).await.unwrap();
     assert_eq!(report.entries[0].outcome, Outcome::Removed);
     assert!(!f.exists(&f.worktree));
 }
@@ -643,7 +648,8 @@ async fn removes_a_worktree_owned_by_a_repository_other_than_the_project_root() 
     assert_eq!(found(&report, &worktree).outcome, Outcome::Removed);
     assert!(!f.exists(&worktree));
     let listed = git(&old, &["worktree", "list", "--porcelain"]).await;
-    assert!(!listed.contains(&worktree), "{listed}");
+    let slashed = |text: &str| text.replace('\\', "/");
+    assert!(!slashed(&listed).contains(&slashed(&worktree)), "{listed}");
 }
 
 #[tokio::test]
@@ -690,10 +696,10 @@ async fn keeps_a_worktree_when_its_threads_change_during_size_measurement() {
         store(&f, &[&f.worktree]).await;
         let (mut measuring, resume) = pause_at(&f, f.worktree.clone());
         let cleanup = run_in_background(&f);
-        measuring.recv().await.unwrap();
+        within("the walk", measuring.recv()).await.unwrap();
         f.set_threads(threads_while_measuring(&f.worktree));
         resume.send(()).unwrap();
-        let report = cleanup.await.unwrap();
+        let report = within("cleanup", cleanup).await.unwrap();
         let entry = &report.entries[0];
         assert_eq!(said(entry), (Outcome::Kept, CHANGED), "{name}");
         assert_eq!(entry.bytes, None);

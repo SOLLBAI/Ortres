@@ -86,6 +86,20 @@ pub fn shell(over: Value) -> Value {
     with(base, over)
 }
 
+/// The spelling cleanup reports and lists: native separators.
+pub fn native(path: &str) -> String {
+    super::resolve(path)
+}
+
+/// Fails a test that would otherwise wait for ever.
+pub async fn within<F: Future>(what: &str, future: F) -> F::Output {
+    tokio::time::timeout(DEADLINE, future)
+        .await
+        .unwrap_or_else(|_| panic!("no answer within {DEADLINE:?}: {what}"))
+}
+
+pub const DEADLINE: Duration = Duration::from_secs(120);
+
 pub fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -498,15 +512,16 @@ pub async fn fixture() -> Fixture {
 pub async fn fixture_with(policy: Value) -> Fixture {
     let tmp = tempfile::tempdir().unwrap();
     let base = node_realpath(tmp.path().to_str().unwrap()).unwrap();
-    let repo = format!("{base}/repo");
-    let worktrees_dir = format!("{base}/worktrees");
+    let below = |name: &str| native(&format!("{base}/{name}"));
+    let repo = below("repo");
+    let worktrees_dir = below("worktrees");
     let config = CleanupConfig {
-        base_dir: format!("{base}/home"),
-        state_dir: format!("{base}/home/state"),
+        base_dir: below("home"),
+        state_dir: below("home/state"),
         worktrees_dir: worktrees_dir.clone(),
-        browser_artifacts_dir: format!("{base}/home/browser-artifacts"),
-        logs_dir: format!("{base}/home/logs"),
-        home_directory: format!("{base}/home"),
+        browser_artifacts_dir: below("home/browser-artifacts"),
+        logs_dir: below("home/logs"),
+        home_directory: below("home"),
     };
     for directory in [&repo, &worktrees_dir, &config.state_dir] {
         fs::create_dir_all(directory).unwrap();
@@ -519,7 +534,7 @@ pub async fn fixture_with(policy: Value) -> Fixture {
     fs::write(format!("{repo}/.gitignore"), ".env\ndist/\nnode_modules/\n").unwrap();
     git(&repo, &["add", "."]).await;
     git(&repo, &["commit", "-m", "initial"]).await;
-    let worktree = format!("{worktrees_dir}/feature");
+    let worktree = native(&format!("{worktrees_dir}/feature"));
     git(&repo, &["worktree", "add", "-b", "feature", &worktree]).await;
 
     let mut settings = default_server_settings().as_object().unwrap().clone();
@@ -664,7 +679,7 @@ impl Fixture {
     }
 
     pub async fn run(&self) -> Report {
-        self.service.run_now().await.unwrap()
+        within("run_now", self.service.run_now()).await.unwrap()
     }
 
     pub fn exists(&self, path: &str) -> bool {
@@ -676,6 +691,6 @@ impl Fixture {
         report
             .entries
             .iter()
-            .find(|entry| entry.path.as_deref() == Some(path))
+            .find(|entry| (entry.path.as_deref()).is_some_and(|told| native(told) == native(path)))
     }
 }
