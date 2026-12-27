@@ -3,7 +3,7 @@
 mod background_work;
 mod delegated_tasks;
 mod dispatch;
-mod fixture;
+pub(crate) mod fixture;
 mod force_stop;
 mod run_output;
 mod send;

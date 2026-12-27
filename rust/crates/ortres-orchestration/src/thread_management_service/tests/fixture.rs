@@ -27,6 +27,7 @@ use crate::event_sink::test_fixture::database;
 use crate::event_sink::write_effect::WriteCause;
 use crate::legacy_legacy_v1_thread_importer::LegacyV1ThreadImportError;
 use crate::orchestrator::prelude::text;
+use crate::orchestrator::world::World as OrchestratorWorld;
 use crate::orchestrator::world::clock::WorldClock;
 use crate::orchestrator::world::services::{WorldHosts, WorldOutputSchemas, WorldSettings};
 use crate::orchestrator::{OrchestratorError, OrchestratorV2DispatchResult};
@@ -572,6 +573,24 @@ impl ThreadWorktreeRestore for FakeWorktreeRestore {
             Ok(())
         })
     }
+}
+
+/// The service on the orchestrator of a test world.
+pub(crate) fn over(world: &OrchestratorWorld) -> ThreadManagementService {
+    layer(ThreadManagementServices {
+        orchestrator: Arc::clone(&world.orchestrator),
+        thread_dispatch: Arc::clone(&world.thread_dispatch),
+        sessions: Arc::new(FakeSessions::default()),
+        agent_scope: Arc::new(FakeAgentScope::default()),
+        legacy_importer: Arc::new(NoLegacyTranscripts),
+        server_settings: Arc::clone(&world.settings) as _,
+        receipts: Arc::new(world.sql.clone()),
+        worktree_restore: Arc::new(FakeWorktreeRestore { fails: false }),
+        output_schemas: Arc::new(WorldOutputSchemas),
+        change_request_hosts: Arc::new(WorldHosts),
+        clock: Arc::clone(&world.clock) as _,
+        project_turn_item_for_detail: Arc::new(|item| item),
+    })
 }
 
 #[derive(Default)]
