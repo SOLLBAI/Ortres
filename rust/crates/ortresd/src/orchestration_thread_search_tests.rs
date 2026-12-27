@@ -9,6 +9,7 @@ use pretty_assertions::assert_eq;
 use rusqlite::Connection;
 
 use super::*;
+use crate::methods::{HandBack, hand_back_because};
 
 struct Fake {
     frames: Mutex<Vec<SearchFrame>>,
@@ -364,4 +365,39 @@ async fn hands_back_when_the_index_cannot_be_read() {
 async fn hands_back_before_the_first_frame_when_a_later_message_cannot_be_read() {
     let table = "orchestration_v2_projection_turn_items";
     hands_back_with_an_unreadable_row(table, "turn_item_id", "item-tl-10a").await;
+}
+
+#[tokio::test]
+async fn searches_the_database_unless_node_still_has_a_transcript_to_import() {
+    let method = "orchestration.searchThread";
+    let tables = crate::owned_tables::testing::tables();
+    let node_connection = tables.node();
+    for file in [
+        "shell_snapshot/schema.sql".to_owned(),
+        "thread_projection/timeline.sql".to_owned(),
+        format!("{method}/seed.sql"),
+    ] {
+        node_connection.execute_batch(&golden(&file)).unwrap();
+    }
+    node_connection
+        .execute_batch(
+            "CREATE TABLE IF NOT EXISTS orchestration_v2_legacy_imports
+               (thread_id TEXT PRIMARY KEY, transcript_imported_at TEXT);",
+        )
+        .unwrap();
+    let searches = Arc::new(crate::stored_thread_search::StoredThreadSearch::default());
+    let searches = searches.over(tables.store());
+    let (payload, node) = recorded_cases(method).remove(0);
+    let ask = || search_thread(&searches, read_search_thread(&payload).unwrap());
+
+    assert_eq!(ask().await.unwrap().to_string(), node.to_string());
+
+    node_connection
+        .execute(
+            "INSERT INTO orchestration_v2_legacy_imports (thread_id) VALUES (?1)",
+            [payload["threadId"].as_str().unwrap()],
+        )
+        .unwrap();
+    let handed_back = hand_back_because(HandBack::Unsupported);
+    assert_eq!(ask().await, Err(handed_back));
 }

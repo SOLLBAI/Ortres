@@ -378,13 +378,102 @@ pub struct NamedProject {
     pub commit_error: Option<String>,
 }
 
+/// What this service asks of `ProjectService`, which runs in Node while ortresd serves.
+pub trait Projects: Send + Sync {
+    /// `bootstrap`: the project of the folder, and whether this call made it.
+    fn bootstrap_project(
+        &self,
+        input: ProjectBootstrapInput,
+    ) -> BoxFuture<'_, Result<(String, bool), ProjectServiceError>>;
+
+    /// `create`: the new project's id.
+    fn create_project(
+        &self,
+        input: ProjectCreateInput,
+    ) -> BoxFuture<'_, Result<String, ProjectServiceError>>;
+
+    fn update_project(
+        &self,
+        input: ProjectUpdateInput,
+    ) -> BoxFuture<'_, Result<(), ProjectServiceError>>;
+
+    /// The folder of the project with this id, unless it is deleted.
+    fn root_of<'a>(
+        &'a self,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, ProjectServiceError>>;
+
+    /// Whether an active project owns the folder.
+    fn owns<'a>(&'a self, root: &'a str) -> BoxFuture<'a, Result<bool, ProjectServiceError>>;
+}
+
+impl Projects for ProjectService {
+    fn bootstrap_project(
+        &self,
+        input: ProjectBootstrapInput,
+    ) -> BoxFuture<'_, Result<(String, bool), ProjectServiceError>> {
+        Box::pin(async move {
+            let bootstrapped = ProjectService::bootstrap(self, input).await?;
+            Ok((bootstrapped.project.id, bootstrapped.created))
+        })
+    }
+
+    fn create_project(
+        &self,
+        input: ProjectCreateInput,
+    ) -> BoxFuture<'_, Result<String, ProjectServiceError>> {
+        Box::pin(async move { Ok(ProjectService::create(self, input).await?.id) })
+    }
+
+    fn update_project(
+        &self,
+        input: ProjectUpdateInput,
+    ) -> BoxFuture<'_, Result<(), ProjectServiceError>> {
+        Box::pin(async move { ProjectService::update(self, input).await.map(drop) })
+    }
+
+    fn root_of<'a>(
+        &'a self,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, ProjectServiceError>> {
+        Box::pin(async move {
+            let project = ProjectService::get_by_id(self, project_id, false).await?;
+            Ok(project.map(|project| project.workspace_root))
+        })
+    }
+
+    fn owns<'a>(&'a self, root: &'a str) -> BoxFuture<'a, Result<bool, ProjectServiceError>> {
+        Box::pin(async move {
+            let project = ProjectService::get_by_workspace_root(self, root, false).await?;
+            Ok(project.is_some())
+        })
+    }
+}
+
+/// `GitWorkflowService.repositoryRoot`.
+pub trait RepositoryRoot: Send + Sync {
+    fn repository_root_of<'a>(
+        &'a self,
+        cwd: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, Value>>;
+}
+
+impl<T: GitWorkflow> RepositoryRoot for T {
+    fn repository_root_of<'a>(
+        &'a self,
+        cwd: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, Value>> {
+        GitWorkflow::repository_root(self, cwd)
+    }
+}
+
 /// What `make` takes from its context.
 pub struct ManagedProjectFoldersDeps {
     /// `ServerConfig.baseDir`.
     pub base_dir: String,
-    pub git_workflow: Arc<dyn GitWorkflow>,
+    pub git_workflow: Arc<dyn RepositoryRoot>,
     pub git: Arc<dyn ProjectRepositoryGit>,
-    pub projects: Arc<ProjectService>,
+    pub projects: Arc<dyn Projects>,
     /// `Clock.currentTimeMillis`.
     pub now: Clock,
 }
@@ -411,8 +500,8 @@ pub fn make(deps: ManagedProjectFoldersDeps) -> ManagedProjectFolders {
 
 /// Scratch inside a checkout would inherit its git status and checkpoints; require a data dir
 /// outside work trees.
-async fn probe(git_workflow: Arc<dyn GitWorkflow>, base_dir: String) -> Option<Probed> {
-    let repository_root = match git_workflow.repository_root(&base_dir).await {
+async fn probe(git_workflow: Arc<dyn RepositoryRoot>, base_dir: String) -> Option<Probed> {
+    let repository_root = match git_workflow.repository_root_of(&base_dir).await {
         Ok(repository_root) => repository_root,
         Err(error) if is_git_missing(&error) => None,
         // A failed git check (say, a timeout on a busy machine) is not an answer.
@@ -472,13 +561,8 @@ impl ManagedProjectFolders {
         if target == root {
             return root;
         }
-        match self
-            .deps
-            .projects
-            .get_by_workspace_root(&target, false)
-            .await
-        {
-            Ok(Some(_)) => target,
+        match self.deps.projects.owns(&target).await {
+            Ok(true) => target,
             _ => root,
         }
     }
@@ -512,7 +596,7 @@ impl ManagedProjectFolders {
             })
         };
         let id = random_uuid_v4();
-        let bootstrapped = projects.bootstrap(ProjectBootstrapInput {
+        let bootstrapped = projects.bootstrap_project(ProjectBootstrapInput {
             command_id: format!("scratch-project:{id}"),
             project_id: id.clone(),
             title: "No project".to_owned(),
@@ -520,12 +604,8 @@ impl ManagedProjectFolders {
             ..Default::default()
         });
         let project_id = match bootstrapped.await {
-            Ok(bootstrapped) if bootstrapped.created => bootstrapped.project.id,
-            Ok(bootstrapped) => {
-                return Ok(ScratchProject {
-                    project_id: bootstrapped.project.id,
-                });
-            }
+            Ok((project_id, true)) => project_id,
+            Ok((project_id, false)) => return Ok(ScratchProject { project_id }),
             // bootstrap reads before locking; racing creates return the winner in a conflict.
             Err(ProjectServiceError::Conflict(conflict)) => {
                 return Ok(ScratchProject {
@@ -540,7 +620,7 @@ impl ManagedProjectFolders {
             color: "gray".to_owned(),
         };
         projects
-            .update(ProjectUpdateInput {
+            .update_project(ProjectUpdateInput {
                 command_id: format!("scratch-project-icon:{id}"),
                 project_id: project_id.clone(),
                 project_icon: Some(Some(icon)),
@@ -552,11 +632,9 @@ impl ManagedProjectFolders {
     }
 
     async fn is_scratch_root(&self, project_id: &str, root: &str) -> bool {
-        let project = self.deps.projects.get_by_id(project_id, false).await;
-        let project = project.ok().flatten();
-        project.is_some_and(|project| {
-            path_resolve(&[&project.workspace_root]) == path_resolve(&[root])
-        })
+        let found = self.deps.projects.root_of(project_id).await;
+        let found = found.ok().flatten();
+        found.is_some_and(|found| path_resolve(&[&found]) == path_resolve(&[root]))
     }
 
     pub async fn is_scratch_project(&self, project_id: &str) -> bool {
@@ -705,7 +783,7 @@ impl ManagedProjectFolders {
         let id = random_uuid_v4();
         // From here on a cancelled request can leave a project that owns the folder.
         let workspace_root = folder.keep();
-        let created = projects.create(ProjectCreateInput {
+        let created = projects.create_project(ProjectCreateInput {
             command_id: format!("named-project:{id}"),
             project_id: id,
             title: name,
@@ -713,9 +791,9 @@ impl ManagedProjectFolders {
             ..Default::default()
         });
         let cause = match created.await {
-            Ok(project) => {
+            Ok(project_id) => {
                 return Ok(NamedProject {
-                    project_id: project.id,
+                    project_id,
                     workspace_root,
                     commit_error,
                 });
@@ -723,9 +801,11 @@ impl ManagedProjectFolders {
             Err(cause) => cause,
         };
         // Re-check ownership before deleting rejected creations; conflicts leave an owner.
-        if !matches!(cause, ProjectServiceError::Conflict(_)) {
-            let owner = projects.get_by_workspace_root(&workspace_root, false).await;
-            if matches!(owner, Ok(None)) {
+        // A create Node never confirmed may still happen, so its folder stays.
+        let settled =
+            !matches!(&cause, ProjectServiceError::Node(refusal) if refusal.outcome_unknown);
+        if settled && !matches!(cause, ProjectServiceError::Conflict(_)) {
+            if matches!(projects.owns(&workspace_root).await, Ok(false)) {
                 let folder = workspace_root.clone();
                 blocking(move || remove_folder(&folder)).await;
             }
