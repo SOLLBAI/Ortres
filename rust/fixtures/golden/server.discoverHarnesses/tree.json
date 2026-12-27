@@ -1,0 +1,12 @@
+{
+  "bin/opencode": "#!/bin/sh\nexit 1\n",
+  "bin/cn": "#!/bin/sh\nexit 1\n",
+  "home/.codex/config.toml": "",
+  "home/.kiro/settings.json": "{}",
+  "home/.local/bin/claude": "#!/bin/sh\nexit 1\n",
+  "home/.vscode/extensions/saoudrizwan.claude-dev-3.2.0/package.json": "{\"publisher\":\"saoudrizwan\",\"name\":\"claude-dev\",\"version\":\"3.2.0\"}",
+  "home/.vscode/extensions/saoudrizwan.claude-dev-3.10.0/package.json": "{\"publisher\":\"saoudrizwan\",\"name\":\"claude-dev\",\"displayName\":\"Cline\",\"version\":\"3.10.0\"}",
+  "home/.vscode/extensions/saoudrizwan.claude-dev-3.10.0/dist/node_modules/.bin/cline": "#!/bin/sh\nexit 1\n",
+  "home/.cursor/extensions/continue.continue-1.0.0/package.json": "{\"publisher\":\"Continue\",\"name\":\"continue\",\"version\":\"1.0.0\"}",
+  "home/.cursor/extensions/broken/package.json": "not json"
+}

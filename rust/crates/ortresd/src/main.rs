@@ -470,6 +470,7 @@ mod scheduling {
     pub mod scheduler;
 }
 mod server_activation;
+mod server_discover_inference_servers;
 pub(crate) use ortres_forge::server_azure_cli_launcher;
 mod server_get_storage_cleanup_report;
 mod server_get_thread_inference_stop;
