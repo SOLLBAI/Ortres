@@ -111,8 +111,9 @@ impl AssetAccess {
             // The key is not readable here; Node holds the one it loaded.
             Err(_) => return true,
         }
+        // Signed by this key but not read here: a kind or field only Node knows.
         let Some(claims) = decode_claims(payload) else {
-            return false;
+            return true;
         };
         if claims.expires_at <= (self.now_ms)() {
             return false;

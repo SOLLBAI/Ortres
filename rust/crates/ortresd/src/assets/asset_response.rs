@@ -3,7 +3,6 @@
 
 use std::io;
 
-use ortres_fs::metadata::namespaced_path;
 use ortres_provider::provider_failure::encode_uri_component;
 use ortres_shared::js_text::js_trim;
 
@@ -13,7 +12,7 @@ use super::html_injections::{
     FILE_PREVIEW_SCROLL_SCRIPT, inject_mcp_app_cookie_bootstrap, inject_mcp_app_document_bootstrap,
     inject_mcp_app_theme_bootstrap,
 };
-use super::media_file::stat_media_file;
+use super::media_file::{open_regular_file, stat_media_file};
 use super::mime_types;
 
 const SVG_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
@@ -278,21 +277,12 @@ struct PathInfo {
 }
 
 async fn open_path(file_path: &str) -> io::Result<(tokio::fs::File, PathInfo)> {
-    let path = namespaced_path(file_path);
-    let mut options = tokio::fs::OpenOptions::new();
-    options.read(true);
-    // A pipe swapped in after the checks must not hold the request.
-    #[cfg(unix)]
-    options.custom_flags(if cfg!(target_os = "linux") {
-        0x800
-    } else {
-        0x0004
-    });
-    let file = options.open(path).await?;
+    let path = file_path.to_owned();
+    let file = tokio::task::spawn_blocking(move || open_regular_file(&path))
+        .await
+        .map_err(io::Error::other)??;
+    let file = tokio::fs::File::from_std(file);
     let metadata = file.metadata().await?;
-    if !metadata.is_file() {
-        return Err(io::Error::other("not a file"));
-    }
     let since_epoch = metadata
         .modified()?
         .duration_since(std::time::UNIX_EPOCH)

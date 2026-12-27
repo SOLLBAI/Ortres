@@ -3,13 +3,29 @@
 //! Ported from `apps/server/src/project/T3ProjectFileLoader.ts`.
 
 use std::fmt;
+use std::io::Read;
 use std::path::Path;
 use std::sync::Mutex;
 
 use ortres_shared::t3_project_file::T3ProjectFileFromJson;
 use serde_json::{Map, Value, json};
 
+use crate::assets::media_file::open_regular_file;
+
 const T3_PROJECT_FILE_NAME: &str = "t3.json";
+// The repository chooses what this file is, so only a regular file of a sane size is read.
+const MAX_T3_PROJECT_FILE_BYTES: u64 = 1024 * 1024;
+
+fn read_project_file(file_path: &str) -> std::io::Result<String> {
+    let mut raw = String::new();
+    open_regular_file(file_path)?
+        .take(MAX_T3_PROJECT_FILE_BYTES + 1)
+        .read_to_string(&mut raw)?;
+    if raw.len() as u64 > MAX_T3_PROJECT_FILE_BYTES {
+        return Err(std::io::Error::other("file is too large"));
+    }
+    Ok(raw)
+}
 
 pub fn decode_t3_project_file_json(contents: &str) -> Result<Map<String, Value>, String> {
     T3ProjectFileFromJson::decode(contents).ok_or_else(|| "SchemaError".to_owned())
@@ -72,7 +88,9 @@ impl T3ProjectFileLoader {
             .join(T3_PROJECT_FILE_NAME)
             .to_string_lossy()
             .into_owned();
-        let raw = match tokio::fs::read_to_string(&file_path).await {
+        let path = file_path.clone();
+        let read = tokio::task::spawn_blocking(move || read_project_file(&path)).await;
+        let raw = match read.map_err(std::io::Error::other).and_then(|read| read) {
             Ok(raw) => raw,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
             Err(cause) => {
@@ -117,6 +135,29 @@ pub fn layer() -> T3ProjectFileLoader {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_device_or_an_oversized_project_file_is_not_read() {
+        let directory = tempdir().expect("tempdir");
+        let workspace_root = directory.path().to_string_lossy().into_owned();
+        let file = directory.path().join(T3_PROJECT_FILE_NAME);
+        std::os::unix::fs::symlink("/dev/zero", &file).expect("symlink");
+        let loader = layer();
+        assert!(loader.load(&workspace_root).await.is_none());
+
+        std::fs::remove_file(&file).expect("remove");
+        let padding = " ".repeat(MAX_T3_PROJECT_FILE_BYTES as usize);
+        std::fs::write(&file, format!("{{}}{padding}")).expect("write project file");
+        assert!(loader.load(&workspace_root).await.is_none());
+        let warnings = loader.warnings.lock().expect("warnings");
+        assert_eq!(warnings.len(), 2);
+        assert!(
+            warnings
+                .iter()
+                .all(|warning| warning["operation"] == "read")
+        );
+    }
 
     #[tokio::test]
     async fn load_returns_none_for_malformed_json_without_failing() {
