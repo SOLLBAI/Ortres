@@ -1,7 +1,7 @@
 //! The one connection that writes the tables ortresd owns while it fronts Node (the ownership
-//! rules are in SOLLBAI/Ortres#1021): the agent task tables and the team workspace tables.
-//! Node's `TaskService` and `TeamWorkspaceService` send their writes here over the internal
-//! listener, so a table has one writer and every write reaches every subscriber.
+//! rules are in SOLLBAI/Ortres#1021): the agent task tables, the team workspace tables and
+//! `task_folders`. Node's `TaskService`, `TeamWorkspaceService` and `TaskFolderStore` send their
+//! writes here over the internal listener, so a table has one writer and every write reaches every subscriber.
 //!
 //! Who owns the tables is decided once per run, by whether the database opens at the migration
 //! this build knows. A newer build's database does not, and then Node keeps them for good: a
@@ -10,12 +10,13 @@
 //! only after its migrations, so its first request decides.
 
 use crate::methods::{HandBack, hand_back_because};
-use ortres_db::{OpenError, WritableDatabase};
+use ortres_db::{Database, OpenError, WritableDatabase};
+use ortres_orchestration::sql_client::SqlClient;
 use ortres_protocol::Failure;
 use ortres_protocol::message::error_defect;
 use rusqlite::Connection;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::{OwnedMutexGuard, broadcast, watch};
 
@@ -64,6 +65,8 @@ pub struct OwnedTables {
     owner: Arc<tokio::sync::Mutex<Owner>>,
     /// `TaskService`'s `changes`: the project of each committed task write.
     changes: broadcast::Sender<String>,
+    /// One read-only connection for the services ortresd runs over its own tables.
+    reader: OnceLock<SqlClient>,
 }
 
 impl Default for OwnedTables {
@@ -72,6 +75,7 @@ impl Default for OwnedTables {
             location: watch::Sender::new(None),
             owner: Arc::new(tokio::sync::Mutex::new(Owner::Undecided)),
             changes: broadcast::Sender::new(CHANGES_KEPT),
+            reader: OnceLock::new(),
         }
     }
 }
@@ -141,6 +145,21 @@ impl OwnedTables {
         })
         .await
         .map_err(|join| defect(&join.to_string()))?
+    }
+
+    /// Reads beside the writer, on one connection for the server. `None` while the database is
+    /// not there to open.
+    pub async fn reader(&self) -> Option<SqlClient> {
+        if let Some(reader) = self.reader.get() {
+            return Some(reader.clone());
+        }
+        let location = self.location.borrow().clone()?;
+        let opened = tokio::task::spawn_blocking(move || {
+            Database::open(&location.path, location.migration_head).ok()
+        });
+        let database = opened.await.ok().flatten()?;
+        let reader = (self.reader).get_or_init(|| SqlClient::new(database.into_connection()));
+        Some(reader.clone())
     }
 
     /// Fails with `OrtresdDefer` unless these tables are ortresd's.
@@ -243,6 +262,15 @@ pub mod testing {
           PRIMARY KEY (project_id, request_id)
         );";
     pub const HEAD: i64 = 144;
+    /// Migration 130's table and index.
+    pub const TASK_FOLDERS: &str = "
+        CREATE TABLE task_folders (
+          root TEXT PRIMARY KEY, real_root TEXT NOT NULL, project_id TEXT NOT NULL,
+          project_root TEXT NOT NULL, anchor TEXT NOT NULL, project_path TEXT NOT NULL,
+          project_is_worktree INTEGER NOT NULL, repositories_json TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_task_folders_real_root ON task_folders (real_root);";
     const PROJECTS: &str = "
         CREATE TABLE projection_projects (
           project_id TEXT PRIMARY KEY, title TEXT NOT NULL,

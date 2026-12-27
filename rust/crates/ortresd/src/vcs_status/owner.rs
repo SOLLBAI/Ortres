@@ -312,7 +312,7 @@ impl Owner {
     }
 
     /// The local status that a refresh left, without reading one.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn cached_local(&self, cwd: &str) -> Option<Value> {
         Some(self.cached(cwd)?.local?.value.clone())
     }

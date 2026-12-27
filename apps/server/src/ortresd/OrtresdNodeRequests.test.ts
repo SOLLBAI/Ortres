@@ -36,6 +36,8 @@ import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
 import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "../config.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as OrtresdNodeRequests from "./OrtresdNodeRequests.ts";
@@ -413,6 +415,8 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             registry,
             Layer.mock(TaskFolders.TaskFolders)({}),
             Layer.mock(WorkspaceEntries.WorkspaceEntries)({}),
+            Layer.mock(ServerSettings.ServerSettingsService)({}),
+            ManagedPolicy.layerTest(),
             ServerConfig.layerTest("/work/repo", { prefix: "ortres-node-requests-" }).pipe(
               Layer.provideMerge(NodeServices.layer),
             ),

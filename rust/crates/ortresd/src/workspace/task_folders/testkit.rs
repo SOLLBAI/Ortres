@@ -6,8 +6,10 @@ use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use futures::StreamExt;
 use futures::future::BoxFuture;
 use ortres_orchestration::sql_client::SqlClient;
+use ortres_protocol::Exit;
 use ortres_store::project_store::apply_project_event;
 use ortres_store::projection_apply::ProjectionWriter;
 use serde_json::{Value, json};
@@ -62,6 +64,68 @@ pub fn link_target(path: &str) -> String {
     let target = std::fs::read_link(path).unwrap();
     let target = target.to_str().unwrap();
     target.strip_prefix(r"\\?\").unwrap_or(target).to_owned()
+}
+
+/// Node's side of `vcs`: what `answer` says to each request's tag and payload.
+pub fn answer_as_node(vcs: &Arc<VcsState>, answer: impl Fn(&str, &Value) -> Exit + Send + 'static) {
+    let mut requests = vcs.node().subscribe();
+    let node = Arc::clone(vcs.node());
+    tokio::spawn(async move {
+        while let Some(Ok(batch)) = requests.next().await {
+            for request in batch {
+                let exit = answer(request["tag"].as_str().unwrap(), &request["payload"]);
+                node.answer(request["id"].as_u64().unwrap(), exit);
+            }
+        }
+    });
+}
+
+/// The project's row, with the folders it tracks by hand.
+pub async fn record_project(sql: &SqlClient, workspace_root: &str, tracked: &[&str]) {
+    let tracked: Vec<Value> = (tracked.iter())
+        .map(|path| {
+            let name = path.rsplit(['/', '\\']).next().unwrap();
+            json!({ "path": path, "name": name })
+        })
+        .collect();
+    let event = json!({
+        "type": "project.created",
+        "payload": {
+            "projectId": PROJECT,
+            "title": "Shop",
+            "workspaceRoot": workspace_root,
+            "trackedFolders": tracked,
+            "defaultModelSelection": null,
+            "scripts": [],
+            "createdAt": NOW,
+            "updatedAt": NOW,
+        },
+    });
+    sql.run(|connection| apply_project_event(connection, &event))
+        .await
+        .unwrap();
+}
+
+/// `worktree` is the thread's worktree path and branch.
+pub async fn record_thread(sql: &SqlClient, thread_id: &str, worktree: Option<(&str, &str)>) {
+    let mut payload = native_thread_created(PROJECT, thread_id)["payload"].take();
+    payload["worktreePath"] = json!(worktree.map(|(path, _)| path));
+    payload["branch"] = json!(worktree.map(|(_, branch)| branch));
+    let event = json!({
+        "id": format!("event:{}", uuid::Uuid::new_v4()),
+        "type": "thread.created",
+        "threadId": thread_id,
+        "occurredAt": NOW,
+        "payload": payload,
+    });
+    sql.run(|connection| {
+        let writer = ProjectionWriter {
+            connection,
+            hosts: &NoHosts,
+        };
+        writer.apply(&event, None).unwrap();
+    })
+    .await;
 }
 
 /// Revoke in the project's settings, for the `create` command.
@@ -121,6 +185,7 @@ impl World {
             sql: sql.clone(),
             store: TaskFolderStore {
                 sql: sql.clone(),
+                owned: None,
                 now: Arc::new(|| NOW.to_owned()),
             },
             git,
@@ -146,32 +211,9 @@ impl World {
         native(format!("{}/{relative}", self.root))
     }
 
-    /// The project's row, with the folders it tracks by hand.
     pub async fn set_project(&self, workspace_root: &str, tracked: &[&str]) {
         workspace_root.clone_into(&mut self.workspace_root.lock().unwrap());
-        let tracked: Vec<Value> = (tracked.iter())
-            .map(|path| {
-                let name = path.rsplit(['/', '\\']).next().unwrap();
-                json!({ "path": path, "name": name })
-            })
-            .collect();
-        let event = json!({
-            "type": "project.created",
-            "payload": {
-                "projectId": PROJECT,
-                "title": "Shop",
-                "workspaceRoot": workspace_root,
-                "trackedFolders": tracked,
-                "defaultModelSelection": null,
-                "scripts": [],
-                "createdAt": NOW,
-                "updatedAt": NOW,
-            },
-        });
-        self.sql
-            .run(|connection| apply_project_event(connection, &event))
-            .await
-            .unwrap();
+        record_project(&self.sql, workspace_root, tracked).await;
     }
 
     pub async fn set_thread(&self, worktree_path: &str, branch: &str) {
@@ -179,27 +221,8 @@ impl World {
             .await;
     }
 
-    /// `worktree` is the thread's worktree path and branch.
     pub async fn set_thread_as(&self, thread_id: &str, worktree: Option<(&str, &str)>) {
-        let mut payload = native_thread_created(PROJECT, thread_id)["payload"].take();
-        payload["worktreePath"] = json!(worktree.map(|(path, _)| path));
-        payload["branch"] = json!(worktree.map(|(_, branch)| branch));
-        let event = json!({
-            "id": format!("event:{}", uuid::Uuid::new_v4()),
-            "type": "thread.created",
-            "threadId": thread_id,
-            "occurredAt": NOW,
-            "payload": payload,
-        });
-        self.sql
-            .run(|connection| {
-                let writer = ProjectionWriter {
-                    connection,
-                    hosts: &NoHosts,
-                };
-                writer.apply(&event, None).unwrap();
-            })
-            .await;
+        record_thread(&self.sql, thread_id, worktree).await;
     }
 
     pub fn repository(&self, relative: &str) -> String {

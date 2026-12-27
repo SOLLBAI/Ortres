@@ -3,21 +3,27 @@
 use std::sync::Arc;
 
 use ortres_orchestration::sql_client::SqlClient;
+use ortres_protocol::Failure;
 use ortres_protocol::message::error_defect;
 use rusqlite::{Connection, params};
 use serde_json::Value;
 
 use crate::layout_command_approvals::TaskFolderError;
 use crate::nested_defect::sql_defect;
+use crate::owned_tables::{Caller, OwnedTables, Written};
 use crate::project::project_service::blocking;
 use crate::task_folder::task_folder_answer;
 use crate::workspace::workspace_folders::TaskFolder;
 use crate::workspace_paths::{path_is_absolute, path_resolve};
 use crate::worktrees_directory::{dirname, real_location};
 
+const DELETE_ROW: &str = "DELETE FROM task_folders WHERE root = ?1";
+
 #[derive(Clone)]
 pub struct TaskFolderStore {
     pub sql: SqlClient,
+    /// The table's one writer while ortresd fronts Node. `None` writes with `sql`.
+    pub owned: Option<(Arc<OwnedTables>, Caller)>,
     /// `DateTime.now`, as the row stores it.
     pub now: Arc<dyn Fn() -> String + Send + Sync>,
 }
@@ -36,6 +42,16 @@ fn failed(cause: impl ToString) -> TaskFolderError {
 
 fn sql_failed(cause: rusqlite::Error) -> TaskFolderError {
     failed_with(sql_defect(&cause))
+}
+
+fn commit_failed(cause: rusqlite::Error) -> Failure {
+    Failure::Fail(sql_failed(cause).to_json())
+}
+
+fn not_written(failure: Failure) -> TaskFolderError {
+    match failure {
+        Failure::Fail(cause) | Failure::Die(cause) => failed_with(cause),
+    }
 }
 
 /// The folder in the answer of [`task_folder_answer`], which wraps it as `{ "taskFolder": … }`.
@@ -81,6 +97,38 @@ fn put_row(
         )
         .map(|_| ())
         .map_err(sql_failed)
+}
+
+fn delete_row(connection: &Connection, root: &str) -> Result<(), TaskFolderError> {
+    let deleted = connection.execute(DELETE_ROW, [root]);
+    deleted.map(|_| ()).map_err(sql_failed)
+}
+
+/// `put` on the connection that owns the table. The outer error is a write that did not run.
+pub async fn put_owned(
+    tables: &OwnedTables,
+    caller: Caller,
+    task_folder: TaskFolder,
+    created_at: String,
+) -> Result<Result<(), TaskFolderError>, Failure> {
+    let root = task_folder.root.clone();
+    let real_root = blocking(move || real_location(&root)).await;
+    let put = move |connection: &Connection| {
+        let put = put_row(connection, &task_folder, &real_root, &created_at);
+        Ok(Written::unchanged(put))
+    };
+    tables.write(caller, commit_failed, put).await
+}
+
+/// `remove`, as [`put_owned`].
+pub async fn remove_owned(
+    tables: &OwnedTables,
+    caller: Caller,
+    root: String,
+) -> Result<Result<(), TaskFolderError>, Failure> {
+    let remove =
+        move |connection: &Connection| Ok(Written::unchanged(delete_row(connection, &root)));
+    tables.write(caller, commit_failed, remove).await
 }
 
 fn list_rows(connection: &Connection) -> Result<Vec<TaskFolder>, TaskFolderError> {
@@ -148,9 +196,13 @@ impl TaskFolderStore {
     }
 
     pub async fn put(&self, task_folder: &TaskFolder) -> Result<(), TaskFolderError> {
+        let created_at = (self.now)();
+        if let Some((tables, caller)) = &self.owned {
+            let put = put_owned(tables, *caller, task_folder.clone(), created_at);
+            return put.await.map_err(not_written)?;
+        }
         let root = task_folder.root.clone();
         let real_root = blocking(move || real_location(&root)).await;
-        let created_at = (self.now)();
         self.sql
             .run(|connection| put_row(connection, task_folder, &real_root, &created_at))
             .await
@@ -161,9 +213,13 @@ impl TaskFolderStore {
     }
 
     pub async fn remove(&self, root: &str) -> Result<(), TaskFolderError> {
-        let delete = "DELETE FROM task_folders WHERE root = ?1";
-        let deleted = (self.sql).run(|connection| connection.execute(delete, [root]));
-        deleted.await.map(|_| ()).map_err(sql_failed)
+        if let Some((tables, caller)) = &self.owned {
+            let removed = remove_owned(tables, *caller, root.to_owned());
+            return removed.await.map_err(not_written)?;
+        }
+        self.sql
+            .run(|connection| delete_row(connection, root))
+            .await
     }
 }
 

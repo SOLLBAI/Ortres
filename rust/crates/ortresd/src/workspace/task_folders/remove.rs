@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use super::interrupt::settled;
+use super::interrupt::{Interrupt, apart, settled};
 use super::layout_command::{LayoutCommand, LayoutRun};
 use super::links::{holds_only_links, remove_links};
 use super::types::{Kept, ProjectCommandsNow, RemoveTaskFolder, TaskFolderRemoval, Verdict};
@@ -15,7 +15,6 @@ use crate::layout_command_approvals::{TaskFolderError, WorktreeLayoutCommandKind
 use crate::project::project_service::blocking;
 use crate::workspace::restore_missing_worktree::TaskFolderCheckout;
 use crate::workspace::workspace_folders::{FolderFileSystem, TaskFolder};
-use crate::workspace::workspace_lease::outlive;
 use crate::workspace_paths::path_resolve;
 
 const HOLDS_KEPT: &str = "holds a repository that was kept";
@@ -268,7 +267,7 @@ impl TaskFolderService {
         work: impl FnOnce(&dyn FolderFileSystem) -> T + Send + 'static,
     ) -> T {
         let files = Arc::clone(&self.file_system);
-        settled(outlive(blocking(move || work(files.as_ref())))).await
+        settled((self.ending).outlive(blocking(move || work(files.as_ref())))).await
     }
 
     pub(super) async fn prune(&self, repository: &str) {
@@ -389,8 +388,23 @@ impl TaskFolderService {
     /// Removes the task folder `path` is the root or the project folder of, for good. `false` when
     /// it is neither, and a failure naming what could not be removed.
     ///
-    /// Dropping it blocks its thread, as with [`Self::remove`].
+    /// A dropped call ends what runs then, and the record holds what is left.
     pub async fn remove_if_task_folder(
+        self: &Arc<Self>,
+        path: &str,
+        force: bool,
+        project_commands: ProjectCommandsNow,
+    ) -> Result<bool, TaskFolderError> {
+        let (service, path) = (Arc::clone(self), path.to_owned());
+        let remove = async move {
+            let removed = service.remove_task_folder_at(&path, force, project_commands);
+            removed.await
+        };
+        let remove = |interrupt: Interrupt| async move { interrupt.or(remove).await };
+        apart(self.ending, "remove", remove).await
+    }
+
+    async fn remove_task_folder_at(
         &self,
         path: &str,
         force: bool,
