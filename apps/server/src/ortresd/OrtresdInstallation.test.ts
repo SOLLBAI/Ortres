@@ -80,7 +80,7 @@ it.effect("answers a refused plan with the encoded error, and takes up a change"
 
 it.effect.each([
   { ortresd: true, policy: undefined, owns: true },
-  { ortresd: true, policy: { organization: "Example" }, owns: false },
+  { ortresd: true, policy: { schemaVersion: 1 as const, organization: "Example" }, owns: false },
   { ortresd: false, policy: undefined, owns: false },
 ])("ortresd owns installs: %j", ({ ortresd, policy, owns }) =>
   Effect.gen(function* () {

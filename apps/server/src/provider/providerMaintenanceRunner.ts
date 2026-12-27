@@ -430,19 +430,25 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         }),
         targetVersion,
       });
+      const refused = (cause: { readonly message: string }) =>
+        new ServerProviderUpdateError({ provider, reason: cause.message });
+      const local = antigravityInstallation.value;
       const install = Option.match(ortresdInstalls, {
-        onNone: () => antigravityInstallation.value,
-        onSome: (client) => OrtresdInstallOwner.installationOf(client, instanceId),
+        onNone: () => ({
+          start: local.start.pipe(Effect.mapError(refused)),
+          changes: local.changes,
+          state: local.state,
+        }),
+        onSome: (client) => {
+          const remote = OrtresdInstallOwner.installationOf(client, instanceId);
+          return {
+            start: remote.start.pipe(Effect.mapError(refused)),
+            changes: remote.changes.pipe(Stream.mapError(refused)),
+            state: remote.state.pipe(Effect.mapError(refused)),
+          };
+        },
       });
-      const started = yield* install.start.pipe(
-        Effect.mapError(
-          (cause) =>
-            new ServerProviderUpdateError({
-              provider,
-              reason: cause.message,
-            }),
-        ),
-      );
+      const started = yield* install.start;
       const isInstalling = (phase: string) =>
         phase === "downloading" || phase === "extracting" || phase === "verifying";
       const settledState = isInstalling(started.phase)

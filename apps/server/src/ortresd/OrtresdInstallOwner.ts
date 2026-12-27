@@ -28,10 +28,9 @@ export const OrtresdInstalls = Context.Reference<
 export const layerOrtresdInstalls = Layer.unwrap(
   Effect.map(ortresdOwnsInstalls, (owns) =>
     owns
-      ? Layer.effect(
-          OrtresdInstalls,
-          Effect.map(OrtresdInternal.OrtresdInternal, Option.some),
-        ).pipe(Layer.provide(OrtresdInternal.layerFromConfig))
+      ? Layer.effect(OrtresdInstalls, Effect.asSome(OrtresdInternal.OrtresdInternal)).pipe(
+          Layer.provide(OrtresdInternal.layerFromConfig),
+        )
       : Layer.succeed(OrtresdInstalls, Option.none()),
   ),
 );
