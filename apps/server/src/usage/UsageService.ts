@@ -64,6 +64,7 @@ import {
   dedupeWithinFile,
   LEGACY_SCAN_CACHE_FILE_NAMES,
   makeScanCacheWriter,
+  ORTRESD_SCAN_CACHE_FILE_NAME,
   pruneScanCache,
   SCAN_CACHE_FILE_NAME,
   type CachedFile,
@@ -71,8 +72,6 @@ import {
 } from "./usageScanCache.ts";
 
 const LOCAL_RATES_SOURCE = "local-cache";
-
-const RATES_TTL_MS = 24 * 60 * 60 * 1000;
 
 const RATES_REFRESH_FLOOR_MS = 60 * 1000;
 
@@ -116,7 +115,6 @@ const RatesCacheFile = Schema.Struct({
   document: Schema.Unknown,
 });
 const decodeRatesCache = Schema.decodeUnknownEffect(Schema.fromJsonString(RatesCacheFile));
-const encodeRatesCache = Schema.encodeEffect(Schema.fromJsonString(RatesCacheFile));
 
 const ScanCacheJson = Schema.fromJsonString(Schema.Unknown);
 const decodeScanCacheFile = Schema.decodeUnknownEffect(ScanCacheJson);
@@ -168,16 +166,6 @@ export class UsageService extends Context.Service<
       localModels?: ReadonlySet<string>,
     ) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
-    /**
-     * For ortresd (apps/server/src/ortresd/OrtresdUsagePlan.ts), which answers only what a cold
-     * service would: whether no scan cache is loaded, saved or being filled. When so, this
-     * service starts its own scan of the same window, so its cache keeps the history of
-     * transcripts deleted later, as if it had answered.
-     */
-    readonly claimColdScan: (
-      input: UsageSummaryInput,
-      localModels: ReadonlySet<string>,
-    ) => Effect.Effect<boolean>;
   }
 >()("ortres/usage/UsageService") {}
 
@@ -269,7 +257,6 @@ export const make = Effect.gen(function* () {
     ));
   let rates: RateTable = new Map();
   let ratesFetchedAtMs: number | null = null;
-  let ratesLastFailedAtMs: number | null = null;
   let ratesStatus: UsagePricing["status"] = "unavailable";
   const ratesLock = yield* Semaphore.make(1);
 
@@ -303,8 +290,7 @@ export const make = Effect.gen(function* () {
 
   const ensureRates = (force: boolean) => ratesLock.withPermit(loadRates(force));
 
-  // Rates are kept for RATES_TTL_MS, so a model released after the table was fetched would stay unpriced
-  // that long. A scan that meets a model the table does not list refetches early: once per model against
+  // A scan that meets a model the saved table does not list reloads it: once per model against
   // a fresh table, with loadRates keeping RATES_REFRESH_FLOOR_MS between attempts.
   const checkedUnlistedModels = new Set<string>();
   const refreshForUnlistedModels = Effect.fn("UsageService.refreshForUnlistedModels")(function* (
@@ -451,6 +437,30 @@ export const make = Effect.gen(function* () {
           Effect.flatMap((raw) => decodeScanCacheFile(raw)),
           Effect.catchCause(() => Effect.succeed(null)),
         );
+      // Of two saved reads of one file, the later one wins.
+      const takeOver = (document: unknown, current: boolean, peer: boolean) => {
+        const decoded = decodeScanCache(document, transcriptFormats);
+        for (const [filePath, entry] of decoded) {
+          const held = fileCache.get(filePath);
+          // An archive this server read replaces the original's records in ortresd's file.
+          if ((peer && fileCache.has(`${filePath}.zst`)) || (held && !isLaterRead(entry, held)))
+            continue;
+          fileCache.set(filePath, entry);
+        }
+        const saved = (document as { readonly files?: unknown }).files;
+        const complete =
+          typeof saved === "object" && saved !== null && Object.keys(saved).length === decoded.size;
+        const sources = decodeCachedSources(document);
+        if (Option.isNone(sources)) return;
+        for (const [key, source] of Object.entries(sources.value.sources)) {
+          if (!sourceCache.has(key)) sourceCache.set(key, source);
+        }
+        // Coverage describes the saved files, so it needs every one, in this version's format.
+        if (current && complete && decoded.size > 0) {
+          for (const [key, since] of Object.entries(sources.value.coveredSince ?? {}))
+            coveredSince.set(key, Math.min(since, coveredSince.get(key) ?? Infinity));
+        }
+      };
       let document = yield* readDocument(scanCachePath);
       const current = document !== null;
       for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
@@ -458,22 +468,10 @@ export const make = Effect.gen(function* () {
         document = yield* readDocument(path.join(config.stateDir, fileName));
         cacheDirty = document !== null;
       }
-      if (document === null) return;
-      const decoded = decodeScanCache(document, transcriptFormats);
-      for (const [path, entry] of decoded) fileCache.set(path, entry);
-      const saved = (document as { readonly files?: unknown }).files;
-      const complete =
-        typeof saved === "object" && saved !== null && Object.keys(saved).length === decoded.size;
-      const sources = decodeCachedSources(document);
-      if (Option.isSome(sources)) {
-        for (const [key, source] of Object.entries(sources.value.sources))
-          sourceCache.set(key, source);
-        // Coverage describes the saved files, so it needs every one, in this version's format.
-        if (current && complete && fileCache.size > 0) {
-          for (const [key, since] of Object.entries(sources.value.coveredSince ?? {}))
-            coveredSince.set(key, since);
-        }
-      }
+      if (document !== null) takeOver(document, current, false);
+      // What ortresd read while it answered, including transcripts deleted since.
+      const ortresd = yield* readDocument(path.join(config.stateDir, ORTRESD_SCAN_CACHE_FILE_NAME));
+      if (ortresd !== null) takeOver(ortresd, true, true);
     }),
   );
 
@@ -1273,21 +1271,7 @@ export const make = Effect.gen(function* () {
     return yield* Deferred.await(deferred);
   });
 
-  const claimColdScan = Effect.fn("UsageService.claimColdScan")(function* (
-    input: UsageSummaryInput,
-    localModels: ReadonlySet<string>,
-  ) {
-    yield* ensureScanCacheLoaded;
-    const cold =
-      fileCache.size === 0 &&
-      sourceCache.size === 0 &&
-      coveredSince.size === 0 &&
-      inflightScans.size === 0;
-    if (cold) yield* readSummary(input, localModels).pipe(Effect.ignore, Effect.forkDetach);
-    return cold;
-  });
-
-  return { readSummary, refreshRates, claimColdScan, awaitPersisted } as const;
+  return { readSummary, refreshRates, awaitPersisted } as const;
 });
 
 export const layer = Layer.effect(UsageService, make);

@@ -127,7 +127,7 @@ const WALK_CONCURRENCY: usize = 16;
 const STAT_CONCURRENCY: usize = 32;
 
 /// `items` mapped by at most `workers` threads, results in the order of `items`.
-fn map_concurrently<T: Sync, R: Send>(
+pub(crate) fn map_concurrently<T: Sync, R: Send>(
     items: &[T],
     workers: usize,
     map: impl Fn(&T) -> R + Sync,

@@ -19,6 +19,8 @@ const SPEED_COMPATIBLE_SINCE_VERSION = 4;
  * the newer one; older files are removed once it is saved.
  */
 export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v17.json";
+/** The cache ortresd saves, in the same format. This server only reads it. */
+export const ORTRESD_SCAN_CACHE_FILE_NAME = "ortresd-usage-scan-cache-v17.json";
 export const LEGACY_SCAN_CACHE_FILE_NAMES = [
   "usage-scan-cache-v16.json",
   "usage-scan-cache-v15.json",

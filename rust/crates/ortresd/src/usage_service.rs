@@ -1,28 +1,16 @@
-//! `scanSummary` (apps/server/src/usage/UsageService.ts) on a cold service: no scan cache in
-//! memory or on disk, so every transcript is read whole and nothing is answered "from memory".
+//! `scanSummary` (apps/server/src/usage/UsageService.ts), over the scan cache in
+//! `crate::usage_state`.
 //!
-//! [`scan_summary`] covers every built-in usage driver, in `BUILT_IN_USAGE_DRIVERS` order:
-//! - `resolveTranscriptDirs` for the transcript readers (Claude, Codex, Grok, Pi, Omp; Muse lists
-//!   nothing without an installed binary), then `scanTranscriptDir` + `readFileRecords` with
-//!   `dedupeWithinFile`, each format's malformed records and the `partial` status of unread
-//!   paths;
-//! - the scan readers (OpenCode, Antigravity, Kilo; Cursor returns nothing without an API key);
-//! - `filesByDir`'s window filter, `skippedFiles` / `malformedRecords`, Codex service tiers
-//!   resolved within `[windowStartMs, windowEndMs)` from the Ortres database, `sharedSessions`
-//!   and its cross-file keys, the [`UsageAggregator`] and one `UsageSource` per directory,
-//!   `missing` ones included.
-//!
-//! [`load_saved_rates`] is `loadSavedRates` and the `pricing()` it feeds (Node no longer fetches
-//! rates). [`summary_json`] assembles the `UsageSummary`.
-//!
-//! `crate::usage_instances::answer` wires it into `server.getUsageSummary`: it builds the
-//! instances, proves Muse and Cursor absent, and asks Node whether its service is cold.
+//! [`scan_summary`] covers every built-in usage driver, in `BUILT_IN_USAGE_DRIVERS` order: the
+//! transcript directories with their resumed reads, the scan readers, the window filter over live
+//! and saved files, Codex service tiers from the Ortres database and one `UsageSource` per
+//! directory. [`load_saved_rates`] is `loadSavedRates` (Node no longer fetches rates) and
+//! [`summary_json`] assembles the `UsageSummary`.
 //!
 //! `None` hands back to Node: a directory whose volume id or real path Rust cannot produce as
-//! Node does, a desktop host scope
-//! (`physicalSourceId`), a Muse installation or a Cursor API key, Pi/Omp `launchArgs`, anything
-//! a reader hands back, a zone [`DayFormatter`] does not cover, and a rates file Rust does not
-//! decode exactly.
+//! Node does, a Muse installation or a Cursor API key, Pi/Omp `launchArgs`, anything a reader
+//! hands back, a zone [`DayFormatter`] does not cover, and a rates file Rust does not decode
+//! exactly.
 #![allow(dead_code)]
 
 use crate::usage_aggregator::{AggregateOptions, UsageAggregator};
@@ -36,14 +24,18 @@ use crate::usage_records::{
     UsageModelFilter, UsageModelSelector, UsageRecord, canonical_model_filter, merge_usage_copies,
     resolve_model_aliases,
 };
+use crate::usage_scan_cache::CachedFile;
+use crate::usage_state::{Saved, UsageState};
 use crate::usage_summary::DayFormatter;
 use crate::usage_transcript::{
-    CLAUDE_FORMAT, GROK_FORMAT, list_transcript_files, read_codex_transcript_records,
+    CLAUDE_FORMAT, CodexParsePosition, GROK_FORMAT, TranscriptFile, TranscriptParsePosition,
+    list_transcript_files, map_concurrently, read_codex_transcript_records,
     read_pi_transcript_records, read_transcript_records,
 };
 use serde_json::{Map, Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
+use std::sync::Arc;
 
 /// `USAGE_CONTRACT_VERSION` in packages/contracts/src/usage.ts.
 pub const USAGE_CONTRACT_VERSION: u64 = 6;
@@ -60,6 +52,8 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 pub struct HostReads {
     pub real_path: fn(&str) -> Option<String>,
     pub volume_id: fn(&str) -> Option<String>,
+    /// `physicalSourceId`, from a directory and `ORTRES_DESKTOP_HOST_SCOPE`.
+    pub physical_id: fn(&str, Option<&str>) -> Option<String>,
 }
 
 impl Default for HostReads {
@@ -67,8 +61,29 @@ impl Default for HostReads {
         HostReads {
             real_path: node_real_path,
             volume_id: node_volume_id,
+            physical_id: node_physical_id,
         }
     }
+}
+
+/// `readPhysicalSourceId`. Call it from a blocking thread of the runtime.
+fn node_physical_id(dir: &str, scope: Option<&str>) -> Option<String> {
+    let scope = scope.map(str::trim).filter(|scope| !scope.is_empty())?;
+    let platform = if cfg!(windows) {
+        "win32"
+    } else if cfg!(target_os = "linux") {
+        "linux"
+    } else {
+        return None;
+    };
+    tokio::runtime::Handle::try_current().ok()?.block_on(
+        crate::usage::usage_transcript_reader::read_physical_source_id(
+            dir,
+            Some(scope),
+            platform,
+            Path::new("/proc/self/mountinfo"),
+        ),
+    )
 }
 
 /// `fileSystem.realPath(directory)`, falling back to `directory` when it fails (a cold service
@@ -448,21 +463,29 @@ pub struct UsageScan<'a> {
     /// The Ortres database `CodexUsageHistory` reads; `None` hands back a scan with records whose
     /// service tier it must resolve.
     pub codex_history: Option<&'a rusqlite::Connection>,
+    /// The scan cache, which lives as long as the server.
+    pub state: &'a UsageState,
+    /// Where the retention setting cuts off, in epoch milliseconds (0 keeps everything).
+    pub retention_cutoff_ms: f64,
 }
 
-/// One kept file: its records and malformed-record timestamps within the window.
+/// One file's records and malformed-record timestamps.
 struct KeptFile {
+    path: String,
     records: Vec<UsageRecord>,
-    malformed: Vec<i64>,
+    malformed: Vec<f64>,
 }
 
-/// `ScannedDir`, with the files `filesByDir` keeps.
+/// `ScannedDir`.
 struct ScannedDir {
     provider: &'static str,
     dir: String,
     volume_id: String,
-    /// `None` is `files: null`.
-    files: Option<Vec<KeptFile>>,
+    files: Vec<KeptFile>,
+    /// `files: null`.
+    absent: bool,
+    /// Every transcript path the walk listed, in walk order.
+    walked: Option<Vec<String>>,
     status: Option<&'static str>,
     message: Option<String>,
 }
@@ -476,108 +499,306 @@ enum Format {
     Pi(&'static str),
 }
 
-/// `readFileRecords` on a cold cache: the records with the tail after them, and the malformed
-/// timestamps. `Some(None)` is a failed read, `None` hands back.
-fn read_file(path: &str, format: Format) -> Option<Option<(Vec<UsageRecord>, Vec<i64>)>> {
-    let (result, malformed) = match format {
+/// `TRANSCRIPT_READ_CONCURRENCY`.
+const TRANSCRIPT_READ_CONCURRENCY: usize = 4;
+
+/// What `readFileRecords` gives for one file.
+struct FileRead {
+    path: String,
+    /// With the tail after them.
+    records: Vec<UsageRecord>,
+    malformed: Vec<f64>,
+    failed: bool,
+    update: Option<CachedFile>,
+}
+
+fn with_tail(entry: &CachedFile) -> Vec<UsageRecord> {
+    let mut records = entry.records.clone();
+    records.extend(entry.tail_records.iter().cloned());
+    records
+}
+
+/// What two reads of one request share, whatever its service tier.
+fn identity(record: &UsageRecord) -> String {
+    let totals = &record.totals;
+    format!(
+        "{:?}",
+        (
+            &record.provider,
+            &record.session_id,
+            record.timestamp_ms,
+            &record.model,
+            &record.rate_model,
+            (
+                totals.uncached_input_tokens,
+                totals.cached_input_tokens,
+                totals.cache_creation_tokens,
+                totals.output_tokens,
+                totals.reasoning_tokens,
+            ),
+            record.reported_cost_usd,
+            &record.dedupe_key,
+        )
+    )
+}
+
+/// Gives a record read again the service tier already resolved for it.
+fn keep_tier(record: &mut UsageRecord, saved: &UsageRecord) {
+    if record.unresolved_service_tier_turn_id.is_some()
+        && saved.unresolved_service_tier_turn_id.is_none()
+    {
+        record.unresolved_service_tier_turn_id = None;
+        record.speed = saved.speed;
+    }
+}
+
+/// `readFileRecords`. `None` hands back.
+fn read_file(
+    file: &TranscriptFile,
+    provider: &str,
+    format: Format,
+    cached: Option<&CachedFile>,
+) -> Option<FileRead> {
+    let size = i64::try_from(file.size).ok()?;
+    let cached = cached.filter(|entry| entry.provider == provider);
+    if let Some(entry) =
+        cached.filter(|entry| entry.size == size && entry.mtime_ms == file.mtime_ms)
+    {
+        return Some(FileRead {
+            path: file.path.clone(),
+            records: with_tail(entry),
+            malformed: entry.malformed_records.clone(),
+            failed: false,
+            update: None,
+        });
+    }
+    // Only a strictly grown file resumes.
+    let resume = cached
+        .filter(|entry| size > entry.size)
+        .map(|entry| &entry.position);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let position = resume.map(|saved| TranscriptParsePosition {
+        resume_offset: saved.resume_offset,
+        guard_length: saved.guard_length,
+        guard_hash: saved.guard_hash as u32,
+    });
+    let path = file.path.as_str();
+    let read = match format {
         Format::Claude | Format::Grok => {
             let format = if format == Format::Claude {
                 &CLAUDE_FORMAT
             } else {
                 &GROK_FORMAT
             };
-            let Some(result) = read_transcript_records(path, format, None)? else {
-                return Some(None);
-            };
-            (result, Vec::new())
+            read_transcript_records(path, format, position.as_ref())?
+                .map(|result| (result, Vec::new(), Value::Null))
         }
         Format::Codex => {
-            let Some(read) = read_codex_transcript_records(path, None)? else {
-                return Some(None);
-            };
-            (read.result, read.malformed_records)
+            let saved = position
+                .zip(resume)
+                .map(|(position, saved)| CodexParsePosition {
+                    position,
+                    state: saved.state.clone(),
+                });
+            read_codex_transcript_records(path, saved.as_ref())?
+                .map(|read| (read.result, read.malformed_records, read.state))
         }
-        Format::Pi(provider) => {
-            let Some(read) = read_pi_transcript_records(path, provider, None)? else {
-                return Some(None);
-            };
-            (read.result, Vec::new())
+        Format::Pi(format) => {
+            let saved = position.zip(resume).and_then(|(position, saved)| {
+                let session_id = saved.state.get("sessionId")?.as_str()?.to_string();
+                Some((position, crate::usage_pi::PiScanState { session_id }))
+            });
+            let resume_from = saved
+                .as_ref()
+                .map(|(position, state)| (position, state.clone()));
+            read_pi_transcript_records(path, format, resume_from)?.map(|read| {
+                let state = json!({ "sessionId": read.state.session_id });
+                (read.result, Vec::new(), state)
+            })
         }
     };
-    let mut records = dedupe_within_file(result.records);
-    records.extend(result.tail_records);
-    Some(Some((records, malformed)))
+    let Some((mut parsed, malformed, state)) = read else {
+        return Some(FileRead {
+            path: file.path.clone(),
+            records: cached.map(with_tail).unwrap_or_default(),
+            malformed: cached
+                .map(|entry| entry.malformed_records.clone())
+                .unwrap_or_default(),
+            failed: true,
+            update: None,
+        });
+    };
+    if let Some(entry) = cached {
+        if parsed.resumed {
+            for (record, previous) in parsed
+                .records
+                .iter_mut()
+                .chain(parsed.tail_records.iter_mut())
+                .zip(&entry.tail_records)
+            {
+                if identity(record) == identity(previous) {
+                    keep_tier(record, previous);
+                }
+            }
+        } else if provider == "codex" {
+            let mut saved: HashMap<String, VecDeque<&UsageRecord>> = HashMap::new();
+            for previous in entry.records.iter().chain(&entry.tail_records) {
+                saved
+                    .entry(identity(previous))
+                    .or_default()
+                    .push_back(previous);
+            }
+            for record in parsed
+                .records
+                .iter_mut()
+                .chain(parsed.tail_records.iter_mut())
+            {
+                if let Some(previous) = saved
+                    .get_mut(&identity(record))
+                    .and_then(VecDeque::pop_front)
+                {
+                    keep_tier(record, previous);
+                }
+            }
+        }
+    }
+    let mut base = match cached.filter(|_| parsed.resumed) {
+        Some(entry) => entry.records.clone(),
+        None => Vec::new(),
+    };
+    base.append(&mut parsed.records);
+    #[allow(clippy::cast_precision_loss)]
+    let malformed: Vec<f64> = malformed.into_iter().map(|at| at as f64).collect();
+    let entry = CachedFile {
+        size,
+        mtime_ms: file.mtime_ms,
+        provider: provider.to_string(),
+        records: dedupe_within_file(base),
+        tail_records: parsed.tail_records,
+        malformed_records: malformed.clone(),
+        position: crate::usage_scan_cache::TranscriptParsePosition {
+            resume_offset: parsed.position.resume_offset,
+            guard_length: parsed.position.guard_length,
+            guard_hash: f64::from(parsed.position.guard_hash),
+            state,
+        },
+    };
+    Some(FileRead {
+        path: file.path.clone(),
+        records: with_tail(&entry),
+        malformed,
+        failed: false,
+        update: Some(entry),
+    })
 }
 
 /// `filesByDir`'s window filter: a keyed copy outside the window still claims its key, so a
 /// later copy is not counted. `None` hands back a day Rust cannot place.
-fn keep_file(
-    mut records: Vec<UsageRecord>,
-    malformed: Vec<i64>,
-    keep: &dyn Fn(i64) -> Option<bool>,
-) -> Option<Option<KeptFile>> {
-    let mut kept = Vec::with_capacity(records.len());
-    for record in records.drain(..) {
+fn keep_file(mut file: KeptFile, keep: &dyn Fn(i64) -> Option<bool>) -> Option<Option<KeptFile>> {
+    let mut records = Vec::with_capacity(file.records.len());
+    for record in file.records.drain(..) {
         if record.dedupe_key.is_some() || keep(record.timestamp_ms)? {
-            kept.push(record);
+            records.push(record);
         }
     }
-    let mut kept_malformed = Vec::new();
-    for timestamp in malformed {
-        if keep(timestamp)? {
-            kept_malformed.push(timestamp);
+    let mut malformed = Vec::new();
+    for timestamp in file.malformed.drain(..) {
+        #[allow(clippy::cast_possible_truncation)]
+        if keep(timestamp as i64)? {
+            malformed.push(timestamp);
         }
     }
-    Some(
-        (!kept.is_empty() || !kept_malformed.is_empty()).then_some(KeptFile {
-            records: kept,
-            malformed: kept_malformed,
-        }),
-    )
+    file.records = records;
+    file.malformed = malformed;
+    Some((!file.records.is_empty() || !file.malformed.is_empty()).then_some(file))
 }
 
-/// `scanTranscriptDir` on a cold cache, then `filesByDir`.
-fn scan_transcript_dir(
+/// A transcript directory `resolveTranscriptDirs` found.
+struct TranscriptDir {
     provider: &'static str,
     format: Format,
     dir: String,
     volume_id: String,
-    file_name: Option<&str>,
+    file_name: Option<&'static str>,
+}
+
+fn coverage_key(provider: &str, dir: &str) -> String {
+    format!("{provider}\0{dir}")
+}
+
+/// `scanTranscriptDir`: the files with their records, unfiltered. `None` hands back.
+fn scan_transcript_dir(
+    source: &TranscriptDir,
     window_start_ms: i64,
-    keep: &dyn Fn(i64) -> Option<bool>,
+    from_memory: bool,
+    state: &UsageState,
+    state_dir: &Path,
 ) -> Option<ScannedDir> {
     let mut scanned = ScannedDir {
-        provider,
-        dir,
-        volume_id,
-        files: None,
+        provider: source.provider,
+        dir: source.dir.clone(),
+        volume_id: source.volume_id.clone(),
+        files: Vec::new(),
+        absent: false,
+        walked: None,
         status: None,
         message: None,
     };
-    if std::fs::metadata(&scanned.dir).is_err() {
+    #[allow(clippy::cast_precision_loss)]
+    let window_start = window_start_ms as f64;
+    let key = coverage_key(source.provider, &source.dir);
+    if std::fs::metadata(&source.dir).is_err() {
+        state.saved(state_dir).cover(&key, window_start);
+        scanned.absent = true;
         return Some(scanned);
     }
-    #[allow(clippy::cast_precision_loss)]
-    let listing = list_transcript_files(&scanned.dir, window_start_ms as f64, file_name)?;
-    let mut unread = listing.failed_paths;
-    let mut files = Vec::new();
-    for file in &listing.files {
-        let Some((records, malformed)) = read_file(&file.path, format)? else {
-            unread += 1;
-            continue;
-        };
-        if let Some(kept) = keep_file(records, malformed, keep)? {
-            files.push(kept);
-        }
+    // The saved files are added afterwards, as for a deleted directory.
+    if from_memory {
+        return Some(scanned);
     }
-    scanned.files = Some(files);
-    if unread > 0 {
+    let listing = list_transcript_files(&source.dir, window_start, source.file_name)?;
+    let cached: Vec<Option<Arc<CachedFile>>> = {
+        let saved = state.saved(state_dir);
+        listing
+            .files
+            .iter()
+            .map(|file| saved.get(&file.path).cloned())
+            .collect()
+    };
+    let work: Vec<(&TranscriptFile, Option<Arc<CachedFile>>)> =
+        listing.files.iter().zip(cached).collect();
+    let reads = map_concurrently(&work, TRANSCRIPT_READ_CONCURRENCY, |(file, cached)| {
+        read_file(file, source.provider, source.format, cached.as_deref())
+    });
+    let mut unread = listing.failed_paths;
+    let mut saved = state.saved(state_dir);
+    for read in reads {
+        let read = read?;
+        if let Some(entry) = read.update {
+            saved.set(&read.path, Arc::new(entry));
+        }
+        unread += u64::from(read.failed);
+        scanned.files.push(KeptFile {
+            path: read.path,
+            records: read.records,
+            malformed: read.malformed,
+        });
+    }
+    if unread == 0 {
+        saved.cover(&key, window_start);
+    } else {
         scanned.status = Some("partial");
         scanned.message = Some(format!(
             "{unread} transcript path(s) could not be read; usage may be incomplete."
         ));
     }
+    scanned.walked = Some(listing.walked);
     Some(scanned)
+}
+
+/// `path.dirname`.
+fn folder_of(path: &str) -> &str {
+    path.rfind(['/', '\\']).map_or(path, |at| &path[..at])
 }
 
 /// Whether `inner` is `outer` or below it.
@@ -598,18 +819,31 @@ pub struct SummaryParts {
     pub pricing: Value,
 }
 
-/// `scanSummary` on a cold service (no scan cache in memory or on disk, so every transcript is
-/// read whole and nothing is answered "from memory"), over every built-in usage driver. `None`
-/// hands back to Node.
+/// `readWindow`: `scanSummary` over every built-in usage driver, from the saved files for a
+/// provisional request they cover. `None` hands back to Node.
 pub fn scan_summary(scan: &UsageScan<'_>, host: &HostReads) -> Option<SummaryParts> {
+    let flag = |name: &str| scan.payload.get(name).and_then(Value::as_bool) == Some(true);
+    let provisional = flag("provisional") && !flag("awaitRefresh");
+    let (parts, from_memory) = scan_window(scan, host, provisional)?;
+    // With nothing marked refreshing the client would keep a saved answer as final.
+    let marked = parts
+        .sources
+        .iter()
+        .any(|source| source.get("refreshing").is_some());
+    if from_memory && !marked {
+        return Some(scan_window(scan, host, false)?.0);
+    }
+    Some(parts)
+}
+
+/// `scanSummary`, and whether it answered from the saved files.
+fn scan_window(
+    scan: &UsageScan<'_>,
+    host: &HostReads,
+    provisional: bool,
+) -> Option<(SummaryParts, bool)> {
     if !crate::usage_summary::is_valid_input(scan.payload)
         || crate::usage_summary::window_error(scan.payload).is_some()
-    {
-        return None;
-    }
-    if scan
-        .desktop_host_scope
-        .is_some_and(|scope| !scope.trim().is_empty())
     {
         return None;
     }
@@ -693,11 +927,48 @@ pub fn scan_summary(scan: &UsageScan<'_>, host: &HostReads) -> Option<SummaryPar
             }
         }
     }
+    let state = scan.state;
+    let state_dir = Path::new(scan.state_dir);
+    let cutoff = scan.retention_cutoff_ms;
     let mut seen: Vec<(&str, String)> = Vec::new();
-    let mut scanned: Vec<ScannedDir> = Vec::new();
+    let mut dirs: Vec<TranscriptDir> = Vec::new();
     for (provider, format, directory, file_name) in transcript_dirs {
-        let dir = (host.real_path)(&directory)?;
-        let volume_id = (host.volume_id)(&dir)?;
+        let source_key = coverage_key(provider, &directory);
+        let previous = state.saved(state_dir).sources.get(&source_key).cloned();
+        let previous_text = |key: &str| previous.as_ref()?.get(key)?.as_str();
+        let dir = match previous_text("dir") {
+            Some(dir) if std::fs::canonicalize(&directory).is_err() => dir.to_string(),
+            _ => (host.real_path)(&directory)?,
+        };
+        let current_volume = (host.volume_id)(&dir)?;
+        let same_dir = previous_text("dir") == Some(dir.as_str());
+        let mut saved = state.saved(state_dir);
+        let retained = same_dir
+            && saved.entries().any(|(path, entry)| {
+                entry.provider == provider
+                    && entry.mtime_ms >= cutoff
+                    && (!entry.records.is_empty()
+                        || !entry.tail_records.is_empty()
+                        || !entry.malformed_records.is_empty())
+                    && is_within(path, &dir)
+            });
+        let volume_id = match previous_text("volumeId") {
+            Some(volume) if same_dir && (retained || current_volume.is_empty()) => {
+                if volume.is_empty() {
+                    current_volume
+                } else {
+                    volume.to_string()
+                }
+            }
+            _ => current_volume,
+        };
+        if !same_dir || previous_text("volumeId") != Some(volume_id.as_str()) {
+            saved
+                .sources
+                .insert(source_key, json!({ "dir": dir, "volumeId": volume_id }));
+            saved.dirty = true;
+        }
+        drop(saved);
         if seen
             .iter()
             .any(|(known, path)| *known == provider && *path == dir)
@@ -705,24 +976,44 @@ pub fn scan_summary(scan: &UsageScan<'_>, host: &HostReads) -> Option<SummaryPar
             continue;
         }
         seen.push((provider, dir.clone()));
-        scanned.push(scan_transcript_dir(
+        dirs.push(TranscriptDir {
             provider,
             format,
             dir,
             volume_id,
             file_name,
-            window.window_start_ms,
-            &keep,
-        )?);
+        });
     }
-    // A cold scan keeps no file outside the directory it read it from, unless one directory of
-    // a provider lies within another; then Node's saved files cross over.
-    for (index, (provider, dir)) in seen.iter().enumerate() {
-        if seen.iter().enumerate().any(|(other, (known, path))| {
-            other != index && known == provider && is_within(path, dir)
-        }) {
-            return None;
-        }
+    #[allow(clippy::cast_precision_loss)]
+    let window_start = window.window_start_ms as f64;
+    // Two providers reading one directory keep only one parse per file.
+    let from_memory = provisional
+        && !dirs.is_empty()
+        && dirs
+            .iter()
+            .map(|dir| &dir.dir)
+            .collect::<HashSet<_>>()
+            .len()
+            == dirs.len()
+        && {
+            let saved = state.saved(state_dir);
+            dirs.iter().all(|dir| {
+                saved
+                    .covered
+                    .get(&coverage_key(dir.provider, &dir.dir))
+                    .is_some_and(|since| *since <= window_start)
+            })
+        };
+    let _scanning = (!from_memory).then(|| state.scanning());
+    let mut scanned: Vec<ScannedDir> = Vec::new();
+    for dir in &dirs {
+        scanned.push(scan_transcript_dir(
+            dir,
+            window.window_start_ms,
+            from_memory,
+            state,
+            state_dir,
+        )?);
     }
 
     // The scan readers, in BUILT_IN_USAGE_DRIVERS order (Cursor returns no source here).
@@ -776,33 +1067,106 @@ pub fn scan_summary(scan: &UsageScan<'_>, host: &HostReads) -> Option<SummaryPar
     }
     for (provider, source) in scan_sources {
         let volume_id = (host.volume_id)(&source.dir)?;
-        let files = match source.files {
-            None => None,
-            Some(files) => {
-                let mut kept = Vec::new();
-                for file in files {
-                    if let Some(file) = keep_file(file.records, Vec::new(), &keep)? {
-                        kept.push(file);
-                    }
-                }
-                Some(kept)
-            }
-        };
+        let absent = source.files.is_none();
+        let files = source
+            .files
+            .into_iter()
+            .flatten()
+            .map(|file| KeptFile {
+                path: String::new(),
+                records: file.records,
+                malformed: Vec::new(),
+            })
+            .collect();
         scanned.push(ScannedDir {
             provider,
             dir: source.dir,
             volume_id,
             files,
+            absent,
+            walked: None,
             status: Some(source.status),
             message: source.message,
         });
     }
 
+    // Saved usage of deleted transcripts still aggregates and deduplicates.
+    #[allow(clippy::cast_precision_loss)]
+    let retained_since = window_start.max(cutoff);
+    {
+        let saved = state.saved(state_dir);
+        for dir in &mut scanned {
+            let live: HashSet<String> = dir.files.iter().map(|file| file.path.clone()).collect();
+            let mut folders: HashMap<&str, bool> = HashMap::new();
+            for (path, entry) in saved.entries() {
+                if entry.provider != dir.provider
+                    || entry.mtime_ms < retained_since
+                    || live.contains(path)
+                {
+                    continue;
+                }
+                let folder = folder_of(path);
+                if !*folders
+                    .entry(folder)
+                    .or_insert_with(|| is_within(folder, &dir.dir))
+                {
+                    continue;
+                }
+                dir.files.push(KeptFile {
+                    path: path.to_string(),
+                    records: with_tail(entry),
+                    malformed: entry.malformed_records.clone(),
+                });
+            }
+        }
+    }
+    for dir in &mut scanned {
+        let mut kept = Vec::with_capacity(dir.files.len());
+        for file in std::mem::take(&mut dir.files) {
+            kept.extend(keep_file(file, &keep)?);
+        }
+        dir.files = kept;
+    }
+
+    // Usage two transcripts share counts in the first one, so saved files take the order an
+    // exact scan reads them in: walked files in walk order, then the directory's deleted files.
+    for dir in &scanned {
+        let Some(walked) = &dir.walked else {
+            continue;
+        };
+        let mut saved = state.saved(state_dir);
+        let members: Vec<&str> = saved
+            .entries()
+            .filter(|(path, entry)| {
+                entry.provider == dir.provider && is_within(folder_of(path), &dir.dir)
+            })
+            .map(|(path, _)| path)
+            .collect();
+        if members.len() < 2 {
+            continue;
+        }
+        let held: HashSet<&str> = members.iter().copied().collect();
+        let listed: HashSet<&str> = walked.iter().map(String::as_str).collect();
+        let target: Vec<String> = walked
+            .iter()
+            .map(String::as_str)
+            .filter(|path| held.contains(path))
+            .chain(
+                members
+                    .iter()
+                    .copied()
+                    .filter(|path| !listed.contains(path)),
+            )
+            .map(str::to_string)
+            .collect();
+        saved.reorder(&target);
+    }
+
     // Codex service tiers of in-window records whose rollout never said them.
     let mut pending: Vec<&mut UsageRecord> = scanned
         .iter_mut()
-        .filter(|dir| dir.provider == "codex")
-        .flat_map(|dir| dir.files.iter_mut().flatten())
+        .filter(|dir| !from_memory && dir.provider == "codex")
+        .flat_map(|dir| dir.files.iter_mut())
         .flat_map(|file| file.records.iter_mut())
         .filter(|record| {
             record.provider == "codex"
@@ -824,12 +1188,18 @@ pub fn scan_summary(scan: &UsageScan<'_>, host: &HostReads) -> Option<SummaryPar
             })
             .collect();
         let speeds = resolve_codex_service_tiers(scan.codex_history?, &requests)?;
+        let mut resolved: HashMap<String, VecDeque<UsageRecord>> = HashMap::new();
         for (record, speed) in pending.iter_mut().zip(speeds) {
             if let Some(speed) = speed {
                 record.unresolved_service_tier_turn_id = None;
                 record.speed = speed;
+                resolved
+                    .entry(identity(record))
+                    .or_default()
+                    .push_back(record.clone());
             }
         }
+        save_tiers(&mut state.saved(state_dir), &resolved);
     }
 
     let zone = time_zone.to_string();
@@ -857,7 +1227,7 @@ pub fn scan_summary(scan: &UsageScan<'_>, host: &HostReads) -> Option<SummaryPar
     let shared = shared_sessions(
         scanned
             .iter()
-            .flat_map(|dir| dir.files.iter().flatten())
+            .flat_map(|dir| &dir.files)
             .map(|file| file.records.as_slice()),
     );
     let mut sources = Vec::new();
@@ -866,7 +1236,8 @@ pub fn scan_summary(scan: &UsageScan<'_>, host: &HostReads) -> Option<SummaryPar
         let mut skipped_files = 0u64;
         let mut malformed_records = 0usize;
         let mut session_ids: HashSet<String> = HashSet::new();
-        for file in dir.files.iter().flatten() {
+        let mut counted = false;
+        for file in &dir.files {
             malformed_records += file.malformed.len();
             if file.records.is_empty() {
                 skipped_files += 1;
@@ -874,16 +1245,19 @@ pub fn scan_summary(scan: &UsageScan<'_>, host: &HostReads) -> Option<SummaryPar
             }
             scanned_files += 1;
             for record in with_cross_file_keys(&file.records, &shared) {
-                if aggregator.add(&record, Some(&dir.dir)) && !record.session_id.is_empty() {
-                    session_ids.insert(record.session_id);
+                if aggregator.add(&record, Some(&dir.dir)) {
+                    counted = true;
+                    if !record.session_id.is_empty() {
+                        session_ids.insert(record.session_id);
+                    }
                 }
             }
         }
         let source_message = dir
             .message
             .clone()
-            .or_else(|| dir.files.is_none().then(|| MISSING_MESSAGE.to_string()));
-        let status = if dir.files.is_none() && scanned_files == 0 {
+            .or_else(|| dir.absent.then(|| MISSING_MESSAGE.to_string()));
+        let status = if dir.absent && scanned_files == 0 {
             "missing"
         } else if malformed_records > 0 {
             match dir.status {
@@ -904,7 +1278,7 @@ pub fn scan_summary(scan: &UsageScan<'_>, host: &HostReads) -> Option<SummaryPar
         } else {
             source_message
         };
-        sources.push(json!({
+        let mut source = json!({
             "fingerprint": {
                 "hostId": scan.host_id,
                 "provider": dir.provider,
@@ -917,14 +1291,54 @@ pub fn scan_summary(scan: &UsageScan<'_>, host: &HostReads) -> Option<SummaryPar
             "malformedRecords": malformed_records,
             "distinctSessions": session_ids.len(),
             "message": message,
-        }));
+        });
+        if let Some(id) = (host.physical_id)(&dir.dir, scan.desktop_host_scope) {
+            source["fingerprint"]["physicalSourceId"] = id.into();
+        }
+        // A saved answer misses what changed since its scan, so the client must ask again.
+        if from_memory
+            && counted
+            && matches!(dir.provider, "claude" | "codex" | "grok" | "pi" | "omp")
+        {
+            source["refreshing"] = true.into();
+        }
+        sources.push(source);
     }
     let aggregated = aggregator.finish()?;
-    Some(SummaryParts {
+    let parts = SummaryParts {
         buckets: aggregated.buckets,
         sources,
         pricing: rates.pricing,
-    })
+    };
+    Some((parts, from_memory))
+}
+
+/// Writes resolved service tiers back to the cache entries holding those requests.
+fn save_tiers(saved: &mut Saved, resolved: &HashMap<String, VecDeque<UsageRecord>>) {
+    let matches = |record: &UsageRecord| {
+        record.unresolved_service_tier_turn_id.is_some() && resolved.contains_key(&identity(record))
+    };
+    let changed: Vec<(String, Arc<CachedFile>)> = saved
+        .entries()
+        .filter(|(_, entry)| {
+            entry.provider == "codex"
+                && entry.records.iter().chain(&entry.tail_records).any(matches)
+        })
+        .map(|(path, entry)| (path.to_string(), entry.clone()))
+        .collect();
+    for (path, entry) in changed {
+        let mut entry = CachedFile::clone(&entry);
+        for record in entry
+            .records
+            .iter_mut()
+            .chain(entry.tail_records.iter_mut())
+        {
+            if let Some(tier) = resolved.get(&identity(record)).and_then(VecDeque::front) {
+                keep_tier(record, tier);
+            }
+        }
+        saved.set(&path, Arc::new(entry));
+    }
 }
 
 /// `UsageSummary` in Node's key order. `read_at` is `DateTime.formatIso(now)`.
@@ -1084,6 +1498,7 @@ mod tests {
         let host = HostReads {
             real_path: node_real_path,
             volume_id: golden_volume,
+            physical_id: |_, _| None,
         };
         let history = rusqlite::Connection::open_in_memory().unwrap();
         let steps = scenario["steps"].as_array().unwrap();
@@ -1127,6 +1542,8 @@ mod tests {
                     local_models: &local_models,
                     state_dir: state_dir.to_str().unwrap(),
                     codex_history: Some(&history),
+                    state: &UsageState::default(),
+                    retention_cutoff_ms: 0.0,
                 },
                 &host,
             )
@@ -1233,6 +1650,8 @@ mod tests {
                 local_models: &HashSet::new(),
                 state_dir: home,
                 codex_history: None,
+                state: &UsageState::default(),
+                retention_cutoff_ms: 0.0,
             },
             &HostReads::default(),
         )
@@ -1249,8 +1668,9 @@ mod tests {
         assert_eq!(part.sources.len(), 1);
         assert_eq!(part.sources[0]["status"], "missing");
         assert_eq!(part.pricing["status"], "unavailable");
-        // physicalSourceId needs the desktop host scope.
-        assert!(scan_with(&utc, Some("scope"), dir).is_none());
+        // A desktop host scope is answered too.
+        let scoped = scan_with(&utc, Some("scope"), dir).unwrap();
+        assert_eq!(scoped.sources.len(), 1);
         // A zone whose rules differ between jiff and Node's ICU.
         assert!(scan_with(&days("Asia/Tehran", "2026-08-01", "2026-08-01"), None, dir).is_none());
         // Window errors stay with usage_summary::window_error.

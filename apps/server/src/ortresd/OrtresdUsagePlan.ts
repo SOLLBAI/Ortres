@@ -7,12 +7,9 @@ import * as Schema from "effect/Schema";
 
 import * as InferenceServerRegistry from "../inference/InferenceServerRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as UsageService from "../usage/UsageService.ts";
 
-/** What ortresd needs from this server before it scans usage itself. */
+/** What ortresd needs from this server to scan usage itself. */
 export interface UsageSummaryPlan {
-  /** `UsageService.claimColdScan`: ortresd hands the request back unless this is true. */
-  readonly cold: boolean;
   /** `collectLocalUsageModels`, as `server.getUsageSummary` passes it in ws.ts. */
   readonly localModels: ReadonlyArray<string>;
 }
@@ -20,7 +17,7 @@ export interface UsageSummaryPlan {
 export type UsageSummaryPlanner = (input: UsageSummaryInput) => Effect.Effect<UsageSummaryPlan>;
 
 /**
- * The usage service and the live provider registry are built above `layerVcs`, where ortresd's
+ * The live provider registry is built above `layerVcs`, where ortresd's
  * requests are served. `layerVcs` provides this registry empty and `layerRegister`, next to the
  * runtime, fills it. Until then a plan dies, so ortresd hands the summary back.
  */
@@ -52,17 +49,13 @@ export const layer = Layer.sync(OrtresdUsagePlan, () => {
 export const layerRegister = Layer.effectDiscard(
   Effect.gen(function* () {
     const registry = yield* OrtresdUsagePlan;
-    const usage = yield* UsageService.UsageService;
     const providers = yield* ProviderRegistry.ProviderRegistry;
     const inferenceServers = yield* InferenceServerRegistry.InferenceServerRegistry;
-    yield* registry.register((input) =>
+    yield* registry.register(() =>
       Effect.all([providers.getProviders, inferenceServers.current]).pipe(
-        Effect.flatMap(([providerList, servers]) => {
-          const localModels = collectLocalUsageModels(providerList, servers);
-          return usage
-            .claimColdScan(input, localModels)
-            .pipe(Effect.map((cold) => ({ cold, localModels: [...localModels].sort() })));
-        }),
+        Effect.map(([providerList, servers]) => ({
+          localModels: [...collectLocalUsageModels(providerList, servers)].sort(),
+        })),
       ),
     );
   }),

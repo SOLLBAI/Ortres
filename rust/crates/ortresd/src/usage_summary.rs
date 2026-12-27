@@ -4,12 +4,10 @@
 //! A summary is built from every provider's local transcripts. This module
 //! holds the input checks: Rust answers the `invalidWindow` errors
 //! `scanSummary` fails with before it reads anything, for payloads Node decodes
-//! unchanged. The cold scan itself is ported in `usage_service::scan_summary`
-//! and wired in `usage_instances::answer`; a warm Node scan cache
-//! (`usageScanCache.ts`) and a desktop host scope still go to Node.
+//! unchanged. The scan is `usage_service::scan_summary`, wired in `usage_instances::answer`.
 //!
 //! [`DayFormatter`] is `makeDayFormatter` (usageAggregation.ts) for IANA zones,
-//! for the aggregator once the scan is ported.
+//! which the scan and the aggregator bucket by.
 
 #![allow(dead_code)]
 
