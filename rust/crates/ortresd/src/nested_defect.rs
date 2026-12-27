@@ -99,7 +99,8 @@ pub fn sql_defect(error: &rusqlite::Error) -> Value {
     sql_failure(&sqlite_error_cause(error))
 }
 
-fn sql_failure(native: &Value) -> Value {
+/// [`sql_defect`], of the native error as `sqlite_error_cause` writes it.
+pub fn sql_failure(native: &Value) -> Value {
     const UNIQUE_CONSTRAINT: i64 = 2067;
     let code = native["errcode"].as_i64().unwrap_or_default();
     let reason = match code & 0xff {
