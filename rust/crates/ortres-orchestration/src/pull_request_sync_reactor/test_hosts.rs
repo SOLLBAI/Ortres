@@ -14,6 +14,9 @@ const HOSTS: [(&str, &str); 3] = [
     ("github", "/pull/"),
 ];
 
+/// JavaScript's `\s`.
+const JS_SPACE: &str = r"[\s\u{FEFF}--\u{85}]";
+
 const CLOSE_COMMANDS: [&str; 4] = [
     r"\bgh\s+(?:pr\s+(?:merge|close)|stack\s+merge)\b",
     r"\bglab\s+mr\s+(?:merge|accept|close)\b",
@@ -63,15 +66,14 @@ impl ChangeRequestHosts for TestHosts {
 
 impl SourceControlDefinitions for TestHosts {
     fn change_request_create_commands(&self) -> Vec<ChangeRequestCreateCommand> {
-        [
-            ("gitlab", r"(?-u:\b)glab\s+mr\s+(?:create|new)(?-u:\b)"),
-            ("github", r"(?-u:\b)gh\s+pr\s+(?:create|new)(?-u:\b)"),
-        ]
-        .map(|(kind, pattern)| ChangeRequestCreateCommand {
-            kind: kind.to_owned(),
-            pattern: pattern.to_owned(),
-        })
-        .to_vec()
+        [("gitlab", "glab", "mr"), ("github", "gh", "pr")]
+            .map(|(kind, cli, noun)| ChangeRequestCreateCommand {
+                kind: kind.to_owned(),
+                pattern: format!(
+                    r"(?-u:\b){cli}{JS_SPACE}+{noun}{JS_SPACE}+(?:create|new)(?-u:\b)"
+                ),
+            })
+            .to_vec()
     }
 
     fn is_change_request_close_command(&self, command: &str) -> bool {

@@ -276,11 +276,9 @@ impl Reactor {
     /// could not find; the slow cadence and explicit refreshes still do.
     async fn request_unsynced_links(&self, thread_id: &str, links: &[Value]) {
         let requested = async {
-            let mut unsynced = links
-                .iter()
-                .filter(|link| link["snapshot"].is_null())
-                .peekable();
-            if unsynced.peek().is_none() {
+            let mut unsynced: Vec<&Value> = links.iter().collect();
+            unsynced.retain(|link| link["snapshot"].is_null());
+            if unsynced.is_empty() {
                 return Ok(());
             }
             let has_missing = !self.state().missing.is_empty();
