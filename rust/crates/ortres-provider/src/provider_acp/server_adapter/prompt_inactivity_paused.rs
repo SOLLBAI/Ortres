@@ -138,7 +138,7 @@ impl AcpSession {
             driver: self.driver().to_owned(),
             detail,
             reason,
-            payload,
+            payload: payload.map(Box::new),
             cause: None,
         }
     }
@@ -1533,7 +1533,7 @@ mod tests {
         };
         assert_eq!(detail, "Failed to build ACP attachment prompt");
         assert_eq!(
-            payload,
+            payload.map(|payload| *payload),
             Some(
                 json!({ "_tag": "AcpRequestError", "message": "no", "errorMessage": "no", "code": -32602 })
             )

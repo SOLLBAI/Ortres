@@ -196,7 +196,7 @@ pub enum ProviderAdapterV2Error {
         #[serde(skip_serializing_if = "skip_none")]
         reason: Option<ProviderAdapterFailureReason>,
         #[serde(skip_serializing_if = "skip_none")]
-        payload: Option<Value>,
+        payload: Option<Box<Value>>,
         #[serde(skip_serializing_if = "skip_none")]
         cause: Option<Box<Value>>,
     },
