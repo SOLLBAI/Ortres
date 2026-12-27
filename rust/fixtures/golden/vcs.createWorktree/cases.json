@@ -1,0 +1,140 @@
+[
+  {
+    "name": "worktree.new",
+    "method": "vcs.createWorktree",
+    "payload": {
+      "cwd": "<root>/repos/single",
+      "refName": "main",
+      "newRefName": "feat/one",
+      "path": null
+    }
+  },
+  {
+    "name": "worktree.based",
+    "method": "vcs.createWorktree",
+    "payload": {
+      "cwd": "<root>/repos/single",
+      "refName": "main",
+      "newRefName": "feat/two",
+      "baseRefName": "main",
+      "path": null
+    }
+  },
+  {
+    "name": "worktree.existing",
+    "method": "vcs.createWorktree",
+    "payload": {
+      "cwd": "<root>/repos/single",
+      "refName": "taken",
+      "path": null
+    }
+  },
+  {
+    "name": "worktree.again",
+    "method": "vcs.createWorktree",
+    "payload": {
+      "cwd": "<root>/repos/single",
+      "refName": "main",
+      "newRefName": "feat/one",
+      "path": null
+    }
+  },
+  {
+    "name": "worktree.checkedOut",
+    "method": "vcs.createWorktree",
+    "payload": {
+      "cwd": "<root>/repos/single",
+      "refName": "main",
+      "path": null
+    }
+  },
+  {
+    "name": "worktree.missingRef",
+    "method": "vcs.createWorktree",
+    "payload": {
+      "cwd": "<root>/repos/single",
+      "refName": "nope",
+      "newRefName": "feat/none",
+      "path": null
+    }
+  },
+  {
+    "name": "worktree.optionLike",
+    "method": "vcs.createWorktree",
+    "payload": {
+      "cwd": "<root>/repos/single",
+      "refName": "-x",
+      "newRefName": "feat/opt",
+      "path": null
+    }
+  },
+  {
+    "name": "worktree.notRepo",
+    "method": "vcs.createWorktree",
+    "payload": {
+      "cwd": "<root>/repos/plain2",
+      "refName": "main",
+      "newRefName": "x",
+      "path": null
+    }
+  },
+  {
+    "name": "folder.create",
+    "method": "vcs.createWorktree",
+    "payload": {
+      "cwd": "<root>/repos/multi",
+      "refName": "main",
+      "newRefName": "feat/one",
+      "path": null
+    }
+  },
+  {
+    "name": "folder.createSame",
+    "method": "vcs.createWorktree",
+    "payload": {
+      "cwd": "<root>/repos/multi",
+      "refName": "develop",
+      "newRefName": "feat/one",
+      "path": null
+    }
+  },
+  {
+    "name": "folder.noNewRef",
+    "method": "vcs.createWorktree",
+    "payload": {
+      "cwd": "<root>/repos/multi",
+      "refName": "main",
+      "path": null
+    }
+  },
+  {
+    "name": "worktree.projectFile.comment",
+    "method": "vcs.createWorktree",
+    "payload": {
+      "cwd": "<root>/repos/single",
+      "refName": "pf/comment",
+      "newRefName": "feat/comment",
+      "path": null
+    }
+  },
+  {
+    "name": "worktree.projectFile.trailingComma",
+    "method": "vcs.createWorktree",
+    "payload": {
+      "cwd": "<root>/repos/single",
+      "refName": "pf/trailing",
+      "newRefName": "feat/trailing",
+      "path": null
+    }
+  },
+  {
+    "name": "worktree.projectFile.invalid",
+    "method": "vcs.createWorktree",
+    "payload": {
+      "cwd": "<root>/repos/single",
+      "refName": "pf/invalid",
+      "newRefName": "feat/invalid",
+      "path": null
+    }
+  }
+]
