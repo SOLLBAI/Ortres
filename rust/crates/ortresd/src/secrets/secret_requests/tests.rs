@@ -84,7 +84,7 @@ impl SecretStore for Stored {
             return Err(refused(true));
         }
         if let Some(room) = &self.room {
-            room.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+            room.try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
                 left.checked_sub(1)
             })
             .map_err(|_| refused(false))?;
@@ -160,7 +160,7 @@ impl ThreadManagement for Thread {
         async move {
             let fails =
                 self.failed_records
-                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                    .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
                         left.checked_sub(1)
                     });
             if fails.is_ok() {
