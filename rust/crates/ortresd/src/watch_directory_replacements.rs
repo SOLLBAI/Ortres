@@ -399,10 +399,9 @@ fn absolute_path(path: &Path) -> PathBuf {
     let mut prefix = PathBuf::new();
     for c in joined.components() {
         match c {
-            Component::Prefix(_) | Component::RootDir => {
-                prefix = PathBuf::from(c.as_os_str());
-                parts.clear();
-            }
+            Component::Prefix(_) => prefix = PathBuf::from(c.as_os_str()),
+            // Pushed, not assigned: on Windows the root keeps the drive before it.
+            Component::RootDir => prefix.push(c.as_os_str()),
             Component::CurDir => {}
             Component::ParentDir => {
                 parts.pop();
@@ -613,6 +612,14 @@ mod tests {
     }
 
     #[test]
+    fn absolute_path_keeps_the_drive() {
+        let dir = std::env::temp_dir();
+        assert!(dir.is_absolute());
+        assert_eq!(absolute_path(&dir), dir);
+        assert_eq!(absolute_path(&dir.join("gone").join("..")), dir);
+    }
+
+    #[test]
     fn identity_of_missing_is_none() {
         assert!(identity_of(&std::env::temp_dir().join("ortres-watch-missing-2071")).is_none());
     }
@@ -651,10 +658,6 @@ mod tests {
 
     /// TS case 1: "backs off stopped watches for an unchanged linked directory".
     #[cfg(any(unix, windows))]
-    #[cfg_attr(
-        windows,
-        ignore = "linked-directory replacement is not detected on Windows yet; see the tracking issue"
-    )]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn backs_off_stopped_watches_for_unchanged_linked_directory() {
         if !symlinks_supported() {
@@ -666,7 +669,7 @@ mod tests {
         let second = base.join("second").join("themes");
         std::fs::create_dir_all(&first).expect("first");
         std::fs::create_dir_all(&second).expect("second");
-        symlink_dir(&base.join("first"), &entry).expect("symlink");
+        symlink_dir(&first, &entry).expect("symlink");
         let first_id = identity_of(&first);
         let second_id = identity_of(&second);
 
@@ -741,10 +744,6 @@ mod tests {
     /// TS case 2: "rebuilds when a probe sees a tree other than the one the
     /// watches were acquired on" — identities [a, a, b, a, b, b], 3 refreshes.
     #[cfg(any(unix, windows))]
-    #[cfg_attr(
-        windows,
-        ignore = "linked-directory replacement is not detected on Windows yet; see the tracking issue"
-    )]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn rebuilds_when_probe_sees_other_tree() {
         if !symlinks_supported() {
