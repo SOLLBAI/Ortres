@@ -13,11 +13,10 @@
 //! fixed `en-US` collator; `Some(Err(Unsortable))` hands back when that may differ from Node's
 //! collation (`ortres_fs::collation::ascii_sortable`).
 //!
-//! Not ported here, and so always answered by Node: `orchestration.searchThread` and
-//! `orchestration.searchThreadStream` (in-thread find, `ThreadFind.ts`, which renders markdown
-//! through the remark pipeline). `searchThreads` requests with `olderSettledBefore` are answered
-//! here (`searchOlderSettled` and `searchThreadsWithOlderSettledRows`), with the shell rows from
-//! `crate::older_settled::load_page`.
+//! `orchestration.searchThread` and `orchestration.searchThreadStream` (in-thread find) are in
+//! `crate::orchestration_thread_search`. `searchThreads` requests with `olderSettledBefore` are
+//! answered here (`searchOlderSettled` and `searchThreadsWithOlderSettledRows`), with the shell
+//! rows from `crate::older_settled::load_page`.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
