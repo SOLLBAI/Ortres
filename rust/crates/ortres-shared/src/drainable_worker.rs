@@ -140,12 +140,13 @@ impl<A> DrainableWorker<A> {
             return false;
         };
         // Counted before it is sent: the worker can finish an item before `send` returns.
-        if sender.send(item).is_err() {
-            return false;
-        }
         self.shared
             .outstanding
             .send_modify(|outstanding| *outstanding += 1);
+        if sender.send(item).is_err() {
+            self.shared.decrement(1);
+            return false;
+        }
         true
     }
 
