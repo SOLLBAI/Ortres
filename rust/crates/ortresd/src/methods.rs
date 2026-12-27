@@ -10,6 +10,7 @@ use crate::layout_command_approval_writes::{ApproveLayoutCommandsInput, approve_
 use crate::list_entries;
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::preview::port_scanner::rpc as preview_ports;
+use crate::project::node_projects;
 use crate::proxy::AppState;
 use crate::source_control::source_control_rpc::{self, SourceControlRpc, SourceControlState};
 use crate::source_control::source_control_services::SourceControlServices;
@@ -84,6 +85,11 @@ const WORKSPACE_APPROVE_LAYOUT_COMMANDS: &str = "workspace.approveLayoutCommands
 const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
 const WORKSPACE_SCAN_FOLDERS: &str = "workspace.scanFolders";
 const PROJECTS_WRITE_FILE: &str = "projects.writeFile";
+const SEARCH_THREAD: &str = "orchestration.searchThread";
+const SEARCH_THREAD_STREAM: &str = "orchestration.searchThreadStream";
+const PROJECTS_ENSURE_SCRATCH: &str = "projects.ensureScratch";
+const PROJECTS_CREATE_NEW: &str = "projects.createNew";
+const PROJECTS_CREATE_FROM_THREAD: &str = "projects.createFromThread";
 const SEARCH_ACP_REGISTRY: &str = "server.searchAcpRegistry";
 const PREPARE_ACP_AGENT: &str = "server.prepareAcpRegistryAgent";
 const REPORT_CLIENT_ACTIVITY: &str = "server.reportClientActivity";
@@ -213,6 +219,19 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     }),
                     Some(GET_WORKTREE_THREAD_IDS) => payload.is_some_and(|payload| {
                         crate::orchestration_get_worktree_thread_ids::is_valid_input(payload)
+                    }),
+                    Some(SEARCH_THREAD | SEARCH_THREAD_STREAM) => payload.is_some_and(|payload| {
+                        crate::orchestration_thread_search::read_search_thread(payload).is_some()
+                    }),
+                    Some(PROJECTS_ENSURE_SCRATCH) => payload.is_some_and(Value::is_object),
+                    Some(PROJECTS_CREATE_NEW) => payload.is_some_and(|payload| {
+                        crate::project::managed_project_folders::rpc::read_name(payload).is_some()
+                    }),
+                    Some(PROJECTS_CREATE_FROM_THREAD) => payload.is_some_and(|payload| {
+                        crate::project::scratch_thread_promotion_rpc::read_create_from_thread(
+                            payload,
+                        )
+                        .is_some()
                     }),
                     Some(SEARCH_THREADS) => payload.is_some_and(|payload| {
                         crate::thread_search_rpcs::parse_search_threads(payload).is_some()
@@ -709,6 +728,11 @@ pub fn may_hand_back(tag: &str) -> bool {
             | GET_THREAD_TITLES
             | GET_THREAD_LINK_METADATA
             | SEARCH_THREADS
+            | SEARCH_THREAD
+            | SEARCH_THREAD_STREAM
+            | PROJECTS_ENSURE_SCRATCH
+            | PROJECTS_CREATE_NEW
+            | PROJECTS_CREATE_FROM_THREAD
             | GET_TURN_ITEM
             | GET_THREAD_PROJECTION
             | GET_THREAD_FAMILY
@@ -2482,6 +2506,8 @@ fn with_environment_tools(
         }
         .boxed()
     });
+    router = thread_search_routes(router, scopes, state);
+    router = project_folder_routes(router, scopes, state);
     let registry_scopes = scopes.clone();
     let (registry, vcs) = (state.acp_registry.clone(), state.vcs.clone());
     router = router.unary(SEARCH_ACP_REGISTRY, move |payload, _| {
@@ -2671,6 +2697,97 @@ fn with_environment_tools(
 }
 
 /// `rpcAuthorizationError` in apps/server/src/auth/RpcAuthorization.ts.
+fn thread_search_routes(router: Router, scopes: &Arc<Vec<String>>, state: &AppState) -> Router {
+    let (held, search, db) = (
+        scopes.clone(),
+        state.thread_search.clone(),
+        state.db.clone(),
+    );
+    let router = router.unary(SEARCH_THREAD, move |payload, _| {
+        let (scopes, search, db) = (held.clone(), search.clone(), db.clone());
+        async move {
+            require_scope(&scopes, "orchestration:read")?;
+            let input = crate::orchestration_thread_search::read_search_thread(&payload)
+                .ok_or_else(gate)?;
+            let searches = search.over(db);
+            crate::orchestration_thread_search::search_thread(&searches, input).await
+        }
+        .boxed()
+    });
+    let (held, search, db) = (
+        scopes.clone(),
+        state.thread_search.clone(),
+        state.db.clone(),
+    );
+    router.stream(SEARCH_THREAD_STREAM, move |payload, _| {
+        let failed = |failure| futures::stream::once(async { Err(failure) }).boxed();
+        if let Err(failure) = require_scope(&held, "orchestration:read") {
+            return failed(failure);
+        }
+        let Some(input) = crate::orchestration_thread_search::read_search_thread(&payload) else {
+            return failed(gate());
+        };
+        let searches = Arc::new(search.over(db.clone()));
+        crate::orchestration_thread_search::search_thread_stream(searches, input)
+    })
+}
+
+/// What a project method brings to `node_projects`.
+fn project_sources(state: &AppState) -> impl Fn() -> node_projects::Sources + use<> {
+    let (vcs, db, git) = (state.vcs.clone(), state.db.clone(), state.git.clone());
+    let state_dir = state.files.server.state_dir.clone();
+    let registry = Arc::new(crate::vcs_driver_registry::layer());
+    move || node_projects::Sources {
+        node: vcs.node().clone(),
+        db: db.clone(),
+        vcs: registry.clone(),
+        git: git.clone(),
+        state_dir: state_dir.to_string_lossy().into_owned(),
+    }
+}
+
+fn project_folder_routes(router: Router, scopes: &Arc<Vec<String>>, state: &AppState) -> Router {
+    let sources = Arc::new(project_sources(state));
+    let (held, host, from) = (
+        scopes.clone(),
+        state.project_folders.clone(),
+        sources.clone(),
+    );
+    let router = router.unary(PROJECTS_ENSURE_SCRATCH, move |_, _| {
+        let (scopes, host, sources) = (held.clone(), host.clone(), from());
+        async move {
+            require_scope(&scopes, "orchestration:operate")?;
+            node_projects::ensure_scratch(&host, sources).await
+        }
+        .boxed()
+    });
+    let (held, host, from) = (
+        scopes.clone(),
+        state.project_folders.clone(),
+        sources.clone(),
+    );
+    let router = router.unary(PROJECTS_CREATE_NEW, move |payload, _| {
+        let (scopes, host, sources) = (held.clone(), host.clone(), from());
+        async move {
+            require_scope(&scopes, "orchestration:operate")?;
+            let name = crate::project::managed_project_folders::rpc::read_name(&payload);
+            node_projects::create_new(&host, sources, name.ok_or_else(gate)?).await
+        }
+        .boxed()
+    });
+    let (held, host, from) = (scopes.clone(), state.project_folders.clone(), sources);
+    router.unary(PROJECTS_CREATE_FROM_THREAD, move |payload, _| {
+        let (scopes, host, sources) = (held.clone(), host.clone(), from());
+        async move {
+            require_scope(&scopes, "orchestration:operate")?;
+            let thread_id =
+                crate::project::scratch_thread_promotion_rpc::read_create_from_thread(&payload);
+            node_projects::create_from_thread(&host, sources, thread_id.ok_or_else(gate)?).await
+        }
+        .boxed()
+    })
+}
+
 pub(crate) fn require_scope(scopes: &[String], scope: &str) -> Result<(), Failure> {
     if scopes.iter().any(|granted| granted == scope) {
         return Ok(());

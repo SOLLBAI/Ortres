@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use ortres_orchestration::orchestrator::{OrchestratorError, OrchestratorV2DispatchResult};
 use ortres_orchestration::thread_management_service::ThreadManagementFailure;
+use ortres_protocol::Failure;
 use ortres_store::thread_records::records::ThreadRecords;
 use pretty_assertions::assert_eq;
 use tokio::sync::Notify;
@@ -17,6 +18,7 @@ use super::super::project_service::ProjectCreateInput;
 use super::super::project_service::test_fixture::{Fixture, native, temp_directory};
 use super::*;
 use crate::git_execute::{GitResult, GitRun};
+use crate::project::project_service::ProjectService;
 use crate::test_git_workflow::TestGitWorkflow;
 use crate::vcs_driver_registry::vcs_process;
 
@@ -197,18 +199,18 @@ impl Harness {
             base_dir: base_dir.clone(),
             git_workflow: Arc::new(TestGitWorkflow::over(vcs_process(), &worktrees_dir)),
             git: Arc::new(NoGit),
-            projects: Arc::clone(&projects),
+            projects: projects.clone(),
             now: Arc::clone(&fixture.deps.now),
         }));
         let scratch = managed_folders.ensure_scratch_project().await.unwrap();
         let threads = Arc::new(Threads::default());
         let promotion = Arc::new(ScratchThreadPromotion {
             managed_folders,
-            projects: Arc::clone(&projects),
+            projects: projects.clone(),
             shells: Arc::clone(&threads) as Arc<dyn ThreadShells>,
             snapshots: Arc::clone(&threads) as Arc<dyn ShellSnapshotReads>,
             records: Arc::clone(&threads) as Arc<dyn ThreadRecordReads>,
-            threads: Arc::clone(&threads) as Arc<dyn ThreadDispatch>,
+            threads: threads.clone(),
             tasks: Arc::clone(&threads) as Arc<dyn ThreadTaskMoves>,
         });
         Self {
@@ -413,4 +415,38 @@ async fn an_adopt_that_fails_names_the_thread() {
         harness.refusal("a").await,
         "Could not move \"Title a\". Try again."
     );
+}
+
+/// The project id is Node's own random one, so only its shape is compared.
+#[tokio::test]
+async fn answers_what_node_was_recorded_to_answer() {
+    let recorded =
+        include_str!("../../../../../fixtures/golden/projects.createFromThread/node.ndjson");
+    let harness = Harness::new().await;
+    harness.scratch_thread("thread-own", &harness.folder("my-idea"));
+    let bare = harness.thread("thread-bare", &harness.scratch_project_id, None);
+    harness.threads.active.lock().unwrap().push(bare);
+
+    let mut answered = 0;
+    for line in recorded.lines() {
+        let case: Value = serde_json::from_str(line).unwrap();
+        let thread_id = case["payload"]["threadId"].as_str().unwrap();
+        let answer = crate::project::scratch_thread_promotion_rpc::answer(
+            harness.promotion.promote(thread_id).await,
+        );
+        match case["exit"].get("err") {
+            Some(cause) => {
+                let expected = Failure::Fail(cause["reasons"][0]["error"].clone());
+                assert_eq!(answer, Err(expected), "{line}");
+            }
+            None => {
+                let answer = answer.unwrap();
+                let project_id = answer["projectId"].as_str().unwrap();
+                assert!(case["exit"]["ok"]["projectId"].is_string(), "{line}");
+                assert_eq!(answer, json!({ "projectId": project_id }), "{line}");
+            }
+        }
+        answered += 1;
+    }
+    assert_eq!(answered, 3);
 }
