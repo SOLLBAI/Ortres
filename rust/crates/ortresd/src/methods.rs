@@ -92,6 +92,7 @@ const PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE: &str = "provider.chatgpt.handoff.subsc
 const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
 const ATTACHMENTS_CREATE_UPLOAD_URL: &str = "attachments.createUploadUrl";
 const ATTACHMENTS_DELETE: &str = "attachments.delete";
+const ASSETS_CREATE_URL: &str = "assets.createUrl";
 const GET_SETTINGS: &str = "server.getSettings";
 use crate::server_list_text_generator_models::LIST_TEXT_GENERATOR_MODELS;
 const SERVER_PROBE: &str = "server.probe";
@@ -324,6 +325,12 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                             tag, payload,
                         )
                     }),
+                    Some(ASSETS_CREATE_URL) => {
+                        session.handles(ASSETS_CREATE_URL)
+                            && payload.is_some_and(|payload| {
+                                crate::assets::asset_url_rpc::read_create_url(payload).is_some()
+                            })
+                    }
                     Some(ATTACHMENTS_CREATE_UPLOAD_URL) => {
                         payload.is_some_and(crate::attachments_create_upload_url::is_valid_input)
                     }
@@ -724,6 +731,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | AGENT_SESSIONS_SCAN
             | ATTACHMENTS_CREATE_UPLOAD_URL
             | ATTACHMENTS_DELETE
+            | ASSETS_CREATE_URL
             | GET_SETTINGS
             | LIST_TEXT_GENERATOR_MODELS
             | SUBSCRIBE_VCS_BRANCH
@@ -922,6 +930,36 @@ async fn answer_turn_diff(
     }
 }
 
+/// `assets.createUrl`, only where ortresd serves the URLs it signs.
+fn with_asset_urls(
+    router: Router,
+    scopes: &Arc<Vec<String>>,
+    assets: Option<&Arc<crate::assets::asset_access::AssetAccess>>,
+    db: &Arc<crate::db::Store>,
+) -> Router {
+    let Some(assets) = assets else {
+        return router;
+    };
+    let scopes = scopes.clone();
+    let assets = assets.clone();
+    let db = db.clone();
+    router.unary(ASSETS_CREATE_URL, move |payload, _| {
+        let scopes = scopes.clone();
+        let assets = assets.clone();
+        let db = db.clone();
+        async move {
+            let resource =
+                crate::assets::asset_url_rpc::read_create_url(&payload).ok_or_else(gate)?;
+            require_scope(
+                &scopes,
+                crate::assets::asset_url_rpc::required_scope(&resource),
+            )?;
+            crate::assets::asset_host::answer(&assets, db, resource).await
+        }
+        .boxed()
+    })
+}
+
 /// Runs a blocking read off the async runtime; `None` hands the request to Node.
 async fn read_db(read: impl FnOnce() -> Option<Value> + Send + 'static) -> Result<Value, Failure> {
     match tokio::task::spawn_blocking(read).await {
@@ -1095,6 +1133,7 @@ pub fn router(
     let subscribe_db = state.db.clone();
     let lifecycle = state.lifecycle.clone();
     let router = with_table_writes(Router::new(), &scopes, state);
+    let router = with_asset_urls(router, &scopes, state.assets.as_ref(), &state.db);
     let router = with_issues(router, &scopes, state.source_control.as_ref());
     let router = with_repositories(router, &scopes, state.source_control_rpc.as_ref());
     let router = with_pull_request_lookup(router, &scopes, state.source_control.as_ref());

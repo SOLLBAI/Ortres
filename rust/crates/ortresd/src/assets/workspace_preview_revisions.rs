@@ -164,6 +164,16 @@ impl WorkspacePreviewRevisions {
         }
     }
 
+    /// Whether this process handed out a revision of the page, and so holds what it loaded.
+    pub fn tracks(&self, document: &PreviewDocument) -> bool {
+        let key = document_key(document);
+        let inner = lock(&self.inner);
+        inner
+            .documents
+            .iter()
+            .any(|(candidate, _)| *candidate == key)
+    }
+
     /// `observe`: records a file the page requested, found or not, as part of the page.
     pub async fn observe(&self, document: &PreviewDocument, relative_path: &str) {
         // A document nobody minted here gets a new revision on its next mint, which reloads it.

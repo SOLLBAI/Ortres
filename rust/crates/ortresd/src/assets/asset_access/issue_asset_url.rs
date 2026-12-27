@@ -181,15 +181,18 @@ impl AssetAccess {
         workspace_root: &str,
         resource: &AssetResource,
     ) -> Result<String, AssetAccessError> {
-        workspace_paths::make(self.home.clone())
-            .normalize_workspace_root(workspace_root, false)
-            .map_err(|error| {
-                AssetAccessError::with_cause(
-                    Tag::WorkspaceRootNormalization,
-                    resource,
-                    workspace_paths_defect(&error),
-                )
-            })
+        let (paths, root) = (
+            workspace_paths::make(self.home.clone()),
+            workspace_root.to_owned(),
+        );
+        // It stats the folder, which may be on a share that does not answer.
+        let normalized =
+            tokio::task::spawn_blocking(move || paths.normalize_workspace_root(&root, false)).await;
+        let failed =
+            |cause| AssetAccessError::with_cause(Tag::WorkspaceRootNormalization, resource, cause);
+        normalized
+            .map_err(|error| failed(json!({ "name": "Error", "message": error.to_string() })))?
+            .map_err(|error| failed(workspace_paths_defect(&error)))
     }
 
     async fn finalize_absolute_media_file_asset(
@@ -566,9 +569,14 @@ impl AssetAccess {
                     &error,
                 ))
             })?;
+        let digest = tokio::task::spawn_blocking(move || Sha256::digest(&favicon_bytes))
+            .await
+            .map_err(|error| {
+                inspection(json!({ "name": "Error", "message": error.to_string() }))
+            })?;
         let file_name = format!(
             "{PROJECT_FAVICON_VERSION_PREFIX}{}-{}",
-            hex::encode(Sha256::digest(&favicon_bytes)),
+            hex::encode(digest),
             path_basename(&source_favicon_path)
         );
         Ok(IssuedAsset {

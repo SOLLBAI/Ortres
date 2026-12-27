@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! `assets.createUrl` of `apps/server/src/ws.ts`: it finds the folder a resource is relative to,
 //! then `issueAssetUrl`. A signed URL opens the file, and a media URL may carry a token: never log
 //! the payload or the answer.

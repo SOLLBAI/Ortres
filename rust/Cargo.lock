@@ -3919,6 +3919,7 @@ dependencies = [
  "command-fds",
  "fff-search",
  "filedescriptor",
+ "flate2",
  "futures",
  "getrandom 0.3.4",
  "hex",
