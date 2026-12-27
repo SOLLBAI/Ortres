@@ -1,5 +1,6 @@
 import {
   CommandId,
+  GuestShareId,
   MessageId,
   ModelSelection,
   OrchestrationV2Actor,
@@ -18,6 +19,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -82,6 +85,17 @@ const Request = Schema.Union([
     op: Schema.Literal("moveThreadTasks"),
     input: Schema.Struct({ threadIds: Schema.Array(ThreadId), projectId: ProjectId }),
   }),
+  Schema.Struct({ op: Schema.Literal("connectHostname") }),
+  Schema.Struct({
+    op: Schema.Literal("guestShareOpen"),
+    input: Schema.Struct({
+      commandId: CommandId,
+      threadId: ThreadId,
+      shareId: GuestShareId,
+      host: Schema.String,
+      expiresAt: Schema.String,
+    }),
+  }),
 ]);
 type Request = typeof Request.Type;
 const decodeRequest = Schema.decodeUnknownEffect(Request);
@@ -135,6 +149,8 @@ export const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const launches = yield* ThreadLaunchService.ThreadLaunchService;
   const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const endpoint = yield* CloudManagedEndpointRuntime.CloudManagedEndpointRuntime;
   const answer = <E extends { readonly message: string }>(run: Effect.Effect<unknown, E>) =>
     run.pipe(
       Effect.map((value): DispatchAnswer => ({ ok: value })),
@@ -202,6 +218,17 @@ export const make = Effect.gen(function* () {
         );
       case "moveThreadTasks":
         return answer(tasks.moveThreadTasks(request.input).pipe(Effect.as(null)));
+      case "connectHostname":
+        return endpoint.inspectConnector.pipe(
+          Effect.map((facts): DispatchAnswer => ({ ok: facts?.hostname ?? null })),
+        );
+      // `GuestShareService.create` dispatches on the orchestrator itself.
+      case "guestShareOpen":
+        return answer(
+          orchestrator
+            .dispatch({ type: "thread.guest-share.open", ...request.input })
+            .pipe(Effect.map(({ sequence }) => ({ sequence }))),
+        );
     }
   };
   return dispatcher;

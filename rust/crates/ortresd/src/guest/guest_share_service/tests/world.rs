@@ -35,6 +35,7 @@ use ortres_provider::provider_core::server_provider_adapter::{
 use ortres_provider::provider_core::server_provider_continuation_requests;
 use ortres_shared::server_settings::ServerSettings;
 use ortres_store::thread_records::ProjectionRecordField;
+use ortres_store::thread_records::ProjectionRecordFilter;
 use ortres_store::thread_records::records::ThreadRecords;
 use tokio::sync::oneshot;
 
