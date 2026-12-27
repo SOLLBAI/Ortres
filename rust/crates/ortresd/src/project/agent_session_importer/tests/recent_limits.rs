@@ -1,12 +1,13 @@
 //! The runtime mode an import runs in, the scanner's budget and the project it refuses.
 
 use ortres_orchestration::dispatch_mode_limit::RuntimeMode;
+use ortres_orchestration::event_sink::EventSinkWriteError;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::super::inputs::{AgentSessionRecentThread, SessionWorktree};
-use super::super::recent_threads::decode_imported_transcript_payload;
-use super::super::{AgentSessionImportError, AgentSessionImportInput};
+use super::super::recent_threads::{decode_imported_transcript_payload, failed_statement};
+use super::super::{AgentSessionImportError, AgentSessionImportInput, BoxError};
 use super::fakes::FakeScanner;
 use super::fixture::*;
 use crate::project::project_service::test_fixture::Fixture;
@@ -187,4 +188,22 @@ fn a_payload_with_one_source_that_does_not_decode_holds_none() {
     let mut missing = source.clone();
     missing.as_object_mut().unwrap().remove("mtimeMs");
     assert_eq!(decoded(json!({ "importedTranscripts": [missing] })), None);
+}
+
+#[test]
+fn the_log_names_what_sqlite_said_and_quotes_no_message() {
+    let logged = |cause| {
+        failed_statement(&BoxError::from(EventSinkWriteError {
+            event_count: 6,
+            command_id: None,
+            cause: Some(cause),
+        }))
+    };
+    assert_eq!(
+        logged(json!({ "message": "locked", "errcode": 5, "errstr": "database is locked" })),
+        Some("SQLITE(5) database is locked".to_owned())
+    );
+    let quoting = json!({ "message": "invalid type: string \"Fix the login\"" });
+    assert_eq!(logged(quoting), None);
+    assert_eq!(failed_statement(&"no write".into()), None);
 }

@@ -312,7 +312,7 @@ impl Owner {
     }
 
     /// The local status that a refresh left, without reading one.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn cached_local(&self, cwd: &str) -> Option<Value> {
         Some(self.cached(cwd)?.local?.value.clone())
     }
@@ -1711,6 +1711,10 @@ mod tests {
         let link = format!("{cwd}-link");
         std::os::unix::fs::symlink("nowhere", &link).map_err(|e| e.to_string())?;
         assert_eq!(refresh_local_status(&state, link).await?, gone);
+        // A folder whose state cannot be read may still be there.
+        let unreadable = format!("{cwd}-loop");
+        std::os::unix::fs::symlink(&unreadable, &unreadable).map_err(|e| e.to_string())?;
+        assert!(refresh_local_status(&state, unreadable).await.is_err());
 
         std::fs::rename(&away, &cwd).map_err(|e| e.to_string())?;
         let back = refresh_local_status(&state, cwd.clone()).await?;

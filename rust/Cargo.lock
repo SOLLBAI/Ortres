@@ -3737,6 +3737,7 @@ dependencies = [
  "ortres-protocol",
  "ortres-provider",
  "ortres-shared",
+ "ortres-winfd",
  "pretty_assertions",
  "regex",
  "reqwest",
@@ -3785,6 +3786,7 @@ dependencies = [
  "ortres-shared",
  "ortres-store",
  "pretty_assertions",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3854,6 +3856,7 @@ dependencies = [
  "thiserror 2.0.21",
  "time",
  "tokio",
+ "tracing",
  "url",
  "urlencoding",
 ]

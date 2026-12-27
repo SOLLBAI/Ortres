@@ -1,6 +1,6 @@
 //! Changing a running turn or a queued message, and answering the provider.
 
-mod ensure_steering_message;
+pub(crate) mod ensure_steering_message;
 mod queued_message_promote_to_steer;
 mod queued_run_edit;
 mod queued_run_reorder;

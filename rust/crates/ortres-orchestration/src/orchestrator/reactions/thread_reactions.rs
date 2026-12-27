@@ -19,20 +19,20 @@ fn lock(waiting: &Waiting) -> MutexGuard<'_, HashMap<String, VecDeque<Reaction>>
 /// `KeyedLock.makeRunner`: one thread's reactions run one at a time, in the order of the calls of
 /// [`Self::run`]. It gives a reaction its place itself, because a spawned task starts in no fixed
 /// order, and because a first poll can end before it reaches a lock.
-pub(super) struct ThreadReactions {
+pub(crate) struct ThreadReactions {
     fibers: ScopeRef,
     waiting: Waiting,
 }
 
 impl ThreadReactions {
-    pub(super) fn new(fibers: ScopeRef) -> Self {
+    pub(crate) fn new(fibers: ScopeRef) -> Self {
         Self {
             fibers,
             waiting: Waiting::default(),
         }
     }
 
-    pub(super) fn run(&self, thread_id: &str, reaction: impl Future<Output = ()> + Send + 'static) {
+    pub(crate) fn run(&self, thread_id: &str, reaction: impl Future<Output = ()> + Send + 'static) {
         {
             let mut waiting = lock(&self.waiting);
             if let Some(line) = waiting.get_mut(thread_id) {

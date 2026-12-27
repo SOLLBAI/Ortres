@@ -54,7 +54,8 @@ pub struct ProviderInstance {
         Option<Box<dyn Fn() -> BoxFuture<'static, Result<(), ProviderDriverError>> + Send + Sync>>,
     pub invalidate_caches: Option<Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>>,
     /// Moves a long-lived service onto a newly updated binary before its version is read back.
-    pub after_update: Option<BoxFuture<'static, Result<(), ProviderDriverError>>>,
+    pub after_update:
+        Option<Box<dyn Fn() -> BoxFuture<'static, Result<(), ProviderDriverError>> + Send + Sync>>,
     pub consume_reset_credit: Option<
         Box<
             dyn Fn(Option<String>) -> BoxFuture<'static, Result<String, ProviderDriverError>>

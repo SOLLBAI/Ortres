@@ -2,12 +2,15 @@
 //!
 //! The C runtime, and with it Node and Chrome, reads them from a table that travels in
 //! `STARTUPINFOW::lpReserved2`. The standard library can neither fill nor read it. This is the
-//! only crate in the workspace that may hold `unsafe`; on other systems it is empty.
+//! only crate in the workspace that may hold `unsafe`, so the few other Windows calls without a
+//! safe way are here too; on other systems it is empty.
 #![cfg(windows)]
 
 mod dll_search;
+mod file_change;
 
 pub use dll_search::restrict_dll_search;
+pub use file_change::{FileChange, file_change};
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};

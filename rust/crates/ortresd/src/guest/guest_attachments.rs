@@ -135,7 +135,7 @@ pub fn replies_show_image_with<Reply, Sources: AsRef<[String]>>(
         })
 }
 
-fn has_image_syntax(text: &str) -> bool {
+pub fn has_image_syntax(text: &str) -> bool {
     text.contains("![")
         || text
             .as_bytes()

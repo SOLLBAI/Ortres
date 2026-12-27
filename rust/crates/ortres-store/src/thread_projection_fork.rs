@@ -140,7 +140,7 @@ fn is_rolled_back_before_fork(run: &Value, fork_created_at: i64) -> Option<bool>
 
 /// `forkInheritedRunOrdinals(runs, forkCreatedAt)`: run id to ordinal, without the runs rolled
 /// back before the fork.
-pub(crate) fn fork_inherited_run_ordinals(
+pub fn fork_inherited_run_ordinals(
     runs: &[Value],
     fork_created_at: i64,
 ) -> Option<HashMap<&str, f64>> {

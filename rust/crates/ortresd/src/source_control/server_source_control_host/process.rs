@@ -21,32 +21,15 @@ use tokio::sync::{Semaphore, oneshot};
 use crate::process_runner::{
     self, ChildProcessHandle, ChildProcessSpawner, ProcessRunError, ProcessRunInput,
 };
-use crate::project::repository_identity::git_config_env;
 use crate::server_source_control_host::{SourceControlProcessInput, SourceControlProcessOutput};
+use crate::vcs_process::{
+    self, DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT, REPOSITORY_SELECTORS, SERVER_GIT_CONFIG,
+    VCS_PROCESS_CONCURRENCY, git_config_env,
+};
 
-const DEFAULT_TIMEOUT_MS: u64 = 30_000;
-const DEFAULT_MAX_OUTPUT_BYTES: usize = 1_000_000;
 const OUTPUT_TRUNCATED_MARKER: &str = "\n\n[truncated]";
-const VCS_PROCESS_CONCURRENCY: usize = 8;
 // Forge CLIs can take seconds per call; cap them together so git keeps slots.
 const NON_GIT_PROCESS_CONCURRENCY: usize = VCS_PROCESS_CONCURRENCY / 2;
-const GIT_INDEX_LOCKED_DETAIL: &str =
-    "Git's index is locked. Wait for other Git operations to finish, then try again.";
-const REPOSITORY_SELECTORS: [&str; 6] = [
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_COMMON_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-];
-// A failing `gc --auto` reruns after every fetch and strands a full-size `tmp_pack_*` each
-// time, so frequent background Git calls could fill the disk.
-const SERVER_GIT_CONFIG: [(&str, &str); 3] = [
-    ("safe.bareRepository", "explicit"),
-    ("maintenance.auto", "false"),
-    ("gc.auto", "0"),
-];
 
 pub struct VcsProcess {
     platform: String,
@@ -119,68 +102,14 @@ pub(super) fn environment_of(
     Environment { set, unset }
 }
 
-fn exit_failure_kind(stderr: &str, command_kind: Option<String>) -> String {
-    let normalized = stderr.to_lowercase();
-    let has = |texts: &[&str]| texts.iter().any(|text| normalized.contains(text));
-    let kind = command_kind.as_deref();
-    if kind == Some("authentication")
-        || has(&[
-            "authentication failed",
-            "not logged in",
-            "no oauth token",
-            "unauthorized",
-        ])
-    {
-        return "authentication".to_string();
-    }
-    if kind == Some("rate-limited")
-        || has(&[
-            "api rate limit",
-            "rate limit exceeded",
-            "secondary rate limit",
-            "too many requests",
-            "http 429",
-        ])
-    {
-        return "rate-limited".to_string();
-    }
-    command_kind.unwrap_or_else(|| "command-failed".to_string())
-}
-
-fn is_transient_git_exit(stderr: &str) -> bool {
-    stderr.lines().any(|line| {
-        let line = line.to_lowercase();
-        let lock_exists = line.contains("unable to create ")
-            && (line.contains(".lock': file exists")
-                || line.contains(".lock\": file exists")
-                || line.contains(".lock: file exists"));
-        let vanished = ["unable to stat", "lstat(", "error: open("]
-            .iter()
-            .any(|start| line.contains(start))
-            && line.contains(": no such file or directory");
-        lock_exists || vanished
-    })
-}
-
-fn is_index_locked(stderr: &str) -> bool {
-    stderr.lines().any(|line| {
-        let line = line.to_lowercase();
-        let line = line.trim_end_matches('.');
-        line.starts_with("fatal: unable to create ")
-            && ["/index.lock': file exists", "\\index.lock': file exists"]
-                .iter()
-                .any(|end| line.ends_with(end))
-    })
-}
-
 fn context(input: &SourceControlProcessInput, tag: &str) -> Value {
-    json!({
-        "_tag": tag,
-        "operation": input.operation,
-        "command": input.command,
-        "cwd": input.cwd,
-        "argumentCount": input.args.len(),
-    })
+    vcs_process::error_context(
+        tag,
+        &input.operation,
+        &input.command,
+        &input.cwd,
+        input.args.len(),
+    )
 }
 
 fn process_error(input: &SourceControlProcessInput, error: ProcessRunError) -> Value {
@@ -227,30 +156,14 @@ pub(super) fn exit_error(
         .classify_failure
         .as_ref()
         .and_then(|classify| classify(stderr));
-    let kind = exit_failure_kind(stderr, classified);
-    let mut detail = match kind.as_str() {
-        "authentication" => "Authentication failed.",
-        "rate-limited" => "API rate limit exceeded.",
-        "not-found" => input
-            .not_found_detail
-            .as_deref()
-            .unwrap_or("VCS resource not found."),
-        _ => "Process exited with a non-zero status.",
-    };
-    let git = input.command == "git";
-    if git && is_index_locked(stderr) {
-        detail = GIT_INDEX_LOCKED_DETAIL;
-    }
-    let mut wire = context(input, "VcsProcessExitError");
-    wire["exitCode"] = json!(code);
-    wire["detail"] = json!(detail);
-    wire["failureKind"] = json!(kind);
-    if git && kind == "command-failed" && is_transient_git_exit(stderr) {
-        wire["retryable"] = json!(true);
-    }
-    wire["stderrLength"] = json!(stderr.encode_utf16().count());
-    wire["stderrTruncated"] = json!(truncated);
-    wire
+    vcs_process::exit_error(
+        context(input, "VcsProcessExitError"),
+        code,
+        stderr,
+        truncated,
+        classified,
+        input.not_found_detail.as_deref(),
+    )
 }
 
 impl VcsProcess {
@@ -297,7 +210,10 @@ impl VcsProcess {
                 args: input.args.clone(),
                 cwd: Some(input.cwd.clone()),
                 spawn_cwd: input.spawn_cwd.clone(),
-                timeout: Some(input.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).to_string()),
+                timeout: Some(input.timeout_ms.map_or_else(
+                    || DEFAULT_TIMEOUT.as_millis().to_string(),
+                    |timeout_ms| timeout_ms.to_string(),
+                )),
                 env: Some(environment.set),
                 stdin: input.stdin.clone(),
                 on_stdout_chunk: input.on_stdout_chunk.clone(),

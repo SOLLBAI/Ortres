@@ -1,13 +1,13 @@
 #![allow(dead_code)]
 //! Port of `apps/server/src/assets/WorkspacePreviewRevisions.ts`.
 
-use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use futures::stream::{self, StreamExt};
 use tokio::sync::Semaphore;
 
 use super::media_file::read_file_revision;
+use crate::workspace_paths::path_join;
 
 const MAX_TRACKED_DOCUMENTS: usize = 64;
 /// `MAX_TRACKED_FILES_PER_DOCUMENT`.
@@ -66,10 +66,8 @@ fn document_key(document: &PreviewDocument) -> String {
 }
 
 fn join_workspace_path(document: &PreviewDocument, relative_path: &str) -> String {
-    Path::new(&document.workspace_root)
-        .join(relative_path)
-        .to_string_lossy()
-        .into_owned()
+    // Unlike `Path::join`, this keeps a name the page made absolute below the root.
+    path_join(&document.workspace_root, relative_path)
 }
 
 impl WorkspacePreviewRevisions {
@@ -146,9 +144,10 @@ impl WorkspacePreviewRevisions {
             .map(|relative_path| join_workspace_path(document, relative_path))
             .collect();
         let revisions: Vec<Option<String>> = stream::iter(
+            // Owned paths: a borrowing closure leaves this future unprovably `Send`.
             file_paths
-                .iter()
-                .map(|file_path| read_file_revision(file_path)),
+                .into_iter()
+                .map(|file_path| async move { read_file_revision(&file_path).await }),
         )
         .buffered(REVISION_READ_CONCURRENCY)
         .collect()

@@ -35,6 +35,7 @@ mod acp_registry_routes;
 mod peer {
     pub mod link_thread_http;
     pub mod peer_client_pairing;
+    pub mod peer_link_requests;
     pub mod peer_links;
     pub mod peer_mcp_client;
     pub mod peer_thread_relay;
@@ -49,6 +50,11 @@ mod mcp {
     pub mod mcp_invocation_context;
     pub mod mcp_session_registry;
     pub mod preview_automation_broker;
+    pub mod toolkits {
+        pub mod project {
+            pub mod tools;
+        }
+    }
 }
 mod environment {
     pub mod remote_open_targets;
@@ -162,6 +168,10 @@ mod git_worktree_remove;
 mod git_worktree_run;
 #[path = "guest/guest_attachments.rs"]
 mod guest_attachments;
+#[path = "guest/guest_share_rpc.rs"]
+mod guest_share_rpc;
+#[path = "guest/guest_share_service/mod.rs"]
+mod guest_share_service;
 #[path = "guest/guest_view.rs"]
 mod guest_view;
 mod http_cors;
@@ -195,8 +205,12 @@ mod managed_updates;
 mod marketplace;
 mod mcp_apps {
     pub mod mcp_app_model_context;
+    pub mod mcp_app_requests;
+    #[path = "mcp_app_rpc.rs"]
+    pub mod mcp_app_rpc;
     #[path = "mcp_app_snapshot.rs"]
     pub mod mcp_app_snapshot;
+    pub mod mcp_sign_in;
 }
 #[path = "process/external_launcher/mod.rs"]
 mod external_launcher;
@@ -214,6 +228,8 @@ use ortres_store::older_settled;
 mod orchestration_get_native_child_work;
 mod orchestration_get_worktree_thread_ids;
 mod orchestration_subscribe_prompt_suggestion;
+mod orchestration_thread_search;
+mod orchestration_thread_stop;
 mod orchestration_worker_schedule;
 #[cfg(test)]
 mod orchestration_writes;
@@ -250,11 +266,12 @@ mod project {
     pub mod project_setup_script_runner;
     pub mod repository_identity;
     pub mod run_finalization_projects;
+    pub mod scratch_thread_promotion;
+    pub mod scratch_thread_promotion_rpc;
     #[path = "t3_project_file_loader.rs"]
     pub mod t3_project_file_loader;
+    pub mod thread_workspace_root;
     pub mod worktree_container;
-    #[path = "worktree_setup_tracker.rs"]
-    pub mod worktree_setup_tracker;
 }
 mod project_shells;
 mod preview {
@@ -322,6 +339,7 @@ mod provider {
     pub mod antigravity_auth;
     pub mod antigravity_installation;
     pub mod antigravity_provider;
+    pub mod built_in_drivers;
     pub mod claude_code_model_routes;
     pub mod claude_provider;
     pub mod codex_app_server_client_factory;
@@ -343,13 +361,19 @@ mod provider {
     pub mod model_manifest;
     #[path = "project_settings_override_sweep.rs"]
     pub mod project_settings_override_sweep;
+    #[path = "provider_auth_rpc.rs"]
+    pub mod provider_auth_rpc;
     #[path = "provider_auth_service.rs"]
     pub mod provider_auth_service;
     #[path = "provider_compatibility.rs"]
     pub mod provider_compatibility;
     pub mod provider_credential_store;
     pub mod provider_host_live;
+    pub mod provider_installation;
+    #[path = "provider_installation_rpc.rs"]
+    pub mod provider_installation_rpc;
     pub mod provider_instance_registry;
+    pub mod provider_instance_registry_hydration;
     pub mod provider_instance_registry_mutator;
     #[path = "provider_maintenance_command_coordinator.rs"]
     pub mod provider_maintenance_command_coordinator;
@@ -367,6 +391,8 @@ mod provider {
 }
 mod provider_chatgpt_handoff_subscribe;
 mod proxy;
+#[cfg(test)]
+mod read_rpc_golden_tests;
 mod pull_request {
     pub mod pull_request_change_breakdown;
     pub mod pull_request_provider_registry;
@@ -421,8 +447,6 @@ mod rpc_log;
 mod rpc_scopes;
 mod scheduled_tasks;
 mod scheduling {
-    #[path = "due_hint.rs"]
-    pub mod due_hint;
     #[path = "scheduler.rs"]
     pub mod scheduler;
 }
@@ -513,6 +537,7 @@ mod test_program;
 #[cfg(test)]
 #[path = "git/test_task_folder_git.rs"]
 mod test_task_folder_git;
+mod thread_management_input;
 mod thread_projection_rpcs;
 mod thread_search_rpcs;
 use ortres_store::thread_titles;
@@ -549,6 +574,8 @@ mod usage_transcript;
 #[path = "vcs/vcs_automatic_fetch_interval.rs"]
 mod vcs_automatic_fetch_interval;
 mod vcs_branch;
+#[path = "vcs/checkpoint_store.rs"]
+mod vcs_checkpoint_store;
 #[path = "vcs/driver_registry.rs"]
 mod vcs_driver_registry;
 #[path = "vcs/vcs_project_config.rs"]
@@ -574,14 +601,13 @@ mod workflows {
     #[path = "triggers.rs"]
     pub mod triggers;
     pub mod workflow;
+    pub mod workflow_agent_links;
     pub mod workflow_agents;
     pub mod workflow_forge;
     pub mod workflow_store;
     #[allow(clippy::module_inception)]
     pub mod workflows;
 }
-#[path = "workspace/host_drive_path.rs"]
-mod host_drive_path;
 #[path = "workspace/known_workspaces.rs"]
 mod known_workspaces;
 mod workspace;
@@ -1160,8 +1186,6 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
 }
 #[path = "provider/acp/antigravity_child_work/mod.rs"]
 mod antigravity_child_work;
-#[path = "vcs/checkpoint_untracked_blobs/mod.rs"]
-mod checkpoint_untracked_blobs;
 mod cli;
 mod environment_theme;
 mod keybindings_file;
@@ -1187,6 +1211,7 @@ pub(crate) use ortres_forge::server_diff_file_revisions;
 pub(crate) use ortres_forge::server_issue_tracker;
 pub(crate) use ortres_forge::server_pull_request_provider;
 pub(crate) use ortres_forge::server_secret_resolver;
+pub(crate) use ortres_forge::vcs_process;
 #[path = "service_launcher/mod.rs"]
 mod service_launcher;
 #[path = "triage/triage_prompt.rs"]
@@ -1203,6 +1228,9 @@ mod zip_archive;
 mod secrets {
     pub mod secret_check;
     pub mod secret_provider_definitions;
+    #[path = "secret_request_rpc.rs"]
+    pub mod secret_request_rpc;
+    pub mod secret_requests;
     pub mod secret_resolver;
 }
 mod text_generation {

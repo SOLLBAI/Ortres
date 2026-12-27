@@ -536,9 +536,12 @@ mod tests {
         .await;
         let error = result.expect_err("expected overall timeout");
         assert_eq!(error.cause["kind"], "overall-timeout");
-        assert_eq!(
-            error.cause["lastFailure"]["attempt"].as_u64(),
-            Some(error.attempt)
+        // On a busy runner the overall timeout can cut a probe short, as in the test above.
+        let last_attempt = error.cause["lastFailure"]["attempt"].as_u64();
+        assert!(
+            last_attempt == Some(error.attempt) || last_attempt == Some(error.attempt - 1),
+            "last failure attempt {last_attempt:?} vs error attempt {}",
+            error.attempt
         );
         assert!(error.cause["lastFailure"]["cause"].is_null());
     }

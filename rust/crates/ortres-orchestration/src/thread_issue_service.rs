@@ -6,7 +6,7 @@
 //! issue reads its live state.
 
 use std::future::Future;
-use std::sync::Arc;
+use std::ops::Deref;
 
 use serde_json::{Value, json};
 
@@ -25,7 +25,7 @@ pub trait ThreadIssueOrchestrator {
     fn dispatch(&self, command: Value) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
-impl ThreadIssueOrchestrator for Arc<OrchestratorV2> {
+impl<T: Deref<Target = OrchestratorV2> + Sync> ThreadIssueOrchestrator for T {
     type Error = OrchestratorError;
 
     async fn get_thread_shell(&self, thread_id: &str) -> Result<Option<Value>, OrchestratorError> {
@@ -43,7 +43,10 @@ pub trait LinkedIssueThreads {
     /// `IssueOperationError`.
     type Error;
 
-    /// `IssueLinkedThreadsResult`. The parts of `key` may have spaces around them.
+    /// `IssueLinkedThreadsResult`. The parts of `key` may have spaces around them, which the
+    /// adapter trims: `linked_threads::answer` of ortresd compares them as they are. Its `None`,
+    /// for a host or scope outside ASCII, means that it does not know, never that no thread is
+    /// linked.
     fn list_linked_issue_threads(
         &self,
         key: &ThreadIssueKey,
@@ -194,6 +197,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+    use crate::orchestrator::world::{PROJECT, World, create};
 
     #[derive(Default)]
     struct Orchestrator {
@@ -329,5 +333,76 @@ mod tests {
         let failing = ThreadIssueService::new(Orchestrator::default(), failing, String::new);
         let failed = failing.linked_threads(&key()).await;
         assert_eq!(failed, Err("Could not load linked threads."));
+    }
+
+    /// The threads that the stored projection links to the key.
+    struct Stored<'a>(&'a World);
+
+    impl LinkedIssueThreads for Stored<'_> {
+        type Error = String;
+
+        async fn list_linked_issue_threads(&self, key: &ThreadIssueKey) -> Result<Value, String> {
+            let query = format!(
+                "SELECT t.thread_id FROM orchestration_v2_projection_threads AS t
+                 JOIN json_each(t.payload_json, '$.issues') AS link
+                 WHERE t.deleted_at IS NULL
+                   AND json_extract(link.value, '$.tracker') = '{}'
+                   AND lower(json_extract(link.value, '$.host')) = lower('{}')
+                   AND lower(json_extract(link.value, '$.scope')) = lower('{}')
+                   AND json_extract(link.value, '$.key') = '{}'
+                 ORDER BY t.updated_at DESC, t.thread_id",
+                key.tracker.trim(),
+                key.host.trim(),
+                key.scope.trim(),
+                key.key.trim(),
+            );
+            Ok(json!({ "threads": self.0.rows(&query).await }))
+        }
+    }
+
+    #[tokio::test]
+    async fn linked_threads_follows_what_the_real_orchestrator_links() {
+        let world = World::new().await;
+        for thread in ["a", "b"] {
+            world.dispatch(&create(thread, json!({}))).await.unwrap();
+        }
+        let service =
+            ThreadIssueService::new(&*world.orchestrator, Stored(&world), || "uuid".into());
+        let spelled = |host: &str, number: &str| ThreadIssueKey {
+            host: host.into(),
+            key: number.into(),
+            ..key()
+        };
+        let link = |thread: &str, issue: ThreadIssueKey| LinkThreadIssueInput {
+            thread_id: thread.into(),
+            project_id: PROJECT.into(),
+            issue,
+            url: "https://github.com/t3tools/t3code/issues/7".into(),
+            display_key: "#7".into(),
+            title: "Seven".into(),
+            source: ThreadIssueLinkSource::Agent,
+        };
+        let linked = async |key: ThreadIssueKey| {
+            world.settled().await;
+            service.linked_threads(&key).await.unwrap()["threads"].take()
+        };
+
+        assert!(!service.link(&link("a", key())).await.unwrap());
+        assert!(
+            !service
+                .link(&link("b", spelled("github.com", "8")))
+                .await
+                .unwrap()
+        );
+        assert!(
+            service
+                .link(&link("a", spelled("GitHub.com", "7")))
+                .await
+                .unwrap()
+        );
+        assert_eq!(linked(spelled("GitHub.com", " 7 ")).await, json!(["a"]));
+        assert!(service.unlink("a", &key()).await.unwrap());
+        assert_eq!(linked(key()).await, json!([]));
+        assert_eq!(linked(spelled("github.com", "8")).await, json!(["b"]));
     }
 }

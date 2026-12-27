@@ -8,11 +8,15 @@
 //! value is `undefined`, which the encoding writes as `null` and the count skips. A fractional or
 //! unsafe number in what the budgets count hands back.
 
+mod detail;
+
 use std::collections::{HashMap, HashSet};
 
 use ortres_provider::tool_output::command_indicates_failure;
 use ortres_shared::js_json;
 use serde_json::{Map, Value};
+
+pub use detail::project_turn_item_for_detail;
 
 use crate::payload_scalars::js_trim;
 use crate::thread_projection_window::is_thread_history_user_turn;
@@ -115,7 +119,13 @@ struct Wire {
 
 /// `projectThreadProjectionForWire(projection)`, encoded; `None` hands back.
 pub fn project_thread_projection_for_wire(projection: &Value) -> Option<Value> {
-    project_wire(projection).map(|wire| wire.projection)
+    project_wire(projection, false).map(|wire| wire.projection)
+}
+
+/// [`project_thread_projection_for_wire`] for an answer that need not have Node's bytes: half an
+/// emoji is U+FFFD. `None` for a projection that is not in the schema's form.
+pub fn project_thread_projection_for_wire_by_value(projection: &Value) -> Option<Value> {
+    project_wire(projection, true).map(|wire| wire.projection)
 }
 
 /// `buildBoundedThreadProjection({ projection: projectThreadProjectionForWire(projection),
@@ -136,10 +146,10 @@ pub fn bounded_thread_projection_for_wire(projection: &Value) -> Option<Value> {
     {
         return None;
     }
-    build_bounded_thread_projection(project_wire(projection)?)
+    build_bounded_thread_projection(project_wire(projection, false)?)
 }
 
-fn project_wire(projection: &Value) -> Option<Wire> {
+fn project_wire(projection: &Value, by_value: bool) -> Option<Wire> {
     let mut root = projection.as_object()?.clone();
     let checkpoints = array_field(&root, "checkpoints")?
         .iter()
@@ -159,7 +169,7 @@ fn project_wire(projection: &Value) -> Option<Wire> {
         if let Some(existing) = projected.get(&key) {
             return Some(existing.value.clone());
         }
-        let item = project_turn_item(item).filter(|item| !item.by_value)?;
+        let item = project_turn_item(item).filter(|item| by_value || !item.by_value)?;
         let value = item.value.clone();
         projected.insert(key, item);
         Some(value)

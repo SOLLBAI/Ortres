@@ -1229,28 +1229,34 @@ pub async fn create_open_code_provider_instance(
     let after_update = (!server_url.is_empty()).then(|| {
         let service = Arc::clone(&env.service);
         let instance = Arc::clone(&instance);
-        let (run_command, binary_path) = (run_command, settings.binary_path.clone());
-        async move {
-            let replaced = replace_outdated_service(
-                &run_command,
-                &service,
-                instance.runtime.agent_scope.as_ref(),
-                ReplaceOutdatedServiceInput {
-                    binary_path,
-                    server_url,
-                    environment: process_env(&instance.environment),
-                },
-            )
-            .await;
-            instance.open_code2.forget();
-            replaced.map_err(|error| {
-                instance.error(
-                    "Failed to replace the OpenCode service after an update.".to_owned(),
-                    error.detail,
+        let binary_path = settings.binary_path.clone();
+        let replace = move || {
+            let (service, instance) = (Arc::clone(&service), Arc::clone(&instance));
+            let run_command = Arc::clone(&run_command);
+            let (binary_path, server_url) = (binary_path.clone(), server_url.clone());
+            async move {
+                let replaced = replace_outdated_service(
+                    &run_command,
+                    &service,
+                    instance.runtime.agent_scope.as_ref(),
+                    ReplaceOutdatedServiceInput {
+                        binary_path,
+                        server_url,
+                        environment: process_env(&instance.environment),
+                    },
                 )
-            })
-        }
-        .boxed()
+                .await;
+                instance.open_code2.forget();
+                replaced.map_err(|error| {
+                    instance.error(
+                        "Failed to replace the OpenCode service after an update.".to_owned(),
+                        error.detail,
+                    )
+                })
+            }
+            .boxed()
+        };
+        Box::new(replace) as Box<dyn Fn() -> _ + Send + Sync>
     });
 
     let enrich = {

@@ -1,6 +1,7 @@
 //! `Layer.mock` of what the service takes in: a member that a test does not give panics.
 
 use std::collections::HashMap;
+use std::fmt::Debug;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -20,16 +21,17 @@ use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use tokio::task::yield_now;
+use tokio::task::{JoinHandle, yield_now};
 
 use crate::event_sink::stream::{StreamEvent, StreamInput};
 use crate::event_sink::test_fixture::database;
 use crate::event_sink::write_effect::WriteCause;
 use crate::legacy_legacy_v1_thread_importer::LegacyV1ThreadImportError;
 use crate::orchestrator::prelude::text;
+use crate::orchestrator::world::World as OrchestratorWorld;
 use crate::orchestrator::world::clock::WorldClock;
 use crate::orchestrator::world::services::{WorldHosts, WorldOutputSchemas, WorldSettings};
-use crate::orchestrator::{OrchestratorError, OrchestratorV2DispatchResult};
+use crate::orchestrator::{OrchestratorError, OrchestratorV2DispatchResult, OutputSchemas};
 use crate::provider_session_manager::{
     DetachProviderSessionInput, ForgetLoadedProviderThreadInput, OpenProviderSessionInput,
     ProviderSessionManagerV2Result, ProviderSessionManagerV2Shape, ReleaseProviderSessionInput,
@@ -38,7 +40,7 @@ use crate::provider_session_manager::{
 use crate::sql_client::SqlClient;
 use crate::thread_command_executor;
 use crate::thread_management_service::{
-    LegacyTranscripts, ThreadManagementOrchestrator, ThreadManagementService,
+    LegacyTranscripts, ThreadManagement, ThreadManagementOrchestrator, ThreadManagementService,
     ThreadManagementServices, ThreadWorktreeRestore, layer,
 };
 
@@ -574,6 +576,32 @@ impl ThreadWorktreeRestore for FakeWorktreeRestore {
     }
 }
 
+/// The service on the orchestrator of a test world.
+pub(crate) fn over_world(
+    world: &OrchestratorWorld,
+    output_schemas: Arc<dyn OutputSchemas>,
+) -> ThreadManagementService {
+    layer(ThreadManagementServices {
+        orchestrator: Arc::clone(&world.orchestrator),
+        thread_dispatch: Arc::clone(&world.thread_dispatch),
+        sessions: Arc::new(FakeSessions::default()),
+        agent_scope: Arc::new(FakeAgentScope::default()),
+        legacy_importer: Arc::new(NoLegacyTranscripts),
+        server_settings: Arc::clone(&world.settings) as _,
+        receipts: Arc::new(world.sql.clone()),
+        worktree_restore: Arc::new(FakeWorktreeRestore { fails: false }),
+        output_schemas,
+        change_request_hosts: Arc::new(WorldHosts),
+        clock: Arc::clone(&world.clock) as _,
+        project_turn_item_for_detail: Arc::new(|item| item),
+    })
+}
+
+/// What [`crate::thread_message_intake`] takes of the service.
+pub(crate) fn management_of(threads: &ThreadManagementService) -> Arc<ThreadManagement> {
+    Arc::clone(&threads.management)
+}
+
 #[derive(Default)]
 pub struct Setup {
     pub orchestrator: FakeOrchestrator,
@@ -630,6 +658,15 @@ pub fn over(orchestrator: FakeOrchestrator) -> World {
         ..Setup::default()
     }
     .build()
+}
+
+/// Until `task` gives the signal. One that returned early fails here instead of hanging.
+pub async fn signalled<T: Debug>(signal: &Notify, task: &mut JoinHandle<T>) {
+    tokio::select! {
+        biased;
+        () = signal.notified() => {}
+        early = task => panic!("it returned early: {early:?}"),
+    }
 }
 
 /// Lets every task go on until it waits for the test or the clock.
