@@ -164,3 +164,24 @@ async fn refuses_with_the_resource_and_the_cause() {
         r#"{"_tag":"AssetWorkspaceContextNotFoundError","resource":{"_tag":"workspace-file","threadId":"t","path":"a.png"}}"#
     );
 }
+
+#[test]
+fn asks_for_the_filesystem_scope_only_for_a_resource_that_names_a_file() {
+    let scope = |resource: Value| {
+        required_scope(&read_create_url(&json!({ "resource": resource })).expect("resource"))
+    };
+    for named in [
+        json!({ "_tag": "workspace-file", "threadId": "t", "path": "a.png" }),
+        json!({ "_tag": "media-file", "threadId": "t", "path": "a.png" }),
+        json!({ "_tag": "draft-workspace-file", "cwd": "/draft", "path": "a.png" }),
+        json!({ "_tag": "native-app-icon", "app": { "_tag": "app-path", "path": "/a.app" } }),
+    ] {
+        assert_eq!(scope(named), "filesystem:read");
+    }
+    for other in [
+        json!({ "_tag": "attachment", "attachmentId": "one" }),
+        json!({ "_tag": "native-app-icon", "app": { "_tag": "app-id", "appId": "a.b" } }),
+    ] {
+        assert_eq!(scope(other), "orchestration:read");
+    }
+}

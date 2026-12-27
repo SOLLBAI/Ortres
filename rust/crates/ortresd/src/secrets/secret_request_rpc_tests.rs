@@ -169,3 +169,20 @@ async fn a_cause_is_encoded_as_its_name_and_message() {
         r#"{"_tag":"SecretRequestError","reason":"load_failed","cause":{"name":"OrchestratorProjectionError","message":"Failed to load orchestration projection for thread thread-1."}}"#
     );
 }
+
+#[test]
+fn asks_to_manage_providers_only_for_a_reference_answer() {
+    let scopes = |answer: serde_json::Value| {
+        let payload = serde_json::json!({ "threadId": "t", "turnItemId": "i", "answer": answer });
+        required_scopes(&read_answer(&payload).expect("answer"))
+    };
+    let reference = serde_json::json!({ "provider": "op", "reference": "vault/item" });
+    assert_eq!(
+        scopes(serde_json::json!({ "type": "reference", "reference": reference })),
+        ["orchestration:operate", "providers:manage"]
+    );
+    assert_eq!(
+        scopes(serde_json::json!({ "type": "save", "values": { "reference": "x" } })),
+        ["orchestration:operate"]
+    );
+}

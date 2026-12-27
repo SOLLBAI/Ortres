@@ -95,6 +95,15 @@ pub fn read_answer(payload: &Value) -> Option<SecretRequestAnswerInput> {
     })
 }
 
+/// `requiredScopesForRpcCall` of `RpcAuthorization.ts`: a reference answer has the server read a
+/// secret the caller names, so it needs both. The type of the answer decides, not its shape.
+pub fn required_scopes(input: &SecretRequestAnswerInput) -> &'static [&'static str] {
+    match input.answer {
+        SecretRequestAnswer::Reference(_) => &["orchestration:operate", "providers:manage"],
+        _ => &["orchestration:operate"],
+    }
+}
+
 /// The `cause` as `Schema.Defect` encodes an error. What caused it in turn is left out.
 fn encoded_cause(cause: &(dyn std::error::Error + 'static)) -> Option<Value> {
     let name = if let Some(error) = cause.downcast_ref::<OrchestratorError>() {

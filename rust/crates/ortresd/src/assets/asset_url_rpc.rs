@@ -82,6 +82,23 @@ pub fn read_create_url(payload: &Value) -> Option<AssetResource> {
     AssetResource::decode(payload.get("resource")?)
 }
 
+/// `requiredScopesForRpcCall` of `RpcAuthorization.ts`: a resource that names a file by its path
+/// needs more than the method's scope in `rpc_scopes`.
+pub fn required_scope(resource: &AssetResource) -> &'static str {
+    let names_a_file = match resource {
+        AssetResource::WorkspaceFile { .. }
+        | AssetResource::MediaFile { .. }
+        | AssetResource::DraftWorkspaceFile { .. } => true,
+        AssetResource::NativeAppIcon { app } => app["_tag"] == "app-path",
+        _ => false,
+    };
+    if names_a_file {
+        "filesystem:read"
+    } else {
+        "orchestration:read"
+    }
+}
+
 /// `isNetworkPath` of `packages/shared/src/path.ts`.
 fn is_network_path(path: &str) -> bool {
     let mut characters = path.chars();
