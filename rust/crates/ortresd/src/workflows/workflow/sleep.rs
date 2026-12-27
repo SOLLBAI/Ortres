@@ -12,9 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{Cause, Codec, RunContext, SchemaError, WorkflowStop, claim, text};
-use crate::workflows::options::duration_of;
+use crate::workflows::options::{duration_of, format_iso_after, wait_of};
 use crate::workflows::workflow_store::{
-    MailDeliverOutcome, WaitOpened, detail_cut, format_iso, json_text, json_value,
+    MailDeliverOutcome, WaitOpened, detail_cut, json_text, json_value,
 };
 use crate::workflows::workflows::{SignalAddress, WrittenText};
 
@@ -29,9 +29,8 @@ async fn once(
 }
 
 /// When `duration` from now is over.
-fn after(run: &RunContext, duration: Duration) -> Result<String, Cause> {
-    let millis = i64::try_from(duration.as_millis()).unwrap_or(i64::MAX);
-    Ok(format_iso((run.clock)().saturating_add(millis))?)
+fn after(run: &RunContext, millis: f64) -> Result<String, Cause> {
+    format_iso_after((run.clock)(), millis).ok_or_else(|| Cause::die("Invalid time value"))
 }
 
 /// A sleep that survives a restart. `duration` is a `Duration.Input` as the file wrote it.
@@ -53,7 +52,7 @@ pub async fn sleep(run: &RunContext, name: &str, duration: &Value) -> Result<(),
     };
     once(run, &format!("sleep/{name}/open"), opened).await;
     run.instance
-        .clock_sleep(&format!("sleep/{name}"), length)
+        .clock_sleep(&format!("sleep/{name}"), wait_of(length))
         .await;
     let closed = {
         let (run, name) = (run.clone(), name.to_owned());
@@ -202,7 +201,9 @@ where
         };
         async move {
             let Mailbox { run, name, .. } = &mailbox;
-            let deadline = timeout.map(|timeout| after(run, timeout)).transpose()?;
+            let deadline = timeout
+                .map(|timeout| after(run, timeout.as_millis() as f64))
+                .transpose()?;
             let opened = WaitOpened { deadline, ..opened };
             run.store.step_started(&run.run_id, name, &kind).await?;
             run.store.wait_opened(&opened).await?;
