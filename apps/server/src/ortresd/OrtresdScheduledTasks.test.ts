@@ -46,7 +46,7 @@ const run = Effect.fn("run")(function* (ortresdOwns: boolean) {
         ...OrtresdInternalTestkit.tableDeferrals,
         "internal.scheduledTasks.activate": () =>
           ortresdOwns ? Effect.succeed(null) : Effect.die({ _tag: "OrtresdDefer" }),
-        "internal.scheduledTasks.delete": (input) =>
+        "internal.scheduledTasks.delete": (input: { readonly id: typeof id }) =>
           Effect.sync(() => {
             calls.push("delete in ortresd");
             return { id: input.id };
