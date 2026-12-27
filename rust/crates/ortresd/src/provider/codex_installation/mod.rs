@@ -27,6 +27,7 @@ use tokio::sync::watch;
 use super::managed_release::{VersionedRelease, select_managed_release};
 use super::model_manifest::{ModelManifestData, provider_compatibility};
 use super::provider_compatibility::CompatibilityAdvisory;
+use super::runtime_hold::{HeldRuntime, RuntimeHold};
 use crate::process_runner::ChildProcessSpawner;
 
 pub(crate) const DRIVER: &str = "codex";
@@ -428,6 +429,8 @@ pub struct CodexInstallationServices {
 pub struct CodexInstallationOptions {
     pub base_dir: PathBuf,
     pub release_asset: Option<Option<CodexReleaseAsset>>,
+    /// `None` only where no other process leases the runtime.
+    pub hold: Option<RuntimeHold>,
     pub validate: Option<ValidateCodex>,
     pub timeouts: InstallTimeouts,
 }
@@ -479,6 +482,7 @@ pub struct CodexInstallation {
     command_cache: Mutex<CommandResolutionCache>,
     pub(crate) timeouts: InstallTimeouts,
     local_cache: Mutex<HashMap<String, header::LocalCacheEntry>>,
+    hold: Option<RuntimeHold>,
 }
 
 /// Holds a Codex executable in use; dropping it releases the lease.
@@ -573,6 +577,7 @@ impl CodexInstallation {
                 "codex"
             },
             validate: options.validate,
+            hold: options.hold,
             services,
             asset,
             gate: tokio::sync::Mutex::new(()),
@@ -590,6 +595,14 @@ impl CodexInstallation {
     /// `state`.
     pub fn state(&self) -> ProviderInstallState {
         self.state.borrow().clone()
+    }
+
+    /// Node's hold, taken before the gate, which Node takes too before it leases.
+    pub(crate) async fn hold(&self) -> Option<HeldRuntime> {
+        match &self.hold {
+            Some(hold) => hold().await,
+            None => Some(HeldRuntime::unshared()),
+        }
     }
 
     /// `changes`: the current state, then each later one. A slow reader sees only the latest.
@@ -1081,6 +1094,7 @@ mod tests {
             },
         };
         let options = CodexInstallationOptions {
+            hold: None,
             base_dir: base_dir.path().to_owned(),
             release_asset: Some(Some(asset())),
             validate: None,

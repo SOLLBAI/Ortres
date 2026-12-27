@@ -863,3 +863,50 @@ it.effect.each(["update", "reinstall"] as const)(
       }
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect.each([true, false])(
+  "leaves startup installs and clean-up to ortresd when it owns installs: %s",
+  (ortresdOwnsInstalls) =>
+    Effect.gen(function* () {
+      const first = yield* makeHarness();
+      yield* first.installation.start;
+      yield* terminalState(first.installation);
+      const executable = yield* first.installation.resolve();
+      const root = first.installation.managedDirectory;
+      const oldDirectory = `${root}/0.156.0`;
+      yield* first.fs.rename(executable.managedVersionDirectory!, oldDirectory);
+      for (const name of ["codex-package.json", ".install-complete.json"]) {
+        const file = `${oldDirectory}/${name}`;
+        yield* first.fs.writeFileString(
+          file,
+          (yield* first.fs.readFileString(file)).replaceAll("0.156.1", "0.156.0"),
+        );
+      }
+      yield* first.fs.writeFileString(`${root}/active.json`, '{"version":"0.156.0"}');
+      const inactive = `${root}/0.155.0`;
+      const staging = `${root}/.install-stale`;
+      yield* first.fs.makeDirectory(inactive);
+      yield* first.fs.makeDirectory(staging);
+      // The test clock starts at the epoch, so the sweep needs a time past the stale age.
+      yield* TestClock.setTime(
+        (yield* first.fs.stat(staging)).mtime.pipe(Option.getOrThrow).getTime() + 48 * 60 * 60_000,
+      );
+      const restarted = yield* makeHarness({
+        baseDir: first.baseDir,
+        options: { ortresdOwnsInstalls },
+      });
+      const adopted = yield* restarted.installation.state;
+      expect(adopted.source).toBe("managed");
+      expect(yield* first.fs.exists(staging)).toBe(ortresdOwnsInstalls);
+      if (ortresdOwnsInstalls) {
+        expect(adopted.operationId).toBeNull();
+        expect(adopted.installedVersion).toBe("0.156.0");
+        expect(yield* first.fs.exists(inactive)).toBe(true);
+        expect(restarted.downloads()).toBe(0);
+      } else {
+        yield* terminalState(restarted.installation);
+        expect(restarted.downloads()).toBe(1);
+        expect(yield* first.fs.exists(inactive)).toBe(false);
+      }
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
