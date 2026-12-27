@@ -17,10 +17,8 @@ use ortres_store::shell_thread_rows::ShellRowOptions;
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::{Value, json};
 
-use super::managed_project_folders::ManagedProjectFolders;
-use super::project_service::{
-    ProjectBootstrapInput, ProjectService, ProjectServiceError, blocking,
-};
+use super::managed_project_folders::{ManagedProjectFolders, Projects};
+use super::project_service::{ProjectBootstrapInput, ProjectServiceError, blocking};
 use crate::worktrees_directory::dirname;
 
 #[cfg(test)]
@@ -94,13 +92,27 @@ pub struct PromotedScratchThread {
     pub project_id: String,
 }
 
+/// `ThreadManagementService.dispatch`, for the command that moves a thread.
+pub trait FolderAdoption: Send + Sync {
+    fn adopt_folder<'a>(&'a self, command: &'a Value) -> BoxFuture<'a, Result<(), WriteCause>>;
+}
+
+impl<T: ThreadDispatch> FolderAdoption for T {
+    fn adopt_folder<'a>(&'a self, command: &'a Value) -> BoxFuture<'a, Result<(), WriteCause>> {
+        Box::pin(async move {
+            let dispatched = ThreadDispatch::dispatch(self, command).await;
+            dispatched.map(drop).map_err(WriteCause::from)
+        })
+    }
+}
+
 pub struct ScratchThreadPromotion {
     pub managed_folders: Arc<ManagedProjectFolders>,
-    pub projects: Arc<ProjectService>,
+    pub projects: Arc<dyn Projects>,
     pub shells: Arc<dyn ThreadShells>,
     pub snapshots: Arc<dyn ShellSnapshotReads>,
     pub records: Arc<dyn ThreadRecordReads>,
-    pub threads: Arc<dyn ThreadDispatch>,
+    pub threads: Arc<dyn FolderAdoption>,
     pub tasks: Arc<dyn ThreadTaskMoves>,
 }
 
@@ -124,18 +136,14 @@ impl ScratchThreadPromotion {
             .await
             .map_err(fail("Could not read the thread."))?
             .ok_or_else(|| refused("Thread not found."))?;
-        let project = self
+        let project_root = self
             .projects
-            .get_by_id(text(&thread, "projectId"), false)
+            .root_of(text(&thread, "projectId"))
             .await
             .map_err(fail("Could not read the thread's project."))?;
         let folder = thread["worktreePath"]
             .as_str()
-            .or_else(|| {
-                project
-                    .as_ref()
-                    .map(|project| project.workspace_root.as_str())
-            })
+            .or(project_root.as_deref())
             .map(str::to_owned);
         let scratch_root = self.managed_folders.scratch_root().await;
         let is_scratch = self
@@ -143,9 +151,7 @@ impl ScratchThreadPromotion {
             .is_scratch_project(text(&thread, "projectId"))
             .await;
         // A thread already rooted at its folder is a partial earlier promotion; finish it.
-        let already_promoted = !is_scratch
-            && project
-                .is_some_and(|project| Some(project.workspace_root.as_str()) == folder.as_deref());
+        let already_promoted = !is_scratch && project_root.is_some() && project_root == folder;
         let only_own_folder = "Only a No project thread with its own folder can become a project.";
         let (Some(folder), Some(scratch_root)) = (folder, scratch_root) else {
             return Err(refused(only_own_folder));
@@ -222,14 +228,14 @@ impl ScratchThreadPromotion {
 }
 
 async fn move_into_project(
-    projects: Arc<ProjectService>,
+    projects: Arc<dyn Projects>,
     tasks: Arc<dyn ThreadTaskMoves>,
-    threads: Arc<dyn ThreadDispatch>,
+    threads: Arc<dyn FolderAdoption>,
     title: String,
     folder: String,
     move_set: IndexMap<String, Value>,
 ) -> Result<PromotedScratchThread, ScratchThreadPromotionError> {
-    let project_id = create_project(&projects, title, folder).await?;
+    let project_id = create_project(projects.as_ref(), title, folder).await?;
     let thread_ids: Vec<String> = move_set.keys().cloned().collect();
     tasks
         .move_thread_tasks(&thread_ids, &project_id)
@@ -244,7 +250,7 @@ async fn move_into_project(
         });
         let title = text(candidate, "title");
         threads
-            .dispatch(&command)
+            .adopt_folder(&command)
             .await
             .map_err(fail(format!("Could not move \"{title}\". Try again.")))?;
     }
@@ -254,12 +260,12 @@ async fn move_into_project(
 /// `createProject`. `bootstrap` returns the project that already owns the folder, so retries reuse
 /// it.
 async fn create_project(
-    projects: &ProjectService,
+    projects: &dyn Projects,
     title: String,
     workspace_root: String,
 ) -> Result<String, ScratchThreadPromotionError> {
     let id = random_uuid_v4();
-    let bootstrapped = projects.bootstrap(ProjectBootstrapInput {
+    let bootstrapped = projects.bootstrap_project(ProjectBootstrapInput {
         command_id: format!("scratch-promotion-project:{id}"),
         project_id: id,
         title,
@@ -267,7 +273,7 @@ async fn create_project(
         ..Default::default()
     });
     match bootstrapped.await {
-        Ok(bootstrapped) => Ok(bootstrapped.project.id),
+        Ok((project_id, _)) => Ok(project_id),
         // bootstrap reads before locking; racing creates return the winner in a conflict.
         Err(ProjectServiceError::Conflict(conflict)) => Ok(conflict.conflicting_project_id),
         Err(error) => Err(fail("Could not create the project.")(error)),

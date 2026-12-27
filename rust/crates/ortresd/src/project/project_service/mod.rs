@@ -39,6 +39,7 @@ use tokio::task::JoinSet;
 use super::project_enrichment_service::{ProjectEnrichment, ProjectEnrichmentService};
 use super::worktree_container::{IsWorktreeContainer, make_is_worktree_container};
 use crate::known_workspaces::is_within_root;
+use crate::node_dispatch::NodeRefusal;
 use crate::workspace::workspace_folders::{
     HostFolderFileSystem, PROJECT_TRACKED_FOLDERS_MAX, ProjectFolders, discover_folders,
     merge_project_folders, project_folders, same_project_folders,
@@ -270,6 +271,8 @@ pub enum ProjectServiceError {
     NotEmpty(ProjectNotEmptyError),
     Invalid(ProjectInvalidError),
     Operation(ProjectOperationError),
+    /// What Node's project service failed with, when it ran the command.
+    Node(NodeRefusal),
 }
 
 impl ProjectServiceError {
@@ -279,7 +282,7 @@ impl ProjectServiceError {
             Self::Conflict(_) => "ProjectConflictError",
             Self::NotEmpty(_) => "ProjectNotEmptyError",
             Self::Invalid(_) => "ProjectInvalidError",
-            Self::Operation(_) => "ProjectOperationError",
+            Self::Operation(_) | Self::Node(_) => "ProjectOperationError",
         }
     }
 
@@ -292,6 +295,7 @@ impl ProjectServiceError {
             ),
             Self::NotEmpty(error) => format!("Project {} is not empty.", error.project_id),
             Self::Invalid(error) => error.detail.clone(),
+            Self::Node(refusal) => refusal.message.clone(),
             Self::Operation(error) => format!(
                 "Project operation '{}' failed{}.",
                 error.operation.as_str(),
