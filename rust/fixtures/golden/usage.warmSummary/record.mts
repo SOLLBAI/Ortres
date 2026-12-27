@@ -28,7 +28,9 @@ const CursorUsageAccounts = await import("@ortres/provider-cursor/server/CursorU
 const { MuseUsageHome } = await import("@ortres/provider-muse/server");
 
 const scenario = JSON.parse(NodeFS.readFileSync(process.argv[2], "utf8"));
-const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ortres-usage-warm-"));
+const root = NodeFS.realpathSync(
+  NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ortres-usage-warm-")),
+);
 const at = (path: string) => NodePath.join(root, ...path.split("/"));
 for (const [path, content] of Object.entries(scenario.files)) {
   NodeFS.mkdirSync(NodePath.dirname(at(path)), { recursive: true });
