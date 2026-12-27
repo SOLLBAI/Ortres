@@ -79,18 +79,19 @@ impl ThreadSettlementServiceV2 {
             full_sweeps: make_drainable_worker({
                 let (settlement, fibers) = (Weak::clone(settlement), fibers.clone());
                 move |()| {
-                    let settlement = settlement.upgrade();
-                    // The worker outlives the scope until its last sweep lets go of the service.
-                    let sweep = fibers.enclose(async move {
-                        if let Some(settlement) = settlement {
-                            // Cleared at the start so events during this sweep can request one
-                            // follow-up.
-                            settlement.state().full_sweep_pending = false;
-                            settlement.run_sweep(None, None).await;
-                        }
-                    });
+                    let (settlement, fibers) = (settlement.upgrade(), fibers.clone());
                     async move {
-                        sweep.await;
+                        // The worker outlives the scope until its last sweep lets go of the
+                        // service.
+                        let sweep = async move {
+                            if let Some(settlement) = settlement {
+                                // Cleared at the start so events during this sweep can request one
+                                // follow-up.
+                                settlement.state().full_sweep_pending = false;
+                                settlement.run_sweep(None, None).await;
+                            }
+                        };
+                        fibers.enclose(sweep).await;
                         Ok(())
                     }
                 }

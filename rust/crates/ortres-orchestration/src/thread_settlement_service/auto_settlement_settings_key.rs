@@ -8,9 +8,7 @@ use ortres_shared::js_text::locale_compare;
 use ortres_shared::project_settings::resolve_project_settings;
 use ortres_shared::server_settings::ServerSettings;
 use ortres_store::payload_scalars::format_iso_millis;
-use ortres_store::thread_pull_requests::{
-    ChangeRequestHosts, thread_pull_requests_of, visible_thread_pull_requests,
-};
+use ortres_store::thread_pull_requests::{thread_pull_requests_of, visible_thread_pull_requests};
 use serde_json::{Map, Value, json};
 
 use super::full_sweeps::Settlement;
@@ -24,7 +22,9 @@ use crate::no_pull_request_rechecks::BranchActivity;
 use crate::orchestrator::helpers::{list, text};
 use crate::pull_request_sync_reactor::SummaryOptions;
 use crate::pull_request_sync_reactor::support::{Failure, caught, for_each, link_key_of};
-use crate::pull_request_sync_reactor::{QUIET_AFTER_MS, QUIET_SYNC_INTERVAL_MS};
+use crate::pull_request_sync_reactor::{
+    QUIET_AFTER_MS, QUIET_SYNC_INTERVAL_MS, SourceControlDefinitions,
+};
 
 const ON_MERGE: &str = "sidebarAutoSettleOnMerge";
 const AFTER_DAYS: &str = "sidebarAutoSettleAfterDays";
@@ -328,7 +328,7 @@ impl Settlement {
         Ok(())
     }
 
-    pub(super) fn hosts(&self) -> &dyn ChangeRequestHosts {
+    fn hosts(&self) -> &dyn SourceControlDefinitions {
         &*self.services.source_control
     }
 
