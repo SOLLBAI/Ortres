@@ -6,7 +6,7 @@
 //! A `read_*` function answers `None` for a payload Node refuses.
 
 use crate::project::project_service::ProjectServiceError;
-use ortres_orchestration::thread_management_inputs::ThreadDispatchError;
+use ortres_orchestration::thread_management_service::ThreadManagementFailure;
 use ortres_store::control_reads::{ControlReadError, ReadCause};
 use std::error::Error;
 
@@ -225,14 +225,12 @@ pub(crate) fn cause_defect(error: &(dyn Error + 'static)) -> Value {
     if let Some(error) = error.downcast_ref::<ProjectServiceError>() {
         return error.to_defect();
     }
-    if let Some(error) = error.downcast_ref::<ThreadDispatchError>() {
+    if let Some(error) = error.downcast_ref::<ThreadManagementFailure>() {
         return match error {
-            ThreadDispatchError::Orchestrator(error) => cause_defect(error),
-            // An empty tag is a defect, which Node names `Error`.
-            ThreadDispatchError::Management { tag, error } => {
-                let name = if tag.is_empty() { "Error" } else { tag };
-                named_defect(name, &**error)
-            }
+            ThreadManagementFailure::Orchestrator(error) => cause_defect(error),
+            ThreadManagementFailure::Management(error) => named_defect(error.tag(), error),
+            // Node names a defect `Error`.
+            ThreadManagementFailure::Defect(error) => named_defect("Error", &**error),
         };
     }
     let name = error
