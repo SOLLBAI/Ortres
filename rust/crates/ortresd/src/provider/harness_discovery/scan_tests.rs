@@ -150,12 +150,12 @@ fn scans_config_folders_path_programs_and_extensions() {
         std::fs::write(path, content).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     };
-    write(&bin.join("claude"), "#!/bin/sh\n");
-    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    write(&bin.join("cline"), "#!/bin/sh\n");
+    std::fs::create_dir_all(home.join(".cline")).unwrap();
     for version in ["1.0.0", "2.0.0"] {
-        let extension = extensions.join(format!("anthropic.claude-code-{version}"));
+        let extension = extensions.join(format!("saoudrizwan.claude-dev-{version}"));
         let manifest = serde_json::json!({
-            "publisher": "Anthropic", "name": "claude-code", "version": version
+            "publisher": "saoudrizwan", "name": "claude-dev", "version": version
         });
         write(&extension.join("package.json"), &manifest.to_string());
     }
@@ -165,13 +165,13 @@ fn scans_config_folders_path_programs_and_extensions() {
         "2026-01-01T00:00:00.000Z".to_owned(),
     );
 
-    let claude = scanned
+    let cline = scanned
         .harnesses
         .iter()
-        .find(|harness| harness.id == "claude")
+        .find(|harness| harness.id == "cline")
         .unwrap();
-    assert_eq!(claude.version.as_deref(), Some("2.0.0"));
-    let installs: Vec<_> = claude
+    assert_eq!(cline.version.as_deref(), Some("2.0.0"));
+    let installs: Vec<_> = cline
         .installs
         .iter()
         .map(|install| (install.kind.as_str(), install.path.clone()))
@@ -179,11 +179,11 @@ fn scans_config_folders_path_programs_and_extensions() {
     assert_eq!(
         installs,
         [
-            ("config-folder", text(&home.join(".claude"))),
-            ("cli", text(&bin.join("claude"))),
+            ("config-folder", text(&home.join(".cline"))),
+            ("cli", text(&bin.join("cline"))),
             (
                 "vscode-extension",
-                text(&extensions.join("anthropic.claude-code-2.0.0"))
+                text(&extensions.join("saoudrizwan.claude-dev-2.0.0"))
             ),
         ]
     );
@@ -256,4 +256,71 @@ async fn rate_limits_fresh_scans_while_keeping_the_ordinary_cache() {
     now.fetch_add(30_000, Counted::SeqCst);
     discovery.discover(ordinary).await;
     assert_eq!(scans.load(Counted::SeqCst), 3);
+}
+
+const TREE: &str =
+    include_str!("../../../../../fixtures/golden/server.discoverHarnesses/tree.json");
+const NODE_ANSWERS: &str =
+    include_str!("../../../../../fixtures/golden/server.discoverHarnesses/node.ndjson");
+
+/// The recorded answers with `root` for `<root>`. The clock's answer is left out.
+#[cfg(unix)]
+fn recorded(root: &str, name: &str) -> serde_json::Value {
+    let answers = NODE_ANSWERS.replace("<root>", root);
+    let answer = answers
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|line| line["name"] == name)
+        .unwrap();
+    let mut answer = answer["exit"]["ok"].clone();
+    answer.as_object_mut().unwrap().remove("scannedAt");
+    answer
+}
+
+/// The scan's answer for the recorded machine. Programs this one has in the two fixed system
+/// folders are left out: Node recorded without them.
+#[cfg(unix)]
+fn answer_at(root: &str) -> serde_json::Value {
+    let host = host(
+        "darwin",
+        &format!("{root}/home"),
+        &[("PATH", &format!("{root}/bin"))],
+    );
+    let mut answer = serde_json::to_value(scan_harnesses(&host, "time".to_owned())).unwrap();
+    answer.as_object_mut().unwrap().remove("scannedAt");
+    let harnesses = answer["harnesses"].as_array_mut().unwrap();
+    for harness in harnesses.iter_mut() {
+        let installs = harness["installs"].as_array_mut().unwrap();
+        installs.retain(|install| install["path"].as_str().unwrap().starts_with(root));
+    }
+    harnesses.retain(|harness| !harness["installs"].as_array().unwrap().is_empty());
+    answer
+}
+
+#[cfg(unix)]
+#[test]
+fn answers_as_node_did_in_the_recorded_cases() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().canonicalize().unwrap();
+    let text = root.to_str().unwrap();
+    assert_eq!(
+        answer_at(text),
+        recorded(text, "finds nothing on an empty machine")
+    );
+
+    let tree: serde_json::Map<String, serde_json::Value> = serde_json::from_str(TREE).unwrap();
+    for (file, contents) in &tree {
+        let (path, contents) = (root.join(file), contents.as_str().unwrap());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, contents).unwrap();
+        if contents.starts_with("#!") {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    assert_eq!(
+        answer_at(text),
+        recorded(text, "finds what is installed on a fresh scan")
+    );
 }

@@ -92,7 +92,7 @@ const BAD_PORTS: [u16; 83] = [
 ];
 
 /// Whether `fetch` would send a request for this URL.
-fn is_fetchable(url: &Url) -> bool {
+pub(crate) fn is_fetchable(url: &Url) -> bool {
     let bad_port = url.port().is_some_and(|port| BAD_PORTS.contains(&port));
     !bad_port && url.username().is_empty() && url.password().is_none()
 }

@@ -1,0 +1,17 @@
+{
+  "port": 18771,
+  "routes": {
+    "GET /v1/models": {
+      "status": 200,
+      "body": "{\"object\":\"list\",\"data\":[{\"id\":\"qwen3\",\"object\":\"model\",\"owned_by\":\"vllm\",\"max_model_len\":32768}]}"
+    },
+    "POST /v1/chat/completions": { "status": 400, "body": "{\"error\":\"messages required\"}" },
+    "GET /locked/v1/models": { "status": 401, "body": "{\"error\":\"api key required\"}" }
+  },
+  "lsof": "p1\nn*:18771\n",
+  "settings": {
+    "inferenceServers": {
+      "gpu": { "displayName": "GPU", "baseUrl": "http://localhost:18771/v1" }
+    }
+  }
+}
