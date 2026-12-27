@@ -1,0 +1,124 @@
+[
+  {
+    "name": "two-images",
+    "method": "assets.persistChatAttachments",
+    "payload": {
+      "threadId": "Thread: One",
+      "messageId": "message-1",
+      "attachments": [
+        {
+          "type": "image",
+          "name": "pixel.png",
+          "mimeType": "image/png",
+          "sizeBytes": 67,
+          "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgAAAAAgAB4iG8MwAAAABJRU5ErkJggg=="
+        },
+        {
+          "type": "image",
+          "name": "shot.JPG",
+          "mimeType": "Image/JPEG",
+          "sizeBytes": 17,
+          "dataUrl": "data:image/jpeg;base64,bm90IHJlYWxseSBhIGpwZWc=",
+          "id": "client-id_1"
+        }
+      ]
+    }
+  },
+  {
+    "name": "unknown-type-takes-the-name-extension",
+    "method": "assets.persistChatAttachments",
+    "payload": {
+      "threadId": "thread-2",
+      "messageId": "message-2",
+      "attachments": [
+        {
+          "type": "image",
+          "name": "diagram.svg",
+          "mimeType": "image/x-unknown",
+          "sizeBytes": 6,
+          "dataUrl": "data:image/x-unknown;base64,PHN2Zy8+"
+        },
+        {
+          "type": "image",
+          "name": "blob",
+          "mimeType": "image/x-unknown",
+          "sizeBytes": 3,
+          "dataUrl": "data:image/x-unknown;base64,AP/+"
+        }
+      ]
+    }
+  },
+  {
+    "name": "parameters-and-line-breaks",
+    "method": "assets.persistChatAttachments",
+    "payload": {
+      "threadId": "thread-3",
+      "messageId": "message-3",
+      "attachments": [
+        {
+          "type": "image",
+          "name": "a.gif",
+          "mimeType": "image/gif",
+          "sizeBytes": 11,
+          "dataUrl": "data:image/gif;charset=utf-8;base64,R0lG\r\nODlh LWRhdGE="
+        }
+      ]
+    }
+  },
+  {
+    "name": "no-attachments",
+    "method": "assets.persistChatAttachments",
+    "payload": { "threadId": "thread-4", "messageId": "message-4", "attachments": [] }
+  },
+  {
+    "name": "wrong-mime",
+    "method": "assets.persistChatAttachments",
+    "payload": {
+      "threadId": "thread-5",
+      "messageId": "message-5",
+      "attachments": [
+        {
+          "type": "image",
+          "name": "x.png",
+          "mimeType": "image/png",
+          "sizeBytes": 67,
+          "dataUrl": "data:image/gif;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgAAAAAgAB4iG8MwAAAABJRU5ErkJggg=="
+        }
+      ]
+    }
+  },
+  {
+    "name": "wrong-size",
+    "method": "assets.persistChatAttachments",
+    "payload": {
+      "threadId": "thread-6",
+      "messageId": "message-6",
+      "attachments": [
+        {
+          "type": "image",
+          "name": "x.png",
+          "mimeType": "image/png",
+          "sizeBytes": 3,
+          "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgAAAAAgAB4iG8MwAAAABJRU5ErkJggg=="
+        }
+      ]
+    }
+  },
+  {
+    "name": "thread-without-a-segment",
+    "method": "assets.persistChatAttachments",
+    "payload": {
+      "threadId": "***",
+      "messageId": "message-7",
+      "attachments": [
+        {
+          "type": "image",
+          "name": "x.png",
+          "mimeType": "image/png",
+          "sizeBytes": 67,
+          "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgAAAAAgAB4iG8MwAAAABJRU5ErkJggg=="
+        }
+      ]
+    }
+  }
+]
