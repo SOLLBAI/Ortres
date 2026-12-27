@@ -1093,6 +1093,28 @@ async fn claims_an_existing_branch_before_it_refreshes_it() {
     assert_eq!(result["isOnPullRequestHead"], true);
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn keeps_a_branch_that_appears_while_the_head_is_looked_at() {
+    let mut repo = Repo::new();
+    let (local, _, told) = existing_branch(&mut repo, "ahead");
+    repo.git(&["branch", "-D", "feature/pr-existing"]);
+    let appears = format!(
+        "case \"$*\" in *'fetch '*'refs/pull/88/head'*) git -C '{}' branch feature/pr-existing {local} 2>/dev/null;; esac",
+        repo.dir
+    );
+    let executable = wrapped_git(&mut repo, &appears);
+
+    let result = Manager::with(&repo, told, Inputs::default(), executable)
+        .run(&repo, 88, "worktree")
+        .await
+        .unwrap();
+
+    assert_eq!(repo.git(&["rev-parse", "feature/pr-existing"]), local);
+    assert_eq!(git(path_of(&result), &["rev-parse", "HEAD"]), local);
+    assert_eq!(result["isOnPullRequestHead"], false);
+}
+
 /// Unix: Git takes `file:` submodules only from the environment, which a script sets here.
 #[cfg(unix)]
 #[tokio::test]

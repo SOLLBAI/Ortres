@@ -60,7 +60,13 @@ const LEASE_LOST: &str = "The server's lock on this checkout was lost.";
 static WORKTREE_TURNS: LazyLock<Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>> =
     LazyLock::new(Mutex::default);
 
-async fn worktree_turn(key: String) -> tokio::sync::OwnedMutexGuard<()> {
+/// Longer than a slow checkout; a hook that hangs must not leave later requests silent.
+const TURN_LIMIT: Duration = Duration::from_secs(5 * 60);
+const STILL_PREPARING: &str =
+    "Another request is still preparing a worktree for this pull request. Try again.";
+
+/// `None`: the request ahead took longer than `TURN_LIMIT`.
+async fn worktree_turn(key: String) -> Option<tokio::sync::OwnedMutexGuard<()>> {
     let turn = {
         let mut turns = WORKTREE_TURNS
             .lock()
@@ -72,7 +78,9 @@ async fn worktree_turn(key: String) -> tokio::sync::OwnedMutexGuard<()> {
             turn
         })
     };
-    turn.lock_owned().await
+    tokio::time::timeout(TURN_LIMIT, turn.lock_owned())
+        .await
+        .ok()
 }
 
 static HEAD_SHA: LazyLock<Option<Regex>> =
@@ -998,9 +1006,17 @@ impl Request {
         let local_branches = self.local_branches().await.map_err(Fault::Git)?;
         self.local_branch = worktree_local_branch_name(&self.pull_request, &local_branches);
 
-        let existing = self.find_local_head_branch(root, false).await?;
+        let mut existing = self.find_local_head_branch(root, false).await?;
         self.still_wanted()?;
         self.ensure_project_file_readable(existing.as_ref()).await?;
+        if existing.is_none() {
+            // That fetched, and a branch made meanwhile must not be forced onto the head.
+            existing = self.find_local_head_branch(root, false).await?;
+            self.still_wanted()?;
+            if existing.is_some() {
+                self.ensure_project_file_readable(existing.as_ref()).await?;
+            }
+        }
         if let Some(prepared) = self.answer_for_checkout(existing.as_ref(), root).await? {
             return Ok(prepared);
         }
@@ -1111,7 +1127,10 @@ async fn prepare(
     let prepared = if request.input.local {
         request.local_checkout().await?
     } else {
-        let _turn = worktree_turn(format!("{root}\n{}", request.pull_request.number)).await;
+        let key = format!("{root}\n{}", request.pull_request.number);
+        let Some(_turn) = worktree_turn(key).await else {
+            return Err(Fault::Git(manager_error(OPERATION, &cwd, STILL_PREPARING)).into());
+        };
         request.worktree_checkout(&root).await?
     };
     let key = format!("branch.{}.t3-pull-request", prepared.branch);
