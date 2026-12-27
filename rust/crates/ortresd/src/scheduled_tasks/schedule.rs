@@ -1,17 +1,22 @@
 #![allow(dead_code)]
 
-use serde::{Deserialize, Serialize};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan, ZonedDateTime, civil};
+use ortres_shared::date_parse::date_parse;
+use ortres_shared::js_text::js_trim;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
 const MIN_SCHEDULED_TASK_INTERVAL_MS: i64 = 60_000;
 
 pub const MINUTE_MS: i64 = 60_000;
 pub const MISSED_FIXED_TIME_GRACE_MS: i64 = 10 * MINUTE_MS;
 
-/// Minimal `DateTime` for this module: epoch milliseconds in the calendar the schedule reads.
+/// `DateTime`: epoch milliseconds. The zone a fixed time is read in is passed alongside.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DateTime(pub i64);
 
-/// `ScheduledTaskSchedule` from `@ortres/contracts`.
+/// `ScheduledTaskSchedule` from `@ortres/contracts`. Field order is the order Node writes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ScheduledTaskSchedule {
@@ -29,217 +34,112 @@ pub enum ScheduledTaskSchedule {
         #[serde(rename = "runAt")]
         run_at: String,
     },
-    Webhook,
+    Webhook {
+        signature: Option<WebhookSignature>,
+        /// Absent and `null` differ in the stored JSON.
+        #[serde(
+            rename = "maxDeliveryAgeMinutes",
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        max_delivery_age_minutes: Option<Option<i64>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dedupe: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filters: Option<Vec<Value>>,
+    },
 }
 
-fn is_js_space(character: char) -> bool {
-    matches!(
-        character,
-        '\u{9}'..='\u{d}'
-            | '\u{20}'
-            | '\u{a0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200a}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202f}'
-            | '\u{205f}'
-            | '\u{3000}'
-            | '\u{feff}'
-    )
+/// `ScheduledTaskWebhookSignature`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebhookSignature {
+    pub header: String,
+    pub encoding: String,
+    pub prefix: String,
 }
 
-fn js_trim(value: &str) -> &str {
-    value.trim_matches(is_js_space)
-}
-
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let yoe = year.rem_euclid(400);
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-fn is_leap_year(year: i64) -> bool {
-    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-}
-
-fn days_in_month(year: i64, month: i64) -> i64 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if is_leap_year(year) => 29,
-        2 => 28,
-        _ => 0,
-    }
-}
-
-fn parse_number(bytes: &[u8], range: std::ops::Range<usize>) -> Option<i64> {
-    let slice = bytes.get(range)?;
-    if !slice.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    let mut value = 0i64;
-    for &byte in slice {
-        value = value * 10 + i64::from(byte - b'0');
-    }
-    Some(value)
-}
-
-/// JavaScript `Date.parse` for the ISO date-time forms schedules store (with `Z` or `±HH:MM`).
-fn parse_iso_millis(text: &str) -> Option<i64> {
-    let text = js_trim(text);
-    let bytes = text.as_bytes();
-    if bytes.len() < 19 {
-        return None;
-    }
-    if bytes.get(4) != Some(&b'-')
-        || bytes.get(7) != Some(&b'-')
-        || !matches!(bytes.get(10), Some(b'T') | Some(b't') | Some(b' '))
-        || bytes.get(13) != Some(&b':')
-        || bytes.get(16) != Some(&b':')
-    {
-        return None;
-    }
-    let year = parse_number(bytes, 0..4)?;
-    let month = parse_number(bytes, 5..7)?;
-    let day = parse_number(bytes, 8..10)?;
-    let hour = parse_number(bytes, 11..13)?;
-    let minute = parse_number(bytes, 14..16)?;
-    let second = parse_number(bytes, 17..19)?;
-    if !(1..=12).contains(&month)
-        || day < 1
-        || day > days_in_month(year, month)
-        || hour > 23
-        || minute > 59
-        || second > 59
-    {
-        return None;
-    }
-    let mut at = 19usize;
-    let mut fraction_ms = 0i64;
-    if bytes.get(at) == Some(&b'.') {
-        at += 1;
-        let start = at;
-        while bytes.get(at).is_some_and(u8::is_ascii_digit) {
-            at += 1;
-        }
-        if at == start {
-            return None;
-        }
-        let mut scale = 100i64;
-        for &byte in bytes.get(start..at)? {
-            if scale == 0 {
-                break;
-            }
-            fraction_ms += i64::from(byte - b'0') * scale;
-            scale /= 10;
-        }
-    }
-    let offset_minutes = match bytes.get(at) {
-        Some(b'Z') | Some(b'z') if at + 1 == bytes.len() => 0,
-        Some(sign @ (b'+' | b'-')) => {
-            let sign = if *sign == b'+' { 1 } else { -1 };
-            let offset_hour = parse_number(bytes, at + 1..at + 3)?;
-            let offset_minute = if bytes.get(at + 3) == Some(&b':') {
-                if at + 6 != bytes.len() {
-                    return None;
-                }
-                parse_number(bytes, at + 4..at + 6)?
-            } else if at + 5 == bytes.len() {
-                parse_number(bytes, at + 3..at + 5)?
-            } else {
-                return None;
-            };
-            if offset_hour > 23 || offset_minute > 59 {
-                return None;
-            }
-            sign * (offset_hour * 60 + offset_minute)
-        }
-        None if at == bytes.len() => 0,
-        _ => return None,
-    };
-    let days = days_from_civil(year, month, day);
-    Some(
-        days * 86_400_000 + hour * 3_600_000 + minute * 60_000 + second * 1_000 + fraction_ms
-            - offset_minutes * 60_000,
-    )
-}
-
-fn week_day_of_days(days: i64) -> i64 {
-    // 1970-01-01 was a Thursday (4), and 0 is Sunday like Effect's weekDay.
-    (days + 4).rem_euclid(7)
-}
-
-fn parse_time_parts(value: &str) -> Option<(i64, i64)> {
-    let trimmed = js_trim(value);
-    let bytes = trimmed.as_bytes();
-    let (hour, minute) = match bytes.len() {
-        4 if bytes.get(1) == Some(&b':') => {
-            (parse_number(bytes, 0..1)?, parse_number(bytes, 2..4)?)
-        }
-        5 if bytes.get(2) == Some(&b':') => {
-            (parse_number(bytes, 0..2)?, parse_number(bytes, 3..5)?)
-        }
-        _ => return None,
-    };
-    if hour > 23 || minute > 59 {
-        return None;
-    }
-    Some((hour, minute))
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Option<i64>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
 }
 
 pub fn parse_time_of_day(value: &str) -> Option<(i64, i64)> {
-    parse_time_parts(value)
+    let bytes = js_trim(value).as_bytes();
+    let digits = |part: &[u8]| {
+        part.iter().all(u8::is_ascii_digit).then(|| {
+            part.iter()
+                .fold(0, |all, byte| all * 10 + i64::from(byte - b'0'))
+        })
+    };
+    let (hour, rest) = match bytes {
+        [_, b':', ..] => bytes.split_at(1),
+        [_, _, b':', ..] => bytes.split_at(2),
+        _ => return None,
+    };
+    let minute = rest.get(1..).filter(|minute| minute.len() == 2)?;
+    let (hour, minute) = (digits(hour)?, digits(minute)?);
+    (hour <= 23 && minute <= 59).then_some((hour, minute))
 }
 
-/// Calendar parts of a `DateTime`, used for the fixed-time weekday/hour checks.
-fn parts(date: DateTime) -> (i64, i64, i64) {
-    let days = date.0.div_euclid(86_400_000);
-    let of_day = date.0.rem_euclid(86_400_000);
-    (
-        week_day_of_days(days),
-        of_day / 3_600_000,
-        of_day / 60_000 % 60,
-    )
+/// Effect's `compatible` disambiguation: a skipped wall time moves forward by the gap, a repeated
+/// one takes its first occurrence.
+fn instant(wall: civil::DateTime, zone: &TimeZone) -> Option<ZonedDateTime> {
+    zone.to_ambiguous_zoned_datetime(wall).compatible().ok()
 }
 
-pub fn next_scheduled_run_at(schedule: &ScheduledTaskSchedule, from: DateTime) -> Option<DateTime> {
+/// The next `time_of_day` after `from` on one of `weekdays`, at most a week ahead.
+fn next_fixed_time(
+    (hour, minute): (i64, i64),
+    weekdays: Option<&[i64]>,
+    from: DateTime,
+    zone: &TimeZone,
+) -> Option<DateTime> {
+    let from_wall = Timestamp::from_millisecond(from.0)
+        .ok()?
+        .to_zoned_datetime(zone.clone())
+        .datetime();
+    let time = civil::Time::new(i8::try_from(hour).ok()?, i8::try_from(minute).ok()?, 0, 0).ok()?;
+    for offset in 0..=7 {
+        // Two steps as in TypeScript: add the days, then set the clock on the day that gives.
+        let day = instant(from_wall.checked_add(offset.days()).ok()?, zone)?;
+        let candidate = instant(day.date().to_datetime(time), zone)?;
+        let millis = candidate.timestamp().as_millisecond();
+        if millis <= from.0 {
+            continue;
+        }
+        let week_day = i64::from(candidate.weekday().to_sunday_zero_offset());
+        if weekdays.is_some_and(|days| !days.contains(&week_day)) {
+            continue;
+        }
+        return Some(DateTime(millis));
+    }
+    None
+}
+
+pub fn next_scheduled_run_at(
+    schedule: &ScheduledTaskSchedule,
+    from: DateTime,
+    zone: &TimeZone,
+) -> Option<DateTime> {
     match schedule {
-        ScheduledTaskSchedule::Webhook => None,
+        ScheduledTaskSchedule::Webhook { .. } => None,
         ScheduledTaskSchedule::Once { run_at } => {
-            let run_at = parse_iso_millis(run_at)?;
+            let run_at = date_parse(run_at)?;
             (run_at > from.0).then_some(DateTime(run_at))
         }
         ScheduledTaskSchedule::Interval { every_ms } => Some(DateTime(
-            from.0 + (*every_ms).max(MIN_SCHEDULED_TASK_INTERVAL_MS),
+            from.0
+                .saturating_add((*every_ms).max(MIN_SCHEDULED_TASK_INTERVAL_MS)),
         )),
         ScheduledTaskSchedule::FixedTime {
             time_of_day,
             weekdays,
-        } => {
-            let (hour, minute) = parse_time_of_day(time_of_day)?;
-            let weekdays = weekdays.as_ref().filter(|days| !days.is_empty());
-            let from_day = from.0.div_euclid(86_400_000);
-            for offset in 0..=7 {
-                let candidate_day = from_day + offset;
-                let candidate =
-                    DateTime(candidate_day * 86_400_000 + hour * 3_600_000 + minute * 60_000);
-                if candidate.0 <= from.0 {
-                    continue;
-                }
-                if let Some(weekdays) = weekdays
-                    && !weekdays.contains(&week_day_of_days(candidate_day))
-                {
-                    continue;
-                }
-                return Some(candidate);
-            }
-            None
-        }
+        } => next_fixed_time(
+            parse_time_of_day(time_of_day)?,
+            weekdays.as_deref().filter(|days| !days.is_empty()),
+            from,
+            zone,
+        ),
     }
 }
 
@@ -258,7 +158,7 @@ pub fn weekday_key(weekdays: Option<&[i64]>) -> String {
 }
 
 fn same_parsed_instant(a: &str, b: &str) -> bool {
-    match (parse_iso_millis(a), parse_iso_millis(b)) {
+    match (date_parse(a), date_parse(b)) {
         (Some(a), Some(b)) => a == b,
         _ => false,
     }
@@ -269,7 +169,9 @@ pub fn is_same_schedule(a: &ScheduledTaskSchedule, b: &ScheduledTaskSchedule) ->
         ScheduledTaskSchedule::Interval { every_ms } => {
             matches!(b, ScheduledTaskSchedule::Interval { every_ms: other } if every_ms == other)
         }
-        ScheduledTaskSchedule::Webhook => matches!(b, ScheduledTaskSchedule::Webhook),
+        ScheduledTaskSchedule::Webhook { .. } => {
+            matches!(b, ScheduledTaskSchedule::Webhook { .. })
+        }
         ScheduledTaskSchedule::Once { run_at } => {
             matches!(b, ScheduledTaskSchedule::Once { run_at: other } if same_parsed_instant(run_at, other))
         }
@@ -315,23 +217,61 @@ mod tests {
 
     use super::*;
 
-    fn millis(year: i64, month: i64, day: i64, hour: i64, minute: i64) -> DateTime {
-        let days = days_from_civil(year, month, day);
-        DateTime(days * 86_400_000 + hour * 3_600_000 + minute * 60_000)
-    }
-
     #[test]
     fn skips_to_the_next_matching_fixed_time_weekday() {
         let schedule = ScheduledTaskSchedule::FixedTime {
             time_of_day: "09:00".to_owned(),
             weekdays: Some(vec![1, 2, 3, 4, 5]),
         };
-        let from = millis(2026, 7, 3, 10, 0);
-        let next = next_scheduled_run_at(&schedule, from);
-        let (week_day, hour, minute) = next.map(parts).unwrap_or((7, 0, 0));
-        assert_eq!(week_day, 1);
-        assert_eq!(hour, 9);
-        assert_eq!(minute, 0);
+        let zone = TimeZone::get("America/Los_Angeles").expect("zone");
+        let from = DateTime(date_parse("2026-07-03T10:00:00-07:00").expect("instant"));
+        let next = next_scheduled_run_at(&schedule, from, &zone).expect("next run");
+        assert_eq!(
+            Some(next.0),
+            date_parse("2026-07-06T09:00:00-07:00"),
+            "Monday at nine"
+        );
+    }
+
+    // Node's `nextScheduledRunAt` in the same zone gives these instants.
+    #[test]
+    fn follows_the_wall_clock_across_daylight_saving() {
+        let zone = TimeZone::get("America/Los_Angeles").expect("zone");
+        for (time_of_day, from, expected) in [
+            // The hour that does not exist moves forward by the gap.
+            (
+                "02:30",
+                "2026-03-08T00:00:00-08:00",
+                "2026-03-08T03:30:00-07:00",
+            ),
+            // The hour that happens twice runs once, the first time.
+            (
+                "01:30",
+                "2026-11-01T00:00:00-07:00",
+                "2026-11-01T01:30:00-07:00",
+            ),
+            (
+                "01:30",
+                "2026-11-01T01:30:00-07:00",
+                "2026-11-02T01:30:00-08:00",
+            ),
+            (
+                "09:00",
+                "2026-10-31T09:00:00-07:00",
+                "2026-11-01T09:00:00-08:00",
+            ),
+        ] {
+            let schedule = ScheduledTaskSchedule::FixedTime {
+                time_of_day: time_of_day.to_owned(),
+                weekdays: None,
+            };
+            let from = DateTime(date_parse(from).expect("from"));
+            assert_eq!(
+                next_scheduled_run_at(&schedule, from, &zone).map(|next| next.0),
+                date_parse(expected),
+                "{time_of_day}"
+            );
+        }
     }
 
     #[test]
