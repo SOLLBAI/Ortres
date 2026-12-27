@@ -397,7 +397,8 @@ pub(crate) fn project_context_handoff(handoff: &Value) -> Option<Value> {
 }
 
 /// `TEAM_COORDINATION_TOOL.test(name)`:
-/// `/(?:^|\.|__|_)team_(?:queue_(?:add|edit|remove|send|move)|handoff|send|cancel|task_return)$/i`.
+/// `/(?:^|\.|__|_)team_(?:queue_(?:add|edit|remove|send|move)|rule_(?:add|update|remove)|handoff|`
+/// `send|cancel|task_(?:return|status))$/i`.
 fn is_team_coordination_tool(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     [
@@ -406,6 +407,9 @@ fn is_team_coordination_tool(name: &str) -> bool {
         "team_queue_remove",
         "team_queue_send",
         "team_queue_move",
+        "team_rule_add",
+        "team_rule_update",
+        "team_rule_remove",
         "team_handoff",
         "team_send",
         "team_cancel",
@@ -1191,10 +1195,19 @@ mod tests {
             "mcp__t3-code__team_send",
             "t3-code_team_task_return",
             "t3-code_team_task_status",
+            "t3-code_team_rule_add",
+            "t3-code.team_rule_update",
+            "mcp__t3-code__team_rule_remove",
         ] {
             assert!(is_team_coordination_tool(name), "{name}");
         }
-        for name in ["myteam_cancel", "team_queue_add2", "team_queue", ""] {
+        for name in [
+            "myteam_cancel",
+            "team_queue_add2",
+            "team_queue",
+            "team_rule_read",
+            "",
+        ] {
             assert!(!is_team_coordination_tool(name), "{name}");
         }
     }

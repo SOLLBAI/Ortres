@@ -1,4 +1,4 @@
-import { teamMessageRef } from "@ortres/shared/teamWork";
+import { cardWork, teamMemberModelKey, teamMessageRef } from "@ortres/shared/teamWork";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -24,6 +24,7 @@ import {
   workspaceMessageText,
 } from "./groupChat";
 import { MANAGER_DEFAULTS, managerSettings } from "./managerPackage";
+import { failureKey, noReportFailure } from "./stoppedRecovery";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceEdge, WorkspaceGroup } from "./types";
 
 const AT = "2026-01-01T10:00:00.000Z";
@@ -1078,6 +1079,70 @@ describe("the team's state in a wake (#775)", () => {
     );
     expect(lines).toContain("Paused by the user (do not hand them work): @paused.");
     expect(lines).not.toContain("@busy");
+  });
+
+  it("writes no wake about replies that counts as work on a card it names", () => {
+    const work = (status: string, extra = {}) => ({
+      id: status,
+      agentId: "dev",
+      title: "Fix login",
+      status,
+      assignedBy: "lead",
+      ...extra,
+    });
+    const waiting = work("queued", { agentId: "lead", queue: { groupId: "team", key: "k" } });
+    const wake = (tasks: ReadonlyArray<object>, reply: object = {}) =>
+      inboxTurn(
+        {
+          agents: [
+            {
+              id: "lead",
+              name: "Lead",
+              groupId: "team",
+              pendingReplies: [{ text: "x", ...reply }],
+            },
+            { id: "dev", name: "Dev", groupId: "team" },
+          ],
+          tasks,
+          groupRequests: [],
+        } as never,
+        "lead",
+        "team",
+      )?.text;
+    const failed = { title: "Fix login", assignedBy: "lead" };
+    const texts = [
+      wake([work("running")]),
+      wake([work("completed"), waiting]),
+      wake([work("completed")]),
+      wake([], { fromName: "Dev", mention: { report: true } }),
+      wake([], { fromName: "Dev", mention: {} }),
+    ];
+    expect(new Set(texts).size).toBe(texts.length);
+    expect(texts.map((title) => cardWork([failed, { title: title ?? "" }]))).toEqual(
+      texts.map(() => [failed]),
+    );
+  });
+
+  it("says of a member that wrote nothing what the turn about its card said", () => {
+    const dev = { id: "dev", name: "Dev", groupId: "team", status: "failed" };
+    const model = { providerInstanceId: "kilo", model: "kilo" };
+    const state = {
+      agents: [{ ...dev, ...model }],
+      groupRequests: [
+        {
+          id: "r1",
+          agentId: "dev",
+          status: "failed",
+          createdAt: AT,
+          failedOn: teamMemberModelKey(model),
+          lastFailure: failureKey(noReportFailure("Dev")),
+        },
+      ],
+      tasks: [],
+    } as unknown as Pick<AgentsWorkspaceState, "agents" | "groupRequests" | "tasks">;
+    const lines = teamStatusLines(state, "team", "lead").join("\n");
+    expect(lines).toContain("until you hand them work with team_send: @Dev.");
+    expect(lines).not.toContain("changes their model");
   });
 });
 

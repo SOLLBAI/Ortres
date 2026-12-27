@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { settleGroupRequest, startGroupRequest } from "./groupChat";
 import { boardCards, withTaskCards } from "./taskCards";
+import { boardTasks } from "./teamTaskBoard";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceTask } from "./types";
 
 const AT = "2026-01-01T10:00:00.000Z";
@@ -171,6 +172,60 @@ describe("the board follows the team chat", () => {
       [2, "needs-you", undefined],
       [3, "working", undefined],
     ]);
+  });
+
+  // Turns nobody handed out, as saved teams have them: each carries the number of a real card.
+  const TAKE_OVER = "[@a stopped before finishing: it ended its turn without writing anything]";
+  const REPLIES = "[New replies to you; nobody is working, and cards still wait in To do]";
+  const fixLogin = task("fix", "a", { title: "Fix login", card: 2, assignedBy: "lead" });
+  const turn = (title: string, status: WorkspaceTask["status"]) =>
+    task("turn", "lead", { title, card: 2, status });
+  const failed = { ...fixLogin, status: "failed" as const };
+  const working = { ...fixLogin, status: "running" as const };
+
+  it.each([
+    ["failed card, take-over running", [failed, turn(TAKE_OVER, "running")], "needs-you"],
+    ["failed card, take-over ended", [failed, turn(TAKE_OVER, "completed")], "needs-you"],
+    ["running card, manager's turn before it", [turn(REPLIES, "completed"), working], "working"],
+    ["running card, manager's turn after it", [working, turn(REPLIES, "completed")], "working"],
+    [
+      "finished card, manager's turn running",
+      [{ ...fixLogin, status: "completed" as const }, turn(REPLIES, "running")],
+      "done",
+    ],
+  ] as const)("leaves a card to the work handed out for it: %s", (_name, tasks, stage) => {
+    const card = boardCards(board(tasks), "team").get(2);
+    expect(card).toMatchObject({ stage, title: "Fix login", task: { id: "fix" } });
+    expect(boardTasks(tasks).map((shown) => shown.id)).toEqual(["fix"]);
+  });
+
+  it.each([
+    ["running", "working"],
+    ["completed", "done"],
+  ] as const)("moves a failed card for the member the user gave it to: %s", (status, stage) => {
+    const asked = task("asked", "b", { title: "@b finish card #2", card: 2, status });
+    const told = turn(TAKE_OVER, "completed");
+    expect(boardCards(board([failed, told, asked]), "team").get(2)?.stage).toBe(stage);
+  });
+
+  it("keeps a card Done that was taken back once and then finished by someone else", () => {
+    const finished = { ...fixLogin, id: "todo", agentId: "b", status: "completed" as const };
+    const before = { ...fixLogin, status: "completed" as const, returned: true };
+    expect(boardCards(board([finished, before]), "team").get(2)?.stage).toBe("done");
+  });
+
+  it("calls a card handed out from To do by its own words, not the hand-off's", () => {
+    const title = "card #2: Fix login\n\nStart now, the release waits.";
+    const handed = { ...working, title, cardText: "Fix login" };
+    expect(boardCards(board([handed]), "team").get(2)?.title).toBe("Fix login");
+  });
+
+  it("moves a card for the manager when the card is handed to it", () => {
+    const doing = task("doing", "lead", { card: 2, status: "running", assignedBy: "a" });
+    expect(boardCards(board([failed, doing]), "team").get(2)?.stage).toBe("working");
+    expect(
+      boardCards(board([failed, { ...doing, status: "completed" }]), "team").get(2)?.stage,
+    ).toBe("done");
   });
 
   it("puts a shared brief where its least finished child is", () => {

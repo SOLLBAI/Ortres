@@ -29,11 +29,11 @@ const MAX_DETAIL_STRING_BYTES = 32_768;
 const MAX_DYNAMIC_VALUE_BYTES = 16_384;
 const MAX_ON_DEMAND_BYTES = 256 * 1024;
 /**
- * Team tools whose input the browser acts on (hand-offs, messages, queue changes, cancels). Harnesses name
- * them "t3-code.team_queue_add", "mcp__t3-code__team_queue_add" or "t3-code_team_queue_add".
+ * Team tools whose input the browser acts on (hand-offs, messages, queue and rule changes, cancels).
+ * Harnesses name them "t3-code.team_queue_add", "mcp__t3-code__team_queue_add" or "t3-code_team_queue_add".
  */
 const TEAM_COORDINATION_TOOL =
-  /(?:^|\.|__|_)team_(?:queue_(?:add|edit|remove|send|move)|handoff|send|cancel|task_(?:return|status))$/i;
+  /(?:^|\.|__|_)team_(?:queue_(?:add|edit|remove|send|move)|rule_(?:add|update|remove)|handoff|send|cancel|task_(?:return|status))$/i;
 const TRUNCATION_MARKER = "\n… output truncated for transport";
 const TRUNCATION_MARKER_BYTES = Buffer.byteLength(TRUNCATION_MARKER, "utf8");
 
