@@ -182,6 +182,8 @@ mod keybinding_when;
 mod keybindings_config;
 mod legacy_server_owner;
 mod lenient_json;
+#[path = "git/link_created_pull_request.rs"]
+mod link_created_pull_request;
 mod linked_threads;
 mod list_delta;
 mod list_entries;

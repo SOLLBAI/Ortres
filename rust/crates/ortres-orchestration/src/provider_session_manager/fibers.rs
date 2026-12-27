@@ -11,7 +11,7 @@ use tokio::task::{AbortHandle, JoinSet};
 
 /// `Fiber.Fiber<void>`.
 #[derive(Debug, Clone)]
-pub(super) struct Fiber {
+pub(crate) struct Fiber {
     /// `None` when the scope was closed before the fork.
     abort: Option<AbortHandle>,
     /// Its sender lives in the fiber.
@@ -47,15 +47,15 @@ impl Fiber {
 /// A scope whose only finalizers are its fibers: `layerScope`, and the `FiberSet` of release
 /// retries.
 #[derive(Debug)]
-pub(super) struct FiberScope(Mutex<Option<JoinSet<()>>>);
+pub(crate) struct FiberScope(Mutex<Option<JoinSet<()>>>);
 
 impl FiberScope {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(Mutex::new(Some(JoinSet::new())))
     }
 
     /// `Effect.forkIn(scope)`. A closed scope runs nothing.
-    pub(super) fn fork(&self, work: impl Future<Output = ()> + Send + 'static) -> Fiber {
+    pub(crate) fn fork(&self, work: impl Future<Output = ()> + Send + 'static) -> Fiber {
         let (alive, ended) = watch::channel(());
         let mut scope = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let abort = scope.as_mut().map(|fibers| {

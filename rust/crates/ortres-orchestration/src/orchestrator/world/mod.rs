@@ -48,7 +48,7 @@ use ortres_provider::provider_core::server_provider_continuation_requests::{
     self, ProviderContinuationRequest, ProviderContinuationRequests,
 };
 
-mod clock;
+pub(crate) mod clock;
 pub mod commands;
 mod provider_events;
 mod recorded_service;
