@@ -268,18 +268,35 @@ pub struct ProviderAdapterV2McpSignInStartInput {
     pub server: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderAdapterV2McpSignInStartResult {
     pub authorization_url: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// The URL carries the sign-in's `state`, so it stays out.
+impl std::fmt::Debug for ProviderAdapterV2McpSignInStartResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProviderAdapterV2McpSignInStartResult")
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderAdapterV2McpSignInCompleteInput {
     pub provider_thread: OrchestrationV2ProviderThread,
     pub server: String,
     pub callback_url: String,
+}
+
+/// The URL carries the authorization code, so it stays out.
+impl std::fmt::Debug for ProviderAdapterV2McpSignInCompleteInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProviderAdapterV2McpSignInCompleteInput")
+            .field("server", &self.server)
+            .finish_non_exhaustive()
+    }
 }
 
 pub trait ProviderAdapterV2McpSignIn: Send + Sync {

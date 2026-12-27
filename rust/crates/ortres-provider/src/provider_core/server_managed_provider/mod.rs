@@ -344,7 +344,8 @@ struct Shared<Settings> {
     refresh_semaphore: tokio::sync::Mutex<()>,
     /// The claim of the usage refresh waiting for the semaphore, and the last claim made.
     usage_refresh_queued: Mutex<(Option<u64>, u64)>,
-    changes: Mutex<Vec<mpsc::UnboundedSender<ServerProvider>>>,
+    /// `None` once the provider is closed.
+    changes: Mutex<Option<Vec<mpsc::UnboundedSender<ServerProvider>>>>,
     state: Mutex<ProviderSnapshotState>,
     settings: Mutex<Settings>,
     recheck_pending: Mutex<bool>,
@@ -398,7 +399,9 @@ impl<Settings: Clone + Send + Sync + 'static> Shared<Settings> {
     }
 
     fn publish(&self, snapshot: &ServerProvider) {
-        lock(&self.changes).retain(|subscriber| subscriber.send(snapshot.clone()).is_ok());
+        if let Some(subscribers) = lock(&self.changes).as_mut() {
+            subscribers.retain(|subscriber| subscriber.send(snapshot.clone()).is_ok());
+        }
     }
 
     fn publish_enriched_snapshot(&self, generation: u64, mut next: ServerProvider) {
@@ -456,6 +459,9 @@ impl<Settings: Clone + Send + Sync + 'static> Shared<Settings> {
             }),
         }));
         *lock(&self.enrichment_abort) = Some(task.abort_handle());
+        if lock(&self.changes).is_none() {
+            task.abort();
+        }
         *enrichment = Some(task);
     }
 
@@ -819,15 +825,35 @@ pub struct MadeManagedServerProvider<Settings> {
     tasks: Vec<AbortHandle>,
 }
 
-impl<Settings> Drop for MadeManagedServerProvider<Settings> {
-    fn drop(&mut self) {
+impl<Settings> MadeManagedServerProvider<Settings> {
+    /// Ends the background work and every change stream, as closing the scope of
+    /// `makeManagedServerProvider` does. Someone may still hold the provider then.
+    pub fn close(&self) {
         for task in &self.tasks {
             task.abort();
         }
+        *lock(&self.shared.changes) = None;
         if let Some(enrichment) = lock(&self.shared.enrichment_abort).take() {
             enrichment.abort();
         }
-        lock(&self.shared.changes).clear();
+    }
+
+    /// `stream_changes`, which does not keep the provider alive.
+    pub fn changes(&self) -> BoxStream<'static, ServerProvider> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        if let Some(subscribers) = lock(&self.shared.changes).as_mut() {
+            subscribers.push(sender);
+        }
+        futures::stream::unfold(receiver, |mut receiver| async move {
+            receiver.recv().await.map(|snapshot| (snapshot, receiver))
+        })
+        .boxed()
+    }
+}
+
+impl<Settings> Drop for MadeManagedServerProvider<Settings> {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
@@ -871,12 +897,7 @@ impl<Settings: Clone + Send + Sync + 'static> ManagedServerProvider
 
     /// Carries every snapshot published after this call.
     fn stream_changes(&self) -> BoxStream<'_, ServerProvider> {
-        let (sender, receiver) = mpsc::unbounded_channel();
-        lock(&self.shared.changes).push(sender);
-        futures::stream::unfold(receiver, |mut receiver| async move {
-            receiver.recv().await.map(|snapshot| (snapshot, receiver))
-        })
-        .boxed()
+        self.changes()
     }
 
     async fn apply_usage_limits(&self, update: ProviderUsageLimitsReport) {
@@ -910,7 +931,7 @@ pub async fn make_managed_server_provider<Settings: Clone + Send + Sync + 'stati
         log_error: host.log_error,
         refresh_semaphore: tokio::sync::Mutex::new(()),
         usage_refresh_queued: Mutex::new((None, 0)),
-        changes: Mutex::default(),
+        changes: Mutex::new(Some(Vec::new())),
         state: Mutex::new(ProviderSnapshotState {
             snapshot: initial_snapshot,
             enrichment_generation: 0,
@@ -1540,6 +1561,29 @@ mod tests {
         );
         assert_eq!(wire(&changes.next().await.unwrap()), wire(&enriched_second));
         assert_eq!(wire(&provider.get_snapshot().await), wire(&enriched_second));
+    }
+
+    #[tokio::test]
+    async fn ends_its_work_and_its_changes_once_closed_while_someone_still_holds_it() {
+        let (started, mut enriching) = mpsc::unbounded_channel();
+        let (mut input, calls) = input(always(refreshed()));
+        input.enrich_snapshot = Some(Arc::new(move |_| {
+            let held = Gate::new();
+            let _ = started.send(Arc::downgrade(&held.0));
+            async move { held.wait().await }.boxed()
+        }));
+        let provider = make(input).await;
+        let mut changes = provider.stream_changes();
+        changes.next().await.unwrap();
+        let held = enriching.recv().await.unwrap();
+        provider.close();
+        assert!(changes.next().await.is_none());
+        assert!(provider.stream_changes().next().await.is_none());
+        while held.upgrade().is_some() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(wire(&provider.get_snapshot().await), wire(&refreshed()));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
