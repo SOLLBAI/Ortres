@@ -256,5 +256,5 @@ async fn the_status_is_left_alone_where_the_caller_makes_or_removes_the_worktree
     };
     let left = remove_worktree(&vcs, &world.service, &removal, permitted()).await;
     assert_eq!(left, Ok(false));
-    assert_eq!(vcs.status_caches().default_branch("common"), main);
+    assert_eq!(vcs.status_caches().default_branch("common"), Some(main));
 }
