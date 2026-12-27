@@ -49,6 +49,11 @@ impl WritableDatabase {
         Ok(WritableDatabase { connection })
     }
 
+    /// For a service of the writer's own process that runs its transactions itself.
+    pub fn into_connection(self) -> Connection {
+        self.connection
+    }
+
     /// A transaction that takes the write lock at once, waiting out Node's, so nothing read
     /// in it can be overtaken before it commits. Dropped without `commit`, it rolls back.
     pub fn begin_immediate(&mut self) -> rusqlite::Result<Transaction<'_>> {

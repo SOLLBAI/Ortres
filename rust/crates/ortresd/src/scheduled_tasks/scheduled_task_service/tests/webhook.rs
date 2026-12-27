@@ -3,6 +3,8 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use futures::FutureExt;
+use futures::future::BoxFuture;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
@@ -197,11 +199,18 @@ async fn service_with(
 struct WordedSecrets(Arc<FakeSecrets>);
 
 impl ScheduledTaskSecrets for WordedSecrets {
-    fn consume(&self, reference: &str, project_id: &str) -> Result<String, String> {
-        self.0.consume(reference, project_id).map_err(|_| {
-            "That secretRef was already used or does not exist. Ask the user again with request_secret."
-                .to_owned()
-        })
+    fn consume<'a>(
+        &'a self,
+        reference: &'a str,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        async move {
+            self.0.consume(reference, project_id).await.map_err(|_| {
+                "That secretRef was already used or does not exist. Ask the user again with request_secret."
+                    .to_owned()
+            })
+        }
+        .boxed()
     }
 }
 

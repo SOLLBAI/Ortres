@@ -1,6 +1,5 @@
 //! `projects.ensureScratch`, `projects.createNew` and `projects.createFromThread` while Node runs
 //! orchestration: folders and Git here, the rows read here, and every command dispatched by Node.
-
 #![allow(clippy::result_large_err)]
 
 use std::path::Path;
@@ -39,6 +38,7 @@ use crate::git_execute::{GitFailure, GitResult, GitRun, execute_git};
 use crate::methods::{HandBack, hand_back_because};
 use crate::node_calls::NodeCalls;
 use crate::node_dispatch::{NodeRefusal, dispatch, ready};
+use crate::scheduled_tasks::host::SCHEDULED_TASKS;
 use crate::vcs_driver_registry::VcsDriverRegistry;
 use crate::vcs_project_config::VcsProjectConfigResolveInput;
 
@@ -308,6 +308,18 @@ impl ThreadTaskMoves for NodeThreads {
         project_id: &'a str,
     ) -> BoxFuture<'a, Result<(), WriteCause>> {
         Box::pin(async move {
+            // Once ortresd writes these tables, asking Node would only send the move back here.
+            if let Some(hosted) = SCHEDULED_TASKS.get() {
+                let (ids, project) = (thread_ids.to_vec(), project_id.to_owned());
+                let moved = hosted
+                    .run(async move |tasks| tasks.move_thread_tasks(&ids, &project).await)
+                    .await;
+                return match moved {
+                    Ok(Ok(())) => Ok(()),
+                    Ok(Err(error)) => Err(WriteCause::from(error.message)),
+                    Err(_) => Err(WriteCause::from("Could not move the thread's tasks.")),
+                };
+            }
             let input = json!({ "threadIds": thread_ids, "projectId": project_id });
             let moved = dispatch(&self.node, "moveThreadTasks", input).await;
             moved.map(drop).map_err(WriteCause::from)

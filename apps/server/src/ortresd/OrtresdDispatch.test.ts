@@ -3,9 +3,13 @@ import { ProjectId } from "@ortres/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+
+import fixture from "../../../../rust/fixtures/scheduled_dispatch.json" with { type: "json" };
 
 import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -33,6 +37,7 @@ const services = Layer.mergeAll(
   Layer.mock(CloudManagedEndpointRuntime.CloudManagedEndpointRuntime)({
     inspectConnector: Effect.succeed(null),
   }),
+  Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
 );
 
 describe("OrtresdDispatch", () => {
@@ -58,4 +63,16 @@ describe("OrtresdDispatch", () => {
       }
     }).pipe(Effect.provide(Layer.merge(OrtresdDispatch.layer, services))),
   );
+});
+
+const strict = { onExcessProperty: "error" } as const;
+const decodeLaunch = Schema.decodeUnknownSync(OrtresdDispatch.ScheduledLaunch);
+const decodeSend = Schema.decodeUnknownSync(OrtresdDispatch.ScheduledSend);
+
+/** The payloads `ortresd`'s scheduler sends, which host_tests.rs asserts it sends. */
+it("decodes the launch and the send ortresd sends for a due task", () => {
+  const launch = decodeLaunch(fixture.launch, strict);
+  const send = decodeSend(fixture.send, strict);
+  assert.equal(launch.initialMessage.scheduledTaskId, "scheduled-task:one");
+  assert.equal(send.threadId, "t");
 });

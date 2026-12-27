@@ -1,3 +1,4 @@
+pub mod host;
 pub mod schedule;
 pub mod scheduled_task_service;
 pub mod webhook_dedupe;

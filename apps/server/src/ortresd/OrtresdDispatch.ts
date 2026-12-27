@@ -1,10 +1,19 @@
 import {
   CommandId,
   GuestShareId,
+  MessageId,
+  ModelSelection,
+  OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
   ProjectId,
   ProjectIconOverride,
+  ProviderInteractionMode,
+  RuntimeMode,
+  ScheduledTask,
+  ScheduledTaskId,
   ThreadId,
 } from "@ortres/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,6 +21,7 @@ import * as Schema from "effect/Schema";
 
 import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -23,7 +33,39 @@ const Project = {
   workspaceRoot: Schema.String,
 };
 
+/** What a due scheduled task launches: the fields `runTask` sets. */
+export const ScheduledLaunch = Schema.Struct({
+  commandId: CommandId,
+  projectId: ProjectId,
+  title: Schema.String,
+  modelSelection: ModelSelection,
+  runtimeMode: RuntimeMode,
+  interactionMode: ProviderInteractionMode,
+  workspaceStrategy: ScheduledTask.fields.workspaceStrategy,
+  initialMessage: Schema.Struct({
+    messageId: MessageId,
+    scheduledTaskId: ScheduledTaskId,
+    text: Schema.String,
+  }),
+  createdBy: OrchestrationV2Actor,
+  creationSource: OrchestrationV2CreationSource,
+});
+/** What it sends to the thread it is bound to. */
+export const ScheduledSend = Schema.Struct({
+  projectId: ProjectId,
+  commandId: CommandId,
+  threadId: ThreadId,
+  messageId: MessageId,
+  scheduledTaskId: ScheduledTaskId,
+  text: Schema.String,
+  freshContext: Schema.optionalKey(Schema.Boolean),
+  createdBy: OrchestrationV2Actor,
+  creationSource: OrchestrationV2CreationSource,
+});
+
 const Request = Schema.Union([
+  Schema.Struct({ op: Schema.Literal("scheduledTaskLaunch"), input: ScheduledLaunch }),
+  Schema.Struct({ op: Schema.Literal("scheduledTaskSend"), input: ScheduledSend }),
   Schema.Struct({ op: Schema.Literal("ready") }),
   Schema.Struct({ op: Schema.Literal("projectCreate"), input: Schema.Struct(Project) }),
   Schema.Struct({ op: Schema.Literal("projectBootstrap"), input: Schema.Struct(Project) }),
@@ -105,6 +147,7 @@ export const layer = Layer.sync(OrtresdDispatch, () => {
 export const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const launches = yield* ThreadLaunchService.ThreadLaunchService;
   const tasks = yield* ScheduledTaskService.ScheduledTaskService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const endpoint = yield* CloudManagedEndpointRuntime.CloudManagedEndpointRuntime;
@@ -145,6 +188,33 @@ export const make = Effect.gen(function* () {
           threads
             .dispatch({ type: "thread.project.adopt-folder", ...request.input })
             .pipe(Effect.map(({ sequence }) => ({ sequence }))),
+        );
+      // A refusal is the task's `lastRunError`, so it is worded as the scheduler words it.
+      case "scheduledTaskLaunch":
+        return launches
+          .launch({
+            ...request.input,
+            initialMessage: { ...request.input.initialMessage, attachments: [] },
+          })
+          .pipe(
+            Effect.map((launched): DispatchAnswer => ({ ok: { threadId: launched.threadId } })),
+            Effect.catchCause((cause) =>
+              Effect.succeed({ ok: { error: ScheduledTaskService.dispatchErrorMessage(cause) } }),
+            ),
+          );
+      case "scheduledTaskSend":
+        return threads.sendToThread({ ...request.input, attachments: [], mode: "queue" }).pipe(
+          Effect.as<DispatchAnswer>({ ok: {} }),
+          Effect.catchCause((cause) =>
+            Effect.succeed({
+              ok: {
+                error: ScheduledTaskService.dispatchErrorMessage(cause),
+                notFound:
+                  (Cause.squash(cause) as { readonly _tag?: unknown } | null)?._tag ===
+                  "ThreadManagementThreadNotFoundError",
+              },
+            }),
+          ),
         );
       case "moveThreadTasks":
         return answer(tasks.moveThreadTasks(request.input).pipe(Effect.as(null)));

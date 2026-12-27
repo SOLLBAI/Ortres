@@ -1,5 +1,6 @@
 //! The one bridge to the commands Node still dispatches (`OrtresdDispatch.ts`). Each request
 //! carries its own command id, so Node's command receipts apply a repeat only once.
+#![allow(clippy::result_large_err)]
 
 use std::fmt;
 use std::time::Duration;
@@ -64,8 +65,18 @@ impl std::error::Error for NodeRefusal {}
 const UNCONFIRMED: &str = "The server did not confirm the change. Check before trying again.";
 
 pub async fn dispatch(node: &NodeCalls, op: &str, input: Value) -> Result<Value, NodeRefusal> {
+    dispatch_within(node, op, input, DISPATCH_TIMEOUT).await
+}
+
+/// [`dispatch`] for a command that may take longer, as a launch that prepares worktrees.
+pub async fn dispatch_within(
+    node: &NodeCalls,
+    op: &str,
+    input: Value,
+    timeout: Duration,
+) -> Result<Value, NodeRefusal> {
     let payload = json!({ "op": op, "input": input });
-    match node.call(TAG, payload, DISPATCH_TIMEOUT).await {
+    match node.call(TAG, payload, timeout).await {
         Ok(answer) => NodeRefusal::read(&answer),
         Err(NodeCallError::NotConnected | NodeCallError::Busy) => Err(NodeRefusal::unanswered(
             "The server could not be reached.",
