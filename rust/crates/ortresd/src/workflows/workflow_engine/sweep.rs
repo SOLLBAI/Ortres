@@ -152,7 +152,8 @@ impl Core {
         if self.registered.is_empty() {
             return Ok(());
         }
-        let before = format_iso(at - PRUNE_AFTER_MS)?;
+        // A test clock starts at the epoch, and there is no text for a time before it.
+        let before = format_iso((at - PRUNE_AFTER_MS).max(0))?;
         for (run_id, _) in self.store.prunable(&before, PRUNE_BATCH).await? {
             let pruned = match runs::clear(self, &run_id).await {
                 Ok(()) => self.store.engine_pruned(&run_id).await,
