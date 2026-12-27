@@ -1,0 +1,17 @@
+[
+  {
+    "name": "off-getDefinition",
+    "method": "workflows.getDefinition",
+    "payload": {}
+  },
+  {
+    "name": "empty-getDefinition",
+    "method": "workflows.getDefinition",
+    "payload": {}
+  },
+  {
+    "name": "loaded-getDefinition",
+    "method": "workflows.getDefinition",
+    "payload": {}
+  }
+]

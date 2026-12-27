@@ -1,0 +1,17 @@
+[
+  {
+    "name": "off-counts",
+    "method": "workflows.counts",
+    "payload": {}
+  },
+  {
+    "name": "empty-counts",
+    "method": "workflows.counts",
+    "payload": {}
+  },
+  {
+    "name": "loaded-counts",
+    "method": "workflows.counts",
+    "payload": {}
+  }
+]

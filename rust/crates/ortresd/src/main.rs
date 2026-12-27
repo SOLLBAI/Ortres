@@ -591,14 +591,26 @@ mod workflows {
     pub mod triggers;
     pub mod workflow;
     pub mod workflow_agent_links;
+    pub mod workflow_agent_threads;
     pub mod workflow_agents;
     pub mod workflow_forge;
+    pub mod workflow_runtime;
     pub mod workflow_store;
     #[allow(clippy::module_inception)]
     pub mod workflows;
 }
 #[path = "workspace/known_workspaces.rs"]
 mod known_workspaces;
+mod workflows_answer;
+mod workflows_cancel;
+mod workflows_counts;
+mod workflows_delete_definition;
+mod workflows_get;
+mod workflows_get_definition;
+mod workflows_resume;
+mod workflows_rpc;
+mod workflows_save_definition;
+mod workflows_subscribe;
 mod workspace;
 #[path = "team/workspace_document.rs"]
 mod workspace_document;

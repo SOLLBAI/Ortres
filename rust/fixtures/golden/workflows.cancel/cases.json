@@ -1,0 +1,47 @@
+[
+  {
+    "name": "off-cancel",
+    "method": "workflows.cancel",
+    "payload": {
+      "runId": "run-unknown"
+    }
+  },
+  {
+    "name": "off-cancel-with-reason",
+    "method": "workflows.cancel",
+    "payload": {
+      "runId": "run-unknown",
+      "reason": "Not needed"
+    }
+  },
+  {
+    "name": "empty-cancel",
+    "method": "workflows.cancel",
+    "payload": {
+      "runId": "run-unknown"
+    }
+  },
+  {
+    "name": "empty-cancel-with-reason",
+    "method": "workflows.cancel",
+    "payload": {
+      "runId": "run-unknown",
+      "reason": "Not needed"
+    }
+  },
+  {
+    "name": "loaded-cancel",
+    "method": "workflows.cancel",
+    "payload": {
+      "runId": "run-unknown"
+    }
+  },
+  {
+    "name": "loaded-cancel-with-reason",
+    "method": "workflows.cancel",
+    "payload": {
+      "runId": "run-unknown",
+      "reason": "Not needed"
+    }
+  }
+]
