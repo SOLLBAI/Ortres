@@ -6,6 +6,7 @@ import * as Stream from "effect/Stream";
 import {
   PullRequestInvalidateInput,
   PullRequestRef,
+  PullRequestSummary,
   ThreadPullRequestKey,
 } from "@ortres/contracts";
 
@@ -18,11 +19,26 @@ const decodeKey = Schema.decodeUnknownEffect(ThreadPullRequestKey);
 const decodeWritten = Schema.decodeUnknownEffect(
   Schema.Struct({ ...PullRequestRef.fields, succeeded: Schema.Boolean }),
 );
+const decodeListed = Schema.decodeUnknownEffect(
+  Schema.Struct({ refs: Schema.Array(PullRequestRef) }),
+);
+const decodeDetailRead = Schema.decodeUnknownEffect(
+  Schema.Struct({ reference: PullRequestRef, summary: PullRequestSummary }),
+);
 
 const backoff = Schedule.exponential("1 second").pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.minutes(1))),
   ),
+);
+
+const decodeActed = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    ...PullRequestRef.fields,
+    succeeded: Schema.Boolean,
+    stack: Schema.Boolean,
+    mergedAt: Schema.optionalKey(Schema.String),
+  }),
 );
 
 /**
@@ -54,6 +70,18 @@ export const makeHandlers = Effect.gen(function* () {
   return {
     pullRequestEpochs: (payload: unknown) =>
       decodeReference(payload).pipe(Effect.flatMap(pullRequests.readEpochs), Effect.orDie),
+    pullRequestListingEpochs: (payload: unknown) =>
+      decodeListed(payload).pipe(
+        Effect.flatMap(({ refs }) => pullRequests.readListingEpochs(refs)),
+        Effect.orDie,
+      ),
+    pullRequestDetailRead: (payload: unknown) =>
+      decodeDetailRead(payload).pipe(
+        Effect.flatMap(({ reference, summary }) =>
+          pullRequests.noteExternalDetail(reference, summary),
+        ),
+        Effect.orDie,
+      ),
     pullRequestWritten: (payload: unknown) =>
       decodeWritten(payload).pipe(
         Effect.flatMap(({ succeeded, ...reference }) =>
@@ -68,5 +96,12 @@ export const makeHandlers = Effect.gen(function* () {
       ),
     pullRequestStateChanged: (payload: unknown) =>
       decodeKey(payload).pipe(Effect.flatMap(pullRequests.noteExternalStateChange), Effect.orDie),
+    pullRequestActed: (payload: unknown) =>
+      decodeActed(payload).pipe(
+        Effect.flatMap(({ succeeded, stack, mergedAt, ...reference }) =>
+          pullRequests.noteExternalAction(reference, { succeeded, stack, mergedAt }),
+        ),
+        Effect.orDie,
+      ),
   };
 });

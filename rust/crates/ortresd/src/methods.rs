@@ -124,6 +124,9 @@ const PREPARE_ACP_AGENT: &str = "server.prepareAcpRegistryAgent";
 const REPORT_CLIENT_ACTIVITY: &str = "server.reportClientActivity";
 const UNINSTALL_ACP_BINARY: &str = "server.uninstallAcpRegistryManagedBinary";
 const MARKETPLACE_LIST: &str = "marketplace.list";
+const AGENT_PROFILES_SUBSCRIBE: &str =
+    crate::agent_profiles::agent_profile_service::rpc::AGENT_PROFILES_SUBSCRIBE;
+const GIT_RUN_STACKED_ACTION: &str = crate::git_run_stacked_action::GIT_RUN_STACKED_ACTION;
 const MARKETPLACE_SUBSCRIBE: &str = crate::marketplace::manager::rpc::MARKETPLACE_SUBSCRIBE;
 const PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE: &str = "provider.chatgpt.handoff.subscribe";
 use crate::provider_chatgpt_reconnect_profile::PROVIDER_CHATGPT_RECONNECT_PROFILE;
@@ -337,6 +340,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(GIT_PREPARE_PULL_REQUEST_THREAD) => payload.is_some_and(|payload| {
                         PreparePullRequestThreadInput::read(payload).is_some()
                     }),
+                    Some(GIT_RUN_STACKED_ACTION) => {
+                        payload.is_some_and(crate::git_run_stacked_action::is_valid_input)
+                    }
                     Some(GIT_RESOLVE_PULL_REQUEST) => payload
                         .is_some_and(|payload| ResolvePullRequestInput::read(payload).is_some()),
                     Some(ISSUES_LINKED_THREADS) => {
@@ -440,7 +446,8 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(|payload| crate::server_methods::is_local(tag, payload))
                     }
                     Some(
-                        tag @ ("agentProfiles.create"
+                        tag @ (AGENT_PROFILES_SUBSCRIBE
+                        | "agentProfiles.create"
                         | "agentProfiles.update"
                         | "agentProfiles.setArchived"
                         | "agentProfiles.delete"),
@@ -884,6 +891,8 @@ pub fn may_hand_back(tag: &str) -> bool {
             | PROJECTS_WRITE_FILE
             | MARKETPLACE_LIST
             | MARKETPLACE_SUBSCRIBE
+            | AGENT_PROFILES_SUBSCRIBE
+            | GIT_RUN_STACKED_ACTION
             | PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE
             | AGENT_SESSIONS_SCAN
             | ATTACHMENTS_CREATE_UPLOAD_URL
@@ -1320,6 +1329,7 @@ pub fn router(
         &state.vcs,
         git.clone(),
     );
+    let router = crate::git_run_stacked_action::mount(router, &scopes, &state.vcs, git.clone());
     let router = with_project_clones(router, &scopes, state.project_clones.as_ref());
     let router = with_devices(router, &scopes, state);
     let router = with_chat_gpt_handoff(router, &scopes);
@@ -3050,6 +3060,11 @@ fn with_environment_tools(
             .boxed()
         });
     }
+    let router = crate::agent_profiles::agent_profile_service::rpc::mount_subscription(
+        router,
+        scopes,
+        &state.agent_profiles,
+    );
     let scopes = scopes.clone();
     router.stream(MARKETPLACE_SUBSCRIBE, move |_, _| {
         if let Err(failure) = require_scope(&scopes, "orchestration:read") {
@@ -3294,6 +3309,27 @@ mod tests {
             &session
         ));
         assert!(may_hand_back(MARKETPLACE_SUBSCRIBE));
+        assert!(is_local(
+            &request(AGENT_PROFILES_SUBSCRIBE, json!({})),
+            &session
+        ));
+        assert!(!is_local(
+            &request(AGENT_PROFILES_SUBSCRIBE, json!([])),
+            &session
+        ));
+        assert!(may_hand_back(AGENT_PROFILES_SUBSCRIBE));
+        let commit = json!({
+            "actionId": "a", "cwd": env!("CARGO_MANIFEST_DIR"), "action": "commit",
+            "commitMessage": "Message",
+        });
+        assert!(is_local(
+            &request(GIT_RUN_STACKED_ACTION, commit.clone()),
+            &session
+        ));
+        let mut push = commit;
+        push["action"] = json!("commit_push");
+        assert!(!is_local(&request(GIT_RUN_STACKED_ACTION, push), &session));
+        assert!(may_hand_back(GIT_RUN_STACKED_ACTION));
         let valid = json!({
             "itemId": "mcp:memory", "scope": "global", "projectIds": [], "agentIds": [],
             "configuration": [], "credentials": [], "enabled": true, "toolName": "t",

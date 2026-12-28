@@ -1,0 +1,2 @@
+{"name":"the account of a project","method":"pullRequests.routing","payload":{"projectId":"p1","repository":"acme/web","number":7},"exit":{"ok":{"accountId":"1","host":"github.com","provider":"github","viewer":"octocat","projectTitle":"Web","workspaceRoot":"<ROOT>/web"}}}
+{"name":"of the other project","method":"pullRequests.routing","payload":{"projectId":"p2","repository":"acme/api","number":2},"exit":{"ok":{"accountId":"1","host":"github.com","provider":"github","viewer":"octocat","projectTitle":"Api","workspaceRoot":"<ROOT>/api"}}}

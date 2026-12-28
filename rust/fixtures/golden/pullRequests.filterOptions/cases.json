@@ -1,0 +1,46 @@
+[
+  {
+    "name": "labels",
+    "method": "pullRequests.filterOptions",
+    "payload": {
+      "kind": "labels"
+    }
+  },
+  {
+    "name": "labels searched in one project",
+    "method": "pullRequests.filterOptions",
+    "payload": {
+      "kind": "labels",
+      "query": "doc",
+      "projectId": "p1"
+    }
+  },
+  {
+    "name": "authors",
+    "method": "pullRequests.filterOptions",
+    "payload": {
+      "kind": "authors",
+      "query": "a"
+    }
+  },
+  {
+    "name": "references by number",
+    "method": "pullRequests.filterOptions",
+    "payload": {
+      "kind": "references",
+      "query": "7",
+      "sigil": "#"
+    }
+  },
+  {
+    "name": "references by title",
+    "method": "pullRequests.filterOptions",
+    "payload": {
+      "kind": "references",
+      "query": "list",
+      "projectIds": [
+        "p1"
+      ]
+    }
+  }
+]

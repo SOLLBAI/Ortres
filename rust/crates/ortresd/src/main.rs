@@ -171,6 +171,8 @@ mod git_pull_run;
 mod git_ref_run;
 #[path = "git/git_resolve_pull_request.rs"]
 mod git_resolve_pull_request;
+#[path = "git/git_run_stacked_action.rs"]
+mod git_run_stacked_action;
 mod git_switch_ref;
 mod git_switch_ref_run;
 #[path = "git/git_workflow_service.rs"]
@@ -431,7 +433,11 @@ mod pull_request {
         pub mod effect_cache;
         pub mod filter_options_limit;
         pub mod github_api;
+        pub mod github_reads;
+        pub mod github_writes;
         pub mod live;
+        pub mod live_listings;
+        pub mod live_writes;
         pub mod preview_uncached;
         pub mod provider_api;
         pub mod pull_request_merge_event;

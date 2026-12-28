@@ -111,7 +111,8 @@ impl Drop for RunningGit {
     }
 }
 
-fn environment(extra: Vec<(String, String)>) -> Vec<(String, String)> {
+/// The environment of every git `GitVcsDriver` runs, with `extra` last.
+pub(crate) fn environment(extra: Vec<(String, String)>) -> Vec<(String, String)> {
     let inherited: Vec<(String, String)> = std::env::vars_os()
         .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
         .collect();

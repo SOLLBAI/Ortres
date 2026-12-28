@@ -1,0 +1,53 @@
+[
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestFileStats($owner:String!$name:String!$number:Int!$after:String){repository(owner:$owner name:$name){pullRequest(number:$number){files(first:100 after:$after){pageInfo{hasNextPage endCursor}nodes{path additions deletions}}}}}",
+      "operationName": "PullRequestFileStats",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"pullRequest\":{\"files\":{\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":\"C4\"},\"nodes\":[{\"path\":\"src/a.ts\",\"additions\":5,\"deletions\":1},{\"path\":\"src/a.test.ts\",\"additions\":4,\"deletions\":0},{\"path\":\"README.md\",\"additions\":1,\"deletions\":3},{\"path\":\"pnpm-lock.yaml\",\"additions\":2,\"deletions\":0}]}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestFileStats($owner:String!$name:String!$number:Int!$after:String){repository(owner:$owner name:$name){pullRequest(number:$number){files(first:100 after:$after){pageInfo{hasNextPage endCursor}nodes{path additions deletions}}}}}",
+      "operationName": "PullRequestFileStats",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 8
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"pullRequest\":{\"files\":{\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":null},\"nodes\":[]}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestFileStats($owner:String!$name:String!$number:Int!$after:String){repository(owner:$owner name:$name){pullRequest(number:$number){files(first:100 after:$after){pageInfo{hasNextPage endCursor}nodes{path additions deletions}}}}}",
+      "operationName": "PullRequestFileStats",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 9
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"pullRequest\":null}},\"errors\":[{\"type\":\"NOT_FOUND\",\"path\":[\"repository\",\"pullRequest\"],\"message\":\"Could not resolve to a PullRequest with the number of 9.\"}]}"
+    }
+  }
+]

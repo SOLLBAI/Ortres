@@ -1,0 +1,39 @@
+[
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestStats($_0_owner:String!$_0_name:String!$_0_number:Int!$_1_owner:String!$_1_name:String!$_1_number:Int!){_0_repository:repository(owner:$_0_owner name:$_0_name){pullRequest(number:$_0_number){additions deletions}}_1_repository:repository(owner:$_1_owner name:$_1_name){pullRequest(number:$_1_number){additions deletions}}}",
+      "operationName": "PullRequestStats",
+      "variables": {
+        "_0_owner": "acme",
+        "_0_name": "web",
+        "_0_number": 12,
+        "_1_owner": "acme",
+        "_1_name": "api",
+        "_1_number": 2
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"_0_repository\":{\"pullRequest\":{\"additions\":3,\"deletions\":1}},\"_1_repository\":{\"pullRequest\":{\"additions\":3,\"deletions\":1}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestStats($_0_owner:String!$_0_name:String!$_0_number:Int!){_0_repository:repository(owner:$_0_owner name:$_0_name){pullRequest(number:$_0_number){additions deletions}}}",
+      "operationName": "PullRequestStats",
+      "variables": {
+        "_0_owner": "acme",
+        "_0_name": "web",
+        "_0_number": 9
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"_0_repository\":{\"pullRequest\":null}},\"errors\":[{\"type\":\"NOT_FOUND\",\"path\":[\"_0_repository\",\"pullRequest\"],\"message\":\"Could not resolve to a PullRequest with the number of 9.\"}]}"
+    }
+  }
+]

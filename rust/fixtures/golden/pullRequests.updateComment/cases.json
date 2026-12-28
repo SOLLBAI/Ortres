@@ -1,0 +1,62 @@
+[
+  {
+    "name": "issueComment",
+    "method": "pullRequests.updateComment",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "commentId": "IC_7",
+      "kind": "issue-comment",
+      "body": "Edited"
+    }
+  },
+  {
+    "name": "reviewComment",
+    "method": "pullRequests.updateComment",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "commentId": "RC_7",
+      "kind": "review-comment",
+      "body": "Edited"
+    }
+  },
+  {
+    "name": "blankBody",
+    "method": "pullRequests.updateComment",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "commentId": "IC_7",
+      "kind": "issue-comment",
+      "body": " "
+    }
+  },
+  {
+    "name": "ofAnotherPullRequest",
+    "method": "pullRequests.updateComment",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "commentId": "IC_8",
+      "kind": "issue-comment",
+      "body": "Edited"
+    }
+  },
+  {
+    "name": "refusedByHost",
+    "method": "pullRequests.updateComment",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "commentId": "IC_7_locked",
+      "kind": "issue-comment",
+      "body": "Edited"
+    }
+  }
+]
