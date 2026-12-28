@@ -130,7 +130,7 @@ The scenario makes the lock that old instead of waiting.
   variable of the machine reaches the server.
 - `provider-flows.mjs` has one conversation for the agents that need nothing of their own.
   `fake-opencode.mjs` is `opencode serve`, 1.x or 2.x; `fake-acp.mjs` is Kiro, Grok and fx;
-  `fake-pi.mjs` is Pi and OMP. Each flow also records the usage the agent reported. A call that a
+  `fake-pi.mjs` is Pi and OMP; `fake-cursor.cjs` replaces Cursor's SDK in Node's worker. Each flow also records the usage the agent reported. A call that a
   fake does not know fails the flow.
 - `thread-flows.mjs` drives the threads and `thread-tables.mjs` reads and evens out what they leave.
   The two restart flows come last, since they also check the threads of the flows before them.
