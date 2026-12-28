@@ -1333,7 +1333,6 @@ pub fn router(
     let create_ref_git = git.clone();
     let init_scopes = scopes.clone();
     let init_vcs = state.vcs.clone();
-    let init_git = git.clone();
     let create_worktree_scopes = scopes.clone();
     let create_worktree_vcs = state.vcs.clone();
     let create_worktree_git = git.clone();
@@ -1461,13 +1460,9 @@ pub fn router(
         .unary(VCS_INIT, move |payload, _| {
             let scopes = init_scopes.clone();
             let vcs = init_vcs.clone();
-            let git = init_git.clone();
             async move {
                 require_scope(&scopes, "source-control:write")?;
-                let git = git
-                    .as_deref()
-                    .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
-                crate::vcs_write::init(&vcs, git, &payload).await
+                crate::vcs_write::init(&vcs, &payload).await
             }
             .boxed()
         })
