@@ -864,6 +864,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       yield* keybindings.loadConfigState;
       const changes = yield* keybindings.subscribeChanges;
 
+      const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
       const writing = yield* Deferred.make<void>();
       const outside = yield* Effect.forkChild(
         keybindings.withExternalWrite(
@@ -873,6 +874,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
             Effect.orDie,
             Effect.andThen(Deferred.succeed(writing, undefined)),
             Effect.andThen(Effect.never),
+            Effect.provideContext(context),
           ),
         ),
       );

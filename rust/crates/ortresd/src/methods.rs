@@ -2857,7 +2857,7 @@ fn with_environment_tools(
         Arc::new(move |scope| require_scope(&resource_scopes, scope)),
     );
     router =
-        crate::server_keybindings::routes(router, &scopes, state.vcs.node(), &state.settings.path);
+        crate::server_keybindings::routes(router, scopes, state.vcs.node(), &state.settings.path);
     let uninstall_scopes = scopes.clone();
     let (registry, vcs) = (state.acp_registry.clone(), state.vcs.clone());
     router = router.unary(UNINSTALL_ACP_BINARY, move |payload, _| {
