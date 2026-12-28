@@ -649,6 +649,25 @@ mod tests {
         );
     }
 
+    /// Without the system's fonts, so it holds on every system: the fonts in the binary have
+    /// each symbol.
+    #[test]
+    fn the_embedded_fonts_draw_every_symbol_the_views_use() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            let font = egui::FontId::new(14.0, family);
+            // Signs no system's text font has: `egui_commonmark`'s copy button before and after a
+            // click, the question's fold arrow and the signs in other labels.
+            for symbol in ['🗐', '✔', '⏵', '⏷', '⚠', '↗', '⌘'] {
+                let drawn = ctx.fonts_mut(|fonts| fonts.has_glyph(&font, symbol));
+                assert!(drawn, "{symbol} in {font:?}");
+            }
+        }
+    }
+
     #[test]
     fn draws_vietnamese_with_real_glyphs() {
         let ctx = egui::Context::default();
