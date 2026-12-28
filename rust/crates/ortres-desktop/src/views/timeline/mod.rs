@@ -24,7 +24,7 @@ mod rows;
 mod subagents;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-mod tests;
+pub(in crate::views) mod tests;
 mod tool_activity;
 mod tool_detail;
 mod tool_draw;

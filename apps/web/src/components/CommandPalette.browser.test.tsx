@@ -581,7 +581,7 @@ describe("CommandPalette open intents", () => {
     openCommandPalette({});
     const teamRow = page.getByRole("option", { name: /^Development Team/ });
     await expect.element(teamRow).toBeVisible();
-    await expect.element(teamRow).toMatchTextContent(/2 members · Needs attention · 1 failed/);
+    await expect.element(teamRow).toMatchTextContent(/2 members · Stuck · 1 failed/);
   });
 
   it("offers the Agents create actions and opens their forms", async () => {

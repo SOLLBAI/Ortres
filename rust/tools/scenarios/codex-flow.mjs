@@ -102,6 +102,75 @@ function waitForSetup(client, threadId, timeoutMs = 60_000) {
   });
 }
 
+/** What the thread shows for the runs from `first` on, without ids and times. */
+function shown(projection, first) {
+  const ordinals = new Map(projection.runs.map((run) => [run.id, run.ordinal]));
+  const hidden = new Set([
+    "id",
+    "threadId",
+    "runId",
+    "nodeId",
+    "providerThreadId",
+    "providerTurnId",
+    "parentItemId",
+    "nativeItemRef",
+    "ordinal",
+    "startedAt",
+    "completedAt",
+    "updatedAt",
+    // Carries the thread id of the backend; `hasCheckpoint` tells whether there is one.
+    "checkpointId",
+  ]);
+  return {
+    runs: projection.runs
+      .filter((run) => run.ordinal >= first)
+      .map(({ ordinal, status, checkpointId }) => ({
+        ordinal,
+        status,
+        hasCheckpoint: checkpointId !== null,
+      })),
+    items: projection.turnItems
+      .filter((entry) => ordinals.get(entry.runId) >= first)
+      .toSorted((a, b) => ordinals.get(a.runId) - ordinals.get(b.runId) || a.ordinal - b.ordinal)
+      .map((entry) => ({
+        run: ordinals.get(entry.runId),
+        ...Object.fromEntries(Object.entries(entry).filter(([key]) => !hidden.has(key))),
+        // The id that the scenario Codex gives a message is new each time.
+        ...(entry.messageId === undefined
+          ? {}
+          : { messageId: entry.messageId.replace(/msg_[0-9a-f-]{36}$/, "msg") }),
+      })),
+    usage: projection.providerTurns
+      .toSorted((a, b) => a.ordinal - b.ordinal)
+      .map(({ ordinal, status, tokenUsage }) => {
+        const { updatedAt: _, ...numbers } = tokenUsage ?? {};
+        return { ordinal, status, tokens: tokenUsage === undefined ? null : numbers };
+      }),
+  };
+}
+
+/** Waits until the server config shows the Codex instance as `condition` wants it. */
+async function waitForProvider(client, what, condition) {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const config = unwrapExit(await client.request("server.getConfig", {}), "server.getConfig");
+    const provider = config.providers.find((one) => one.instanceId === INSTANCE);
+    if (provider !== undefined && condition(provider)) return provider;
+    if (Date.now() > deadline) {
+      throw new Error(`Codex never showed ${what}: ${JSON.stringify(provider?.usageLimits)}`);
+    }
+    await sleep(50);
+  }
+}
+
+async function waitForLimits(client, usedPercent) {
+  const { usageLimits } = await waitForProvider(client, `${usedPercent}% used`, (provider) =>
+    provider.usageLimits?.windows?.some((window) => window.usedPercent === usedPercent),
+  );
+  const { checkedAt: _, ...limits } = usageLimits;
+  return limits;
+}
+
 export const codexFlow = {
   name: "codex-turns",
   async run({ startPeer, repoRoot }, record) {
@@ -116,6 +185,7 @@ export const codexFlow = {
         tmp,
         prepare(folder) {
           codex ??= isolate(folder, repoRoot);
+          NodeFS.writeFileSync(NodePath.join(folder, "codex", "chatgpt-account"), "");
           return {
             env: codex.env,
             settings: {
@@ -163,14 +233,23 @@ export const codexFlow = {
       return { kind: pending.kind, responseType: pending.responseCapability?.type ?? null };
     };
     const ended = async (ordinal, status) => {
-      const run = await waitForThread(server.client, threadId, ({ runs }) =>
-        runs.find(
-          (one) =>
-            one.ordinal === ordinal &&
-            TERMINAL_RUN_STATUSES.has(one.status) &&
-            one.checkpointId !== null,
-        ),
-      );
+      let seen;
+      const run = await waitForThread(
+        server.client,
+        threadId,
+        ({ runs }) => {
+          seen = runs.find((one) => one.ordinal === ordinal);
+          // A run that failed has no checkpoint.
+          return seen !== undefined &&
+            TERMINAL_RUN_STATUSES.has(seen.status) &&
+            (seen.status === "failed" || seen.checkpointId !== null)
+            ? seen
+            : undefined;
+        },
+        30_000,
+      ).catch((error) => {
+        throw new Error(`Run ${ordinal} is ${seen?.status}: ${error.message}`);
+      });
       if (run.status !== status) {
         throw new Error(`Run ${ordinal} is ${run.status}, not ${status}`);
       }
@@ -250,6 +329,55 @@ export const codexFlow = {
         interrupts: log.filter((entry) => entry.method === "turn/interrupt").length,
         resumed: log.some((entry) => entry.method === "thread/resume"),
       });
+
+      // A probe that is still running would replace the limits that the turn reports.
+      await waitForProvider(server.client, "its account", (one) => one.usageLimits !== undefined);
+      await send("Please use the tools");
+      await ended(6, "completed");
+      record("codex.limits.used", await waitForLimits(server.client, 42));
+      await send("Please fail");
+      await ended(7, "failed");
+      await send("Please hit the limit");
+      await ended(8, "failed");
+      record("codex.limits.reached", await waitForLimits(server.client, 100));
+      await send("Please crash");
+      await ended(9, "failed");
+      await send("Say hello once more");
+      await ended(10, "completed");
+      const later = await getProjection(server.client, threadId);
+      const view = shown(later, 6);
+      record("codex.later.runs", view.runs);
+      record("codex.later.items", view.items);
+      // The projection withholds what a tool answered; a client asks for it per item.
+      const outputs = [];
+      for (const { id } of later.turnItems.filter((entry) => entry.outputOmitted === true)) {
+        const { item } = unwrapExit(
+          await server.client.request("orchestration.getTurnItem", { threadId, itemId: id }),
+          "orchestration.getTurnItem",
+        );
+        outputs.push({ toolName: item.toolName ?? null, output: item.output });
+      }
+      record("codex.later.outputs", outputs);
+      record("codex.later.usage", view.usage);
+      record("codex.later.messages", summarizeProjection(later).messages);
+      // With any note that the server put above the message.
+      record("codex.later.prompt", codex.log().findLast((entry) => entry.prompt)?.prompt);
+
+      const calls = view.items.filter((entry) => entry.run === 6 && entry.type === "dynamic_tool");
+      const statuses = calls.map((entry) => entry.status).join();
+      const used = view.usage.find((entry) => entry.ordinal === 6)?.tokens?.usedTokens;
+      if (statuses !== "completed,failed" || used !== 1570) {
+        throw new Error(`MCP calls ${statuses}, ${used} tokens used`);
+      }
+      for (const run of [7, 8, 9]) {
+        if (!view.items.some((entry) => entry.run === run && entry.type === "error")) {
+          throw new Error(`Run ${run} shows no error`);
+        }
+      }
+      const answered = later.messages.findLast((message) => message.role === "assistant")?.text;
+      if (answered !== "Hello. Turn 10 of this thread.") {
+        throw new Error(`The thread was not continued after the crash: ${answered}`);
+      }
 
       const worktreeLaunch = {
         commandId: nextId(),

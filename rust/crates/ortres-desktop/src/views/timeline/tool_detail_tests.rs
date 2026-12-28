@@ -92,7 +92,7 @@ fn an_empty_output_says_so_once_loaded() {
 fn lists_steps_questions_and_search_results() {
     let todo = json!({"type": "todo_list", "steps": [{"status": "completed", "text": "a"},
         {"status": "running", "text": "b"}, {"status": "pending", "text": "c"}]});
-    assert_eq!(shown(todo), ["✓ a\n◉ b\n○ c"]);
+    assert_eq!(shown(todo), ["✔ a\n◉ b\n○ c"]);
     let asked = json!({"type": "user_input_request", "questions": [{"question": "Which?",
         "options": [{"label": "A"}, {"label": "B"}]}]});
     assert_eq!(shown(asked), ["Which?\n• A\n• B"]);

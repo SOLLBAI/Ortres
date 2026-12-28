@@ -688,6 +688,50 @@ it("a change is seen at once by the next action, before any render", async () =>
   });
 });
 
+it("a change still waiting to be saved is saved when the runtime unmounts", async () => {
+  mock.getTeamWorkspace.mockResolvedValue({
+    _tag: "Success",
+    value: { state: JSON.stringify({ ...workspace("Task", AT), tasks: [] }), olderMessages: [] },
+  });
+  mock.saveTeamWorkspace.mockReset();
+  mock.saveTeamWorkspace.mockResolvedValue({ _tag: "Success", value: { updatedAt: LATER } });
+  const probe: { api: ReturnType<typeof useAgentsWorkspace> | null } = { api: null };
+  function Probe({ onApi }: { onApi: (api: ReturnType<typeof useAgentsWorkspace>) => void }) {
+    const api = useAgentsWorkspace({
+      environmentId: "env",
+      projectId: "project-unmount-save",
+      workspaceRoot: "/repo",
+      isGitRepo: true,
+      gitStatusResolved: true,
+    });
+    useEffect(() => onApi(api));
+    return null;
+  }
+
+  const screen = await render(
+    <Probe
+      onApi={(api) => {
+        probe.api = api;
+      }}
+    />,
+  );
+  // Let the save that follows the load finish first.
+  await vi.waitFor(() => expect(mock.saveTeamWorkspace).toHaveBeenCalled(), { timeout: 5_000 });
+  mock.saveTeamWorkspace.mockClear();
+  probe.api!.setState((current) => ({
+    ...current,
+    groups: current.groups.map((candidate) => ({ ...candidate, name: "Renamed" })),
+  }));
+  await vi.waitFor(() => expect(probe.api?.state.groups[0]?.name).toBe("Renamed"));
+  expect(mock.saveTeamWorkspace).not.toHaveBeenCalled();
+
+  await screen.unmount();
+
+  await vi.waitFor(() => expect(mock.saveTeamWorkspace).toHaveBeenCalledTimes(1));
+  const saved = mock.saveTeamWorkspace.mock.calls[0]?.[0] as { input: { state: string } };
+  expect(JSON.parse(saved.input.state).groups[0].name).toBe("Renamed");
+});
+
 /** The team with the member (and the manager, for Stop all) running a request each. */
 async function withRunningTeam(
   projectId: string,

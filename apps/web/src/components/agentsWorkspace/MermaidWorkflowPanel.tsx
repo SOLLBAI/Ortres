@@ -54,7 +54,7 @@ export function MermaidWorkflowPanel({
     <div className="grid min-h-0 flex-1 grid-rows-2 gap-0 md:grid-cols-2 md:grid-rows-1">
       <div className="flex min-h-0 flex-col border-b border-border md:border-e md:border-b-0">
         <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
-          <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+          <span className="text-3xs font-medium text-muted-foreground">
             <T>Mermaid code</T>
           </span>
           <span className="ms-auto flex items-center gap-1">
@@ -154,7 +154,7 @@ export function MermaidWorkflowPanel({
       </div>
       <div className="flex min-h-0 flex-col">
         <div className="flex items-center border-b border-border px-2 py-1.5">
-          <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+          <span className="text-3xs font-medium text-muted-foreground">
             <T>Preview</T>
           </span>
           <Button

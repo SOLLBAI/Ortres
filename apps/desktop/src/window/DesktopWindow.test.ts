@@ -340,6 +340,7 @@ function layerTest(input: {
         Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
           register: () => Effect.void,
           recordMetrics: () => Effect.void,
+          surfacesByPid: Effect.succeed(new Map()),
           shutdown: Effect.void,
         }),
         input.platform === undefined
@@ -465,6 +466,7 @@ const makeSplashScenario = (createOutcomes: readonly (Electron.BrowserWindow | n
           Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
             register: () => Effect.void,
             recordMetrics: () => Effect.void,
+            surfacesByPid: Effect.succeed(new Map()),
             shutdown: Effect.void,
           }),
           layerDesktopEnvironment,

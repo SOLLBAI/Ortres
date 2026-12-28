@@ -46,6 +46,7 @@ import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdProviderInstances from "./OrtresdProviderInstances.ts";
 import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
+import * as OrtresdResetCredits from "./OrtresdResetCredits.ts";
 import * as OrtresdReviewGuides from "./OrtresdReviewGuides.ts";
 import * as OrtresdSecrets from "./OrtresdSecrets.ts";
 import * as OrtresdSourceControlDiscovery from "./OrtresdSourceControlDiscovery.ts";
@@ -89,6 +90,8 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "stackedActionPullRequestText",
   // It stops the agents that ortresd runs, which can take longer.
   "orchestrationPromptCommand",
+  // It re-reads the limits until they are fresh.
+  "providerResetCreditConfirm",
   // A probe may first install the agent.
   "orchestrationProviderRefresh",
   // It waits for a running update.
@@ -169,6 +172,7 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   // They wait for ortresd or for an agent.
   "orchestrationPromptCommand",
   "orchestrationProviderRefresh",
+  "providerResetCreditConfirm",
   // A sweep makes many at once, which must not keep a user's request waiting. They wait for no
   // other request of ortresd's.
   "orchestrationPullRequestRead",
@@ -407,6 +411,7 @@ export const layer = Layer.effectDiscard(
     OrtresdClaudeInstances.makeHandlers,
     OrtresdCodexInstances.makeHandlers,
     OrtresdInstallation.makeHandlers,
+    OrtresdResetCredits.makeHandlers,
     OrtresdGitHubAppTokens.makeHandlers,
     OrtresdProjectClones.makeHandlers,
     OrtresdPullRequests.makeHandlers,
