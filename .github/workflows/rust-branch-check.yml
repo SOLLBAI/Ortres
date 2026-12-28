@@ -95,9 +95,16 @@ jobs:
           fi
 
       - name: Build unit tests
-        if: ${{ matrix.check == 'test' && inputs.package == '' }}
+        if: ${{ matrix.check == 'test' && (inputs.package == '' || contains(format(' {0} ', inputs.package), ' ortresd ')) }}
         working-directory: rust
-        run: cargo test --locked --workspace --exclude ortres-types --bins --no-run
+        shell: bash
+        run: |
+          if [ -n "$PACKAGE" ]; then
+            read -ra names <<< "$PACKAGE"
+            cargo test --locked "${names[@]/#/-p=}" --bins --no-run
+          else
+            cargo test --locked --workspace --exclude ortres-types --bins --no-run
+          fi
 
       - name: Test
         if: ${{ !cancelled() && matrix.check == 'test' }}

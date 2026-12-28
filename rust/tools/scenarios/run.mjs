@@ -4,9 +4,11 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { flows } from "./flows.mjs";
+import { codexFlow } from "./codex-flow.mjs";
+import { flows as sharedFlows } from "./flows.mjs";
 import { createNormalizer, deepEqual, startBackend } from "./harness.mjs";
 
+const flows = [...sharedFlows, codexFlow];
 const scriptDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const repoRoot = NodePath.resolve(scriptDir, "../../..");
 
@@ -131,7 +133,7 @@ async function runBackend(backendName, options, flowList) {
       `ortresd binary not found at ${ortresdPath}. Build it with "cargo build --release -p ortresd" in rust/ or pass --ortresd <path>.`,
     );
   }
-  const start = () =>
+  const start = (extra = {}) =>
     startBackend({
       backend: backendName,
       repoRoot,
@@ -140,6 +142,7 @@ async function runBackend(backendName, options, flowList) {
       keep: options.keep,
       rustOrchestrator: options.rustOrchestrator,
       startupTimeoutMs: options.startupTimeoutMs,
+      ...extra,
     });
   const backend = await start();
   const normalize = createNormalizer(replacementList(backend));
