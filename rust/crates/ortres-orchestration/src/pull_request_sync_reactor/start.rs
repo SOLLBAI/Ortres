@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::inputs::PullRequestSyncServices;
 use super::native_stack_key_of::SweepScope;
 use super::shell_commands::ShellCommands;
-use super::support::{Failure, fork_parked, link_key_of, log_skipped};
+use super::support::{fork_parked, link_key_of, log_skipped};
 use crate::orchestrator::helpers::{list, spread, text};
 use crate::orchestrator::reactions::thread_reactions::ThreadReactions;
 use crate::orchestrator::scope::{self, Scope, ScopeRef};

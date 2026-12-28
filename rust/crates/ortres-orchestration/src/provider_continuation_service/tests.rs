@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use futures::future::BoxFuture;
 use futures::stream;
+use ortres_provider::provider_core::server_provider_continuation_requests::layer;
 use pretty_assertions::assert_eq;
 
 use super::*;
@@ -64,7 +65,7 @@ struct World {
 }
 
 fn world(threads: Threads) -> World {
-    let requests = ProviderContinuationRequests::layer();
+    let requests = layer();
     let clock = Arc::new(TestClock::default());
     let worker =
         ProviderContinuationService::new(requests.clone(), Arc::new(threads), clock.clone());
@@ -513,7 +514,7 @@ async fn does_not_revive_an_old_request_when_a_later_generation_is_current() {
 async fn a_wake_held_by_another_threads_parent_lock_does_not_delay_other_threads_wakes() {
     const BLOCKED: &str = "thread-provider-continuation-blocked-child";
     let clock = Arc::new(TestClock::default());
-    let requests = ProviderContinuationRequests::layer();
+    let requests = layer();
     let accepted = Queue::default();
     let (dispatch_clock, dispatched_at) = (Arc::clone(&clock), accepted.clone());
     let threads = Threads {

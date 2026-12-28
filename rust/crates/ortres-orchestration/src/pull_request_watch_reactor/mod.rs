@@ -19,7 +19,6 @@ use ortres_shared::orchestration_timing::is_orchestration_v2_work_active;
 use ortres_store::thread_pull_requests::{
     normalize_thread_pull_request_key, visible_thread_pull_requests,
 };
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, watch};

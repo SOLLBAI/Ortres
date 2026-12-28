@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use futures::StreamExt;
-use ortres_provider::provider_core::server_notification::report_label;
+use ortres_provider::server_notification::report_label;
 use ortres_shared::js_text::js_trim;
 use ortres_store::thread_records::records::ThreadRecords;
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
