@@ -518,10 +518,7 @@ mod tests {
         let node = fake_node(|tag, payload| match tag {
             "workflowBuild" => Some(json!({})),
             "workflowLoad" => Some(json!({ "definitions": [] })),
-            "workflowCall" => Some(json!({ "value": {
-                "arg": payload["args"].clone(),
-                "method": payload["method"],
-            } })),
+            "workflowCall" => Some(json!({ "value": null })),
             "workflowClose" => Some(json!({})),
             _ => None,
         });
@@ -559,17 +556,13 @@ mod tests {
         let called = call(
             &router,
             "call",
-            json!({ "method": "get", "args": { "runId": "run-1" } }),
+            json!({
+                "method": "answer",
+                "args": { "runId": "run-1", "name": "approve", "value": { "choice": "Yes" } },
+            }),
         )
         .await;
-        assert_eq!(
-            success(&called),
-            &json!({ "value": {
-                "arg": { "runId": "run-1" },
-                "method": "get",
-            } })
-        );
-
+        assert_eq!(success(&called), &json!({ "value": null }));
         let saved = call(
             &router,
             "saveDefinition",
@@ -618,8 +611,9 @@ mod tests {
         );
         assert!(seen.iter().any(|(tag, payload)| {
             tag == "workflowCall"
-                && payload["method"] == "get"
+                && payload["method"] == "answer"
                 && payload["args"]["runId"] == "run-1"
+                && payload["args"]["name"] == "approve"
         }));
     }
 
