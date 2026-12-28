@@ -11,7 +11,14 @@ import {
   waitForRun,
   waitForThread,
 } from "./flows.mjs";
-import { makeGitRepository, sleep, TERMINAL_RUN_STATUSES, unwrapExit } from "./harness.mjs";
+import {
+  createPathMask,
+  makeGitRepository,
+  sleep,
+  TERMINAL_RUN_STATUSES,
+  unwrapExit,
+} from "./harness.mjs";
+import { expect, expectEqual, Flow } from "./thread-flows.mjs";
 
 const INSTANCE = "scenarioCodex";
 const MODEL = { instanceId: INSTANCE, model: "scenario-codex" };
@@ -78,6 +85,22 @@ function isolate(tmp, repoRoot) {
   };
 }
 
+/** The settings of a server whose only provider is the scenario's Codex. */
+function codexSettings(codex) {
+  return {
+    projectSettingsFolded: true,
+    defaultModelSelection: MODEL,
+    providerInstances: {
+      [INSTANCE]: {
+        driver: "codex",
+        displayName: "Scenario Codex",
+        enabled: true,
+        config: { binaryPath: codex.program, homePath: codex.codexHome },
+      },
+    },
+  };
+}
+
 function dispatch(client, command) {
   return client
     .request("orchestration.dispatchCommand", command)
@@ -107,29 +130,12 @@ export const codexFlow = {
   async run({ startPeer, repoRoot }, record) {
     const ids = makeIds();
     let codex;
-    const settings = {
-      projectSettingsFolded: true,
-      defaultModelSelection: MODEL,
-    };
     const start = (tmp) =>
       startPeer({
         tmp,
         prepare(folder) {
           codex ??= isolate(folder, repoRoot);
-          return {
-            env: codex.env,
-            settings: {
-              ...settings,
-              providerInstances: {
-                [INSTANCE]: {
-                  driver: "codex",
-                  displayName: "Scenario Codex",
-                  enabled: true,
-                  config: { binaryPath: codex.program, homePath: codex.codexHome },
-                },
-              },
-            },
-          };
+          return { env: codex.env, settings: codexSettings(codex) };
         },
       });
 
@@ -284,6 +290,95 @@ export const codexFlow = {
       });
       codex.check();
     } finally {
+      await server.stop();
+    }
+  },
+};
+
+/** The plan runs out twice: once the server goes on by itself, once the user decides otherwise. */
+export const codexLimitFlow = {
+  name: "codex-limit",
+  async run(context, record) {
+    const { repoRoot, startPeer } = context;
+    let codex;
+    const server = await startPeer({
+      prepare(folder) {
+        codex = isolate(folder, repoRoot);
+        const settings = {
+          ...codexSettings(codex),
+          autoResumeLimitedThreads: true,
+          textGenerationModelSelection: MODEL,
+          textGenerationModelSelectionExplicit: true,
+        };
+        return { env: codex.env, settings };
+      },
+    });
+    const maskPaths = createPathMask([
+      ["TMP", server.tmp],
+      ["REPO", repoRoot],
+    ]);
+    const { client, home } = server;
+    const flow = new Flow("codex-limit", { ...context, backend: server, client, home, maskPaths });
+    const launch = async (name, text) => {
+      await launchThread(client, {
+        commandId: flow.id(`launch-${name}`),
+        threadId: flow.id(name),
+        projectId: flow.projectId,
+        title: "New thread",
+        generateTitle: true,
+        modelSelection: MODEL,
+        initialMessage: { messageId: flow.id(`${name}-first`), text, attachments: [] },
+      });
+      return flow.openThread(name);
+    };
+    const titled = (thread, title) =>
+      thread.until(`the title ${title}`, () => thread.records.get(thread.id)?.title === title);
+
+    try {
+      await flow.open();
+      const resumed = await launch("resumed", "Reach the limit");
+      await resumed.over("resumed-first", "failed");
+      const next = await resumed.until("the run after the limit", () =>
+        [...resumed.records.values()].find((run) => run.ordinal === 2 && run.checkpointId != null),
+      );
+      expectEqual(next.status, "completed", "The run after the limit");
+      expectEqual(
+        await resumed.said(),
+        [
+          "user: Reach the limit",
+          "user: Continue where you left off.",
+          "assistant: Hello. Turn 2 of this thread.",
+        ],
+        "The messages around the limit",
+      );
+      await titled(resumed, "Scenario title");
+      await resumed.command("thread.metadata.update", "rename", { title: "Mine" });
+      await resumed.command("thread.metadata.update", "regenerate", { regenerateTitle: true });
+      await flow.quiet();
+      await titled(resumed, "Scenario title");
+
+      const waiting = await launch("waiting", "Reach the limit for an hour");
+      const limited = await waiting.over("waiting-first", "failed");
+      const armed = await waiting.until(
+        "the plan to go on",
+        () => waiting.records.get(waiting.id)?.limitRecovery,
+      );
+      expect(armed.runId === limited.id && armed.autoResume, "The plan to go on", armed);
+      const { runId, resetAt } = armed;
+      await waiting.command("thread.metadata.update", "snooze", {
+        limitRecovery: { runId, resetAt, autoResume: false, snooze: true },
+      });
+      const { thread } = await waiting.projection();
+      record("a wait that the user chose", {
+        autoResume: thread.limitRecovery.autoResume,
+        snoozedToTheReset: thread.snoozedUntil !== null,
+      });
+      await waiting.send("goes-on", { text: "Say hello", modelSelection: MODEL });
+      await waiting.over("goes-on");
+      await flow.compare(record);
+      codex.check();
+    } finally {
+      flow.close();
       await server.stop();
     }
   },

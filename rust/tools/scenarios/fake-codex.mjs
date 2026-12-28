@@ -1,5 +1,7 @@
 // Stands in for `codex app-server`. It answers from this file alone, and what a turn does follows
-// from the words of the message: "run" asks for approval, "wait" stays open until it is stopped.
+// from the words of the message: "run" asks for approval, "wait" stays open until it is stopped, and
+// "limit" uses up the plan for a few seconds, or with "hour" for that long. `codex exec` writes the
+// texts that a server wants, such as titles.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -25,12 +27,27 @@ if (args.includes("--version")) {
   process.exit(0);
 }
 if (args.includes("--help")) process.exit(0);
-log({ args, refused: !allowed || !args.includes("app-server") });
+const command = ["app-server", "exec", "mcp"].find((name) => args.includes(name));
+log({ args, refused: !allowed || command === undefined });
 if (!allowed) {
   console.error("The scenario Codex runs only with a CODEX_HOME of its own.");
   process.exit(1);
 }
-if (!args.includes("app-server")) process.exit(1);
+if (command === undefined) process.exit(1);
+if (command === "mcp") {
+  console.log("[]");
+  process.exit(0);
+}
+if (command === "exec") {
+  const fileOf = (option) => args[args.indexOf(option) + 1];
+  const { properties } = JSON.parse(NodeFS.readFileSync(fileOf("--output-schema"), "utf8"));
+  const values = Object.entries(properties).map(([name, { type }]) => [
+    name,
+    type === "string" ? `Scenario ${name}` : false,
+  ]);
+  NodeFS.writeFileSync(fileOf("--output-last-message"), JSON.stringify(Object.fromEntries(values)));
+  process.exit(0);
+}
 
 const threads = NodePath.join(codexHome, "scenario-threads");
 NodeFS.mkdirSync(threads, { recursive: true });
@@ -136,6 +153,35 @@ const finish = (turn, status) => {
   running.delete(turn.id);
   notify("thread/status/changed", { threadId: turn.threadId, status: { type: "idle" } });
   notify("turn/completed", { threadId: turn.threadId, turn: wireTurn(turn, status) });
+};
+
+const LIMIT = {
+  message: "You've hit your usage limit.",
+  codexErrorInfo: "usageLimitExceeded",
+  additionalDetails: null,
+};
+
+const useUp = (turn, windowSeconds) => {
+  const window = (usedPercent, resetsAt) => ({ usedPercent, windowDurationMins: 300, resetsAt });
+  const rateLimits = (primary) =>
+    notify("account/rateLimits/updated", {
+      rateLimits: {
+        limitId: "codex",
+        limitName: null,
+        primary,
+        secondary: null,
+        credits: null,
+        planType: null,
+        rateLimitReachedType: null,
+      },
+    });
+  rateLimits(window(100, seconds() + windowSeconds));
+  setTimeout(() => rateLimits(window(0, seconds() + 3600)), windowSeconds * 1000).unref();
+  const { threadId, id: turnId } = turn;
+  notify("error", { error: LIMIT, willRetry: false, threadId, turnId });
+  running.delete(turnId);
+  notify("thread/status/changed", { threadId, status: { type: "idle" } });
+  notify("turn/completed", { threadId, turn: { ...wireTurn(turn, "failed"), error: LIMIT } });
 };
 
 const answer = (turn, text) => {
@@ -270,6 +316,7 @@ const startTurn = (id, { threadId, input }) => {
   const text = input.map((part) => part.text ?? "").join("\n");
   if (/\brun\b/i.test(text)) askToRun(turn);
   else if (/\bwait\b/i.test(text)) sendMessage(turn, "Waiting.");
+  else if (/\blimit\b/i.test(text)) useUp(turn, /\bhour\b/i.test(text) ? 3600 : 12);
   else answer(turn, "Hello.");
 };
 

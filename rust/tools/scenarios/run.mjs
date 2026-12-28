@@ -4,8 +4,9 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { codexFlow } from "./codex-flow.mjs";
+import { codexFlow, codexLimitFlow } from "./codex-flow.mjs";
 import { flows as sharedFlows } from "./flows.mjs";
+import { forwardedFlows } from "./forwarded-flows.mjs";
 import {
   createNormalizer,
   createPathMask,
@@ -15,7 +16,8 @@ import {
 } from "./harness.mjs";
 import { threadFlows } from "./thread-flows.mjs";
 
-const flows = [...sharedFlows, codexFlow, ...threadFlows];
+const codexFlows = new Set([codexFlow, codexLimitFlow]);
+const flows = [...sharedFlows, ...codexFlows, ...forwardedFlows, ...threadFlows];
 const scriptDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const repoRoot = NodePath.resolve(scriptDir, "../../..");
 
@@ -153,7 +155,7 @@ const THREADS_BACKEND = "ortresd-threads";
 
 function runsOn(flow, backendName) {
   if (backendName === "node") return flow.ortresdOnly !== true;
-  return backendName !== THREADS_BACKEND || flow.threads === true || flow === codexFlow;
+  return backendName !== THREADS_BACKEND || flow.threads === true || codexFlows.has(flow);
 }
 
 async function runBackend(backendName, options, flowList) {

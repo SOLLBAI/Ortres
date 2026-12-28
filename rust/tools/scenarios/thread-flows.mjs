@@ -20,19 +20,19 @@ import {
 
 const WAIT_MS = 60_000;
 /** Holds its turn until the question is answered. */
-const QUESTION = { instanceId: "devReplay", model: "question" };
+export const QUESTION = { instanceId: "devReplay", model: "question" };
 /** Holds its turn until the write is approved or declined. */
 const APPROVAL = { instanceId: "devReplay", model: "approval" };
 /** Answers at once: "first fixture turn complete", then "second fixture turn complete". */
-const ANSWERS = { instanceId: "devReplay", model: "multi-turn" };
+export const ANSWERS = { instanceId: "devReplay", model: "multi-turn" };
 /** Runs one command that prints a line of JSON. */
 const COMMAND = { instanceId: "devReplay", model: "command-output" };
 
-function expect(condition, message, value) {
+export function expect(condition, message, value) {
   if (!condition) throw new Error(`${message}: ${JSON.stringify(value)?.slice(0, 1500)}`);
 }
 
-function expectEqual(actual, expected, message) {
+export function expectEqual(actual, expected, message) {
   const [left, right] = [JSON.stringify(actual), JSON.stringify(expected)];
   if (left === right) return;
   // Around the first difference, as the records are long.
@@ -238,7 +238,7 @@ class OpenThread {
 }
 
 /** One user with one project, whose ids start with the name of the flow. */
-class Flow {
+export class Flow {
   threads = [];
   shell = [];
 
@@ -300,8 +300,8 @@ class Flow {
     return this.openThread(name);
   }
 
-  async openThread(name) {
-    const thread = await new OpenThread(this, this.id(name)).open();
+  async openThread(name, id = this.id(name)) {
+    const thread = await new OpenThread(this, id).open();
     this.threads.push(thread);
     return thread;
   }
@@ -410,7 +410,7 @@ class Flow {
   }
 }
 
-function threadFlow(name, run) {
+export function threadFlow(name, run) {
   return {
     name,
     threads: true,

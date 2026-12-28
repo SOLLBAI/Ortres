@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { InferenceServerId, ProviderDriverKind, ProviderInstanceId } from "@ortres/contracts";
+import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -121,6 +122,7 @@ const start = Effect.fn("start")(function* (
     before,
     after: yield* files,
     dbPath,
+    sql,
   };
 });
 
@@ -182,6 +184,35 @@ describe("ORTRES_RUST_ORCHESTRATOR", () => {
       assert.strictEqual(started.owner, "ortresd");
       assert.deepStrictEqual(started.warnings, []);
       assert.deepStrictEqual(started.after, started.before);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("refuses this server's own writes to the threads, and nothing else", () =>
+    Effect.gen(function* () {
+      const archive = (sql: SqlClient.SqlClient) => sql`
+        UPDATE orchestration_v2_projection_threads SET archived_at = updated_at
+      `;
+      const ortresd = yield* fakeOrtresd(Effect.succeed({ owner: "ortresd", backup: "/backup" }));
+      const { sql } = yield* start(
+        { ...ortresd.environment, ORTRES_RUST_ORCHESTRATOR: "1" },
+        { threads: ["replay"] },
+      );
+      for (const write of [
+        archive(sql),
+        sql`DELETE FROM orchestration_v2_projection_threads`,
+        sql`
+          INSERT OR IGNORE INTO orchestration_v2_turn_item_positions (thread_id, turn_item_id, ordinal)
+          VALUES ('thread-0', 'item', 1)
+        `,
+      ]) {
+        const refused = yield* write.pipe(Effect.sandbox, Effect.flip);
+        assert.include(Cause.pretty(refused), "ortresd owns orchestration_v2_");
+      }
+      yield* sql`CREATE TABLE of_node (id TEXT)`;
+      yield* sql`INSERT INTO of_node VALUES ('row')`;
+
+      const alone = yield* start({}, { threads: ["replay"] });
+      yield* archive(alone.sql);
     }).pipe(Effect.scoped),
   );
 
