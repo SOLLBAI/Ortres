@@ -2,12 +2,15 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
+import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as PlatformError from "effect/PlatformError";
+
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
@@ -69,6 +72,38 @@ const layerRenameFailureSecretStore = () =>
   ServerSecretStore.layer.pipe(
     Layer.provide(layerServerConfig()),
     Layer.provideMerge(layerRenameFailureFileSystem),
+  );
+
+/** Refuses the first two renames as Windows does while another process reads the file. */
+const layerHeldOpenSecretStore = (platform: NodeJS.Platform) =>
+  ServerSecretStore.layer.pipe(
+    Layer.provide(layerServerConfig()),
+    Layer.provideMerge(
+      Layer.effect(
+        FileSystem.FileSystem,
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          let refusals = 2;
+          return {
+            ...fileSystem,
+            rename: (from, to) =>
+              Effect.suspend(() =>
+                refusals-- > 0
+                  ? Effect.fail(
+                      PlatformError.systemError({
+                        _tag: "PermissionDenied",
+                        module: "FileSystem",
+                        method: "rename",
+                        cause: Object.assign(new Error("not permitted"), { code: "EPERM" }),
+                      }),
+                    )
+                  : fileSystem.rename(from, to),
+              ),
+          } satisfies FileSystem.FileSystem;
+        }),
+      ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    ),
+    Layer.provide(Layer.succeed(HostProcess.Platform, platform)),
   );
 
 const layerConcurrentReadMissFileSystem = Layer.effect(
@@ -271,5 +306,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
       assert.instanceOf(error.cause, PlatformError.PlatformError);
       assert.equal((error.cause as PlatformError.PlatformError).reason._tag, "PermissionDenied");
     }).pipe(Effect.provide(layerRenameFailureSecretStore())),
+  );
+
+  it.effect("waits on Windows for whoever reads the secret it replaces", () =>
+    Effect.gen(function* () {
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
+      yield* secretStore.set("rotating-token", Uint8Array.from([1, 2, 3]));
+      const saved = Option.getOrThrow(yield* secretStore.get("rotating-token"));
+      assert.deepEqual(Array.from(saved), [1, 2, 3]);
+    }).pipe(TestClock.withLive, Effect.provide(layerHeldOpenSecretStore("win32"))),
+  );
+
+  it.effect("does not wait elsewhere, where a refused rename stays refused", () =>
+    Effect.gen(function* () {
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
+      const error = yield* secretStore
+        .set("rotating-token", Uint8Array.from([1, 2, 3]))
+        .pipe(Effect.flip);
+      assert.instanceOf(error, ServerSecretStore.SecretStorePersistError);
+    }).pipe(Effect.provide(layerHeldOpenSecretStore("linux"))),
   );
 });

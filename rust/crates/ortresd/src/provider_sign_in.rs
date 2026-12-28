@@ -1,5 +1,6 @@
 //! `provider.auth.*` and `server.logoutAcpRegistry` for the providers whose sign-in this process
-//! owns, today the ACP agents. Credentials and redirect addresses pass through: never log a payload.
+//! owns: the ACP agents and, in `chat_gpt`, managed Codex. Credentials and redirect addresses pass
+//! through: never log a payload.
 //!
 //! Node registers each instance on a stream (`apps/server/src/ortresd/OrtresdProviderAuth.ts`) and
 //! keeps no sign-in of its own for it: what reaches Node, as from an encrypted client, comes here
@@ -8,6 +9,8 @@
 //! that run, and to take up the change. The end of the stream ends the sign-in and what it asked.
 //!
 //! A request for any other instance is handed back to Node before anything starts.
+
+mod chat_gpt;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -37,12 +40,14 @@ use ortres_provider::settings::AcpRegistrySettings;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{OwnedMutexGuard, broadcast, mpsc};
 
 use crate::acp_registry_routes::sign_in::pty::SignInPty;
 use crate::methods::{HandBack, gate, hand_back_because, require_scope};
 use crate::node_calls::NodeCalls;
 use crate::peer::rpc::SessionClient;
+use crate::provider::codex_chat_gpt_auth::ChatGptTransferredProfile;
+use crate::provider::codex_chat_gpt_auth::address::ChatGptAuth;
 use crate::provider::provider_auth_rpc::{self, read_instance};
 use crate::provider::provider_auth_service::{
     ProviderAuthController, ProviderAuthInstance, ProviderAuthInstances, ProviderAuthService,
@@ -57,14 +62,18 @@ const REMOVE_METHOD: &str = "provider.auth.removeMethod";
 const LOGOUT: &str = "provider.auth.logout";
 const SUBSCRIBE: &str = "provider.auth.subscribe";
 const LOGOUT_ACP_REGISTRY: &str = "server.logoutAcpRegistry";
+/// Its payload holds a refresh token, which never crosses the link to Node: one that reaches Node
+/// is imported there.
+const IMPORT_PROFILE: &str = "provider.chatgpt.import-profile";
 
 const SCOPE: &str = "providers:manage";
 /// Those that Node passes on as `internal.providerAuth.<name>` with the session that asks.
-static PASSED_ON: [(&str, &str); 5] = [
+static PASSED_ON: [(&str, &str); 6] = [
     (START, "internal.providerAuth.start"),
     (RESPOND, "internal.providerAuth.respond"),
     (COMPLETE, "internal.providerAuth.complete"),
     (CANCEL, "internal.providerAuth.cancel"),
+    (REMOVE_METHOD, "internal.providerAuth.removeMethod"),
     (LOGOUT, "internal.providerAuth.logout"),
 ];
 const REGISTER: &str = "internal.providerAuth.register";
@@ -86,7 +95,7 @@ type SetupResult<T = ProviderAuthState> = Result<T, ProviderSetupError>;
 type SetupFuture<T = ProviderAuthState> = BoxFuture<'static, SetupResult<T>>;
 
 pub fn handles(tag: &str) -> bool {
-    matches!(tag, SUBSCRIBE | REMOVE_METHOD | LOGOUT_ACP_REGISTRY)
+    matches!(tag, SUBSCRIBE | LOGOUT_ACP_REGISTRY | IMPORT_PROFILE)
         || PASSED_ON.iter().any(|(own, _)| *own == tag)
 }
 
@@ -97,6 +106,7 @@ pub fn is_valid_input(tag: &str, payload: &Value) -> bool {
         COMPLETE => provider_auth_rpc::read_complete(payload).is_some(),
         CANCEL => provider_auth_rpc::read_cancel(payload).is_some(),
         REMOVE_METHOD => provider_auth_rpc::read_remove_method(payload).is_some(),
+        IMPORT_PROFILE => provider_auth_rpc::read_import_profile(payload).is_some(),
         _ => read_instance(payload).is_some(),
     }
 }
@@ -299,6 +309,8 @@ type Gate = Arc<tokio::sync::Mutex<Option<Asked>>>;
 struct RemoteSessionsAuth {
     instance_id: String,
     controller: Controller,
+    /// The same sign-in, when it is one with ChatGPT.
+    chat_gpt: Option<ChatGptAuth>,
     link: Arc<Link>,
     gate: Gate,
 }
@@ -354,6 +366,31 @@ impl ProviderAuthController for RemoteSessionsAuth {
 
     fn stop_sessions(&self) -> Option<SetupFuture<()>> {
         Some(self.stop("start"))
+    }
+
+    fn import_profile(
+        &self,
+        profile: ChatGptTransferredProfile,
+        _stop_sessions: SetupFuture<()>,
+        held: OwnedMutexGuard<()>,
+    ) -> Option<SetupFuture> {
+        let chat_gpt = self.chat_gpt.clone()?;
+        let auth = self.clone();
+        let stopping = self.clone();
+        // It runs only once the profile is found good, and from then on the import goes on without
+        // its caller.
+        let stop = async move {
+            let stopped = stopping.stop("start").await;
+            tokio::spawn(async move { stopping.open_gate().await });
+            stopped
+        };
+        let import = async move {
+            let imported = chat_gpt.import_profile(profile, stop.boxed(), held).await;
+            // Before the answer, after which the user may start a session.
+            auth.open_gate().await;
+            imported
+        };
+        Some(import.boxed())
     }
 
     fn remove_method(&self, method_id: String) -> SetupFuture<Option<ProviderAuthState>> {
@@ -426,8 +463,18 @@ struct Registration {
     instance_id: String,
     link: Arc<Link>,
     controller: Controller,
+    chat_gpt: Option<ChatGptAuth>,
     auth: Arc<dyn ProviderAuthController>,
     scope: ProviderAuthScope,
+}
+
+impl Registration {
+    /// Waits for what must not be cut off once the sign-in is over.
+    async fn settled(&self) {
+        if let Some(chat_gpt) = &self.chat_gpt {
+            chat_gpt.settled().await;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -436,8 +483,8 @@ struct Table {
     closed: bool,
     /// By when they came. While Node rebuilds an instance it can have two, and the last counts.
     registrations: Vec<Arc<Registration>>,
-    /// Those that are over but whose agent may still run.
-    ending: Vec<ProviderAuthScope>,
+    /// Those that are over but whose agent may still run, or whose token is being renewed.
+    ending: Vec<Arc<Registration>>,
 }
 
 impl Table {
@@ -582,6 +629,12 @@ impl SignIns {
             .is_some()
     }
 
+    fn signs_in_with_chat_gpt(&self, instance_id: &str) -> bool {
+        let table = lock(&self.instances.table);
+        let registration = table.of_instance(instance_id);
+        registration.is_some_and(|registration| registration.chat_gpt.is_some())
+    }
+
     fn registration(&self, id: &str) -> Result<Arc<Registration>, Failure> {
         let table = lock(&self.instances.table);
         let found = table.registrations.iter().find(|known| known.id == id);
@@ -638,13 +691,23 @@ impl SignIns {
             auth: Arc::new(RemoteSessionsAuth {
                 instance_id: payload.instance_id,
                 controller: controller.clone(),
+                chat_gpt: None,
                 link: Arc::clone(&link),
                 gate,
             }),
             link,
             controller,
+            chat_gpt: None,
             scope,
         });
+        self.enter(registration, asked)
+    }
+
+    fn enter(
+        &self,
+        registration: Arc<Registration>,
+        asked: mpsc::UnboundedReceiver<Value>,
+    ) -> ChunkStream {
         let registered = Registered {
             sign_ins: self.clone(),
             registration: Arc::clone(&registration),
@@ -668,42 +731,46 @@ impl SignIns {
 
     fn end(&self, registration: &Arc<Registration>) {
         registration.link.close();
-        let scope = registration.scope.clone();
         {
             let mut table = lock(&self.instances.table);
             table
                 .registrations
                 .retain(|known| !Arc::ptr_eq(known, registration));
-            table.ending.push(scope.clone());
+            table.ending.push(Arc::clone(registration));
         }
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        let (sign_ins, instance_id) = (self.clone(), registration.instance_id.clone());
+        let (sign_ins, registration) = (self.clone(), Arc::clone(registration));
         runtime.spawn(async move {
-            scope.close().await;
-            lock(&sign_ins.instances.table)
-                .ending
-                .retain(|ending| !ending.is_same(&scope));
-            if !sign_ins.owns(&instance_id) {
-                tokio::time::sleep(REBUILD_GRACE).await;
-            }
-            let _ = sign_ins.instances.changes.send(());
+            registration.scope.close().await;
+            let settled = async {
+                registration.settled().await;
+                lock(&sign_ins.instances.table)
+                    .ending
+                    .retain(|ending| !Arc::ptr_eq(ending, &registration));
+            };
+            let told = async {
+                if !sign_ins.owns(&registration.instance_id) {
+                    tokio::time::sleep(REBUILD_GRACE).await;
+                }
+                let _ = sign_ins.instances.changes.send(());
+            };
+            tokio::join!(settled, told);
         });
     }
 
-    /// Ends every sign-in and waits until their agents are gone.
+    /// Ends every sign-in and waits until their agents are gone and renewed tokens are saved.
     async fn close(&self) {
-        let scopes: Vec<ProviderAuthScope> = {
+        let registrations: Vec<Arc<Registration>> = {
             let mut table = lock(&self.instances.table);
             table.closed = true;
             let running = table.registrations.iter();
-            running
-                .map(|registration| registration.scope.clone())
-                .chain(table.ending.iter().cloned())
-                .collect()
+            running.chain(table.ending.iter()).cloned().collect()
         };
-        join_all(scopes.iter().map(ProviderAuthScope::close)).await;
+        // All scopes first: a sign-in that waits for its user keeps the others from settling.
+        join_all(registrations.iter().map(|known| known.scope.close())).await;
+        join_all(registrations.iter().map(|known| known.settled())).await;
     }
 
     async fn answer(&self, tag: &str, payload: &Value, session_id: &str) -> Result<Value, Failure> {
@@ -732,6 +799,10 @@ impl SignIns {
             LOGOUT => {
                 let instance_id = read_instance(payload).ok_or_else(gate)?;
                 provider_auth_rpc::logout(service, instance_id).await
+            }
+            IMPORT_PROFILE => {
+                let input = provider_auth_rpc::read_import_profile(payload).ok_or_else(gate)?;
+                provider_auth_rpc::import_profile(service, input).await
             }
             _ => Err(gate()),
         }
@@ -788,6 +859,9 @@ impl SignIns {
         require_scope(&client.scopes, SCOPE)?;
         let (instance_id, session_id) = self.client_target(payload, client)?;
         if tag == LOGOUT_ACP_REGISTRY {
+            if self.signs_in_with_chat_gpt(&instance_id) {
+                return Err(hand_back_because(HandBack::Unsupported));
+            }
             return self.logout_acp_registry(node, instance_id).await;
         }
         self.answer(tag, payload, session_id).await
@@ -820,7 +894,7 @@ impl SignIns {
         let unary = PASSED_ON.iter().map(|(own, _)| *own);
         let router =
             unary
-                .chain([REMOVE_METHOD, LOGOUT_ACP_REGISTRY])
+                .chain([IMPORT_PROFILE, LOGOUT_ACP_REGISTRY])
                 .fold(router, |router, tag| {
                     let (sign_ins, client, node) = (self.clone(), client.clone(), Arc::clone(node));
                     router.unary(tag, move |payload, _| {
@@ -884,6 +958,7 @@ impl SignIns {
         }
         let sign_ins = self.clone();
         router = router.stream(REGISTER, move |payload, _| sign_ins.register(payload));
+        router = chat_gpt::internal_routes(router, self);
         let sign_ins = self.clone();
         router.stream(WATCH, move |payload, _| {
             let watched = decode::<WatchPayload>(WATCH, payload).and_then(|watch| {
@@ -908,7 +983,7 @@ pub fn internal_routes(router: Router) -> Router {
     SIGN_INS.internal_routes(router)
 }
 
-/// Ends the sign-ins of this process and waits until their agents are gone.
+/// Ends the sign-ins of this process; see `SignIns::close`.
 pub async fn close_all() {
     SIGN_INS.close().await;
 }
