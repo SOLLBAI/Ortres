@@ -1543,6 +1543,25 @@ const claudeConfigDirOf = (
   homeDirectory: string,
 ) => path.resolve(environment.CLAUDE_CONFIG_DIR ?? path.join(homeDirectory, ".claude"));
 
+/** How `claude-history-worker` starts. A single executable hosts it itself; it has no script. */
+export const claudeHistoryWorkerHost = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  const fromSource = import.meta.url.endsWith(".ts");
+  const isExecutable = yield* HostProcess.IsExecutable;
+  return {
+    executablePath: yield* HostProcess.ExecutablePath,
+    isExecutable,
+    entry: isExecutable
+      ? ""
+      : yield* path.fromFileUrl(
+          new URL(
+            fromSource ? "../../claude-history-worker.ts" : "./claude-history-worker.mjs",
+            import.meta.url,
+          ),
+        ),
+  };
+});
+
 // The SDK reads CLAUDE_CONFIG_DIR from process.env. Isolate custom homes in a
 // worker so concurrent providers keep the server's environment.
 const runClaudeWorker = Effect.fn("runClaudeWorker")(function* (input: {
@@ -1551,21 +1570,10 @@ const runClaudeWorker = Effect.fn("runClaudeWorker")(function* (input: {
   readonly options?: ForkSessionOptions;
   readonly environment: NodeJS.ProcessEnv;
 }) {
-  const path = yield* Path.Path;
-  const fromSource = import.meta.url.endsWith(".ts");
-  // A single executable hosts the worker itself; it has no sibling script.
-  const workerArguments = (yield* HostProcess.IsExecutable)
+  const { executablePath, isExecutable, entry } = yield* claudeHistoryWorkerHost;
+  const workerArguments = isExecutable
     ? ["__claude-history"]
-    : [
-        ...(fromSource ? ["--experimental-strip-types"] : []),
-        yield* path.fromFileUrl(
-          new URL(
-            fromSource ? "../../claude-history-worker.ts" : "./claude-history-worker.mjs",
-            import.meta.url,
-          ),
-        ),
-      ];
-  const executablePath = yield* HostProcess.ExecutablePath;
+    : [...(entry.endsWith(".ts") ? ["--experimental-strip-types"] : []), entry];
   const result = yield* spawnAndCollect(
     executablePath,
     ChildProcess.make(

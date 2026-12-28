@@ -64,4 +64,23 @@ describe("Claude Code model routes", () => {
         assert.deepStrictEqual(yield* Fiber.join(later), Option.some(BUNDLED_CLAUDE_MODEL_CATALOG));
       }),
   );
+
+  it.effect("tells ortresd the reported models only where the model settings are the probe's", () =>
+    Effect.gen(function* () {
+      const routes = yield* makeClaudeCodeModelRoutes(
+        (cwd) => Effect.succeed(cwd === "/unread" ? undefined : cwd === "/other" ? "b" : "a"),
+        "/state",
+      );
+      const early = yield* routes
+        .reportedFor("/project")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* routes.record([{ value: "haiku", resolvedModel: "us.haiku" }, { value: "opus" }]);
+      yield* routes.settle;
+      const models = [{ value: "haiku", resolvedModel: "us.haiku" }, { value: "opus" }];
+      assert.deepStrictEqual(yield* Fiber.join(early), models);
+      assert.deepStrictEqual(yield* routes.reportedFor(null), models);
+      assert.deepStrictEqual(yield* routes.reportedFor("/other"), []);
+      assert.deepStrictEqual(yield* routes.reportedFor("/unread"), []);
+    }),
+  );
 });

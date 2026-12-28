@@ -9,6 +9,8 @@ import * as HostProcess from "@ortres/shared/HostProcess";
 import { spawnAndCollect } from "@ortres/provider-core/server/snapshotProbe";
 import * as ChildProcess from "effect/process/ChildProcess";
 
+import { runClaudeHistoryOperation } from "./claudeHistoryWorker.ts";
+
 const SESSION_ID = "aaaaaaaa-0000-4000-8000-000000000000";
 const AGENT_ID = "a1b2c3";
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -122,6 +124,84 @@ describe("claudeHistoryWorker", () => {
       const first = yield* runWorker("getSubagentMessages", { agentId: AGENT_ID, limit: 1 }, root);
       assert.lengthOf(first as ReadonlyArray<unknown>, 1);
       assert.nestedPropertyVal(first, "[0].type", "user");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("answers in the server's process as the worker does", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "claude-worker-" });
+      const repo = path.join(root, "repo");
+      const project = path.join(root, "projects", "-repo");
+      const agents = path.join(project, SESSION_ID, "subagents");
+      yield* fileSystem.makeDirectory(agents, { recursive: true });
+      yield* fileSystem.makeDirectory(path.join(repo, ".claude"), { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(root, "settings.json"),
+        encodeJson({ model: "opus", env: { ANTHROPIC_MODEL: "x" } }),
+      );
+      yield* fileSystem.writeFileString(
+        path.join(repo, ".claude", "settings.local.json"),
+        encodeJson({ permissions: { disableBypassPermissionsMode: "disable" } }),
+      );
+      const message = {
+        type: "user",
+        uuid: "aaaaaaaa-0000-4000-8000-000000000001",
+        parentUuid: null,
+        sessionId: SESSION_ID,
+        isSidechain: false,
+        cwd: "/repo",
+        timestamp: "2026-10-01T00:00:00.000Z",
+        message: { role: "user", content: "hi" },
+      };
+      yield* fileSystem.writeFileString(
+        path.join(project, `${SESSION_ID}.jsonl`),
+        encodeJson(message),
+      );
+      yield* fileSystem.writeFileString(
+        path.join(agents, `agent-${AGENT_ID}.jsonl`),
+        encodeJson({ ...message, isSidechain: true, agentId: AGENT_ID }),
+      );
+      const previous = process.env["CLAUDE_CONFIG_DIR"];
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          process.env["CLAUDE_CONFIG_DIR"] = root;
+        }),
+        () =>
+          Effect.sync(() => {
+            if (previous === undefined) delete process.env["CLAUDE_CONFIG_DIR"];
+            else process.env["CLAUDE_CONFIG_DIR"] = previous;
+          }),
+      );
+      const inProcess = (method: string, options: unknown) =>
+        Effect.promise(() =>
+          runClaudeHistoryOperation(method, SESSION_ID, encodeJson(options)),
+        ).pipe(Effect.map((result) => decodeJson(encodeJson(result))));
+
+      for (const [method, options] of [
+        ["resolveSettings", { cwd: repo, settingSources: ["user", "project", "local"] }],
+        ["resolveSettings", { cwd: repo, settingSources: ["local"] }],
+        [
+          "resolveSettings",
+          { settingSources: ["user"], serverManagedSettings: { model: "sonnet" } },
+        ],
+        ["getSubagentMessages", { agentId: AGENT_ID, dir: "/repo" }],
+        ["getSubagentMessages", { agentId: "unknown", limit: 1 }],
+      ] as const) {
+        const here = yield* inProcess(method, options);
+        assert.deepStrictEqual(here, yield* runWorker(method, options, root));
+      }
+
+      // Both forks copy the one message under a new id.
+      for (const forked of [
+        yield* inProcess("forkSession", { dir: "/repo" }),
+        yield* runWorker("forkSession", { dir: "/repo" }, root),
+      ]) {
+        const { sessionId, headMessageId } = forked as Record<string, string>;
+        const copy = yield* fileSystem.readFileString(path.join(project, `${sessionId}.jsonl`));
+        assert.include(copy, `"uuid":"${headMessageId}"`);
+      }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
