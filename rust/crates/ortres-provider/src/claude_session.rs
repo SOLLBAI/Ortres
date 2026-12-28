@@ -212,6 +212,36 @@ pub struct ClaudeToolPermissionRequest {
     pub request: Value,
 }
 
+/// The SDK callbacks the client installed besides `canUseTool`. A request for one it did not
+/// install is answered the way the SDK answers it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ClaudeCallbacks {
+    /// `onElicitation`.
+    pub elicitation: bool,
+    /// `onUserDialog`.
+    pub user_dialog: bool,
+    /// `hooks`.
+    pub hooks: bool,
+}
+
+/// Which callback a [`ClaudeCallbackRequest`] calls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaudeCallback {
+    Elicitation,
+    UserDialog,
+    Hook,
+}
+
+/// The CLI calls an installed callback; what the callback returns goes back with
+/// [`ClaudeSession::answer_callback`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClaudeCallbackRequest {
+    pub request_id: String,
+    pub callback: ClaudeCallback,
+    /// The whole `request` object.
+    pub request: Value,
+}
+
 /// What a line from the CLI means for the adapter.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClaudeInbound {
@@ -219,6 +249,8 @@ pub enum ClaudeInbound {
     Message(Value),
     /// A `can_use_tool` request; answer it with [`ClaudeSession::answer_permission`].
     ToolPermission(Box<ClaudeToolPermissionRequest>),
+    /// A call of another installed callback.
+    Callback(Box<ClaudeCallbackRequest>),
     /// The CLI withdrew a request it had sent (`control_cancel_request`).
     RequestCancelled { request_id: String },
     /// The CLI answered a control request the client sent.
@@ -257,11 +289,16 @@ pub struct ClaudeControlChannel {
     pending: HashMap<String, String>,
     /// CLI requests the client has not answered yet.
     in_flight: HashSet<String>,
+    callbacks: ClaudeCallbacks,
 }
 
 impl ClaudeControlChannel {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn install_callbacks(&mut self, callbacks: ClaudeCallbacks) {
+        self.callbacks = callbacks;
     }
 
     /// A `control_request` line for `request` (an object with `subtype`), and its id.
@@ -449,6 +486,22 @@ impl ClaudeControlChannel {
                 replies: vec![channel.error_response(&request_id, &error)?],
             })
         };
+        let callback = match subtype.as_str() {
+            "elicitation" if self.callbacks.elicitation => Some(ClaudeCallback::Elicitation),
+            "request_user_dialog" if self.callbacks.user_dialog => Some(ClaudeCallback::UserDialog),
+            "hook_callback" if self.callbacks.hooks => Some(ClaudeCallback::Hook),
+            _ => None,
+        };
+        if let Some(callback) = callback {
+            return Ok(ClaudeLineOutcome {
+                inbound: Some(ClaudeInbound::Callback(Box::new(ClaudeCallbackRequest {
+                    request_id,
+                    callback,
+                    request,
+                }))),
+                replies: Vec::new(),
+            });
+        }
         match subtype.as_str() {
             "can_use_tool" => Ok(ClaudeLineOutcome {
                 inbound: Some(ClaudeInbound::ToolPermission(Box::new(
@@ -479,9 +532,7 @@ impl ClaudeControlChannel {
                 ))),
                 replies: Vec::new(),
             }),
-            // TODO(#967): the TS adapter answers MCP elicitation through `onElicitation`
-            // (`toMcpElicitationResponse`), which is not ported; decline as the SDK does without
-            // a handler.
+            // Without an `onElicitation` handler the SDK declines.
             "elicitation" => Ok(ClaudeLineOutcome {
                 inbound: None,
                 replies: vec![self.success_response(&request_id, json!({ "action": "decline" }))?],
@@ -491,7 +542,6 @@ impl ClaudeControlChannel {
                 let server = str_field(&request, "server_name").unwrap_or_default();
                 reply(self, format!("SDK MCP server not found: {server}"))
             }
-            // No hooks are registered by this client.
             "hook_callback" => {
                 let id = str_field(&request, "callback_id").unwrap_or_default();
                 reply(self, format!("No hook callback found for ID: {id}"))
@@ -696,6 +746,11 @@ impl<T: ClaudeTransport> ClaudeSession<T> {
         }
     }
 
+    /// Hands the CLI's calls of these callbacks to [`Self::next`].
+    pub fn install_callbacks(&mut self, callbacks: ClaudeCallbacks) {
+        self.channel.install_callbacks(callbacks);
+    }
+
     /// The CLI closed its output.
     pub fn has_ended(&self) -> bool {
         self.ended
@@ -798,6 +853,24 @@ impl<T: ClaudeTransport> ClaudeSession<T> {
             return Ok(false);
         }
         let line = self.channel.permission_response(request, result)?;
+        self.transport.write_line(&line).await?;
+        Ok(true)
+    }
+
+    /// Answers a [`ClaudeCallbackRequest`] with what the callback returned, or with its error. A
+    /// request the CLI already withdrew is not answered.
+    pub async fn answer_callback(
+        &mut self,
+        request_id: &str,
+        returned: Result<Value, String>,
+    ) -> Result<bool, ClaudeSessionError> {
+        if !self.channel.is_in_flight(request_id) {
+            return Ok(false);
+        }
+        let line = match returned {
+            Ok(response) => self.channel.success_response(request_id, response)?,
+            Err(error) => self.channel.error_response(request_id, &error)?,
+        };
         self.transport.write_line(&line).await?;
         Ok(true)
     }

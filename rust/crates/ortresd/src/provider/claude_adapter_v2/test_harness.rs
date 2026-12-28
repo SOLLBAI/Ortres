@@ -30,7 +30,7 @@ use ortres_provider::provider_core::server_provider_adapter::{
 };
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
 use ortres_provider::provider_failure_text::{ProviderFailureInput, make_provider_failure};
-use ortres_provider::server_mcp_provider_sessions;
+use ortres_provider::server_mcp_provider_sessions::{self, McpProviderSessions};
 use ortres_shared::agent_scope::AgentScope;
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
@@ -69,16 +69,23 @@ pub struct Seen {
     pub offered: Vec<Value>,
     /// The control requests the processes read after `initialize`.
     pub requests: Vec<Value>,
+    /// What the processes read back for their own control requests.
+    pub responses: Vec<Value>,
     pub events: Vec<Value>,
     pub inits: Vec<String>,
     pub resolved: Vec<ResolveSettingsOptions>,
     pub fail_open: bool,
+    /// The session id allocated after the first one.
+    pub fresh_session: Option<&'static str>,
+    pub forks: Vec<ClaudeAgentSdkSessionForkInput>,
+    pub fork_without_head: bool,
     pub stderr: String,
 }
 
 struct FakeCli {
     seen: Arc<Mutex<Seen>>,
     answer: Answer,
+    close_delay: Duration,
     to_client: mpsc::UnboundedSender<Value>,
     stdout: mpsc::UnboundedReceiver<Value>,
 }
@@ -102,6 +109,10 @@ impl ClaudeTransport for FakeCli {
         let answered = match frame["type"].as_str() {
             Some("user") => {
                 lock(&self.seen).offered.push(frame);
+                None
+            }
+            Some("control_response") => {
+                lock(&self.seen).responses.push(frame["response"].clone());
                 None
             }
             Some("control_request") if frame["request"]["subtype"] == "initialize" => {
@@ -150,7 +161,7 @@ impl ClaudeQueryTransport for FakeCli {
     }
 
     fn close(self) -> CloseFuture {
-        Box::pin(async {})
+        Box::pin(tokio::time::sleep(self.close_delay))
     }
 }
 
@@ -162,7 +173,8 @@ struct RecordingRunner {
 
 impl ClaudeQueryRunner for RecordingRunner {
     fn allocate_session_id(&self) -> String {
-        NATIVE_SESSION.to_owned()
+        let fresh = lock(&self.seen).fresh_session;
+        fresh.unwrap_or(NATIVE_SESSION).to_owned()
     }
 
     fn open(
@@ -187,9 +199,12 @@ impl ClaudeQueryRunner for RecordingRunner {
         input: ClaudeAgentSdkSessionForkInput,
     ) -> BoxFuture<'static, RunnerResult<ClaudeSessionForkResult>> {
         assert_eq!(input.session_id, NATIVE_SESSION);
+        let mut seen = lock(&self.seen);
+        seen.forks.push(input);
+        let head = (!seen.fork_without_head).then(|| "fork-head".to_owned());
         std::future::ready(Ok(ClaudeSessionForkResult {
             session_id: "native-fork".to_owned(),
-            head_message_id: Some("fork-head".to_owned()),
+            head_message_id: head,
         }))
         .boxed()
     }
@@ -203,6 +218,11 @@ pub struct Options {
     pub resolve: Resolve,
     pub read_program: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     pub installation_gate: Option<Arc<ProviderInstallationGate>>,
+    pub idle_compaction: Option<&'static str>,
+    pub mcp_sessions: McpProviderSessions,
+    /// How long a closed process takes to end.
+    pub close_delay: Duration,
+    pub platform: &'static str,
 }
 
 impl Default for Options {
@@ -210,10 +230,19 @@ impl Default for Options {
         Self {
             settings: ClaudeDriverSettings::default(),
             environment: Vec::new(),
-            answer: Arc::new(|_| Reply::Success(json!({}))),
+            answer: Arc::new(|request| {
+                Reply::Success(match request["subtype"].as_str() {
+                    Some("mcp_set_servers") => json!({ "added": [], "removed": [], "errors": {} }),
+                    _ => json!({}),
+                })
+            }),
             resolve: Arc::new(|_| Ok(json!({}))),
             read_program: Arc::new(|| None),
             installation_gate: None,
+            idle_compaction: None,
+            mcp_sessions: server_mcp_provider_sessions::layer(),
+            close_delay: Duration::ZERO,
+            platform: "linux",
         }
     }
 }
@@ -360,6 +389,94 @@ impl Harness {
         self.settle().await;
     }
 
+    /// The process calls one of the client's callbacks.
+    pub async fn ask(&self, id: &str, request: Value) {
+        self.offer(json!({ "type": "control_request", "request_id": id, "request": request }))
+            .await;
+    }
+
+    /// The process asks whether it may use a tool; `id` names the call too.
+    pub async fn ask_tool(&self, id: &str, tool_name: &str, input: Value, more: Value) {
+        let request = json!({
+            "subtype": "can_use_tool",
+            "tool_name": tool_name,
+            "input": input,
+            "tool_use_id": id,
+        });
+        self.ask(id, with(request, more)).await;
+    }
+
+    /// The process withdraws a request it made.
+    pub async fn withdraw(&self, id: &str) {
+        self.offer(json!({ "type": "control_cancel_request", "request_id": id }))
+            .await;
+    }
+
+    /// What the process read back for a request, if it was answered.
+    pub fn answer_to(&self, id: &str) -> Option<Value> {
+        let seen = lock(&self.seen);
+        let mut answers = seen
+            .responses
+            .iter()
+            .filter(|response| response["request_id"] == id);
+        let answer = answers.next()?;
+        assert_eq!(answers.next(), None, "one answer per request");
+        assert_eq!(answer["subtype"], "success", "{answer}");
+        Some(answer["response"].clone())
+    }
+
+    /// The updates of the cards that ask the user.
+    pub fn cards(&self) -> Vec<Value> {
+        let mut events = self.events_of("runtime_request.updated");
+        events
+            .iter_mut()
+            .map(|event| event["runtimeRequest"].take())
+            .collect()
+    }
+
+    /// The last request shown, which must still wait.
+    pub fn open_card(&self) -> Value {
+        let card = self.cards().pop().unwrap();
+        assert_eq!(card["status"], "pending");
+        card
+    }
+
+    pub async fn respond(&self, card: &Value, answer: Value) -> Result<(), ProviderAdapterV2Error> {
+        let input = with(json!({ "requestId": card["id"] }), answer);
+        let responded = self.session.respond_to_runtime_request(decode(input)).await;
+        self.settle().await;
+        responded
+    }
+
+    /// The updates of plans of one kind.
+    pub fn plans(&self, kind: &str) -> Vec<Value> {
+        let mut events = self.events_of("plan.updated");
+        events.retain(|event| event["plan"]["kind"] == kind);
+        events
+            .iter_mut()
+            .map(|event| event["plan"].take())
+            .collect()
+    }
+
+    /// The last update of the item a native id belongs to.
+    pub fn native_item(&self, native_id: &str) -> Value {
+        let events = self.events_of("turn_item.updated");
+        let found = events
+            .into_iter()
+            .rfind(|event| event["turnItem"]["nativeItemRef"]["nativeId"] == native_id);
+        found.unwrap()["turnItem"].take()
+    }
+
+    /// The updates of the turn items of one type.
+    pub fn items(&self, kind: &str) -> Vec<Value> {
+        let mut events = self.events_of("turn_item.updated");
+        events.retain(|event| event["turnItem"]["type"] == kind);
+        events
+            .iter_mut()
+            .map(|event| event["turnItem"].take())
+            .collect()
+    }
+
     /// Ends the running turn and returns its status.
     pub async fn finish(&self, uuid: &str) -> Value {
         let before = self.terminals().len();
@@ -481,7 +598,11 @@ pub async fn open_session(
     (session, thread)
 }
 
-fn query_runner(seen: &Arc<Mutex<Seen>>, answer: Answer) -> ClaudeAgentSdkQueryRunner<FakeCli> {
+fn query_runner(
+    seen: &Arc<Mutex<Seen>>,
+    answer: Answer,
+    close_delay: Duration,
+) -> ClaudeAgentSdkQueryRunner<FakeCli> {
     let seen = Arc::clone(seen);
     ClaudeAgentSdkQueryRunner {
         spawn: Arc::new(move |_, _| {
@@ -490,6 +611,7 @@ fn query_runner(seen: &Arc<Mutex<Seen>>, answer: Answer) -> ClaudeAgentSdkQueryR
             let cli = FakeCli {
                 seen: Arc::clone(&seen),
                 answer: Arc::clone(&answer),
+                close_delay,
                 to_client,
                 stdout,
             };
@@ -540,15 +662,15 @@ fn adapter_input(
         host_environment: environment.clone(),
         environment,
         home_directory,
-        platform: "linux".to_owned(),
+        platform: options.platform.to_owned(),
         attachments_dir,
         library_directory: None,
         query_runner: Arc::new(RecordingRunner {
-            runner: Arc::new(query_runner(seen, options.answer)),
+            runner: Arc::new(query_runner(seen, options.answer, options.close_delay)),
             seen: Arc::clone(seen),
         }),
         continuation_requests: ProviderContinuationRequests::new(),
-        mcp_sessions: server_mcp_provider_sessions::layer(),
+        mcp_sessions: options.mcp_sessions,
         installation_gate: options.installation_gate,
         resolve_settings: Arc::new(move |asked| {
             let answer = resolve(&asked);
@@ -564,6 +686,10 @@ fn adapter_input(
             .boxed()
         }),
         read_program: options.read_program,
+        idle_compaction: {
+            let mode = options.idle_compaction.map(str::to_owned);
+            Arc::new(move || std::future::ready(mode.clone()).boxed())
+        },
         hooks: ClaudeAdapterV2Options {
             scoped_limit_names: Arc::new(Mutex::new(make_claude_scoped_limit_names())),
             on_usage_limits: Arc::new(|_| async {}.boxed()),
@@ -575,6 +701,65 @@ fn adapter_input(
             1_790_000_000_000 + i64::try_from(started.elapsed().as_millis()).unwrap()
         }),
     }
+}
+
+/// A session whose first turn runs.
+pub async fn start_with(options: Options, text: &str) -> Harness {
+    let harness = Harness::with(options).await;
+    harness.start(harness.turn("card", 1, text)).await.unwrap();
+    harness
+}
+
+/// An assistant frame with one content block.
+pub fn block_frame(uuid: &str, block: Value) -> Value {
+    json!({
+        "type": "assistant",
+        "uuid": uuid,
+        "session_id": NATIVE_SESSION,
+        "parent_tool_use_id": null,
+        "message": {
+            "id": format!("msg_{uuid}"),
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [block],
+        },
+    })
+}
+
+pub fn tool_frame(id: &str, name: &str, input: Value) -> Value {
+    let block = json!({ "type": "tool_use", "id": id, "name": name, "input": input });
+    block_frame(&format!("call-{id}"), block)
+}
+
+/// A user frame with the results of tool calls.
+pub fn results_frame(uuid: &str, results: Value) -> Value {
+    json!({
+        "type": "user",
+        "uuid": uuid,
+        "session_id": NATIVE_SESSION,
+        "parent_tool_use_id": null,
+        "message": { "role": "user", "content": results },
+    })
+}
+
+pub fn tool_result_frame(id: &str, content: Value) -> Value {
+    results_frame(
+        &format!("result-{id}"),
+        json!([{ "type": "tool_result", "tool_use_id": id, "content": content }]),
+    )
+}
+
+/// The last update of each value, in the order they first appeared.
+pub fn latest(values: Vec<Value>) -> Vec<Value> {
+    let mut known: Vec<Value> = Vec::new();
+    for value in values {
+        match known.iter_mut().find(|other| other["id"] == value["id"]) {
+            Some(other) => *other = value,
+            None => known.push(value),
+        }
+    }
+    known
 }
 
 /// `makeResultFrame`.

@@ -512,6 +512,38 @@ where
             }
         }));
     }
+    if command.get("deleteProviderHistory") == Some(&Value::Bool(true)) {
+        // After the detaches above, so the provider has let go of each thread it deletes.
+        let mut queued: Vec<String> = Vec::new();
+        for provider_thread in array_field(projection, "providerThreads") {
+            let Some(native_ref) = provider_thread.get("nativeThreadRef") else {
+                continue;
+            };
+            let Some(native_id) = native_ref.get("nativeId").and_then(Value::as_str) else {
+                continue;
+            };
+            // Only an id the provider confirmed: a guessed one could name another conversation.
+            if native_ref.get("strength").and_then(Value::as_str) != Some("strong") {
+                continue;
+            }
+            let instance_id = string_field(&provider_thread, "providerInstanceId");
+            let key = format!("{instance_id}/{native_id}");
+            if queued.contains(&key) {
+                continue;
+            }
+            effects.push(json!({
+                "id": format!("effect:{command_id}:provider-thread.delete-native:{key}"),
+                "commandId": command_id,
+                "threadId": command_thread_id,
+                "request": {
+                    "type": "provider-thread.delete-native",
+                    "providerInstanceId": instance_id,
+                    "nativeThreadId": native_id
+                }
+            }));
+            queued.push(key);
+        }
+    }
     effects.push(json!({
         "id": format!("effect:{command_id}:scheduled-tasks.cleanup"),
         "commandId": command_id,
@@ -1013,5 +1045,52 @@ mod tests {
             ]
         );
         let _ = base;
+    }
+
+    #[test]
+    fn deletes_the_providers_own_copies_only_when_asked_and_only_confirmed_ones() {
+        let provider_thread = |id: &str, native_thread_ref: Value| {
+            json!({
+                "id": id,
+                "driver": "codex",
+                "providerInstanceId": "codex",
+                "nativeThreadRef": native_thread_ref
+            })
+        };
+        let native = |id: &str, strength: &str| json!({"driver": "codex", "nativeId": id, "strength": strength});
+        let mut projection = make_projection();
+        projection["providerThreads"] = json!([
+            provider_thread("provider-thread:a", native("native-a", "strong")),
+            // A replacement session for the same conversation names the same native thread.
+            provider_thread("provider-thread:b", native("native-a", "strong")),
+            provider_thread("provider-thread:guess", native("native-g", "weak")),
+            provider_thread("provider-thread:none", Value::Null),
+        ]);
+        let delete_native = |delete_provider_history: Option<bool>| -> Vec<Value> {
+            let mut command = json!({
+                "type": "thread.delete",
+                "commandId": "command:delete-plan",
+                "threadId": "thread:delete-plan"
+            });
+            if let Some(asked) = delete_provider_history {
+                command["deleteProviderHistory"] = json!(asked);
+            }
+            let plan =
+                plan_thread_deletion(&command, &projection, &[], DELETED_AT, allocator()).unwrap();
+            let requests = plan.effects.iter().map(|effect| effect["request"].clone());
+            requests
+                .filter(|request| request["type"] == "provider-thread.delete-native")
+                .collect()
+        };
+
+        assert_eq!(delete_native(None), Vec::<Value>::new());
+        assert_eq!(
+            delete_native(Some(true)),
+            [json!({
+                "type": "provider-thread.delete-native",
+                "providerInstanceId": "codex",
+                "nativeThreadId": "native-a"
+            })]
+        );
     }
 }

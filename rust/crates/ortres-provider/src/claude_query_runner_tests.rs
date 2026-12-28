@@ -278,6 +278,7 @@ fn builds_the_launch_with_the_resume_boundary_and_scope_wrap() {
         launch,
         mcp_servers: servers,
         agent_scope: unit,
+        ..
     } = claude_query_launch(&input).unwrap();
     assert!(unit);
     assert_eq!(launch.command, "/usr/bin/systemd-run");
