@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
-use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -1674,6 +1673,63 @@ async fn rolls_back_to_the_main_threads_last_message() {
         rolled_back["nativeConversationHeadRef"]["nativeId"],
         "main-message"
     );
+}
+
+// 3082 "forks a session from its original directory after the workspace root changes". What the
+// SDK then writes is a case of `claude_query_runner_layer_tests.rs`.
+#[tokio::test(start_paused = true)]
+async fn forks_without_naming_a_directory() {
+    let harness = Harness::new().await;
+    let source = json!({
+        "id": "provider-turn-source",
+        "providerThreadId": harness.thread["id"],
+        "nodeId": "node-source",
+        "runAttemptId": "attempt-source",
+        "nativeTurnRef": { "driver": DRIVER, "nativeId": "source-cursor", "strength": "weak" },
+        "ordinal": 1,
+        "status": "completed",
+        "startedAt": "2026-10-01T00:00:00.000Z",
+        "completedAt": "2026-10-01T00:00:00.000Z",
+    });
+    let forked = harness
+        .session
+        .fork_thread(decode(json!({
+            "sourceProviderThread": harness.thread,
+            "sourceProviderTurns": [source],
+            "providerTurnId": "provider-turn-source",
+            "targetThreadId": "thread-fork",
+        })))
+        .await
+        .unwrap();
+    {
+        let seen = lock(&harness.seen);
+        assert_eq!(seen.forks.len(), 1);
+        let fork = &seen.forks[0];
+        assert_eq!(fork.session_id, NATIVE_SESSION);
+        // The session is stored under the folder it started in, not under today's.
+        assert_eq!(fork.options, json!({ "upToMessageId": "source-cursor" }));
+        let home = harness.home.path().to_string_lossy().into_owned();
+        assert_eq!(fork.environment, [("CLAUDE_CONFIG_DIR".to_owned(), home)]);
+        assert_eq!(fork.thread_id, "thread-fork");
+        assert_eq!(fork.provider_session_id, "provider-session-1");
+    }
+    assert_eq!(forked["nativeThreadRef"]["nativeId"], "native-fork");
+    assert_eq!(
+        forked["forkedFrom"],
+        json!({
+            "providerThreadId": harness.thread["id"],
+            "providerTurnId": "provider-turn-source",
+        })
+    );
+    let turn = with(
+        harness.turn("fork-target", 1, "Respond with fork ok"),
+        json!({ "threadId": "thread-fork", "providerThread": forked }),
+    );
+    harness.start(turn).await.unwrap();
+    let options = harness.options();
+    assert_eq!(options["resume"], "native-fork");
+    assert_eq!(options.get("sessionId"), None);
+    assert_eq!(options["cwd"], CWD);
 }
 
 // 10075 "never records a subagent uuid for a turn with no main-thread assistant message"
