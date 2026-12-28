@@ -35,6 +35,7 @@ use crate::source_control::source_control_rpc::{self, SourceControlRpc, SourceCo
 use crate::source_control::source_control_services::SourceControlServices;
 use crate::task_input::{Source, TaskWrite};
 use crate::team_workspace_service::WorkspaceWrite;
+use crate::usage::usage_limit_sources_host as usage_limits;
 use crate::vcs_branch::VcsState;
 use crate::workspace::task_folders::AddRepository;
 use crate::workspace::task_folders::live::LiveTaskFolders;
@@ -446,6 +447,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(|payload| inference_host::is_valid_input(tag, payload))
                     }
                     Some(secret_host::CHECK) => payload.is_some_and(secret_host::is_valid_check),
+                    Some(usage_limits::CONSUME_RESET_CREDIT) => {
+                        payload.is_some_and(usage_limits::is_valid_consume)
+                    }
                     Some(tag) if preview_sessions::handles(tag) => payload
                         .is_some_and(|payload| preview_sessions::is_valid_input(tag, payload)),
                     Some(preview_ports::STOP_LOCAL_SERVER) => {
@@ -830,6 +834,7 @@ pub fn may_hand_back(tag: &str) -> bool {
         relay_client_rpc::STATUS
             | relay_client_rpc::INSTALL
             | secret_host::CHECK
+            | usage_limits::CONSUME_RESET_CREDIT
             | READ_FILE
             | LIST_ENTRIES
             | crate::device_eas_account::DEVICE_EAS_ACCOUNT
@@ -2556,6 +2561,30 @@ fn with_devices(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState)
     })
 }
 
+fn with_secret_check(router: Router, scopes: &Arc<Vec<String>>) -> Router {
+    let scopes = scopes.clone();
+    router.unary(secret_host::CHECK, move |payload, _| {
+        let scopes = scopes.clone();
+        async move {
+            require_scope(&scopes, secret_host::CHECK_SCOPE)?;
+            secret_host::check_here(&payload).await
+        }
+        .boxed()
+    })
+}
+
+fn with_reset_credits(router: Router, scopes: &Arc<Vec<String>>) -> Router {
+    let scopes = scopes.clone();
+    router.unary(usage_limits::CONSUME_RESET_CREDIT, move |payload, _| {
+        let scopes = scopes.clone();
+        async move {
+            require_scope(&scopes, usage_limits::CONSUME_SCOPE)?;
+            usage_limits::consume_here(&payload).await
+        }
+        .boxed()
+    })
+}
+
 fn with_chat_gpt_handoff(router: Router, scopes: &Arc<Vec<String>>) -> Router {
     let scopes = scopes.clone();
     router.stream(
@@ -3083,15 +3112,8 @@ fn with_environment_tools(
             .boxed()
         });
     }
-    let secret_scopes = scopes.clone();
-    router = router.unary(secret_host::CHECK, move |payload, _| {
-        let scopes = secret_scopes.clone();
-        async move {
-            require_scope(&scopes, secret_host::CHECK_SCOPE)?;
-            secret_host::check_here(&payload).await
-        }
-        .boxed()
-    });
+    router = with_secret_check(router, scopes);
+    router = with_reset_credits(router, scopes);
     let marketplace = state.marketplace_manager.clone();
     for tag in crate::marketplace::manager::rpc::UNARY {
         let (scopes, marketplace) = (scopes.clone(), marketplace.clone());
@@ -3530,6 +3552,75 @@ mod tests {
         let error = &reply["exit"]["cause"][0]["error"];
         assert_eq!(error["_tag"], "EnvironmentAuthorizationError", "{reply}");
         assert_eq!(error["requiredPermission"], "providers:manage");
+    }
+
+    /// The permission a session of `scopes` lacks for this request.
+    async fn lacks(router: Router, tag: &str, payload: Value) -> Value {
+        let mut session = Session::new(Arc::new(router), Vec::new());
+        session.handle_value(&json!({
+            "_tag": "Request", "id": "1", "tag": tag, "headers": [], "payload": payload,
+        }));
+        let reply = session.next().await.encode();
+        let error = &reply["exit"]["cause"][0]["error"];
+        assert_eq!(error["_tag"], "EnvironmentAuthorizationError", "{reply}");
+        error["requiredPermission"].clone()
+    }
+
+    #[tokio::test]
+    async fn checking_a_secret_without_the_scope_runs_no_secret_provider() {
+        let node = crate::project::project_clone_node::test_node::start(|tag, _| {
+            panic!("Node was asked for {tag}")
+        });
+        let (host, reads) = secret_host::test_support::counting(&node);
+        // The only host of this test program: `check_here` reads it, once the scope lets it.
+        assert!(secret_host::SECRETS.set(host).is_ok());
+        let payload = json!({ "source": { "provider": "vault", "reference": "op://a/b/c" } });
+        let scopes = Arc::new(vec!["orchestration:operate".to_owned()]);
+        let router = with_secret_check(Router::new(), &scopes);
+        let lacking = lacks(router, secret_host::CHECK, payload.clone()).await;
+        assert_eq!(lacking, secret_host::CHECK_SCOPE);
+        assert_eq!(reads(), 0);
+
+        // With the scope the same request does run it, so the count above means something.
+        let scopes = Arc::new(vec![secret_host::CHECK_SCOPE.to_owned()]);
+        let router = Arc::new(with_secret_check(Router::new(), &scopes));
+        let mut session = Session::new(router, Vec::new());
+        session.handle_value(&json!({
+            "_tag": "Request", "id": "1", "tag": secret_host::CHECK, "headers": [],
+            "payload": payload,
+        }));
+        session.next().await;
+        assert_eq!(reads(), 1);
+    }
+
+    #[tokio::test]
+    async fn answers_only_reset_credits_of_a_usage_limit_source() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let tag = usage_limits::CONSUME_RESET_CREDIT;
+        let takes = |payload: &Value| {
+            let request = json!({
+                "_tag": "Request", "id": "1", "tag": tag, "headers": [], "payload": payload,
+            });
+            is_local(&request, &session)
+        };
+        let source = json!({ "sourceId": "hub", "accountId": "a.json", "creditId": "c" });
+        assert!(takes(&source));
+        for payload in [
+            json!({ "instanceId": "codex" }),
+            json!({ "instanceId": "codex", "creditId": "c" }),
+            json!({ "instanceId": "codex", "sourceId": "hub", "accountId": "a", "creditId": "c" }),
+            json!({ "sourceId": "hub", "accountId": "a.json" }),
+            json!({ "sourceId": "hub", "accountId": " ", "creditId": "c" }),
+            json!({ "sourceId": 1, "accountId": "a", "creditId": "c" }),
+        ] {
+            assert!(!takes(&payload), "{payload}");
+        }
+        assert!(may_hand_back(tag));
+        let scope = usage_limits::CONSUME_SCOPE;
+        assert_eq!(crate::rpc_scopes::required_scope(tag), Some(scope));
+        let scopes = Arc::new(vec!["orchestration:operate".to_owned()]);
+        let router = with_reset_credits(Router::new(), &scopes);
+        assert_eq!(lacks(router, tag, source).await, scope);
     }
 
     #[test]

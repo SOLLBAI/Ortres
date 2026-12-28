@@ -7,7 +7,7 @@ use pretty_assertions::assert_eq;
 
 use super::rpc::{CHECK_IMAGES, REFRESH, admit, answer, answer_internal, changes};
 use super::*;
-use crate::forge::source_control_github::server_git_hub_rest::HttpRequest;
+use crate::forge::source_control_github::server_git_hub_rest::{HttpRequest, fetch_http_client};
 use crate::inference::inference_image_checks::{COLOURS, challenge_image_url};
 use crate::inference::inference_server_registry::test_support::respond;
 use crate::project::project_clone_node::test_node::{FakeNode, start};

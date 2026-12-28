@@ -1,3 +1,5 @@
+import * as NodeTls from "node:tls";
+
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -120,6 +122,7 @@ import { OrtresdDevicesRpcs } from "./OrtresdDevicesRpcs.ts";
 import { OrtresdInferenceRpcs } from "./OrtresdInferenceRpcs.ts";
 import { OrtresdPeerLinksRpcs } from "./OrtresdPeerLinksRpcs.ts";
 import { OrtresdSecretsRpcs } from "./OrtresdSecretsRpcs.ts";
+import { OrtresdUsageLimitsRpcs } from "./OrtresdUsageLimitsRpcs.ts";
 import { OrtresdPreviewsRpcs } from "./OrtresdPreviewsRpcs.ts";
 import { OrtresdProjectClonesRpcs } from "./OrtresdProjectClonesRpcs.ts";
 import { OrtresdProviderAuthRpcs } from "./OrtresdProviderAuthRpcs.ts";
@@ -453,7 +456,11 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
   Rpc.make("internal.ping", { success: Schema.Literal("pong") }),
   // ortresd cannot repair its own PATH: see `fixPath` in os-jank.ts.
   Rpc.make("internal.host.environment", {
-    payload: { variables: Schema.Record(Schema.String, Schema.String) },
+    payload: {
+      variables: Schema.Record(Schema.String, Schema.String),
+      /** PEM: what this process trusts beside the certificate authorities it ships. */
+      certificates: Schema.String,
+    },
     success: Schema.Null,
   }),
   Rpc.make("internal.orchestration.planThreadCreate", {
@@ -801,6 +808,7 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
   OrtresdDevicesRpcs,
   OrtresdInferenceRpcs,
   OrtresdSecretsRpcs,
+  OrtresdUsageLimitsRpcs,
   OrtresdPeerLinksRpcs,
   OrtresdPreviewsRpcs,
   OrtresdProjectClonesRpcs,
@@ -879,6 +887,22 @@ const layerSerialization = Layer.succeed(RpcSerialization.RpcSerialization, {
   },
 });
 
+/** Whether Node was told to trust certificate authorities beside the ones it ships. */
+export const trustsOtherAuthorities = (env: NodeJS.ProcessEnv) =>
+  Boolean(env.NODE_EXTRA_CA_CERTS) ||
+  env.NODE_USE_SYSTEM_CA === "1" ||
+  /--use-(system|openssl)-ca/.test(env.NODE_OPTIONS ?? "");
+
+const otherAuthorities = (env: NodeJS.ProcessEnv) => {
+  if (!trustsOtherAuthorities(env)) return "";
+  // Certificates that were set at runtime come back with other line breaks.
+  const withoutBreaks = (certificate: string) => certificate.replace(/\s/g, "");
+  const bundled = new Set(NodeTls.getCACertificates("bundled").map(withoutBreaks));
+  return NodeTls.getCACertificates("default")
+    .filter((certificate) => !bundled.has(withoutBreaks(certificate)))
+    .join("\n");
+};
+
 /** One socket for the whole process; it reconnects by itself if ortresd drops it. */
 export const layer = (options: {
   readonly url: string;
@@ -892,7 +916,10 @@ export const layer = (options: {
       // Subscribed before the first send, so a refresh during it is not missed.
       const refreshes = yield* PubSub.subscribe(environmentRefreshes);
       yield* Effect.suspend(() =>
-        client["internal.host.environment"]({ variables: readRepairedEnvironment(env) }),
+        client["internal.host.environment"]({
+          variables: readRepairedEnvironment(env),
+          certificates: otherAuthorities(env),
+        }),
       ).pipe(
         Effect.timeout("10 seconds"),
         // The cause is not logged: it can hold the values.

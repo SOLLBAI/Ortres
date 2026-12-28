@@ -20,6 +20,7 @@ use crate::server_lifecycle_events::ServerLifecycleEvents;
 use crate::task_input::{Source, TaskWrite};
 use crate::task_service;
 use crate::team_workspace_service::{self, WorkspaceWrite};
+use crate::usage::usage_limit_sources_host as usage_limits;
 use crate::vcs_branch::{self, VcsState};
 use crate::workspace::task_folders::store::{put_owned, remove_owned};
 use crate::workspace::workspace_folders::TaskFolder;
@@ -109,7 +110,8 @@ struct Internal {
     background: Arc<crate::background::background_policy::live_policy::LivePolicy>,
 }
 
-/// Takes what Node repaired in its own environment. The values are never logged or echoed.
+/// Takes what Node repaired in its own environment, and the certificates it trusts. The values are
+/// never logged or echoed.
 fn receive_environment(payload: &Value) -> Result<Value, Failure> {
     let variables = payload.get("variables").and_then(Value::as_object);
     let Some(variables) = variables else {
@@ -120,6 +122,9 @@ fn receive_environment(payload: &Value) -> Result<Value, Failure> {
             value.as_str().map(|value| (name.clone(), value.to_owned()))
         }),
     );
+    if let Some(certificates) = payload.get("certificates").and_then(Value::as_str) {
+        crate::fetch_client::trust(certificates);
+    }
     Ok(Value::Null)
 }
 
@@ -375,6 +380,7 @@ fn router(
     let router = router.stream(devices::INTERNAL_STREAM, |_, _| devices::internal_stream());
     let router = inference::routes(router);
     let router = secret_host::routes(router);
+    let router = usage_limits::routes(router);
     let router = crate::preview::port_scanner::rpc::routes(router);
     let router = crate::preview::sessions_rpc::node_routes(router);
     let router = crate::provider_install::internal_routes(router);

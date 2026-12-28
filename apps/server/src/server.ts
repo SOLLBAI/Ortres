@@ -183,6 +183,7 @@ import * as OrtresdStorageCleanup from "./ortresd/OrtresdStorageCleanup.ts";
 import * as OrtresdPreviews from "./ortresd/OrtresdPreviews.ts";
 import * as OrtresdTerminals from "./ortresd/OrtresdTerminals.ts";
 import * as OrtresdTriage from "./ortresd/OrtresdTriage.ts";
+import * as OrtresdUsageLimits from "./ortresd/OrtresdUsageLimits.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
@@ -952,7 +953,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       Layer.mergeAll(
         Keybindings.layer,
         EnvironmentTheme.layer,
-        UsageLimitSources.layer,
+        OrtresdUsageLimits.layer,
         InferenceRequests.layer,
         InferenceStops.layer,
         OrtresdInference.layerImageChecks,

@@ -93,13 +93,18 @@ impl SecretHost {
         serde_json::to_value(result).map_err(|error| Failure::Die(json!(error.to_string())))
     }
 
+    /// The `secretProviders` in force, which Node sent: under a managed policy only it knows them.
+    pub fn remember(&self, providers: &Value) {
+        let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        *sent = Some(json!({ "secretProviders": providers }));
+    }
+
     async fn read(&self, payload: &Value) -> Option<Value> {
         let references = references(payload.get("references")?)?;
         let fresh = payload.get("fresh")?.as_bool()?;
         let providers = payload.get("secretProviders")?;
         providers.is_object().then_some(())?;
-        *self.sent.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some(json!({ "secretProviders": providers }));
+        self.remember(providers);
         Some(json!(self.resolver.read(&references, fresh).await))
     }
 
@@ -181,3 +186,5 @@ pub fn routes(router: Router) -> Router {
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #[path = "secret_host_tests.rs"]
 mod secret_host_tests;
+#[cfg(test)]
+pub(crate) use secret_host_tests::test_support;

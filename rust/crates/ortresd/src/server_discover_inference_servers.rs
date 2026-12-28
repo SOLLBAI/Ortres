@@ -7,17 +7,14 @@ use std::sync::Arc;
 
 use futures::FutureExt as _;
 use ortres_protocol::Failure;
-use reqwest::Url;
 use serde_json::Value;
 
-use crate::forge::source_control_github::server_git_hub_rest::{
-    HttpClient, direct_http_client, fetch_http_client,
-};
+use crate::fetch_client::follow_fetch_rules;
+use crate::forge::source_control_github::server_git_hub_rest::direct_http_client;
 use crate::inference::inference_discovery::{
     InferenceDiscoveryInput, InferenceDiscoveryServices, make,
 };
 use crate::methods::{HandBack, hand_back_because, is_untrimmed};
-use crate::preview::port_scanner::live::is_fetchable;
 use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
 use crate::source_control::source_control_services::settings_file;
 
@@ -42,17 +39,6 @@ fn read_input(payload: &Value) -> Option<InferenceDiscoveryInput> {
 
 pub fn is_valid_input(payload: &Value) -> bool {
     read_input(payload).is_some()
-}
-
-/// Node's `FetchHttpClient`: redirects are followed, and no hop goes where `fetch` refuses to.
-fn probe_client(transport: HttpClient) -> HttpClient {
-    fetch_http_client(Arc::new(move |request| {
-        if Url::parse(&request.url).is_ok_and(|url| is_fetchable(&url)) {
-            transport(request)
-        } else {
-            futures::future::ready(Err("bad port".to_owned())).boxed()
-        }
-    }))
 }
 
 /// Node trusts the authorities of this file too, and the client here does not.
@@ -97,7 +83,7 @@ pub async fn discover(
         None,
     ));
     let discovery = make(InferenceDiscoveryServices {
-        client: probe_client(direct_http_client()),
+        client: follow_fetch_rules(direct_http_client()),
         read_file_string: Arc::new(|path| std::fs::read_to_string(path).ok()),
         get_settings: Arc::new(move || futures::future::ready(Some(settings.clone())).boxed()),
         run_process: Arc::new(move |input| {
@@ -121,7 +107,9 @@ mod tests {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     use super::*;
-    use crate::forge::source_control_github::server_git_hub_rest::{HttpRequest, HttpResponse};
+    use crate::forge::source_control_github::server_git_hub_rest::{
+        HttpClient, HttpRequest, HttpResponse,
+    };
     use crate::process_runner::ProcessRunOutput;
 
     #[test]
@@ -267,7 +255,7 @@ mod tests {
         let (origin, bound) = moved_server().await;
         let server: Value = serde_json::from_str(SERVER).unwrap();
         let mut services = recorded_services(&server);
-        services.client = probe_client(bound);
+        services.client = follow_fetch_rules(bound);
         let input = read_input(&json!({ "baseUrl": format!("{origin}/v1") })).unwrap();
         let answer = make(services).discover(&input).await;
         assert_eq!(answer["servers"][0]["baseUrl"], format!("{origin}/v1"));
@@ -278,7 +266,7 @@ mod tests {
     async fn sends_nothing_to_a_port_fetch_refuses() {
         let sent = Arc::new(AtomicUsize::new(0));
         let counted = sent.clone();
-        let client = probe_client(Arc::new(move |_| {
+        let client = follow_fetch_rules(Arc::new(move |_| {
             counted.fetch_add(1, Ordering::SeqCst);
             futures::future::ready(Err("sent".to_owned())).boxed()
         }));

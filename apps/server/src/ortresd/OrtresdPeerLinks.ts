@@ -77,12 +77,6 @@ const makeCollaboratorHandlers = Effect.gen(function* () {
   } satisfies Record<(typeof REQUESTS)[number], Handlers[string]>;
 });
 
-/** ortresd trusts only the certificate authorities it ships, so such a server keeps its links. */
-const trustsOtherAuthorities = (env: NodeJS.ProcessEnv) =>
-  Boolean(env.NODE_EXTRA_CA_CERTS) ||
-  env.NODE_USE_SYSTEM_CA === "1" ||
-  /--use-(system|openssl)-ca/.test(env.NODE_OPTIONS ?? "");
-
 const ACTIVATE_RETRY = Duration.seconds(2);
 /** Past ortresd's wait for this server's listen line. */
 const DECISION_TIMEOUT = Duration.seconds(45);
@@ -131,7 +125,8 @@ export const makeLayerOwner = (env: NodeJS.ProcessEnv) =>
       const owned = yield* Deferred.make<boolean>();
       const collaborators = yield* Collaborators;
       collaborators.handlers = yield* makeCollaboratorHandlers;
-      yield* trustsOtherAuthorities(env)
+      // Its TLS there trusts only the certificate authorities it ships.
+      yield* OrtresdInternal.trustsOtherAuthorities(env)
         ? Deferred.succeed(owned, false)
         : activate().pipe(
             Effect.flatMap((owns) => Deferred.succeed(owned, owns)),

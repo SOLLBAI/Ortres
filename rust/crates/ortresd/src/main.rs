@@ -154,6 +154,7 @@ mod desktop_update {
 }
 mod device;
 mod diff_contents;
+mod fetch_client;
 mod file_search;
 pub(crate) use ortres_forge::forge;
 pub(crate) use ortres_forge::git;
@@ -240,6 +241,7 @@ mod net;
 mod no_copy_on_write;
 pub(crate) use ortres_forge::node_calls;
 mod node_dispatch;
+mod node_settings;
 #[path = "process/non_blocking_spawner.rs"]
 mod non_blocking_spawner;
 use ortres_store::older_settled;
@@ -984,11 +986,20 @@ async fn serve(
         let base_dir = state_dir.parent().unwrap_or(state_dir);
         provider_install::serve(Arc::clone(vcs.node()), base_dir.to_owned());
     }
-    secrets::secret_host::SECRETS.get_or_init(|| {
+    let secrets = secrets::secret_host::SECRETS.get_or_init(|| {
         Arc::new(secrets::secret_host::SecretHost::production(
             Arc::clone(vcs.node()),
             settings_reader(listen),
         ))
+    });
+    usage::usage_limit_sources_host::USAGE_LIMIT_SOURCES.get_or_init(|| {
+        Arc::new(
+            usage::usage_limit_sources_host::UsageLimitSourcesHost::production(
+                Arc::clone(vcs.node()),
+                prepared.background.clone(),
+                Arc::clone(secrets),
+            ),
+        )
     });
     // Under a managed policy only Node knows the settings in force.
     let source_control = match (&listen.git_command, listen.managed_policy) {

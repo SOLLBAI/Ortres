@@ -164,3 +164,23 @@ async fn node_checks_again_when_it_could_not_be_told_of_the_secret() {
     let handed_back = Err(hand_back_because(HandBack::NodeCall));
     assert_eq!(host.check(&source(KEY)).await, handed_back);
 }
+
+/// For the tests of other modules.
+pub(crate) mod test_support {
+    use super::*;
+
+    /// A host with the provider `vault`, whose every read fails, and the count of its reads.
+    pub(crate) fn counting(node: &FakeNode) -> (Arc<SecretHost>, impl Fn() -> usize + use<>) {
+        let op = FakeOp::new(json!({}));
+        let fixture: Value = serde_json::from_str(&golden("op.json")).unwrap();
+        let host = host(node, Some(fixture["settings"].clone()), &op);
+        (host, move || op.reads())
+    }
+
+    /// A host that knows only what Node sends, with `reference` readable as `value`.
+    pub(crate) fn told_by_node(node: &FakeNode, reference: &str, value: &str) -> Arc<SecretHost> {
+        let op = FakeOp::new(json!({}));
+        op.answer(reference, value, 0);
+        host(node, None, &op)
+    }
+}
