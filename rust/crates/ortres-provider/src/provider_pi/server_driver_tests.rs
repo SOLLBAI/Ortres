@@ -12,11 +12,18 @@ use serde_json::{Value, json};
 use ortres_shared::agent_scope::{AgentScopeCommand, AgentScopeShape};
 
 use super::*;
+use crate::provider_acp::server_adapter::acp_wire_test_support::{
+    WireSession, last_item, last_turn, selection,
+};
 use crate::provider_core::server_driver_snapshot_test_support::{
     recording_spawner, snapshot_services,
 };
 use crate::provider_core::server_snapshot::ManagedServerProvider;
-use crate::provider_pi::server_adapter::{PiAdapterServices, PiProviderHost, PiTimeouts};
+use crate::provider_omp::server::{default_omp_config, omp_driver};
+use crate::provider_pi::server_adapter::fake_pi::{FakePi, resolve_spawn};
+use crate::provider_pi::server_adapter::{
+    PI_INHERIT_MODEL_SLUG, PiAdapterServices, PiProviderHost, PiTimeouts,
+};
 use crate::server_rpc::ResolvedSpawnCommand;
 
 const INSTANCE: &str = "pi-workspace-test";
@@ -366,4 +373,118 @@ async fn fails_command_discovery_instead_of_returning_an_empty_successful_worksp
         names(&snapshot_json(&snapshot).await, "skills"),
         ["personal"]
     );
+}
+
+/// A command the user approves, then a message the model fails, against a scripted Pi.
+async fn runs_a_whole_turn(
+    driver: impl Fn(PiDriverEnv) -> ProviderDriver<PiSettings>,
+    config: PiSettings,
+) {
+    let fake = FakePi::start().await;
+    let mut machine = default_machine();
+    machine.env.adapter.adapter.resolve_spawn = resolve_spawn(&fake, None);
+    let workspace = machine.path("work");
+    let input = ProviderDriverCreateInput {
+        instance_id: "instance".to_owned(),
+        display_name: None,
+        accent_color: None,
+        environment: vec![json!({
+            "name": "PI_CODING_AGENT_DIR", "value": "/isolated-pi", "sensitive": false,
+        })],
+        enabled: true,
+        config,
+        inference_server_id: None,
+    };
+    let driver = driver(machine.env.clone());
+    let instance = (driver.create)(input).await.expect("instance");
+    let model = || selection(PI_INHERIT_MODEL_SLUG, &[]);
+    let adapter = &*instance.orchestration_adapter;
+    let mut session = WireSession::open_in(
+        adapter,
+        json!(workspace),
+        "approval-required",
+        model(),
+        None,
+    )
+    .await
+    .expect("session");
+    assert_eq!(fake.last_spawn().env["PI_CODING_AGENT_DIR"], "/isolated-pi");
+
+    session.start(1, model()).await;
+    fake.take_request("prompt").await;
+    fake.acknowledge_prompt();
+    fake.emit(json!({ "type": "agent_start" }));
+    fake.emit(json!({
+        "type": "tool_execution_start",
+        "toolCallId": "shell-call",
+        "toolName": "bash",
+        "args": { "command": "echo hello" },
+    }));
+    fake.confirm("ui-approve", "Run echo hello?");
+    let mut events = session.accept_approval().await;
+    let answer = fake.take_request("extension_ui_response").await;
+    assert_eq!(answer["id"], "ui-approve");
+    assert_eq!(answer["confirmed"], true);
+    fake.emit(json!({
+        "type": "tool_execution_end",
+        "toolCallId": "shell-call",
+        "toolName": "bash",
+        "result": {
+            "content": [{ "type": "text", "text": "hello" }],
+            "structuredContent": { "exit_code": 0 },
+        },
+        "isError": false,
+    }));
+    fake.emit(json!({ "type": "message_start", "message": { "role": "assistant" } }));
+    fake.emit(json!({
+        "type": "message_update",
+        "usage": {
+            "input": 6,
+            "cacheRead": 40_101,
+            "cacheWrite": 10_561,
+            "output": 123,
+            "totalTokens": 50_791,
+        },
+        "assistantMessageEvent": { "type": "text_delta", "contentIndex": 0, "delta": "Done." },
+    }));
+    fake.emit(json!({ "type": "agent_settled" }));
+    events.extend(session.collect_turn().await);
+    assert_eq!(events.last().unwrap()["status"], "completed");
+    let command = last_item(&events, "command_execution");
+    assert_eq!(command["status"], "completed");
+    assert_eq!(command["input"], "echo hello");
+    assert_eq!(command["output"], "hello");
+    assert_eq!(last_item(&events, "assistant_message")["text"], "Done.");
+    let usage = &last_turn(&events)["tokenUsage"];
+    assert_eq!(usage["inputTokens"], 50_668);
+    assert_eq!(usage["cachedInputTokens"], 40_101);
+
+    session.start(2, model()).await;
+    fake.take_request("prompt").await;
+    fake.acknowledge_prompt();
+    fake.emit(json!({ "type": "agent_start" }));
+    fake.emit(json!({
+        "type": "message_end",
+        "message": {
+            "role": "assistant", "stopReason": "error", "errorMessage": "Rate limited",
+        },
+    }));
+    fake.emit(json!({ "type": "agent_settled" }));
+    let failed = session.collect_turn().await.pop().unwrap();
+    assert_eq!(failed["status"], "failed");
+    assert_eq!(failed["failure"]["message"], "Rate limited");
+}
+
+#[tokio::test]
+async fn runs_a_whole_turn_through_the_adapter_of_the_pi_driver() {
+    runs_a_whole_turn(
+        |env| create_pi_driver(PI_FLAVOR, env),
+        PiSettings::default(),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn runs_a_whole_turn_through_the_adapter_of_the_omp_driver() {
+    runs_a_whole_turn(omp_driver, default_omp_config()).await;
 }

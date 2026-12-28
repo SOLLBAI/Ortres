@@ -28,7 +28,7 @@ async fn within<T>(what: &str, future: impl Future<Output = T>) -> T {
         .unwrap_or_else(|_| panic!("timed out waiting for {what}"))
 }
 
-fn driver_env(home: &str, create_host: CreateMuseHostFn) -> (MuseDriverEnv, Launches) {
+pub(crate) fn driver_env(home: &str, create_host: CreateMuseHostFn) -> (MuseDriverEnv, Launches) {
     let (spawn, launches) = recording_spawner(|_| ("muse 1.0.3-R2198.1".to_owned(), 0));
     let mut snapshot = snapshot_services(spawn);
     snapshot.get_settings = Arc::new(|| Ok(json!({ "enableProviderUpdateChecks": false })));

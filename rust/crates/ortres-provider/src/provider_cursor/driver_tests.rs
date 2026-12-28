@@ -13,6 +13,9 @@ use super::super::server_adapter::cursor_projection_target::CursorProviderHost;
 use super::super::server_auth::{ProviderAuthController, SdkLoginResult};
 use super::super::server_text_generation::{TextGenerationAgents, TextGenerationStore};
 use super::*;
+use crate::provider_acp::server_adapter::acp_wire_test_support::{
+    WireSession, last_item, last_turn, selection,
+};
 use crate::provider_adapter_input::{
     ProviderAdapterV2EnsureThreadInput, ProviderAdapterV2OpenSessionInput,
 };
@@ -686,5 +689,148 @@ fn finds_the_legacy_credentials_of_an_instance() {
             .join("provider-auth")
             .join("cursor%20work")
             .join("cursor.json")
+    );
+}
+
+/// An agent whose first run calls a tool and whose second run fails.
+struct ScriptedRunner;
+struct ScriptedSession(AtomicUsize);
+struct SettledRun(Value);
+
+impl CursorAgentSdkRunner for ScriptedRunner {
+    fn open(
+        &self,
+        input: CursorAgentSdkOpenInput,
+    ) -> CursorSdkCall<Arc<dyn CursorAgentSdkSession>> {
+        assert_eq!(input.options["apiKey"], "whole-turn-key");
+        done(Arc::new(ScriptedSession(AtomicUsize::new(0))) as Arc<dyn CursorAgentSdkSession>)
+    }
+
+    fn assert_complete(&self) -> CursorSdkCall<()> {
+        done(())
+    }
+}
+
+impl CursorAgentSdkSession for ScriptedSession {
+    fn agent_id(&self) -> String {
+        "native-cursor-turn".to_owned()
+    }
+
+    fn send(
+        &self,
+        _input: CursorAgentSdkSendInput,
+        callbacks: CursorAgentSdkSendCallbacks,
+    ) -> CursorSdkCall<Arc<dyn CursorAgentSdkRun>> {
+        let ordinal = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+        let id = format!("native-cursor-turn-run-{ordinal}");
+        if ordinal > 1 {
+            let error = json!({ "message": "Cursor could not finish the run." });
+            let failed = json!({ "id": id, "status": "error", "error": error });
+            return done(Arc::new(SettledRun(failed)) as Arc<dyn CursorAgentSdkRun>);
+        }
+        let shell = json!({ "type": "shell", "args": { "command": "echo hello" } });
+        let mut ran = shell.clone();
+        ran["result"] = json!({
+            "status": "success",
+            "value": {
+                "exitCode": 0,
+                "signal": "",
+                "stdout": "hello",
+                "stderr": "",
+                "executionTime": 1,
+            },
+        });
+        let tool = |kind: &str, call: Value| json!({ "type": kind, "modelCallId": "model-call", "callId": "shell-call", "toolCall": call });
+        let updates = [
+            tool("tool-call-started", shell),
+            tool("tool-call-completed", ran),
+            json!({ "type": "text-delta", "text": "Done." }),
+            json!({
+                "type": "turn-ended",
+                "usage": {
+                    "inputTokens": 31_961,
+                    "outputTokens": 181,
+                    "cacheReadTokens": 0,
+                    "cacheWriteTokens": 31_955,
+                },
+            }),
+        ];
+        Box::pin(async move {
+            let on_delta = callbacks.on_delta.as_ref().unwrap();
+            for update in updates {
+                on_delta(update).await.unwrap();
+            }
+            let finished = json!({ "id": id, "status": "finished", "durationMs": 1 });
+            Ok(Arc::new(SettledRun(finished)) as Arc<dyn CursorAgentSdkRun>)
+        })
+    }
+
+    fn list_messages(&self) -> CursorSdkCall<Vec<Value>> {
+        done(Vec::new())
+    }
+
+    fn close(&self) -> CursorSdkCall<()> {
+        done(())
+    }
+}
+
+impl CursorAgentSdkRun for SettledRun {
+    fn run_id(&self) -> String {
+        self.0["id"].as_str().unwrap().to_owned()
+    }
+
+    fn agent_id(&self) -> String {
+        "native-cursor-turn".to_owned()
+    }
+
+    fn wait(&self) -> CursorSdkCall<Value> {
+        done(self.0.clone())
+    }
+
+    fn cancel(&self) -> CursorSdkCall<()> {
+        done(())
+    }
+}
+
+/// Cursor's SDK asks for no approvals, so the tool runs without one and an answer is refused.
+#[tokio::test]
+async fn runs_a_whole_turn_through_the_adapter_of_the_instance() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path().to_str().unwrap();
+    let catalog = layer_test(Arc::new(|_| panic!("no catalog is read")));
+    let mut env = driver_env(home, &Arc::default(), &Stored::default(), catalog);
+    env.adapter.runner = Arc::new(ScriptedRunner);
+    let input = instance_input("instance", "whole-turn-key");
+    let (instance, _snapshot) = create_cursor_provider_instance(input, env).await.unwrap();
+    let adapter = &*instance.orchestration_adapter;
+    let model = || selection("composer-2.5", &[]);
+    let mut session = WireSession::open_in(adapter, json!(home), "full-access", model(), None)
+        .await
+        .unwrap();
+
+    session.start(1, model()).await;
+    let events = session.collect_turn().await;
+    assert_eq!(events.last().unwrap()["status"], "completed");
+    let command = last_item(&events, "command_execution");
+    assert_eq!(command["status"], "completed");
+    assert_eq!(command["input"], "echo hello");
+    assert_eq!(command["output"], "hello");
+    assert_eq!(last_item(&events, "assistant_message")["text"], "Done.");
+    let usage = &last_turn(&events)["turnTokenUsage"];
+    assert_eq!(usage["usageStatus"], "complete");
+    assert_eq!(usage["inputTokens"], 31_961);
+    assert_eq!(usage["outputTokens"], 181);
+    let approval = json!({ "requestId": "request", "decision": "accept" });
+    let refused = session
+        .runtime
+        .respond_to_runtime_request(serde_json::from_value(approval).unwrap());
+    assert!(within("the refusal", refused).await.is_err());
+
+    session.start(2, model()).await;
+    let failed = session.collect_turn().await.pop().unwrap();
+    assert_eq!(failed["status"], "failed");
+    assert_eq!(
+        failed["failure"]["message"],
+        "Cursor could not finish the run."
     );
 }

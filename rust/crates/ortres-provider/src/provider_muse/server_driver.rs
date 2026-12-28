@@ -440,4 +440,4 @@ pub fn muse_driver(env: MuseDriverEnv) -> ProviderDriver<MuseSettings> {
 
 #[cfg(test)]
 #[path = "driver_tests.rs"]
-mod driver_tests;
+pub(crate) mod driver_tests;

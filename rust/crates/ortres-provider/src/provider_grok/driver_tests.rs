@@ -3,6 +3,9 @@ use std::sync::{Mutex, PoisonError};
 use pretty_assertions::assert_eq;
 
 use super::*;
+use crate::provider_acp::server_adapter::acp_wire_test_support::{
+    WireScript, answer, outbound, run_whole_turn, whole_turn_frames,
+};
 use crate::provider_core::server_driver_snapshot_test_support::{
     acp_services, create_input, recorded, recording_spawner, snapshot_services,
 };
@@ -298,4 +301,61 @@ async fn reports_a_failed_skill_probe_with_its_folder() {
         .await
         .unwrap_err();
     assert_eq!(error.detail, "Failed to discover Grok skills for '/work'");
+}
+
+#[tokio::test]
+async fn runs_a_whole_turn_through_the_adapter_of_the_instance() {
+    let mut frames = vec![
+        outbound("initialize", json!("<any>")),
+        answer(
+            "initialize",
+            json!({ "protocolVersion": 1, "agentCapabilities": { "loadSession": true } }),
+        ),
+        outbound("session/new", json!("<any>")),
+        answer(
+            "session/new",
+            json!({
+                "sessionId": "session-1",
+                "models": {
+                    "currentModelId": "grok-build",
+                    "availableModels": [{ "modelId": "grok-build", "name": "Grok Build" }],
+                },
+            }),
+        ),
+    ];
+    let limited =
+        json!({ "code": -32003, "message": "Grok usage limit reached. Try again later." });
+    frames.extend(whole_turn_frames("session-1", &limited));
+    let script = WireScript::new(frames);
+    let launches = Arc::new(Mutex::new(Vec::new()));
+    let mut env = driver_env(FakeServices::new("linux"));
+    env.adapter.session_runtime = {
+        let (launches, layer) = (Arc::clone(&launches), script.layer());
+        Arc::new(move |options| {
+            launches.lock().unwrap().push(options.spawn.clone());
+            layer(options)
+        })
+    };
+    let input = ProviderDriverCreateInput {
+        environment: vec![json!({ "name": "GROK_HOME", "value": "/own", "sensitive": false })],
+        ..create_input(
+            "instance",
+            GrokSettings {
+                binary_path: "/opt/grok".to_owned(),
+                ..GrokSettings::default()
+            },
+        )
+    };
+    let (instance, _snapshot) = create_grok_provider_instance(input, env).await.unwrap();
+    let adapter = &*instance.orchestration_adapter;
+    let failure = run_whole_turn(adapter, &script, "grok-build").await;
+    assert_eq!(failure["class"], "usage_limit");
+    assert_eq!(
+        failure["message"],
+        "Grok usage limit reached. Try again later."
+    );
+    let launches = launches.lock().unwrap();
+    assert_eq!(launches.len(), 1);
+    assert_eq!(launches[0].command, "/opt/grok");
+    assert_eq!(launches[0].env.as_ref().unwrap()["GROK_HOME"], "/own");
 }

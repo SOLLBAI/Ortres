@@ -109,6 +109,14 @@ impl Agent {
         })
     }
 
+    /// The layer a driver launches its CLI with: every launch is an agent of its own.
+    pub fn layer(prompt: PromptFn) -> AcpSessionRuntimeLayer {
+        Arc::new(move |options| {
+            let agent = Self::with_prompt(Arc::clone(&prompt));
+            async move { Ok(agent.attach(options)) }.boxed()
+        })
+    }
+
     /// `makeAntigravityAcpRuntime` over this agent.
     pub fn make_runtime(&self) -> MakeAntigravityRuntime {
         let agent = self.clone();

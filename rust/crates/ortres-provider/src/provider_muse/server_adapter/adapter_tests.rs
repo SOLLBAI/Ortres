@@ -18,6 +18,9 @@ use super::tools_with_native_rows::{
     now_iso, spread,
 };
 use super::*;
+use crate::provider_acp::server_adapter::acp_wire_test_support::{
+    WireSession, last_item, last_turn, selection,
+};
 use crate::provider_adapter_input::{
     OrchestrationV2Actor, OrchestrationV2CreationSource, ProviderAdapterV2AppContextEntry,
     ProviderAdapterV2EnsureThreadInput, ProviderAdapterV2InterruptInput,
@@ -26,11 +29,14 @@ use crate::provider_adapter_input::{
     ProviderAdapterV2SteerInput, ProviderAdapterV2TurnMessage, ProviderApprovalDecision,
     ProviderInteractionMode, RuntimeMode,
 };
+use crate::provider_core::server_driver_snapshot_test_support::create_input;
 use crate::provider_core::server_provider_adapter::{
     ProviderAdapterV2, ProviderAdapterV2EventStream, ProviderAdapterV2ReadThreadSnapshotInput,
     ProviderAdapterV2SessionRuntime, ProviderAdapterV2ThreadSnapshot,
 };
 use crate::provider_core::server_provider_continuation_requests::{DispatchExit, EffectFuture};
+use crate::provider_muse::server_driver::create_muse_provider_instance;
+use crate::provider_muse::server_driver::driver_tests::driver_env;
 use crate::provider_muse::server_usage_limits::ProviderUsageLimitsReport;
 use crate::provider_options::{ModelSelection, OptionValue, ProviderOptionSelection};
 use crate::server_mcp_provider_sessions::{self, McpProviderSessions};
@@ -2656,4 +2662,104 @@ async fn shows_a_workflow_child_that_completed_with_a_failure_kind_as_failed() {
     let child = harness.take_event("subagent.updated").await;
     assert_eq!(child["subagent"]["status"], "failed");
     assert_eq!(child["subagent"]["result"], "budget_exhausted");
+}
+
+#[tokio::test]
+async fn runs_a_whole_turn_through_the_adapter_of_a_driver_instance() {
+    let fake = fake_muse();
+    let host = Arc::clone(&fake);
+    let create_host: CreateMuseHostFn = Arc::new(move |_, on_process_exit| {
+        *host.on_process_exit.lock().unwrap() = Some(on_process_exit);
+        let host = Arc::clone(&host) as Arc<dyn MuseHost>;
+        Box::pin(async move { Ok(host) })
+    });
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().to_str().unwrap();
+    let (env, _) = driver_env(path, create_host);
+    let config = crate::provider_muse::settings::MuseSettings::default();
+    let (instance, _snapshot) =
+        create_muse_provider_instance(create_input("instance", config), env)
+            .await
+            .unwrap();
+    let adapter = &*instance.orchestration_adapter;
+    let model = || selection(MODEL, &[]);
+    let mut session =
+        WireSession::open_in(adapter, json!(path), "approval-required", model(), None)
+            .await
+            .unwrap();
+
+    session.start(1, model()).await;
+    let turn = fake.take_call("turn/start").await;
+    let turn_id = turn.command_id();
+    fake.emit("approval/requested", approval(turn_id));
+    let mut events = session.accept_approval().await;
+    assert_eq!(
+        fake.take_call("approval/decide").await.params["choiceId"],
+        "once"
+    );
+    fake.emit(
+        "approval/resolved",
+        json!({ "approvalId": "approval-1", "turnId": turn_id }),
+    );
+    for (method, revision, status) in [
+        ("item/started", 1, "inProgress"),
+        ("item/completed", 2, "completed"),
+    ] {
+        fake.emit(
+            method,
+            json!({
+                "turnId": turn_id,
+                "item": {
+                    "itemId": "approval-1",
+                    "turnId": turn_id,
+                    "kind": "toolCall",
+                    "tool": "bash",
+                    "revision": revision,
+                    "status": status,
+                    "args": json!({ "command": "touch result.txt" }).to_string(),
+                },
+            }),
+        );
+    }
+    fake.emit(
+        "session/contextUsage",
+        json!({ "windowTokens": 1_007_997, "usedTokens": 33_048, "pressure": "normal" }),
+    );
+    fake.emit(
+        "turn/completed",
+        json!({
+            "turnId": turn_id,
+            "terminal": "completed",
+            "usage": { "inputTokens": 120, "outputTokens": 30, "reasoningTokens": 10 },
+        }),
+    );
+    events.extend(session.collect_turn().await);
+    assert_eq!(events.last().unwrap()["status"], "completed");
+    let command = last_item(&events, "command_execution");
+    assert_eq!(command["status"], "completed");
+    assert_eq!(command["input"], "touch result.txt");
+    assert_eq!(
+        last_item(&events, "approval_request")["status"],
+        "completed"
+    );
+    let ended = last_turn(&events);
+    assert_eq!(ended["tokenUsage"]["usedTokens"], 33_048);
+    assert_eq!(ended["tokenUsage"]["maxTokens"], 1_007_997);
+    assert_eq!(ended["turnTokenUsage"]["usageStatus"], "complete");
+    assert_eq!(ended["turnTokenUsage"]["inputTokens"], 120);
+    assert_eq!(ended["turnTokenUsage"]["outputTokens"], 30);
+
+    session.start(2, model()).await;
+    let turn = fake.take_call("turn/start").await;
+    fake.emit(
+        "turn/completed",
+        json!({
+            "turnId": turn.command_id(),
+            "terminal": "failed",
+            "error": { "message": "Provider rejected this turn" },
+        }),
+    );
+    let failed = session.collect_turn().await.pop().unwrap();
+    assert_eq!(failed["status"], "failed");
+    assert_eq!(failed["failure"]["message"], "Provider rejected this turn");
 }

@@ -19,6 +19,9 @@ use crate::provider_core::server_driver_snapshot_test_support::{create_input, sn
 use crate::provider_core::server_maintenance_resolver::make_cached_provider_maintenance_resolution::RegistryClient;
 use crate::provider_core::server_maintenance_resolver::is_win_get_claude_command_path::BoxFuture as MaintenanceFuture;
 use crate::server_mcp_provider_sessions;
+use crate::provider_acp::server_adapter::acp_wire_test_support::{
+    WireSession, last_item, last_turn, selection,
+};
 use crate::provider_adapter_input::{
     ProviderAdapterV2OpenSessionInput, ProviderAdapterV2RuntimePolicy,
 };
@@ -1455,8 +1458,35 @@ struct Received {
     body: Option<Value>,
 }
 
+fn session_event(kind: &str, mut data: Value) -> Value {
+    data["sessionID"] = json!(ADAPTER_SESSION);
+    json!({
+        "id": format!("evt_{}", kind.replace('.', "")),
+        "created": 1,
+        "type": kind,
+        "data": data,
+        "durable": { "aggregateID": ADAPTER_SESSION, "seq": 1, "version": 1 },
+    })
+}
+
 /// An OpenCode 2 server that runs one turn in `directory`: a prompt starts and ends an execution.
 fn playing_a_turn(directory: String, received: Arc<Mutex<Vec<Received>>>) -> HttpSendFn {
+    playing(directory, received, |path| {
+        if !path.ends_with("/prompt") {
+            return Vec::new();
+        }
+        ["started", "succeeded"]
+            .map(|state| session_event(&format!("session.execution.{state}"), json!({})))
+            .to_vec()
+    })
+}
+
+/// An OpenCode 2 server in `directory` that sends the events of `script` for each request's path.
+fn playing(
+    directory: String,
+    received: Arc<Mutex<Vec<Received>>>,
+    script: impl Fn(&str) -> Vec<Value> + Send + Sync + 'static,
+) -> HttpSendFn {
     let events = tokio::sync::broadcast::Sender::<String>::new(16);
     Arc::new(move |request| {
         let (path, _) = target(&request);
@@ -1480,6 +1510,10 @@ fn playing_a_turn(directory: String, received: Arc<Mutex<Vec<Received>>>) -> Htt
             let mut response = silent_events();
             response.body = lines.boxed();
             return async move { Ok(response) }.boxed();
+        }
+        for event in script(&path) {
+            // Without a subscriber the turn never ends, which the test reports.
+            let _ = events.send(format!("data: {event}\n\n"));
         }
         let location = json!({ "directory": directory });
         let located = |data: Value| Some(json!({ "location": location, "data": data }));
@@ -1516,17 +1550,6 @@ fn playing_a_turn(directory: String, received: Arc<Mutex<Vec<Received>>>) -> Htt
                 Some(json!({ "data": [] }))
             }
             _ if path.ends_with("/prompt") => {
-                for state in ["started", "succeeded"] {
-                    let event = json!({
-                        "id": format!("evt_{state}"),
-                        "created": 1,
-                        "type": format!("session.execution.{state}"),
-                        "data": { "sessionID": ADAPTER_SESSION },
-                        "durable": { "aggregateID": ADAPTER_SESSION, "seq": 1, "version": 1 },
-                    });
-                    // Without a subscriber the turn never ends, which the test reports.
-                    let _ = events.send(format!("data: {event}\n\n"));
-                }
                 let id = request.body.as_ref().and_then(|body| body["id"].as_str());
                 Some(json!({ "data": {
                     "id": id,
@@ -1678,4 +1701,138 @@ async fn a_turn_runs_through_the_adapter_on_a_configured_server() {
     let (received, directory) = runs_a_turn(setup).await;
     assert!(lock(&cli.starts).is_empty());
     assert_reached(&received, "secret", &directory);
+}
+
+/// The recorded frames of a Supervised shell command, then a prompt the model provider fails.
+fn supervised_script() -> impl Fn(&str) -> Vec<Value> + Send + Sync {
+    const MESSAGE: &str = "msg_0eb7c4330001dYFQKuTpfD780v";
+    const CALL: &str = "call_function_dhm47qqj6kq7_1";
+    let of_message = |kind: &str, mut data: Value| {
+        data["assistantMessageID"] = json!(MESSAGE);
+        session_event(kind, data)
+    };
+    let prompts = AtomicUsize::new(0);
+    move |path| {
+        if path.ends_with("/permission/per_1/reply") {
+            return vec![
+                session_event(
+                    "permission.replied",
+                    json!({ "requestID": "per_1", "reply": "once" }),
+                ),
+                of_message(
+                    "session.tool.success",
+                    json!({
+                        "id": CALL,
+                        "content": [{ "type": "text", "text": "FIRST\n" }],
+                        "metadata": { "status": "completed", "truncated": false, "exit": 0 },
+                        "executed": false,
+                    }),
+                ),
+                of_message(
+                    "session.text.ended",
+                    json!({ "ordinal": 0, "text": "Done." }),
+                ),
+                of_message(
+                    "session.step.ended",
+                    json!({
+                        "finish": "stop",
+                        "rawFinish": "stop",
+                        "cost": 0,
+                        "tokens": {
+                            "input": 8774,
+                            "output": 35,
+                            "reasoning": 0,
+                            "cache": { "read": 486, "write": 0 },
+                        },
+                        "files": [],
+                    }),
+                ),
+                session_event("session.execution.succeeded", json!({})),
+            ];
+        }
+        if !path.ends_with("/prompt") {
+            return Vec::new();
+        }
+        let started = session_event("session.execution.started", json!({}));
+        if prompts.fetch_add(1, Ordering::SeqCst) > 0 {
+            let error = json!({ "type": "provider", "message": "Out of retries" });
+            let failed = session_event("session.execution.failed", json!({ "error": error }));
+            return vec![started, failed];
+        }
+        vec![
+            started,
+            of_message(
+                "session.step.started",
+                json!({
+                    "agent": "build",
+                    "model": { "id": "big-pickle", "providerID": "opencode", "variant": "default" },
+                    "started": 1,
+                }),
+            ),
+            of_message(
+                "session.tool.input.started",
+                json!({ "id": CALL, "name": "shell" }),
+            ),
+            of_message(
+                "session.tool.called",
+                json!({ "id": CALL, "input": { "command": "echo FIRST" }, "executed": false }),
+            ),
+            session_event(
+                "permission.asked",
+                json!({
+                    "id": "per_1",
+                    "action": "shell",
+                    "resources": ["echo FIRST"],
+                    "save": ["echo *"],
+                    "source": { "type": "tool", "messageID": MESSAGE, "id": CALL },
+                }),
+            ),
+        ]
+    }
+}
+
+#[tokio::test]
+async fn a_whole_turn_with_an_approval_runs_through_the_adapter() {
+    let directory = std::env::temp_dir().to_string_lossy().into_owned();
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let mut setup = Setup::external(ADAPTER_SERVER);
+    setup.http = Some(playing(
+        directory,
+        Arc::clone(&received),
+        supervised_script(),
+    ));
+    let (instance, _snapshot) = setup.create().await;
+    let model = || selection("opencode/big-pickle", &[]);
+    let adapter = &*instance.orchestration_adapter;
+    let mut session =
+        WireSession::open_in(adapter, Value::Null, "approval-required", model(), None)
+            .await
+            .expect("session");
+
+    session.start(1, model()).await;
+    let mut events = session.accept_approval().await;
+    events.extend(session.collect_turn().await);
+    assert_eq!(events.last().unwrap()["status"], "completed");
+    let replied = lock(&received)
+        .iter()
+        .find(|request| request.url.ends_with("/permission/per_1/reply"))
+        .and_then(|request| request.body.clone())
+        .expect("the reply");
+    assert_eq!(replied["decision"], "once");
+    let command = last_item(&events, "command_execution");
+    assert_eq!(command["status"], "completed");
+    assert_eq!(command["input"], "echo FIRST");
+    assert_eq!(last_item(&events, "assistant_message")["text"], "Done.");
+    let turn = last_turn(&events);
+    // Input counts the cached tokens too.
+    assert_eq!(turn["turnTokenUsage"]["usageStatus"], "complete");
+    assert_eq!(turn["turnTokenUsage"]["inputTokens"], 9260);
+    assert_eq!(turn["turnTokenUsage"]["cachedInputTokens"], 486);
+    assert_eq!(turn["turnTokenUsage"]["outputTokens"], 35);
+    assert_eq!(turn["tokenUsage"]["maxTokens"], 1_000_000);
+
+    session.start(2, model()).await;
+    let failed = session.collect_turn().await.pop().unwrap();
+    assert_eq!(failed["status"], "failed");
+    assert_eq!(failed["failure"]["message"], "Out of retries");
 }

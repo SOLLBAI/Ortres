@@ -8,12 +8,17 @@ use pretty_assertions::assert_eq;
 use super::super::apply_kiro_agent::make_kiro_adapter_v2;
 use super::*;
 use crate::provider_acp::server_adapter::acp_wire_test_support::{
-    WireGate, WireScript, WireServices, WireSession, answer, outbound, selection, soon, wire_input,
+    WireGate, WireScript, WireServices, WireSession, answer, outbound, run_whole_turn, selection,
+    soon, whole_turn_frames, wire_input,
 };
 use crate::provider_acp::server_adapter::compact_tool_output::html_render_from_tool_item;
 use crate::provider_acp::server_adapter::node_status::AcpDeferred;
 use crate::provider_adapter_error::ProviderAdapterV2Error;
 use crate::provider_adapter_input::ProviderAdapterV2RuntimeRequestResponseInput;
+use crate::provider_core::server_driver_snapshot_test_support::{
+    acp_services, create_input, recording_spawner, snapshot_services,
+};
+use crate::provider_kiro::server_driver::{KiroDriverEnv, create_kiro_provider_instance};
 use crate::server_mcp_provider_sessions::HtmlRenderReference;
 
 const SESSION_ID: &str = "sess_abb5e0cf-d4a2-4360-9f03-2f8f0889a707";
@@ -1242,4 +1247,41 @@ fn adds_what_kiro_supports_to_the_acp_capabilities() {
         kiro["threads"]["canReadThreadSnapshot"],
         acp["threads"]["canReadThreadSnapshot"]
     );
+}
+
+#[tokio::test]
+async fn runs_a_whole_turn_through_the_adapter_of_a_driver_instance() {
+    let mut frames = open_session_frames(vec![mode_option()]);
+    let error = json!({ "code": -32000, "message": "The model is not available." });
+    frames.extend(whole_turn_frames(SESSION_ID, &error));
+    frames.extend(close_session());
+    let script = WireScript::new(frames);
+    let commands: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let mut adapter = acp_services("/test-home");
+    adapter.session_runtime = {
+        let (commands, layer) = (Arc::clone(&commands), script.layer());
+        Arc::new(move |options| {
+            commands.lock().unwrap().push(options.spawn.command.clone());
+            layer(options)
+        })
+    };
+    let (spawn, _) = recording_spawner(|launch| panic!("unexpected {launch:?}"));
+    let env = KiroDriverEnv {
+        adapter,
+        snapshot: snapshot_services(spawn),
+        working_directory: "/server".to_owned(),
+    };
+    let settings = KiroSettings {
+        binary_path: "/opt/kiro-cli".to_owned(),
+        ..KiroSettings::default()
+    };
+    let (instance, _snapshot) =
+        create_kiro_provider_instance(create_input("instance", settings), env)
+            .await
+            .unwrap();
+    let adapter = &*instance.orchestration_adapter;
+    let failure = run_whole_turn(adapter, &script, "default").await;
+    assert_eq!(failure["code"], "-32000");
+    assert_eq!(failure["message"], "The model is not available.");
+    assert_eq!(*commands.lock().unwrap(), ["/opt/kiro-cli"]);
 }

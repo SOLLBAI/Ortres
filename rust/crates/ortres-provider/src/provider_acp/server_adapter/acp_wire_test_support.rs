@@ -17,11 +17,12 @@ use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::acp_runtime::*;
+use super::acp_session_runtime_options::{AcpSessionRuntimeLayer, AcpSessionRuntimeOptions};
 use super::acp_session_scope::lock;
 use super::acp_session_test_support::{
     RecordingRuntime, TestHost, TestIds, open_session_input, turn_input,
 };
-use super::make_acp_adapter_v2::{AcpAdapterV2, AcpAdapterV2Services};
+use super::make_acp_adapter_v2::AcpAdapterV2Services;
 use super::node_status::AcpDeferred;
 use super::{AcpAdapterV2RuntimeInput, AcpClientInfo};
 use crate::acp_session_config::{
@@ -653,6 +654,23 @@ impl WireScript {
         })
     }
 
+    /// The `AcpSessionRuntime.layer` a driver launches its CLI with, over this agent.
+    pub fn layer(&self) -> AcpSessionRuntimeLayer {
+        let agent = self.clone();
+        Arc::new(move |options: AcpSessionRuntimeOptions| {
+            let runtime = agent.runtime(AcpAdapterV2RuntimeInput {
+                cwd: options.cwd,
+                resume_session_id: options.resume_session_id,
+                session_meta: options.session_meta,
+                client_capabilities: options.client_capabilities,
+                client_info: options.client_info,
+                on_outgoing_response: options.on_outgoing_response,
+                ..wire_input()
+            });
+            std::future::ready(Ok(runtime as AcpRuntimeRef)).boxed()
+        })
+    }
+
     /// `makeAcpReplayCompletenessAssertion`.
     pub async fn assert_complete(&self) {
         let shared = lock(&self.shared).clone().expect("no agent was started");
@@ -742,17 +760,13 @@ impl WireServices {
     }
 }
 
-/// One open session of `adapter`, in the folder [`WORKSPACE`].
+/// One open session of `adapter`.
 pub struct WireSession {
     pub runtime: Arc<dyn ProviderAdapterV2SessionRuntime>,
     events: ProviderAdapterV2EventStream,
     pub provider_thread: Value,
-    runtime_mode: String,
+    runtime_policy: Value,
     thread_id: String,
-}
-
-fn runtime_policy(runtime_mode: &str) -> Value {
-    json!({ "runtimeMode": runtime_mode, "interactionMode": "default", "cwd": WORKSPACE })
 }
 
 pub fn selection(model: &str, options: &[(&str, &str)]) -> ModelSelection {
@@ -770,14 +784,34 @@ pub fn selection(model: &str, options: &[(&str, &str)]) -> ModelSelection {
 static THREADS: AtomicU64 = AtomicU64::new(1);
 
 impl WireSession {
+    /// A session in the folder [`WORKSPACE`].
     pub async fn open(
-        adapter: &AcpAdapterV2,
+        adapter: &dyn ProviderAdapterV2,
         runtime_mode: &str,
         model_selection: ModelSelection,
         load_session_id: Option<&str>,
     ) -> Result<Self, ProviderAdapterV2Error> {
+        Self::open_in(
+            adapter,
+            json!(WORKSPACE),
+            runtime_mode,
+            model_selection,
+            load_session_id,
+        )
+        .await
+    }
+
+    pub async fn open_in(
+        adapter: &dyn ProviderAdapterV2,
+        cwd: Value,
+        runtime_mode: &str,
+        model_selection: ModelSelection,
+        load_session_id: Option<&str>,
+    ) -> Result<Self, ProviderAdapterV2Error> {
+        let runtime_policy =
+            json!({ "runtimeMode": runtime_mode, "interactionMode": "default", "cwd": cwd });
         let thread_id = format!("thread-{}", THREADS.fetch_add(1, Ordering::Relaxed));
-        let policy = serde_json::from_value(runtime_policy(runtime_mode)).unwrap();
+        let policy = serde_json::from_value(runtime_policy.clone()).unwrap();
         let runtime = soon(adapter.open_session(ProviderAdapterV2OpenSessionInput {
             thread_id: thread_id.clone(),
             initial_native_thread_id: load_session_id.map(str::to_owned),
@@ -791,7 +825,7 @@ impl WireSession {
             thread_id: thread_id.clone(),
             title: None,
             model_selection,
-            runtime_policy: serde_json::from_value(runtime_policy(runtime_mode)).unwrap(),
+            runtime_policy: serde_json::from_value(runtime_policy.clone()).unwrap(),
             provider_session_id: None,
             existing_provider_thread: None,
             force_new_native_thread: None,
@@ -801,7 +835,7 @@ impl WireSession {
             runtime,
             events,
             provider_thread,
-            runtime_mode: runtime_mode.to_owned(),
+            runtime_policy,
             thread_id,
         })
     }
@@ -823,7 +857,7 @@ impl WireSession {
         input["runOrdinal"] = json!(ordinal);
         input["providerTurnOrdinal"] = json!(ordinal);
         input["modelSelection"] = json!(selection);
-        input["runtimePolicy"] = runtime_policy(&self.runtime_mode);
+        input["runtimePolicy"] = self.runtime_policy.clone();
         serde_json::from_value(input).unwrap()
     }
 
@@ -846,6 +880,25 @@ impl WireSession {
                 return seen;
             }
         }
+    }
+
+    /// Accepts the next approval the session asks for; the events up to it.
+    pub async fn accept_approval(&mut self) -> Vec<Value> {
+        let seen = self
+            .until(|event| {
+                event["type"] == "runtime_request.updated"
+                    && event["runtimeRequest"]["status"] == "pending"
+            })
+            .await;
+        let request_id = &seen.last().unwrap()["runtimeRequest"]["id"];
+        let response = json!({ "requestId": request_id, "decision": "accept" });
+        soon(
+            self.runtime
+                .respond_to_runtime_request(serde_json::from_value(response).unwrap()),
+        )
+        .await
+        .unwrap();
+        seen
     }
 
     /// `collectTurn`.
@@ -876,4 +929,145 @@ impl WireSession {
         drop((self.runtime, self.events));
         script.assert_complete().await;
     }
+}
+
+/// The last state of the turn items of one type.
+pub fn last_item<'a>(events: &'a [Value], kind: &str) -> &'a Value {
+    events
+        .iter()
+        .rev()
+        .filter(|event| event["type"] == "turn_item.updated")
+        .map(|event| &event["turnItem"])
+        .find(|item| item["type"] == kind)
+        .unwrap_or_else(|| panic!("no {kind} item"))
+}
+
+/// The provider turn as its last update left it.
+pub fn last_turn(events: &[Value]) -> &Value {
+    let updated = events
+        .iter()
+        .rfind(|event| event["type"] == "provider_turn.updated");
+    &updated.unwrap()["providerTurn"]
+}
+
+fn update(session_id: &str, update: Value) -> Value {
+    json!({
+        "type": "emit_inbound",
+        "label": update["sessionUpdate"],
+        "frame": {
+            "kind": "notification",
+            "method": "session/update",
+            "params": { "sessionId": session_id, "update": update },
+        },
+    })
+}
+
+/// A prompt whose command the user approves, then one the agent refuses with `error`.
+pub fn whole_turn_frames(session_id: &str, error: &Value) -> Vec<Value> {
+    let tool = json!({
+        "toolCallId": "call-1",
+        "title": "Terminal",
+        "kind": "execute",
+        "status": "pending",
+        "rawInput": { "command": "echo hello" },
+    });
+    let mut started = tool.clone();
+    started["sessionUpdate"] = json!("tool_call");
+    let mut refused = answer("session/prompt", Value::Null);
+    refused["frame"] = json!({ "kind": "response", "method": "session/prompt", "error": error });
+    vec![
+        outbound("session/prompt", json!("<any>")),
+        update(session_id, started),
+        json!({
+            "type": "emit_inbound",
+            "label": "session/request_permission",
+            "frame": {
+                "kind": "request",
+                "method": "session/request_permission",
+                "params": {
+                    "sessionId": session_id,
+                    "toolCall": tool,
+                    "options": [
+                        { "optionId": "allow-once", "name": "Allow once", "kind": "allow_once" },
+                        { "optionId": "reject-once", "name": "Reject", "kind": "reject_once" },
+                    ],
+                },
+            },
+        }),
+        json!({
+            "type": "expect_outbound",
+            "label": "session/request_permission.result",
+            "frame": {
+                "kind": "response",
+                "method": "session/request_permission",
+                "result": { "outcome": { "outcome": "selected", "optionId": "allow-once" } },
+            },
+        }),
+        update(
+            session_id,
+            json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "call-1",
+                "status": "completed",
+                "content": [
+                    { "type": "content", "content": { "type": "text", "text": "hello" } },
+                ],
+            }),
+        ),
+        update(
+            session_id,
+            json!({
+                "sessionUpdate": "agent_message_chunk",
+                "content": { "type": "text", "text": "Done." },
+            }),
+        ),
+        update(
+            session_id,
+            json!({ "sessionUpdate": "usage_update", "used": 2500, "size": 10000 }),
+        ),
+        answer("session/prompt", json!({ "stopReason": "end_turn" })),
+        outbound("session/prompt", json!("<any>")),
+        refused,
+    ]
+}
+
+/// Runs [`whole_turn_frames`] through `adapter` and gives the failure of the refused prompt.
+pub async fn run_whole_turn(
+    adapter: &dyn ProviderAdapterV2,
+    script: &WireScript,
+    model: &str,
+) -> Value {
+    let mut session = WireSession::open(adapter, "approval-required", selection(model, &[]), None)
+        .await
+        .unwrap();
+    session.start(1, selection(model, &[])).await;
+    let mut events = session.accept_approval().await;
+    events.extend(session.collect_turn().await);
+    assert_eq!(events.last().unwrap()["status"], "completed");
+    let command = last_item(&events, "command_execution");
+    assert_eq!(command["status"], "completed");
+    assert_eq!(command["input"], "echo hello");
+    assert_eq!(
+        last_item(&events, "approval_request")["status"],
+        "completed"
+    );
+    assert_eq!(last_item(&events, "assistant_message")["text"], "Done.");
+    let context = events
+        .iter()
+        .filter(|event| event["type"] == "provider_thread.updated")
+        .map(|event| &event["providerThread"]["contextUsage"])
+        .rfind(|usage| !usage.is_null())
+        .unwrap();
+    assert_eq!(*context, json!({ "usedTokens": 2500, "maxTokens": 10000 }));
+    // These agents report no tokens per turn.
+    assert_eq!(
+        last_turn(&events)["turnTokenUsage"]["usageStatus"],
+        "unavailable"
+    );
+
+    session.start(2, selection(model, &[])).await;
+    let refused = session.collect_turn().await.pop().unwrap();
+    assert_eq!(refused["status"], "failed");
+    session.close(script).await;
+    refused["failure"].clone()
 }
