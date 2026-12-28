@@ -2,8 +2,9 @@
 //! them, and for what [`is_here`] refuses, the request goes on to Node.
 //!
 //! Once a write began here it is never handed back to Node, which would run it a second time.
-//! Node keeps `launchThread`, `subscribeWorktreeSetup` and `worktreeSetup.cancel`, as the launch
-//! and its setup live there.
+//! Node keeps `launchThread`, `subscribeWorktreeSetup` and `worktreeSetup.cancel` for as long as its
+//! scheduled tasks and MCP tools launch threads there: a client must see one tracker with every
+//! setup, whoever launched the thread.
 
 use std::sync::Arc;
 
