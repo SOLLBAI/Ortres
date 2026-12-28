@@ -65,7 +65,9 @@ fn answered(request: &HttpRequest) -> (String, String) {
                 "mergeQueueRemovals": { "filteredCount": 0 },
                 "commits": { "nodes": [] },
             });
-            ("watched", pull(json!({ "pullRequest": watched })))
+            // The reads of one moment go out as one query, each under a name of its own.
+            let answer = json!({ "data": { "_0_repository": { "pullRequest": watched } } });
+            ("watched", answer.to_string())
         } else if body.contains("query PullRequestSubject") {
             let answer = json!({ "data": {
                 "repository": { "pullRequest": { "id": "PR_7" } },
