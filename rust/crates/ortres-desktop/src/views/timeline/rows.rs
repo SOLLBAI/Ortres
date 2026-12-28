@@ -551,6 +551,7 @@ impl Shown<'_> {
             fetch: is_open.then(fetch).flatten(),
             body,
             thread: tool.opens.clone(),
+            reads: self.step.title.clone().zip(tool.reads.clone()),
         }
     }
 }

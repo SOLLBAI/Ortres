@@ -3,8 +3,10 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    Align, Button, Color32, FontId, Frame, Label, Layout, Margin, RichText, Role, ScrollArea,
-    Sense, Stroke, TextWrapMode, Ui, WidgetInfo, text::LayoutJob, vec2,
+    Align, Button, Color32, CursorIcon, FontId, Frame, Label, Layout, Margin, Pos2, Response,
+    RichText, Role, ScrollArea, Sense, Stroke, TextWrapMode, Ui, WidgetInfo,
+    text::{LayoutJob, TextFormat},
+    vec2,
 };
 
 use super::draw::{Painter, SMALL_TEXT};
@@ -45,6 +47,8 @@ pub struct StepRow {
     pub fetch: Option<Fetch>,
     /// The thread it made.
     pub thread: Option<String>,
+    /// The thread it reads, as (title in the label, thread id): the title leads there.
+    pub reads: Option<(String, String)>,
 }
 
 struct ToolLine<'a> {
@@ -57,11 +61,48 @@ struct ToolLine<'a> {
     open: Option<bool>,
     /// Kept free at the right.
     reserved: f32,
+    /// A part of the label that is clicked on its own.
+    link: Option<&'a str>,
+}
+
+/// What of a line the reader clicked.
+#[derive(Clone, Copy, Default)]
+struct Clicked {
+    line: bool,
+    link: bool,
+}
+
+/// A label with one underlined part that is clicked on its own; it stays one line of text, so
+/// it wraps and truncates as the others do. Returns whether that part was clicked.
+fn linked_label(ui: &mut Ui, label: &str, link: &str, tint: Color32) -> (bool, Response) {
+    let (before, after) = label.rsplit_once(link).unwrap_or((label, ""));
+    let plain = TextFormat::simple(FontId::proportional(SMALL_TEXT), tint);
+    let mut underlined = plain.clone();
+    underlined.underline = Stroke::new(1.0, tint);
+    let mut job = LayoutJob::default();
+    job.append(before, 0.0, plain.clone());
+    job.append(link, 0.0, underlined);
+    job.append(after, 0.0, plain);
+    let (at, galley, response) = Label::new(job)
+        .selectable(false)
+        .sense(Sense::click())
+        .truncate()
+        .layout_in_ui(ui);
+    let title = before.chars().count()..before.chars().count() + link.chars().count();
+    let is_on_title = |pointer: Pos2| {
+        let cursor = galley.cursor_from_pos(pointer - at);
+        title.contains(&cursor.index.0)
+    };
+    if response.hover_pos().is_some_and(is_on_title) {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let clicked = response.clicked() && response.interact_pointer_pos().is_some_and(is_on_title);
+    ui.painter().galley(at, galley, tint);
+    (clicked, response)
 }
 
 impl Painter<'_> {
-    /// Returns whether the reader clicked it.
-    fn tool_line(&self, ui: &mut Ui, line: &ToolLine<'_>) -> bool {
+    fn tool_line(&self, ui: &mut Ui, line: &ToolLine<'_>) -> Clicked {
         let muted = color(self.tokens.muted);
         let error = ui.visuals().error_fg_color;
         let sense = if line.open.is_some() {
@@ -75,14 +116,21 @@ impl Painter<'_> {
         let mut clicked = icon.clicked();
         let gap = ui.spacing().item_spacing.x;
         let kept = line.reserved + CHEVRON_SPACE + gap;
-        let label = self.small(line.label).color(tint);
+        let mut link_clicked = false;
         ui.scope(|ui| {
             ui.set_max_width((ui.available_width() - kept).max(0.0));
-            let Some(open) = line.open else {
-                ui.add(Label::new(label).truncate());
-                return;
+            let linked = line.link.filter(|link| line.label.contains(link));
+            let label = self.small(line.label).color(tint);
+            let button = if let Some(link) = linked {
+                let (clicked_link, button) = linked_label(ui, line.label, link, tint);
+                link_clicked = clicked_link;
+                button
+            } else if line.open.is_some() {
+                ui.add(Button::new(label).frame(false).truncate())
+            } else {
+                ui.add(Label::new(label).truncate())
             };
-            let button = ui.add(Button::new(label).frame(false).truncate());
+            let Some(open) = line.open else { return };
             button.widget_info(|| {
                 let name = if line.failed {
                     self.i18n
@@ -92,7 +140,7 @@ impl Painter<'_> {
                 };
                 WidgetInfo::selected(Role::DisclosureTriangle, ui.is_enabled(), open, name)
             });
-            clicked |= button.clicked();
+            clicked |= button.clicked() && !link_clicked;
         });
         let room = ui.available_width() - kept;
         if let Some(detail) = line.detail.filter(|_| room > LEAST_DETAIL_WIDTH) {
@@ -112,7 +160,10 @@ impl Painter<'_> {
             tool_icon::chevron(ui, at.center(), open, muted);
             clicked |= chevron.clicked();
         }
-        clicked
+        Clicked {
+            line: clicked,
+            link: link_clicked,
+        }
     }
 
     fn toggle_step(&mut self, row: &RowKey, key: &str) {
@@ -128,10 +179,11 @@ impl Painter<'_> {
             detail_failed: false,
             open: Some(group.expanded),
             reserved: 0.0,
+            link: None,
         };
         let thought = group.thought.as_ref();
         let mut clicked = thought.is_some_and(|thought| self.thought(ui, thought));
-        clicked |= ui.horizontal(|ui| self.tool_line(ui, &line)).inner;
+        clicked |= ui.horizontal(|ui| self.tool_line(ui, &line)).inner.line;
         if clicked {
             self.toggle_step(row, &group.key);
         }
@@ -152,6 +204,16 @@ impl Painter<'_> {
         .inner
     }
 
+    /// The `thinking` row.
+    pub(super) fn live(&mut self, ui: &mut Ui, label: &str) {
+        ui.horizontal(|ui| {
+            let (at, _) = ui.allocate_exact_size(vec2(ICON_SIZE, ICON_SIZE), Sense::hover());
+            let muted = color(self.tokens.muted);
+            tool_icon::draw(ui, at.center(), ICON_SIZE, Icon::Brain, muted);
+            ui.add(Label::new(self.small(label)).truncate());
+        });
+    }
+
     pub(super) fn agent_group(&mut self, ui: &mut Ui, row: &RowKey, group: &AgentGroup) {
         let line = ToolLine {
             icon: Icon::Bot,
@@ -161,8 +223,9 @@ impl Painter<'_> {
             detail_failed: group.failed && !group.active,
             open: Some(group.expanded),
             reserved: 0.0,
+            link: None,
         };
-        if ui.horizontal(|ui| self.tool_line(ui, &line)).inner {
+        if ui.horizontal(|ui| self.tool_line(ui, &line)).inner.line {
             self.toggle_step(row, &group.key);
         }
     }
@@ -193,6 +256,7 @@ impl Painter<'_> {
             } else {
                 0.0
             },
+            link: step.reads.as_ref().map(|(title, _)| title.as_str()),
         };
         let clicked = ui
             .horizontal(|ui| {
@@ -204,20 +268,15 @@ impl Painter<'_> {
                         self.opened_thread = Some(thread.clone());
                     }
                 }
-    /// The `thinking` row.
-    pub(super) fn live(&mut self, ui: &mut Ui, label: &str) {
-        ui.horizontal(|ui| {
-            let (at, _) = ui.allocate_exact_size(vec2(ICON_SIZE, ICON_SIZE), Sense::hover());
-            let muted = color(self.tokens.muted);
-            tool_icon::draw(ui, at.center(), ICON_SIZE, Icon::Brain, muted);
-            ui.add(Label::new(self.small(label)).truncate());
-        });
-    }
-
                 clicked
             })
             .inner;
-        if clicked {
+        if clicked.link
+            && let Some((_, thread)) = &step.reads
+        {
+            self.opened_thread = Some(thread.clone());
+        }
+        if clicked.line {
             self.toggle_step(row, &step.key);
         }
         if let Some(body) = &step.body {
