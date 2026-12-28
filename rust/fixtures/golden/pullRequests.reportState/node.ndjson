@@ -1,0 +1,4 @@
+{"name":"open","method":"pullRequests.reportState","payload":{"reference":{"projectId":"p1","repository":"acme/web","number":7},"state":"open","isDraft":false},"exit":{}}
+{"name":"openAgain","method":"pullRequests.reportState","payload":{"reference":{"projectId":"p1","repository":"acme/web","number":7},"state":"open","isDraft":false},"exit":{}}
+{"name":"merged","method":"pullRequests.reportState","payload":{"reference":{"projectId":"p1","repository":"acme/web","number":7,"host":"github.com"},"state":"merged"},"exit":{}}
+{"name":"unknownProject","method":"pullRequests.reportState","payload":{"reference":{"projectId":"gone","repository":"acme/web","number":7},"state":"open"},"exit":{"err":{"_id":"Cause","reasons":[{"_tag":"Fail","error":{"_tag":"PullRequestUnavailableError","reason":"provider-unsupported"}}]}}}

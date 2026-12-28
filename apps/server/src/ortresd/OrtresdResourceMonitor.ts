@@ -112,6 +112,24 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.timeout(CALL_TIMEOUT));
   });
 
+  let demanding = 0;
+  const holdDemand = Effect.suspend(() =>
+    demanding++ === 0 ? desktop.setDiagnosticsDemand(true).pipe(Effect.ignore) : Effect.void,
+  );
+  const releaseDemand = Effect.suspend(() =>
+    --demanding === 0 ? desktop.setDiagnosticsDemand(false).pipe(Effect.ignore) : Effect.void,
+  );
+  const demand = Effect.acquireRelease(holdDemand, () => releaseDemand);
+
+  /** Held while clients stream the monitor from ortresd itself. */
+  let ortresdDemands = false;
+  const setOrtresdDemand = (wanted: boolean) =>
+    Effect.suspend(() => {
+      if (wanted === ortresdDemands) return Effect.void;
+      ortresdDemands = wanted;
+      return wanted ? holdDemand : releaseDemand;
+    }).pipe(Effect.uninterruptible);
+
   /** Runs for as long as one `run` does: everything ortresd's monitor is told. */
   const feed = Effect.scoped(
     Effect.gen(function* () {
@@ -146,9 +164,16 @@ const make = Effect.gen(function* () {
         rootPid: process.pid,
         binaryPath: binaryPath.success,
         desktopHealth: health,
-      }).pipe(Stream.runForEach(() => Effect.forkIn(feed, runScope)));
+      }).pipe(
+        Stream.runForEach((event) =>
+          "ready" in event
+            ? Effect.asVoid(Effect.forkIn(feed, runScope))
+            : setOrtresdDemand(event.diagnosticsDemand),
+        ),
+      );
     }).pipe(
       Effect.scoped,
+      Effect.ensuring(setOrtresdDemand(false)),
       Effect.ensuring(SubscriptionRef.set(connection, "down")),
       Effect.catchCause((cause) => {
         // An RpcClientError is the connection; anything else is ortresd saying no.
@@ -188,17 +213,6 @@ const make = Effect.gen(function* () {
           )
         : fallback,
     );
-
-  let demanding = 0;
-  const demand = Effect.acquireRelease(
-    Effect.suspend(() =>
-      demanding++ === 0 ? desktop.setDiagnosticsDemand(true).pipe(Effect.ignore) : Effect.void,
-    ),
-    () =>
-      Effect.suspend(() =>
-        --demanding === 0 ? desktop.setDiagnosticsDemand(false).pipe(Effect.ignore) : Effect.void,
-      ),
-  );
 
   /** ortresd's snapshots, resumed on every new `run`: a subscription outlives a dropped one. */
   const snapshots = SubscriptionRef.changes(connection).pipe(

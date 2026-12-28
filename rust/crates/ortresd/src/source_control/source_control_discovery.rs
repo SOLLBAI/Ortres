@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Port of `apps/server/src/sourceControl/SourceControlDiscovery.ts`.
 //!
 //! The provider registry's `discover` and the login shell rescan are inputs.
@@ -18,6 +16,7 @@ use crate::forge::source_control_core::server_discovery::{
     SourceControlProviderDiscoveryItem, detail_from_cause, first_non_empty_line,
     is_executable_on_path,
 };
+use crate::node_calls::NodeCallError;
 use crate::server_source_control_host::{SourceControlHost, SourceControlProcessInput};
 
 /// How long one login shell rescan serves thread views, the palette and mobile.
@@ -92,8 +91,8 @@ pub struct SourceControlDiscoveryServices {
     pub host: Arc<dyn Fn() -> HostServices + Send + Sync>,
     /// The monotonic clock the rescan window is measured on.
     pub clock: Arc<dyn Fn() -> Instant + Send + Sync>,
-    /// `refreshPathFromLoginShell`.
-    pub refresh_path: Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>,
+    /// `refreshPathFromLoginShell`, which Node runs: an error means it was not asked.
+    pub refresh_path: Arc<dyn Fn() -> BoxFuture<'static, Result<(), NodeCallError>> + Send + Sync>,
     /// `SourceControlProviderRegistry.discover`.
     pub source_control_providers:
         Arc<dyn Fn() -> BoxFuture<'static, Vec<SourceControlProviderDiscoveryItem>> + Send + Sync>,
@@ -114,14 +113,15 @@ impl SourceControlDiscovery {
 
     /// Discovery re-reads the login shell so a tool installed since launch resolves here and in
     /// every later spawn.
-    async fn refresh_path(&self) {
+    async fn refresh_path(&self) -> Result<(), NodeCallError> {
         let mut refreshed_at = self.refreshed_at.lock().await;
         let now = (self.services.clock)();
         if refreshed_at.is_some_and(|at| now.duration_since(at) < PATH_REFRESH_TTL) {
-            return;
+            return Ok(());
         }
-        (self.services.refresh_path)().await;
+        (self.services.refresh_path)().await?;
         *refreshed_at = Some((self.services.clock)());
+        Ok(())
     }
 
     async fn probe(&self, input: &VcsProbe) -> VcsDiscoveryItem {
@@ -185,15 +185,15 @@ impl SourceControlDiscovery {
         }
     }
 
-    pub async fn discover(&self) -> SourceControlDiscoveryResult {
-        self.refresh_path().await;
+    pub async fn discover(&self) -> Result<SourceControlDiscoveryResult, NodeCallError> {
+        self.refresh_path().await?;
         let version_control_systems =
             join_all(VCS_PROBES.iter().map(|probe| self.probe(probe))).await;
         let source_control_providers = (self.services.source_control_providers)().await;
-        SourceControlDiscoveryResult {
+        Ok(SourceControlDiscoveryResult {
             version_control_systems,
             source_control_providers,
-        }
+        })
     }
 }
 
@@ -231,7 +231,7 @@ mod tests {
             }),
             refresh_path: Arc::new(move || {
                 counted.fetch_add(1, Ordering::SeqCst);
-                Box::pin(std::future::ready(()))
+                Box::pin(std::future::ready(Ok(())))
             }),
             source_control_providers: Arc::new(|| Box::pin(std::future::ready(Vec::new()))),
         });
@@ -241,7 +241,7 @@ mod tests {
     #[tokio::test]
     async fn reports_each_version_control_system_with_its_version() {
         let (discovery, _, _) = discovery("linux", |_| None);
-        let result = discovery.discover().await;
+        let result = discovery.discover().await.expect("discovered");
         let items: Vec<_> = result
             .version_control_systems
             .iter()
@@ -271,7 +271,7 @@ mod tests {
                 })
             })
         });
-        let result = discovery.discover().await;
+        let result = discovery.discover().await.expect("discovered");
         let git = &result.version_control_systems[0];
         assert_eq!(git.status, "missing");
         assert!(!git.install_hint.contains("Install Git from"));
@@ -288,7 +288,12 @@ mod tests {
             |_| Some(json!({ "_tag": "VcsProcessSpawnError", "cause": { "errno": -86 } }));
         for platform in ["darwin", "linux"] {
             let (discovery, _, _) = discovery(platform, wrong_cpu);
-            for item in discovery.discover().await.version_control_systems {
+            for item in discovery
+                .discover()
+                .await
+                .expect("discovered")
+                .version_control_systems
+            {
                 assert_eq!(item.status, "missing");
                 let advice = format!(
                     "`/usr/local/bin/{}` is built for another CPU architecture, so this arm64 machine cannot run it. Remove or replace it.",
@@ -302,11 +307,11 @@ mod tests {
     #[tokio::test]
     async fn rescans_the_login_shell_once_per_short_window() {
         let (discovery, refreshes, elapsed) = discovery("linux", |_| None);
-        discovery.discover().await;
-        discovery.discover().await;
+        discovery.discover().await.expect("discovered");
+        discovery.discover().await.expect("discovered");
         assert_eq!(refreshes.load(Ordering::SeqCst), 1);
         elapsed.fetch_add(PATH_REFRESH_TTL.as_secs() as usize, Ordering::SeqCst);
-        discovery.discover().await;
+        discovery.discover().await.expect("discovered");
         assert_eq!(refreshes.load(Ordering::SeqCst), 2);
     }
 }

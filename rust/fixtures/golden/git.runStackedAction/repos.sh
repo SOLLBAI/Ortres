@@ -35,6 +35,12 @@ echo two > "$root/selected/a.txt"
 echo two > "$root/selected/sub/b.txt"
 echo new > "$root/selected/[new].txt"
 
+make spaced
+echo two > "$root/spaced/a.txt"
+mkdir "$root/spaced/my folder"
+echo new > "$root/spaced/my folder/new file.txt"
+echo two > "$root/spaced/sub/b.txt"
+
 make clean
 
 make hooked

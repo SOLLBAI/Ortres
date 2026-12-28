@@ -22,6 +22,16 @@
     }
   },
   {
+    "name": "selected files with a space in their path",
+    "payload": {
+      "actionId": "a7",
+      "cwd": "<root>/spaced",
+      "action": "commit",
+      "commitMessage": "Pick the new one",
+      "filePaths": ["my folder/new file.txt", "sub/b.txt"]
+    }
+  },
+  {
     "name": "nothing to commit",
     "payload": {
       "actionId": "a3",

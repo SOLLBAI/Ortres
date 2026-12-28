@@ -124,7 +124,6 @@ fn tells_the_hooks_of_nested_git_processes_apart() {
     );
 }
 
-#[cfg(unix)]
 mod over_repositories {
     use std::process::Command;
     use std::sync::atomic::{AtomicI64, Ordering};
@@ -152,6 +151,8 @@ mod over_repositories {
     /// The recorded repositories, with a Node that gives every lease unless `refuses`.
     fn fixture(refuses: bool) -> Fixture {
         let (folder, root) = temp_directory("run-stacked-action-");
+        // As the cases were recorded, and as `sh` and JSON take it.
+        let root = root.replace('\\', "/");
         let script = format!("{FOLDER}/repos.sh");
         let built = Command::new("sh").args([&script, &root]).status().unwrap();
         assert!(built.success());
@@ -252,7 +253,7 @@ mod over_repositories {
         };
         let cases: Vec<Value> = serde_json::from_str(&recorded("cases.json")).unwrap();
         let node = recorded("node.ndjson");
-        assert_eq!((cases.len(), node.lines().count()), (6, 6));
+        assert_eq!((cases.len(), node.lines().count()), (7, 7));
         for (case, node) in cases.iter().zip(node.lines()) {
             let name = case["name"].as_str().unwrap();
             let mut node: Value = serde_json::from_str(node).unwrap();
@@ -282,6 +283,19 @@ mod over_repositories {
             &["show", "--format=%s", "--name-only"],
         );
         assert_eq!(committed.trim(), "Pick two\n\n[new].txt\nsub/b.txt");
+        let committed = git(
+            format!("{}/spaced", fixture.root),
+            &["show", "--format=%s", "--name-only"],
+        );
+        assert_eq!(
+            committed.trim(),
+            "Pick the new one\n\nmy folder/new file.txt\nsub/b.txt"
+        );
+        let left = git(
+            format!("{}/spaced", fixture.root),
+            &["status", "--porcelain"],
+        );
+        assert_eq!(left.trim(), "M a.txt");
         let (tag, lease) = fixture.node.asked().swap_remove(0);
         assert_eq!(
             (tag.as_str(), &lease["lock"]),
@@ -391,6 +405,8 @@ mod over_repositories {
             .await
             .unwrap();
         assert_eq!(fixture.head("hooked"), head);
+        let lock = format!("{}/hooked/.git/index.lock", fixture.root);
+        assert!(!Path::new(&lock).exists(), "the next commit would fail");
     }
 
     #[tokio::test]
