@@ -174,6 +174,7 @@ const attachmentsFlow = threadFlow("thread-attachments", async (flow, record) =>
   const results = [await launchThread(flow.client, launched)];
   const root = await flow.openThread("launched");
   await root.over("launched-first");
+  await flow.openAtRest(root);
   results.push(await launchThread(flow.client, launched));
   expectEqual(
     results.map(({ resumed }) => resumed),
@@ -356,7 +357,7 @@ const forwardedFlow = threadFlow("thread-forwarded", async (flow, record) => {
   await child.until("the end of the task", () =>
     [...child.records.values()].some((record) => record.checkpointId != null),
   );
-  await flow.quiet();
+  await flow.openAtRest(child);
   const ofTask = { parentThreadId: parent.id, taskId: task.id };
   await ask("when a task wakes its parent", "delegated_task.wake-policy", {
     ...ofTask,
@@ -420,8 +421,9 @@ const forwardedFlow = threadFlow("thread-forwarded", async (flow, record) => {
     agentProfileId: profile.id,
     initialMessage: { messageId: flow.id("profiled-first"), text: "Hello", attachments: [] },
   });
-  const profiled = await flow.openThread("profiled");
+  let profiled = await flow.openThread("profiled");
   await profiled.over("profiled-first");
+  profiled = await flow.openAtRest(profiled);
   record("a launch with a profile", launched.projection.thread.agentProfileId === profile.id);
 
   await ask("a new folder with a message", "thread.metadata.update", {
@@ -450,7 +452,7 @@ const forwardedFlow = threadFlow("thread-forwarded", async (flow, record) => {
   });
   const repositories = await flow.openThread("repositories");
   await repositories.over("repositories-first");
-  await flow.quiet();
+  await flow.openAtRest(repositories);
   const { thread: withLibrary } = await repositories.projection();
   record("a worktree with its library", [
     NodeFS.existsSync(NodePath.join(withLibrary.worktreePath, ".git")),

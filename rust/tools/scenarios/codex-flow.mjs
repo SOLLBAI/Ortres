@@ -336,7 +336,7 @@ export const codexLimitFlow = {
 
     try {
       await flow.open();
-      const resumed = await launch("resumed", "Reach the limit");
+      let resumed = await launch("resumed", "Reach the limit");
       await resumed.over("resumed-first", "failed");
       const next = await resumed.until("the run after the limit", () =>
         [...resumed.records.values()].find((run) => run.ordinal === 2 && run.checkpointId != null),
@@ -352,18 +352,20 @@ export const codexLimitFlow = {
         "The messages around the limit",
       );
       await titled(resumed, "Scenario title");
+      resumed = await flow.openAtRest(resumed);
       await resumed.command("thread.metadata.update", "rename", { title: "Mine" });
       await resumed.command("thread.metadata.update", "regenerate", { regenerateTitle: true });
       await flow.quiet();
       await titled(resumed, "Scenario title");
 
-      const waiting = await launch("waiting", "Reach the limit for an hour");
+      let waiting = await launch("waiting", "Reach the limit for an hour");
       const limited = await waiting.over("waiting-first", "failed");
       const armed = await waiting.until(
         "the plan to go on",
         () => waiting.records.get(waiting.id)?.limitRecovery,
       );
       expect(armed.runId === limited.id && armed.autoResume, "The plan to go on", armed);
+      waiting = await flow.openAtRest(waiting);
       const { runId, resetAt } = armed;
       await waiting.command("thread.metadata.update", "snooze", {
         limitRecovery: { runId, resetAt, autoResume: false, snooze: true },

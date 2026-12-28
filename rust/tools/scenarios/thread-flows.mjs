@@ -302,6 +302,17 @@ export class Flow {
     return thread;
   }
 
+  /**
+   * Opens a thread again that was open while something ran in it. What is compared then begins once
+   * nothing more happens, so at the same event each time.
+   */
+  async openAtRest(thread) {
+    await this.quiet();
+    thread.close();
+    this.threads = this.threads.filter((other) => other !== thread);
+    return this.openThread(undefined, thread.id);
+  }
+
   async #settled(what, isSettled) {
     const ids = this.threads.map((thread) => thread.id);
     const deadline = Date.now() + WAIT_MS;
@@ -715,6 +726,7 @@ export const threadFlows = [
     const launched = await launch("root");
     const root = await flow.openThread("root");
     await root.over("root-first");
+    await flow.openAtRest(root);
     const repeated = await launch("root");
     record("a launch, twice", [launched.resumed, repeated.resumed]);
     expectEqual(repeated.projection.runs.length, 1, "The runs after the second launch");
@@ -741,13 +753,9 @@ export const threadFlows = [
       baseRef,
       stages: stages.map(({ id, status }) => ({ id, status })),
     });
-    // The stream to compare begins once nothing more happens, so it starts at the same event.
     const watcher = await flow.openThread("worktree");
     await watcher.over("worktree-first", "failed");
-    await flow.quiet();
-    watcher.close();
-    flow.threads = flow.threads.filter((thread) => thread !== watcher);
-    await flow.openThread("worktree");
+    await flow.openAtRest(watcher);
   }),
   // From the owner of the threads to a Node server alone and back, each time in the middle of a
   // turn. The threads of all flows before must come through too.
