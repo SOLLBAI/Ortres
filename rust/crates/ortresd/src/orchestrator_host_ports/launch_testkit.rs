@@ -40,6 +40,9 @@ impl CreateWorktreeProgress for Reported {
         if line.starts_with("Submodule path") {
             self.add("submodule checked out".to_owned());
         }
+        if line.starts_with("Receiving objects") {
+            self.add("submodule received".to_owned());
+        }
     }
 
     fn on_submodules_finished(&self, ok: bool, detail: Option<&str>) {
