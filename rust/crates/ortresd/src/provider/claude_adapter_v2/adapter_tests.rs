@@ -1456,6 +1456,19 @@ async fn closing_the_session_ends_its_process_without_settling_the_turn() {
     assert!(stdout.is_closed());
 }
 
+/// The orchestrator asks whether unloading and closing are supported and drops the answer.
+#[tokio::test(start_paused = true)]
+async fn asking_what_the_session_supports_changes_nothing() {
+    let harness = Harness::new().await;
+    harness.start(harness.turn("one", 1, "Hi")).await.unwrap();
+    let unload = json!({ "providerThread": harness.latest_thread() });
+    assert!(harness.session.unload_thread(decode(unload)).is_none());
+    drop(harness.session.close());
+    harness.settle().await;
+    assert!(!lock(&harness.seen).stdout[0].is_closed());
+    assert_eq!(harness.finish("one-result").await, "completed");
+}
+
 #[tokio::test(start_paused = true)]
 async fn dropping_the_session_ends_its_process() {
     let harness = Harness::new().await;
@@ -2427,7 +2440,7 @@ async fn pins_tool_search_on_when_the_settings_choose_auto() {
     let repo = tempfile::tempdir().unwrap();
     let worktree = tempfile::tempdir().unwrap();
     let git_directory = repo.path().join(".git").join("worktrees").join("wt");
-    write(git_directory.join("commondir"), "../..\n".to_owned());
+    write(git_directory.join("commondir"), "../..\n");
     write(
         worktree.path().join(".git"),
         format!("gitdir: {}\n", git_directory.display()),

@@ -170,10 +170,9 @@ async fn keeps_why_a_tool_never_ran() {
         harness.offer(frame).await;
         harness.finish("result-non-execution").await;
         let failed = harness.native_item("tool-error");
-        let status = match kind {
-            Some(kind @ ("cancelled" | "interrupted")) => kind,
-            _ => "failed",
-        };
+        let status = kind
+            .filter(|kind| ["cancelled", "interrupted"].contains(kind))
+            .unwrap_or("failed");
         assert_eq!(failed["status"], status);
         assert_eq!(
             failed.get("toolNonExecutionKind").cloned(),
