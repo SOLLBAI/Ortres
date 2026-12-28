@@ -185,3 +185,29 @@ Not an RPC method: what Node's `CheckpointService` and `CheckpointCaptureService
 and read back over a run's life. `record.mts` runs both on an in-memory database over a scripted
 `CheckpointStore`, so no Git repository is involved, and writes `node.jsonl`. Every id and time in
 it is made up; the random ids of the committed events are left out.
+
+## `idle_compaction`
+
+Not an RPC method: when Node's `idleCompactionWindow` lets an idle thread compact, and the mode that
+`resolveIdleCompaction` gives an instance. `record.mts` writes made-up records and settings with the
+answers to `node.jsonl`.
+
+## `pull_request_watch`
+
+Not an RPC method: what Node's `evaluatePullRequestWatch` reports for a read of a watched pull
+request, and the wakes that `pullRequestWatch.ts` writes, which a model reads. `record.mts` runs the
+cases of `pullRequestWatch.test.ts` with a recorder in between, and then made-up watches over reads
+that change at random from a fixed seed.
+
+## `composer_context`
+
+Not an RPC method: what `projectComposerContextForProvider` and `expandAssistantCitationsForProvider`
+make of a message, which a model reads. `record.mts` runs the cases of
+`composerContextReferences.test.ts` and `assistantCitations.test.ts` with a recorder in between, then
+made-up messages and records from a fixed seed, and citation links at the edges of what is read.
+
+## `limit_recovery`
+
+Not an RPC method: what `getLimitRecoveryCandidates` and `getLimitRecoveryWakeAt` of Node's
+`ProjectionStore` answer after each change of the rows they read. `record.mts` changes an in-memory
+database with the SQL statements it writes to `node.jsonl`, so the Rust test runs the same ones.

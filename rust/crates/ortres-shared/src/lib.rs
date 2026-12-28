@@ -20,7 +20,6 @@ pub mod codex_file_citations;
 pub mod codex_markdown_directives;
 pub mod command_output;
 pub mod composer_context_legacy;
-pub mod composer_context_projection;
 pub mod composer_context_references;
 pub mod composer_inline_tokens;
 pub mod composer_prompt_history;

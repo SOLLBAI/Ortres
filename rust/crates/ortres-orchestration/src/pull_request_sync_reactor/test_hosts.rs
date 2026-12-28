@@ -17,7 +17,7 @@ const HOSTS: [(&str, &str); 3] = [
 /// JavaScript's `\s`.
 const JS_SPACE: &str = r"[\s\u{FEFF}--\u{85}]";
 
-const CLOSE_COMMANDS: [&str; 4] = [
+pub(crate) const CLOSE_COMMANDS: [&str; 4] = [
     r"\bgh\s+(?:pr\s+(?:merge|close)|stack\s+merge)\b",
     r"\bglab\s+mr\s+(?:merge|accept|close)\b",
     r"\bcafe\s+(?:pr|stack)\s+(?:merge|close)\b",
