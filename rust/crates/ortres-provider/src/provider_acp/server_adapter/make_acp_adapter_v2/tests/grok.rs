@@ -402,7 +402,9 @@ async fn ends_an_empty_successful_foreground_command_when_the_turn_completes() {
         .await
         .unwrap();
     open.start(3).await;
-    assert!(open.agents.sent().contains(&"resume_session"));
+    // The agent of TypeScript's case only resumes; this one loads, so the adapter prefers that.
+    let reloads = lock(&open.agents.native(1).sent).clone();
+    assert!(reloads.contains(&("load_session", json!("mock-session-1"))));
 }
 
 /// The flavor of the TypeScript cases that take only Grok's background rules.
