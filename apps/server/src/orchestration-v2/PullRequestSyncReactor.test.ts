@@ -1101,7 +1101,7 @@ describe("PullRequestSyncReactor", () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));
       const merged = yield* Ref.make(false);
-      const fixture = yield* makeHarness({
+      const fixture: Harness = yield* makeHarness({
         snapshot: makeSnapshot([
           makeThread("agent", { pullRequests: [makeLink(7, { state: "open" })] }),
         ]),
@@ -1111,7 +1111,7 @@ describe("PullRequestSyncReactor", () => {
               makeSummary(input, done ? { state: "merged", mergedAt: NOW } : {}),
             ),
           ),
-        onSync: (command) =>
+        onSync: (command): Effect.Effect<void> =>
           Ref.set(
             fixture.snapshots,
             makeSnapshot([makeThread("agent", { pullRequests: [makeLink(7, command.snapshot)] })]),
