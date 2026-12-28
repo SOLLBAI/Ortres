@@ -87,6 +87,7 @@ async fn keeps_the_branch_pull_request_when_linking_another() {
     world.dispatch(&unlink("a", "unlink", 1)).await.unwrap();
     let after = link("a", "after-unlink", "pingdotgg/t3code", 4, "manual");
     world.dispatch(&after).await.unwrap();
+    world.rebuild().await;
     assert_eq!(numbers(&world, "a").await, [2, 3, 4]);
 
     for (index, route) in ["pull", "pulls"].into_iter().enumerate() {
@@ -102,6 +103,7 @@ async fn keeps_the_branch_pull_request_when_linking_another() {
         let link = command("a", "thread.pull-request.link", &id, fields);
         world.dispatch(&link).await.unwrap();
     }
+    world.rebuild().await;
     let links = links(&world, "a").await;
     let urls: Vec<&str> = links
         .iter()
@@ -178,6 +180,8 @@ async fn keeps_a_dismissed_stack_member_until_the_user_links_it_again() {
 
     let found = link("a", "rediscover", "Pingdotgg/T3code", 2, "stack");
     world.dispatch(&found).await.unwrap();
+    assert_eq!(links(&world, "a").await[0]["source"], "stack-dismissed");
+    world.rebuild().await;
     assert_eq!(links(&world, "a").await[0]["source"], "stack-dismissed");
 
     let restored = link("a", "restore", "Pingdotgg/T3code", 2, "manual");

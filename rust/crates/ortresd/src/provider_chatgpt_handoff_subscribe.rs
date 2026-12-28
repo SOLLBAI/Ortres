@@ -95,7 +95,7 @@ fn reply(state: &ChatGptHandoffState) -> Result<Vec<Value>, Failure> {
 
 /// `None` when Node trusts certificates that `outbound_client` does not know of, so that only Node
 /// may reach OpenAI.
-fn live_client(extra_certificates: Option<&OsStr>) -> Option<ChatGptAuthClient> {
+pub fn live_client(extra_certificates: Option<&OsStr>) -> Option<ChatGptAuthClient> {
     extra_certificates
         .is_none_or(OsStr::is_empty)
         .then(ChatGptAuthClient::live)

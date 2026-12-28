@@ -2,6 +2,7 @@ import { resolveManagedCodexHomeLayout } from "./CodexManagedHome.ts";
 import { CodexSettings, ProviderSetupError, type ProviderInstanceId } from "@ortres/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
@@ -11,6 +12,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { resolveSelfInvocation, selfInvocationArgs } from "@ortres/shared/nodeRuntime";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
+import { CodexChatGptAuthHost, codexChatGptConnection } from "./CodexChatGptAuthHost.ts";
 import { COMMAND_TIMEOUT_MS } from "./CodexManagedTokenProtocol.ts";
 import { materializeCodexShadowHome } from "./Drivers/CodexHomeLayout.ts";
 
@@ -46,13 +48,17 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
   const environmentIdentity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const environmentId = yield* environmentIdentity.getEnvironmentId;
   const invocation = yield* resolveSelfInvocation();
-  const auth = yield* makeCodexChatGptAuth({
+  const authOptions = {
     instanceId: options.instanceId,
     defaultReturnUrl: new URL(
       "/welcome",
       config.devUrl ?? resolveLocalOrigin(config.host, config.port),
     ).toString(),
-  });
+  };
+  const authHost = yield* Effect.serviceOption(CodexChatGptAuthHost);
+  const auth = Option.isSome(authHost)
+    ? yield* authHost.value.make(authOptions, makeCodexChatGptAuth(authOptions))
+    : codexChatGptConnection(yield* makeCodexChatGptAuth(authOptions));
   const homeLayout = yield* resolveManagedCodexHomeLayout(
     config.stateDir,
     options.instanceId,
@@ -83,8 +89,7 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
           }),
       ),
     );
-    const credentials = yield* auth.access;
-    const profileKey = yield* auth.profileKey(credentials);
+    const { profileKey } = yield* auth.access;
     const authArgs = selfInvocationArgs(invocation, [
       "__managed-chatgpt-token",
       endpoint,

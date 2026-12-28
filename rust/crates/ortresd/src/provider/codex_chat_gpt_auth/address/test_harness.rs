@@ -1,6 +1,7 @@
 //! `makeHarnessFor` of `CodexChatGptAuth.test.ts`: an identity provider on the loopback address, a
 //! clock the test moves, and a browser that follows the redirect to the loopback listener.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -233,6 +234,9 @@ pub(crate) struct OpenAi {
     pub jwks_pause: Option<Pause>,
     pub authorize: Option<Url>,
     pub refreshes: usize,
+    /// The refresh tokens that still work, once a test counts them: each is taken once.
+    pub live: Option<HashSet<String>>,
+    pub refused: Vec<String>,
     pub revoked: bool,
     pub refresh_error: Option<String>,
     pub revocation_statuses: Vec<u16>,
@@ -382,6 +386,8 @@ impl OpenAi {
             jwks_pause: None,
             authorize: None,
             refreshes: 0,
+            live: None,
+            refused: Vec::new(),
             revoked: false,
             refresh_error: None,
             revocation_statuses: Vec::new(),
@@ -401,6 +407,11 @@ impl OpenAi {
 
     fn token(&mut self, body: &Form) -> HttpResponse {
         if body.get("grant_type") == Some("refresh_token") {
+            let token = body.get("refresh_token").unwrap();
+            if self.live.as_mut().is_some_and(|live| !live.remove(token)) {
+                self.refused.push(token.to_owned());
+                return json_response(400, &json!({ "error": "refresh_token_reused" }));
+            }
             self.refreshes += 1;
             if self.transient {
                 return json_response(503, &json!({ "error": "temporarily_unavailable" }));
@@ -410,6 +421,9 @@ impl OpenAi {
                 return json_response(400, &json!({ "error": error }));
             }
             let refreshes = self.refreshes;
+            if let Some(live) = &mut self.live {
+                live.insert(format!("refresh-{refreshes}"));
+            }
             return json_response(
                 200,
                 &json!({

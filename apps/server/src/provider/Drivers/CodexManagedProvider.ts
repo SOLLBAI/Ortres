@@ -139,8 +139,8 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
           // Another server can replace the saved profile while the native probe runs.
           // Never send that account's token with the launch profile's catalog labels.
           if (
-            (yield* runtime.auth.profileKey(credentials)) !== effective.revision ||
-            (yield* runtime.auth.profileKey(saved.value)) !== effective.revision
+            credentials.profileKey !== effective.revision ||
+            saved.value.profileKey !== effective.revision
           )
             return yield* new ProviderSetupError({
               instanceId,
