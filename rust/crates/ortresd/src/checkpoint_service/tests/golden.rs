@@ -334,8 +334,10 @@ async fn replay(name: &str, steps: &[Value]) {
                 found.preserved_checkpoint_ordinals.sort_unstable();
                 found.repository_scopes_with_baseline.sort_unstable();
                 let found = json!({
-                    "projectId": found.project_id,
-                    "worktreePath": found.worktree_path,
+                    "thread": {
+                        "projectId": found.project_id,
+                        "worktreePath": found.worktree_path,
+                    },
                     "sideChat": found.side_chat,
                     "run": found.run,
                     "rootNode": found.root_node,

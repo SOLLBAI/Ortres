@@ -810,7 +810,7 @@ async fn keeps_the_pre_rewind_snapshot_of_a_folder_a_failed_rewind_could_not_put
     let existing: Arc<Mutex<HashSet<String>>> =
         Arc::new(Mutex::new(target_refs.into_iter().collect()));
     let captured: Arc<Mutex<Vec<String>>> = Arc::default();
-    let deleted: Arc<Mutex<Vec<(String, Vec<String>)>>> = Arc::default();
+    let deleted: Arc<Mutex<Vec<String>>> = Arc::default();
     let checkpoints = service(FakeStore {
         has_checkpoint_ref: {
             let existing = Arc::clone(&existing);
@@ -835,7 +835,8 @@ async fn keeps_the_pre_rewind_snapshot_of_a_folder_a_failed_rewind_could_not_put
             let (existing, deleted) = (Arc::clone(&existing), Arc::clone(&deleted));
             answers(move |(cwd, refs): (String, Vec<String>)| {
                 existing.lock().unwrap().retain(|name| !refs.contains(name));
-                deleted.lock().unwrap().push((cwd, refs));
+                let refs = refs.iter().map(|name| format!("{cwd} {name}"));
+                deleted.lock().unwrap().extend(refs);
                 Ok(())
             })
         },
@@ -846,7 +847,7 @@ async fn keeps_the_pre_rewind_snapshot_of_a_folder_a_failed_rewind_could_not_put
     restore().await.unwrap_err();
     assert_eq!(
         *deleted.lock().unwrap(),
-        [("/repo/second".to_owned(), vec![pre_rewind(1)])]
+        [format!("/repo/second {}", pre_rewind(1))]
     );
     // A retry starts from a half-restored folder; the kept snapshot is not taken again.
     restore().await.unwrap_err();
