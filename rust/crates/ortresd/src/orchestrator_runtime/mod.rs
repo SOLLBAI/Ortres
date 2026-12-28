@@ -1,5 +1,6 @@
 //! What ortresd gives the ported orchestrator, so it can own threads in place of Node.
 
+pub mod client_methods;
 pub mod host_ports;
 pub mod node_agents;
 pub mod node_cleanup;

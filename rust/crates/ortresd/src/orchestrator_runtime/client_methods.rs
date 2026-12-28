@@ -1,0 +1,176 @@
+//! What clients ask of the threads that ortresd runs (`apps/server/src/ws.ts`). While Node runs
+//! them, and for what [`is_here`] refuses, the request goes on to Node.
+//!
+//! Once a write began here it is never handed back to Node, which would run it a second time.
+//! Node keeps `launchThread`, `subscribeWorktreeSetup` and `worktreeSetup.cancel`, as the launch
+//! and its setup live there, and `subscribeShell`.
+
+use std::sync::Arc;
+
+use futures::{FutureExt as _, StreamExt as _, stream};
+use ortres_orchestration::command_output_hub::CommandOutputTarget;
+use ortres_orchestration::provider_session_manager::ProviderSessionManagerV2Shape as _;
+use ortres_orchestration::runtime_layer::{
+    ClientCommandError, ThreadSubscription, is_client_command, sends_provider_sign_out_prompt,
+};
+use ortres_protocol::server::{ChunkStream, UnaryResult};
+use ortres_protocol::{Failure, Router};
+use serde_json::{Value, json};
+
+use super::run::{self, RunningThreads};
+use crate::methods::{is_untrimmed, require_scope};
+use crate::orchestration_subscribe_prompt_suggestion as prompt_suggestion;
+use crate::orchestration_thread_stop::{self as thread_stop, read_force_stop, read_stop_workflow};
+use crate::rpc_scopes::required_scope;
+
+const DISPATCH_COMMAND: &str = "orchestration.dispatchCommand";
+const FORCE_STOP_THREAD: &str = "orchestration.forceStopThread";
+const STOP_WORKFLOW: &str = "orchestration.stopWorkflow";
+const SUBSCRIBE_THREAD: &str = "orchestration.subscribeThread";
+const SUBSCRIBE_COMMAND_OUTPUT: &str = "orchestration.subscribeCommandOutput";
+const SUBSCRIBE_PROMPT_SUGGESTION: &str = "orchestration.subscribePromptSuggestion";
+
+const UNARY: [&str; 3] = [DISPATCH_COMMAND, FORCE_STOP_THREAD, STOP_WORKFLOW];
+const STREAMS: [&str; 3] = [
+    SUBSCRIBE_THREAD,
+    SUBSCRIBE_COMMAND_OUTPUT,
+    SUBSCRIBE_PROMPT_SUGGESTION,
+];
+
+pub fn is_client_method(tag: &str) -> bool {
+    UNARY.contains(&tag) || STREAMS.contains(&tag)
+}
+
+fn command_output_target(payload: &Value) -> Option<CommandOutputTarget> {
+    let id = |key: &str| {
+        let id = payload.get(key)?.as_str()?;
+        (!id.is_empty() && is_untrimmed(id)).then(|| id.to_owned())
+    };
+    Some(CommandOutputTarget {
+        thread_id: id("threadId")?,
+        item_id: id("itemId")?,
+    })
+}
+
+/// Whether Node's schema would take this payload and leave it as it is.
+fn is_valid_input(tag: &str, payload: &Value) -> bool {
+    match tag {
+        DISPATCH_COMMAND => is_client_command(payload),
+        FORCE_STOP_THREAD => read_force_stop(payload).is_some(),
+        STOP_WORKFLOW => read_stop_workflow(payload).is_some(),
+        SUBSCRIBE_THREAD => ThreadSubscription::read(payload).is_some(),
+        SUBSCRIBE_COMMAND_OUTPUT => command_output_target(payload).is_some(),
+        SUBSCRIBE_PROMPT_SUGGESTION => prompt_suggestion::is_valid_input(payload),
+        _ => false,
+    }
+}
+
+/// Asked for each request: Node can leave the threads to ortresd while a client is connected.
+pub fn is_here(tag: &str, payload: &Value) -> bool {
+    run::running().is_ok() && is_valid_input(tag, payload)
+}
+
+/// `requiredScopesForRpcCall`.
+fn authorize(scopes: &[String], tag: &str, payload: &Value) -> Result<(), Failure> {
+    let scope = required_scope(tag).ok_or_else(|| invalid(tag))?;
+    require_scope(scopes, scope)?;
+    if tag == DISPATCH_COMMAND && sends_provider_sign_out_prompt(payload) {
+        require_scope(scopes, "providers:manage")?;
+    }
+    Ok(())
+}
+
+fn invalid(tag: &str) -> Failure {
+    Failure::Die(json!(format!("Invalid input for {tag}")))
+}
+
+fn running() -> Result<Arc<RunningThreads>, Failure> {
+    run::running().map_err(|error| Failure::Die(json!(error)))
+}
+
+async fn answer(threads: &RunningThreads, tag: &str, payload: Value) -> Result<Value, Failure> {
+    let runtime = &threads.runtime;
+    match tag {
+        DISPATCH_COMMAND => {
+            let dispatched = runtime.dispatch_client_command(payload).await;
+            dispatched.map_err(|error| match error {
+                ClientCommandError::Refused(error) => Failure::Fail(error),
+                ClientCommandError::Defect(message) => Failure::Die(json!(message)),
+            })
+        }
+        FORCE_STOP_THREAD => {
+            let input = read_force_stop(&payload).ok_or_else(|| invalid(tag))?;
+            thread_stop::force_stop_thread(&*runtime.threads, input).await
+        }
+        STOP_WORKFLOW => {
+            let input = read_stop_workflow(&payload).ok_or_else(|| invalid(tag))?;
+            thread_stop::stop_workflow(&*runtime.threads, input).await
+        }
+        _ => Err(invalid(tag)),
+    }
+}
+
+fn follow(threads: &RunningThreads, tag: &str, payload: &Value) -> Option<ChunkStream> {
+    let runtime = &threads.runtime;
+    match tag {
+        SUBSCRIBE_THREAD => {
+            let items = runtime.subscribe_thread(ThreadSubscription::read(payload)?);
+            Some(items.map(|items| items.map_err(Failure::Fail)).boxed())
+        }
+        SUBSCRIBE_COMMAND_OUTPUT => {
+            let target = command_output_target(payload)?;
+            let frames = runtime.stores.command_output.subscribe(target);
+            let frames = frames.map(|frame| match frame {
+                Ok(frame) => Ok(vec![json!(frame)]),
+                Err(error) => Err(Failure::Fail(json!(error))),
+            });
+            Some(frames.boxed())
+        }
+        SUBSCRIBE_PROMPT_SUGGESTION => prompt_suggestion::subscribe(payload, |thread_id| {
+            runtime
+                .provider_sessions
+                .subscribe_prompt_suggestion(thread_id)
+        }),
+        _ => None,
+    }
+}
+
+fn unary(scopes: Arc<Vec<String>>, tag: &'static str, payload: Value) -> UnaryResult {
+    async move {
+        authorize(&scopes, tag, &payload)?;
+        let threads = running()?;
+        // Its own task: a write that began goes on to its end when the client goes away.
+        let answered = tokio::spawn(async move { answer(&threads, tag, payload).await });
+        let failed = |error: tokio::task::JoinError| Failure::Die(json!(error.to_string()));
+        answered.await.map_err(failed)?
+    }
+    .boxed()
+}
+
+fn open(scopes: &[String], tag: &str, payload: &Value) -> Result<ChunkStream, Failure> {
+    authorize(scopes, tag, payload)?;
+    let threads = running()?;
+    follow(&threads, tag, payload).ok_or_else(|| invalid(tag))
+}
+
+pub fn routes(mut router: Router, scopes: &Arc<Vec<String>>) -> Router {
+    for tag in UNARY {
+        let scopes = Arc::clone(scopes);
+        router = router.unary(tag, move |payload, _| {
+            unary(Arc::clone(&scopes), tag, payload)
+        });
+    }
+    for tag in STREAMS {
+        let scopes = Arc::clone(scopes);
+        router = router.stream(tag, move |payload, _| match open(&scopes, tag, &payload) {
+            Ok(chunks) => chunks,
+            Err(failure) => stream::once(async move { Err(failure) }).boxed(),
+        });
+    }
+    router
+}
+
+#[cfg(test)]
+#[path = "client_methods_tests.rs"]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod tests;
