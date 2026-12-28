@@ -22,6 +22,7 @@ use crate::provider::provider_auth_rpc::read_instance;
 use crate::provider::provider_installation_rpc;
 use crate::provider_install;
 use crate::proxy::AppState;
+use crate::pull_request::pull_request_service::live::guides as review_guides;
 use crate::pull_request::pull_request_service::live::{self as pull_request_live, PullRequestLive};
 use crate::pull_request::pull_request_service::pull_request_rpc::STREAMS as PULL_REQUEST_STREAMS;
 use crate::scheduled_tasks::host::{Hosted, SCHEDULED_TASKS};
@@ -107,6 +108,9 @@ const WORKSPACE_LAYOUT_COMMANDS: &str = "workspace.layoutCommands";
 const WORKSPACE_APPROVE_LAYOUT_COMMANDS: &str = "workspace.approveLayoutCommands";
 const SERVER_GET_STORAGE_CLEANUP_REPORT: &str = "server.getStorageCleanupReport";
 const SERVER_RUN_STORAGE_CLEANUP: &str = "server.runStorageCleanup";
+const SERVER_GET_DATABASE_STORAGE: &str = "server.getDatabaseStorage";
+const SERVER_RECLAIM_DATABASE_SPACE: &str = "server.reclaimDatabaseSpace";
+const SERVER_PREPARE_TRIAGE: &str = "server.prepareTriage";
 const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
 const WORKSPACE_SCAN_FOLDERS: &str = "workspace.scanFolders";
 const PROJECTS_WRITE_FILE: &str = "projects.writeFile";
@@ -233,6 +237,11 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     ) => payload.is_some_and(|payload| {
                         crate::agent_assets::rpc::is_valid_input(tag, payload)
                     }),
+                    Some(tag) if crate::server_keybindings::handles(tag) => {
+                        payload.is_some_and(|payload| {
+                            crate::server_keybindings::is_valid_input(tag, payload)
+                        })
+                    }
                     Some(GET_METADATA) => payload.is_some_and(is_valid_get_metadata),
                     Some(READ_FILE) => payload.is_some_and(is_valid_read_file),
                     Some(LIST_IGNORED_FILES) => payload.is_some_and(is_valid_list_ignored_files),
@@ -324,6 +333,12 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         .is_some_and(crate::server_get_storage_cleanup_report::is_valid_input),
                     Some(SERVER_RUN_STORAGE_CLEANUP) => {
                         payload.is_some_and(crate::server_run_storage_cleanup::is_valid_input)
+                    }
+                    Some(SERVER_GET_DATABASE_STORAGE | SERVER_RECLAIM_DATABASE_SPACE) => {
+                        payload.is_some_and(Value::is_object)
+                    }
+                    Some(SERVER_PREPARE_TRIAGE) => {
+                        payload.is_some_and(crate::server_prepare_triage::is_valid_input)
                     }
                     Some(VCS_SWITCH_REF) => {
                         payload.is_some_and(crate::vcs_write::is_local_switch_ref)
@@ -489,6 +504,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                             || is_pull_request_method(tag) =>
                     {
                         payload.is_some_and(Value::is_object)
+                    }
+                    Some(tag) if review_guides::handles(tag) => {
+                        payload.is_some_and(|payload| review_guides::is_valid_input(tag, payload))
                     }
                     Some(tag) if is_project_clone_method(tag) => {
                         session.handles(tag)
@@ -782,8 +800,10 @@ pub fn may_hand_back(tag: &str) -> bool {
     if is_issue_method(tag)
         || is_repository_method(tag)
         || is_pull_request_method(tag)
+        || review_guides::handles(tag)
         || is_project_clone_method(tag)
         || is_device_service_method(tag)
+        || crate::server_keybindings::handles(tag)
         || crate::peer::rpc::handles(tag)
         || preview_sessions::handles(tag)
     {
@@ -907,6 +927,9 @@ pub fn may_hand_back(tag: &str) -> bool {
             | WORKSPACE_ADD_TASK_FOLDER_REPOSITORY
             | SERVER_GET_STORAGE_CLEANUP_REPORT
             | SERVER_RUN_STORAGE_CLEANUP
+            | SERVER_GET_DATABASE_STORAGE
+            | SERVER_RECLAIM_DATABASE_SPACE
+            | SERVER_PREPARE_TRIAGE
     )
 }
 
@@ -1310,6 +1333,7 @@ pub fn router(
     let router = with_repositories(router, &scopes, state.source_control_rpc.as_ref());
     let router = with_pull_request_lookup(router, &scopes, state.source_control.as_ref());
     let router = with_pull_requests(router, &scopes, state.pull_requests.as_ref());
+    let router = review_guides::client_routes(router, &scopes, &review_guides::REVIEW_GUIDES);
     let router = with_pull_request_thread(
         router,
         &scopes,
@@ -2563,7 +2587,48 @@ fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppS
     router = with_scheduled_tasks(router, scopes);
     router = with_task_folder_additions(router, scopes, &state.vcs, &state.git, &state.tables);
     router = with_layout_approvals(router, scopes, &state.tables);
-    with_storage_cleanup(router, scopes, &state.vcs, &state.tables)
+    router = with_storage_cleanup(router, scopes, &state.vcs, &state.tables);
+    router = with_database_storage(router, scopes);
+    with_triage(router, scopes, &state.vcs, &state.git)
+}
+
+/// Handed back until Node made `ortresd` maintain the database.
+fn with_database_storage(router: Router, scopes: &Arc<Vec<String>>) -> Router {
+    use crate::database_storage_host::{DATABASE_STORAGE, request_reclaim, status};
+    let status_scopes = scopes.clone();
+    let router = router.stream(SERVER_GET_DATABASE_STORAGE, move |_, _| {
+        let allowed = require_scope(&status_scopes, "orchestration:read");
+        match allowed.and_then(|()| DATABASE_STORAGE.get()) {
+            Ok(storage) => status(&storage),
+            Err(failure) => stream::once(async { Err(failure) }).boxed(),
+        }
+    });
+    let scopes = scopes.clone();
+    router.unary(SERVER_RECLAIM_DATABASE_SPACE, move |_, _| {
+        let scopes = scopes.clone();
+        async move {
+            require_scope(&scopes, "environment:maintain")?;
+            request_reclaim(&DATABASE_STORAGE.get()?).await
+        }
+        .boxed()
+    })
+}
+
+fn with_triage(
+    router: Router,
+    scopes: &Arc<Vec<String>>,
+    vcs: &Arc<crate::vcs_branch::VcsState>,
+    git: &Arc<Option<String>>,
+) -> Router {
+    let (scopes, node, git) = (scopes.clone(), vcs.node().clone(), git.clone());
+    router.unary(SERVER_PREPARE_TRIAGE, move |payload, _| {
+        let (scopes, node, git) = (scopes.clone(), node.clone(), git.clone());
+        async move {
+            require_scope(&scopes, "orchestration:operate")?;
+            crate::server_prepare_triage::handler(&node, git.as_deref(), &payload).await
+        }
+        .boxed()
+    })
 }
 
 fn with_storage_cleanup(
@@ -2902,6 +2967,8 @@ fn with_environment_tools(
         router,
         Arc::new(move |scope| require_scope(&resource_scopes, scope)),
     );
+    router =
+        crate::server_keybindings::routes(router, scopes, state.vcs.node(), &state.settings.path);
     let server_scopes = scopes.clone();
     router = crate::server_methods::routes(
         router,
@@ -3365,6 +3432,41 @@ mod tests {
         // No Git was found, so Node still answers.
         let handed_back = answer(&["source-control:write"]).await;
         assert_eq!(handed_back["exit"]["cause"][0]["defect"]["_tag"], DEFER_TAG);
+    }
+
+    #[tokio::test]
+    async fn database_storage_and_triage_need_node_s_scopes() {
+        let answer = |tag: &'static str, scope: &str| {
+            let scopes = Arc::new(vec![scope.to_owned()]);
+            let router = with_database_storage(Router::new(), &scopes);
+            let router = with_triage(router, &scopes, &Arc::default(), &Arc::default());
+            async move {
+                let mut session = Session::new(Arc::new(router), Vec::new());
+                session.handle_value(&json!({
+                    "_tag": "Request", "id": "1", "tag": tag, "headers": [],
+                    "payload": { "client": {} },
+                }));
+                session.next().await.encode()
+            }
+        };
+        for tag in [
+            SERVER_GET_DATABASE_STORAGE,
+            SERVER_RECLAIM_DATABASE_SPACE,
+            SERVER_PREPARE_TRIAGE,
+        ] {
+            let scopes = crate::rpc_scopes::RPC_REQUIRED_SCOPES;
+            let Some((_, scope)) = scopes.iter().find(|(method, _)| *method == tag) else {
+                panic!("no scope for {tag}");
+            };
+            let refused = answer(tag, "terminal:operate").await;
+            let error = &refused["exit"]["cause"][0]["error"];
+            assert_eq!(error["_tag"], "EnvironmentAuthorizationError", "{refused}");
+            assert_eq!(error["requiredPermission"], *scope, "{tag}");
+            // Nothing was handed over yet, so Node still answers.
+            let handed_back = answer(tag, scope).await;
+            let defect = &handed_back["exit"]["cause"][0]["defect"];
+            assert_eq!(defect["_tag"], DEFER_TAG, "{handed_back}");
+        }
     }
 
     #[tokio::test]

@@ -1,0 +1,27 @@
+[
+  {
+    "name": "nothing written yet",
+    "method": "pullRequests.reviewGuide",
+    "payload": { "projectId": "p1", "repository": "acme/web", "number": 7 }
+  },
+  {
+    "name": "unknown project",
+    "method": "pullRequests.reviewGuide",
+    "payload": { "projectId": "gone", "repository": "acme/web", "number": 7 }
+  },
+  {
+    "name": "a pull request that does not exist",
+    "method": "pullRequests.reviewGuide",
+    "payload": { "projectId": "p1", "repository": "acme/web", "number": 9 }
+  },
+  {
+    "name": "a written guide",
+    "method": "pullRequests.reviewGuide",
+    "payload": { "projectId": "p1", "repository": "acme/web", "number": 7 }
+  },
+  {
+    "name": "a failed run",
+    "method": "pullRequests.reviewGuide",
+    "payload": { "projectId": "p1", "repository": "acme/web", "number": 12 }
+  }
+]
