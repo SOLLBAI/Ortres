@@ -212,8 +212,8 @@ impl Store {
         );
     }
 
-    fn candidates(&mut self, thread_id: Option<&str>) -> Vec<Value> {
-        get_settlement_candidates(&mut self.connection, thread_id).unwrap()
+    fn candidates(&self, thread_id: Option<&str>) -> Vec<Value> {
+        get_settlement_candidates(&self.connection, thread_id).unwrap()
     }
 
     fn pull_request_threads(&self, thread_id: Option<&str>, include_archived: bool) -> Vec<Value> {

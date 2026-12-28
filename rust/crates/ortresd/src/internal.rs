@@ -384,6 +384,7 @@ fn router(
     let router = crate::database_storage_host::routes(router, &tables, vcs.node());
     let router = crate::peer::rpc::internal_routes(router, &tables, vcs.node());
     let router = crate::orchestrator_runtime::takeover_rpc::routes(router);
+    let router = crate::orchestrator_host_ports::host_events::routes(router);
     router
         .stream(SCHEDULE_EFFECT_WORK, move |_, _| attempts.start())
         .unary(FINISH_EFFECT_ATTEMPT, move |payload, _| {

@@ -39,7 +39,8 @@ use crate::project::project_service::{
     self, ProjectService, ProjectServiceDeps, ServerSettingsService,
 };
 use crate::project::project_setup_script_runner::{
-    self, ProjectSetupScriptRunnerDeps, TerminalManager, TerminalSubscription,
+    self, ProjectSetupScriptRunner, ProjectSetupScriptRunnerDeps, TerminalManager,
+    TerminalSubscription,
 };
 use crate::project::run_finalization_projects::ProjectServices;
 use crate::project::t3_project_file_loader;
@@ -95,13 +96,14 @@ pub struct WorkspacePorts {
     pub turn_start_worktrees: Arc<dyn ProviderTurnStartWorktrees>,
     pub worktree_restore: Arc<dyn ThreadWorktreeRestore>,
     pub setup_scripts: Arc<dyn ProviderTurnStartSetupScripts>,
+    pub setup_script_runner: Arc<ProjectSetupScriptRunner>,
     pub task_folders: Arc<dyn TaskFolders>,
 }
 
 /// The terminals of this process, which Node starts after the orchestrator is built.
 struct LiveTerminals;
 
-fn terminals() -> Result<Arc<TerminalHost>, TerminalError> {
+pub(super) fn terminals() -> Result<Arc<TerminalHost>, TerminalError> {
     (TERMINALS.host())
         .map_err(|_| TerminalError::Unavailable("The terminals have not started.".to_owned()))
 }
@@ -293,15 +295,17 @@ pub fn workspace_ports(inputs: WorkspaceInputs) -> WorkspacePorts {
         before_send: Arc::new(layer_thread_worktree_restore(Arc::clone(&missing))),
         missing,
     });
-    let setup_scripts = project_setup_script_runner::make(ProjectSetupScriptRunnerDeps {
-        projects: Arc::clone(&projects),
-        get_thread_shell: thread_shells(sql),
-        terminal_manager: Arc::new(LiveTerminals),
-        server_settings: Arc::clone(&settings),
-        uuid_v4: Arc::new(random_uuid_v4),
-        now,
-        sleep: Arc::new(|duration| Box::pin(tokio::time::sleep(duration))),
-    });
+    let setup_script_runner = Arc::new(project_setup_script_runner::make(
+        ProjectSetupScriptRunnerDeps {
+            projects: Arc::clone(&projects),
+            get_thread_shell: thread_shells(sql),
+            terminal_manager: Arc::new(LiveTerminals),
+            server_settings: Arc::clone(&settings),
+            uuid_v4: Arc::new(random_uuid_v4),
+            now,
+            sleep: Arc::new(|duration| Box::pin(tokio::time::sleep(duration))),
+        },
+    ));
     let project_reads = Arc::new(Projects(Arc::clone(&projects)));
 
     WorkspacePorts {
@@ -338,7 +342,8 @@ pub fn workspace_ports(inputs: WorkspaceInputs) -> WorkspacePorts {
         turn_start_leases: Arc::new(TurnStartLeases),
         turn_start_worktrees: worktrees.clone(),
         worktree_restore: worktrees,
-        setup_scripts: Arc::new(SetupScripts(Arc::new(setup_scripts))),
+        setup_scripts: Arc::new(SetupScripts(Arc::clone(&setup_script_runner))),
+        setup_script_runner,
         task_folders,
     }
 }

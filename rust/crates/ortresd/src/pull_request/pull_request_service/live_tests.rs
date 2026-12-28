@@ -16,6 +16,8 @@ use crate::forge::source_control_github::server_git_hub_rest::{
 use crate::source_control::source_control_services::tests::services;
 use crate::source_control::test_host::{ProbeHost, output};
 
+#[path = "live_background_tests.rs"]
+mod background_reads;
 #[path = "live_golden_tests.rs"]
 mod golden;
 #[path = "live_guides_tests.rs"]

@@ -113,7 +113,7 @@ mod tests {
             "https://github.com/acme/web/pull/7",
             "https://gitlab.com/acme/tools/web/-/merge_requests/7",
             "https://codeberg.org/acme/web/pulls/7",
-            "https://gitcafe.com/acme/web/pulls/7",
+            "https://git.cafe/acme/web/pulls/7",
             "https://bitbucket.org/acme/web/pull-requests/7",
             "https://dev.azure.com/acme/shop/_git/web/pullrequest/7",
             "https://cursor.com/codebase/acme/web/pull/7",
