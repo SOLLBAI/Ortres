@@ -21,6 +21,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { VcsAutomaticFetchInterval } from "../vcs/VcsAutomaticFetchInterval.ts";
 import { VcsAutoPullPolicy } from "../vcs/VcsStatusBroadcaster.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as OrtresdAcpManagement from "./OrtresdAcpManagement.ts";
 import * as OrtresdAcpRegistry from "./OrtresdAcpRegistry.ts";
@@ -37,6 +38,7 @@ import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
+import * as OrtresdReviewGuides from "./OrtresdReviewGuides.ts";
 import * as OrtresdSourceControlDiscovery from "./OrtresdSourceControlDiscovery.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
@@ -65,6 +67,8 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "terminalRestoreWorktree",
   "orchestrationDispatch",
   "storageCleanupThreadRecords",
+  // The model has its own limit, of many minutes.
+  "reviewGuideWrite",
   // A user is reading what the page asks for; it ends when its operation closes.
   "acpManagementUrlAuth",
   // The provider has changed by then, and a probe may first install the agent.
@@ -107,6 +111,8 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "scheduledTaskProjectFolder",
   "scheduledTaskConsumeSecret",
   "scheduledTaskWebhookOrigin",
+  // It would hold its slot while a model writes.
+  "reviewGuideWrite",
   // A link request waits for these, and they wait for no other request of ortresd's.
   "peerLinksEnabled",
   "peerLinkProbeFailure",
@@ -215,6 +221,7 @@ export const makeHandlers = Effect.gen(function* () {
   const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
   const agentProfiles = yield* AgentProfiles.AgentProfileService;
   const keybindings = yield* Keybindings.Keybindings;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
   const path = yield* Path.Path;
   const writeLeases = yield* OrtresdWriteLeases.make({
     withFileLock: (files, effect) =>
@@ -222,7 +229,9 @@ export const makeHandlers = Effect.gen(function* () {
         ? libraryWritePermit.withPermits(1)(effect)
         : files === "agentProfiles"
           ? agentProfiles.withFolderLock(effect)
-          : keybindings.withExternalWrite(effect),
+          : files === "keybindings"
+            ? keybindings.withExternalWrite(effect)
+            : serverSettings.withExternalWrite(effect),
     resolveRepository: (cwd) => registry.resolve({ cwd }).pipe(Effect.orDie, Effect.asVoid),
     withSharedConfigLock: (cwd, effect) => driver.withSharedConfigLock(cwd, effect),
     withCheckoutLease: (cwd, effect) => workflow.withCheckoutLease(cwd, effect).pipe(Effect.orDie),
@@ -340,6 +349,7 @@ export const layer = Layer.effectDiscard(
     OrtresdGitHubAppTokens.makeHandlers,
     OrtresdProjectClones.makeHandlers,
     OrtresdPullRequests.makeHandlers,
+    OrtresdReviewGuides.makeHandlers,
     OrtresdWorkspaceEntries.makeHandlers,
     OrtresdLocalEngines.makeHandlers,
     OrtresdPortDiscovery.makeHandlers,

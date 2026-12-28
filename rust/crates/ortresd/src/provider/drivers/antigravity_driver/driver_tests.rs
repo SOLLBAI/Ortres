@@ -21,7 +21,7 @@ use ortres_provider::provider_acp::server_adapter::acp_session::{
 };
 use ortres_provider::provider_acp::server_adapter::acp_session_runtime_options::AcpSessionRuntimeLayer;
 use ortres_provider::provider_acp::server_adapter::make_acp_adapter_v2::{
-    AcpAdapterV2, AcpAdapterV2Services,
+    AcpAdapterV2Services,
 };
 use ortres_provider::provider_acp::server_adapter::node_status::AcpDeferred;
 use ortres_provider::provider_acp::server_client_terminals::AcpClientTerminalsServices;
@@ -40,7 +40,7 @@ use ortres_provider::provider_core::server_provider_host::ProviderHostPaths;
 use ortres_provider::provider_core::server_provider_latest_versions::ProviderLatestVersions;
 use ortres_provider::provider_core::server_snapshot_probe::ProbeCommands;
 use ortres_provider::provider_core::server_text_generation_operations::{
-    GitBranchNames, ProviderTextGeneration,
+    GitBranchNames,
 };
 use ortres_provider::provider_core::server_text_generation_prompts::prompt_from_message_input::ThreadTitlePromptInput;
 use ortres_provider::provider_failure::known_provider_failure_message;
@@ -895,9 +895,8 @@ impl Harness {
         &self.fixture.agents
     }
 
-    fn adapter(&self) -> &AcpAdapterV2 {
-        let adapter = &self.made.instance.orchestration_adapter;
-        adapter.downcast_ref::<AcpAdapterV2>().unwrap()
+    fn adapter(&self) -> &Arc<dyn ProviderAdapterV2> {
+        &self.made.instance.orchestration_adapter
     }
 
     /// `openSession` and `ensureThread`.
@@ -1070,9 +1069,6 @@ async fn refreshes_the_selected_executable_and_limits_form_capabilities_to_chat(
     h.assert_closed().await;
 
     let text_generation = &h.made.instance.text_generation;
-    let text_generation = text_generation
-        .downcast_ref::<ProviderTextGeneration>()
-        .unwrap();
     // The mock writes no title, so only the launch counts.
     let _ = soon(text_generation.generate_thread_title(
         &h.fixture.directories.profile,

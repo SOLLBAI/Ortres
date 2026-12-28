@@ -240,7 +240,7 @@ fn extract_fx_subagent_update(tool: &AcpToolCallState) -> Option<AcpAdapterV2Sub
         status,
         child_session_id: None,
         result,
-        suppress_normal_tool: false,
+        suppress_normal_tool: true,
     })
 }
 

@@ -1,7 +1,10 @@
 #![allow(dead_code)]
-//! `mapSettingsSecrets` of `apps/server/src/settingsSecrets.ts`, over decoded `ServerSettings`
+//! `apps/server/src/settingsSecrets.ts`, over decoded `ServerSettings`
 //! (`crate::server_settings_codec`).
 
+use std::collections::{HashMap, HashSet};
+
+use ortres_shared::js_text::js_trim;
 use serde_json::{Map, Value};
 
 use crate::auth_utils::base64_url_encode;
@@ -38,6 +41,82 @@ pub struct SecretValue {
 }
 
 type Mapper<'a> = dyn FnMut(&SettingsSecret) -> SecretValue + 'a;
+
+/// What [`map_secret_field_groups`] does with each group of settings that holds secrets.
+trait SecretFieldGroups {
+    fn fields(
+        &mut self,
+        fields: &Value,
+        secret_fields: &[&str],
+        name: &dyn Fn(&str, Option<&str>) -> String,
+    ) -> Value;
+
+    fn environment_variable(&mut self, _instance_id: &str, variable: &Value) -> Value {
+        variable.clone()
+    }
+}
+
+struct LiteralSecrets<F>(F);
+
+impl<F: FnMut(&SettingsSecret) -> SecretValue> SecretFieldGroups for LiteralSecrets<F> {
+    fn fields(
+        &mut self,
+        fields: &Value,
+        secret_fields: &[&str],
+        name: &dyn Fn(&str, Option<&str>) -> String,
+    ) -> Value {
+        map_fields(fields, secret_fields, name, &mut self.0)
+    }
+
+    fn environment_variable(&mut self, instance_id: &str, variable: &Value) -> Value {
+        map_environment_variable(instance_id, variable, &mut self.0)
+    }
+}
+
+struct FieldValues<F>(F);
+
+impl<F: FnMut(&Value, &str) -> Value> FieldValues<F> {
+    fn map(&mut self, value: &Value, secret_name: &str) -> Value {
+        if value.is_string() || is_secret_reference(value).is_some() {
+            (self.0)(value, secret_name)
+        } else {
+            value.clone()
+        }
+    }
+}
+
+impl<F: FnMut(&Value, &str) -> Value> SecretFieldGroups for FieldValues<F> {
+    fn fields(
+        &mut self,
+        fields: &Value,
+        secret_fields: &[&str],
+        name: &dyn Fn(&str, Option<&str>) -> String,
+    ) -> Value {
+        let Value::Object(fields) = fields else {
+            return fields.clone();
+        };
+        let mut next = fields.clone();
+        for field in secret_fields {
+            let Some(value) = fields.get(*field) else {
+                continue;
+            };
+            let mapped = match value {
+                Value::Object(entries) if is_secret_reference(value).is_none() => entries
+                    .iter()
+                    .map(|(server_host, entry)| {
+                        let host = js_trim(server_host).to_lowercase();
+                        let secret_name = name(field, Some(&host));
+                        (server_host.clone(), self.map(entry, &secret_name))
+                    })
+                    .collect::<Map<String, Value>>()
+                    .into(),
+                _ => self.map(value, &name(field, None)),
+            };
+            next.insert((*field).to_string(), mapped);
+        }
+        Value::Object(next)
+    }
+}
 
 /// `providerSecretFields`: the settings each driver's schema marks with `secretSetting`.
 fn provider_secret_fields(driver: &str) -> &'static [&'static str] {
@@ -132,7 +211,11 @@ fn map_environment_variable(instance_id: &str, variable: &Value, map: &mut Mappe
     Value::Object(next)
 }
 
-fn map_provider_instance(instance_id: &str, instance: &Value, map: &mut Mapper<'_>) -> Value {
+fn map_provider_instance(
+    instance_id: &str,
+    instance: &Value,
+    groups: &mut dyn SecretFieldGroups,
+) -> Value {
     let mut next = instance.clone();
     let driver = instance["driver"].as_str().unwrap_or_default();
     if instance["config"].is_object() {
@@ -145,17 +228,12 @@ fn map_provider_instance(instance_id: &str, instance: &Value, map: &mut Mapper<'
                 host_suffix(server_host)
             )
         };
-        next["config"] = map_fields(
-            &instance["config"],
-            provider_secret_fields(driver),
-            &name,
-            map,
-        );
+        next["config"] = groups.fields(&instance["config"], provider_secret_fields(driver), &name);
     }
     if let Some(environment) = instance["environment"].as_array() {
         next["environment"] = environment
             .iter()
-            .map(|variable| map_environment_variable(instance_id, variable, map))
+            .map(|variable| groups.environment_variable(instance_id, variable))
             .collect();
     }
     next
@@ -166,18 +244,30 @@ fn map_provider_instance(instance_id: &str, instance: &Value, map: &mut Mapper<'
 /// an empty value.
 pub fn map_settings_secrets(
     settings: &Value,
-    mut map: impl FnMut(&SettingsSecret) -> SecretValue,
+    map: impl FnMut(&SettingsSecret) -> SecretValue,
 ) -> Value {
+    map_secret_field_groups(settings, &mut LiteralSecrets(map))
+}
+
+/// `mapSettingsSecretValues`: maps each value a secret field holds, literal or reference, with the
+/// secret name of its slot. Provider environment variables stay as they are.
+pub fn map_settings_secret_values(
+    settings: &Value,
+    map: impl FnMut(&Value, &str) -> Value,
+) -> Value {
+    map_secret_field_groups(settings, &mut FieldValues(map))
+}
+
+fn map_secret_field_groups(settings: &Value, groups: &mut dyn SecretFieldGroups) -> Value {
     if !settings.is_object() {
         return settings.clone();
     }
-    let map: &mut Mapper<'_> = &mut map;
     let mut next = settings.clone();
     let entries = |key: &str| settings[key].as_object().cloned().unwrap_or_default();
 
     let instances: Map<String, Value> = entries("providerInstances")
         .iter()
-        .map(|(id, instance)| (id.clone(), map_provider_instance(id, instance, map)))
+        .map(|(id, instance)| (id.clone(), map_provider_instance(id, instance, groups)))
         .collect();
     let source_control_hosts: Map<String, Value> = entries("sourceControlHosts")
         .iter()
@@ -190,7 +280,7 @@ pub fn map_settings_secrets(
                 })
             };
             let secrets = source_control_host_secret_fields(kind).unwrap_or_default();
-            (kind.clone(), map_fields(fields, secrets, &name, map))
+            (kind.clone(), groups.fields(fields, secrets, &name))
         })
         .collect();
     next["providerInstances"] = instances.into();
@@ -212,7 +302,7 @@ pub fn map_settings_secrets(
                     let field = base64_url_encode(field);
                     format!("{prefix}-{id}-{field}{}", host_suffix(server_host))
                 };
-                (id.clone(), map_fields(fields, &[secret], &name, map))
+                (id.clone(), groups.fields(fields, &[secret], &name))
             })
             .collect();
         next[key] = mapped.into();
@@ -232,17 +322,118 @@ pub fn map_settings_secrets(
                     let field = base64_url_encode(field);
                     format!("{prefix}-{id}-{field}{}", host_suffix(server_host))
                 };
-                map_fields(host, &[secret], &name, map)
+                groups.fields(host, &[secret], &name)
             })
             .collect();
     }
 
-    next["cloudSpeechCredentials"] = map_fields(
+    next["cloudSpeechCredentials"] = groups.fields(
         &settings["cloudSpeechCredentials"],
         &["openai", "xai", "openrouter"],
         &|provider, _| format!("voice-cloud-{provider}"),
-        map,
     );
+    next
+}
+
+/// `withEchoedSecretReferences` (`serverSettings.ts`): a client shown a reference as a saved
+/// secret sends that marker back, and keeps the reference.
+pub fn with_echoed_secret_references(current: &Value, next: &Value) -> Value {
+    let mut references = HashMap::new();
+    map_settings_secret_values(current, |value, secret_name| {
+        if is_secret_reference(value).is_some() {
+            references.insert(secret_name.to_string(), value.clone());
+        }
+        value.clone()
+    });
+    if references.is_empty() {
+        return next.clone();
+    }
+    map_settings_secret_values(next, |value, secret_name| {
+        if value.as_str() == Some(SECRET_REDACTED) {
+            references.get(secret_name).unwrap_or(value).clone()
+        } else {
+            value.clone()
+        }
+    })
+}
+
+/// `withoutRemovedSecretProviderReferences`: `next` with every reference to a secret provider that
+/// `current` has and `next` dropped unset.
+pub fn without_removed_secret_provider_references(current: &Value, next: &Value) -> Value {
+    let kept = next["secretProviders"].as_object();
+    let removed: HashSet<&str> = current["secretProviders"]
+        .as_object()
+        .into_iter()
+        .flat_map(Map::keys)
+        .filter(|id| !kept.is_some_and(|kept| kept.contains_key(*id)))
+        .map(String::as_str)
+        .collect();
+    if removed.is_empty() {
+        return next.clone();
+    }
+    let is_removed = |value: &Value| {
+        is_secret_reference(value)
+            .is_some_and(|reference| removed.contains(reference.provider.as_str()))
+    };
+    let mut fields = map_settings_secret_values(next, |value, _| {
+        if is_removed(value) {
+            Value::from("")
+        } else {
+            value.clone()
+        }
+    });
+    for instance in fields["providerInstances"]
+        .as_object_mut()
+        .into_iter()
+        .flat_map(Map::values_mut)
+    {
+        if let Some(environment) = instance
+            .get_mut("environment")
+            .and_then(Value::as_array_mut)
+        {
+            environment.retain(|variable| !is_removed(&variable["value"]));
+        }
+    }
+    fields
+}
+
+fn gateway_origin(url: &str) -> String {
+    reqwest::Url::parse(url).map_or_else(
+        |_| url.to_string(),
+        |parsed| parsed.origin().ascii_serialization(),
+    )
+}
+
+/// `withoutRedirectedSimlockTokens`: a saved token goes only to the gateway it was saved for, so a
+/// host that kept its token while its gateway moved to another origin loses it.
+pub fn without_redirected_simlock_tokens(current: &Value, next: &Value) -> Value {
+    let kept = |token: &Value, saved: &Value| {
+        token.as_str() == Some(SECRET_REDACTED)
+            || is_secret_reference(token).is_some_and(|token| {
+                is_secret_reference(saved).is_some_and(|saved| {
+                    token.provider == saved.provider && token.reference == saved.reference
+                })
+            })
+    };
+    let origin = |host: &Value| gateway_origin(host["gatewayUrl"].as_str().unwrap_or_default());
+    let saved = current["simlockDeviceHosts"].as_array();
+    let mut next = next.clone();
+    for host in next["simlockDeviceHosts"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+    {
+        let previous = saved
+            .into_iter()
+            .flatten()
+            .rfind(|saved| saved["id"] == host["id"]);
+        if let Some(previous) = previous
+            && origin(previous) != origin(host)
+            && kept(&host["agentToken"], &previous["agentToken"])
+        {
+            host["agentToken"] = Value::from("");
+        }
+    }
     next
 }
 

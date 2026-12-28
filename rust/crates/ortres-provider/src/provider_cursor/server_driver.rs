@@ -563,8 +563,8 @@ pub async fn create_cursor_provider_instance(
         invalidate_caches: None,
         after_update: None,
         consume_reset_credit: None,
-        orchestration_adapter: Box::new(orchestration_adapter),
-        text_generation: Box::new(text_generation),
+        orchestration_adapter: Arc::new(orchestration_adapter),
+        text_generation: Arc::new(text_generation),
         auth: Some(Box::new(auth.controller)),
         acp_session_management: None,
     };

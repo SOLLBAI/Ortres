@@ -22,6 +22,7 @@ use crate::provider::provider_auth_rpc::read_instance;
 use crate::provider::provider_installation_rpc;
 use crate::provider_install;
 use crate::proxy::AppState;
+use crate::pull_request::pull_request_service::live::guides as review_guides;
 use crate::pull_request::pull_request_service::live::{self as pull_request_live, PullRequestLive};
 use crate::pull_request::pull_request_service::pull_request_rpc::STREAMS as PULL_REQUEST_STREAMS;
 use crate::scheduled_tasks::host::{Hosted, SCHEDULED_TASKS};
@@ -137,6 +138,7 @@ const ASSETS_CREATE_URL: &str = "assets.createUrl";
 const ASSETS_PERSIST_CHAT_ATTACHMENTS: &str = "assets.persistChatAttachments";
 const GET_SETTINGS: &str = "server.getSettings";
 use crate::server_list_text_generator_models::LIST_TEXT_GENERATOR_MODELS;
+use crate::server_update_settings::UPDATE_SETTINGS;
 const SERVER_PROBE: &str = "server.probe";
 const SUBSCRIBE_VCS_BRANCH: &str = "subscribeVcsBranch";
 const SUBSCRIBE_VCS_STATUS: &str = "subscribeVcsStatus";
@@ -252,6 +254,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     }
                     Some(PEER_LINK_NAMES | AGENT_SESSIONS_SCAN | GET_SETTINGS) => {
                         payload.is_some_and(Value::is_object)
+                    }
+                    Some(UPDATE_SETTINGS) => {
+                        payload.is_some_and(crate::server_update_settings::is_valid_input)
                     }
                     Some(tag) if crate::peer::rpc::handles(tag) => payload
                         .is_some_and(|payload| crate::peer::rpc::is_valid_input(tag, payload)),
@@ -503,6 +508,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                             || is_pull_request_method(tag) =>
                     {
                         payload.is_some_and(Value::is_object)
+                    }
+                    Some(tag) if review_guides::handles(tag) => {
+                        payload.is_some_and(|payload| review_guides::is_valid_input(tag, payload))
                     }
                     Some(tag) if is_project_clone_method(tag) => {
                         session.handles(tag)
@@ -796,6 +804,7 @@ pub fn may_hand_back(tag: &str) -> bool {
     if is_issue_method(tag)
         || is_repository_method(tag)
         || is_pull_request_method(tag)
+        || review_guides::handles(tag)
         || is_project_clone_method(tag)
         || is_device_service_method(tag)
         || crate::server_keybindings::handles(tag)
@@ -906,6 +915,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | ASSETS_CREATE_URL
             | ASSETS_PERSIST_CHAT_ATTACHMENTS
             | GET_SETTINGS
+            | UPDATE_SETTINGS
             | LIST_TEXT_GENERATOR_MODELS
             | PROVIDER_CHATGPT_RECONNECT_PROFILE
             | SUBSCRIBE_VCS_BRANCH
@@ -1328,6 +1338,7 @@ pub fn router(
     let router = with_repositories(router, &scopes, state.source_control_rpc.as_ref());
     let router = with_pull_request_lookup(router, &scopes, state.source_control.as_ref());
     let router = with_pull_requests(router, &scopes, state.pull_requests.as_ref());
+    let router = review_guides::client_routes(router, &scopes, &review_guides::REVIEW_GUIDES);
     let router = with_pull_request_thread(
         router,
         &scopes,
@@ -1346,6 +1357,13 @@ pub fn router(
         .ancestors()
         .nth(2)
         .map(std::path::Path::to_path_buf);
+    let router = crate::server_update_settings::route(
+        router,
+        &scopes,
+        state.vcs.node(),
+        &state.settings,
+        settings_client,
+    );
     let router = relay_client_rpc::routes(router, &scopes, base_dir, state.settings.managed_policy);
     let router =
         crate::shell_open_in_editor::route(router, &scopes, crate::shell_open_in_editor::launcher);

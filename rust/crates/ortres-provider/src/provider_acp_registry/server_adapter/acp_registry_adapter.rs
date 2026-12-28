@@ -412,7 +412,7 @@ fn runs_local_command(settings: &AcpRegistrySettings, names: &[&str]) -> bool {
 }
 
 /// An `AcpAdapterV2SubagentUpdate` that its extractor returns as JSON.
-fn subagent_update(update: &Value) -> Option<AcpAdapterV2SubagentUpdate> {
+pub(crate) fn subagent_update(update: &Value) -> Option<AcpAdapterV2SubagentUpdate> {
     let string = |key: &str| update[key].as_str().map(str::to_owned);
     Some(AcpAdapterV2SubagentUpdate {
         native_task_id: string("nativeTaskId")?,
@@ -427,7 +427,7 @@ fn subagent_update(update: &Value) -> Option<AcpAdapterV2SubagentUpdate> {
         },
         child_session_id: string("childSessionId"),
         result: string("result"),
-        suppress_normal_tool: update["suppressNormalTool"] == true,
+        suppress_normal_tool: update["suppressNormalTool"] != false,
     })
 }
 

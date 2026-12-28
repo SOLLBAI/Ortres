@@ -1360,6 +1360,7 @@ mod tests {
 
     use pretty_assertions::assert_eq;
 
+    use super::super::acp_completed_turn_should_terminalize_tool::acp_subagent_has_pending_background_work;
     use super::super::acp_model_selection_error::{
         AcpBackgroundToolMutation, AcpSubagentEndNotice,
     };
@@ -2065,6 +2066,42 @@ mod tests {
             assert_eq!(completed, expected);
         }
         assert_eq!(lock(&carried).task["result"], "SUB_DONE");
+    }
+
+    // AcpAdapterV2.test.ts:9483 "projects a child terminal in the completed-root finalization
+    // window exactly once". It stops the clock between the end of the turn and its terminal; our
+    // clock cannot wait, so the turn is put into that window here.
+    #[tokio::test]
+    async fn a_child_terminal_in_the_finalization_window_is_projected_once() {
+        let (mut test, context) = running_with(reports_subagents).await;
+        let child = subagent();
+        {
+            let mut turn = lock(&context);
+            turn.finalized = true;
+            turn.finalized_status = Some(AcpTurnEndStatus::Completed);
+            turn.subagents.insert("task".to_owned(), Arc::clone(&child));
+            turn.subagents_by_session_id
+                .insert("child".to_owned(), Arc::clone(&child));
+        }
+        let completed = |events: Vec<Value>| {
+            events
+                .iter()
+                .filter(|event| {
+                    event["turnItem"]["type"] == "subagent"
+                        && event["turnItem"]["status"] == "completed"
+                })
+                .count()
+        };
+        for expected in [1, 0] {
+            let update = json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "task",
+                "status": "completed",
+            });
+            send(&test, "child", update).await;
+            assert_eq!(completed(test.drain()), expected);
+        }
+        assert!(!acp_subagent_has_pending_background_work(&lock(&child)));
     }
 
     #[tokio::test]

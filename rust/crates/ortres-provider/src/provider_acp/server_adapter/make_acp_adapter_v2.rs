@@ -367,6 +367,14 @@ mod tests {
     use crate::server_mcp_session::McpProviderSessionConfig;
     use ortres_shared::node_runtime::SelfInvocation;
 
+    mod background;
+    mod grok;
+    mod instructions;
+    mod messages;
+    mod session_config;
+    mod session_lifecycle;
+    mod steering;
+
     type Started = Result<AcpSessionRuntimeStartResult, AcpError>;
     type Terminated = Option<Result<(), AcpProcessGroupTerminationError>>;
     type Input = AcpAdapterV2RuntimeInput<AcpSharedProcessPoolRef>;
@@ -456,14 +464,16 @@ mod tests {
         Ok(json!({ "stopReason": "end_turn" }))
     }
 
+    /// The `session/update` params of `update`.
+    fn in_session(update: Value) -> Value {
+        json!({ "sessionId": "mock-session-1", "update": update })
+    }
+
     fn message(text: &str) -> Value {
-        json!({
-            "sessionId": "mock-session-1",
-            "update": {
-                "sessionUpdate": "agent_message_chunk",
-                "content": { "type": "text", "text": text },
-            },
-        })
+        in_session(json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": { "type": "text", "text": text },
+        }))
     }
 
     /// `T3_ACP_HANG_PROMPT_FOREVER`.
@@ -727,6 +737,28 @@ mod tests {
 
         async fn start(&self, ordinal: u64) {
             self.start_in(&self.thread, ordinal).await.unwrap();
+        }
+
+        /// The input of a turn, for a test to change.
+        fn turn_json(&self, ordinal: u64) -> Value {
+            let mut input = json!(turn_input());
+            input["providerThread"] = self.thread.clone();
+            input["runOrdinal"] = json!(ordinal);
+            input["providerTurnOrdinal"] = json!(ordinal);
+            input
+        }
+
+        async fn start_json(&self, input: Value) {
+            let input = serde_json::from_value(input).unwrap();
+            soon(self.runtime.start_turn(input)).await.unwrap();
+        }
+
+        /// The events of a whole turn that sends `text`.
+        async fn run_text(&mut self, ordinal: u64, text: &str) -> Vec<Value> {
+            let mut input = self.turn_json(ordinal);
+            input["message"]["text"] = json!(text);
+            self.start_json(input).await;
+            self.until(|event| event["type"] == "turn.terminal").await
         }
 
         /// A turn still running makes the next start fail, without waiting on time.
@@ -2071,7 +2103,8 @@ mod tests {
         assert_eq!(open.agents.count(), 2);
     }
 
-    // 6027
+    // 6027. 6055 has no Rust case: there the outcome check dies, and an outcome check here returns
+    // `Option<AcpPromptOutcomeFailure>`, which has no such answer.
     #[tokio::test]
     async fn fails_a_silent_prompt_with_the_failure_its_outcome_check_recorded() {
         let bad_gateway = json!({
@@ -2564,21 +2597,11 @@ mod tests {
             },
         )
         .await;
-        harness.mcp_sessions.set(McpProviderSessionConfig {
-            environment_id: "environment".to_owned(),
-            thread_id: "rollback-target".to_owned(),
-            provider_session_id: "mcp-session".to_owned(),
-            provider_instance_id: "instance".to_owned(),
-            project_id: None,
-            agent_profile_id: None,
-            endpoint: "http://127.0.0.1:43124/mcp".to_owned(),
-            authorization_header: "Bearer rollback-target-token".to_owned(),
-            browser_tools_available: false,
-            capabilities: None,
-            agent_device_environment: None,
-            inference_gateway: None,
-            has_pending_wake: None,
-        });
+        harness.mcp_sessions.set(mcp_session(
+            "rollback-target",
+            "http://127.0.0.1:43124/mcp",
+            "Bearer rollback-target-token",
+        ));
         let mut open = harness.open(None).await;
         assert_eq!(
             open.runtime.provider_session()["capabilities"]["threads"]["canRollbackThread"],
@@ -2631,6 +2654,24 @@ mod tests {
         // The agent reuses its session id, so only the rollback reset resends these notes.
         let last = prompts[1]["prompt"].as_array().unwrap().last().unwrap();
         assert!(last["text"].as_str().unwrap().contains("<runtime_info>"));
+    }
+
+    fn mcp_session(thread: &str, endpoint: &str, authorization: &str) -> McpProviderSessionConfig {
+        McpProviderSessionConfig {
+            environment_id: "environment".to_owned(),
+            thread_id: thread.to_owned(),
+            provider_session_id: "mcp-session".to_owned(),
+            provider_instance_id: "instance".to_owned(),
+            project_id: None,
+            agent_profile_id: None,
+            endpoint: endpoint.to_owned(),
+            authorization_header: authorization.to_owned(),
+            browser_tools_available: false,
+            capabilities: None,
+            agent_device_environment: None,
+            inference_gateway: None,
+            has_pending_wake: None,
+        }
     }
 
     fn server_variable(server: &AcpMcpServer, name: &str) -> Value {

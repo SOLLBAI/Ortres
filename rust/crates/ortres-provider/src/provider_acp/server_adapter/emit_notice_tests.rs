@@ -80,6 +80,7 @@ fn plan(id: &str, text: &str) -> Value {
 
 /// TS: "replaces and removes identified ACP plans across turns". The test's plan ids name only
 /// their run, so node ids tell the plans of one run apart.
+// AcpAdapterV2.test.ts:3694
 #[tokio::test]
 async fn replaces_and_removes_identified_acp_plans_across_turns() {
     let mut harness = EmitHarness::open(|_| {}).await;
@@ -336,6 +337,7 @@ async fn joins_the_chunks_of_loaded_messages() {
 
 /// TS: "a wake names work that ended while the previous wake was queued", its two requests; the
 /// run between them (`startTurn`) is played by hand.
+// AcpAdapterV2.test.ts:11597
 #[tokio::test]
 async fn a_wake_names_work_that_ended_while_the_previous_wake_was_queued() {
     let harness = settled(|_| {}).await;
@@ -575,6 +577,7 @@ async fn finish(
 
 /// TS: "keeps a streaming Grok background shell running on its run after settling", without the
 /// settlement and the `x.ai/task_completed` wiring.
+// AcpAdapterV2.test.ts:12180
 #[tokio::test]
 async fn keeps_a_streaming_grok_background_shell_running_on_its_run() {
     let mut harness = grok_dev_server().await;
@@ -602,6 +605,7 @@ async fn keeps_a_streaming_grok_background_shell_running_on_its_run() {
 
 /// TS: "applies a richer Grok background shell failure after a sparse completion", without the
 /// settlement and the `x.ai/task_completed` wiring.
+// AcpAdapterV2.test.ts:12213
 #[tokio::test]
 async fn applies_a_richer_grok_background_shell_failure_after_a_sparse_completion() {
     let mut harness = grok_dev_server().await;

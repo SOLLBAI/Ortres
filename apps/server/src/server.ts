@@ -66,7 +66,6 @@ import { BUILD_MIGRATION_HEAD } from "./persistence/databaseMigrationHead.ts";
 import { resolveSpawnCommand } from "@ortres/shared/shell";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
-import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as ResetCreditCoordinator from "./provider/resetCreditCoordinator.ts";
@@ -179,6 +178,7 @@ import * as OrtresdResourceMonitor from "./ortresd/OrtresdResourceMonitor.ts";
 import * as OrtresdUsagePlan from "./ortresd/OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./ortresd/OrtresdWorkflowCheck.ts";
 import * as OrtresdNodeRequests from "./ortresd/OrtresdNodeRequests.ts";
+import * as OrtresdReviewGuides from "./ortresd/OrtresdReviewGuides.ts";
 import * as OrtresdTables from "./ortresd/OrtresdTables.ts";
 import * as OrtresdStorageCleanup from "./ortresd/OrtresdStorageCleanup.ts";
 import * as OrtresdPreviews from "./ortresd/OrtresdPreviews.ts";
@@ -640,6 +640,7 @@ const layerVcs = Layer.empty.pipe(
           layerWorkspaceEntries,
           AgentProfiles.layer,
           Keybindings.layer,
+          layerServerSettings,
         ),
       ),
       Layer.provide(
@@ -1132,7 +1133,7 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
 ).pipe(
   Layer.provide(
-    PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
+    OrtresdReviewGuides.layerReviewGuideService.pipe(Layer.provide(PullRequestReviewGuides.layer)),
   ),
   // delegate_task to a linked environment, from /mcp and the follower above.
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),

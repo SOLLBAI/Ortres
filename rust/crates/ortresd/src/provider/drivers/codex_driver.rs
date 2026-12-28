@@ -3,7 +3,6 @@
 
 //! Port of `apps/server/src/provider/Drivers/CodexDriver.ts`.
 
-use std::any::Any;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -41,6 +40,7 @@ use ortres_provider::provider_core::server_maintenance_resolver::{
     ProviderMaintenanceResolutionContext,
 };
 use ortres_provider::provider_core::server_model_catalog::ProviderCatalog;
+use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
 use ortres_provider::provider_core::server_snapshot::{
     ManagedServerProvider as _, ProviderUsageLimitsReport,
 };
@@ -192,7 +192,7 @@ pub type CreateCodexAdapterV2 = Arc<
     dyn Fn(
             ProviderDriverCreateInput<CodexSettings>,
             CodexAdapterV2Options,
-        ) -> BoxFuture<'static, Result<Box<dyn Any + Send + Sync>, String>>
+        ) -> BoxFuture<'static, Result<Arc<dyn ProviderAdapterV2>, String>>
         + Send
         + Sync,
 >;
@@ -745,7 +745,7 @@ pub async fn create_codex_provider_instance(
         after_update: None,
         consume_reset_credit: Some(Box::new(consume_reset_credit)),
         orchestration_adapter,
-        text_generation: Box::new(text_generation),
+        text_generation: Arc::new(text_generation),
         auth: None,
         acp_session_management: None,
     };

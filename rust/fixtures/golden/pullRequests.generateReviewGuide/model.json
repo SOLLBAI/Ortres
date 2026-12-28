@@ -1,0 +1,31 @@
+{
+  "stops": [
+    {
+      "title": "Read the list once",
+      "summary": "The list is read once and kept, see `src/a.ts`.",
+      "attention": { "kind": "tradeoff", "note": "Keeps the whole list in memory." },
+      "excerpts": [
+        { "path": "src/a.ts", "side": "new", "start": 1, "end": 4, "caption": "The kept list" },
+        { "path": "src/a.ts", "side": "new", "start": 90, "end": 95, "caption": "Past the file" }
+      ],
+      "files": [
+        { "path": "src/a.ts", "note": "Holds the list" },
+        { "path": "src/missing.ts", "note": "Not in the change" }
+      ],
+      "notes": [
+        { "path": "src/a.ts", "line": 2, "title": "Why here", "body": "Before the first render." },
+        { "path": "src/a.ts", "line": 400, "title": "Nowhere", "body": "Outside the change." }
+      ],
+      "questions": ["What empties the list?"]
+    },
+    {
+      "title": "Say so in the README",
+      "summary": "One line.",
+      "attention": null,
+      "excerpts": [],
+      "files": [{ "path": "README.md", "note": "" }],
+      "notes": [],
+      "questions": []
+    }
+  ]
+}

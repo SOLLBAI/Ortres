@@ -745,7 +745,7 @@ pub struct CodexProbeInput {
 }
 
 /// The version of a `codex_cli_rs/0.167.0 (…)` user agent: `/\/([^\s]+)/`.
-fn user_agent_version(user_agent: &str) -> Option<String> {
+pub(crate) fn user_agent_version(user_agent: &str) -> Option<String> {
     user_agent.match_indices('/').find_map(|(index, _)| {
         let version = user_agent[index + 1..].split(is_js_space).next()?;
         (!version.is_empty()).then(|| version.to_owned())

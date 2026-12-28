@@ -19,6 +19,14 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde_json::{Map, Value};
 
+use crate::background_activity_settings::{
+    BackgroundActivityOverrides, BackgroundActivityProfile, BackgroundActivityProfileSelection,
+    BackgroundActivitySettings, DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
+    DEFAULT_BACKGROUND_ACTIVITY_PROFILE, DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL, ServerSettings,
+    get_background_activity_base_profile, normalize_background_activity_settings,
+    normalize_server_background_activity_settings, resolve_background_activity_settings,
+};
+use crate::js_text::js_trim;
 use crate::project_settings::PROJECT_SCOPED_SERVER_SETTING_KEYS;
 
 /// `knownProjectOverrideKeys = new Set(Object.keys(ProjectSettingsOverrides.fields))`.
@@ -48,7 +56,7 @@ pub fn merge_project_settings_overrides_patch(
     let mut next: Map<String, Value> = current.clone();
     for (project_id, entry) in patch {
         if entry.is_null() {
-            next.remove(project_id);
+            next.shift_remove(project_id);
             continue;
         }
         let Some(entry_object) = entry.as_object() else {
@@ -98,6 +106,18 @@ pub fn derive_legacy_project_overrides(
     (browser_access, auto_pull, scripts)
 }
 
+/// `{ ...settings, ...deriveLegacyProjectOverrides(settings) }`.
+pub fn normalize_legacy_project_overrides(settings: &mut Map<String, Value>) {
+    let (browser, auto_pull, scripts) = derive_legacy_project_overrides(settings);
+    for (key, overrides) in [
+        ("projectAgentBrowserAccessOverrides", browser),
+        ("projectAutoPullOverrides", auto_pull),
+        ("projectScriptOverrides", scripts),
+    ] {
+        settings.insert(key.to_string(), Value::Object(overrides));
+    }
+}
+
 const LEGACY_PROJECT_OVERRIDE_KEYS: [(&str, &str); 3] = [
     (
         "projectAgentBrowserAccessOverrides",
@@ -119,7 +139,7 @@ fn translate_legacy_project_override_patch(
     }
     let mut rest: Map<String, Value> = patch.clone();
     for (legacy_key, _) in LEGACY_PROJECT_OVERRIDE_KEYS {
-        rest.remove(legacy_key);
+        rest.shift_remove(legacy_key);
     }
     let current_entries = current
         .get("projectSettingsOverrides")
@@ -159,7 +179,7 @@ fn translate_legacy_project_override_patch(
                 .unwrap_or_default();
             let mut entry = base;
             if value.is_null() {
-                entry.remove(canonical_key);
+                entry.shift_remove(canonical_key);
             } else {
                 entry.insert(canonical_key.to_string(), value.clone());
             }
@@ -177,17 +197,35 @@ fn translate_legacy_project_override_patch(
     rest
 }
 
-/// `IdleCompactionMode` values handled here: `off` / `onReturn` / `beforeCacheExpires`.
+/// `globalIdleCompaction`: the stored mode, else the one the legacy switch stands for.
 fn global_idle_compaction(current: &Map<String, Value>) -> String {
-    // Mirrors `@ortres/contracts` `globalIdleCompaction`: the stored mode, else derived from the legacy switch.
-    if let Some(mode) = current.get("idleCompaction").and_then(Value::as_str) {
+    let mode = current
+        .get("idleCompaction")
+        .and_then(Value::as_str)
+        .or_else(|| current.get("compactIdleThreads").and_then(Value::as_str));
+    if let Some(mode) = mode {
         return mode.to_string();
     }
-    match current.get("compactIdleThreads") {
-        Some(Value::Bool(true)) => "beforeCacheExpires".to_string(),
-        Some(Value::Bool(false)) => "off".to_string(),
-        _ => "onReturn".to_string(),
+    if current.get("compactIdleThreads") == Some(&Value::Bool(true)) {
+        "beforeCacheExpires".to_string()
+    } else {
+        "onReturn".to_string()
     }
+}
+
+/// `withIdleCompaction(settings, globalIdleCompaction(settings))`.
+pub fn normalize_idle_compaction(settings: &mut Map<String, Value>) {
+    let mode = global_idle_compaction(settings);
+    set_idle_compaction(settings, &mode);
+}
+
+/// `withIdleCompaction`.
+fn set_idle_compaction(settings: &mut Map<String, Value>, mode: &str) {
+    settings.insert("idleCompaction".to_string(), Value::from(mode));
+    settings.insert(
+        "compactIdleThreads".to_string(),
+        Value::Bool(mode == "beforeCacheExpires"),
+    );
 }
 
 /// A client from before `idleCompaction` patches the old boolean switch. Turning
@@ -311,7 +349,7 @@ fn merge_settings_entries(
     let mut next = current.clone();
     for (id, config) in patch {
         if config.is_null() {
-            next.remove(id);
+            next.shift_remove(id);
         } else {
             next.insert(id.clone(), config.clone());
         }
@@ -326,7 +364,7 @@ fn by_host(tokens: Option<&Value>) -> Map<String, Value> {
         .map(|object| {
             object
                 .iter()
-                .map(|(host, token)| (host.trim().to_lowercase(), token.clone()))
+                .map(|(host, token)| (js_trim(host).to_lowercase(), token.clone()))
                 .collect()
         })
         .unwrap_or_default()
@@ -684,28 +722,11 @@ pub fn apply_server_settings_patch(
     // Background activity + legacy interval aliases (resolved values win).
     apply_background_activity(&mut next, current, &patch);
 
-    // Idle compaction mode + legacy boolean mirror.
     let idle_mode = patched_idle_compaction(current, &patch);
-    next.insert(
-        "idleCompaction".to_string(),
-        Value::String(idle_mode.clone()),
-    );
-    next.insert(
-        "compactIdleThreads".to_string(),
-        Value::Bool(idle_mode != "off"),
-    );
+    set_idle_compaction(&mut next, &idle_mode);
 
     // Legacy project-override mirrors derived from the canonical entries.
-    let (browser, auto_pull, scripts) = derive_legacy_project_overrides(&next);
-    next.insert(
-        "projectAgentBrowserAccessOverrides".to_string(),
-        Value::Object(browser),
-    );
-    next.insert(
-        "projectAutoPullOverrides".to_string(),
-        Value::Object(auto_pull),
-    );
-    next.insert("projectScriptOverrides".to_string(), Value::Object(scripts));
+    normalize_legacy_project_overrides(&mut next);
 
     // Text generation selection: replace or merge options by id.
     if let Some(selection_patch) = patch
@@ -757,7 +778,12 @@ pub fn apply_server_settings_patch(
             ("instanceId".to_string(), Value::String(instance_id)),
             ("model".to_string(), Value::String(model)),
         ]);
-        if let Some(options) = options {
+        // `createModelSelection`.
+        if let Some(options) = options.filter(|options| {
+            options
+                .as_array()
+                .is_some_and(|options| !options.is_empty())
+        }) {
             selection.insert("options".to_string(), options);
         }
         next.insert(
@@ -916,157 +942,217 @@ fn merge_model_selection_options(current: Option<&Value>, patch: Option<&Value>)
     ))
 }
 
-#[allow(clippy::too_many_lines)]
+const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+
+/// Milliseconds as JavaScript writes them, so `1.0` is `1`.
+fn millis(value: f64) -> Value {
+    if value.fract() == 0.0 && value.abs() <= MAX_SAFE_INTEGER {
+        Value::from(value as i64)
+    } else {
+        Value::from(value)
+    }
+}
+
+fn read_profile(value: Option<&Value>) -> Option<BackgroundActivityProfile> {
+    match value?.as_str()? {
+        "balanced" => Some(BackgroundActivityProfile::Balanced),
+        "performance" => Some(BackgroundActivityProfile::Performance),
+        "battery-saver" => Some(BackgroundActivityProfile::BatterySaver),
+        _ => None,
+    }
+}
+
+fn profile_name(profile: BackgroundActivityProfile) -> &'static str {
+    match profile {
+        BackgroundActivityProfile::Balanced => "balanced",
+        BackgroundActivityProfile::Performance => "performance",
+        BackgroundActivityProfile::BatterySaver => "battery-saver",
+    }
+}
+
+fn read_selection(value: Option<&Value>) -> BackgroundActivityProfileSelection {
+    if value.and_then(Value::as_str) == Some("custom") {
+        return BackgroundActivityProfileSelection::Custom;
+    }
+    selection(read_profile(value).unwrap_or(DEFAULT_BACKGROUND_ACTIVITY_PROFILE))
+}
+
+fn selection(profile: BackgroundActivityProfile) -> BackgroundActivityProfileSelection {
+    match profile {
+        BackgroundActivityProfile::Balanced => BackgroundActivityProfileSelection::Balanced,
+        BackgroundActivityProfile::Performance => BackgroundActivityProfileSelection::Performance,
+        BackgroundActivityProfile::BatterySaver => BackgroundActivityProfileSelection::BatterySaver,
+    }
+}
+
+fn read_overrides(value: Option<&Value>) -> BackgroundActivityOverrides {
+    let interval = |key: &str| value?.get(key)?.as_f64();
+    let flag = |key: &str| value?.get(key)?.as_bool();
+    BackgroundActivityOverrides {
+        automatic_git_fetch_interval: interval("automaticGitFetchInterval"),
+        provider_health_refresh_interval: interval("providerHealthRefreshInterval"),
+        host_power_monitor_active_interval: interval("hostPowerMonitorActiveInterval"),
+        host_power_monitor_idle_interval: interval("hostPowerMonitorIdleInterval"),
+        pause_when_host_locked: flag("pauseWhenHostLocked"),
+        pause_when_host_low_power: flag("pauseWhenHostLowPower"),
+        pause_when_client_low_power: flag("pauseWhenClientLowPower"),
+        pause_when_on_battery: flag("pauseWhenOnBattery"),
+    }
+}
+
+fn read_background_activity(value: Option<&Value>) -> BackgroundActivitySettings {
+    let field = |key: &str| value.and_then(|value| value.get(key));
+    BackgroundActivitySettings {
+        schema_version: 1,
+        profile: read_selection(field("profile")),
+        base_profile: read_profile(field("baseProfile")),
+        overrides: read_overrides(field("overrides")),
+    }
+}
+
+fn background_activity_json(activity: &BackgroundActivitySettings) -> Value {
+    let saved = &activity.overrides;
+    let mut overrides = Map::new();
+    for (key, value) in [
+        (
+            "automaticGitFetchInterval",
+            saved.automatic_git_fetch_interval,
+        ),
+        (
+            "providerHealthRefreshInterval",
+            saved.provider_health_refresh_interval,
+        ),
+        (
+            "hostPowerMonitorActiveInterval",
+            saved.host_power_monitor_active_interval,
+        ),
+        (
+            "hostPowerMonitorIdleInterval",
+            saved.host_power_monitor_idle_interval,
+        ),
+    ] {
+        if let Some(value) = value {
+            overrides.insert(key.to_string(), millis(value));
+        }
+    }
+    for (key, value) in [
+        ("pauseWhenHostLocked", saved.pause_when_host_locked),
+        ("pauseWhenHostLowPower", saved.pause_when_host_low_power),
+        ("pauseWhenClientLowPower", saved.pause_when_client_low_power),
+        ("pauseWhenOnBattery", saved.pause_when_on_battery),
+    ] {
+        if let Some(value) = value {
+            overrides.insert(key.to_string(), Value::Bool(value));
+        }
+    }
+    let profile = match activity.profile {
+        BackgroundActivityProfileSelection::Custom => "custom",
+        BackgroundActivityProfileSelection::Balanced => "balanced",
+        BackgroundActivityProfileSelection::Performance => "performance",
+        BackgroundActivityProfileSelection::BatterySaver => "battery-saver",
+    };
+    let mut out = Map::new();
+    out.insert("schemaVersion".to_string(), Value::from(1));
+    out.insert("profile".to_string(), Value::from(profile));
+    if let Some(base) = activity.base_profile {
+        out.insert("baseProfile".to_string(), Value::from(profile_name(base)));
+    }
+    out.insert("overrides".to_string(), Value::Object(overrides));
+    Value::Object(out)
+}
+
+/// The `backgroundActivity` part of `applyServerSettingsPatch`, with the older fields it keeps in
+/// step. `backgroundActivity` in a patch outranks the older fields beside it.
 fn apply_background_activity(
     next: &mut Map<String, Value>,
     current: &Map<String, Value>,
     patch: &Map<String, Value>,
 ) {
-    // Mirrors normalize/resolve from backgroundActivitySettings (#1952):
-    // a legacy interval patch (or a profile patch) becomes a versioned record;
-    // resolved intervals then sync back to the legacy alias fields.
-    let profile_patch = patch
-        .get("backgroundActivityProfile")
-        .and_then(Value::as_str);
-    let fetch_interval = patch.get("automaticGitFetchInterval");
-    let health_interval = patch.get("providerHealthRefreshInterval");
-    let has_intervals = fetch_interval.is_some() || health_interval.is_some();
+    let saved = normalize_server_background_activity_settings(&ServerSettings {
+        background_activity: read_background_activity(current.get("backgroundActivity")),
+        background_activity_profile: read_profile(current.get("backgroundActivityProfile"))
+            .unwrap_or(DEFAULT_BACKGROUND_ACTIVITY_PROFILE),
+        automatic_git_fetch_interval: current
+            .get("automaticGitFetchInterval")
+            .and_then(Value::as_f64)
+            .unwrap_or(DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL),
+        provider_health_refresh_interval: current
+            .get("providerHealthRefreshInterval")
+            .and_then(Value::as_f64)
+            .unwrap_or(DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL),
+    });
+    let fetch = patch
+        .get("automaticGitFetchInterval")
+        .and_then(Value::as_f64);
+    let health = patch
+        .get("providerHealthRefreshInterval")
+        .and_then(Value::as_f64);
+    let has_intervals = fetch.is_some() || health.is_some();
 
-    let current_activity = current
-        .get("backgroundActivity")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let current_profile = current_activity
-        .get("profile")
-        .and_then(Value::as_str)
-        .unwrap_or("balanced");
-
-    let record: Option<Map<String, Value>> = if let Some(profile) = profile_patch {
-        let mut record: Map<String, Value> = Map::from_iter([
-            ("schemaVersion".to_string(), Value::from(1)),
-            (
-                "profile".to_string(),
-                Value::String(if has_intervals {
-                    "custom".to_string()
-                } else {
-                    profile.to_string()
-                }),
-            ),
-        ]);
-        let mut overrides: Map<String, Value> = Map::new();
-        if has_intervals {
-            record.insert(
-                "baseProfile".to_string(),
-                Value::String(profile.to_string()),
-            );
-            if let Some(value) = fetch_interval {
-                overrides.insert("automaticGitFetchInterval".to_string(), value.clone());
-            }
-            if let Some(value) = health_interval {
-                overrides.insert("providerHealthRefreshInterval".to_string(), value.clone());
-            }
+    let activity = if let Some(changes) = patch.get("backgroundActivity") {
+        BackgroundActivitySettings {
+            schema_version: 1,
+            profile: match changes.get("profile") {
+                Some(profile) => read_selection(Some(profile)),
+                None => saved.profile,
+            },
+            base_profile: read_profile(changes.get("baseProfile")).or(saved.base_profile),
+            overrides: match changes.get("overrides") {
+                Some(overrides) => read_overrides(Some(overrides)),
+                None => saved.overrides,
+            },
         }
-        record.insert("overrides".to_string(), Value::Object(overrides));
-        Some(record)
+    } else if let Some(profile) = read_profile(patch.get("backgroundActivityProfile")) {
+        BackgroundActivitySettings {
+            schema_version: 1,
+            profile: if has_intervals {
+                BackgroundActivityProfileSelection::Custom
+            } else {
+                selection(profile)
+            },
+            base_profile: has_intervals.then_some(profile),
+            overrides: BackgroundActivityOverrides {
+                automatic_git_fetch_interval: fetch,
+                provider_health_refresh_interval: health,
+                ..BackgroundActivityOverrides::default()
+            },
+        }
     } else if has_intervals {
-        let mut overrides: Map<String, Value> = if current_profile == "custom" {
-            current_activity
-                .get("overrides")
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default()
+        let mut overrides = if saved.profile == BackgroundActivityProfileSelection::Custom {
+            saved.overrides
         } else {
-            Map::new()
+            BackgroundActivityOverrides::default()
         };
-        if let Some(value) = fetch_interval {
-            overrides.insert("automaticGitFetchInterval".to_string(), value.clone());
+        overrides.automatic_git_fetch_interval = fetch.or(overrides.automatic_git_fetch_interval);
+        overrides.provider_health_refresh_interval =
+            health.or(overrides.provider_health_refresh_interval);
+        BackgroundActivitySettings {
+            schema_version: 1,
+            profile: BackgroundActivityProfileSelection::Custom,
+            base_profile: Some(get_background_activity_base_profile(&saved)),
+            overrides,
         }
-        if let Some(value) = health_interval {
-            overrides.insert("providerHealthRefreshInterval".to_string(), value.clone());
-        }
-        Some(Map::from_iter([
-            ("schemaVersion".to_string(), Value::from(1)),
-            ("profile".to_string(), Value::String("custom".to_string())),
-            (
-                "baseProfile".to_string(),
-                Value::String(
-                    current_activity
-                        .get("baseProfile")
-                        .and_then(Value::as_str)
-                        .unwrap_or(current_profile)
-                        .to_string(),
-                ),
-            ),
-            ("overrides".to_string(), Value::Object(overrides)),
-        ]))
-    } else if let Some(activity_patch) = patch.get("backgroundActivity").and_then(Value::as_object)
-    {
-        let merged = deep_merge(
-            &Value::Object(current_activity.clone()),
-            &Value::Object(activity_patch.clone()),
-        );
-        let mut object = merged.as_object().cloned().unwrap_or_default();
-        if let Some(overrides) = activity_patch.get("overrides") {
-            object.insert("overrides".to_string(), overrides.clone());
-        }
-        Some(object)
     } else {
-        None
+        saved
     };
 
-    let Some(mut record) = record else {
-        // Keep the current record (normalized elsewhere); sync legacy aliases from it.
-        sync_background_aliases(next, &current_activity);
-        return;
-    };
-    record.insert("schemaVersion".to_string(), Value::from(1));
+    let activity = normalize_background_activity_settings(&activity);
+    let resolved = resolve_background_activity_settings(&activity);
     next.insert(
         "backgroundActivity".to_string(),
-        Value::Object(record.clone()),
+        background_activity_json(&activity),
     );
-    sync_background_aliases(next, &record);
-}
-
-fn sync_background_aliases(next: &mut Map<String, Value>, activity: &Map<String, Value>) {
-    let profile = activity
-        .get("profile")
-        .and_then(Value::as_str)
-        .unwrap_or("balanced");
-    let base_profile = activity
-        .get("baseProfile")
-        .and_then(Value::as_str)
-        .unwrap_or(profile);
-    let overrides = activity
-        .get("overrides")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let preset = |key: &str| -> Option<Value> {
-        // Preset intervals from backgroundActivitySettings (#1952).
-        match (base_profile, key) {
-            ("battery-saver", "automaticGitFetchInterval") => Some(Value::from(900_000)),
-            ("battery-saver", "providerHealthRefreshInterval") => Some(Value::from(300_000)),
-            ("performance", "automaticGitFetchInterval") => Some(Value::from(60_000)),
-            ("performance", "providerHealthRefreshInterval") => Some(Value::from(30_000)),
-            (_, "automaticGitFetchInterval") => Some(Value::from(300_000)),
-            (_, "providerHealthRefreshInterval") => Some(Value::from(120_000)),
-            _ => None,
-        }
-    };
-    for key in ["automaticGitFetchInterval", "providerHealthRefreshInterval"] {
-        let value = overrides.get(key).cloned().or_else(|| preset(key));
-        if let Some(value) = value {
-            next.insert(key.to_string(), value);
-        }
-    }
+    next.insert(
+        "automaticGitFetchInterval".to_string(),
+        millis(resolved.automatic_git_fetch_interval),
+    );
+    next.insert(
+        "providerHealthRefreshInterval".to_string(),
+        millis(resolved.provider_health_refresh_interval),
+    );
     next.insert(
         "backgroundActivityProfile".to_string(),
-        Value::String(if profile == "custom" {
-            base_profile.to_string()
-        } else {
-            profile.to_string()
-        }),
+        Value::from(profile_name(resolved.profile)),
     );
 }
 
@@ -1079,7 +1165,7 @@ mod tests {
     fn settings() -> Map<String, Value> {
         Map::from_iter([
             ("idleCompaction".to_string(), json!("onReturn")),
-            ("compactIdleThreads".to_string(), json!(true)),
+            ("compactIdleThreads".to_string(), json!(false)),
             ("modelUsage".to_string(), json!([])),
             ("favorites".to_string(), Value::Null),
             ("providerModelPreferences".to_string(), Value::Null),
@@ -1109,6 +1195,59 @@ mod tests {
         );
         assert_eq!(on["idleCompaction"], json!("beforeCacheExpires"));
         assert_eq!(on["compactIdleThreads"], json!(true));
+        let before_modes = Map::from_iter([("compactIdleThreads".to_string(), json!(false))]);
+        assert_eq!(
+            apply_server_settings_patch(&before_modes, &Map::new())["idleCompaction"],
+            json!("onReturn")
+        );
+    }
+
+    fn patched(current: &Map<String, Value>, patch: Value) -> Map<String, Value> {
+        apply_server_settings_patch(current, patch.as_object().expect("patch"))
+    }
+
+    #[test]
+    fn keeps_the_older_background_fields_in_step() {
+        let faster = patched(&settings(), json!({ "automaticGitFetchInterval": 60_000 }));
+        assert_eq!(
+            faster["backgroundActivity"],
+            json!({
+                "schemaVersion": 1,
+                "profile": "custom",
+                "baseProfile": "balanced",
+                "overrides": { "automaticGitFetchInterval": 60_000 },
+            })
+        );
+        assert_eq!(faster["providerHealthRefreshInterval"], json!(300_000));
+        assert_eq!(faster["backgroundActivityProfile"], json!("balanced"));
+
+        let both = patched(
+            &faster,
+            json!({
+                "backgroundActivity": { "profile": "performance" },
+                "backgroundActivityProfile": "battery-saver",
+            }),
+        );
+        assert_eq!(
+            both["backgroundActivity"],
+            json!({ "schemaVersion": 1, "profile": "performance", "overrides": {} })
+        );
+        assert_eq!(both["automaticGitFetchInterval"], json!(15_000));
+        assert_eq!(both["backgroundActivityProfile"], json!("performance"));
+    }
+
+    #[test]
+    fn keeps_the_order_of_what_a_removal_leaves() {
+        let mut current = settings();
+        current.insert(
+            "usageModelAliases".to_string(),
+            json!({ "a": "1", "b": "2", "c": "3", "d": "4" }),
+        );
+        let next = patched(&current, json!({ "usageModelAliases": { "a": null } }));
+        assert_eq!(
+            next["usageModelAliases"].to_string(),
+            r#"{"b":"2","c":"3","d":"4"}"#
+        );
     }
 
     // TS: "drops an override key this server does not know from a patch and keeps one it stored"

@@ -103,11 +103,11 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     }
 
     /// `reportStartupPhase`.
-    pub(super) fn report_startup_phase(&mut self, phase: Option<&'static str>) {
-        if phase == self.reported_startup_phase {
+    pub(super) fn report_startup_phase(&mut self, phase: Option<&str>) {
+        if phase == self.reported_startup_phase.as_deref() {
             return;
         }
-        self.reported_startup_phase = phase;
+        self.reported_startup_phase = phase.map(str::to_owned);
         let Some(session) = self.provider_session.clone() else {
             return;
         };

@@ -569,7 +569,7 @@ pub async fn make_managed_codex_provider(
         after_update: None,
         consume_reset_credit: None,
         orchestration_adapter,
-        text_generation: Box::new(protect(native_generation, controller.clone())),
+        text_generation: Arc::new(protect(native_generation, controller.clone())),
         auth: Some(Box::new(controller)),
         acp_session_management: None,
     };

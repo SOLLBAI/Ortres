@@ -38,3 +38,15 @@ by `record-writes.mjs` on Windows, macOS or Linux: one server again, in that ord
 `removeAgentCreditsOnMerge` on. `only-this-machine.mjs` keeps it off the network and away from an
 installed `gh`. `observedAt` is the time of the answer, so it is not compared. Replayed by
 `pull_request_service::live::tests::writes`, in the same way.
+
+# reviewGuide and generateReviewGuide
+
+`record-guides.mjs` writes both from one server, on any system. The project's remote is a local
+repository made from `repository.fast-import`, reached through `insteadOf`, and `github-reads.mjs`
+reports its branch as the head of 7. For 12 it reports a head that is no commit, so that run fails.
+The model is a fake `claude` that answers `model.json` and leaves what it was asked in `prompt.txt`.
+Guides are off until after the first case of `generateReviewGuide`; the last two cases of
+`reviewGuide` follow the end of both runs. The times of the runs are not compared.
+
+Replayed by `pull_request_service::live::tests::guide_runs`, which writes the guide from the same
+repository and checks that what it hands to Node makes the recorded prompt.

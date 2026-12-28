@@ -99,6 +99,7 @@ pub struct AcpAdapterV2SubagentUpdate {
     pub status: AcpSubagentUpdateStatus,
     pub child_session_id: Option<String>,
     pub result: Option<String>,
+    /// Only a TypeScript `false` shows the tool too, so a flavor that leaves it out means `true`.
     pub suppress_normal_tool: bool,
 }
 
