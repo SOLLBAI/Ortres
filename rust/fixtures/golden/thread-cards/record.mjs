@@ -217,10 +217,20 @@ const secretsOf = (stored) =>
     return value;
   });
 
+const cases = JSON.parse(NodeFS.readFileSync(NodePath.join(here, "cases.json"), "utf8"));
+const codecs = new Map(
+  [...new Set(cases.map(({ method }) => method))].map((method) => {
+    const rpc = WsRpcGroup.requests.get(method);
+    const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.payloadSchema));
+    const encode = Schema.encodeUnknownEffect(Schema.toCodecJson(Rpc.exitSchema(rpc)));
+    return [method, { decode, encode }];
+  }),
+);
+
 const record = ({ name, method, payload, world }) =>
   Effect.gen(function* () {
-    const rpc = WsRpcGroup.requests.get(method);
-    const input = yield* Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.payloadSchema))(payload);
+    const { decode, encode } = codecs.get(method);
+    const input = yield* decode(payload);
     const seen = [];
     const stored = new Map();
     let run;
@@ -231,14 +241,11 @@ const record = ({ name, method, payload, world }) =>
       );
     } else run = handlers[method](input).pipe(Effect.provide(appWorld(world, seen)));
     const exit = yield* Effect.exit(run);
-    const encoded = yield* Schema.encodeUnknownEffect(Schema.toCodecJson(Rpc.exitSchema(rpc)))(
-      exit,
-    );
+    const encoded = yield* encode(exit);
     // Whether anything stays stored, and what the thread is told.
     return JSON.stringify({ name, method, exit: encoded, seen, stored: secretsOf(stored) });
   }).pipe(Effect.provide(TestClock.layer()), Effect.scoped);
 
-const cases = JSON.parse(NodeFS.readFileSync(NodePath.join(here, "cases.json"), "utf8"));
 const lines = [];
 for (const one of cases) lines.push(await Effect.runPromise(record(one)));
 NodeFS.writeFileSync(NodePath.join(here, "node.ndjson"), `${lines.join("\n")}\n`);
