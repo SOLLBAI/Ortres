@@ -5,9 +5,8 @@
 //! orchestration-v2/Adapters/ClaudeAdapterV2.ts`.
 //!
 //! The SDK's session history functions are JavaScript, as is `resolveSettings`. They run in the
-//! server's history worker. TypeScript forks in its own process when the session is stored under
-//! the server's own `CLAUDE_CONFIG_DIR`; here every fork uses the worker, which does the same
-//! under the input's environment.
+//! server's history worker, or in the Node server itself where the caller's [`ClaudeHistory`]
+//! asks it.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -73,7 +72,7 @@ impl ClaudeHistoryWorkerHost {
 
     /// `runClaudeWorker`. The SDK reads `CLAUDE_CONFIG_DIR` from `process.env`, so each session's
     /// environment gets its own process.
-    async fn run(
+    async fn run_worker(
         &self,
         method: &'static str,
         session_id: &str,
@@ -123,47 +122,79 @@ impl ClaudeHistoryWorkerHost {
         }
         Ok(stdout)
     }
+}
 
-    async fn run_json<T: serde::de::DeserializeOwned>(
-        &self,
+/// The Agent SDK's functions that `claude-history-worker` offers. The SDK is JavaScript.
+pub trait ClaudeHistory: Send + Sync {
+    /// `method` for the session, with its JSON `options`, under the config folder that
+    /// `environment` names. Returns the JSON that the worker prints.
+    fn run<'a>(
+        &'a self,
         method: &'static str,
-        session_id: &str,
-        options: &Value,
-        environment: &[(String, String)],
-    ) -> RunnerResult<T> {
-        let output = self.run(method, session_id, options, environment).await?;
-        serde_json::from_str(&output)
-            .map_err(|error| ClaudeAgentSdkQueryRunnerError::message(method, error.to_string()))
-    }
+        session_id: &'a str,
+        options: &'a Value,
+        environment: &'a [(String, String)],
+    ) -> BoxFuture<'a, RunnerResult<String>>;
+}
 
-    /// The SDK's `resolveSettings(options)`; the user's settings are those of `environment`.
-    pub async fn resolve_settings(
-        &self,
-        options: &Value,
-        environment: &[(String, String)],
-    ) -> RunnerResult<Value> {
-        self.run_json("resolveSettings", "none", options, environment)
-            .await
-    }
-
-    /// The SDK's `getSubagentMessages`, which TypeScript calls in the server's own process.
-    pub fn subagent_messages(
-        self: Arc<Self>,
-        host_environment: Vec<(String, String)>,
-    ) -> GetSubagentMessages {
-        let environment = Arc::new(host_environment);
-        Arc::new(move |session_id, agent_id, mut options| {
-            let (worker, environment) = (Arc::clone(&self), Arc::clone(&environment));
-            async move {
-                options["agentId"] = agent_id.into();
-                worker
-                    .run_json(SUBAGENT_MESSAGES, &session_id, &options, &environment)
-                    .await
-                    .map_err(|error| error.cause.to_string())
-            }
+impl ClaudeHistory for ClaudeHistoryWorkerHost {
+    fn run<'a>(
+        &'a self,
+        method: &'static str,
+        session_id: &'a str,
+        options: &'a Value,
+        environment: &'a [(String, String)],
+    ) -> BoxFuture<'a, RunnerResult<String>> {
+        self.run_worker(method, session_id, options, environment)
             .boxed()
-        })
     }
+}
+
+async fn run_json<T: serde::de::DeserializeOwned>(
+    history: &dyn ClaudeHistory,
+    method: &'static str,
+    session_id: &str,
+    options: &Value,
+    environment: &[(String, String)],
+) -> RunnerResult<T> {
+    let output = history
+        .run(method, session_id, options, environment)
+        .await?;
+    serde_json::from_str(&output)
+        .map_err(|error| ClaudeAgentSdkQueryRunnerError::message(method, error.to_string()))
+}
+
+/// The SDK's `resolveSettings(options)`; the user's settings are those of `environment`.
+pub async fn resolve_settings(
+    history: &dyn ClaudeHistory,
+    options: &Value,
+    environment: &[(String, String)],
+) -> RunnerResult<Value> {
+    run_json(history, "resolveSettings", "none", options, environment).await
+}
+
+/// The SDK's `getSubagentMessages`, which TypeScript calls in the server's own process.
+pub fn subagent_messages(
+    history: Arc<dyn ClaudeHistory>,
+    host_environment: Vec<(String, String)>,
+) -> GetSubagentMessages {
+    let environment = Arc::new(host_environment);
+    Arc::new(move |session_id, agent_id, mut options| {
+        let (history, environment) = (Arc::clone(&history), Arc::clone(&environment));
+        async move {
+            options["agentId"] = agent_id.into();
+            run_json(
+                history.as_ref(),
+                SUBAGENT_MESSAGES,
+                &session_id,
+                &options,
+                &environment,
+            )
+            .await
+            .map_err(|error| error.cause.to_string())
+        }
+        .boxed()
+    })
 }
 
 /// `collectUint8StreamText`, with the `ProviderProbeOutputLimitError` of `spawnAndCollect`.
@@ -250,7 +281,7 @@ pub struct ClaudeAgentSdkSubagentLookupInput {
 /// replayed runners and has nothing to do here.
 pub struct ClaudeAgentSdkQueryRunner<T> {
     pub spawn: SpawnClaude<T>,
-    pub history_worker: ClaudeHistoryWorkerHost,
+    pub history: Arc<dyn ClaudeHistory>,
     /// `HostProcess.Environment`.
     pub host_environment: Vec<(String, String)>,
     pub agent_scope: Arc<dyn AgentScopeShape>,
@@ -262,7 +293,7 @@ pub struct ClaudeAgentSdkQueryRunner<T> {
 
 /// What [`layer_query_runner`] reads.
 pub struct ClaudeQueryRunnerLayerInput {
-    pub history_worker: ClaudeHistoryWorkerHost,
+    pub history: Arc<dyn ClaudeHistory>,
     pub host_environment: Vec<(String, String)>,
     pub agent_scope: Arc<dyn AgentScopeShape>,
     pub protocol_logger_for: Option<ProtocolLoggerFor>,
@@ -290,11 +321,10 @@ struct RunningClaudeCli {
 
 impl ProcessOwnership for ClaudeCliOwnership {
     fn register(&self, pid: u32) -> Result<Box<dyn Send>, String> {
-        let record = match &self.provider_processes {
-            // Only a CLI that leads a process group can be reaped by its record.
-            Some(provider_processes) if cfg!(unix) => Some(provider_processes.register(pid)?),
-            _ => None,
-        };
+        let provider_processes = self.provider_processes.as_ref();
+        let record = provider_processes
+            .map(|provider_processes| provider_processes.register(pid))
+            .transpose()?;
         Ok(Box::new(RunningClaudeCli {
             record,
             agent_scope: Arc::clone(&self.agent_scope),
@@ -336,7 +366,7 @@ pub fn layer_query_runner(
             async move { ClaudeProcess::spawn(options, Some(&ownership), &descendant_poll).await }
                 .boxed()
         }),
-        history_worker: input.history_worker,
+        history: input.history,
         host_environment: input.host_environment,
         agent_scope: input.agent_scope,
         protocol_logger_for: input.protocol_logger_for,
@@ -476,7 +506,7 @@ impl<T: ClaudeQueryTransport + 'static> ClaudeAgentSdkQueryRunner<T> {
             None => json!({}),
         };
         let history = self
-            .history_worker
+            .history
             .run(METHOD, session_id, &options, &environment)
             .await?;
         decode_claude_history_messages(&history)
@@ -593,7 +623,7 @@ impl<T: ClaudeQueryTransport + 'static> ClaudeAgentSdkQueryRunner<T> {
         })
         .await;
         let output = self
-            .history_worker
+            .history
             .run(
                 METHOD,
                 &input.session_id,

@@ -3,8 +3,8 @@
 //! `ClaudeSessionRuntime` (what the CLI's messages mean) and the query runner (how to talk to the
 //! CLI). It owns which process serves a turn, with which options, and when one is replaced.
 //!
-//! [`create::create_claude_adapter_v2`] is the Claude driver's hook. No registry of ortresd's own
-//! runs yet, so nothing uses it.
+//! [`create::create_claude_adapter_v2`] is the Claude driver's hook, for when ortresd owns the
+//! provider instances. Until then [`node_host`] makes the adapter alone.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -49,6 +49,7 @@ mod history;
 pub mod mcp;
 mod mcp_apps;
 mod mcp_sign_in;
+pub mod node_host;
 mod prompt;
 mod query;
 mod selection;
@@ -171,18 +172,22 @@ struct AdapterState {
     announced_mcp_sign_ins: Mutex<HashSet<(String, String)>>,
 }
 
-async fn load_model_catalog(input: &ClaudeAdapterV2Input) -> Arc<ClaudeModelCatalog> {
-    let catalog = (input.hooks.model_catalog)().await;
-    Arc::new(scope_claude_model_catalog(
+async fn load_model_catalog(
+    input: &ClaudeAdapterV2Input,
+) -> Result<Arc<ClaudeModelCatalog>, String> {
+    let catalog = (input.hooks.model_catalog)().await?;
+    let custom_models = &input.settings.custom_models;
+    Ok(Arc::new(scope_claude_model_catalog(
         &catalog,
-        &input.settings.custom_models,
-    ))
+        custom_models,
+    )))
 }
 
 impl AdapterState {
-    async fn reload_catalog(&self) {
-        let catalog = load_model_catalog(&self.input).await;
+    async fn reload_catalog(&self) -> Result<(), Box<ProviderAdapterV2Error>> {
+        let catalog = load_model_catalog(&self.input).await.map_err(protocol)?;
         *lock(&self.catalog) = catalog;
+        Ok(())
     }
 
     fn catalog(&self) -> Arc<ClaudeModelCatalog> {
@@ -194,13 +199,14 @@ impl AdapterState {
         &self,
         cwd: Option<&str>,
         launch_settings: Option<&Map<String, Value>>,
-    ) -> ClaudeModelCatalog {
+    ) -> Result<ClaudeModelCatalog, Box<ProviderAdapterV2Error>> {
         (self.input.hooks.route_model_catalog)(
             self.catalog().as_ref().clone(),
             cwd.map(str::to_owned),
             launch_settings.cloned().map(Value::Object),
         )
         .await
+        .map_err(protocol)
     }
 
     /// `userInvocableSkills`.
@@ -237,7 +243,7 @@ pub struct ClaudeAdapterV2 {
 
 impl ClaudeAdapterV2 {
     /// `makeClaudeAdapterV2`.
-    pub async fn make(input: ClaudeAdapterV2Input) -> Self {
+    pub async fn make(input: ClaudeAdapterV2Input) -> Result<Self, String> {
         let home = ClaudeSettings {
             binary_path: input.settings.binary_path.clone(),
             home_path: input.settings.home_path.clone(),
@@ -258,15 +264,15 @@ impl ClaudeAdapterV2 {
             home_directory: input.home_directory.clone(),
             resolve_settings: Arc::clone(&input.resolve_settings),
         };
-        let catalog = Arc::new(Mutex::new(load_model_catalog(&input).await));
-        Self {
+        let catalog = Arc::new(Mutex::new(load_model_catalog(&input).await?));
+        Ok(Self {
             state: Arc::new(AdapterState {
                 input,
                 settings,
                 catalog,
                 announced_mcp_sign_ins: Mutex::default(),
             }),
-        }
+        })
     }
 }
 
@@ -297,6 +303,9 @@ impl ProviderAdapterV2 for ClaudeAdapterV2 {
     {
         let state = Arc::clone(&self.state);
         async move {
+            // The adapter outlives the link to the server that owns the instance. Without the
+            // server no session opens.
+            state.reload_catalog().await.map_err(|error| *error)?;
             let session: Arc<dyn ProviderAdapterV2SessionRuntime> =
                 Arc::new(ClaudeSession::open(state, input));
             Ok(session)

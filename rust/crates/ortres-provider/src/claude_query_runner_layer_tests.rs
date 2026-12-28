@@ -180,7 +180,7 @@ fn harness(
             };
             async move { Ok(fake) }.boxed()
         }),
-        history_worker: no_worker(),
+        history: Arc::new(no_worker()),
         host_environment: vec![("PATH".to_owned(), "/bin".to_owned())],
         agent_scope: Arc::new(AgentScope),
         protocol_logger_for: Some(protocol_logger_for(&seen)),
@@ -1120,7 +1120,7 @@ async fn fork(
 ) -> (ClaudeSessionForkResult, Vec<Value>) {
     let (config, project) = write_claude_session(entries);
     let mut harness = harness(Cli::default(), |_, _| Vec::new());
-    harness.runner.history_worker = worker;
+    harness.runner.history = Arc::new(worker);
     let forked = harness
         .runner
         .fork_session(&ClaudeAgentSdkSessionForkInput {
@@ -1263,7 +1263,7 @@ async fn resumes_a_session_whose_history_exceeds_the_status_probe_output_limit()
         json!("x".repeat(9 * 1024 * 1024)),
     )]);
     let mut harness = harness(Cli::default(), |_, _| Vec::new());
-    harness.runner.history_worker = worker;
+    harness.runner.history = Arc::new(worker);
     let env: Map<String, Value> = environment_with(config.path())
         .into_iter()
         .map(|(name, value)| (name, value.into()))

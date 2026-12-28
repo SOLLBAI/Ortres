@@ -4,8 +4,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use futures::FutureExt as _;
+use futures::future::BoxFuture;
 use ortres_paths::expand_home_path;
-use ortres_provider::claude_query_runner_layer::{ClaudeHistoryWorkerHost, ProtocolLoggerFor};
+use ortres_provider::claude_query_runner_layer::{
+    ClaudeHistory, ProtocolLoggerFor, resolve_settings,
+};
 use ortres_provider::provider_core::server_driver::ProviderDriverCreateInput;
 use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
@@ -32,6 +35,9 @@ use crate::provider::event_ndjson_logger::summarize_provider_event::bound_provid
 use crate::provider::event_ndjson_logger::{EventNdjsonStream, should_persist_provider_event};
 use crate::provider_installation_gate::ProviderInstallationGate;
 
+pub type ReadServerSettings =
+    Arc<dyn Fn() -> BoxFuture<'static, Result<Value, String>> + Send + Sync>;
+
 /// `ClaudeAdapterV2DriverEnv`, with what the adapter reads of the host.
 #[derive(Clone)]
 pub struct ClaudeAdapterV2DriverEnv {
@@ -50,7 +56,7 @@ pub struct ClaudeAdapterV2DriverEnv {
     pub resolve_executable: Arc<SpawnExecutableResolver>,
     pub is_executable_file: Arc<ClaudeExecutableFileCheck>,
     /// `ServerSettingsService.getSettings`.
-    pub get_settings: Arc<dyn Fn() -> Result<Value, String> + Send + Sync>,
+    pub get_settings: ReadServerSettings,
     pub clock: Clock,
 }
 
@@ -59,7 +65,7 @@ pub fn create_claude_adapter_v2(env: ClaudeAdapterV2DriverEnv) -> CreateClaudeAd
     Arc::new(move |input, hooks| {
         let env = env.clone();
         async move {
-            let adapter = ClaudeAdapterV2::make(adapter_input(env, input, hooks)).await;
+            let adapter = ClaudeAdapterV2::make(adapter_input(env, input, hooks)).await?;
             Ok(Arc::new(adapter) as Arc<dyn ProviderAdapterV2>)
         }
         .boxed()
@@ -96,9 +102,12 @@ fn adapter_input(
     let idle_compaction = {
         let (get_settings, instance_id) = (env.get_settings, input.instance_id.clone());
         Arc::new(move || {
-            let settings = get_settings().ok();
-            let mode = settings.map(|settings| resolve_idle_compaction(&settings, &instance_id));
-            std::future::ready(mode).boxed()
+            let (settings, instance_id) = (get_settings(), instance_id.clone());
+            async move {
+                let settings = settings.await.ok()?;
+                Some(resolve_idle_compaction(&settings, &instance_id))
+            }
+            .boxed()
         })
     };
     ClaudeAdapterV2Input {
@@ -143,10 +152,10 @@ pub(super) fn resolve_idle_compaction(settings: &Value, instance_id: &str) -> St
 /// The Agent SDK's `resolveSettings`, which reads the user's settings of the server's own
 /// environment.
 pub fn resolve_claude_settings(
-    worker: ClaudeHistoryWorkerHost,
+    history: Arc<dyn ClaudeHistory>,
     host_environment: Vec<(String, String)>,
 ) -> ResolveClaudeSettings {
-    let host = Arc::new((worker, host_environment));
+    let host = Arc::new((history, host_environment));
     Arc::new(move |options| {
         let host = Arc::clone(&host);
         async move {
@@ -158,10 +167,9 @@ pub fn resolve_claude_settings(
             if let Some(managed) = options.server_managed_settings {
                 asked.insert("serverManagedSettings".to_owned(), managed);
             }
-            let (worker, environment) = &*host;
+            let (history, environment) = &*host;
             let failed = |cause: String| ClaudeModelSettingsReadError { cause };
-            let resolved = worker
-                .resolve_settings(&Value::Object(asked), environment)
+            let resolved = resolve_settings(history.as_ref(), &Value::Object(asked), environment)
                 .await
                 .map_err(|error| failed(error.cause.to_string()))?;
             serde_json::from_value(resolved).map_err(|error| failed(error.to_string()))
