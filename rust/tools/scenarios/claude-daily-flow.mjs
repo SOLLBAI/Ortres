@@ -167,6 +167,7 @@ export const claudeDailyFlows = [
     const thread = await flow.thread("a", MODEL);
     await thread.send("start", { text: "Please start the workflow" });
     await thread.over("start");
+    await flow.quiet();
     const stop = async (subagentId) =>
       flow.client.request("orchestration.stopWorkflow", { threadId: thread.id, subagentId });
     const workflow = await thread.until("the workflow", () =>
