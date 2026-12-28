@@ -33,6 +33,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
+import { layerByOwner } from "./ThreadsOwner.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@ortres/provider-core/server/IdAllocator";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
@@ -68,6 +69,7 @@ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as OrtresdPeerLinks from "../ortresd/OrtresdPeerLinks.ts";
 import * as OrtresdScheduledTasks from "../ortresd/OrtresdScheduledTasks.ts";
 import * as OrtresdTables from "../ortresd/OrtresdTables.ts";
+import * as OrtresdThreads from "../ortresd/OrtresdThreads.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
@@ -102,15 +104,25 @@ const layerStores = Layer.mergeAll(
   TurnItemPositionStore.layer,
 );
 
-// The server provides this same layer to thread subscriptions; memoized, they share one registry.
-export const layerEventSink = EventSink.layerFromStores.pipe(
+const layerNodeEventSink = EventSink.layerFromStores.pipe(
   Layer.provide(Layer.merge(layerStores, ThreadViewers.layer)),
+);
+// What the link to ortresd reads and publishes with.
+const layerOrtresdLinkDependencies = Layer.merge(layerNodeEventSink, layerEventInfrastructure);
+// The server provides this same layer to thread subscriptions; memoized, they share one registry.
+export const layerEventSink = layerByOwner(
+  layerNodeEventSink,
+  OrtresdThreads.layerEventSink.pipe(Layer.provide(layerOrtresdLinkDependencies)),
 );
 const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer.pipe(
   Layer.provide(layerStores),
 );
-const layerLegacyV1ThreadImporterProvided = LegacyV1ThreadImporter.layer.pipe(
+const layerNodeLegacyV1ThreadImporterProvided = LegacyV1ThreadImporter.layer.pipe(
   Layer.provide(layerEventSink),
+);
+const layerLegacyV1ThreadImporterProvided = layerByOwner(
+  layerNodeLegacyV1ThreadImporterProvided,
+  OrtresdThreads.layerLegacyV1ThreadImporter.pipe(Layer.provide(layerOrtresdLinkDependencies)),
 );
 
 export const layerProjectService = ProjectService.layer.pipe(
@@ -148,14 +160,18 @@ const layerProviderSwitchServiceProvided = ProviderSwitchService.layer.pipe(
   Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
 );
 
-const layerCommandOutputHubProvided = CommandOutputHub.layer.pipe(
+const layerNodeCommandOutputHubProvided = CommandOutputHub.layer.pipe(
   Layer.provide(Layer.merge(layerEventSink, ProjectionStore.layer)),
+);
+const layerCommandOutputHubProvided = layerByOwner(
+  layerNodeCommandOutputHubProvided,
+  OrtresdThreads.layerCommandOutputHub.pipe(Layer.provide(layerOrtresdLinkDependencies)),
 );
 
 const layerTeamWorkspacesProvided = OrtresdTables.layerTeamWorkspaceService.pipe(
   Layer.provide(layerEventInfrastructure),
 );
-const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
+const layerNodeProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerCommandOutputHubProvided,
@@ -170,6 +186,10 @@ const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
       HostResources.layer,
     ),
   ),
+);
+const layerProviderSessionManagerProvided = layerByOwner(
+  layerNodeProviderSessionManagerProvided,
+  OrtresdThreads.layerProviderSessionManager.pipe(Layer.provide(layerOrtresdLinkDependencies)),
 );
 
 const layerProviderAuthServiceProvided = ProviderAuthService.layer.pipe(
@@ -252,7 +272,7 @@ const layerRunFinalizationServiceProvided = RunFinalizationService.layer.pipe(
   Layer.provide(Layer.merge(layerCheckpointCaptureServiceProvided, ProjectionStore.layer)),
 );
 
-const layerOrchestratorProvided = Orchestrator.layer.pipe(
+const layerNodeOrchestratorProvided = Orchestrator.layer.pipe(
   Layer.provide(OrtresdInternal.layerOptionalThreadCreatePlanner),
   Layer.provide(
     Layer.mergeAll(
@@ -277,6 +297,12 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
     ),
   ),
 );
+const layerOrchestratorProvided = layerByOwner(
+  layerNodeOrchestratorProvided,
+  OrtresdThreads.layerOrchestrator.pipe(
+    Layer.provide(Layer.merge(layerNodeOrchestratorProvided, layerOrtresdLinkDependencies)),
+  ),
+);
 
 // One scanner serves the wizard's scan and imports, so imports can reuse its candidates.
 const layerAgentSessionScannerProvided = AgentSessionScanner.layer.pipe(
@@ -297,7 +323,7 @@ const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
   ),
 );
 
-const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImporter.pipe(
+const layerNodeThreadManagementProvided = ThreadManagementService.layerWithLegacyImporter.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerOrchestratorProvided,
@@ -306,6 +332,12 @@ const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImp
       layerProviderSessionManagerProvided,
       layerThreadWorktreeRestore,
     ),
+  ),
+);
+const layerThreadManagementProvided = layerByOwner(
+  layerNodeThreadManagementProvided,
+  OrtresdThreads.layerThreadManagement.pipe(
+    Layer.provide(Layer.merge(layerNodeThreadManagementProvided, layerOrtresdLinkDependencies)),
   ),
 );
 export const layerProjectSetupScriptRunner = ProjectSetupScriptRunner.layer.pipe(
@@ -404,7 +436,7 @@ const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
 const layerEffectWorkerProvided = EffectWorker.layer.pipe(
   Layer.provide(Layer.merge(layerStores, layerEffectExecutorProvided)),
 );
-const layerProviderRuntimeRecoveryProvided = ProviderRuntimeRecoveryService.layer.pipe(
+const layerNodeProviderRuntimeRecoveryProvided = ProviderRuntimeRecoveryService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerEffectWorkerProvided,
@@ -414,6 +446,10 @@ const layerProviderRuntimeRecoveryProvided = ProviderRuntimeRecoveryService.laye
       ProjectionStore.layer,
     ),
   ),
+);
+const layerProviderRuntimeRecoveryProvided = layerByOwner(
+  layerNodeProviderRuntimeRecoveryProvided,
+  OrtresdThreads.layerProviderRuntimeRecovery.pipe(Layer.provide(layerOrtresdLinkDependencies)),
 );
 
 const layerMcpAppRequestsProvided = McpAppRequests.layer.pipe(
@@ -470,10 +506,11 @@ export const layerProduction = Layer.mergeAll(
       ),
     ),
   ),
-  layerProviderContinuationWorkerProvided,
+  // The process that writes the threads runs both.
+  layerByOwner(layerProviderContinuationWorkerProvided, Layer.empty),
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
-  EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
+  layerByOwner(EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)), Layer.empty),
 ).pipe(
   Layer.provide(
     ResourceCleanupService.layer.pipe(

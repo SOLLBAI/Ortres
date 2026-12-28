@@ -4,9 +4,11 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { flows } from "./flows.mjs";
+import { codexFlow } from "./codex-flow.mjs";
+import { flows as sharedFlows } from "./flows.mjs";
 import { createNormalizer, deepEqual, startBackend } from "./harness.mjs";
 
+const flows = [...sharedFlows, codexFlow];
 const scriptDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const repoRoot = NodePath.resolve(scriptDir, "../../..");
 
@@ -17,6 +19,7 @@ function parseArgs(argv) {
     flows: undefined,
     verbose: false,
     keep: false,
+    rustOrchestrator: false,
     out: undefined,
     startupTimeoutMs: 60_000,
   };
@@ -37,6 +40,8 @@ function parseArgs(argv) {
       options.startupTimeoutMs = Number(argv[++index]);
     } else if (arg === "--verbose") {
       options.verbose = true;
+    } else if (arg === "--rust-orchestrator") {
+      options.rustOrchestrator = true;
     } else if (arg === "--keep") {
       options.keep = true;
     } else if (arg === "--help" || arg === "-h") {
@@ -128,14 +133,16 @@ async function runBackend(backendName, options, flowList) {
       `ortresd binary not found at ${ortresdPath}. Build it with "cargo build --release -p ortresd" in rust/ or pass --ortresd <path>.`,
     );
   }
-  const start = () =>
+  const start = (extra = {}) =>
     startBackend({
       backend: backendName,
       repoRoot,
       ortresdPath,
       verbose: options.verbose,
       keep: options.keep,
+      rustOrchestrator: options.rustOrchestrator,
       startupTimeoutMs: options.startupTimeoutMs,
+      ...extra,
     });
   const backend = await start();
   const normalize = createNormalizer(replacementList(backend));
@@ -178,6 +185,7 @@ async function main() {
         "  --ortresd <path>              Path to the ortresd binary",
         "  --flows a,b                   Run only the named flows",
         "  --out <file>                  Write the normalized results as JSON",
+        "  --rust-orchestrator           Let ortresd run the threads (ORTRES_RUST_ORCHESTRATOR)",
         "  --verbose                     Print server logs and stack traces",
         "  --keep                        Keep temporary data directories",
       ].join("\n"),

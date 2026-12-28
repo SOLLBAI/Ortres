@@ -16,6 +16,7 @@ use crate::adapter_event::OrchestrationV2ProviderFailureClass;
 use crate::claude_result::{
     ClaudePromptEchoMode, claude_echoed_prompt_uuids, claude_frame_tool_use_ids,
     claude_prompt_lifecycle, is_claude_prompt_echo_gated_frame, is_claude_result_for_other_turn,
+    is_claude_task_notification_origin_result,
 };
 use crate::claude_tool_result::{
     claude_tool_use_blocks_from_assistant_message, parent_tool_use_id_from_sdk_message,
@@ -217,13 +218,18 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             if mode == ClaudePromptEchoMode::Early {
                 // `claude-wake-turn-before-prompt`: a wake ran before the prompt.
                 let native_thread_id = context.native_thread_id.clone();
+                self.wakes.possible_scheduled_start = false;
                 for frame in held.iter().chain(std::iter::once(message)) {
                     self.buffer_wake_message(&native_thread_id, frame);
                 }
                 return;
             }
             // Foreign output already streamed; only the prompt's own echoing result settles the
-            // turn. TODO(#967): a task-notification result clears the wake reports.
+            // turn.
+            if is_claude_task_notification_origin_result(message) {
+                let native_thread_id = context.native_thread_id.clone();
+                self.background.take_wake_reports(&native_thread_id);
+            }
             return;
         }
         if mode != ClaudePromptEchoMode::Early {

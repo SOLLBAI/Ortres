@@ -39,9 +39,12 @@ traces; `--keep` keeps the temporary data directories.
 | `linked-environments`        | With two servers: list and unlink with nothing linked, refuse a link while the setting is off and to a closed port, then link the second server with a pairing code, list and unlink it.                                                                                |
 | `change-settings`            | Follow the server config, change a setting and store a made-up speech key, wait until subscribers hear of it, compare the answer, `settings.json` and the stored key, then put both back.                                                                               |
 | `model-servers`              | Add a made-up model server on a free port, probe it at once, check whether its model reads images, wait until subscribers of the server config hear of it, then remove the server.                                                                                      |
+| `check-secret`               | Add a made-up 1Password account, check a source that is no 1Password reference, so that `op` never runs, compare the answer, then remove the account.                                                                                                                   |
+| `usage-limit-source`         | Add a made-up hub on a free port, wait until subscribers hear its limits, redeem a reset credit once, wait for the new limits, ask for a source that does not exist, then remove the hub.                                                                               |
 | `provider-sign-in`           | With a fake ACP agent: subscribe, start, complete (refused), respond, log out, then cancel a second start, and wait for Node to show each change of the account and for every agent to end. Asks also for an instance neither server has, which ortresd leaves to Node. |
 | `relay-and-sign-in`          | `cloud.getRelayClientStatus`, and `sourceControl.signInCancel` and `signOut` with nobody signed in. Nothing is installed or signed in.                                                                                                                                  |
 | `pull-request-refreshes`     | Follow the pull request refreshes, invalidate everything and wait for a new revision, then list the pull requests of a project without a remote. Asks no host.                                                                                                          |
+| `codex-turns`                | On a server of its own with a Codex instance: a message, a command that is approved, one that is refused, a stop in a running turn, and a message in the same native thread after the server restarts.                                                                  |
 
 ## Architecture
 
@@ -54,6 +57,9 @@ traces; `--keep` keeps the temporary data directories.
 - `flows.mjs` describes the user flows as deterministic operations. IDs are fixed per flow so
   both backends receive identical requests; thread streams are read event-driven with
   `orchestration.subscribeThread` rather than by polling.
+- `codex-flow.mjs` drives `fake-codex.mjs`, which stands in for `codex app-server`. Its server gets an
+  empty user home and has that program first on `PATH`, and the flow fails when Codex starts with any
+  other `CODEX_HOME`.
 - Volatile values (temporary paths, timestamps, PIDs, generated IDs) are masked by
   `createNormalizer`; everything else must match byte-for-byte at the JSON level. Each flow also
   asserts its own expected outcome, so a flow cannot pass by returning the same broken result on

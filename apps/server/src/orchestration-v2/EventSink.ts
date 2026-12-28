@@ -1,4 +1,5 @@
 import {
+  type ApplicationStoredEvent,
   CommandId,
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
@@ -249,6 +250,8 @@ export interface EventSinkV2Shape {
     readonly rejectedAt: DateTime.Utc;
     readonly error: string;
   }) => Effect.Effect<CommandReceiptStore.ProjectCommandReceiptV2, EventSinkV2Error>;
+  /** Tells every reader here of events that another process committed. */
+  readonly publishStored: (events: ReadonlyArray<ApplicationStoredEvent>) => Effect.Effect<void>;
   readonly stream: (input?: {
     readonly threadId?: ThreadId;
     readonly afterSequence?: number;
@@ -1258,6 +1261,11 @@ const layerBase: Layer.Layer<
             (cause) =>
               new EventSinkWriteError({ commandId: input.commandId, eventCount: 0, cause }),
           ),
+        ),
+      publishStored: (events) =>
+        eventStore.publishCommitted(events).pipe(
+          // Project events reach nobody else, as after a commit here.
+          Effect.andThen(publishLiveEvents(events.filter((stored) => "event" in stored))),
         ),
       stream: (input) =>
         stream(input).pipe(

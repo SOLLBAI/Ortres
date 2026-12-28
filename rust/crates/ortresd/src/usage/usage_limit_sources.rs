@@ -18,6 +18,9 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 use crate::background::background_policy::{self, BackgroundScope};
+use crate::forge::source_control_github::server_git_hub_rest::{
+    HttpClient, HttpRequest, HttpResponse,
+};
 use crate::inference::inference_server_registry::url_host;
 use crate::provider::claude_usage_limits::window_limits_model;
 use crate::secrets::secret_resolver::settings_secret_value;
@@ -35,7 +38,7 @@ pub struct UsageLimitSourceError {
     pub detail: String,
 }
 
-fn source_error(detail: &str) -> UsageLimitSourceError {
+pub(super) fn source_error(detail: &str) -> UsageLimitSourceError {
     UsageLimitSourceError {
         detail: detail.to_owned(),
     }
@@ -57,7 +60,7 @@ pub struct CliproxyHub {
     pub management_key: String,
 }
 
-/// What `makeCliproxyApi` returns. `cliproxyApi.ts` is not ported.
+/// What `makeCliproxyApi` returns. `cliproxy_api` is the real one.
 pub trait CliproxyApi: Send + Sync {
     /// The hub's `UsageLimitSourceAccount`s.
     fn read_accounts(
@@ -101,7 +104,9 @@ pub struct UsageLimitSourcesServices {
     /// The fields of the settings that `resolveServerBackgroundActivitySettings` reads.
     pub get_background_activity_settings: background_policy::GetSettings,
     pub should_run_scope_work: ShouldRunScopeWork,
-    pub secrets: SecretResolver,
+    /// Reads the HTTP quota sources. It returns a redirect as it is.
+    pub client: HttpClient,
+    pub secrets: Arc<SecretResolver>,
     /// `DateTime.now`, in Unix milliseconds.
     pub now_millis: Arc<dyn Fn() -> i64 + Send + Sync>,
 }
@@ -174,9 +179,10 @@ fn decode_http_quota_json(body: &str) -> Option<Vec<Value>> {
 }
 
 /// `decodeHttpQuotaResponse`; `None` also when the response exceeds 1 MiB.
-async fn decode_http_quota_response(mut response: reqwest::Response) -> Option<Vec<Value>> {
+async fn decode_http_quota_response(mut response: HttpResponse) -> Option<Vec<Value>> {
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
+    while let Some(chunk) = response.body.next().await {
+        let chunk = chunk.ok()?;
         if body.len() + chunk.len() > MAX_QUOTA_RESPONSE_BYTES {
             return None;
         }
@@ -186,21 +192,21 @@ async fn decode_http_quota_response(mut response: reqwest::Response) -> Option<V
     decode_http_quota_json(body.strip_prefix('\u{feff}').unwrap_or(&body))
 }
 
-async fn read_http_quota(url: Url, token: &str) -> Option<Vec<Value>> {
-    // A redirect could carry the token to another origin.
-    // Node's fetch ignores the proxy variables, and a proxy would see the token.
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .ok()?;
-    let mut request = client.get(url).header("Accept", "application/json");
+async fn read_http_quota(client: &HttpClient, url: &Url, token: &str) -> Option<Vec<Value>> {
+    let mut headers = vec![("accept".to_owned(), "application/json".to_owned())];
     if !token.is_empty() {
-        request = request.header("Authorization", format!("Bearer {token}"));
+        headers.push(("authorization".to_owned(), format!("Bearer {token}")));
     }
+    let request = HttpRequest {
+        method: reqwest::Method::GET,
+        url: url.to_string(),
+        headers,
+        body: None,
+    };
     let read = async {
-        let response = request.send().await.ok()?;
-        if !response.status().is_success() {
+        let response = client(request).await.ok()?;
+        // A redirect could carry the token to another origin, so it is a failure too.
+        if !(200..300).contains(&response.status) {
             return None;
         }
         decode_http_quota_response(response).await
@@ -314,7 +320,8 @@ struct State {
 struct Sources {
     api: Arc<dyn CliproxyApi>,
     get_settings: GetSettings,
-    secrets: SecretResolver,
+    client: HttpClient,
+    secrets: Arc<SecretResolver>,
     now_millis: Arc<dyn Fn() -> i64 + Send + Sync>,
     state: Mutex<State>,
     /// Serializes refreshes so slow old-settings reads cannot resurrect removed sources after
@@ -328,7 +335,7 @@ impl Sources {
             field: "managementKey".to_owned(),
             keyed: false,
         }];
-        let resolved = resolve_settings_secrets(&self.secrets, &schema, config).await;
+        let resolved = resolve_settings_secrets(&*self.secrets, &schema, config).await;
         match settings_secret_value(resolved.get("managementKey")) {
             SettingsSecretValue::Literal(key) => key,
             SettingsSecretValue::Reference(_) => String::new(),
@@ -370,7 +377,7 @@ impl Sources {
             if management_key.is_empty() && matches!(token, SettingsSecretValue::Reference(_)) {
                 return failed(snapshot, "Could not resolve the quota source token.");
             }
-            return match read_http_quota(url, &management_key).await {
+            return match read_http_quota(&self.client, &url, &management_key).await {
                 Some(accounts) => {
                     snapshot["quotaAccounts"] = Value::Array(accounts);
                     snapshot
@@ -533,6 +540,7 @@ pub fn make(services: UsageLimitSourcesServices) -> Arc<dyn UsageLimitSources> {
     let sources = Arc::new(Sources {
         api: services.api,
         get_settings: services.get_settings,
+        client: services.client,
         secrets: services.secrets,
         now_millis: services.now_millis,
         state: Mutex::default(),

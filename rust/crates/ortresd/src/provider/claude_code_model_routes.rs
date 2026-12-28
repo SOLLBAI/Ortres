@@ -74,13 +74,13 @@ pub struct ResolveSettingsOptions {
 }
 
 /// What the Agent SDK's `resolveSettings` returns.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 pub struct ResolvedSettings {
     pub effective: Value,
     pub sources: Vec<ResolvedSettingsSource>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 pub struct ResolvedSettingsSource {
     pub source: String,
     pub settings: Value,

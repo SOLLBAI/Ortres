@@ -1,5 +1,5 @@
 //! `apps/server/src/usage/UsageLimitSources.test.ts`: every case. The hub is a fake
-//! [`CliproxyApi`], because `cliproxyApi.ts` is not ported; the HTTP quota source is a loopback
+//! [`CliproxyApi`] (`cliproxy_api_tests.rs` has the real one); the HTTP quota source is a loopback
 //! server.
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
@@ -120,7 +120,8 @@ fn build(api: Arc<dyn CliproxyApi>, sources: Value) -> Built {
         settings_changes: settings_changes.boxed(),
         get_background_activity_settings: Arc::new(|| ready(None).boxed()),
         should_run_scope_work: Arc::new(|_| ready(false).boxed()),
-        secrets: secrets(),
+        client: crate::fetch_client::direct_client(),
+        secrets: Arc::new(secrets()),
         now_millis: Arc::new(|| NOW),
     });
     Built {

@@ -9,9 +9,12 @@ import * as Cause from "effect/Cause";
 import * as FileSystem from "effect/FileSystem";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { describe, expect } from "vite-plus/test";
+
+import { environmentRefreshes } from "../os-jank.ts";
 
 import {
   makeApplyDesktopShellEnvironmentSnapshot,
@@ -171,6 +174,7 @@ NodeAssert.deepEqual(fingerprints(NodeTls.getCACertificates("default")), expecte
           UNRELATED: "keep",
           ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         };
+        const refreshes = yield* PubSub.subscribe(environmentRefreshes);
         yield* makeApplyDesktopShellEnvironmentSnapshot(
           environment,
           "darwin",
@@ -187,7 +191,9 @@ NodeAssert.deepEqual(fingerprints(NodeTls.getCACertificates("default")), expecte
           UNRELATED: "keep",
           ...(pending ? { ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING: "1" } : {}),
         });
-      }).pipe(Effect.provide(NodeServices.layer)),
+        // ortresd is sent the environment again after each refresh.
+        expect(yield* PubSub.remaining(refreshes)).toBe(applied ? 1 : 0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("models a zero-byte control write as a stalled descriptor", () =>

@@ -23,9 +23,12 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::process_runner::{ChildProcessHandle, ChildProcessSpawner};
+use crate::provider::claude_adapter_v2::create::create_claude_adapter_v2;
+use crate::provider::claude_adapter_v2::test_harness::{
+    CWD, Harness, Options, Seen, driver_env, system_frame,
+};
 use crate::provider::claude_code_model_routes::{SettingsKey, make_claude_code_model_routes};
 use crate::provider::claude_reset_credits::{HttpFuture, HttpRequest, HttpResponse};
-use crate::provider::drivers::idle_adapter::IdleAdapter;
 use crate::reset_credit_coordinator::layer_test;
 
 struct NoRegistry;
@@ -237,6 +240,8 @@ struct Fixture {
     temp: TempDir,
     mock: Option<Arc<Mock>>,
     result: &'static str,
+    /// What the CLI of the adapter's sessions got.
+    seen: Arc<Mutex<Seen>>,
 }
 
 fn text(path: &Path) -> String {
@@ -252,6 +257,7 @@ impl Fixture {
             temp,
             mock: None,
             result: "reset",
+            seen: Arc::default(),
         }
     }
 
@@ -363,12 +369,12 @@ impl Fixture {
                 attachments_dir: String::new(),
                 branch_names: Arc::new(GitBranchNames),
             },
-            create_claude_adapter_v2: Arc::new(|_, _| {
-                ready(Ok(
-                    Arc::new(IdleAdapter("claudeAgent")) as Arc<dyn ProviderAdapterV2>
-                ))
-                .boxed()
-            }),
+            create_claude_adapter_v2: create_claude_adapter_v2(driver_env(
+                &self.seen,
+                Options::default(),
+                text(&self.temp.path().join("attachments")),
+                text(self.temp.path()),
+            )),
         }
     }
 
@@ -757,12 +763,10 @@ async fn routes_a_turns_catalog_without_a_cwd_and_leaves_launch_settings_alone()
     let mut env = fixture.env();
     let given = Arc::new(std::sync::Mutex::new(None));
     let capture = Arc::clone(&given);
-    env.create_claude_adapter_v2 = Arc::new(move |_, options: ClaudeAdapterV2Options| {
-        *capture.lock().unwrap() = Some(options.route_model_catalog);
-        ready(Ok(
-            Arc::new(IdleAdapter("claudeAgent")) as Arc<dyn ProviderAdapterV2>
-        ))
-        .boxed()
+    let create = Arc::clone(&env.create_claude_adapter_v2);
+    env.create_claude_adapter_v2 = Arc::new(move |input, options: ClaudeAdapterV2Options| {
+        *capture.lock().unwrap() = Some(Arc::clone(&options.route_model_catalog));
+        create(input, options)
     });
     let input = ProviderDriverCreateInput {
         instance_id: "claude_routes".to_owned(),
@@ -831,8 +835,55 @@ async fn releases_waiting_turns_when_the_probe_is_dropped_midway() {
     assert!(waiting.now_or_never().is_some());
 }
 
-#[test]
-fn gives_the_driver_the_claude_usage_reader() {
+#[tokio::test(start_paused = true)]
+async fn runs_a_turn_on_the_adapter_of_the_instance() {
+    let fixture = Fixture::new();
+    let mut claude = fixture.create(&[]).await;
+    refresh(&claude).await;
+    let adapter = Arc::clone(&claude.instance.orchestration_adapter);
+    assert_eq!(
+        (adapter.instance_id(), adapter.driver()),
+        ("claude_test", DRIVER_KIND)
+    );
+    let (attachments, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let harness = Harness::over(Arc::clone(&fixture.seen), adapter, attachments, home).await;
+    let turn = harness.turn("driver", 1, "Continue.");
+    harness.start(turn).await.unwrap();
+    let options = harness.options();
+    assert_eq!(
+        options["pathToClaudeCodeExecutable"],
+        text(&fixture.temp.path().join("claude"))
+    );
+    assert_eq!(
+        options["env"]["CLAUDE_CONFIG_DIR"],
+        text(&fixture.temp.path().join("claude-home"))
+    );
+
+    // The hooks reach the driver's snapshot and the registry's rescans.
+    let init = system_frame("init", "init", json!({ "cwd": CWD }));
+    let limits = json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {
+            "status": "allowed_warning",
+            "rateLimitType": "five_hour",
+            "utilization": 0.5,
+            "resetsAt": harness.now() / 1000 + 7_200,
+        },
+        "uuid": "limits",
+        "session_id": "native",
+    });
+    harness.offer_all([init, limits]).await;
+    let mut rescans = claude.instance.workspace_rescans.take().unwrap();
+    assert_eq!(rescans.next().now_or_never(), Some(Some(CWD.to_owned())));
+    let snapshot = snapshot_json(&claude.snapshot).await;
+    let windows = snapshot["usageLimits"]["windows"].as_array().unwrap();
+    let five_hour = windows.iter().find(|window| window["id"] == "five_hour");
+    assert_eq!(five_hour.unwrap()["usedPercent"].as_f64(), Some(50.0));
+    assert_eq!(harness.finish("done").await, "completed");
+}
+
+#[tokio::test]
+async fn gives_the_driver_the_claude_usage_reader() {
     let fixture = Fixture::new();
     let driver = claude_driver(fixture.env());
     let reader = driver

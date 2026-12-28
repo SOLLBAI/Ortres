@@ -126,6 +126,8 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
     sessions?: ReadonlyMap<ThreadId, ReadonlyArray<OrchestrationV2ProviderSession>>;
     shellError?: boolean;
     stopError?: boolean;
+    /** The release was answered, but the process of the session has not ended. */
+    stillClosing?: boolean;
     logoutError?: ProviderSetupError;
     sharedCredentials?: boolean;
     sharedBusy?: boolean;
@@ -276,6 +278,12 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
             }),
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          stillClosing: (instanceIds) =>
+            Effect.sync(() => {
+              if (!input.stillClosing) return false;
+              actions.push(`still-closing:${instanceIds.join(",")}`);
+              return true;
+            }),
           release: ({ providerSessionId, reason }) =>
             Effect.gen(function* () {
               assert.isTrue(gateClosed);
@@ -703,6 +711,30 @@ describe("ProviderAuthService", () => {
           sentByPerson: false,
         }),
       );
+    }),
+  );
+
+  it.effect("does not sign out while a session with the same credentials still ends", () =>
+    Effect.gen(function* () {
+      const { service, actions } = yield* makeHarness({
+        threads: [makeThread("active")],
+        sessions: new Map([[ThreadId.make("active"), [makeSession("active-session")]]]),
+        sharedCredentials: true,
+        stillClosing: true,
+      });
+      const error = yield* Effect.flip(
+        service.tryHandlePromptCommand({
+          instanceId,
+          text: "/logout",
+          hasAttachments: false,
+          sentByPerson: true,
+        }),
+      );
+      assert.instanceOf(error, ProviderSetupError);
+      assert.strictEqual(error.operation, "stopSessions");
+      assert.include(actions, "stop:active-session");
+      assert.include(actions, `still-closing:${instanceId},${otherInstanceId}`);
+      assert.notInclude(actions, "native-logout");
     }),
   );
 
