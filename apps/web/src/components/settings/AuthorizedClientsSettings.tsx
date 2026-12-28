@@ -729,6 +729,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
+            <PairingPageNote />
             <label className="block">
               <span className="mb-1.5 block text-xs font-medium text-foreground">
                 <T>Client label (optional)</T>
@@ -832,7 +833,6 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
                 </p>
               ) : null}
             </section>
-            <PairingPageNote />
           </DialogPanel>
           <DialogFooter variant="bare">
             <Button
