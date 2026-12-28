@@ -1,0 +1,62 @@
+[
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestCore($owner:String!$name:String!$number:Int!$headRef:String!$required:Boolean!$requestedReviewers:Int!$mergeQueue:Boolean!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){number title url body state isDraft mergeable mergeStateStatus reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}mergeQueueRemovals:timelineItems(last:1 itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$mergeQueue){nodes{__typename...on RemovedFromMergeQueueEvent{id createdAt reason}}}viewerCanUpdate viewerDidAuthor viewerCanUpdateBranch baseRef{compare(headRef:$headRef){behindBy}}reviewRequests(first:$requestedReviewers){nodes{requestedReviewer{__typename...on User{login name}...on Bot{login}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename...CheckContext}pageInfo{hasNextPage endCursor}}}}}}}}}fragment CheckContext on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description isRequired(pullRequestNumber:$number)@include(if:$required)}...on CheckRun{name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:$number)@include(if:$required)checkSuite{workflowRun{event runNumber workflow{id name}}}}}",
+      "operationName": "PullRequestCore",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7,
+        "headRef": "refs/pull/7/head",
+        "required": true,
+        "requestedReviewers": 100,
+        "mergeQueue": true
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":false,\"autoMergeAllowed\":true,\"viewerPermission\":\"WRITE\",\"pullRequest\":{\"number\":7,\"title\":\"Speed up the list\",\"url\":\"https://github.com/acme/web/pull/7\",\"body\":\"Faster **lists**.\",\"state\":\"OPEN\",\"isDraft\":false,\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"BLOCKED\",\"reviewDecision\":\"CHANGES_REQUESTED\",\"additions\":12,\"deletions\":4,\"changedFiles\":4,\"createdAt\":\"2026-07-01T08:00:00Z\",\"updatedAt\":\"2026-07-08T08:00:00Z\",\"mergedAt\":null,\"mergeCommit\":null,\"mergedBy\":null,\"closedAt\":null,\"headRefName\":\"feature-7\",\"baseRefName\":\"main\",\"headRefOid\":\"e13bc919dce77263da95cbda5f88338260692f1f\",\"isCrossRepository\":false,\"maintainerCanModify\":false,\"headRepositoryOwner\":{\"__typename\":\"Organization\",\"login\":\"acme\"},\"headRepository\":{\"nameWithOwner\":\"acme/web\",\"viewerPermission\":\"WRITE\"},\"headRef\":{\"id\":\"REF\"},\"author\":{\"__typename\":\"User\",\"login\":\"octocat\",\"avatarUrl\":\"https://avatars.example.test/octocat\",\"id\":\"U_octocat\",\"name\":\"Octo Cat\"},\"autoMergeRequest\":{\"mergeMethod\":\"SQUASH\"},\"mergeQueueRemovals\":{\"nodes\":[]},\"viewerCanUpdate\":true,\"viewerDidAuthor\":true,\"viewerCanUpdateBranch\":true,\"baseRef\":{\"compare\":{\"behindBy\":2}},\"reviewRequests\":{\"nodes\":[{\"requestedReviewer\":{\"__typename\":\"User\",\"login\":\"ada\",\"name\":\"Ada\"}},{\"requestedReviewer\":{\"__typename\":\"Team\",\"slug\":\"platform\",\"combinedSlug\":\"acme/platform\",\"teamName\":\"Platform\",\"teamAvatarUrl\":\"https://avatars.example.test/platform\"}},{\"requestedReviewer\":{\"__typename\":\"Bot\",\"login\":\"ci-helper\"}}]},\"labels\":{\"nodes\":[{\"name\":\"bug\",\"color\":\"d73a4a\",\"description\":\"Something is broken\"},{\"name\":\"docs\",\"color\":\"0075ca\",\"description\":null}]},\"commits\":{\"nodes\":[{\"commit\":{\"statusCheckRollup\":{\"contexts\":{\"nodes\":[{\"__typename\":\"CheckRun\",\"name\":\"build\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\",\"startedAt\":\"2026-07-03T09:00:00Z\",\"completedAt\":\"2026-07-03T09:05:00Z\",\"detailsUrl\":\"https://github.com/acme/web/actions/runs/1/job/5\",\"isRequired\":true,\"checkSuite\":{\"workflowRun\":{\"event\":\"pull_request\",\"runNumber\":4,\"workflow\":{\"id\":\"W1\",\"name\":\"CI\"}}}},{\"__typename\":\"CheckRun\",\"name\":\"test\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\",\"startedAt\":\"2026-07-03T09:00:00Z\",\"completedAt\":\"2026-07-03T09:05:00Z\",\"detailsUrl\":\"https://github.com/acme/web/actions/runs/1/job/4\",\"isRequired\":true,\"checkSuite\":{\"workflowRun\":{\"event\":\"pull_request\",\"runNumber\":4,\"workflow\":{\"id\":\"W1\",\"name\":\"CI\"}}}},{\"__typename\":\"CheckRun\",\"name\":\"lint\",\"status\":\"IN_PROGRESS\",\"conclusion\":null,\"startedAt\":\"2026-07-03T09:00:00Z\",\"completedAt\":null,\"detailsUrl\":\"https://github.com/acme/web/actions/runs/1/job/4\",\"isRequired\":false,\"checkSuite\":{\"workflowRun\":{\"event\":\"pull_request\",\"runNumber\":4,\"workflow\":{\"id\":\"W1\",\"name\":\"CI\"}}}},{\"__typename\":\"StatusContext\",\"context\":\"deploy/preview\",\"state\":\"PENDING\",\"targetUrl\":\"https://deploy.example.test/7\",\"createdAt\":\"2026-07-03T09:00:00Z\",\"description\":\"Waiting\",\"isRequired\":false}],\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":\"C4\"}}}}}]}}}}}"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "user",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "body": "{\"id\":1,\"login\":\"octocat\"}"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "repos/acme/web/actions/runs?head_sha=e13bc919dce77263da95cbda5f88338260692f1f&per_page=100",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "body": "{\"workflow_runs\":[]}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestCore($owner:String!$name:String!$number:Int!$headRef:String!$required:Boolean!$requestedReviewers:Int!$mergeQueue:Boolean!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){number title url body state isDraft mergeable mergeStateStatus reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}mergeQueueRemovals:timelineItems(last:1 itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$mergeQueue){nodes{__typename...on RemovedFromMergeQueueEvent{id createdAt reason}}}viewerCanUpdate viewerDidAuthor viewerCanUpdateBranch baseRef{compare(headRef:$headRef){behindBy}}reviewRequests(first:$requestedReviewers){nodes{requestedReviewer{__typename...on User{login name}...on Bot{login}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename...CheckContext}pageInfo{hasNextPage endCursor}}}}}}}}}fragment CheckContext on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description isRequired(pullRequestNumber:$number)@include(if:$required)}...on CheckRun{name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:$number)@include(if:$required)checkSuite{workflowRun{event runNumber workflow{id name}}}}}",
+      "operationName": "PullRequestCore",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 9,
+        "headRef": "refs/pull/9/head",
+        "required": true,
+        "requestedReviewers": 100,
+        "mergeQueue": true
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":false,\"autoMergeAllowed\":true,\"viewerPermission\":\"WRITE\",\"pullRequest\":null}},\"errors\":[{\"type\":\"NOT_FOUND\",\"path\":[\"repository\",\"pullRequest\"],\"message\":\"Could not resolve to a PullRequest with the number of 9.\"}]}"
+    }
+  }
+]

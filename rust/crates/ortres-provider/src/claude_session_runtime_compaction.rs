@@ -19,7 +19,7 @@ use crate::claude_turn_usage::RuntimeTurnState;
 const IDLE_COMPACTION_TEXT: &str = "/compact";
 
 /// `isCompactionCommandMessage` for the turn's user message.
-pub(super) fn is_compaction_command_message(message: Option<&Value>) -> bool {
+pub fn is_compaction_command_message(message: Option<&Value>) -> bool {
     let Some(message) = message else {
         return false;
     };
@@ -54,7 +54,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         }
         // Every trigger discards the conversation, so reset whatever the trigger is.
         if message_type == Some("conversation_reset") {
-            // TODO(#967): delivered MCP app context is forgotten here.
+            self.forget_delivered_app_context(&context.native_thread_id);
+            context.app_context_offered = None;
             if let Some(stream) = context.stream_usage.as_mut() {
                 stream.usage = None;
             }
@@ -131,7 +132,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             let native_thread_id = context.native_thread_id.clone();
             self.persist_attachment_budget(&native_thread_id);
         }
-        // TODO(#967): delivered MCP app context is forgotten here.
+        self.forget_delivered_app_context(&context.native_thread_id);
+        context.app_context_offered = None;
         if let Some(stream) = context.stream_usage.as_mut() {
             stream.usage = None;
         }

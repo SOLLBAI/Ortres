@@ -1,0 +1,79 @@
+commit refs/heads/main
+mark :1
+author Ada <ada@example.test> 1782892800 +0000
+committer Ada <ada@example.test> 1782892800 +0000
+data 5
+Start
+M 100644 inline src/a.ts
+data 210
+const line1 = 1;
+const line2 = 2;
+const line3 = 3;
+const line4 = 4;
+const line5 = 5;
+const line6 = 6;
+const line7 = 7;
+const line8 = 8;
+const line9 = 9;
+const line10 = 10;
+const line11 = 11;
+const line12 = 12;
+
+M 100644 inline README.md
+data 6
+# Web
+
+M 100644 inline src/old.ts
+data 11
+export {};
+
+
+commit refs/heads/feature-7
+mark :2
+author Ada <ada@example.test> 1782892800 +0000
+committer Ada <ada@example.test> 1782892800 +0000
+data 17
+Speed up the list
+from :1
+M 100644 inline src/a.ts
+data 298
+const list = readList();
+export const items = () => list;
+// kept until the next start
+const line1 = 1;
+const line2 = 2;
+const line3 = 3;
+const line4 = 4;
+const line5 = 5;
+const line6 = 6;
+const line7 = 7;
+const line8 = 8;
+const line9 = 10;
+const line10 = 10;
+const line11 = 11;
+const line12 = 12;
+
+M 100644 inline README.md
+data 25
+# Web
+
+The list is fast.
+
+M 100644 inline src/new.ts
+data 27
+export const added = true;
+
+D src/old.ts
+
+commit refs/heads/main
+mark :3
+author Ada <ada@example.test> 1782892800 +0000
+committer Ada <ada@example.test> 1782892800 +0000
+data 13
+Later on main
+from :1
+M 100644 inline src/b.ts
+data 11
+export {};
+
+

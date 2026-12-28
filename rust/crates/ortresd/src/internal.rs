@@ -12,6 +12,7 @@ use crate::orchestration_worker_schedule::{Outcome, Schedule};
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::project::project_clone_host;
 use crate::proxy::status;
+use crate::pull_request::pull_request_service::live::guides as review_guides;
 use crate::pull_request::pull_request_service::live::refreshes as pull_request_refreshes;
 use crate::server_lifecycle_events::ServerLifecycleEvents;
 use crate::task_input::{Source, TaskWrite};
@@ -376,7 +377,9 @@ fn router(
     let router = crate::provider_sign_in::internal_routes(router);
     let router = project_clone_host::routes(router, &project_clone_host::PROJECT_CLONES);
     let router = pull_request_refreshes::routes(router, &pull_request_refreshes::REFRESHES);
+    let router = review_guides::node_routes(router, &review_guides::REVIEW_GUIDES);
     let router = crate::scheduled_tasks::host::routes(router, &tables, vcs.node());
+    let router = crate::database_storage_host::routes(router, &tables, vcs.node());
     let router = crate::peer::rpc::internal_routes(router, &tables, vcs.node());
     router
         .stream(SCHEDULE_EFFECT_WORK, move |_, _| attempts.start())

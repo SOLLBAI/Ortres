@@ -1,0 +1,648 @@
+//! `makeWakeHarnessWithOptions` of `ClaudeAdapterV2.test.ts`: an adapter over the real query
+//! runner and a CLI held in memory. Tests run on a paused clock, which only moves once every task
+//! waits, so [`Harness::settle`] is the point where all input was handled.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures::FutureExt as _;
+use futures::StreamExt as _;
+use futures::future::BoxFuture;
+use ortres_provider::claude_model_catalog::ClaudeModelCatalog;
+use ortres_provider::claude_query_runner::{
+    ClaudeQueryTimeouts, ClaudeQueryTransport, CloseFuture,
+};
+use ortres_provider::claude_query_runner_layer::{
+    ClaudeAgentSdkQueryOpenInput, ClaudeAgentSdkQueryRunner, ClaudeAgentSdkSessionForkInput,
+    ClaudeHistoryWorkerHost, ClaudeSessionForkResult,
+};
+use ortres_provider::claude_query_runner_session::{
+    ClaudeAgentSdkQueryRunnerError, ClaudeAgentSdkQuerySession,
+};
+use ortres_provider::claude_session::{ClaudeExitReport, ClaudeTransport, TransportFuture};
+use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
+use ortres_provider::provider_adapter_input::{
+    ProviderAdapterV2InterruptInput, ProviderAdapterV2SteerInput, ProviderAdapterV2TurnInput,
+};
+use ortres_provider::provider_core::server_id_allocator::derive;
+use ortres_provider::provider_core::server_provider_adapter::{
+    ProviderAdapterV2, ProviderAdapterV2SessionRuntime,
+};
+use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
+use ortres_provider::provider_failure_text::{ProviderFailureInput, make_provider_failure};
+use ortres_provider::server_mcp_provider_sessions;
+use ortres_shared::agent_scope::AgentScope;
+use serde_json::{Map, Value, json};
+use tokio::sync::mpsc;
+
+use super::{ClaudeAdapterV2, ClaudeAdapterV2Input, ClaudeQueryRunner, DRIVER, RunnerResult, lock};
+use crate::claude_model_options::bundled_claude_model_catalog;
+use crate::provider::claude_code_model_routes::{
+    ClaudeModelSettingsReadError, ResolveSettingsOptions, ResolvedSettings,
+};
+use crate::provider::claude_usage_limits::make_claude_scoped_limit_names;
+use crate::provider::drivers::claude_driver::{ClaudeAdapterV2Options, ClaudeDriverSettings};
+use crate::provider_installation_gate::ProviderInstallationGate;
+
+pub const THREAD: &str = "thread-claude-wake";
+pub const NATIVE_SESSION: &str = "native-thread-claude-wake";
+pub const CWD: &str = "/workspace";
+
+/// How the CLI answers a control request.
+pub enum Reply {
+    Success(Value),
+    Failure(&'static str),
+    /// The process prints this frame before it answers.
+    After(Value),
+    Never,
+}
+
+pub type Answer = Arc<dyn Fn(&Value) -> Reply + Send + Sync>;
+pub type Resolve = Arc<dyn Fn(&ResolveSettingsOptions) -> Result<Value, String> + Send + Sync>;
+
+#[derive(Default)]
+pub struct Seen {
+    /// The options of each query opened.
+    pub options: Vec<Map<String, Value>>,
+    pub stdout: Vec<mpsc::UnboundedSender<Value>>,
+    /// The user messages the processes read.
+    pub offered: Vec<Value>,
+    /// The control requests the processes read after `initialize`.
+    pub requests: Vec<Value>,
+    pub events: Vec<Value>,
+    pub inits: Vec<String>,
+    pub resolved: Vec<ResolveSettingsOptions>,
+    pub fail_open: bool,
+    pub stderr: String,
+}
+
+struct FakeCli {
+    seen: Arc<Mutex<Seen>>,
+    answer: Answer,
+    to_client: mpsc::UnboundedSender<Value>,
+    stdout: mpsc::UnboundedReceiver<Value>,
+}
+
+fn control_response(frame: &Value, reply: Reply) -> Option<Value> {
+    let id = &frame["request_id"];
+    let response = match reply {
+        Reply::Success(response) => {
+            json!({ "subtype": "success", "request_id": id, "response": response })
+        }
+        Reply::Failure(error) => json!({ "subtype": "error", "request_id": id, "error": error }),
+        Reply::After(_) => json!({ "subtype": "success", "request_id": id, "response": {} }),
+        Reply::Never => return None,
+    };
+    Some(json!({ "type": "control_response", "response": response }))
+}
+
+impl ClaudeTransport for FakeCli {
+    fn write_line<'a>(&'a mut self, line: &'a str) -> TransportFuture<'a, ()> {
+        let frame: Value = serde_json::from_str(line).unwrap();
+        let answered = match frame["type"].as_str() {
+            Some("user") => {
+                lock(&self.seen).offered.push(frame);
+                None
+            }
+            Some("control_request") if frame["request"]["subtype"] == "initialize" => {
+                control_response(&frame, Reply::Success(json!({})))
+            }
+            Some("control_request") => {
+                lock(&self.seen).requests.push(frame["request"].clone());
+                let reply = (self.answer)(&frame["request"]);
+                if let Reply::After(printed) = &reply {
+                    let _ = self.to_client.send(printed.clone());
+                }
+                control_response(&frame, reply)
+            }
+            _ => None,
+        };
+        if let Some(answered) = answered {
+            let _ = self.to_client.send(answered);
+        }
+        Box::pin(async { Ok(()) })
+    }
+
+    fn next_line(&mut self) -> TransportFuture<'_, Option<String>> {
+        Box::pin(async {
+            match self.stdout.recv().await {
+                Some(Value::Null) | None => Ok(None),
+                Some(line) => Ok(Some(line.to_string())),
+            }
+        })
+    }
+
+    fn exit_report(&mut self) -> TransportFuture<'_, ClaudeExitReport> {
+        let stderr_tail = lock(&self.seen).stderr.clone();
+        Box::pin(async {
+            Ok(ClaudeExitReport {
+                code: Some(1),
+                signal: None,
+                stderr_tail,
+            })
+        })
+    }
+}
+
+impl ClaudeQueryTransport for FakeCli {
+    fn kill_and_wait(self) -> CloseFuture {
+        Box::pin(async {})
+    }
+
+    fn close(self) -> CloseFuture {
+        Box::pin(async {})
+    }
+}
+
+/// Records the options and answers with fixed session ids; the rest is the real runner.
+struct RecordingRunner {
+    runner: Arc<ClaudeAgentSdkQueryRunner<FakeCli>>,
+    seen: Arc<Mutex<Seen>>,
+}
+
+impl ClaudeQueryRunner for RecordingRunner {
+    fn allocate_session_id(&self) -> String {
+        NATIVE_SESSION.to_owned()
+    }
+
+    fn open(
+        self: Arc<Self>,
+        mut input: ClaudeAgentSdkQueryOpenInput,
+    ) -> BoxFuture<'static, RunnerResult<ClaudeAgentSdkQuerySession>> {
+        {
+            let mut seen = lock(&self.seen);
+            if std::mem::take(&mut seen.fail_open) {
+                let refused = ClaudeAgentSdkQueryRunnerError::message("open", "rejected open");
+                return std::future::ready(Err(refused)).boxed();
+            }
+            seen.options.push(input.options.clone());
+        }
+        // The history worker that a continued turn reads is not installed here.
+        input.resume = false;
+        ClaudeQueryRunner::open(Arc::clone(&self.runner), input)
+    }
+
+    fn fork_session(
+        self: Arc<Self>,
+        input: ClaudeAgentSdkSessionForkInput,
+    ) -> BoxFuture<'static, RunnerResult<ClaudeSessionForkResult>> {
+        assert_eq!(input.session_id, NATIVE_SESSION);
+        std::future::ready(Ok(ClaudeSessionForkResult {
+            session_id: "native-fork".to_owned(),
+            head_message_id: Some("fork-head".to_owned()),
+        }))
+        .boxed()
+    }
+}
+
+/// What a test changes of the adapter.
+pub struct Options {
+    pub settings: ClaudeDriverSettings,
+    pub environment: Vec<(String, String)>,
+    pub answer: Answer,
+    pub resolve: Resolve,
+    pub read_program: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    pub installation_gate: Option<Arc<ProviderInstallationGate>>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            settings: ClaudeDriverSettings::default(),
+            environment: Vec::new(),
+            answer: Arc::new(|_| Reply::Success(json!({}))),
+            resolve: Arc::new(|_| Ok(json!({}))),
+            read_program: Arc::new(|| None),
+            installation_gate: None,
+        }
+    }
+}
+
+pub struct Harness {
+    pub seen: Arc<Mutex<Seen>>,
+    pub adapter: ClaudeAdapterV2,
+    pub session: Arc<dyn ProviderAdapterV2SessionRuntime>,
+    pub thread: Value,
+    pub attachments: tempfile::TempDir,
+    pub home: tempfile::TempDir,
+}
+
+pub fn model_selection() -> Value {
+    json!({
+        "instanceId": DRIVER,
+        "model": "claude-sonnet-4-6",
+        "options": [{ "id": "effort", "value": "ultrathink" }],
+    })
+}
+
+pub fn runtime_policy(cwd: &str) -> Value {
+    json!({ "runtimeMode": "full-access", "interactionMode": "default", "cwd": cwd })
+}
+
+pub fn decode<T: serde::de::DeserializeOwned>(value: Value) -> T {
+    serde_json::from_value(value).unwrap()
+}
+
+/// The message a failed provider call shows the user.
+pub fn shown_failure(error: &ProviderAdapterV2Error) -> String {
+    let cause = error.to_cause();
+    make_provider_failure(&ProviderFailureInput {
+        cause: Some(&cause),
+        ..ProviderFailureInput::default()
+    })
+    .message
+}
+
+impl Harness {
+    pub async fn new() -> Self {
+        Self::with(Options::default()).await
+    }
+
+    pub async fn with(options: Options) -> Self {
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let attachments = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let adapter = ClaudeAdapterV2::make(adapter_input(
+            &seen,
+            options,
+            attachments.path().to_string_lossy().into_owned(),
+            home.path().to_string_lossy().into_owned(),
+        ))
+        .await;
+        let (session, thread) = open_session(&adapter, &seen, "provider-session-1").await;
+        Self {
+            seen,
+            adapter,
+            session,
+            thread,
+            attachments,
+            home,
+        }
+    }
+
+    /// Waits until every task waits for input: the paused clock moves only then.
+    pub async fn settle(&self) {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+
+    pub fn turn(&self, attempt: &str, ordinal: u64, text: &str) -> Value {
+        json!({
+            "appThread": {
+                "id": THREAD,
+                "title": "Claude attachment test",
+                "lineage": {
+                    "parentThreadId": null,
+                    "relationshipToParent": null,
+                    "rootThreadId": THREAD,
+                },
+                "forkedFrom": null,
+            },
+            "threadId": THREAD,
+            "runId": format!("run-{attempt}"),
+            "runOrdinal": 1,
+            "providerTurnOrdinal": ordinal,
+            "attemptId": attempt,
+            "rootNodeId": format!("node-{attempt}"),
+            "providerThread": self.thread,
+            "message": {
+                "createdBy": "user",
+                "creationSource": "web",
+                "messageId": format!("message-{attempt}"),
+                "text": text,
+                "attachments": [],
+            },
+            "modelSelection": model_selection(),
+            "runtimePolicy": runtime_policy(CWD),
+        })
+    }
+
+    pub async fn start(&self, turn: Value) -> Result<(), ProviderAdapterV2Error> {
+        let input: ProviderAdapterV2TurnInput = decode(turn);
+        self.session.start_turn(input).await
+    }
+
+    pub async fn steer(&self, attempt: &str, changes: Value) -> Result<(), ProviderAdapterV2Error> {
+        let mut steer = json!({
+            "threadId": THREAD,
+            "runId": format!("run-{attempt}"),
+            "providerThread": self.thread,
+            "providerTurnId": provider_turn(attempt),
+            "message": {
+                "createdBy": "user",
+                "creationSource": "web",
+                "messageId": format!("steer-{attempt}-{}", self.offered().len()),
+                "text": "Which model are you?",
+                "attachments": [],
+            },
+        });
+        merge(&mut steer, changes);
+        let input: ProviderAdapterV2SteerInput = decode(steer);
+        self.session.steer_turn(input).await
+    }
+
+    pub async fn interrupt(
+        &self,
+        attempt: &str,
+        restart: bool,
+    ) -> Result<(), ProviderAdapterV2Error> {
+        self.session
+            .interrupt_turn(ProviderAdapterV2InterruptInput {
+                provider_thread: self.latest_thread(),
+                provider_turn_id: provider_turn(attempt),
+                request_runtime_restart: restart.then_some(true),
+            })
+            .await
+    }
+
+    /// Prints a frame from the newest process and waits until it was handled.
+    pub async fn offer(&self, frame: Value) {
+        let _ = lock(&self.seen).stdout.last().unwrap().send(frame);
+        self.settle().await;
+    }
+
+    /// Ends the running turn and returns its status.
+    pub async fn finish(&self, uuid: &str) -> Value {
+        let before = self.terminals().len();
+        self.offer(result_frame(uuid, "Done.")).await;
+        let terminals = self.terminals();
+        assert_eq!(terminals.len(), before + 1, "one terminal event per turn");
+        terminals.last().unwrap()["status"].clone()
+    }
+
+    pub fn events(&self) -> Vec<Value> {
+        lock(&self.seen).events.clone()
+    }
+
+    pub fn events_of(&self, kind: &str) -> Vec<Value> {
+        let mut events = self.events();
+        events.retain(|event| event["type"] == kind);
+        events
+    }
+
+    pub fn terminals(&self) -> Vec<Value> {
+        self.events_of("turn.terminal")
+    }
+
+    pub fn latest_thread(&self) -> Value {
+        self.events_of("provider_thread.updated").pop().map_or_else(
+            || self.thread.clone(),
+            |event| event["providerThread"].clone(),
+        )
+    }
+
+    pub fn offered(&self) -> Vec<Value> {
+        lock(&self.seen).offered.clone()
+    }
+
+    /// The text of the last prompt, its blocks on lines.
+    pub fn last_offered_text(&self) -> String {
+        let content = self.offered().pop().unwrap()["message"]["content"].clone();
+        match content {
+            Value::String(text) => text,
+            Value::Array(blocks) => blocks
+                .iter()
+                .map(|block| block["text"].as_str().unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join("\n"),
+            _ => String::new(),
+        }
+    }
+
+    pub fn processes(&self) -> usize {
+        lock(&self.seen).options.len()
+    }
+
+    pub fn options(&self) -> Map<String, Value> {
+        lock(&self.seen).options.last().unwrap().clone()
+    }
+
+    /// The fields the CLI was sent in control requests of one subtype.
+    pub fn requested(&self, subtype: &str) -> Vec<Value> {
+        lock(&self.seen)
+            .requests
+            .iter()
+            .filter(|request| request["subtype"] == subtype)
+            .cloned()
+            .collect()
+    }
+}
+
+pub fn provider_turn(attempt: &str) -> String {
+    derive::provider_turn(DRIVER, &format!("turn:{attempt}"))
+}
+
+/// Sets the given fields, and only those, at every depth.
+pub fn merge(target: &mut Value, changes: Value) {
+    match (target, changes) {
+        (Value::Object(target), Value::Object(changes)) => {
+            for (name, change) in changes {
+                merge(target.entry(name).or_insert(Value::Null), change);
+            }
+        }
+        (target, changes) => *target = changes,
+    }
+}
+
+pub fn with(mut value: Value, changes: Value) -> Value {
+    merge(&mut value, changes);
+    value
+}
+
+pub async fn open_session(
+    adapter: &ClaudeAdapterV2,
+    seen: &Arc<Mutex<Seen>>,
+    provider_session_id: &str,
+) -> (Arc<dyn ProviderAdapterV2SessionRuntime>, Value) {
+    let session = adapter
+        .open_session(decode(json!({
+            "threadId": THREAD,
+            "providerSessionId": provider_session_id,
+            "modelSelection": model_selection(),
+            "runtimePolicy": runtime_policy(CWD),
+        })))
+        .await
+        .unwrap();
+    let thread = session
+        .ensure_thread(decode(json!({
+            "threadId": THREAD,
+            "modelSelection": model_selection(),
+            "runtimePolicy": runtime_policy(CWD),
+        })))
+        .await
+        .unwrap();
+    let mut events = session.events();
+    let recorded = Arc::clone(seen);
+    tokio::spawn(async move {
+        while let Some(event) = events.next().await {
+            let event = serde_json::to_value(event.unwrap()).unwrap();
+            lock(&recorded).events.push(event);
+        }
+    });
+    (session, thread)
+}
+
+fn query_runner(seen: &Arc<Mutex<Seen>>, answer: Answer) -> ClaudeAgentSdkQueryRunner<FakeCli> {
+    let seen = Arc::clone(seen);
+    ClaudeAgentSdkQueryRunner {
+        spawn: Arc::new(move |_, _| {
+            let (to_client, stdout) = mpsc::unbounded_channel();
+            lock(&seen).stdout.push(to_client.clone());
+            let cli = FakeCli {
+                seen: Arc::clone(&seen),
+                answer: Arc::clone(&answer),
+                to_client,
+                stdout,
+            };
+            async move { Ok(cli) }.boxed()
+        }),
+        history_worker: ClaudeHistoryWorkerHost {
+            executable_path: "/nowhere/ortres-node".to_owned(),
+            is_executable: false,
+            entry: "/nowhere/claude-history-worker.mjs".to_owned(),
+        },
+        host_environment: Vec::new(),
+        agent_scope: Arc::new(AgentScope),
+        protocol_logger_for: None,
+        get_subagent_messages: Arc::new(|_, _, _| {
+            async { Err("not looked up".to_owned()) }.boxed()
+        }),
+        log_warning: Arc::new(|_, _| {}),
+        timeouts: ClaudeQueryTimeouts {
+            boot: Duration::from_secs(20),
+            mcp_registration: Duration::from_secs(5),
+            close: Duration::from_secs(5),
+        },
+    }
+}
+
+fn adapter_input(
+    seen: &Arc<Mutex<Seen>>,
+    options: Options,
+    attachments_dir: String,
+    home_directory: String,
+) -> ClaudeAdapterV2Input {
+    let catalog: ClaudeModelCatalog = decode(bundled_claude_model_catalog());
+    let inits = Arc::clone(seen);
+    let resolved = Arc::clone(seen);
+    let resolve = options.resolve;
+    let started = tokio::time::Instant::now();
+    let mut environment = options.environment;
+    // Nothing here may read the machine's own Claude settings.
+    if !environment
+        .iter()
+        .any(|(name, _)| name == "CLAUDE_CONFIG_DIR")
+    {
+        environment.push(("CLAUDE_CONFIG_DIR".to_owned(), home_directory.clone()));
+    }
+    ClaudeAdapterV2Input {
+        instance_id: DRIVER.to_owned(),
+        settings: options.settings,
+        host_environment: environment.clone(),
+        environment,
+        home_directory,
+        platform: "linux".to_owned(),
+        attachments_dir,
+        library_directory: None,
+        query_runner: Arc::new(RecordingRunner {
+            runner: Arc::new(query_runner(seen, options.answer)),
+            seen: Arc::clone(seen),
+        }),
+        continuation_requests: ProviderContinuationRequests::new(),
+        mcp_sessions: server_mcp_provider_sessions::layer(),
+        installation_gate: options.installation_gate,
+        resolve_settings: Arc::new(move |asked| {
+            let answer = resolve(&asked);
+            lock(&resolved).resolved.push(asked);
+            async move {
+                answer
+                    .map(|effective| ResolvedSettings {
+                        effective,
+                        sources: Vec::new(),
+                    })
+                    .map_err(|cause| ClaudeModelSettingsReadError { cause })
+            }
+            .boxed()
+        }),
+        read_program: options.read_program,
+        hooks: ClaudeAdapterV2Options {
+            scoped_limit_names: Arc::new(Mutex::new(make_claude_scoped_limit_names())),
+            on_usage_limits: Arc::new(|_| async {}.boxed()),
+            on_session_init: Arc::new(move |cwd| lock(&inits).inits.push(cwd)),
+            model_catalog: Arc::new(move || std::future::ready(catalog.clone()).boxed()),
+            route_model_catalog: Arc::new(|catalog, _, _| std::future::ready(catalog).boxed()),
+        },
+        clock: Arc::new(move || {
+            1_790_000_000_000 + i64::try_from(started.elapsed().as_millis()).unwrap()
+        }),
+    }
+}
+
+/// `makeResultFrame`.
+pub fn result_frame(uuid: &str, result: &str) -> Value {
+    json!({
+        "type": "result",
+        "subtype": "success",
+        "duration_ms": 10,
+        "duration_api_ms": 10,
+        "is_error": false,
+        "num_turns": 1,
+        "result": result,
+        "stop_reason": "end_turn",
+        "total_cost_usd": 0,
+        "usage": {
+            "input_tokens": 1,
+            "output_tokens": 1,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+        },
+        "modelUsage": {},
+        "permission_denials": [],
+        "uuid": uuid,
+        "session_id": NATIVE_SESSION,
+        "terminal_reason": "completed",
+    })
+}
+
+/// `makeAssistantTextFrame`.
+pub fn assistant_frame(uuid: &str, text: &str) -> Value {
+    json!({
+        "type": "assistant",
+        "message": {
+            "model": "claude-sonnet-4-6",
+            "id": format!("msg_{uuid}"),
+            "type": "message",
+            "role": "assistant",
+            "content": [{ "type": "text", "text": text }],
+            "stop_reason": null,
+            "stop_sequence": null,
+            "usage": {
+                "input_tokens": 1,
+                "output_tokens": 1,
+                "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0,
+            },
+        },
+        "parent_tool_use_id": null,
+        "uuid": uuid,
+        "session_id": NATIVE_SESSION,
+    })
+}
+
+pub fn system_frame(subtype: &str, uuid: &str, fields: Value) -> Value {
+    with(
+        json!({
+            "type": "system",
+            "subtype": subtype,
+            "uuid": uuid,
+            "session_id": NATIVE_SESSION,
+        }),
+        fields,
+    )
+}
+
+pub fn claude_home(path: &std::path::Path) -> Vec<(String, String)> {
+    vec![(
+        "CLAUDE_CONFIG_DIR".to_owned(),
+        path.to_string_lossy().into_owned(),
+    )]
+}

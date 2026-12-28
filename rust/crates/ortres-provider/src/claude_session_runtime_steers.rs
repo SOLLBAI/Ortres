@@ -12,9 +12,9 @@
 use serde_json::{Value, json};
 
 use super::{
-    CLAUDE_PROVIDER, ClaudePromptReservation, ClaudeSessionHost, ClaudeSessionRuntime,
-    ClaudeSessionRuntimeError, TurnContext, derive_id, iso, native_ref, protocol, required_str,
-    str_field,
+    CLAUDE_PROVIDER, ClaudeAppContext, ClaudePromptReservation, ClaudeSessionHost,
+    ClaudeSessionRuntime, ClaudeSessionRuntimeError, TurnContext, derive_id, iso, native_ref,
+    protocol, required_str, str_field,
 };
 use crate::adapter_event::{ProviderAdapterV2Event, SteerStatus, SteerUpdated};
 use crate::claude_result::{
@@ -43,6 +43,9 @@ pub(super) struct PendingSteer {
     /// The live query it was offered to (`liveQuery`), by [`super::LiveQuery::id`].
     pub(super) query_id: u64,
     pub(super) reservation: ClaudePromptReservation,
+    /// The turn's app context with this steer's entries, and what it replaced.
+    pub(super) app_context_offered: Option<ClaudeAppContext>,
+    pub(super) app_context_before: Option<ClaudeAppContext>,
 }
 
 /// The steer state of one turn.
@@ -107,7 +110,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let message_id = required_str(message, "messageId")?;
         let text = str_field(message, "text").unwrap_or_default().to_owned();
         // TODO(#967): moving foreground subagents to the background before the steer
-        // (`backgroundForegroundSubagents`), a model selection applied live, and app context.
+        // (`backgroundForegroundSubagents`).
         let Some(mut context) = self.active.take() else {
             return Err(protocol(format!(
                 "Claude provider turn {provider_turn_id} is not the active turn."
@@ -120,6 +123,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             text,
             query_id,
             reservation: steer.prompt,
+            app_context_offered: None,
+            app_context_before: None,
         });
         self.steered_turns.insert(provider_turn_id);
         self.emit_steer_status(&context, &message_id, SteerStatus::Pending);
@@ -132,6 +137,39 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         }
         self.persist_attachment_budget(&native_thread_id);
         Ok(())
+    }
+
+    /// The steer just started carries app context: `offered` is all the turn then holds.
+    pub fn offer_steer_app_context(&mut self, steer_uuid: &str, offered: ClaudeAppContext) {
+        let Some(context) = self.active.as_mut() else {
+            return;
+        };
+        let before = context.app_context_offered.replace(offered.clone());
+        if let Some(steer) = context
+            .steers
+            .pending
+            .iter_mut()
+            .find(|steer| steer.uuid == steer_uuid)
+        {
+            steer.app_context_offered = Some(offered);
+            steer.app_context_before = before;
+        }
+    }
+
+    /// The steer could not be offered: it settles, and its reservation is taken back.
+    pub fn withdraw_steer(&mut self, steer_uuid: &str) {
+        let Some(mut context) = self.active.take() else {
+            return;
+        };
+        let steer = context.steers.take_pending(steer_uuid);
+        if let Some(steer) = &steer {
+            self.emit_steer_status(&context, &steer.message_id, SteerStatus::Completed);
+        }
+        let native_thread_id = context.native_thread_id.clone();
+        self.active = Some(context);
+        if let Some(steer) = steer {
+            self.release_prompt(&native_thread_id, steer.reservation);
+        }
     }
 
     /// `emitSteerStatus`.
@@ -208,7 +246,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             self.active = Some(context);
             return;
         };
-        // TODO(#967): the dropped steer's app context is offered again with the follow-up turn.
+        // The follow-up turn offers the dropped steer's app context again.
+        if dropped.app_context_offered.is_some()
+            && context.app_context_offered == dropped.app_context_offered
+        {
+            context.app_context_offered = dropped.app_context_before.clone();
+        }
         // The follow-up turn sends the same files again.
         if let Some(budget) = self.budgets.get_mut(&context.native_thread_id) {
             budget.bytes = budget.bytes.saturating_sub(dropped.reservation.bytes);

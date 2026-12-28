@@ -38,7 +38,7 @@ impl From<io::Error> for MachineLockError {
 }
 
 /// Node's `os.tmpdir()`. `std::env::temp_dir()` reads other variables, and both servers must agree.
-fn node_tmpdir(windows: bool, variable: impl Fn(&str) -> Option<String>) -> String {
+pub fn node_tmpdir(windows: bool, variable: impl Fn(&str) -> Option<String>) -> String {
     let first = |names: &[&str]| {
         names
             .iter()

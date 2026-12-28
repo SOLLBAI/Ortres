@@ -42,6 +42,7 @@ mod peer {
     pub mod peer_thread_relay;
     pub mod rpc;
 }
+mod server_prepare_triage;
 mod server_probe;
 mod server_runtime_startup;
 mod server_runtime_state;
@@ -144,6 +145,7 @@ mod codex_chat_gpt_session_lock;
 mod codex_mcp_elicitation;
 mod codex_model_options;
 mod compile_cache;
+mod database_storage_host;
 mod db;
 mod desktop_update {
     pub mod desktop_app_update;
@@ -362,6 +364,7 @@ mod provider {
     pub mod antigravity_installation;
     pub mod antigravity_provider;
     pub mod built_in_drivers;
+    pub mod claude_adapter_v2;
     pub mod claude_code_model_routes;
     pub mod claude_provider;
     pub mod codex_app_server_client_factory;
@@ -455,6 +458,7 @@ mod pull_request {
 mod pull_request_viewed_files;
 #[path = "git/refresh_pushed_pull_requests.rs"]
 mod refresh_pushed_pull_requests;
+use pull_request::pull_request_service::live::guides as review_guides;
 mod relay {
     pub mod agent_awareness_relay;
 }
@@ -490,6 +494,7 @@ mod server_get_storage_cleanup_report;
 mod server_get_thread_inference_stop;
 #[path = "git/server_git_workflow.rs"]
 mod server_git_workflow;
+mod server_keybindings;
 mod server_lifecycle_events;
 mod server_list_text_generator_models;
 mod server_methods;
@@ -765,6 +770,7 @@ async fn close_agents() {
             acp_registry_host::close_all(),
             provider_sign_in::close_all(),
             project::project_clone_host::PROJECT_CLONES.close(),
+            review_guides::REVIEW_GUIDES.close(),
             terminal_rpc::TERMINALS.shutdown(),
             async {
                 if let Some(engines) = engines {
@@ -1026,6 +1032,11 @@ async fn serve(
         .inspect_err(|error| eprintln!("Pull request methods stay with the Node server: {error}"))
         .ok()
     });
+    review_guides::REVIEW_GUIDES.settle(make_review_guides(
+        listen,
+        prepared,
+        pull_requests.as_ref(),
+    ));
     let agent_profiles = Arc::new(
         agent_profiles::agent_profile_service::rpc::AgentProfilesHost::new(
             std::path::Path::new(&listen.state_dir),
@@ -1163,6 +1174,23 @@ async fn serve(
             .spawn(axum::serve(listener, app.clone()).into_future());
     }
     Ok(addresses)
+}
+
+/// `None` leaves the guides to Node.
+fn make_review_guides(
+    listen: &sidecar::Listen,
+    prepared: &Prepared,
+    pull_requests: Option<&Arc<pull_request::pull_request_service::live::PullRequestLive>>,
+) -> Option<review_guides::ReviewGuides> {
+    let base_dir = std::path::Path::new(&listen.state_dir).parent()?;
+    let inputs = review_guides::ReviewGuideInputs {
+        live: Arc::clone(pull_requests?),
+        tables: Arc::clone(&prepared.tables),
+        database_path: listen.db_path.clone(),
+        worktrees_dir: base_dir.join("worktrees").to_str()?.to_owned(),
+        git: listen.git_command.clone()?,
+    };
+    Some(review_guides::ReviewGuides::new(inputs))
 }
 
 /// What the source control and issue methods read. Nothing is asked of any host here.

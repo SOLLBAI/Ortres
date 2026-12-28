@@ -2,7 +2,9 @@ import { KeybindingCommand, KeybindingRule, KeybindingsConfig } from "@ortres/co
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { assertFailure } from "@effect/vitest/utils";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -852,5 +854,47 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           ),
         );
       }).pipe(Effect.scoped, Effect.provide(layerKeybindings())),
+  );
+
+  it.effect("an outside write waits for its turn and subscribers hear of it before it ends", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, []);
+      yield* keybindings.loadConfigState;
+      const changes = yield* keybindings.subscribeChanges;
+
+      const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+      const writing = yield* Deferred.make<void>();
+      const outside = yield* Effect.forkChild(
+        keybindings.withExternalWrite(
+          writeKeybindingsConfig(keybindingsConfigPath, [
+            { key: "mod+k", command: "threadPanel.toggle" },
+          ]).pipe(
+            Effect.orDie,
+            Effect.andThen(Deferred.succeed(writing, undefined)),
+            Effect.andThen(Effect.never),
+            Effect.provideContext(context),
+          ),
+        ),
+      );
+      yield* Deferred.await(writing);
+      const own = yield* Effect.forkChild(
+        keybindings.upsertKeybindingRule({ key: "mod+j", command: "terminal.toggle" }),
+        { startImmediately: true },
+      );
+      assert.isUndefined(own.pollUnsafe());
+
+      // A lease ends by interruption.
+      yield* Fiber.interrupt(outside);
+      const [told] = yield* Stream.runCollect(changes.pipe(Stream.take(1)));
+      const commands = (state: Keybindings.KeybindingsConfigState | undefined) =>
+        state?.keybindings.slice(-2).map((rule) => rule.command);
+      assert.strictEqual(commands(told)?.at(-1), "threadPanel.toggle");
+      assert.deepStrictEqual(commands(yield* Fiber.join(own)), [
+        "threadPanel.toggle",
+        "terminal.toggle",
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layerKeybindings())),
   );
 });
