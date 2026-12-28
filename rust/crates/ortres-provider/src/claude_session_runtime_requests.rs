@@ -364,8 +364,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             turn_item: turn_item.clone(),
         });
         self.emit_node(node);
-        self.emit_runtime_request(runtime_request);
         self.emit_turn_item(turn_item);
+        // A response can commit as soon as the actionable request is published.
+        self.emit_runtime_request(runtime_request);
         Ok(ClaudeToolPermissionOutcome::Pending { runtime_request_id })
     }
 

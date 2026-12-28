@@ -715,6 +715,13 @@ describe("PiAdapterV2", () => {
           observed.push(event);
           return event.type === "runtime_request.updated";
         });
+        // An answer can come at once, and closes only an item that is stored.
+        assert.isTrue(
+          observed.some(
+            (event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "user_input_request",
+          ),
+        );
         assert.deepInclude(runtime.providerSession, {
           extensionStatuses: [{ key: "watch", text: "Watching 4 files" }],
         });

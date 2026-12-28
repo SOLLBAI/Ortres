@@ -841,6 +841,19 @@ describe("MuseAdapterV2", () => {
         error: { message: "Provider rejected this turn: api_key=abc123" },
       });
       const terminal = yield* harness.takeEvent("turn.terminal");
+      // An answer can come at once, and closes only an item that is stored.
+      const shown = harness.allEvents.findIndex(
+        (event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+      );
+      assert.isTrue(
+        harness.allEvents
+          .slice(0, shown)
+          .some(
+            (event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+          ),
+      );
       assert.strictEqual(terminal.status, "failed");
       assert.strictEqual(terminal.threadDisposition, "reusable");
       assert.strictEqual(

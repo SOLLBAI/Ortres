@@ -219,10 +219,6 @@ class OpenThread {
 
   async decide(name, decision) {
     const request = await this.pending();
-    // An answer that comes before the item is stored leaves the item open for good.
-    await this.until("the item of the request", () =>
-      [...this.records.values()].some((record) => record.requestId === request.id),
-    );
     await this.command("runtime-request.respond", name, { requestId: request.id, decision });
   }
 
@@ -650,14 +646,35 @@ export const threadFlows = [
       await follow(client, "orchestration.subscribePromptSuggestion", suggestions, always),
     );
 
+    // Where systemd holds the agent in a scope this kills it, and whether its turn then ends as
+    // failed or as interrupted depends on which the server hears of first. So the
+    // answer, the run and the next turn are compared, not the rows of the thread.
+    const killed = await flow.thread("killed", QUESTION);
+    await killed.send("killed-first");
+    await killed.pending();
+    const { id: killedRun } = await killed.runOf("killed-first");
+    const forceStop = "orchestration.forceStopThread";
+    await ask("a force stop", forceStop, { threadId: killed.id, runId: killedRun });
+    await killed.over("killed-first", "interrupted");
+    await flow.quiet();
+    await killed.send("killed-second", { modelSelection: ANSWERS });
+    await killed.over("killed-second");
+    await flow.quiet();
+    const { runs } = await killed.projection();
+    record("a thread after a force stop", {
+      runs: runs.map(({ status }) => status),
+      messages: await killed.said(),
+    });
+    killed.close();
+    flow.threads = flow.threads.filter((thread) => thread !== killed);
+
     const stopped = await flow.thread("stopped", QUESTION);
     await stopped.send("first");
     await stopped.pending();
     const { id: runId } = await stopped.runOf("first");
-    const forceStop = "orchestration.forceStopThread";
     await ask("a force stop of an older run", forceStop, { threadId: stopped.id, runId: nowhere });
     expectEqual((await stopped.runOf("first")).status, "running", "The run that goes on");
-    await ask("a force stop", forceStop, { threadId: stopped.id, runId });
+    await stopped.command("run.interrupt", "interrupt", { runId });
     await stopped.over("first", "interrupted");
     await flow.quiet();
     await ask("a force stop of a run that is over", forceStop, { threadId: stopped.id, runId });
@@ -712,7 +729,9 @@ export const threadFlows = [
     const launching = launch("worktree", {
       workspaceStrategy: { type: "worktree", baseRef: "main", branch: "launch/worktree" },
     });
-    await setupOf(threadId, (setup) => setup?.phase === "running");
+    await setupOf(threadId, (setup) =>
+      setup?.stages.some(({ id, status }) => id === "checkout" && status === "running"),
+    );
     record("a cancel", await cancel(threadId));
     await launching;
     const { items } = await setupOf(threadId, (setup) => setup?.phase !== "running");
