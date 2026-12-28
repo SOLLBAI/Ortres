@@ -122,7 +122,7 @@ impl Default for ClaudeDriverSettings {
 }
 
 impl ClaudeDriverSettings {
-    fn home(&self) -> ClaudeSettings {
+    pub(crate) fn home(&self) -> ClaudeSettings {
         ClaudeSettings {
             binary_path: self.binary_path.clone(),
             home_path: self.home_path.clone(),
@@ -295,7 +295,9 @@ fn environment_value<'a>(environment: &'a [(String, String)], name: &str) -> Opt
         .map(|(_, value)| value.as_str())
 }
 
-fn instance_variables(environment: &[Value]) -> Vec<ProviderInstanceEnvironmentVariable> {
+pub(crate) fn instance_variables(
+    environment: &[Value],
+) -> Vec<ProviderInstanceEnvironmentVariable> {
     environment
         .iter()
         .filter_map(|variable| {

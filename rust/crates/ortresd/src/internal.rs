@@ -15,10 +15,12 @@ use crate::project::project_clone_host;
 use crate::proxy::status;
 use crate::pull_request::pull_request_service::live::guides as review_guides;
 use crate::pull_request::pull_request_service::live::refreshes as pull_request_refreshes;
+use crate::secrets::secret_host;
 use crate::server_lifecycle_events::ServerLifecycleEvents;
 use crate::task_input::{Source, TaskWrite};
 use crate::task_service;
 use crate::team_workspace_service::{self, WorkspaceWrite};
+use crate::usage::usage_limit_sources_host as usage_limits;
 use crate::vcs_branch::{self, VcsState};
 use crate::workspace::task_folders::store::{put_owned, remove_owned};
 use crate::workspace::workspace_folders::TaskFolder;
@@ -108,7 +110,8 @@ struct Internal {
     background: Arc<crate::background::background_policy::live_policy::LivePolicy>,
 }
 
-/// Takes what Node repaired in its own environment. The values are never logged or echoed.
+/// Takes what Node repaired in its own environment, and the certificates it trusts. The values are
+/// never logged or echoed.
 fn receive_environment(payload: &Value) -> Result<Value, Failure> {
     let variables = payload.get("variables").and_then(Value::as_object);
     let Some(variables) = variables else {
@@ -119,6 +122,9 @@ fn receive_environment(payload: &Value) -> Result<Value, Failure> {
             value.as_str().map(|value| (name.clone(), value.to_owned()))
         }),
     );
+    if let Some(certificates) = payload.get("certificates").and_then(Value::as_str) {
+        crate::fetch_client::trust(certificates);
+    }
     Ok(Value::Null)
 }
 
@@ -373,6 +379,8 @@ fn router(
     });
     let router = router.stream(devices::INTERNAL_STREAM, |_, _| devices::internal_stream());
     let router = inference::routes(router);
+    let router = secret_host::routes(router);
+    let router = usage_limits::routes(router);
     let router = crate::preview::port_scanner::rpc::routes(router);
     let router = crate::preview::sessions_rpc::node_routes(router);
     let router = crate::provider_install::internal_routes(router);
@@ -383,6 +391,7 @@ fn router(
     let router = crate::scheduled_tasks::host::routes(router, &tables, vcs.node());
     let router = crate::database_storage_host::routes(router, &tables, vcs.node());
     let router = crate::peer::rpc::internal_routes(router, &tables, vcs.node());
+    let router = crate::orchestrator_runtime::takeover_rpc::routes(router);
     router
         .stream(SCHEDULE_EFFECT_WORK, move |_, _| attempts.start())
         .unary(FINISH_EFFECT_ATTEMPT, move |payload, _| {
@@ -751,6 +760,32 @@ mod tests {
             vec![Err(CallError::Die(json!(
                 "Expected a non-negative integer\n  at [\"count\"]"
             )))]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn leaves_the_threads_to_node_without_touching_its_database() -> Result<(), String> {
+        let home = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let url = listen().await.map_err(|e| e.to_string())?;
+        let client = connect(&url, Some("secret")).await?;
+        let answer = client
+            .call(
+                "internal.orchestration.takeOver",
+                json!({ "databasePath": home.path().join("statev2.sqlite"), "migrationHead": 1 }),
+            )
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+        assert_eq!(answer["owner"], json!("node"));
+        assert!(answer["reason"].is_string());
+        // The lock comes before the first look at the database. Nothing else may appear.
+        let files = std::fs::read_dir(home.path()).map_err(|e| e.to_string())?;
+        let names: Result<Vec<_>, _> = files
+            .map(|file| file.map(|file| file.file_name()))
+            .collect();
+        assert_eq!(
+            names.map_err(|e| e.to_string())?,
+            ["orchestration-owner.sqlite"]
         );
         Ok(())
     }

@@ -1,5 +1,12 @@
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import { HttpRouter, HttpServer, HttpServerRequest } from "effect/http";
+import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
+
+import * as OrtresdInternal from "./OrtresdInternal.ts";
 
 const deferral = { _tag: "OrtresdDefer" };
 
@@ -87,6 +94,15 @@ export const tableDeferrals = {
   "internal.reviewGuides.get": () => Effect.die(deferral),
   "internal.reviewGuides.generate": () => Effect.die(deferral),
   "internal.orchestration.cleanupAttachments": () => Effect.die(deferral),
+  "internal.orchestration.takeOver": () => Effect.die(deferral),
+  "internal.orchestration.begin": () => Effect.die(deferral),
+  "internal.orchestration.instances": () => Effect.die(deferral),
+  "internal.orchestration.stop": () => Effect.die(deferral),
+  "internal.orchestration.call": () => Effect.die(deferral),
+  "internal.orchestration.committed": () => Stream.die(deferral),
+  "internal.orchestration.commandOutput": () => Stream.die(deferral),
+  "internal.orchestration.promptSuggestion": () => Stream.die(deferral),
+  "internal.orchestration.acceptUrlAuthentication": () => Effect.die(deferral),
   "internal.orchestration.scheduleEffectWork": () => Stream.die(deferral),
   "internal.orchestration.finishEffectAttempt": () => Effect.succeed(null),
   "internal.orchestration.wakeEffectWork": () => Effect.succeed(null),
@@ -114,6 +130,13 @@ export const tableDeferrals = {
   "internal.localEngines.manageModel": () => Effect.die(deferral),
   "internal.localEngines.saveConfig": () => Effect.die(deferral),
   "internal.localEngines.getLogs": () => Effect.die(deferral),
+  "internal.secrets.read": () => Effect.die(deferral),
+  "internal.secrets.invalidate": () => Effect.die(deferral),
+  "internal.usageLimits.settings": () => Effect.die(deferral),
+  "internal.usageLimits.current": () => Effect.die(deferral),
+  "internal.usageLimits.refresh": () => Effect.die(deferral),
+  "internal.usageLimits.changes": () => Stream.die(deferral),
+  "internal.usageLimits.consume": () => Effect.die(deferral),
   "internal.inference.settings": () => Effect.die(deferral),
   "internal.inference.current": () => Effect.die(deferral),
   "internal.inference.refresh": () => Effect.die(deferral),
@@ -224,3 +247,46 @@ export const vcsDeferrals = {
   "internal.vcs.nodeRequests": () => Stream.never,
   "internal.vcs.answer": () => Effect.succeed(null),
 };
+
+const SECRET = "sidecar-secret";
+type InternalRpc = RpcGroup.Rpcs<typeof OrtresdInternal.OrtresdInternalRpcs>;
+type Handlers = {
+  readonly [Current in InternalRpc as Current["_tag"]]?: Rpc.ToHandlerFn<Current, never>;
+};
+
+/** An ortresd on a socket that answers `handlers` and hands everything else back. */
+export const serveFake = Effect.fn("OrtresdInternalTestkit.serveFake")(function* (
+  handlers: Handlers,
+) {
+  let sockets = 0;
+  const layerHandlers = OrtresdInternal.OrtresdInternalRpcs.toLayer({
+    ...tableDeferrals,
+    ...vcsDeferrals,
+    ...handlers,
+  });
+  const services = yield* Layer.build(
+    HttpRouter.serve(
+      HttpRouter.add(
+        "GET",
+        "/internal",
+        Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          if (request.headers["x-ortres-sidecar"] !== SECRET) {
+            return yield* Effect.die("The request has no secret");
+          }
+          sockets += 1;
+          return yield* yield* RpcServer.toHttpEffectWebsocket(OrtresdInternal.OrtresdInternalRpcs);
+        }).pipe(Effect.provide(Layer.mergeAll(layerHandlers, RpcSerialization.layerJson))),
+      ),
+      { disableListenLog: true },
+    ).pipe(Layer.provideMerge(NodeHttpServer.layerTest)),
+  );
+  const origin = HttpServer.formatAddress(Context.get(services, HttpServer.HttpServer).address);
+  return {
+    environment: {
+      ORTRES_ORTRESD_URL: `${origin.replace(/^http/, "ws")}/internal`,
+      ORTRES_SIDECAR_SECRET: SECRET,
+    },
+    sockets: () => sockets,
+  };
+});

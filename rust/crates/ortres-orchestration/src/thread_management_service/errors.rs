@@ -444,7 +444,7 @@ fn source(cause: Option<&WriteCause>) -> Option<&(dyn Error + 'static)> {
     cause.map(|cause| cause.as_ref() as &(dyn Error + 'static))
 }
 
-fn encoded(mut fields: Value, cause: Option<&WriteCause>) -> Value {
+pub(crate) fn encoded(mut fields: Value, cause: Option<&WriteCause>) -> Value {
     if let Some(cause) = cause {
         fields["cause"] = defect(cause.as_ref());
     }

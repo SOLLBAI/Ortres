@@ -33,6 +33,9 @@ fn orchestrator_auth_service(
     )
 }
 
+/// For when ortresd owns the provider instances and their sign-ins. Until then Node does, and
+/// `NodeInstances` (orchestrator_runtime/node_instances.rs) asks it.
+///
 /// `HostPorts::make_provider_auth`. The `provider.auth.*` methods must use the service it leaves in
 /// `built`: another would not wait for its changes, and would not stop these sessions.
 pub fn make_provider_auth(

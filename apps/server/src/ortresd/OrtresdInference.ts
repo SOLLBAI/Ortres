@@ -6,7 +6,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { constant } from "effect/Function";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 
@@ -201,29 +200,17 @@ export const layerImageChecksProxy = Layer.effect(
   }),
 );
 
-/** `there` when ortresd started this server; `here` otherwise. */
-const inOrtresd = <A, E, R, E2, R2>(there: Layer.Layer<A, E, R>, here: Layer.Layer<A, E2, R2>) =>
-  Layer.unwrap(
-    Effect.map(
-      OrtresdInternal.OrtresdInternalConfig,
-      Option.match({
-        onNone: (): Layer.Layer<A, E | E2, R | R2> => here,
-        onSome: (): Layer.Layer<A, E | E2, R | R2> => there,
-      }),
-    ),
-  );
-
-export const layerRegistry = inOrtresd(
+export const layerRegistry = OrtresdInternal.whenOrtresd(
   layerRegistryProxy.pipe(Layer.provide(OrtresdInternal.layerFromConfig)),
   InferenceServerRegistry.layer.pipe(Layer.provide(InferenceImageVerdicts.layer)),
 );
 
-export const layerAdmission = inOrtresd(
+export const layerAdmission = OrtresdInternal.whenOrtresd(
   layerAdmissionProxy.pipe(Layer.provide(OrtresdInternal.layerFromConfig)),
   InferenceAdmission.layer,
 );
 
-export const layerImageChecks = inOrtresd(
+export const layerImageChecks = OrtresdInternal.whenOrtresd(
   layerImageChecksProxy.pipe(Layer.provide(OrtresdInternal.layerFromConfig)),
   InferenceImageChecks.layer.pipe(Layer.provide(InferenceImageVerdicts.layer)),
 );

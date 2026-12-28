@@ -154,6 +154,7 @@ mod desktop_update {
 }
 mod device;
 mod diff_contents;
+mod fetch_client;
 mod file_search;
 pub(crate) use ortres_forge::forge;
 pub(crate) use ortres_forge::git;
@@ -240,6 +241,7 @@ mod net;
 mod no_copy_on_write;
 pub(crate) use ortres_forge::node_calls;
 mod node_dispatch;
+mod node_settings;
 #[path = "process/non_blocking_spawner.rs"]
 mod non_blocking_spawner;
 use ortres_store::older_settled;
@@ -251,6 +253,7 @@ mod orchestration_thread_stop;
 mod orchestration_worker_schedule;
 #[cfg(test)]
 mod orchestration_writes;
+mod orchestrator_host_ports;
 mod orchestrator_runtime;
 mod owned_tables;
 #[path = "auth/payload_signer.rs"]
@@ -774,7 +777,11 @@ async fn close_agents() {
         let engines = inference::local_engine_manager::LOCAL_ENGINES.get();
         let devices = device::device_service::live::DEVICES.get();
         tokio::join!(
-            acp_registry_host::close_all(),
+            async {
+                // The threads settle before their agents are taken away.
+                orchestrator_runtime::run::stop().await;
+                acp_registry_host::close_all().await;
+            },
             provider_sign_in::close_all(),
             project::project_clone_host::PROJECT_CLONES.close(),
             review_guides::REVIEW_GUIDES.close(),
@@ -987,6 +994,21 @@ async fn serve(
         let base_dir = state_dir.parent().unwrap_or(state_dir);
         provider_install::serve(Arc::clone(vcs.node()), base_dir.to_owned());
     }
+    let secrets = secrets::secret_host::SECRETS.get_or_init(|| {
+        Arc::new(secrets::secret_host::SecretHost::production(
+            Arc::clone(vcs.node()),
+            settings_reader(listen),
+        ))
+    });
+    usage::usage_limit_sources_host::USAGE_LIMIT_SOURCES.get_or_init(|| {
+        Arc::new(
+            usage::usage_limit_sources_host::UsageLimitSourcesHost::production(
+                Arc::clone(vcs.node()),
+                prepared.background.clone(),
+                Arc::clone(secrets),
+            ),
+        )
+    });
     // Under a managed policy only Node knows the settings in force.
     let source_control = match (&listen.git_command, listen.managed_policy) {
         (Some(git), false) => {
@@ -1050,6 +1072,16 @@ async fn serve(
             Some(vcs.node().clone()),
         ),
     );
+    let of_threads = source_control.clone().zip(listen.git_command.clone());
+    orchestrator_runtime::run::set_services(of_threads.map(|(source_control, git)| {
+        orchestrator_runtime::run::ServerServices {
+            vcs: Arc::clone(&vcs),
+            tables: Arc::clone(&prepared.tables),
+            source_control,
+            git,
+            agent_profiles: Arc::clone(&agent_profiles),
+        }
+    }));
     let marketplace = Arc::new(listen.marketplace.clone());
     let marketplace_profiles = Arc::clone(&agent_profiles);
     let marketplace_manager =
@@ -1206,6 +1238,15 @@ fn make_review_guides(
     Some(review_guides::ReviewGuides::new(inputs))
 }
 
+fn settings_reader(
+    listen: &sidecar::Listen,
+) -> source_control::server_source_control_host::ReadSettings {
+    source_control::source_control_services::settings_file(
+        std::path::Path::new(&listen.state_dir).join("settings.json"),
+        listen.managed_policy,
+    )
+}
+
 /// What the source control and issue methods read. Nothing is asked of any host here.
 async fn source_control_services(
     listen: &sidecar::Listen,
@@ -1217,19 +1258,9 @@ async fn source_control_services(
 
     let environment = HostServices::process().environment;
     let platform = ortres_shared::host_process::platform();
-    let read_settings = services::settings_file(
-        std::path::Path::new(&listen.state_dir).join("settings.json"),
-        listen.managed_policy,
-    );
-    let secret_resolver = server_secret_resolver::server_layer(
-        Arc::clone(&read_settings),
-        Arc::new(process_runner::make(
-            Arc::new(process::node_child_process_spawner::NodeChildProcessSpawner::default()),
-            platform,
-            environment.clone(),
-            None,
-        )),
-    );
+    let read_settings = settings_reader(listen);
+    let secrets = secrets::secret_host::SECRETS.get();
+    let secrets = secrets.ok_or_else(|| anyhow::anyhow!("secrets are not served yet"))?;
     let database = rusqlite::Connection::open(&listen.db_path)?;
     database.busy_timeout(std::time::Duration::from_secs(5))?;
     let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
@@ -1239,7 +1270,7 @@ async fn source_control_services(
         secrets: Arc::new(auth_server_secret_store::ServerSecretStore::open(
             &listen.secrets_dir,
         )?),
-        secret_resolver: Arc::new(secret_resolver),
+        secret_resolver: secrets.resolver(),
         vcs: Arc::new(vcs_driver_registry::layer()),
         processes: Arc::new(
             source_control::server_source_control_host::process::VcsProcess::new(
@@ -1370,6 +1401,7 @@ mod workspace_scan_folders;
 mod zip_archive;
 mod secrets {
     pub mod secret_check;
+    pub mod secret_host;
     pub mod secret_provider_definitions;
     #[path = "secret_request_rpc.rs"]
     pub mod secret_request_rpc;

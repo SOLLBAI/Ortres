@@ -3,7 +3,8 @@
 //! `ClaudeSessionRuntime` (what the CLI's messages mean) and the query runner (how to talk to the
 //! CLI). It owns which process serves a turn, with which options, and when one is replaced.
 //!
-//! No registry opens it yet, so nothing uses it.
+//! [`create::create_claude_adapter_v2`] is the Claude driver's hook. No registry of ortresd's own
+//! runs yet, so nothing uses it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -15,7 +16,7 @@ use ortres_provider::claude_model_catalog::ClaudeModelCatalog;
 use ortres_provider::claude_query_runner::{ClaudeLaunchArgFileError, ClaudeQueryTransport};
 use ortres_provider::claude_query_runner_layer::{
     ClaudeAgentSdkQueryOpenInput, ClaudeAgentSdkQueryRunner, ClaudeAgentSdkSessionForkInput,
-    ClaudeSessionForkResult,
+    ClaudeAgentSdkSubagentLookupInput, ClaudeSessionForkResult,
 };
 use ortres_provider::claude_query_runner_session::{
     ClaudeAgentSdkQueryRunnerError, ClaudeAgentSdkQuerySession,
@@ -41,7 +42,9 @@ use crate::provider::drivers::claude_skills::resolve_claude_config_dir_path::{
 };
 use crate::provider_installation_gate::ProviderInstallationGate;
 
+mod background;
 mod callbacks;
+pub mod create;
 mod history;
 pub mod mcp;
 mod mcp_apps;
@@ -79,6 +82,18 @@ pub trait ClaudeQueryRunner: Send + Sync {
         self: Arc<Self>,
         input: ClaudeAgentSdkSessionForkInput,
     ) -> BoxFuture<'static, RunnerResult<ClaudeSessionForkResult>>;
+
+    /// The tool call that launched a subagent, from the CLI's own storage.
+    fn subagent_launch_tool_use_id(
+        self: Arc<Self>,
+        input: ClaudeAgentSdkSubagentLookupInput,
+    ) -> BoxFuture<'static, RunnerResult<Option<String>>>;
+
+    /// The model a subagent's transcript says it ran on.
+    fn subagent_model(
+        self: Arc<Self>,
+        input: ClaudeAgentSdkSubagentLookupInput,
+    ) -> BoxFuture<'static, RunnerResult<Option<String>>>;
 }
 
 impl<T: ClaudeQueryTransport + 'static> ClaudeQueryRunner for ClaudeAgentSdkQueryRunner<T> {
@@ -98,6 +113,21 @@ impl<T: ClaudeQueryTransport + 'static> ClaudeQueryRunner for ClaudeAgentSdkQuer
         input: ClaudeAgentSdkSessionForkInput,
     ) -> BoxFuture<'static, RunnerResult<ClaudeSessionForkResult>> {
         async move { ClaudeAgentSdkQueryRunner::fork_session(&self, &input).await }.boxed()
+    }
+
+    fn subagent_launch_tool_use_id(
+        self: Arc<Self>,
+        input: ClaudeAgentSdkSubagentLookupInput,
+    ) -> BoxFuture<'static, RunnerResult<Option<String>>> {
+        async move { ClaudeAgentSdkQueryRunner::subagent_launch_tool_use_id(&self, &input).await }
+            .boxed()
+    }
+
+    fn subagent_model(
+        self: Arc<Self>,
+        input: ClaudeAgentSdkSubagentLookupInput,
+    ) -> BoxFuture<'static, RunnerResult<Option<String>>> {
+        async move { ClaudeAgentSdkQueryRunner::subagent_model(&self, &input).await }.boxed()
     }
 }
 
@@ -414,7 +444,34 @@ pub fn claude_provider_capabilities_v2() -> Value {
 mod adapter_tests;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-mod test_harness;
+mod background_tests;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod create_tests;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod failure_tests;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod process_tests;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod steer_tests;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod subagent_tests;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+pub(crate) mod test_harness;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tool_tests;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod usage_tests;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod wake_tests;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod workflow_tests;

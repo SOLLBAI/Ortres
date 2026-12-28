@@ -6,6 +6,9 @@ name: Rust branch check
 #   gh workflow run rust-branch-check.yml --ref <branch> -f package=<crate>  one crate, much sooner
 #   … -f package="<crate> <crate>"                                        several in one build
 # With -f os=windows-latest it runs the tests on Windows instead of Linux, without lint.
+# With -f scenarios=true it also builds ortresd and runs the scenario suite with the threads in
+# ortresd (rust/tools/scenarios, --rust-orchestrator), and -f flows=<a,b> picks the flows. Add
+# -f rust-orchestrator=false to run it as rust-workspace.yml does, first without the switch.
 # A pull request still needs every job of rust-workspace.yml.
 
 on:
@@ -20,6 +23,19 @@ on:
         type: choice
         options: [ubuntu-24.04, windows-latest]
         default: ubuntu-24.04
+      scenarios:
+        description: Also run the scenario suite with the threads in ortresd. Linux only.
+        type: boolean
+        default: false
+      flows:
+        description: Flows of the scenario suite, with commas between them. Empty runs all.
+        type: string
+        default: ""
+
+      rust-orchestrator:
+        description: In the scenario suite, run the threads of all flows in ortresd.
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -103,3 +119,56 @@ jobs:
           else
             cargo test --locked --workspace --exclude ortres-types --no-fail-fast
           fi
+
+  scenarios:
+    name: Rust branch check (scenarios)
+    if: ${{ inputs.scenarios }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Cache rust/target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          key: ortresd
+          save-if: false
+
+      - name: Build ortresd
+        working-directory: rust
+        run: cargo build --locked -p ortresd
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Scenario suite (Node vs ortresd with the threads)
+        shell: bash
+        env:
+          FLOWS: ${{ inputs.flows }}
+          SWITCH: ${{ inputs.rust-orchestrator && '--rust-orchestrator' || '' }}
+        run: |
+          node rust/tools/scenarios/run.mjs --backend both $SWITCH --verbose \
+            --ortresd rust/target/debug/ortresd ${FLOWS:+--flows "$FLOWS"} \
+            --out "$RUNNER_TEMP/scenario-results.json"
+
+      - name: Upload scenario results
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scenario-results
+          path: ${{ runner.temp }}/scenario-results.json
+          if-no-files-found: ignore
+          retention-days: 7

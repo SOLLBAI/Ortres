@@ -1,7 +1,8 @@
 //! Port of `apps/server/src/orchestration-v2/ThreadViewers.ts`.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard};
+use std::ops::Deref;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// `ThreadViewers`: counts the clients viewing each thread. A view is held until the returned
 /// guard (the enclosing `Scope.Scope` in TS) is dropped.
@@ -18,15 +19,25 @@ impl ThreadViewers {
 
     /// `view`: counts a client viewing `thread_id` until the returned guard drops.
     pub fn view(&self, thread_id: &str) -> impl Drop + '_ {
-        {
-            let mut viewers = self.viewers();
-            let count = viewers.entry(thread_id.to_string()).or_insert(0);
-            *count += 1;
-        }
+        self.add(thread_id);
         Viewer {
             viewers: self,
             thread_id: thread_id.to_string(),
         }
+    }
+
+    /// [`view`](Self::view) for a stream, which outlives its caller's borrow.
+    pub fn view_owned(self: &Arc<Self>, thread_id: &str) -> impl Drop + Send + use<> {
+        self.add(thread_id);
+        Viewer {
+            viewers: Arc::clone(self),
+            thread_id: thread_id.to_string(),
+        }
+    }
+
+    fn add(&self, thread_id: &str) {
+        let mut viewers = self.viewers();
+        *viewers.entry(thread_id.to_string()).or_insert(0) += 1;
     }
 
     /// `isViewed`.
@@ -36,12 +47,12 @@ impl ThreadViewers {
 }
 
 /// `Effect.acquireRelease` release side: decrements the count and forgets the thread at zero.
-struct Viewer<'a> {
-    viewers: &'a ThreadViewers,
+struct Viewer<V: Deref<Target = ThreadViewers>> {
+    viewers: V,
     thread_id: String,
 }
 
-impl Drop for Viewer<'_> {
+impl<V: Deref<Target = ThreadViewers>> Drop for Viewer<V> {
     fn drop(&mut self) {
         let mut viewers = self.viewers.viewers();
         let remaining = viewers

@@ -4,7 +4,7 @@
 //! `layerQueryRunner`, the `ClaudeAgentSdkQueryRunner` service of `apps/server/src/
 //! orchestration-v2/Adapters/ClaudeAdapterV2.ts`.
 //!
-//! The SDK's session history functions are JavaScript. Reading and forking a session run in the
+//! The SDK's session history functions are JavaScript, as is `resolveSettings`. They run in the
 //! server's history worker. TypeScript forks in its own process when the session is stored under
 //! the server's own `CLAUDE_CONFIG_DIR`; here every fork uses the worker, which does the same
 //! under the input's environment.
@@ -35,6 +35,7 @@ use crate::claude_query_runner_session::{
 };
 use crate::node_child_process::{ChildCommand, spawn_child, spawn_error_message};
 
+const SUBAGENT_MESSAGES: &str = "getSubagentMessages";
 const CLAUDE_WORKER_TIMEOUT: Duration = Duration::from_secs(30);
 /// `MAX_PROBE_OUTPUT_BYTES` of `snapshotProbe.ts`.
 const MAX_PROBE_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
@@ -98,7 +99,8 @@ impl ClaudeHistoryWorkerHost {
         })
         .map_err(|error| failed(spawn_error_message(&self.executable_path, &error)))?;
         // Complete session histories have no size limit; stderr stays bounded.
-        let stdout_limit = (method != "getSessionMessages").then_some(MAX_PROBE_OUTPUT_BYTES);
+        let is_history = matches!(method, "getSessionMessages" | SUBAGENT_MESSAGES);
+        let stdout_limit = (!is_history).then_some(MAX_PROBE_OUTPUT_BYTES);
         let collected = async {
             tokio::try_join!(
                 collect("stdout", child.stdout, stdout_limit),
@@ -120,6 +122,47 @@ impl ClaudeHistoryWorkerHost {
             }));
         }
         Ok(stdout)
+    }
+
+    async fn run_json<T: serde::de::DeserializeOwned>(
+        &self,
+        method: &'static str,
+        session_id: &str,
+        options: &Value,
+        environment: &[(String, String)],
+    ) -> RunnerResult<T> {
+        let output = self.run(method, session_id, options, environment).await?;
+        serde_json::from_str(&output)
+            .map_err(|error| ClaudeAgentSdkQueryRunnerError::message(method, error.to_string()))
+    }
+
+    /// The SDK's `resolveSettings(options)`; the user's settings are those of `environment`.
+    pub async fn resolve_settings(
+        &self,
+        options: &Value,
+        environment: &[(String, String)],
+    ) -> RunnerResult<Value> {
+        self.run_json("resolveSettings", "none", options, environment)
+            .await
+    }
+
+    /// The SDK's `getSubagentMessages`, which TypeScript calls in the server's own process.
+    pub fn subagent_messages(
+        self: Arc<Self>,
+        host_environment: Vec<(String, String)>,
+    ) -> GetSubagentMessages {
+        let environment = Arc::new(host_environment);
+        Arc::new(move |session_id, agent_id, mut options| {
+            let (worker, environment) = (Arc::clone(&self), Arc::clone(&environment));
+            async move {
+                options["agentId"] = agent_id.into();
+                worker
+                    .run_json(SUBAGENT_MESSAGES, &session_id, &options, &environment)
+                    .await
+                    .map_err(|error| error.cause.to_string())
+            }
+            .boxed()
+        })
     }
 }
 
@@ -587,7 +630,7 @@ impl<T: ClaudeQueryTransport + 'static> ClaudeAgentSdkQueryRunner<T> {
             Value::Object(options),
         )
         .await
-        .map_err(|cause| ClaudeAgentSdkQueryRunnerError::message("getSubagentMessages", cause))
+        .map_err(|cause| ClaudeAgentSdkQueryRunnerError::message(SUBAGENT_MESSAGES, cause))
     }
 
     /// `subagentLaunchToolUseId`.

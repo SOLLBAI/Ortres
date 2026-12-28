@@ -32,6 +32,22 @@ pub fn js_trim(text: &str) -> &str {
     text.trim_matches(is_js_space)
 }
 
+/// `text.replace(/\s+/g, " ")`
+pub fn collapse_js_spaces(text: &str) -> String {
+    let mut collapsed = String::with_capacity(text.len());
+    let mut after_space = false;
+    for c in text.chars() {
+        let space = is_js_space(c);
+        if !space {
+            collapsed.push(c);
+        } else if !after_space {
+            collapsed.push(' ');
+        }
+        after_space = space;
+    }
+    collapsed
+}
+
 /// `text.trimStart()`
 pub fn js_trim_start(text: &str) -> &str {
     text.trim_start_matches(is_js_space)

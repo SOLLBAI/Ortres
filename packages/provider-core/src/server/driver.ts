@@ -65,6 +65,11 @@ export interface ProviderInstance {
   readonly orchestrationAdapter: ProviderAdapter.ProviderAdapterV2["Service"];
   readonly textGeneration: ProviderTextGeneration;
   readonly auth?: ProviderAuthController;
+  /** What the driver made it from, for ortresd to run its sessions. It can hold secrets. */
+  readonly launch?: Pick<
+    ProviderDriverCreateInput<unknown>,
+    "environment" | "config" | "inferenceServerId"
+  >;
   readonly acpSessionManagement?: {
     /** How to start the instance's agent for one operation that ortresd runs. */
     readonly agent: (cwd: string) => Effect.Effect<

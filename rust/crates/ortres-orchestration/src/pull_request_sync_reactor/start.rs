@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::inputs::PullRequestSyncServices;
 use super::native_stack_key_of::SweepScope;
 use super::shell_commands::ShellCommands;
-use super::support::{Failure, caught, fork_parked, link_key_of};
+use super::support::{fork_parked, link_key_of, log_skipped};
 use crate::orchestrator::helpers::{list, spread, text};
 use crate::orchestrator::reactions::thread_reactions::ThreadReactions;
 use crate::orchestrator::scope::{self, Scope, ScopeRef};
@@ -364,16 +364,5 @@ impl Reactor {
         };
         let message = "reopening a watch's checks after a push failed";
         log_skipped(message, Some(thread_id), reopened).await;
-    }
-}
-
-/// `Effect.catchCause(logSkipped(message, { threadId }))`.
-async fn log_skipped(
-    message: &'static str,
-    thread_id: Option<&str>,
-    work: impl Future<Output = Result<(), Failure>> + Send,
-) {
-    if let Err(cause) = caught(work).await {
-        tracing::warn!(thread_id, %cause, "{message}");
     }
 }
