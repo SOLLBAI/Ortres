@@ -13,9 +13,10 @@ resource monitor). This page records the rule that constrains how that phase may
 A service with live state must be owned by exactly one process. Moving a subset of its RPC
 methods to Rust while Node still runs the service creates two independent states:
 
-- `PreviewManager`'s tab registry and `serverEpoch` are shared with MCP preview automation and
-  resource cleanup; `ServerBrowser` owns the Playwright/CDP runtime and the on-disk profile
-  catalog behind `preview.reportProfiles` and `preview.clearProfile`.
+- `PreviewManager`'s tab registry and `serverEpoch` are shared with MCP preview automation,
+  resource cleanup and `ServerBrowser`; ortresd holds them. `ServerBrowser` owns the Playwright/CDP
+  runtime and the on-disk profile catalog behind `preview.reportProfiles` and
+  `preview.clearProfile`.
 - `DeviceService` backs the device MCP toolkit, the authenticated `/api/device-hub` proxy and
   resource cleanup. Its toolchain deliberately runs npm/Node tools (`expo-device-hub`,
   `agent-device`); Rust orchestrates those tools and does not replace them. It exists only in
@@ -49,6 +50,14 @@ hosts' settings. It settles that once per run, before the first client, and Node
 clones is never split. A clone from a host whose secrets only Node can read is prepared in Node and
 then run in ortresd. A missing answer never counts as "no clone", since a thread would start in half
 a checkout, and Node keeps asking until a deleted project's clone has stopped.
+
+Preview sessions moved without the browser that draws the server's tabs. ortresd holds the sessions,
+and Node's `PreviewManager` is a proxy
+([OrtresdPreviews.ts](../../apps/server/src/ortresd/OrtresdPreviews.ts)), so `ServerBrowser`, the MCP
+tools and cleanup use the same ones. Three things that held inside one process now cross the
+channel: `ServerBrowser` reserves a tab before clients hear of it, so Node opens in two steps;
+statuses must arrive in the order they were made, so Node sends one change at a time; and ortresd
+asks Node to unload a page before it removes the session.
 
 When a service is shared, the first task is the ownership decision, not the RPC handler. Either
 the whole service moves to Rust (and Node consumers are migrated or call Rust over an internal
@@ -90,23 +99,22 @@ does without a desktop host.
 ## Server-side browser automation
 
 `ServerBrowser` is built on `playwright-core` and drives Chromium over CDP for contexts, pages,
-screencast, downloads, dialogs, PDF and PDF navigation. No allowed Rust crate provides this, so
-porting preview RPCs that touch the server browser requires a decision: implement the required
-CDP subset over the existing WebSocket dependency, or keep the server browser and its dependent
-preview methods in Node. Porting only `PreviewManager` without that decision splits tab state
-from the runtime that emits `PreviewEvent`s.
+screencast, downloads, dialogs, PDF and PDF navigation. No allowed Rust crate provides this, so it
+stays in Node together with `preview.clearProfile` and `preview.reportProfiles`, which act on its
+profiles. Moving it means implementing the required CDP subset over the existing WebSocket
+dependency.
 
 ## Porting order constraints
 
 Pure pieces port independently and should land first, such as preview session/page helpers. Service migrations follow dependencies that already
 freeze state ownership:
 
-| Service       | Must follow                                                                            |
-| ------------- | -------------------------------------------------------------------------------------- |
-| Local engines | settings write ownership (C16)                                                         |
-| Preview       | CDP decision                                                                           |
-| Peer links    | auth/session and secret store (C15), orchestration writes (C3/C18), MCP endpoint (C23) |
-| Cloud relay   | relay client, ledger and `CloudLink` lifecycle moved together                          |
+| Service        | Must follow                                                                            |
+| -------------- | -------------------------------------------------------------------------------------- |
+| Local engines  | settings write ownership (C16)                                                         |
+| Server browser | CDP decision                                                                           |
+| Peer links     | auth/session and secret store (C15), orchestration writes (C3/C18), MCP endpoint (C23) |
+| Cloud relay    | relay client, ledger and `CloudLink` lifecycle moved together                          |
 
 The per-method R issues are the implementation checklist once a service's owner is settled; they
 are not safe to hand out before that decision.

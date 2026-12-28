@@ -1,0 +1,62 @@
+[
+  {
+    "name": "tickAndUntick",
+    "method": "pullRequests.setFilesViewed",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "files": [
+        {
+          "path": "src/a.ts",
+          "viewed": true
+        },
+        {
+          "path": "src/b.ts",
+          "viewed": false
+        }
+      ]
+    }
+  },
+  {
+    "name": "withRevision",
+    "method": "pullRequests.setFilesViewed",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "files": [
+        {
+          "path": "src/a.ts",
+          "viewed": true,
+          "revision": "2222222222222222222222222222222222222222"
+        }
+      ]
+    }
+  },
+  {
+    "name": "nothing",
+    "method": "pullRequests.setFilesViewed",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "files": []
+    }
+  },
+  {
+    "name": "noSuchPullRequest",
+    "method": "pullRequests.setFilesViewed",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 9,
+      "files": [
+        {
+          "path": "src/a.ts",
+          "viewed": true
+        }
+      ]
+    }
+  }
+]

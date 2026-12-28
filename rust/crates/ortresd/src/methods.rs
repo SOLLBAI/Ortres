@@ -14,6 +14,7 @@ use crate::layout_command_approval_writes::{ApproveLayoutCommandsInput, approve_
 use crate::list_entries;
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::preview::port_scanner::rpc as preview_ports;
+use crate::preview::sessions_rpc as preview_sessions;
 use crate::project::node_projects;
 use crate::provider::harness_discovery::rpc::{self as harness_discovery, DISCOVER_HARNESSES};
 use crate::provider::provider_auth_rpc::read_instance;
@@ -21,6 +22,7 @@ use crate::provider::provider_installation_rpc;
 use crate::provider_install;
 use crate::proxy::AppState;
 use crate::pull_request::pull_request_service::live::{self as pull_request_live, PullRequestLive};
+use crate::pull_request::pull_request_service::pull_request_rpc::STREAMS as PULL_REQUEST_STREAMS;
 use crate::scheduled_tasks::host::{Hosted, SCHEDULED_TASKS};
 use crate::scheduled_tasks::scheduled_task_service::rpc as scheduled;
 use crate::server_discover_inference_servers::{self as discovery, DISCOVER_INFERENCE_SERVERS};
@@ -400,6 +402,8 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     ) => payload.is_some_and(|payload| {
                         crate::inference::local_engine_manager::rpc::is_valid_input(tag, payload)
                     }),
+                    Some(tag) if preview_sessions::handles(tag) => payload
+                        .is_some_and(|payload| preview_sessions::is_valid_input(tag, payload)),
                     Some(preview_ports::STOP_LOCAL_SERVER) => {
                         payload.is_some_and(preview_ports::is_valid_stop)
                     }
@@ -760,6 +764,7 @@ pub fn may_hand_back(tag: &str) -> bool {
         || is_project_clone_method(tag)
         || is_device_service_method(tag)
         || crate::peer::rpc::handles(tag)
+        || preview_sessions::handles(tag)
     {
         return true;
     }
@@ -1298,6 +1303,7 @@ pub fn router(
         &scopes,
         state.vcs.node(),
     );
+    let router = preview_sessions::client_routes(router, &scopes);
     with_environment_tools(router, &scopes, state)
         .stream(SUBSCRIBE_SERVER_LIFECYCLE, move |_, _| {
             if let Err(failure) = require_scope(&lifecycle_scopes, "orchestration:read") {
@@ -2285,6 +2291,7 @@ fn with_pull_request_lookup(
 fn is_pull_request_method(tag: &str) -> bool {
     pull_request_live::METHODS
         .iter()
+        .chain(&PULL_REQUEST_STREAMS)
         .any(|(method, _)| *method == tag)
 }
 
@@ -2300,6 +2307,13 @@ pub(crate) fn with_pull_requests(
         router = router.unary(tag, move |payload, _| match require_scope(&scopes, scope) {
             Ok(()) => pull_request_answer(live.clone(), tag, payload),
             Err(failure) => std::future::ready(Err(failure)).boxed(),
+        });
+    }
+    for (tag, scope) in PULL_REQUEST_STREAMS {
+        let scopes = scopes.clone();
+        router = router.stream(tag, move |_, _| match require_scope(&scopes, scope) {
+            Ok(()) => pull_request_live::refreshes::REFRESHES.subscribe(tag),
+            Err(failure) => stream::once(async { Err(failure) }).boxed(),
         });
     }
     router
@@ -3305,7 +3319,7 @@ mod tests {
     }
 
     #[test]
-    fn takes_only_local_server_requests_the_contract_takes() {
+    fn takes_only_preview_requests_the_contract_takes() {
         let session = Session::new(Arc::new(Router::new()), Vec::new());
         let request = |tag: &str, payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
         for (tag, valid, refused) in [
@@ -3319,6 +3333,12 @@ mod tests {
                 json!({ "configuredUrls": ["http://localhost:3000/"] }),
                 json!({ "configuredUrls": [""] }),
             ),
+            (
+                "preview.list",
+                json!({ "threadId": "thread-1" }),
+                json!({ "threadId": " thread-1" }),
+            ),
+            ("subscribePreviewEvents", json!({}), json!([])),
         ] {
             assert!(is_local(&request(tag, valid), &session), "{tag}");
             assert!(!is_local(&request(tag, refused), &session), "{tag}");

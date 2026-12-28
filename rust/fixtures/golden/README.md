@@ -111,3 +111,11 @@ cases, and the link's expiry was moved in its database for `*.expired`. The link
 
 Environment ids, the host name, folders, pairing codes and credentials are replaced. Times of the
 recording day and 30 days on are masked when compared.
+
+## `preview`
+
+One sequence over the methods of the preview sessions, recorded on a server that has just started,
+with the events `subscribePreviewEvents` sent meanwhile as the last line. `record.mjs <url>
+<token file>` writes `node.ndjson` with the replies as they are on the wire. No case opens a tab with
+`"runtime": "server"`, which would start a browser. Times, the server's id and the tab ids are masked
+when compared.

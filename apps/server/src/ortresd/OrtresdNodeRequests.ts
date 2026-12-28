@@ -31,6 +31,7 @@ import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
 import * as OrtresdPeerLinks from "./OrtresdPeerLinks.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
+import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
@@ -76,6 +77,8 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   // They wait for nothing, and a user is waiting for them to stop a server.
   "previewServerState",
   "previewCommandStop",
+  // It ends by itself, and a user is waiting for the tab to close.
+  "previewBeforeClose",
   // ortresd asks these while it holds a workspace lease.
   "storageCleanupSettings",
   "storageCleanupIsLive",
@@ -321,6 +324,7 @@ export const layer = Layer.effectDiscard(
     OrtresdWorkspaceEntries.makeHandlers,
     OrtresdLocalEngines.makeHandlers,
     OrtresdPortDiscovery.makeHandlers,
+    OrtresdPreviews.makeHandlers,
     OrtresdDevices.makeHandlers,
     OrtresdDispatch.makeHandlers,
     OrtresdTerminals.makeHandlers,

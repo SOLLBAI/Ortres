@@ -48,17 +48,27 @@ use ortres_forge::server_git_hub_pull_request_api::{
     GitHubPullRequestApi, GitHubPullRequestApiServices,
 };
 
+pub mod refreshes;
+
+use refreshes::{NodeSync, REFRESHES, Refreshes};
+
 /// The mounted methods, each with its scope. A method joins them with a line here and, where it
 /// asks GitHub something new, an arm in `github_api`.
-pub const METHODS: [(&str, &str); 4] = [
+pub const METHODS: [(&str, &str); 7] = [
     ("pullRequests.diffFileContents", "orchestration:read"),
     ("pullRequests.filesViewed", "orchestration:read"),
+    ("pullRequests.invalidate", "orchestration:read"),
+    ("pullRequests.reportState", "orchestration:read"),
+    ("pullRequests.setFilesViewed", "source-control:write"),
     ("pullRequests.setThreadResolution", "source-control:write"),
     ("pullRequests.stack", "orchestration:read"),
 ];
 
 /// Those of [`METHODS`] that write to the host, which Node is told of.
-const WRITES: [&str; 1] = ["pullRequests.setThreadResolution"];
+const WRITES: [&str; 2] = [
+    "pullRequests.setFilesViewed",
+    "pullRequests.setThreadResolution",
+];
 
 const NODE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -119,7 +129,8 @@ fn store_error(operation: &str, detail: &str) -> PullRequestFilesViewedRepositor
     })
 }
 
-/// Node writes this table, so ortresd only reads it.
+/// Marks for hosts that keep none themselves. GitHub keeps its own, and the other hosts' pull
+/// requests are Node's, so Node is the only writer.
 struct ViewedMarks {
     database_path: String,
 }
@@ -201,6 +212,7 @@ pub struct PullRequestLive {
     services: Arc<SourceControlServices>,
     node: Arc<NodeCalls>,
     seen: Mutex<Seen>,
+    refreshes: &'static Refreshes,
 }
 
 fn pull_requests(
@@ -280,7 +292,7 @@ fn pull_requests(
 }
 
 impl PullRequestLive {
-    /// Nothing is asked of any host here.
+    /// Nothing is asked of any host here. Runs inside the async runtime.
     pub fn new(
         services: Arc<SourceControlServices>,
         node: Arc<NodeCalls>,
@@ -289,7 +301,7 @@ impl PullRequestLive {
         let rpc = PullRequestRpc {
             pull_requests: pull_requests(&services, database_path)?,
             review_guides: None,
-            sync: None,
+            sync: Some(Arc::new(NodeSync(Arc::clone(&node)))),
         };
         Ok(Self::over(rpc, services, node))
     }
@@ -299,12 +311,15 @@ impl PullRequestLive {
         services: Arc<SourceControlServices>,
         node: Arc<NodeCalls>,
     ) -> Self {
-        Self {
+        let live = Self {
             rpc,
             services,
             node,
             seen: Mutex::default(),
-        }
+            refreshes: &REFRESHES,
+        };
+        live.forward_state_changes();
+        live
     }
 
     /// Answers one of [`METHODS`]; the caller has checked the scope. Everything that hands the
@@ -312,19 +327,23 @@ impl PullRequestLive {
     pub async fn call(self: Arc<Self>, method: &str, payload: Value) -> Result<Value, Failure> {
         self.services.require_settings()?;
         let input = decode_payload(method, &payload).ok_or_else(hand_back)?;
+        if method == "pullRequests.invalidate" {
+            return Box::pin(self.invalidate(&input)).await;
+        }
+        let target = input.get("reference").unwrap_or(&input);
         let service = &self.rpc.pull_requests;
         let project = service
-            .require_project(&input)
+            .require_project(target)
             .await
             .map_err(|_| hand_back())?;
         if project.kind != "github" {
             return Err(hand_back());
         }
-        let mut reference = json!({
-            "projectId": input["projectId"],
+        let reference = json!({
+            "projectId": target["projectId"],
             "host": project.host,
             "repository": project.repository,
-            "number": input["number"],
+            "number": target["number"],
         });
         self.catch_up(&reference).await?;
         if !WRITES.contains(&method) {
@@ -335,12 +354,7 @@ impl PullRequestLive {
         // A client that goes away must not leave the write unreported.
         let written = tokio::spawn(async move {
             let answer = live.rpc.call(&method, payload).await;
-            reference["succeeded"] = json!(answer.is_ok());
-            // The write stands either way; Node's held reads run out on their own.
-            let _ = live
-                .node
-                .call("pullRequestWritten", json!(reference), NODE_TIMEOUT)
-                .await;
+            live.report_write(&method, reference, answer.is_ok()).await;
             answer
         });
         written.await.unwrap_or_else(|error| {
