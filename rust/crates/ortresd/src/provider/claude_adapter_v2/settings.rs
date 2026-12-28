@@ -523,5 +523,6 @@ pub(super) fn subagent_transcript_effort(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 #[path = "settings_tests.rs"]
 mod tests;

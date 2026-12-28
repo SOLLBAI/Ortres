@@ -470,5 +470,6 @@ pub(super) fn skill_mentions_from(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 #[path = "prompt_tests.rs"]
 mod tests;

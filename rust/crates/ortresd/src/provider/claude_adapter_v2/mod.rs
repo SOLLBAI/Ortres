@@ -398,5 +398,8 @@ pub fn claude_provider_capabilities_v2() -> Value {
 }
 
 #[cfg(test)]
-#[path = "adapter_tests.rs"]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod adapter_tests;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod test_harness;

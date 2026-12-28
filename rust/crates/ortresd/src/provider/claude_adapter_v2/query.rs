@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use futures::StreamExt as _;
-use ortres_provider::claude_model_catalog::ClaudeModelCatalog;
 use ortres_provider::claude_query_options::{
     ClaudeBypassAvailability, ClaudeInstanceSettings, ClaudeQueryOptionsInput,
     ClaudeRuntimeQueryPolicy, claude_runtime_query_policy_for_runtime_policy,
@@ -206,11 +205,10 @@ impl SessionInner {
         &self,
         input: &ProviderAdapterV2TurnInput,
         launch_arg_settings: Option<&Map<String, Value>>,
-    ) -> (ClaudeModelCatalog, CompiledClaudeModelSelection) {
+    ) -> CompiledClaudeModelSelection {
         let cwd = input.runtime_policy.cwd.as_deref();
         let catalog = self.state.routed_catalog(cwd, launch_arg_settings).await;
-        let selection = compile_selection(&input.model_selection, &catalog);
-        (catalog, selection)
+        compile_selection(&input.model_selection, &catalog)
     }
 
     async fn missed_transcript_messages(&self, live: &Arc<LiveQuery>) -> bool {
@@ -331,7 +329,7 @@ impl SessionInner {
             Some(live) => live.launch_arg_settings.clone(),
             None => self.state.settings.launch_arg_settings(cwd)?,
         };
-        let (mut catalog, mut selection) = self
+        let mut selection = self
             .compile_routed(input, launch_arg_settings.as_ref())
             .await;
         if let Some(live) = reusable.as_ref().filter(|_| !resume) {
@@ -378,7 +376,7 @@ impl SessionInner {
         }
         if reusable.is_some() {
             launch_arg_settings = self.state.settings.launch_arg_settings(cwd)?;
-            (catalog, selection) = self
+            selection = self
                 .compile_routed(input, launch_arg_settings.as_ref())
                 .await;
         }

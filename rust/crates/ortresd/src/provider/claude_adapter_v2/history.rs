@@ -385,5 +385,6 @@ fn has_unseen_messages(lines: &[String], emitted: &HashSet<String>) -> Option<bo
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 #[path = "history_tests.rs"]
 mod tests;
