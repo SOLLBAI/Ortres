@@ -133,16 +133,6 @@ pub fn sanitize_branch_fragment(raw: &str) -> String {
     }
 }
 
-/// `sanitizeFeatureBranchName`.
-pub fn sanitize_feature_branch_name(raw: &str) -> String {
-    let fragment = sanitize_branch_fragment(raw);
-    if fragment.contains('/') {
-        fragment
-    } else {
-        format!("feature/{fragment}")
-    }
-}
-
 /// `resolveAutoFeatureBranchName`: the preferred name, numbered where a branch is in its way.
 pub fn resolve_auto_feature_branch_name(existing: &[String], preferred: &str) -> String {
     let preferred = js_trim(preferred);
