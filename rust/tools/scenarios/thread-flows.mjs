@@ -80,9 +80,10 @@ class OpenThread {
   #subscription;
   #client;
 
-  constructor(flow, id) {
+  constructor(flow, id, options = {}) {
     this.flow = flow;
     this.id = id;
+    this.options = options;
   }
 
   /** Also after a restart, when the client hears a snapshot first and then what is new. */
@@ -91,9 +92,11 @@ class OpenThread {
     this.#client = client;
     this.items = [];
     this.ended = undefined;
+    const input = { threadId: this.id };
+    if (this.options.afterSequence !== undefined) input.afterSequence = this.options.afterSequence;
     this.#subscription = client.stream(
       "orchestration.subscribeThread",
-      { threadId: this.id },
+      input,
       (item) => {
         this.items.push(item);
         if (item.kind === "snapshot") {
@@ -296,8 +299,8 @@ class Flow {
     return this.openThread(name);
   }
 
-  async openThread(name) {
-    const thread = await new OpenThread(this, this.id(name)).open();
+  async openThread(name, options) {
+    const thread = await new OpenThread(this, this.id(name), options).open();
     this.threads.push(thread);
     return thread;
   }
@@ -713,7 +716,8 @@ export const threadFlows = [
     const cancel = (threadId) => client.request("worktreeSetup.cancel", { threadId });
 
     const launched = await launch("root");
-    const root = await flow.openThread("root");
+    // Replay from the start so events committed while the launch settles stay in the stream.
+    const root = await flow.openThread("root", { afterSequence: 0 });
     await root.over("root-first");
     const repeated = await launch("root");
     record("a launch, twice", [launched.resumed, repeated.resumed]);
