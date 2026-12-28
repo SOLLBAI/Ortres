@@ -12,6 +12,9 @@ use ortres_provider::provider_core::server_provider_adapter::{
     OrchestrationV2ProviderCapabilities, ProviderAdapterV2, ProviderAdapterV2SessionRuntime,
     ProviderSelectionTransitionInput, ProviderSelectionTransitionPlan,
 };
+use ortres_provider::provider_core::server_provider_auth_flow::{
+    Controller, CredentialBinding, ProviderAuthFlowOptions, ProviderAuthScope, make,
+};
 use ortres_provider::provider_core::server_text_generation_operations::{
     GitBranchNames, from_runner,
 };
@@ -20,6 +23,8 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
 use super::*;
+use crate::provider::built_in_drivers::tests::{antigravity, registry as built_in_registry};
+use crate::provider::drivers::antigravity_driver::driver_tests::{Fixture, soon};
 use crate::provider::model_manifest::BUNDLED_MODEL_MANIFEST;
 use crate::provider::provider_instance_registry::ManagedServerProvider;
 
@@ -159,4 +164,88 @@ async fn leaves_out_an_instance_it_cannot_start_sessions_of() {
         error,
         ProviderAdapterRegistryV2Error::Lookup { .. }
     ));
+}
+
+fn flow(instance_id: &str, scope: &ProviderAuthScope) -> Controller {
+    let options = ProviderAuthFlowOptions {
+        instance_id: instance_id.to_owned(),
+        credential_binding: CredentialBinding {
+            owner: "t3".to_owned(),
+            key: "shared-account".to_owned(),
+        },
+        methods: Arc::new(|| std::future::ready(Ok(Vec::new())).boxed()),
+        default_method_id: None,
+        refresh_methods_after_auth: false,
+        authenticate: Arc::new(|_, _| panic!("nobody signs in here")),
+        logout: Arc::new(|| std::future::ready(Ok(None)).boxed()),
+        remove_method: None,
+        timeout_ms: None,
+    };
+    make(options, scope)
+}
+
+#[tokio::test]
+async fn starts_no_session_while_a_peer_signs_out_of_the_same_account() {
+    let scope = ProviderAuthScope::make();
+    let peer = flow("peer", &scope);
+    let registry = registry(vec![
+        instance(
+            "lab",
+            "fake",
+            NamedAdapter("lab"),
+            Some(Box::new(flow("lab", &scope))),
+        ),
+        instance(
+            "peer",
+            "fake",
+            NamedAdapter("peer"),
+            Some(Box::new(peer.clone())),
+        ),
+    ]);
+    let (stopping, is_stopping) = tokio::sync::oneshot::channel();
+    let signing_out = tokio::spawn(async move {
+        let stop_sessions = async move {
+            let _ = stopping.send(());
+            std::future::pending().await
+        };
+        peer.logout(stop_sessions.boxed()).await
+    });
+    soon(is_stopping).await.unwrap();
+
+    let input = serde_json::from_value(json!({
+        "threadId": "thread",
+        "providerSessionId": "session",
+        "modelSelection": { "instanceId": "lab", "model": "test-model" },
+        "runtimePolicy": {
+            "runtimeMode": "full-access",
+            "interactionMode": "default",
+            "cwd": "/workspace",
+        },
+    }))
+    .unwrap();
+    let adapter = registry.get("lab").await.ok().unwrap();
+    // The adapter panics when it is asked to open one.
+    let refusal = soon(adapter.open_session(input)).await.err().unwrap();
+    let ProviderAdapterV2Error::OpenSession {
+        cause: Some(cause), ..
+    } = &refusal
+    else {
+        panic!("not a refused start: {refusal:?}");
+    };
+    assert_eq!(
+        cause["detail"],
+        "This provider's sign-in is changing. Try again after it finishes."
+    );
+    signing_out.abort();
+}
+
+#[tokio::test]
+async fn knows_the_sign_in_of_antigravity_by_its_type() {
+    let fixture = Fixture::new();
+    let entry = json!({ "driver": "antigravity", "enabled": false });
+    let (services, _scope) = built_in_registry(antigravity(&fixture), entry).await;
+    let manifest = Arc::new(BUNDLED_MODEL_MANIFEST.as_ref().unwrap().clone());
+    let registry =
+        provider_adapter_registry(services.registry, Arc::new(move || Arc::clone(&manifest)));
+    assert_eq!(registry.list().await, ["lab"]);
 }

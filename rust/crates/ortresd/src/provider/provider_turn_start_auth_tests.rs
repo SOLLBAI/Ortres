@@ -157,15 +157,18 @@ async fn a_logout_message_stops_the_sessions_of_the_account_before_it_signs_out(
     let fixture = Fixture::new();
     let (services, _scope) = registry(antigravity(&fixture), disabled()).await;
     let sessions = Arc::new(Sessions::default());
-    let auth: Arc<dyn ProviderTurnStartAuth> = Arc::new(orchestrator_auth_service(
+    let built = Arc::new(OnceLock::new());
+    let make = make_provider_auth(
         services.registry,
         store(&[
             ("running", "lab", "running"),
             ("ended", "lab", "stopped"),
             ("of-another", "codex", "running"),
         ]),
-        Arc::clone(&sessions) as Arc<dyn ProviderSessionManagerV2Shape>,
-    ));
+        Arc::clone(&built),
+    );
+    let auth = make(Arc::clone(&sessions) as Arc<dyn ProviderSessionManagerV2Shape>);
+    assert!(built.get().is_some());
 
     let prompt = auth.try_handle_prompt_command(message("Log me out, please", true));
     assert_eq!(soon(prompt).await, Ok(false));

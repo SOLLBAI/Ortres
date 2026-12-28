@@ -8,11 +8,9 @@ use ortres_orchestration::provider_adapter_registry::{
     CompatibilityOf, ProviderAdapterAuth, ProviderAdapterInstances, ProviderAdapterRegistryV2,
     RegisteredProviderInstance, from_provider_instance_registry,
 };
-use ortres_provider::provider_acp_registry::server_driver::AcpRegistryAuthController;
 use ortres_provider::provider_core::server_compatibility::CompatibilityAdvisory;
-use ortres_provider::provider_core::server_provider_auth_flow::Controller;
-use ortres_provider::provider_cursor::server_auth::ProviderAuthController as CursorController;
 
+use crate::provider::built_in_auth::{BuiltInAuth, UnknownAuth};
 use crate::provider::built_in_drivers::BuiltInDriverMembers;
 use crate::provider::model_manifest::{ModelManifestData, provider_compatibility};
 use crate::provider::provider_instance_registry::{ProviderInstance, ProviderInstanceRegistry};
@@ -61,7 +59,7 @@ fn registered(instance: ProviderInstance) -> Option<RegisteredProviderInstance> 
     let members = instance
         .driver_members
         .downcast_ref::<BuiltInDriverMembers>();
-    let auth = members.map(|members| adapter_auth(&instance.driver_kind, members));
+    let auth = members.map(|members| adapter_auth(members));
     let (Some(members), Some(Ok(auth))) = (members, auth) else {
         tracing::error!(
             instance_id = %instance.instance_id,
@@ -83,24 +81,14 @@ fn registered(instance: ProviderInstance) -> Option<RegisteredProviderInstance> 
     })
 }
 
-struct UnknownAuth;
-
-fn adapter_auth(driver: &str, members: &BuiltInDriverMembers) -> Result<AdapterAuth, UnknownAuth> {
-    let Some(auth) = &members.auth else {
-        return Ok(None);
-    };
-    if let Some(auth) = auth.downcast_ref::<Controller>() {
-        Ok(Some(Arc::new(auth.clone())))
-    } else if let Some(auth) = auth.downcast_ref::<AcpRegistryAuthController>() {
-        Ok(Some(Arc::new(auth.controller.clone())))
-    } else if let Some(auth) = auth.downcast_ref::<CursorController>() {
-        Ok(Some(Arc::new(auth.clone())))
-    } else if driver == "antigravity" {
-        // Its controller has none of the members a session start asks for.
-        Ok(None)
-    } else {
-        Err(UnknownAuth)
-    }
+fn adapter_auth(members: &BuiltInDriverMembers) -> Result<AdapterAuth, UnknownAuth> {
+    Ok(match BuiltInAuth::of(members)? {
+        Some(BuiltInAuth::Flow(auth)) => Some(Arc::new(auth)),
+        Some(BuiltInAuth::AcpRegistry(auth)) => Some(Arc::new(auth.controller)),
+        Some(BuiltInAuth::Cursor(auth)) => Some(Arc::new(auth)),
+        // Its adapter starts each process through `with_process`, which refuses during a change.
+        Some(BuiltInAuth::Antigravity(_)) | None => None,
+    })
 }
 
 #[cfg(test)]
