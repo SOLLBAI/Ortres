@@ -722,6 +722,12 @@ export const threadFlows = [
       baseRef,
       stages: stages.map(({ id, status }) => ({ id, status })),
     });
+    // The stream to compare begins once nothing more happens, so it starts at the same event.
+    const watcher = await flow.openThread("worktree");
+    await watcher.over("worktree-first", "failed");
+    await flow.quiet();
+    watcher.close();
+    flow.threads = flow.threads.filter((thread) => thread !== watcher);
     await flow.openThread("worktree");
   }),
   // From the owner of the threads to a Node server alone and back, each time in the middle of a

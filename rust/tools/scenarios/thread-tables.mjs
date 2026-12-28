@@ -1,6 +1,6 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import * as NodeSqlite from "node:sqlite";
 
 /** The tables whose one writer is the orchestrator, each with the column that says whose row it is. */
 const TABLES = {
@@ -33,7 +33,7 @@ const TABLES = {
 
 function withDatabase(home, read) {
   const path = NodePath.join(home, "userdata", "statev2.sqlite");
-  const database = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
+  const database = new NodeSqlite.DatabaseSync(path, { readOnly: true, timeout: 5000 });
   try {
     // All reads see one state, though the server goes on writing.
     database.exec("BEGIN");
@@ -96,7 +96,7 @@ const parsed = (value) => {
 
 /** The rows of the threads and projects `owners`, as `{ kind, value }`, events in their order. */
 export function readRows(home, owners) {
-  return withDatabase(home, (database) =>
+  const rows = withDatabase(home, (database) =>
     Object.entries(TABLES).flatMap(([kind, owner]) => {
       const holes = owners.map(() => "?").join();
       const order = kind === "orchestration_events" ? "ORDER BY sequence" : "";
@@ -116,6 +116,41 @@ export function readRows(home, owners) {
       return histories(events).map((value) => ({ kind, value }));
     }),
   );
+  return evenSessionStops(rows);
+}
+
+const RECONCILE = /^command:runtime-reconcile:(startup|shutdown):/;
+
+/**
+ * A server that starts or stops ends the provider sessions of its threads. Node does it in the
+ * command of each thread, ortresd in one more command after all threads. The event stays, without
+ * the command it came with; the receipt of a command that did nothing else goes.
+ */
+export function evenSessionStops(rows) {
+  const isStop = ({ kind, value }) =>
+    kind === "orchestration_events" &&
+    value.type === "provider-session.updated" &&
+    RECONCILE.test(value.command_id);
+  const others = new Set(
+    rows
+      .filter((row) => row.kind === "orchestration_events" && !isStop(row))
+      .map(({ value }) => value.command_id),
+  );
+  const alone = new Set(
+    rows
+      .filter((row) => isStop(row) && !others.has(row.value.command_id))
+      .map(({ value }) => value.command_id),
+  );
+  return rows
+    .filter(
+      ({ kind, value }) =>
+        kind !== "orchestration_command_receipts" || !alone.has(value.command_id),
+    )
+    .map((row) => {
+      if (!isStop(row)) return row;
+      const command = `${RECONCILE.exec(row.value.command_id)[0]}sessions`;
+      return { ...row, value: { ...row.value, command_id: command, correlation_id: command } };
+    });
 }
 
 export function entityOf(type, payload, threadId) {

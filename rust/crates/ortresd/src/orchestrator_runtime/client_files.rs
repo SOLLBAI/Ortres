@@ -63,8 +63,9 @@ impl AnswerAttachmentPaths for AnswerPaths {
             let by_question = attachments_by_question_id.iter().map(|(id, attachments)| {
                 Ok((id.clone(), serde_json::from_value(json!(attachments))?))
             });
-            let by_question: UserInputAttachments =
-                by_question.collect::<Result<_, _>>().map_err(unreadable)?;
+            let by_question: Result<UserInputAttachments, serde_json::Error> =
+                by_question.collect();
+            let by_question = by_question.map_err(unreadable)?;
             let read = serde_json::from_value(answers.clone()).map_err(unreadable)?;
             let files = Some(&by_question);
             let named = append_user_input_attachment_paths(read, files, attachments_dir, &self.0);
