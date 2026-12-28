@@ -172,6 +172,12 @@ pub(super) async fn answer(
                 .await?;
             encoded(method, checks)
         }
+        M::GetChangeRequestWatchFingerprint => {
+            let fingerprint = provider
+                .get_change_request_watch_fingerprint(context, at, number)
+                .await?;
+            encoded(method, fingerprint)
+        }
         M::GetReviewThreadComments => {
             let page = provider
                 .get_review_thread_comments(

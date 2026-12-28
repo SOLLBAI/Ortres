@@ -146,7 +146,7 @@ async fn a_dropped_creation_ends_git_and_leaves_no_worktree_or_branch() {
     assert!(made.unwrap().success());
     std::fs::create_dir_all(&hooks).unwrap();
     let hook = format!("#!/bin/sh\necho started > \"{started}\"\nexec sleep 600\n");
-    crate::test_program::write_program(&format!("{hooks}/post-checkout"), hook);
+    crate::test_program::write_program(format!("{hooks}/post-checkout"), hook);
     world.run(&shop, &["config", "core.hooksPath", &hooks]);
 
     let git = launched(&world);

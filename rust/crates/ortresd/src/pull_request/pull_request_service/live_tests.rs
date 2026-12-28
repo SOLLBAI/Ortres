@@ -54,6 +54,18 @@ fn answered(request: &HttpRequest) -> (String, String) {
                 "filesViewed",
                 pull(json!({ "pullRequest": { "files": files } })),
             )
+        } else if body.contains("query PullRequestWatchFingerprint") {
+            let watched = json!({
+                "state": "OPEN",
+                "mergeable": "MERGEABLE",
+                "headRefOid": NEW,
+                "comments": { "totalCount": 0, "nodes": [] },
+                "reviews": { "totalCount": 0, "nodes": [] },
+                "reviewThreads": { "totalCount": 0 },
+                "mergeQueueRemovals": { "filteredCount": 0 },
+                "commits": { "nodes": [] },
+            });
+            ("watched", pull(json!({ "pullRequest": watched })))
         } else if body.contains("query PullRequestSubject") {
             let answer = json!({ "data": {
                 "repository": { "pullRequest": { "id": "PR_7" } },

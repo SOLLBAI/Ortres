@@ -68,8 +68,8 @@ async fn makes_renames_and_removes_the_task_folder_of_a_launch() {
     assert_eq!(world.worktree_count(&api), 1);
 }
 
-#[test]
-fn an_agent_below_full_access_runs_none_of_the_projects_commands() {
+#[tokio::test]
+async fn an_agent_below_full_access_runs_none_of_the_projects_commands() {
     let world = World::new();
     let folders = LaunchedTaskFolders::new(Arc::clone(&world.service));
     let modes = |runtime_mode| DispatchModesImpl {

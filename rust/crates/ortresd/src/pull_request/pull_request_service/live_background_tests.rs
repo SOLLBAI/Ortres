@@ -52,7 +52,23 @@ async fn reads_a_stack_of_github_here_until_it_is_forgotten() {
 }
 
 #[tokio::test]
+async fn reads_what_a_watch_of_github_compares_here() {
+    let server = server().await;
+    let reads = BackgroundPullRequests(Arc::clone(&server.live));
+    let found = within(reads.watch_fingerprint(reference())).await.unwrap();
+    let found = found.expect("a fingerprint");
+    assert!(found.status.contains(NEW), "{}", found.status);
+    assert!(!found.covers_detail);
+    assert_eq!(server.count("watched"), 1);
+}
+
+#[tokio::test]
 async fn asks_node_for_a_pull_request_of_another_host() {
+    let reference = || {
+        let mut reference = reference();
+        reference["host"] = json!("gitlab.com");
+        reference
+    };
     let (node, asked) = node_answering(|request| match request["payload"]["read"].as_str() {
         Some("watchFingerprint") => json!({ "value": {
             "status": "s", "remarks": "r", "coversDetail": true,
