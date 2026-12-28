@@ -1,16 +1,20 @@
 #![allow(dead_code)]
 
-//! The members of `apps/server/src/orchestration-v2/CheckpointService.ts` that a rollback calls.
-//! The others, which capture, have no Rust version yet.
+//! Port of `apps/server/src/orchestration-v2/CheckpointService.ts`: here what a rollback calls, in
+//! [`capture`] what a run calls. `prepareRootRunScope` is in the orchestrator's `root_scope`.
+
+mod capture;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
 use futures::{StreamExt, stream};
+use ortres_forge::git_checkpoints::CaptureHeadInput;
 use ortres_fs::read_file::separator;
 use ortres_orchestration::checkpoint_rollback_service::service::RollbackCheckpoints;
 use ortres_orchestration::run_execution_service::RunExecutionCause;
+use ortres_orchestration::sql_client::Clock;
 use ortres_provider::provider_core::server_id_allocator::allocate;
 use ortres_shared::keyed_lock::{self, KeyedLock};
 use serde_json::{Value, json};
@@ -31,8 +35,8 @@ use crate::worktrees_directory::join;
 const REPOSITORY_SCOPE_CONCURRENCY: usize = 6;
 const REF_UNAVAILABLE: &str = "Checkpoint ref is unavailable.";
 
-/// `CaptureCheckpointInput`, and `RestoreCheckpointInput` without `fallbackToHead`, which no
-/// rollback sets.
+/// `CaptureCheckpointInput` without `previousCheckpointRef`, and `RestoreCheckpointInput` without
+/// `fallbackToHead`, which no rollback sets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckpointFolder {
     pub cwd: String,
@@ -41,14 +45,31 @@ pub struct CheckpointFolder {
     pub exclude_paths: Vec<String>,
 }
 
-/// The members of `apps/server/src/checkpointing/CheckpointStore.ts` that a rollback calls. An
-/// error is the `CheckpointStoreError` as JSON.
+/// `fromCheckpointRef` and `toCheckpointRef` of a comparison.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckpointRange {
+    pub cwd: String,
+    pub from: String,
+    pub to: String,
+}
+
+/// `apps/server/src/checkpointing/CheckpointStore.ts`. An error is the `CheckpointStoreError` as
+/// JSON.
 ///
 /// The app's is [`crate::vcs_checkpoint_store::VcsCheckpointStore`].
 ///
 /// Dropping a future must end the Git it started, before the drop returns: the folder is put back
 /// right after. `ortres_forge::git::ended_on_drop` does that. It blocks the thread for as long.
 pub trait CheckpointStore: Send + Sync {
+    /// Fails on a repository that Git cannot read.
+    fn is_git_repository<'a>(&'a self, cwd: &'a str) -> BoxFuture<'a, Result<bool, Value>>;
+
+    /// The commit the folder matches exactly.
+    fn resolve_clean_head<'a>(
+        &'a self,
+        cwd: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, Value>>;
+
     fn has_checkpoint_ref<'a>(
         &'a self,
         cwd: &'a str,
@@ -58,7 +79,27 @@ pub trait CheckpointStore: Send + Sync {
     fn capture_checkpoint<'a>(
         &'a self,
         folder: &'a CheckpointFolder,
+        previous_ref: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), Value>>;
+
+    /// Snapshots a commit the folder matched, without reading the folder.
+    fn capture_head_checkpoint<'a>(
+        &'a self,
+        input: &'a CaptureHeadInput,
+    ) -> BoxFuture<'a, Result<(), Value>>;
+
+    /// `diffCheckpoints` with `format: "numstat"`, whitespace changes included.
+    fn numstat<'a>(
+        &'a self,
+        range: &'a CheckpointRange,
+        exclude_paths: &'a [String],
+    ) -> BoxFuture<'a, Result<String, Value>>;
+
+    /// `None` when nothing tells what the turn wrote from what Git brought in.
+    fn list_authored_paths<'a>(
+        &'a self,
+        range: &'a CheckpointRange,
+    ) -> BoxFuture<'a, Result<Option<HashSet<String>>, Value>>;
 
     /// `false` when the ref is not there.
     fn restore_checkpoint<'a>(
@@ -77,14 +118,13 @@ pub trait CheckpointStore: Send + Sync {
 pub struct CheckpointServiceDeps {
     pub store: Arc<dyn CheckpointStore>,
     pub workspace_folders: WorkspaceFolders,
-    /// `repositoryStates.delete`, by scope id: what the capturing members knew of a folder no
-    /// longer holds.
-    pub forget_repository_state: Arc<dyn Fn(&str) + Send + Sync>,
+    pub now: Clock,
 }
 
 struct Service {
     deps: CheckpointServiceDeps,
     workspace_locks: KeyedLock<String>,
+    known: Mutex<capture::Known>,
 }
 
 /// `CheckpointServiceV2`.
@@ -145,6 +185,18 @@ fn nested_scope_paths(
     nested
 }
 
+async fn resolve_nested_scope_paths(scopes: &[Value]) -> HashMap<String, Vec<String>> {
+    let folders: Vec<_> = (scopes.iter())
+        .map(|scope| {
+            (
+                text(&scope["id"]).to_owned(),
+                text(&scope["cwd"]).to_owned(),
+            )
+        })
+        .collect();
+    blocking(move || nested_scope_paths(&HostFolderFileSystem, &folders)).await
+}
+
 /// What a restore did so far, for putting it back.
 #[derive(Default)]
 struct Rewound {
@@ -186,14 +238,14 @@ impl Service {
         // One an earlier failed rewind left is still the only copy of how the folder was.
         let kept = store.has_checkpoint_ref(cwd, &pre_rewind.checkpoint_ref);
         if !kept.await? {
-            store.capture_checkpoint(&pre_rewind).await?;
+            store.capture_checkpoint(&pre_rewind, None).await?;
         }
         let target = CheckpointFolder {
             checkpoint_ref: text(&checkpoint["ref"]).to_owned(),
             ..pre_rewind.clone()
         };
         rewound.snapshots.push(pre_rewind);
-        (self.deps.forget_repository_state)(id);
+        self.known().forget_repository(id);
         match store.restore_checkpoint(&target).await? {
             true => Ok(()),
             false => Err(REF_UNAVAILABLE.into()),
@@ -207,15 +259,7 @@ impl Service {
         rewound: &mut Rewound,
     ) -> Result<(), Value> {
         self.check(targets).await?;
-        let folders: Vec<_> = (scopes.iter())
-            .map(|scope| {
-                (
-                    text(&scope["id"]).to_owned(),
-                    text(&scope["cwd"]).to_owned(),
-                )
-            })
-            .collect();
-        let nested = blocking(move || nested_scope_paths(&HostFolderFileSystem, &folders)).await;
+        let nested = resolve_nested_scope_paths(&scopes).await;
         for target in targets {
             let cwd = text(&target.0["cwd"]).to_owned();
             let rewind = self.rewind_folder(target, &nested, rewound);
@@ -328,7 +372,7 @@ impl Service {
             .map(|ordinal| checkpoint_ref_for_scope_ordinal(id, *ordinal))
             .collect();
         let discarded = self.workspace_locks.with_lock(cwd.to_owned(), async {
-            (self.deps.forget_repository_state)(id);
+            self.known().forget_repository(id);
             self.deps.store.delete_checkpoint_refs(cwd, &refs).await
         });
         if let Err(cause) = discarded.await {
@@ -346,6 +390,7 @@ impl CheckpointService {
         Self(Arc::new(Service {
             deps,
             workspace_locks: keyed_lock::make(),
+            known: Mutex::default(),
         }))
     }
 }
@@ -438,3 +483,7 @@ impl RollbackCheckpoints for CheckpointService {
         })
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod tests;
