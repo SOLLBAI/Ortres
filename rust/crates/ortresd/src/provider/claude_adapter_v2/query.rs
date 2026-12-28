@@ -626,7 +626,7 @@ impl SessionInner {
         let open = async {
             let program = (adapter.read_program)();
             let opened = Arc::clone(&adapter.query_runner).open(input).await;
-            Ok((program, opened?))
+            Ok::<_, ClaudeAgentSdkQueryRunnerError>((program, opened?))
         };
         let refused = |detail| ClaudeAgentSdkQueryRunnerError::message("query", detail);
         let opened = match &adapter.installation_gate {

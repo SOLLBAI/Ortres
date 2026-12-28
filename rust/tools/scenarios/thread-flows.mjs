@@ -26,11 +26,11 @@ const APPROVAL = { instanceId: "devReplay", model: "approval" };
 /** Answers at once: "first fixture turn complete", then "second fixture turn complete". */
 const ANSWERS = { instanceId: "devReplay", model: "multi-turn" };
 
-function expect(condition, message, value) {
+export function expect(condition, message, value) {
   if (!condition) throw new Error(`${message}: ${JSON.stringify(value)?.slice(0, 1500)}`);
 }
 
-function expectEqual(actual, expected, message) {
+export function expectEqual(actual, expected, message) {
   const [left, right] = [JSON.stringify(actual), JSON.stringify(expected)];
   if (left === right) return;
   // Around the first difference, as the records are long.
@@ -106,7 +106,10 @@ class OpenThread {
       const left = deadline - Date.now();
       if (left <= 0 || this.ended !== undefined) {
         const known = [...this.records.values()].map(({ id, status }) => `${id} ${status}`);
-        const why = this.ended === undefined ? "Timed out" : "The stream ended";
+        const why =
+          this.ended === undefined
+            ? "Timed out"
+            : `The stream ended with ${JSON.stringify(this.ended)}`;
         throw new Error(`${why} waiting for ${what} in ${this.id}: ${known.join(", ")}`);
       }
       let timer;
@@ -212,7 +215,7 @@ class OpenThread {
 }
 
 /** One user with one project, whose ids start with the name of the flow. */
-class Flow {
+export class Flow {
   threads = [];
   shell = [];
 
