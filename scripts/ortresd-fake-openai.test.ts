@@ -5,6 +5,8 @@ import * as NodeURL from "node:url";
 import { expect, it } from "vite-plus/test";
 
 const root = NodeURL.fileURLToPath(new URL("..", import.meta.url));
+/** Only the step that expects a release build to refuse the feature may ask for one. */
+const REFUSED = "build=(cargo build --locked --release -p ortresd --features fake-openai)";
 /** They build ortresd only to test it. */
 const TEST_ONLY = ["rust-branch-check.yml", "rust-workspace.yml"];
 
@@ -38,7 +40,9 @@ it("builds no shipped ortresd with the fake OpenAI", async () => {
   expect(await NodeFSP.readFile(manifest, "utf8")).not.toMatch(/^default\s*=/m);
   for (const name of TEST_ONLY) {
     const workflow = await NodeFSP.readFile(NodePath.join(root, ".github/workflows", name), "utf8");
-    const lines = workflow.split("\n").filter((line) => line.includes("--release"));
+    const lines = workflow
+      .split("\n")
+      .filter((line) => line.includes("--release") && line.trim() !== REFUSED);
     expect(lines.join("\n")).not.toMatch(/packages|FEATURES|features/);
   }
 });

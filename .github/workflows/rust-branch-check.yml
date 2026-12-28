@@ -5,8 +5,8 @@ name: Rust branch check
 #   gh workflow run rust-branch-check.yml --ref <branch>                   the whole workspace
 #   gh workflow run rust-branch-check.yml --ref <branch> -f package=<crate>  one crate, much sooner
 #   … -f package="<crate> <crate>"                                        several in one build
-#   … -f package=ortresd -f chatgpt=true                                  also the ChatGPT scenario
 # With -f os=windows-latest it runs the tests on Windows instead of Linux, without lint.
+# With -f scenarios=true the test job also runs the ChatGPT scenario, with a debug ortresd.
 # A pull request still needs every job of rust-workspace.yml.
 
 on:
@@ -21,8 +21,8 @@ on:
         type: choice
         options: [ubuntu-24.04, windows-latest]
         default: ubuntu-24.04
-      chatgpt:
-        description: Also run rust/tools/scenarios/chatgpt.mjs. Linux only; the check must include ortresd.
+      scenarios:
+        description: Run the scenarios too.
         type: boolean
         default: false
 
@@ -47,7 +47,7 @@ jobs:
         check: ${{ fromJSON(inputs.os == 'windows-latest' && '["test"]' || '["lint", "test"]') }}
     env:
       PACKAGE: ${{ inputs.package }}
-      FEATURES: ${{ inputs.chatgpt && inputs.os != 'windows-latest' && matrix.check == 'test' && '--features=ortresd/fake-openai' || '' }}
+      FEATURES: ${{ inputs.scenarios && matrix.check == 'test' && (inputs.package == '' || contains(format(' {0} ', inputs.package), ' ortresd ')) && '--features=ortresd/fake-openai' || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -93,6 +93,7 @@ jobs:
       - name: Build unit tests
         if: ${{ matrix.check == 'test' && inputs.package == '' }}
         working-directory: rust
+        shell: bash
         run: cargo test --locked --workspace --exclude ortres-types $FEATURES --bins --no-run
 
       - name: Test
@@ -110,12 +111,23 @@ jobs:
             cargo test --locked --workspace --exclude ortres-types $FEATURES --no-fail-fast
           fi
 
-      - name: Setup Vite+ for the ChatGPT scenario
-        if: ${{ env.FEATURES != '' }}
+      # The tests of ortresd leave this binary behind; a check of other crates has none yet.
+      - name: Build ortresd
+        if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios }}
+        working-directory: rust
+        run: cargo build --locked -p ortresd --features ortresd/fake-openai
+
+      - name: Setup Vite+
+        if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios }}
         uses: ./.github/actions/setup-ci-deps
         with:
           save-pnpm-store: "false"
 
       - name: ChatGPT sign-in (Node and ortresd on one home)
-        if: ${{ env.FEATURES != '' }}
-        run: node rust/tools/scenarios/chatgpt.mjs --ortresd rust/target/debug/ortresd
+        if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios }}
+        shell: bash
+        env:
+          ORTRESD: rust/target/debug/ortresd${{ runner.os == 'Windows' && '.exe' || '' }}
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+        run: node rust/tools/scenarios/chatgpt.mjs --ortresd "$ORTRESD"

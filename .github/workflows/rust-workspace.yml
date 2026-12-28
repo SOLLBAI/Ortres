@@ -146,6 +146,25 @@ jobs:
             cargo build --locked --release -p ortresd
           fi
 
+      # The build above has compiled the dependencies with these settings, so this one stops at the
+      # compile_error of the feature within seconds, and leaves the binary alone.
+      - name: Refuse the fake OpenAI in a release build
+        if: ${{ matrix.scenarios }}
+        working-directory: rust
+        env:
+          QUICK: ${{ github.event_name == 'pull_request' && '1' || '' }}
+        run: |
+          build=(cargo build --locked --release -p ortresd --features fake-openai)
+          if [ -n "$QUICK" ]; then
+            build+=(--config 'profile.release.lto="off"' --config 'profile.release.codegen-units=16')
+          fi
+          if "${build[@]}" 2> "$RUNNER_TEMP/refused.txt"; then
+            echo "A release build accepted the feature fake-openai" >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/refused.txt"
+          grep -q "fake-openai sends the tokens of users to another server" "$RUNNER_TEMP/refused.txt"
+
       - name: Setup Vite+
         if: ${{ matrix.scenarios }}
         uses: ./.github/actions/setup-ci-deps
