@@ -43,6 +43,7 @@ use crate::provider::claude_code_model_routes::{
 use crate::provider::claude_usage_limits::make_claude_scoped_limit_names;
 use crate::provider::drivers::claude_driver::{ClaudeAdapterV2Options, ClaudeDriverSettings};
 use crate::provider_installation_gate::ProviderInstallationGate;
+use crate::text_generation::claude_text_generation::RouteClaudeModelCatalog;
 
 pub const THREAD: &str = "thread-claude-wake";
 pub const NATIVE_SESSION: &str = "native-thread-claude-wake";
@@ -80,6 +81,8 @@ pub struct Seen {
     pub forks: Vec<ClaudeAgentSdkSessionForkInput>,
     pub fork_without_head: bool,
     pub stderr: String,
+    /// The signal that ends the process, in place of exit code 1.
+    pub exit_signal: Option<&'static str>,
 }
 
 struct FakeCli {
@@ -144,14 +147,13 @@ impl ClaudeTransport for FakeCli {
     }
 
     fn exit_report(&mut self) -> TransportFuture<'_, ClaudeExitReport> {
-        let stderr_tail = lock(&self.seen).stderr.clone();
-        Box::pin(async {
-            Ok(ClaudeExitReport {
-                code: Some(1),
-                signal: None,
-                stderr_tail,
-            })
-        })
+        let seen = lock(&self.seen);
+        let report = ClaudeExitReport {
+            code: seen.exit_signal.is_none().then_some(1),
+            signal: seen.exit_signal.map(str::to_owned),
+            stderr_tail: seen.stderr.clone(),
+        };
+        Box::pin(std::future::ready(Ok(report)))
     }
 }
 
@@ -223,6 +225,9 @@ pub struct Options {
     /// How long a closed process takes to end.
     pub close_delay: Duration,
     pub platform: &'static str,
+    /// The bundled catalog when absent.
+    pub model_catalog: Option<ClaudeModelCatalog>,
+    pub route_model_catalog: RouteClaudeModelCatalog,
 }
 
 impl Default for Options {
@@ -243,6 +248,8 @@ impl Default for Options {
             mcp_sessions: server_mcp_provider_sessions::layer(),
             close_delay: Duration::ZERO,
             platform: "linux",
+            model_catalog: None,
+            route_model_catalog: Arc::new(|catalog, _, _| std::future::ready(catalog).boxed()),
         }
     }
 }
@@ -643,7 +650,9 @@ fn adapter_input(
     attachments_dir: String,
     home_directory: String,
 ) -> ClaudeAdapterV2Input {
-    let catalog: ClaudeModelCatalog = decode(bundled_claude_model_catalog());
+    let catalog = options
+        .model_catalog
+        .unwrap_or_else(|| decode(bundled_claude_model_catalog()));
     let inits = Arc::clone(seen);
     let resolved = Arc::clone(seen);
     let resolve = options.resolve;
@@ -695,7 +704,7 @@ fn adapter_input(
             on_usage_limits: Arc::new(|_| async {}.boxed()),
             on_session_init: Arc::new(move |cwd| lock(&inits).inits.push(cwd)),
             model_catalog: Arc::new(move || std::future::ready(catalog.clone()).boxed()),
-            route_model_catalog: Arc::new(|catalog, _, _| std::future::ready(catalog).boxed()),
+            route_model_catalog: options.route_model_catalog,
         },
         clock: Arc::new(move || {
             1_790_000_000_000 + i64::try_from(started.elapsed().as_millis()).unwrap()
