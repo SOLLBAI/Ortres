@@ -13,6 +13,8 @@ use std::sync::Arc;
 use futures::future::BoxFuture;
 
 use crate::provider_core::server_errors::ProviderDriverError;
+use crate::provider_core::server_provider_adapter::ProviderAdapterV2;
+use crate::provider_core::server_text_generation_operations::ProviderTextGeneration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderDriverMetadata {
@@ -63,8 +65,8 @@ pub struct ProviderInstance {
                 + Sync,
         >,
     >,
-    pub orchestration_adapter: Box<dyn Any + Send + Sync>,
-    pub text_generation: Box<dyn Any + Send + Sync>,
+    pub orchestration_adapter: Arc<dyn ProviderAdapterV2>,
+    pub text_generation: Arc<ProviderTextGeneration>,
     pub auth: Option<Box<dyn Any + Send + Sync>>,
     pub acp_session_management: Option<serde_json::Value>,
 }

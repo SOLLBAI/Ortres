@@ -70,6 +70,7 @@ async fn background_harness() -> EmitHarness {
 }
 
 /// TS: "projects ACP v2 fidelity updates into first-class orchestration items", its tool rows.
+// AcpAdapterV2.test.ts:5008
 #[tokio::test]
 async fn projects_acp_v2_fidelity_updates_into_first_class_orchestration_items() {
     let mut harness = EmitHarness::open(|_| {}).await;
@@ -317,6 +318,7 @@ async fn projects_acp_v2_fidelity_updates_into_first_class_orchestration_items()
 
 /// TS: "leaves command_execution input empty when the tool call carries no command", its running
 /// rows; the rows after the prompt settled need `finalizeTurn`.
+// AcpAdapterV2.test.ts:12738
 #[tokio::test]
 async fn leaves_command_execution_input_empty_when_the_tool_call_carries_no_command() {
     let mut harness = EmitHarness::open(|_| {}).await;

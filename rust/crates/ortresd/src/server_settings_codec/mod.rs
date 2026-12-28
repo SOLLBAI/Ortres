@@ -3,6 +3,7 @@
 //! `DEFAULT_SERVER_SETTINGS`. `crate::server_settings` answers `server.getSettings` instead: it
 //! redacts secrets, and leaves to Node what it does not follow.
 
+pub mod patch;
 pub mod schema;
 
 use std::collections::HashSet;

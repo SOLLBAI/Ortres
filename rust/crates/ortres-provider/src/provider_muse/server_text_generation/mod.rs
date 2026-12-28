@@ -14,26 +14,16 @@ use tokio::sync::oneshot;
 
 use crate::muse::{muse_model_capabilities, resolve_muse_reasoning_effort};
 use crate::provider_core::server_text_generation_operations::{
-    BranchNames, CommitMessageGenerationResult, Operation, PrContentGenerationResult,
-    TranscriptionPostProcessingOutput, decode_json_reply, generated_thread_title,
-    investigation_unsupported,
+    BranchNames, ProviderTextGeneration, Request, Runner, decode_json_reply, from_runner,
+    without_investigation,
 };
-use crate::provider_core::server_text_generation_prompts::prompt_from_message_input::{
-    ThreadTitlePromptInput, build_branch_name_prompt, build_thread_title_prompt,
-};
-use crate::provider_core::server_text_generation_prompts::{
-    BranchNamePromptInput, CommitMessagePromptInput, PrContentPromptInput,
-    build_commit_message_prompt, build_pr_content_prompt,
-};
-use crate::provider_core::server_text_generation_utils::{
-    TextGenerationError, sanitize_commit_subject, sanitize_pr_title,
-};
+use crate::provider_core::server_text_generation_utils::TextGenerationError;
 use crate::provider_muse::server_adapter::tools_with_native_rows::MUSE_DEFAULT_MODEL;
 use crate::provider_muse::server_adapter::{
     CreateMuseHostFn, MuseCommandOptions, MuseHost, MuseModelCatalogFn, MuseSettings,
 };
 use crate::provider_muse::server_usage_limits::is_muse_usage_limit_failure;
-use crate::provider_options::{ModelSelection, get_model_selection_string_option_value};
+use crate::provider_options::get_model_selection_string_option_value;
 use crate::server_sdk::MuseSdkHostOptions;
 use ortres_shared::server_settings::DEFAULT_TEXT_GENERATION_REASONING_EFFORT;
 
@@ -470,25 +460,45 @@ pub struct MuseTextGenerationOptions {
     pub branch_names: Arc<dyn BranchNames>,
 }
 
-/// The `ProviderTextGeneration` that `makeMuseTextGeneration` returns.
-pub struct MuseTextGeneration {
+/// What answers the operations.
+struct MuseRunner {
     settings: MuseSettings,
     options: MuseTextGenerationOptions,
 }
 
-/// `makeMuseTextGeneration`.
+/// Muse names a branch with `sanitizeBranchFragment`, whatever the naming options say.
+struct WithoutNaming(Arc<dyn BranchNames>);
+
+impl BranchNames for WithoutNaming {
+    fn format_generated_branch_name(&self, raw: &str, _naming: Option<&Value>) -> String {
+        self.0.format_generated_branch_name(raw, None)
+    }
+
+    fn sanitize_feature_branch_name(&self, raw: &str) -> String {
+        self.0.sanitize_feature_branch_name(raw)
+    }
+}
+
+/// `makeMuseTextGeneration`. Muse cannot be held to read-only access, so it writes no review
+/// guides.
 pub fn make_muse_text_generation(
     settings: MuseSettings,
     options: MuseTextGenerationOptions,
-) -> MuseTextGeneration {
-    MuseTextGeneration { settings, options }
-}
-
-fn text<'a>(generated: &'a Value, key: &str) -> &'a str {
-    generated
-        .get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
+) -> ProviderTextGeneration {
+    let branch_names = Arc::new(WithoutNaming(Arc::clone(&options.branch_names)));
+    let muse = Arc::new(MuseRunner { settings, options });
+    let run: Runner = Arc::new(move |request: Request| {
+        let muse = Arc::clone(&muse);
+        Box::pin(async move {
+            let mut generated = muse.run_muse_json(&request).await?;
+            // Muse's titles are final.
+            if let Some(generated) = generated.as_object_mut() {
+                generated.remove("needsRefinement");
+            }
+            Ok(generated)
+        })
+    });
+    from_runner(without_investigation("Muse Code", run), branch_names)
 }
 
 fn js_trim(value: &str) -> &str {
@@ -496,7 +506,7 @@ fn js_trim(value: &str) -> &str {
     value.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'))
 }
 
-impl MuseTextGeneration {
+impl MuseRunner {
     fn host_options(&self, cwd: &Path) -> MuseSdkHostOptions {
         MuseSdkHostOptions {
             binary_path: self.settings.binary_path.clone(),
@@ -535,13 +545,14 @@ impl MuseTextGeneration {
         .await
     }
 
-    /// `runMuseJson`; `built` is a prompt builder's `{ prompt, outputSchema }`.
-    async fn run_muse_json(
-        &self,
-        operation: Operation,
-        built: Value,
-        model_selection: &ModelSelection,
-    ) -> Result<Value, TextGenerationError> {
+    /// `runMuseJson`.
+    async fn run_muse_json(&self, request: &Request) -> Result<Value, TextGenerationError> {
+        let Request {
+            operation,
+            output_schema,
+            model_selection,
+            ..
+        } = request;
         let failed = |detail: &str, cause: Option<String>| TextGenerationError {
             operation: operation.as_str().to_owned(),
             detail: detail.to_owned(),
@@ -578,12 +589,11 @@ impl MuseTextGeneration {
                     .unwrap_or(DEFAULT_TEXT_GENERATION_REASONING_EFFORT),
             ),
         );
-        let output_schema = built.get("outputSchema").cloned().unwrap_or_default();
-        let json_schema = serde_json::to_string(&output_schema)
+        let json_schema = serde_json::to_string(output_schema)
             .map_err(|error| failed("Invalid output schema.", Some(error.to_string())))?;
         let prompt = format!(
             "{}\n\nReturn only a JSON object matching this schema, with no markdown fences. Do not use tools or ask questions.\n{json_schema}",
-            text(&built, "prompt"),
+            request.prompt,
         );
 
         let mut scope = RequestScope {
@@ -602,104 +612,7 @@ impl MuseTextGeneration {
             .map_err(|_| failed("Muse request timed out.", None))?
             // The cause keeps Muse's own words, which the detail must not repeat.
             .map_err(|cause| failed(muse_failure_detail(&cause), Some(cause.into_message())))?;
-        decode_json_reply(operation, &output_schema, "Muse", &response)
-    }
-
-    pub async fn generate_commit_message(
-        &self,
-        model_selection: &ModelSelection,
-        input: CommitMessagePromptInput,
-    ) -> Result<CommitMessageGenerationResult, TextGenerationError> {
-        let built = build_commit_message_prompt(input);
-        let generated = self
-            .run_muse_json(Operation::GenerateCommitMessage, built, model_selection)
-            .await?;
-        let branch_names = &self.options.branch_names;
-        Ok(CommitMessageGenerationResult {
-            subject: sanitize_commit_subject(text(&generated, "subject")),
-            body: js_trim(text(&generated, "body")).to_owned(),
-            branch: generated
-                .get("branch")
-                .and_then(Value::as_str)
-                .map(|branch| branch_names.sanitize_feature_branch_name(branch)),
-        })
-    }
-
-    pub async fn generate_pr_content(
-        &self,
-        model_selection: &ModelSelection,
-        input: PrContentPromptInput,
-    ) -> Result<PrContentGenerationResult, TextGenerationError> {
-        let built = build_pr_content_prompt(input);
-        let generated = self
-            .run_muse_json(Operation::GeneratePrContent, built, model_selection)
-            .await?;
-        Ok(PrContentGenerationResult {
-            title: sanitize_pr_title(text(&generated, "title")),
-            body: js_trim(text(&generated, "body")).to_owned(),
-        })
-    }
-
-    /// Resolves to the branch name.
-    pub async fn generate_branch_name(
-        &self,
-        model_selection: &ModelSelection,
-        input: &BranchNamePromptInput,
-    ) -> Result<String, TextGenerationError> {
-        let built = build_branch_name_prompt(input);
-        let generated = self
-            .run_muse_json(Operation::GenerateBranchName, built, model_selection)
-            .await?;
-        // Without naming options this is `sanitizeBranchFragment`.
-        Ok(self
-            .options
-            .branch_names
-            .format_generated_branch_name(text(&generated, "branch"), None))
-    }
-
-    /// Resolves to the title.
-    pub async fn generate_thread_title(
-        &self,
-        model_selection: &ModelSelection,
-        input: &ThreadTitlePromptInput,
-    ) -> Result<String, TextGenerationError> {
-        let built = build_thread_title_prompt(input);
-        let generated = self
-            .run_muse_json(Operation::GenerateThreadTitle, built, model_selection)
-            .await?;
-        generated_thread_title(text(&generated, "title"))
-    }
-
-    pub async fn generate_transcription_post_processing(
-        &self,
-        model_selection: &ModelSelection,
-        prompt: &str,
-    ) -> Result<TranscriptionPostProcessingOutput, TextGenerationError> {
-        let built = json!({
-            "prompt": prompt,
-            "outputSchema": {
-                "type": "object",
-                "properties": { "transcription": { "type": "string" } },
-                "required": ["transcription"],
-                "additionalProperties": false,
-            },
-        });
-        let generated = self
-            .run_muse_json(
-                Operation::GenerateTranscriptionPostProcessing,
-                built,
-                model_selection,
-            )
-            .await?;
-        Ok(TranscriptionPostProcessingOutput {
-            transcription: text(&generated, "transcription").to_owned(),
-        })
-    }
-
-    /// Muse cannot be held to read-only access, so this always fails.
-    pub fn generate_review_guide(&self) -> Result<Value, TextGenerationError> {
-        let operation = Operation::GenerateReviewGuide.as_str();
-        Err(investigation_unsupported(operation, "Muse Code"))
+        decode_json_reply(*operation, output_schema, "Muse", &response)
     }
 }
 
@@ -711,11 +624,16 @@ mod tests {
     use tokio::sync::watch;
 
     use super::*;
+    use crate::provider_core::server_text_generation_operations::investigation_unsupported;
+    use crate::provider_core::server_text_generation_prompts::prompt_from_message_input::ThreadTitlePromptInput;
+    use crate::provider_core::server_text_generation_prompts::{
+        BranchNamePromptInput, ReviewGuidePromptInput,
+    };
     use crate::provider_muse::server_adapter::{
         MuseNotificationHandler, MuseProcessExit, MuseProtocolErrorHandler, MuseRpcFuture,
         MuseServerRequestHandler,
     };
-    use crate::provider_options::{OptionValue, ProviderOptionSelection};
+    use crate::provider_options::{ModelSelection, OptionValue, ProviderOptionSelection};
 
     const MODEL: &str = "muse-spark-1.3-contributor";
     const CWD: &str = "/project/should-not-be-used";
@@ -724,8 +642,8 @@ mod tests {
 
     struct PlainBranchNames;
     impl BranchNames for PlainBranchNames {
-        fn format_generated_branch_name(&self, raw: &str, _naming: Option<&Value>) -> String {
-            raw.to_owned()
+        fn format_generated_branch_name(&self, raw: &str, naming: Option<&Value>) -> String {
+            naming.map_or_else(|| raw.to_owned(), |naming| format!("{naming}/{raw}"))
         }
         fn sanitize_feature_branch_name(&self, raw: &str) -> String {
             format!("feature/{raw}")
@@ -854,7 +772,7 @@ mod tests {
     struct Fixture {
         host: Arc<FakeHost>,
         created: Arc<Mutex<Vec<MuseSdkHostOptions>>>,
-        service: Arc<MuseTextGeneration>,
+        service: Arc<ProviderTextGeneration>,
     }
 
     fn fixture(
@@ -920,7 +838,7 @@ mod tests {
 
     fn finishing() -> Option<OnTurn> {
         Some(Box::new(|host| {
-            finish(host, r#"{"title":"Fix login form"}"#)
+            finish(host, r#"{"title":"Fix login form","needsRefinement":true}"#)
         }))
     }
 
@@ -938,7 +856,7 @@ mod tests {
     }
 
     async fn title_with(
-        service: &MuseTextGeneration,
+        service: &ProviderTextGeneration,
         selection: &ModelSelection,
     ) -> Result<String, TextGenerationError> {
         let input = ThreadTitlePromptInput {
@@ -950,12 +868,14 @@ mod tests {
             attachments: None,
             instructions: None,
         };
-        tokio::time::timeout(HANG, service.generate_thread_title(selection, &input))
-            .await
-            .expect("title generation hangs")
+        let title = service.generate_thread_title(CWD, selection, input);
+        let title = tokio::time::timeout(HANG, title).await;
+        let title = title.expect("title generation hangs")?;
+        assert_eq!(title.needs_refinement, None);
+        Ok(title.title)
     }
 
-    async fn title(service: &MuseTextGeneration) -> Result<String, TextGenerationError> {
+    async fn title(service: &ProviderTextGeneration) -> Result<String, TextGenerationError> {
         title_with(service, &selection(Some("high"))).await
     }
 
@@ -1196,5 +1116,50 @@ mod tests {
             )
         );
         assert_eq!(test.host.close_count(), 1);
+    }
+
+    // The driver hands out the operations every provider shares; Muse's own differ in two ways.
+    #[tokio::test]
+    async fn names_branches_without_the_naming_options() {
+        let test = fixture(
+            Some(Box::new(|host| finish(host, r#"{"branch":"fix-login"}"#))),
+            true,
+            None,
+        );
+        let input = BranchNamePromptInput {
+            naming: Some(json!({ "prefix": "team" })),
+            message: "Fix the login form".to_owned(),
+            attachments: None,
+            policy: None,
+        };
+        let selection = selection(None);
+        let branch = test.service.generate_branch_name(CWD, &selection, input);
+        let branch = tokio::time::timeout(HANG, branch).await.unwrap().unwrap();
+        assert_eq!(branch, "fix-login");
+    }
+
+    #[tokio::test]
+    async fn refuses_a_review_guide_without_starting_muse() {
+        let test = fixture(finishing(), true, None);
+        let input = ReviewGuidePromptInput {
+            number: 1,
+            title: "Fix login".to_owned(),
+            description: String::new(),
+            base_branch: "main".to_owned(),
+            base_commit: "abc".to_owned(),
+            settled_review: String::new(),
+            instructions: None,
+            stack: None,
+        };
+        let refused = test
+            .service
+            .generate_review_guide(CWD, CWD, &selection(None), input)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused,
+            investigation_unsupported("generateReviewGuide", "Muse Code")
+        );
+        assert!(test.created.lock().unwrap().is_empty());
     }
 }

@@ -1129,16 +1129,49 @@ mod tests {
         assert!(rest.is_empty());
     }
 
+    // AcpAdapterV2.test.ts:597 "detaches owned ACP processes on POSIX hosts but not on Windows"
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_owned_agent_leads_its_own_group_except_on_windows() {
+        let tree = make_posix_process_tree_controller("linux").unwrap();
+        for (platform, detached) in [("win32", false), ("linux", true)] {
+            let mut options = options("", "echo ready; exec sleep 600");
+            options.own_detached_process_group = Some(true);
+            options.process_group_platform = Some(platform.to_owned());
+            let host = AcpProcessHost {
+                platform: platform.to_owned(),
+                windows_process_tree_terminator: Some(Arc::new(|_| Box::pin(async { Ok(()) }))),
+                ..host()
+            };
+            let mut process = spawn_acp_process(&options, &host, ignore_failure())
+                .await
+                .unwrap();
+            let mut line = String::new();
+            BufReader::new(process.stdout.as_mut().unwrap())
+                .read_line(&mut line)
+                .await
+                .unwrap();
+            let pid = i64::from(process.pid());
+            let agent = tree.identity(pid).unwrap();
+            assert_eq!(agent.pgid == pid, detached, "{platform}");
+            process.close().await;
+        }
+    }
+
     #[cfg(target_os = "linux")]
     mod cgroup_wrapper {
         use std::io;
         use std::process::Command;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
         use pretty_assertions::assert_eq;
 
         use super::*;
         use crate::server_acp_session_runtime::linux_cgroup::{
             make_linux_cgroup_controller, parse_unified_cgroup_path,
+        };
+        use crate::server_acp_session_runtime::process_tree::{
+            AcpPosixProcessIdentity, AcpPosixSignal, posix_process_is_zombie,
         };
 
         // AcpSessionRuntime.processTree.test.ts:137
@@ -1236,6 +1269,145 @@ mod tests {
             fn remove(&self) -> io::Result<()> {
                 Ok(())
             }
+        }
+
+        /// A plain folder that stands in for cgroupfs: the wrapper appends the agent's pid to
+        /// its `cgroup.procs` and stays in this process's cgroup, which the lease reports.
+        struct ProcsLease {
+            path: String,
+            relative_path: String,
+            exists: Arc<AtomicBool>,
+        }
+
+        fn live_pids(path: &str) -> Vec<i64> {
+            let tree = make_posix_process_tree_controller("linux").unwrap();
+            std::fs::read_to_string(format!("{path}/cgroup.procs"))
+                .unwrap()
+                .split_whitespace()
+                .map(|pid| pid.parse().unwrap())
+                .filter(|pid| {
+                    tree.identity(*pid)
+                        .is_some_and(|process| !posix_process_is_zombie(&process))
+                })
+                .collect()
+        }
+
+        impl AcpLinuxCgroupLease for ProcsLease {
+            fn contains(&self, pid: i64) -> bool {
+                live_pids(&self.path).contains(&pid)
+            }
+            fn exists(&self) -> bool {
+                self.exists.load(Ordering::SeqCst)
+            }
+            fn path(&self) -> &str {
+                &self.path
+            }
+            fn relative_path(&self) -> &str {
+                &self.relative_path
+            }
+            fn kill(&self) -> io::Result<()> {
+                let tree = make_posix_process_tree_controller("linux").unwrap();
+                for pid in live_pids(&self.path) {
+                    tree.signal_process(pid, AcpPosixSignal::Kill)
+                        .map_err(io::Error::other)?;
+                }
+                Ok(())
+            }
+            fn populated(&self) -> io::Result<bool> {
+                Ok(!live_pids(&self.path).is_empty())
+            }
+            fn remove(&self) -> io::Result<()> {
+                self.exists.store(false, Ordering::SeqCst);
+                Ok(())
+            }
+        }
+
+        struct ProcsController {
+            path: String,
+            relative_path: String,
+            exists: Arc<AtomicBool>,
+        }
+
+        impl AcpLinuxCgroupController for ProcsController {
+            fn create(&self) -> Option<Box<dyn AcpLinuxCgroupLease>> {
+                Some(Box::new(ProcsLease {
+                    path: self.path.clone(),
+                    relative_path: self.relative_path.clone(),
+                    exists: Arc::clone(&self.exists),
+                }))
+            }
+        }
+
+        /// The host's own tree, counting how often it lists children.
+        struct CountingTree {
+            inner: Box<dyn AcpPosixProcessTreeController>,
+            child_list_reads: AtomicUsize,
+        }
+
+        impl AcpPosixProcessTreeController for CountingTree {
+            fn child_pids_of(&self, pid: i64) -> Vec<i64> {
+                self.child_list_reads.fetch_add(1, Ordering::SeqCst);
+                self.inner.child_pids_of(pid)
+            }
+            fn children_of(&self, pid: i64) -> Vec<AcpPosixProcessIdentity> {
+                self.inner.children_of(pid)
+            }
+            fn identity(&self, pid: i64) -> Option<AcpPosixProcessIdentity> {
+                self.inner.identity(pid)
+            }
+            fn snapshot(&self) -> Result<Vec<AcpPosixProcessIdentity>, String> {
+                self.inner.snapshot()
+            }
+            fn signal_process(&self, pid: i64, signal: AcpPosixSignal) -> Result<(), String> {
+                self.inner.signal_process(pid, signal)
+            }
+        }
+
+        // AcpAdapterV2.test.ts:6474 "does not poll the process ledger while a cgroup lease owns
+        // teardown"
+        #[tokio::test]
+        async fn does_not_poll_the_process_ledger_while_a_cgroup_lease_owns_teardown() {
+            let own = std::fs::read_to_string("/proc/self/cgroup").unwrap();
+            let Some(relative_path) = parse_unified_cgroup_path(&own) else {
+                return;
+            };
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().to_str().unwrap().to_owned();
+            std::fs::write(format!("{path}/cgroup.procs"), "").unwrap();
+            let exists = Arc::new(AtomicBool::new(true));
+            let tree = Arc::new(CountingTree {
+                inner: make_posix_process_tree_controller("linux").unwrap(),
+                child_list_reads: AtomicUsize::new(0),
+            });
+            let mut options = options("", "echo ready; exec sleep 600");
+            options.own_detached_process_group = Some(true);
+            options.own_descendant_process_groups = Some(true);
+            options.process_group_platform = Some("linux".to_owned());
+            let host = AcpProcessHost {
+                linux_cgroup_controller: Some(Arc::new(ProcsController {
+                    path: path.clone(),
+                    relative_path,
+                    exists: Arc::clone(&exists),
+                })),
+                posix_process_tree_controller: Some(tree.clone()),
+                ..host()
+            };
+            let mut process = spawn_acp_process(&options, &host, ignore_failure())
+                .await
+                .unwrap();
+            let mut line = String::new();
+            BufReader::new(process.stdout.as_mut().unwrap())
+                .read_line(&mut line)
+                .await
+                .unwrap();
+            // Only the root it may signal at teardown is read, and nothing keeps observing.
+            assert_eq!(tree.child_list_reads.load(Ordering::SeqCst), 1);
+            assert!(process.parts.observer.is_none());
+            let agent = live_pids(&path);
+            assert_eq!(agent, [i64::from(process.pid())]);
+            process.close().await;
+            assert_eq!(live_pids(&path), Vec::<i64>::new());
+            assert!(!exists.load(Ordering::SeqCst));
         }
 
         // AcpSessionRuntime.processTree.test.ts:217
