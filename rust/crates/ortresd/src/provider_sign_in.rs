@@ -10,6 +10,7 @@
 //!
 //! A request for any other instance is handed back to Node before anything starts.
 
+mod antigravity;
 pub(crate) mod chat_gpt;
 
 use std::collections::HashMap;
@@ -462,7 +463,9 @@ struct Registration {
     id: String,
     instance_id: String,
     link: Arc<Link>,
-    controller: Controller,
+    /// Antigravity's sign-in is of another kind.
+    controller: Option<Controller>,
+    antigravity: Option<antigravity::Auth>,
     chat_gpt: Option<ChatGptAuth>,
     auth: Arc<dyn ProviderAuthController>,
     scope: ProviderAuthScope,
@@ -696,7 +699,8 @@ impl SignIns {
                 gate,
             }),
             link,
-            controller,
+            controller: Some(controller),
+            antigravity: None,
             chat_gpt: None,
             scope,
         });
@@ -859,7 +863,7 @@ impl SignIns {
         require_scope(&client.scopes, SCOPE)?;
         let (instance_id, session_id) = self.client_target(payload, client)?;
         if tag == LOGOUT_ACP_REGISTRY {
-            if self.signs_in_with_chat_gpt(&instance_id) {
+            if self.signs_in_with_chat_gpt(&instance_id) || antigravity::owns(self, &instance_id) {
                 return Err(hand_back_because(HandBack::Unsupported));
             }
             return self.logout_acp_registry(node, instance_id).await;
@@ -923,12 +927,16 @@ impl SignIns {
             INVALIDATE => {
                 let RegistrationPayload { registration_id } = decode(tag, payload)?;
                 let registration = self.registration(&registration_id)?;
-                registration.controller.invalidate().await;
+                if let Some(controller) = &registration.controller {
+                    controller.invalidate().await;
+                }
             }
             REFRESH_METHODS => {
                 let RegistrationPayload { registration_id } = decode(tag, payload)?;
                 let registration = self.registration(&registration_id)?;
-                registration.controller.refresh_methods().await;
+                if let Some(controller) = &registration.controller {
+                    controller.refresh_methods().await;
+                }
             }
             _ => return Err(Failure::Die(json!(format!("Unknown request {tag}")))),
         }
@@ -959,6 +967,7 @@ impl SignIns {
         let sign_ins = self.clone();
         router = router.stream(REGISTER, move |payload, _| sign_ins.register(payload));
         router = chat_gpt::internal_routes(router, self);
+        router = antigravity::internal_routes(router, self);
         let sign_ins = self.clone();
         router.stream(WATCH, move |payload, _| {
             let watched = decode::<WatchPayload>(WATCH, payload).and_then(|watch| {

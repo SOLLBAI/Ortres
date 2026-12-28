@@ -25,8 +25,10 @@ import {
   type CodexChatGptAccess,
   type CodexChatGptAuth,
 } from "../provider/CodexChatGptAuthHost.ts";
+import { AntigravityAuthHost } from "../provider/AntigravityAuthHost.ts";
 import * as ProviderCredentialStore from "../provider/ProviderCredentialStore.ts";
 import { wireEnvironment } from "./OrtresdAcpSessions.ts";
+import { makeAntigravityHost } from "./OrtresdAntigravityAuth.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as Keeper from "./OrtresdProviderAuthKeeper.ts";
 
@@ -230,6 +232,7 @@ const make = Effect.gen(function* () {
           () => chatGpt.get(instanceId)?.accessFor(profileKey, inThisProcess) ?? inThisProcess,
         ),
     }),
+    Context.add(AntigravityAuthHost, makeAntigravityHost(services)),
     Context.add(OrtresdProviderAuth, {
       attach: (sessions) => Deferred.succeed(services.owner, sessions).pipe(Effect.asVoid),
     }),

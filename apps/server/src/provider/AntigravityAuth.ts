@@ -173,6 +173,9 @@ function safeAuthFailure(cause: Cause.Cause<unknown>, usesBrowser: boolean): str
     : "Antigravity could not authenticate with the configured credentials.";
 }
 
+export const isAntigravityLogoutPrompt = (text: string, hasAttachments: boolean) =>
+  !hasAttachments && text.trim() === "/logout";
+
 export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
   Runtime extends AntigravityAuthRuntime,
 >(
@@ -687,7 +690,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
         }),
         Stream.interruptWhen(Deferred.await(closed)),
       ),
-    isLogoutPrompt: (text, hasAttachments) => !hasAttachments && text.trim() === "/logout",
+    isLogoutPrompt: isAntigravityLogoutPrompt,
   };
 
   yield* Effect.addFinalizer(() =>
