@@ -165,7 +165,8 @@ fn selects_native_collaboration_modes_without_prompt_overrides() {
                 let params = build_codex_turn_start_params(&CodexTurnStartInput {
                     t3_mcp,
                     ..input(&policy, &selection, &codex_input)
-                });
+                })
+                .unwrap();
                 let mut settings = json!({ "model": "gpt-5.4" });
                 if let Some(effort) = effort {
                     settings["reasoning_effort"] = json!(effort);
@@ -220,7 +221,8 @@ fn derives_concrete_turn_policies_from_every_runtime_mode() {
             "dangerFullAccess",
         ),
     ] {
-        let params = build_codex_turn_start_params(&input(&policy(mode), &model_selection(), &[]));
+        let params =
+            build_codex_turn_start_params(&input(&policy(mode), &model_selection(), &[])).unwrap();
         assert_eq!(params["approvalPolicy"], approval);
         assert_eq!(params["approvalsReviewer"], reviewer);
         assert_eq!(params["sandboxPolicy"]["type"], sandbox);
@@ -241,7 +243,7 @@ fn grants_a_multi_folder_threads_other_folders_only_to_a_writable_sandbox() {
             },
         }))
         .unwrap();
-        build_codex_turn_start_params(&input(&policy, &model_selection(), &[]))
+        build_codex_turn_start_params(&input(&policy, &model_selection(), &[])).unwrap()
     };
     let writable = build("auto-accept-edits");
     assert_eq!(
@@ -277,7 +279,8 @@ fn sends_the_chosen_cyber_access_program_else_the_models_default() {
         let params = build_codex_turn_start_params(&CodexTurnStartInput {
             cyber_access: access.as_ref(),
             ..input(&policy(RuntimeMode::FullAccess), &selection(&options), &[])
-        });
+        })
+        .unwrap();
         params.get("cyberAccessProgram").cloned()
     };
     // Custom models offer no Cyber Access, so even an explicit choice is dropped.
@@ -304,7 +307,8 @@ fn sends_mcp_app_model_context_as_untrusted_context() {
             t3_mcp,
             app_context: &app_context,
             ..input(&policy(RuntimeMode::FullAccess), &model_selection(), &[])
-        });
+        })
+        .unwrap();
         params["additionalContext"].clone()
     };
     let entry = json!({ "kind": "untrusted", "value": "Filtered to overdue" });
@@ -332,4 +336,61 @@ fn only_a_reasoning_effort_change_keeps_the_context_usage() {
         normalize_codex_thread_load_model_selection(selection(&[("reasoningEffort", "low")])),
         model_selection()
     );
+}
+
+/// No Node case: `decodeTurnApprovalPolicy` and `decodeTurnSandboxPolicy`.
+#[test]
+fn refuses_policies_the_app_server_schema_does_not_know() {
+    let build = |approval: Option<Value>, sandbox: Option<Value>| {
+        let policy = ProviderAdapterV2RuntimePolicy {
+            approval_policy: approval,
+            sandbox_policy: sandbox,
+            ..policy(RuntimeMode::ApprovalRequired)
+        };
+        build_codex_turn_start_params(&input(&policy, &model_selection(), &[]))
+    };
+    let granular = json!({
+        "granular": { "mcp_elicitations": true, "rules": false, "sandbox_approval": true },
+    });
+    for (approval, sent) in [
+        (Value::Null, Value::Null),
+        (json!("never"), json!("never")),
+        (granular.clone(), granular),
+    ] {
+        assert_eq!(build(Some(approval), None).unwrap()["approvalPolicy"], sent);
+    }
+    for (sandbox, sent) in [
+        (
+            json!({ "type": "readOnly", "networkAccess": true, "unknown": 1 }),
+            json!({ "type": "readOnly", "networkAccess": true }),
+        ),
+        (
+            json!({ "type": "externalSandbox", "networkAccess": "enabled" }),
+            json!({ "type": "externalSandbox", "networkAccess": "enabled" }),
+        ),
+        (
+            json!({ "type": "workspaceWrite", "writableRoots": ["/w"], "excludeSlashTmp": true }),
+            json!({ "type": "workspaceWrite", "writableRoots": ["/w"], "excludeSlashTmp": true }),
+        ),
+    ] {
+        assert_eq!(build(None, Some(sandbox)).unwrap()["sandboxPolicy"], sent);
+    }
+    for approval in [
+        json!("always"),
+        json!({ "mode": "never" }),
+        json!({ "granular": { "mcp_elicitations": true, "rules": false } }),
+        json!({ "granular": { "mcp_elicitations": 1, "rules": false, "sandbox_approval": true } }),
+    ] {
+        assert!(build(Some(approval), None).is_err());
+    }
+    for sandbox in [
+        json!("readOnly"),
+        json!({ "type": "none" }),
+        json!({ "type": "readOnly", "networkAccess": "enabled" }),
+        json!({ "type": "externalSandbox", "networkAccess": true }),
+        json!({ "type": "workspaceWrite", "writableRoots": [1] }),
+        json!({ "type": "workspaceWrite", "writableRoots": null }),
+    ] {
+        assert!(build(None, Some(sandbox)).is_err());
+    }
 }

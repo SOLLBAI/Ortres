@@ -12,11 +12,13 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as OrtresdProviderAuth from "../ortresd/OrtresdProviderAuth.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import type { ProviderAuthController } from "@ortres/provider-core/server/auth";
 
@@ -179,9 +181,8 @@ export const makeProviderAuthService = Effect.gen(function* () {
   const checkSharedBinding = Effect.fnUntraced(function* (
     instanceId: ProviderInstanceId,
     operation: "start" | "logout" | "removeMethod",
-    auth: ProviderAuthController,
+    binding: ProviderAuthController["credentialBinding"],
   ) {
-    const binding = auth.credentialBinding;
     if (!binding) return;
     const instances = yield* registry.listInstances;
     for (const instance of instances) {
@@ -202,6 +203,34 @@ export const makeProviderAuthService = Effect.gen(function* () {
     }
   });
 
+  const elsewhere = yield* Effect.serviceOption(OrtresdProviderAuth.OrtresdProviderAuth);
+  if (Option.isSome(elsewhere)) {
+    yield* elsewhere.value.attach({
+      admit: (instanceId, operation, binding, close) =>
+        credentialChanges.withPermit(
+          checkSharedBinding(instanceId, operation, binding).pipe(Effect.andThen(close)),
+        ),
+      stopSessions,
+    });
+  }
+
+  const changeCredentials = Effect.fnUntraced(function* (
+    instanceId: ProviderInstanceId,
+    operation: "start" | "logout",
+    change: (auth: ProviderAuthController) => Effect.Effect<ProviderAuthState, ProviderSetupError>,
+  ) {
+    const auth = yield* getController(instanceId, operation);
+    // It asks to be admitted itself, which needs the permit.
+    if (auth.runsElsewhere && (yield* auth.runsElsewhere)) return yield* change(auth);
+    return yield* credentialChanges.withPermit(
+      Effect.gen(function* () {
+        const auth = yield* getController(instanceId, operation);
+        yield* checkSharedBinding(instanceId, operation, auth.credentialBinding);
+        return yield* change(auth);
+      }),
+    );
+  });
+
   return ProviderAuthService.of({
     reconnectProfile: Effect.fnUntraced(function* (input) {
       const auth = yield* getController(input.instanceId, "export");
@@ -217,7 +246,7 @@ export const makeProviderAuthService = Effect.gen(function* () {
       return credentialChanges.withPermit(
         Effect.gen(function* () {
           const auth = yield* getController(input.instanceId, "import");
-          yield* checkSharedBinding(input.instanceId, "start", auth);
+          yield* checkSharedBinding(input.instanceId, "start", auth.credentialBinding);
           if (!auth.importProfile)
             return yield* new ProviderSetupError({
               instanceId: input.instanceId,
@@ -232,18 +261,14 @@ export const makeProviderAuthService = Effect.gen(function* () {
       );
     }),
     start: Effect.fn("ProviderAuthService.start")(function* (input, ownerSessionId) {
-      return yield* credentialChanges.withPermit(
-        Effect.gen(function* () {
-          const auth = yield* getController(input.instanceId, "start");
-          yield* checkSharedBinding(input.instanceId, "start", auth);
-          return yield* auth.start(
-            ownerSessionId,
-            stopSessions(input.instanceId, auth.credentialBinding),
-            input.methodId,
-            input.returnUrl,
-            input.callbackMode,
-          );
-        }),
+      return yield* changeCredentials(input.instanceId, "start", (auth) =>
+        auth.start(
+          ownerSessionId,
+          stopSessions(input.instanceId, auth.credentialBinding),
+          input.methodId,
+          input.returnUrl,
+          input.callbackMode,
+        ),
       );
     }),
     respond: Effect.fn("ProviderAuthService.respond")(function* (input, ownerSessionId) {
@@ -269,7 +294,7 @@ export const makeProviderAuthService = Effect.gen(function* () {
       return credentialChanges.withPermit(
         Effect.gen(function* () {
           const auth = yield* getController(input.instanceId, "removeMethod");
-          yield* checkSharedBinding(input.instanceId, "removeMethod", auth);
+          yield* checkSharedBinding(input.instanceId, "removeMethod", auth.credentialBinding);
           if (!auth.removeMethod)
             return yield* new ProviderSetupError({
               instanceId: input.instanceId,
@@ -281,12 +306,8 @@ export const makeProviderAuthService = Effect.gen(function* () {
       );
     }),
     logout: Effect.fn("ProviderAuthService.logout")(function* (input) {
-      return yield* credentialChanges.withPermit(
-        Effect.gen(function* () {
-          const auth = yield* getController(input.instanceId, "logout");
-          yield* checkSharedBinding(input.instanceId, "logout", auth);
-          return yield* auth.logout(stopSessions(input.instanceId, auth.credentialBinding));
-        }),
+      return yield* changeCredentials(input.instanceId, "logout", (auth) =>
+        auth.logout(stopSessions(input.instanceId, auth.credentialBinding)),
       );
     }),
     subscribe: Function.flow(
@@ -322,7 +343,7 @@ export const makeProviderAuthService = Effect.gen(function* () {
           Effect.gen(function* () {
             const auth = yield* getController(input.instanceId, "logout");
             if (!auth.isLogoutPrompt?.(input.text, input.hasAttachments)) return false;
-            yield* checkSharedBinding(input.instanceId, "logout", auth);
+            yield* checkSharedBinding(input.instanceId, "logout", auth.credentialBinding);
             yield* auth.logout(stopSessions(input.instanceId, auth.credentialBinding));
             return true;
           }),

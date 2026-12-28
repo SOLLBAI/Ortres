@@ -165,7 +165,7 @@ async fn records_the_model_codex_reports_on_the_root_provider_turn() {
     assert_eq!(completed["model"], "gpt-5.6-sol");
 }
 
-// CodexAdapterV2.test.ts:6529. The assertions about the command item wait for the commands slice.
+// CodexAdapterV2.test.ts:6529.
 #[tokio::test]
 async fn retains_codex_reasoning_parts() {
     for status in ["completed", "interrupted"] {
@@ -204,6 +204,19 @@ async fn retains_codex_reasoning_parts() {
             summary(0, "one"),
             summary(1, "Summary two"),
             raw("thought", "Raw trace"),
+            event(
+                "item/completed",
+                json!({
+                    "item": {
+                        "type": "commandExecution",
+                        "id": "after-thought",
+                        "command": "pwd",
+                        "status": "completed",
+                        "aggregatedOutput": "/workspace",
+                        "exitCode": 0,
+                    },
+                }),
+            ),
         ]);
         if status == "completed" {
             entries.extend([
@@ -245,6 +258,10 @@ async fn retains_codex_reasoning_parts() {
         assert_eq!(latest[0]["nativeItemRef"]["nativeId"], "thought");
         let ordinals: HashSet<_> = latest.iter().map(|item| item["ordinal"].as_u64()).collect();
         assert_eq!(ordinals.len(), latest.len());
+        let command = &turn_items(&events, "command_execution")[0];
+        for item in &latest[..3] {
+            assert!(item["ordinal"].as_u64() < command["ordinal"].as_u64());
+        }
         assert_eq!(assistant_texts(&events), Vec::<Value>::new());
     }
 }

@@ -205,6 +205,11 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         .is_some_and(|payload| {
                             crate::acp_registry_management::is_valid_input(tag, payload)
                         }),
+                    Some(tag) if crate::provider_sign_in::handles(tag) => {
+                        payload.is_some_and(|payload| {
+                            crate::provider_sign_in::is_valid_input(tag, payload)
+                        })
+                    }
                     Some(REPORT_CLIENT_ACTIVITY) => payload.is_some(),
                     Some(
                         provider_install::START
@@ -798,6 +803,7 @@ fn is_device_service_method(tag: &str) -> bool {
 pub fn may_hand_back(tag: &str) -> bool {
     if crate::resource_monitor::resource_monitor::methods::handles(tag)
         || crate::acp_registry_management::handles(tag)
+        || crate::provider_sign_in::handles(tag)
         || crate::server_methods::handles(tag)
     {
         return true;
