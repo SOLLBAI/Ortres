@@ -584,4 +584,73 @@ export const flows = [
       record("terminal.close", { closed: true });
     },
   },
+  {
+    name: "preview-tabs",
+    async run(context, record) {
+      const { client } = context;
+      const threadId = "scenario-preview";
+      const tabs = new Map();
+      // Tab ids and the server's epoch are random; the first tab is always `tab-1`.
+      const named = (value) => {
+        let text = JSON.stringify(value);
+        for (const [id, name] of tabs) text = text.replaceAll(id, name);
+        return JSON.parse(text);
+      };
+      const call = async (method, payload) =>
+        unwrapExit(await client.request(`preview.${method}`, payload), `preview.${method}`);
+
+      const events = [];
+      let wake = () => {};
+      const subscription = client.stream("subscribePreviewEvents", {}, (event) => {
+        events.push(event);
+        wake();
+      });
+      const eventCount = async (count) => {
+        const deadline = setTimeout(() => wake(true), 20_000);
+        while (events.length < count) {
+          const late = await new Promise((resolve) => {
+            wake = resolve;
+          });
+          if (late === true) throw new Error(`Saw ${events.length} of ${count} preview events`);
+        }
+        clearTimeout(deadline);
+      };
+      // Answered by the same server that holds the sessions, after the subscription.
+      record("preview.empty", (await call("list", { threadId })).sessions);
+
+      const opened = await call("open", { threadId, url: "localhost:5173", runtime: "desktop" });
+      tabs.set(opened.tabId, "tab-1");
+      record("preview.open", named(opened));
+      const tab = { threadId, tabId: opened.tabId };
+      record(
+        "preview.resize",
+        named(
+          await call("resize", { ...tab, viewport: { _tag: "freeform", width: 800, height: 600 } }),
+        ),
+      );
+      record("preview.adjust", named(await call("adjust", { ...tab, zoomFactor: 1.25 })));
+      await call("reportStatus", {
+        ...tab,
+        navStatus: { _tag: "Success", url: "http://localhost:5173/", title: "Scenario" },
+        canGoBack: true,
+        canGoForward: false,
+      });
+      record("preview.list", named((await call("list", { threadId })).sessions));
+      // Spaces around the id: ortresd leaves this to Node, which must see the same sessions.
+      record(
+        "preview.listByNode",
+        named((await call("list", { threadId: ` ${threadId} ` })).sessions),
+      );
+      await call("close", tab);
+      record("preview.afterClose", (await call("list", { threadId })).sessions);
+
+      await eventCount(5);
+      subscription.interrupt();
+      record(
+        "preview.events",
+        named(events).map(({ serverEpoch: _, ...event }) => event),
+      );
+      if (events.length !== 5) throw new Error(`Expected 5 preview events, saw ${events.length}`);
+    },
+  },
 ];
