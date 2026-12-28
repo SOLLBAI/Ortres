@@ -288,19 +288,18 @@ impl AcpAgentMethods {
             .await
     }
 
+    /// Also sent to a v1 agent that advertises providers: Node builds this request, and the two
+    /// below, before the handshake has settled the version.
     pub async fn list_providers(&self, payload: Value) -> Result<Value, AcpError> {
-        self.call_supported(!self.state.is_v1(), "providers/list", payload)
-            .await
+        self.call("providers/list", payload).await
     }
 
     pub async fn set_provider(&self, payload: Value) -> Result<Value, AcpError> {
-        self.call_supported(!self.state.is_v1(), "providers/set", payload)
-            .await
+        self.call("providers/set", payload).await
     }
 
     pub async fn disable_provider(&self, payload: Value) -> Result<Value, AcpError> {
-        self.call_supported(!self.state.is_v1(), "providers/disable", payload)
-            .await
+        self.call("providers/disable", payload).await
     }
 
     /// Only on v1.
