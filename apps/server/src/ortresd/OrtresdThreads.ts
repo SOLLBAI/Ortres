@@ -75,7 +75,7 @@ class NoAnswerError extends Schema.TaggedError<NoAnswerError, { readonly brand: 
   }
 }
 
-type Ortresd = OrtresdInternal.OrtresdInternal["Service"];
+type Ortresd = OrtresdInternal.OrtresdThreadCalls["Service"];
 
 class OrtresdThreads extends Context.Service<
   OrtresdThreads,
@@ -98,7 +98,7 @@ const dies = (what: string) => () =>
   Effect.die(`${what} was called in this server, but ortresd runs the threads`);
 
 const makeLink = Effect.gen(function* () {
-  const client = yield* OrtresdInternal.OrtresdInternal;
+  const client = yield* OrtresdInternal.OrtresdThreadCalls;
   const events = yield* OrchestrationEventStore.OrchestrationEventStore;
   const sink = yield* EventSink.EventSinkV2;
   const begun = yield* Deferred.make<void>();
@@ -526,7 +526,7 @@ export const layerProviderRuntimeRecovery = Layer.effect(
     const config = yield* ServerConfig.ServerConfig;
     const loggers = yield* Effect.serviceOption(ProviderEventLoggers.ProviderEventLoggers);
     const context = yield* Effect.context<
-      | OrtresdInternal.OrtresdInternal
+      | OrtresdInternal.OrtresdThreadCalls
       | Path.Path
       | ProviderInstanceRegistry.ProviderInstanceRegistry
       | Scope.Scope

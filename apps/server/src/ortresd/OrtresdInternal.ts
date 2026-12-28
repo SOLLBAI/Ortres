@@ -44,12 +44,9 @@ import {
   LocalEngineUpdateInput,
   LocalEngineUpdateResult,
   MessageId,
-  OrchestrationV2CommandOutputError,
-  OrchestrationV2CommandOutputFrame,
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEventJson,
   OrchestrationV2Notification,
-  OrchestrationV2PromptSuggestion,
   OrchestrationV2ProviderSession,
   OrchestrationV2ProviderThread,
   OrchestrationV2RuntimeRequest,
@@ -116,8 +113,6 @@ import {
   VcsStatusResult,
   VcsStatusStreamEvent,
   VcsStatusSubscriptionInput,
-  NonNegativeInt,
-  TurnItemId,
 } from "@ortres/contracts";
 
 import { environmentRefreshes, readRepairedEnvironment } from "../os-jank.ts";
@@ -127,6 +122,7 @@ import { OrtresdDevicesRpcs } from "./OrtresdDevicesRpcs.ts";
 import { OrtresdInferenceRpcs } from "./OrtresdInferenceRpcs.ts";
 import { OrtresdPeerLinksRpcs } from "./OrtresdPeerLinksRpcs.ts";
 import { OrtresdSecretsRpcs } from "./OrtresdSecretsRpcs.ts";
+import { AcpAgentsHost, OrtresdThreadsRpcs } from "./OrtresdThreadsRpcs.ts";
 import { OrtresdUsageLimitsRpcs } from "./OrtresdUsageLimitsRpcs.ts";
 import { OrtresdPreviewsRpcs } from "./OrtresdPreviewsRpcs.ts";
 import { OrtresdProjectClonesRpcs } from "./OrtresdProjectClonesRpcs.ts";
@@ -290,23 +286,6 @@ export const AcpRegistryMessage = Schema.Union([
   ...OrchestrationAgentEvent.members,
 ]);
 export type AcpRegistryMessage = typeof AcpRegistryMessage.Type;
-
-/** What ortresd must know of this server to run ACP agents. */
-const AcpAgentsHost = {
-  paths: Schema.Struct({
-    cwd: Schema.String,
-    baseDir: Schema.String,
-    stateDir: Schema.String,
-    providerStatusCacheDir: Schema.String,
-    attachmentsDir: Schema.String,
-  }),
-  selfInvocation: Schema.Struct({
-    command: Schema.String,
-    entrypoint: Schema.optionalKey(Schema.String),
-  }),
-  legacySubagentThreadIds: Schema.Array(Schema.String),
-  nativeEvents: Schema.Boolean,
-};
 
 const sessionCall = <const Name extends string, Success extends Schema.Top>(
   name: Name,
@@ -495,49 +474,6 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
       Schema.Struct({ owner: Schema.Literal("node"), reason: Schema.String }),
       Schema.Struct({ owner: Schema.Literal("ortresd"), backup: Schema.String }),
     ]),
-  }),
-  // Confirms the answer above: only then does ortresd write.
-  Rpc.make("internal.orchestration.begin", {
-    payload: {
-      agents: Schema.Struct(AcpAgentsHost),
-      worktreesDir: Schema.String,
-      homeDirectory: Schema.String,
-    },
-    success: Schema.Null,
-  }),
-  // Leaves each run its continuation and ends every agent.
-  Rpc.make("internal.orchestration.stop", { success: Schema.Null }),
-  // What this server asks of the threads ortresd runs. OrtresdThreads.ts knows each method's types.
-  Rpc.make("internal.orchestration.call", {
-    payload: { method: Schema.String, input: Schema.Unknown },
-    success: Schema.Unknown,
-    error: Schema.Json,
-  }),
-  // The last committed sequence, then again after each commit.
-  Rpc.make("internal.orchestration.committed", { success: NonNegativeInt, stream: true }),
-  Rpc.make("internal.orchestration.commandOutput", {
-    payload: { threadId: ThreadId, itemId: TurnItemId },
-    success: OrchestrationV2CommandOutputFrame,
-    error: OrchestrationV2CommandOutputError,
-    stream: true,
-  }),
-  Rpc.make("internal.orchestration.promptSuggestion", {
-    payload: { threadId: ThreadId },
-    success: OrchestrationV2PromptSuggestion,
-    stream: true,
-  }),
-  Rpc.make("internal.orchestration.acceptUrlAuthentication", {
-    payload: { instanceId: ProviderInstanceId, elicitationId: Schema.String },
-    success: Schema.Boolean,
-  }),
-  // Before `begin` and after each change (node_instances.rs).
-  Rpc.make("internal.orchestration.instances", {
-    payload: {
-      revision: Schema.Int,
-      instances: Schema.Array(Schema.Unknown),
-      unavailable: Schema.Array(Schema.Unknown),
-    },
-    success: Schema.Null,
   }),
   Rpc.make("internal.orchestration.scheduleEffectWork", {
     success: Schema.Struct({ id: Schema.Int }),
@@ -928,12 +864,23 @@ export const OrtresdInternalConfig = Config.all({
   secret: Config.Redacted("ORTRES_SIDECAR_SECRET"),
 }).pipe(Config.option);
 
+/** All that ortresd serves here. `toLayer` of the two groups in one is too much for TypeScript. */
+export class OrtresdServedRpcs extends OrtresdInternalRpcs.merge(OrtresdThreadsRpcs) {}
+
 const makeClient = RpcClient.make(OrtresdInternalRpcs);
 
 export class OrtresdInternal extends Context.Service<
   OrtresdInternal,
   Effect.Success<typeof makeClient>
 >()("ortres/ortresd/OrtresdInternal") {}
+
+const makeThreadCalls = RpcClient.make(OrtresdThreadsRpcs);
+
+/** The other half of the client in `OrtresdInternal`. */
+export class OrtresdThreadCalls extends Context.Service<
+  OrtresdThreadCalls,
+  Effect.Success<typeof makeThreadCalls>
+>()("ortres/ortresd/OrtresdInternal/OrtresdThreadCalls") {}
 
 /** Same header as ortresd's forwarded requests (see `isSidecarRequest`). */
 const SIDECAR_HEADER = "x-ortres-sidecar";
@@ -980,10 +927,9 @@ export const layer = (options: {
   readonly url: string;
   readonly secret: Redacted.Redacted<string>;
 }) =>
-  Layer.effect(
-    OrtresdInternal,
+  Layer.effectContext(
     Effect.gen(function* () {
-      const client = yield* makeClient;
+      const client = yield* RpcClient.make(OrtresdServedRpcs);
       const env = yield* HostProcess.Environment;
       // Subscribed before the first send, so a refresh during it is not missed.
       const refreshes = yield* PubSub.subscribe(environmentRefreshes);
@@ -1013,7 +959,7 @@ export const layer = (options: {
         }),
         Effect.forkScoped,
       );
-      return client;
+      return Context.make(OrtresdInternal, client).pipe(Context.add(OrtresdThreadCalls, client));
     }),
   ).pipe(
     Layer.provide(Layer.effect(RpcClient.Protocol, RpcClient.makeProtocolSocket())),
@@ -1035,7 +981,12 @@ export const layerFromConfig = Layer.unwrap(
   Effect.map(
     OrtresdInternalConfig,
     Option.match({
-      onNone: () => Layer.effect(OrtresdInternal, Effect.die("ortresd did not start this server")),
+      onNone: () =>
+        Layer.effectContext(
+          Effect.die("ortresd did not start this server") as Effect.Effect<
+            Context.Context<OrtresdInternal | OrtresdThreadCalls>
+          >,
+        ),
       onSome: layer,
     }),
   ),

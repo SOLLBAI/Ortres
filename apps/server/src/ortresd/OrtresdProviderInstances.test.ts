@@ -84,10 +84,10 @@ const setup = Effect.gen(function* () {
             )
           : Effect.succeed(text === "/logout"),
     }),
-    Layer.succeed(OrtresdInternal.OrtresdInternal, {
+    Layer.succeed(OrtresdInternal.OrtresdThreadCalls, {
       "internal.orchestration.instances": (input: Sent) =>
         Queue.offer(sent, input).pipe(Effect.as(null)),
-    } as unknown as OrtresdInternal.OrtresdInternal["Service"]),
+    } as unknown as OrtresdInternal.OrtresdThreadCalls["Service"]),
   );
   const services = yield* Layer.build(
     OrtresdProviderInstances.layerRegister.pipe(

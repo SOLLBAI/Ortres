@@ -59,29 +59,32 @@ const setup = Effect.fn("setup")(function* (
     ),
   );
   const sql = Context.get(base, SqlClient.SqlClient);
-  const { environment } = yield* OrtresdInternalTestkit.serveFake({
-    "internal.orchestration.instances": () =>
-      Effect.sync(() => {
-        order.push("instances");
-        return null;
-      }),
-    "internal.orchestration.begin": () =>
-      Effect.sync(() => {
-        order.push("begin");
-        return null;
-      }),
-    "internal.orchestration.stop": () =>
-      Effect.sync(() => {
-        order.push("stop");
-        return null;
-      }),
-    "internal.orchestration.committed": () => Stream.fromQueue(commits),
-    "internal.orchestration.call": (call) => {
-      calls.push(call);
-      order.push(call.method);
-      return answer(call, sql);
+  const { environment } = yield* OrtresdInternalTestkit.serveFake(
+    {},
+    {
+      "internal.orchestration.instances": () =>
+        Effect.sync(() => {
+          order.push("instances");
+          return null;
+        }),
+      "internal.orchestration.begin": () =>
+        Effect.sync(() => {
+          order.push("begin");
+          return null;
+        }),
+      "internal.orchestration.stop": () =>
+        Effect.sync(() => {
+          order.push("stop");
+          return null;
+        }),
+      "internal.orchestration.committed": () => Stream.fromQueue(commits),
+      "internal.orchestration.call": (call) => {
+        calls.push(call);
+        order.push(call.method);
+        return answer(call, sql);
+      },
     },
-  });
+  );
   const changes = yield* PubSub.unbounded<void>();
   const sink = yield* Queue.unbounded<ReadonlyArray<number>>();
   const services = yield* Layer.build(

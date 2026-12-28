@@ -7,6 +7,7 @@ import { HttpRouter, HttpServer, HttpServerRequest } from "effect/http";
 import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as OrtresdInternal from "./OrtresdInternal.ts";
+import { OrtresdThreadsRpcs } from "./OrtresdThreadsRpcs.ts";
 
 const deferral = { _tag: "OrtresdDefer" };
 
@@ -95,14 +96,6 @@ export const tableDeferrals = {
   "internal.reviewGuides.generate": () => Effect.die(deferral),
   "internal.orchestration.cleanupAttachments": () => Effect.die(deferral),
   "internal.orchestration.takeOver": () => Effect.die(deferral),
-  "internal.orchestration.begin": () => Effect.die(deferral),
-  "internal.orchestration.instances": () => Effect.die(deferral),
-  "internal.orchestration.stop": () => Effect.die(deferral),
-  "internal.orchestration.call": () => Effect.die(deferral),
-  "internal.orchestration.committed": () => Stream.die(deferral),
-  "internal.orchestration.commandOutput": () => Stream.die(deferral),
-  "internal.orchestration.promptSuggestion": () => Stream.die(deferral),
-  "internal.orchestration.acceptUrlAuthentication": () => Effect.die(deferral),
   "internal.orchestration.scheduleEffectWork": () => Stream.die(deferral),
   "internal.orchestration.finishEffectAttempt": () => Effect.succeed(null),
   "internal.orchestration.wakeEffectWork": () => Effect.succeed(null),
@@ -248,15 +241,26 @@ export const vcsDeferrals = {
   "internal.vcs.answer": () => Effect.succeed(null),
 };
 
+const threadsDeferrals = {
+  "internal.orchestration.begin": () => Effect.die(deferral),
+  "internal.orchestration.instances": () => Effect.die(deferral),
+  "internal.orchestration.stop": () => Effect.die(deferral),
+  "internal.orchestration.call": () => Effect.die(deferral),
+  "internal.orchestration.committed": () => Stream.die(deferral),
+  "internal.orchestration.commandOutput": () => Stream.die(deferral),
+  "internal.orchestration.promptSuggestion": () => Stream.die(deferral),
+  "internal.orchestration.acceptUrlAuthentication": () => Effect.die(deferral),
+};
+
 const SECRET = "sidecar-secret";
-type InternalRpc = RpcGroup.Rpcs<typeof OrtresdInternal.OrtresdInternalRpcs>;
-type Handlers = {
-  readonly [Current in InternalRpc as Current["_tag"]]?: Rpc.ToHandlerFn<Current, never>;
+type Handlers<Group> = {
+  readonly [Current in RpcGroup.Rpcs<Group> as Current["_tag"]]?: Rpc.ToHandlerFn<Current, never>;
 };
 
 /** An ortresd on a socket that answers `handlers` and hands everything else back. */
 export const serveFake = Effect.fn("OrtresdInternalTestkit.serveFake")(function* (
-  handlers: Handlers,
+  handlers: Handlers<typeof OrtresdInternal.OrtresdInternalRpcs>,
+  threads: Handlers<typeof OrtresdThreadsRpcs> = {},
 ) {
   let sockets = 0;
   const layerHandlers = OrtresdInternal.OrtresdInternalRpcs.toLayer({
@@ -264,6 +268,7 @@ export const serveFake = Effect.fn("OrtresdInternalTestkit.serveFake")(function*
     ...vcsDeferrals,
     ...handlers,
   });
+  const layerThreads = OrtresdThreadsRpcs.toLayer({ ...threadsDeferrals, ...threads });
   const services = yield* Layer.build(
     HttpRouter.serve(
       HttpRouter.add(
@@ -275,8 +280,10 @@ export const serveFake = Effect.fn("OrtresdInternalTestkit.serveFake")(function*
             return yield* Effect.die("The request has no secret");
           }
           sockets += 1;
-          return yield* yield* RpcServer.toHttpEffectWebsocket(OrtresdInternal.OrtresdInternalRpcs);
-        }).pipe(Effect.provide(Layer.mergeAll(layerHandlers, RpcSerialization.layerJson))),
+          return yield* yield* RpcServer.toHttpEffectWebsocket(OrtresdInternal.OrtresdServedRpcs);
+        }).pipe(
+          Effect.provide(Layer.mergeAll(layerHandlers, layerThreads, RpcSerialization.layerJson)),
+        ),
       ),
       { disableListenLog: true },
     ).pipe(Layer.provideMerge(NodeHttpServer.layerTest)),
