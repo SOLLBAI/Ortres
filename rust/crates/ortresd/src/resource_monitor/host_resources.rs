@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Port of `apps/server/src/resourceMonitor/HostResources.ts`.
 
 use std::collections::HashSet;

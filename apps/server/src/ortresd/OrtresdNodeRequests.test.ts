@@ -36,6 +36,7 @@ import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -438,6 +439,9 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             OrtresdTerminals.layer,
             OrtresdStorageCleanup.layer,
             Layer.succeed(SourceControlBuiltInDrivers.SourceControlDrivers, []),
+            Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+              resolveLink: () => undefined,
+            }),
             Layer.succeed(OrtresdInternal.OrtresdInternal, fake.client),
           ),
         ),

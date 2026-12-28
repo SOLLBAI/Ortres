@@ -32,6 +32,7 @@ import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
+import * as OrtresdSourceControlDiscovery from "./OrtresdSourceControlDiscovery.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
@@ -322,6 +323,7 @@ export const layer = Layer.effectDiscard(
     OrtresdTerminals.makeHandlers,
     OrtresdStorageCleanup.makeHandlers,
     OrtresdScheduledTasks.makeHandlers,
+    OrtresdSourceControlDiscovery.makeHandlers,
   ]).pipe(
     Effect.flatMap((groups) =>
       Effect.forkScoped(serve(Object.assign({}, ...groups) as NodeRequestHandlers)),

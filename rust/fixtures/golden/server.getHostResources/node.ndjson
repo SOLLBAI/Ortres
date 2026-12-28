@@ -1,0 +1,1 @@
+{"name":"resources","method":"server.getHostResources","payload":{},"exit":{"ok":{"sampledAt":1798424779613,"cpuUtilization":0.36327406499080317,"cpuCount":16,"availableMemoryBytes":2454421504,"totalMemoryBytes":16886784000}}}

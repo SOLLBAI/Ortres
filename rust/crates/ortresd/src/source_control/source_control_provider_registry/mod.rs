@@ -41,8 +41,9 @@ const PROVIDER_DETECTION_CACHE_CAPACITY: usize = 2_048;
 const PROVIDER_DETECTION_CACHE_TTL: Duration = Duration::from_secs(5);
 const UNKNOWN_REMOTE_CACHE_CAPACITY: usize = 512;
 const UNKNOWN_REMOTE_CACHE_TTL: Duration = Duration::from_secs(60 * 60);
-/// Node keeps an unclaimed server for the hour too, but drops it on a rescan. Node answers the
-/// rescan, so ortresd asks again soon instead, at most once per server and minute.
+/// Node keeps an unclaimed server for the hour too, but drops it on a rescan. Node still answers
+/// the rescan when settings name secrets, so ortresd asks again soon instead, at most once per
+/// server and minute.
 const UNCLAIMED_REMOTE_CACHE_TTL: Duration = Duration::from_secs(60);
 
 type Provider = Arc<dyn SourceControlProvider>;
@@ -505,7 +506,9 @@ impl SourceControlProviderRegistry {
         Ok(self.resolve_handle(cwd, None).await?.provider)
     }
 
-    pub async fn discover(&self) -> Vec<SourceControlProviderDiscoveryItem> {
+    /// Every host, and whether the answer changed since the last one: which forge claims a remote
+    /// may have changed with it.
+    pub async fn discover(&self) -> (Vec<SourceControlProviderDiscoveryItem>, bool) {
         let process = self.lookups.process();
         let host = (self.lookups.services.host_services)();
         let items = join_all(self.lookups.discovery_specs.iter().map(|spec| {
@@ -518,9 +521,10 @@ impl SourceControlProviderRegistry {
             .last_discovery
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if last.as_ref() != Some(&fingerprint) && last.replace(fingerprint).is_some() {
+        let changed = last.as_ref() != Some(&fingerprint) && last.replace(fingerprint).is_some();
+        if changed {
             self.lookups.unknown_remotes.invalidate_all();
         }
-        items
+        (items, changed)
     }
 }

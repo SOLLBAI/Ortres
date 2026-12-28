@@ -73,7 +73,16 @@ impl HostServices {
                 .into_iter()
                 .filter_map(|(name, value)| value.map(|value| (name, value)))
                 .collect(),
-            resolve_executable: Arc::new(ortres_shared::shell::resolve_spawn_executable_with_node),
+            // Some callers keep this for good, and Node can repair `PATH` at any time.
+            resolve_executable: Arc::new(|command, platform, environment| {
+                let environment =
+                    ortres_shared::host_process::repaired_environment().merged(environment.clone());
+                ortres_shared::shell::resolve_spawn_executable_with_node(
+                    command,
+                    platform,
+                    &environment,
+                )
+            }),
         }
     }
 }

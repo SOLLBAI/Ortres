@@ -327,6 +327,66 @@ async fn a_subscription_ends_with_the_monitor() {
     }
 }
 
+/// The client's stream until it names `pid`; the first snapshots can be from before a sample.
+async fn next_with(stream: &mut ChunkStream, pid: u32) {
+    let sampled = async {
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.unwrap();
+            let processes = chunk[0]["processes"].as_array().unwrap();
+            if processes
+                .iter()
+                .any(|entry| entry["identity"]["pid"] == pid)
+            {
+                return;
+            }
+        }
+        panic!("the stream ended");
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(30), sampled)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_client_stream_outlives_the_monitor_it_began_with() {
+    let (resources, _seen, run) = running().await;
+    let mut client = resources.client_stream();
+    next_with(&mut client, node()).await;
+    drop(run);
+    let waiting = async {
+        next_with(&mut client, node() + 7).await;
+    };
+    let restart = async {
+        let mut next = resources.run(run_payload(node() + 7));
+        assert!(next.next().await.unwrap().is_ok());
+        next
+    };
+    let ((), _next) = tokio::join!(waiting, restart);
+}
+
+#[tokio::test]
+async fn hands_a_client_stream_to_node_without_a_monitor() {
+    let (resources, _seen) = resources();
+    let mut client = resources.client_stream();
+    assert_eq!(client.next().await, Some(Err(crate::methods::hand_back())));
+    assert_eq!(client.next().await, None);
+}
+
+#[tokio::test]
+async fn tells_node_while_somebody_streams() {
+    let (resources, _seen, mut run) = running().await;
+    let mut client = resources.client_stream();
+    next_with(&mut client, node()).await;
+    let demand = |wanted: bool| Some(Ok(vec![json!({ "diagnosticsDemand": wanted })]));
+    assert_eq!(run.next().await, demand(true));
+    // A second reader changes nothing for the desktop.
+    let mut other = resources.subscribe();
+    assert!(other.next().await.unwrap().is_ok());
+    drop(client);
+    drop(other);
+    assert_eq!(run.next().await, demand(false));
+}
+
 #[tokio::test]
 async fn answers_the_five_methods_from_the_tree_of_node() {
     let (resources, _seen, _run) = running().await;
@@ -383,6 +443,7 @@ fn takes_only_the_inputs_node_reads_the_same_way() {
     for (tag, payload) in [
         (PROCESS_DIAGNOSTICS, json!({})),
         (RETRY, json!({})),
+        (SUBSCRIBE, json!({})),
         (PROCESS_HISTORY, window.clone()),
         (MONITOR_HISTORY, window),
         (SIGNAL, signal),
@@ -392,6 +453,8 @@ fn takes_only_the_inputs_node_reads_the_same_way() {
     for (tag, payload) in [
         (PROCESS_DIAGNOSTICS, json!(null)),
         (RETRY, json!({ "extra": 1 })),
+        (SUBSCRIBE, json!(null)),
+        (SUBSCRIBE, json!({ "extra": 1 })),
         (PROCESS_HISTORY, json!({ "windowMs": -1, "bucketMs": 1 })),
         (MONITOR_HISTORY, json!({ "windowMs": 1.5, "bucketMs": 1 })),
         (MONITOR_HISTORY, json!({ "windowMs": 1 })),
@@ -413,10 +476,10 @@ fn takes_only_the_inputs_node_reads_the_same_way() {
 fn signalling_needs_more_than_reading() {
     assert_eq!(scope(SIGNAL), "environment:maintain");
     assert_eq!(scope(RETRY), "diagnostics:read");
+    assert_eq!(scope(SUBSCRIBE), "diagnostics:read");
 }
 
-/// The answers Node gave for one sample
-/// (apps/server/src/ortresd/OrtresdResourceMonitor.golden.test.ts).
+/// The answers Node gave for one sample, recorded while it still sampled itself.
 mod node_golden {
     use pretty_assertions::assert_eq;
 
@@ -561,5 +624,12 @@ mod node_golden {
             let ours = answer(&resources, tag, payload).await.unwrap();
             assert_eq!(comparable(&ours), comparable(&golden[name]), "{name}");
         }
+
+        // The stream carries the same snapshots.
+        let mut client = resources.client_stream();
+        let chunk = client.next().await.unwrap().unwrap();
+        assert_eq!(chunk.len(), 1);
+        let node = &golden["retryResourceMonitor"]["snapshot"];
+        assert_eq!(comparable(&chunk[0]), comparable(node));
     }
 }

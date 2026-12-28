@@ -1,0 +1,28 @@
+{
+  "npm": {
+    "argument": 4,
+    "answers": [
+      {
+        "when": "ortres@latest",
+        "stdout": "{\n  \"version\": \"1.4.0\",\n  \"t3code\": { \"databaseMigration\": 144 }\n}\n"
+      },
+      { "when": "ortres@nightly", "stdout": "\"1.5.0-nightly.20260101.1\"\n" },
+      {
+        "when": "ortres@1.3.0",
+        "stdout": "[{ \"version\": \"1.3.0\", \"t3code\": { \"databaseMigration\": \"no\" } }]\n"
+      },
+      {
+        "when": "ortres@9.9.9",
+        "exit": 1,
+        "stdout": "{\n  \"error\": { \"code\": \"E404\", \"summary\": \"No match found for version 9.9.9\" }\n}\n",
+        "stderr": "npm error code E404\n"
+      },
+      {
+        "when": "ortres@1.0.0",
+        "exit": 1,
+        "stdout": "{\n  \"error\": { \"code\": \"E401\", \"summary\": \"Unable to authenticate\" }\n}\n"
+      },
+      { "when": "ortres@1.0.1", "stdout": "{ \"version\": \"1.0.2\" }\n" }
+    ]
+  }
+}
