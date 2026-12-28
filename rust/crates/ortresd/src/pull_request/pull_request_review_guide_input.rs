@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Port of `apps/server/src/pullRequest/pullRequestReviewGuideInput.ts`, over the wire JSON of
 //! `PullRequestDetail` and `PullRequestActivity`.
 
