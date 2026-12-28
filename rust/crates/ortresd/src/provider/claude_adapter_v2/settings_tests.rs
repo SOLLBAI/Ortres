@@ -9,7 +9,7 @@ use super::*;
 use ortres_provider::claude_query_options::{
     ClaudeBypassAvailability, claude_runtime_query_policy_for_runtime_policy,
 };
-use ortres_provider::provider_core::server_mcp_session::McpProviderSessionConfig;
+use ortres_provider::server_mcp_session::McpProviderSessionConfig;
 
 fn pairs(entries: &[(&str, &str)]) -> Vec<(String, String)> {
     entries
@@ -97,6 +97,7 @@ fn session(authorization: &str) -> McpProviderSessionConfig {
         capabilities: None,
         agent_device_environment: None,
         inference_gateway: None,
+        has_pending_wake: None,
     }
 }
 

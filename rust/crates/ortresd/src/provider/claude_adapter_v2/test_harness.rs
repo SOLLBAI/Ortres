@@ -177,8 +177,7 @@ impl ClaudeQueryRunner for RecordingRunner {
             }
             seen.options.push(input.options.clone());
         }
-        let runner = Arc::clone(&self.runner);
-        async move { runner.open(&input).await }.boxed()
+        ClaudeQueryRunner::open(Arc::clone(&self.runner), input)
     }
 
     fn fork_session(
