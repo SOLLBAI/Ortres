@@ -36,7 +36,7 @@ async fn captures_finds_restores_and_deletes_the_checkpoint_of_a_folder_inside_a
 
     assert_eq!(has().await, Ok(false));
     assert_eq!(store.restore_checkpoint(&folder).await, Ok(false));
-    assert_eq!(store.capture_checkpoint(&folder).await, Ok(()));
+    assert_eq!(store.capture_checkpoint(&folder, None).await, Ok(()));
     assert_eq!(has().await, Ok(true));
     let captured = git(&root, &["ls-tree", "-r", "--name-only", CHECKPOINT_REF]);
     assert_eq!(captured, "nested/a.txt");
@@ -64,7 +64,7 @@ async fn refuses_a_folder_without_a_repository() {
     });
     let has = store.has_checkpoint_ref(&root, CHECKPOINT_REF).await;
     assert_eq!(has, Err(refused.clone()));
-    let captured = store.capture_checkpoint(&folder).await;
+    let captured = store.capture_checkpoint(&folder, None).await;
     assert_eq!(captured, Err(refused.clone()));
     let restored = store.restore_checkpoint(&folder).await;
     assert_eq!(restored, Err(refused.clone()));

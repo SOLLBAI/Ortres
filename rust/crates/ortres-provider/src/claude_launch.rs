@@ -64,6 +64,8 @@ pub struct ClaudeQueryOptions {
     pub supported_dialog_kinds: Option<Vec<String>>,
     /// An `onUserDialog` callback is installed.
     pub on_user_dialog: bool,
+    /// An `onElicitation` callback is installed.
+    pub on_elicitation: bool,
     #[serde(deserialize_with = "nullable_string_entries")]
     pub extra_args: Vec<(String, Option<String>)>,
 }

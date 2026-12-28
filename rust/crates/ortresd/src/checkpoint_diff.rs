@@ -21,7 +21,14 @@ pub struct TurnDiffFile {
 /// `parseTurnDiffFilesFromNumstat`, sorted by path with Node's `localeCompare`.
 /// `None` when `ortres_fs::browse::COLLATOR` is unavailable or cannot order a path like Node.
 pub fn parse_numstat(numstat: &str) -> Option<Vec<TurnDiffFile>> {
-    let collator = ortres_fs::browse::COLLATOR.as_ref()?;
+    let sortable = |file: &TurnDiffFile| ortres_fs::collation::sortable(&file.path);
+    let files = parse_numstat_in_any_case(numstat);
+    (ortres_fs::browse::COLLATOR.is_some() && files.iter().all(sortable)).then_some(files)
+}
+
+/// [`parse_numstat`] for a caller with nobody to hand back to: files whose order could differ from
+/// Node's are listed all the same.
+pub fn parse_numstat_in_any_case(numstat: &str) -> Vec<TurnDiffFile> {
     let records: Vec<&str> = numstat.split('\0').collect();
     let mut files: Vec<TurnDiffFile> = Vec::new();
     let mut index = 0;
@@ -58,14 +65,13 @@ pub fn parse_numstat(numstat: &str) -> Option<Vec<TurnDiffFile>> {
         });
         index += 1;
     }
-    if !files
-        .iter()
-        .all(|file| ortres_fs::collation::sortable(&file.path))
-    {
-        return None;
+    match ortres_fs::browse::COLLATOR.as_ref() {
+        Some(collator) => {
+            files.sort_by(|left, right| collator.compare(&left.path, &right.path));
+        }
+        None => files.sort_by(|left, right| left.path.cmp(&right.path)),
     }
-    files.sort_by(|left, right| collator.compare(&left.path, &right.path));
-    Some(files)
+    files
 }
 
 fn parse_numstat_record(record: &str) -> Option<(&str, &str, usize)> {

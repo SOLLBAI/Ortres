@@ -3781,6 +3781,7 @@ name = "ortres-orchestration"
 version = "0.1.0"
 dependencies = [
  "futures",
+ "jsonschema",
  "ortres-client",
  "ortres-provider",
  "ortres-shared",

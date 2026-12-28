@@ -577,7 +577,7 @@ fn compact_dynamic_tool_output(value: Option<&Value>) -> Option<Compact> {
 }
 
 /// `claudeMcpToolNamePart`: characters outside `[a-zA-Z0-9_-]` become `_`, per UTF-16 unit.
-fn claude_mcp_tool_name_part(name: &str) -> String {
+pub fn claude_mcp_tool_name_part(name: &str) -> String {
     name.chars()
         .flat_map(|character| {
             let keep = character.is_ascii_alphanumeric() || character == '_' || character == '-';
@@ -587,8 +587,9 @@ fn claude_mcp_tool_name_part(name: &str) -> String {
         .collect()
 }
 
-/// `claudeMcpToolName(server, tool)`.
-pub fn claude_mcp_tool_name(server: &str, tool: &str) -> String {
+/// `claudeMcpToolPrefix(server)`: `mcp__<server>__`. It also collapses and trims `_` in the
+/// names of `claude.ai ` connectors.
+pub fn claude_mcp_tool_prefix(server: &str) -> String {
     let part = claude_mcp_tool_name_part(server);
     let prefix = if server.starts_with("claude.ai ") {
         let mut collapsed = String::with_capacity(part.len());
@@ -604,7 +605,16 @@ pub fn claude_mcp_tool_name(server: &str, tool: &str) -> String {
     } else {
         part
     };
-    format!("mcp__{prefix}__{}", claude_mcp_tool_name_part(tool))
+    format!("mcp__{prefix}__")
+}
+
+/// `claudeMcpToolName(server, tool)`.
+pub fn claude_mcp_tool_name(server: &str, tool: &str) -> String {
+    format!(
+        "{}{}",
+        claude_mcp_tool_prefix(server),
+        claude_mcp_tool_name_part(tool)
+    )
 }
 
 /// `htmlRenderFromToolItem(item)?.attachmentId`.

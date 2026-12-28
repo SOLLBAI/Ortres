@@ -360,7 +360,16 @@ pub fn structured_patch_hunks(
 
 /// jsdiff `formatPatch({ oldFileName: path, newFileName: path, hunks }, FILE_HEADERS_ONLY)`.
 pub fn format_patch(path: &str, hunks: &[StructuredPatchHunk]) -> String {
-    let mut out = vec![format!("--- {path}"), format!("+++ {path}")];
+    format_patch_between(path, path, hunks)
+}
+
+/// [`format_patch`] of a file whose name changes, or that is created from `/dev/null`.
+pub fn format_patch_between(
+    old_path: &str,
+    new_path: &str,
+    hunks: &[StructuredPatchHunk],
+) -> String {
+    let mut out = vec![format!("--- {old_path}"), format!("+++ {new_path}")];
     for hunk in hunks {
         // Unified Diff Format quirk: if the chunk size is 0, the first number is one lower.
         let old_start = if hunk.old_lines == 0 {
