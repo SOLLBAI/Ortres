@@ -177,6 +177,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     // Retain reports until the registry subscribes; end its listener on teardown.
     const workspaceRescans = yield* Queue.unbounded<string, Cause.Done>();
     yield* Effect.addFinalizer(() => Queue.end(workspaceRescans));
+    const sessionStarted = (cwd: string) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid);
     const orchestrationAdapter = yield* createClaudeAdapterV2(
       {
         instanceId,
@@ -189,7 +190,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       {
         scopedLimitNames,
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-        onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
+        onSessionInit: sessionStarted,
         modelCatalog,
         routeModelCatalog: modelRoutes.route,
       },
@@ -445,6 +446,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           Effect.provideService(Path.Path, path),
         ),
       orchestrationAdapter,
+      claudeSessions: {
+        catalog: Effect.zipWith(modelCatalog, Ref.get(scopedLimitNames), ({ models }, names) => ({
+          models,
+          overageIncluded: names.overageIncluded,
+        })),
+        reportedModels: modelRoutes.reportedFor,
+        started: sessionStarted,
+      },
       textGeneration,
       consumeResetCredit,
     } satisfies ProviderInstance;

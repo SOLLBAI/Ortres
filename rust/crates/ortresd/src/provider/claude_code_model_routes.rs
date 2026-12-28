@@ -58,6 +58,11 @@ fn no_model_settings_key() -> String {
     claude_model_settings_key(&json!({}))
 }
 
+/// Whether these settings change how Claude Code resolves model ids.
+pub fn touches_model_settings(settings: &Value) -> bool {
+    claude_model_settings_key(settings) != no_model_settings_key()
+}
+
 /// `ClaudeModelSettingsReadError`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClaudeModelSettingsReadError {
@@ -108,10 +113,7 @@ where
             let mut sources = resolved.sources.into_iter();
             sources.find(|layer| layer.source == "local")
         });
-        let touches_model_settings = root_local.is_some_and(|layer| {
-            claude_model_settings_key(&layer.settings) != no_model_settings_key()
-        });
-        if touches_model_settings {
+        if root_local.is_some_and(|layer| touches_model_settings(&layer.settings)) {
             return None;
         }
     }
@@ -190,9 +192,7 @@ impl ClaudeCodeModelRoutes {
             // An expired wait counts as settled so later calls do not wait again.
             self.settle();
         }
-        if launch_settings
-            .is_some_and(|settings| claude_model_settings_key(settings) != no_model_settings_key())
-        {
+        if launch_settings.is_some_and(touches_model_settings) {
             return base;
         }
         let (routed, probe_key) = {

@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import { acpImportFlow } from "./acp-import-flow.mjs";
+import { claudeFlow } from "./claude-flow.mjs";
 import { codexFlow } from "./codex-flow.mjs";
 import { flows as sharedFlows } from "./flows.mjs";
 import {
@@ -17,7 +18,14 @@ import {
 import { projectDoorsFlow } from "./project-doors-flow.mjs";
 import { threadFlows } from "./thread-flows.mjs";
 
-const flows = [...sharedFlows, codexFlow, acpImportFlow, projectDoorsFlow, ...threadFlows];
+const flows = [
+  ...sharedFlows,
+  codexFlow,
+  claudeFlow,
+  acpImportFlow,
+  projectDoorsFlow,
+  ...threadFlows,
+];
 const scriptDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const repoRoot = NodePath.resolve(scriptDir, "../../..");
 

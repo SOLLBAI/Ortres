@@ -164,7 +164,7 @@ fn node_usage_limits(node: Arc<NodeCalls>, instance_id: String) -> OnUsageLimits
     })
 }
 
-fn usage_report(report: &ProviderUsageLimitsReport) -> Value {
+pub(crate) fn usage_report(report: &ProviderUsageLimitsReport) -> Value {
     let mut value = json!({ "windows": report.windows, "checkedAt": report.checked_at });
     if let Some(auth_label) = &report.auth_label {
         value["authLabel"] = json!(auth_label);

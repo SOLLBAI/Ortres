@@ -86,6 +86,12 @@ export const makeClaudeCodeModelRoutes = Effect.fn("makeClaudeCodeModelRoutes")(
     readonly models: ReadonlyArray<ReportedModel>;
     readonly settingsKey: string | undefined;
   }>({ models: [], settingsKey: undefined });
+  // Leave room for the sequential version and capability probes before falling back once;
+  // an expired wait counts as settled so later calls do not wait again.
+  const settled = Deferred.await(firstProbeSettled).pipe(
+    Effect.timeoutOption("2 minutes"),
+    Effect.andThen(Deferred.succeed(firstProbeSettled, undefined)),
+  );
   return {
     record: Effect.fn("ClaudeCodeModelRoutes.record")(function* (
       models: ReadonlyArray<ReportedModel>,
@@ -98,12 +104,7 @@ export const makeClaudeCodeModelRoutes = Effect.fn("makeClaudeCodeModelRoutes")(
       cwd: string | null,
       launchSettings?: ClaudeSdkSettings,
     ) {
-      // Leave room for the sequential version and capability probes before falling back once;
-      // an expired wait counts as settled so later calls do not wait again.
-      yield* Deferred.await(firstProbeSettled).pipe(
-        Effect.timeoutOption("2 minutes"),
-        Effect.andThen(Deferred.succeed(firstProbeSettled, undefined)),
-      );
+      yield* settled;
       if (claudeModelSettingsKey(launchSettings ?? {}) !== NO_MODEL_SETTINGS_KEY) return base;
       const { models, settingsKey: probeKey } = yield* Ref.get(reported);
       const routed = withClaudeCodeModelRoutes(base, models);
@@ -111,6 +112,17 @@ export const makeClaudeCodeModelRoutes = Effect.fn("makeClaudeCodeModelRoutes")(
       // cwd resolves the same model settings as the probe's.
       if (routed === base || probeKey === undefined) return base;
       return (yield* settingsKey(cwd)) === probeKey ? routed : base;
+    }),
+    /** The reported models `route` applies in `cwd`, for ortresd, which routes its own catalog. */
+    reportedFor: Effect.fn("ClaudeCodeModelRoutes.reportedFor")(function* (cwd: string | null) {
+      yield* settled;
+      const { models, settingsKey: probeKey } = yield* Ref.get(reported);
+      if (models.length === 0 || probeKey === undefined) return [];
+      if ((yield* settingsKey(cwd)) !== probeKey) return [];
+      return models.map(({ value, resolvedModel }) => ({
+        value,
+        ...(resolvedModel === undefined ? {} : { resolvedModel }),
+      }));
     }),
   };
 });
