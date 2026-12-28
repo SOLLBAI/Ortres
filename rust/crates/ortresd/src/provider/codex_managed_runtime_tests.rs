@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ortres_provider::codex_launch_args::codex_app_server_args;
@@ -9,15 +10,17 @@ use pretty_assertions::assert_eq;
 use serde_json::Value;
 
 use super::*;
-use crate::provider::codex_chat_gpt_auth::ChatGptAuthClient;
-use crate::provider::codex_chat_gpt_auth::address::chat_gpt_auth_access;
+use crate::provider::codex_chat_gpt_auth::address::make_codex_chat_gpt_auth_at;
 use crate::provider::codex_chat_gpt_auth::address::test_harness::{
     HttpRequest, HttpResponse, Storage, http_client, json_response, within,
 };
+use crate::provider::codex_chat_gpt_auth::{ChatGptAuthClient, CodexChatGptAuthOptions};
 use crate::provider::codex_installation::CodexSource;
 use crate::provider::codex_managed_token_broker::tests::ask;
 use crate::provider::drivers::codex_home_layout::CodexHomeMode;
+use crate::provider::drivers::codex_managed_provider::Scoped;
 use crate::provider::provider_credential_store;
+use crate::provider_sign_in::chat_gpt::owned_chat_gpt_access;
 use crate::workspace_paths::path_resolve;
 
 const ENVIRONMENT: &str = "00000000-0000-4000-8000-000000000001";
@@ -82,6 +85,164 @@ fn helper(provider: &str) -> (String, Vec<String>) {
     )
 }
 
+/// A saved connection, who keeps it, and what the runtime takes from the server.
+struct Server {
+    directory: tempfile::TempDir,
+    storage: Arc<Storage>,
+    instance_id: String,
+    credentials: Value,
+    renewals: Arc<AtomicUsize>,
+    /// Who keeps the connection now.
+    owner: Arc<Mutex<Option<ChatGptAuth>>>,
+    leases: Arc<AtomicUsize>,
+    broker: Arc<CodexManagedTokenBroker>,
+    make: MakeCodexManagedRuntime,
+    _scope: Scoped,
+}
+
+impl Server {
+    async fn make(source: CodexSource, instance_id: &str) -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let is_managed = source == CodexSource::Managed;
+        let leases = Arc::new(AtomicUsize::new(0));
+        let installation = Installation {
+            executable: CodexExecutable {
+                executable_path: executable_path(source).to_owned(),
+                source,
+                version: "0.156.1".to_owned(),
+                managed_version_directory: is_managed
+                    .then(|| "/isolated/tools/codex/0.156.1".to_owned()),
+            },
+            leases: Arc::clone(&leases),
+        };
+        let renewals = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&renewals);
+        let client = ChatGptAuthClient {
+            http: http_client(move |request| openai(request, Arc::clone(&counted))),
+            ..ChatGptAuthClient::live()
+        };
+        let credentials = json!({
+            "clientId": "oaiapp_test",
+            "accessToken": "dummy-owned-access",
+            "refreshToken": "dummy-refresh",
+            "expiresAt": (client.now_ms)() + 3_600_000,
+            "earliestRefreshAt": null,
+            "scopes": ["chatgpt.tokens.use.direct"],
+            "subject": "test-user",
+            "email": null,
+        });
+        let storage = Storage::of(ENVIRONMENT).await;
+        let options = CodexChatGptAuthOptions {
+            instance_id: instance_id.to_owned(),
+            discovery_url: None,
+            resource: None,
+            default_return_url: None,
+            reconnect_profile: None,
+            expected_profile_key: None,
+        };
+        let secrets = Arc::clone(&storage.secrets);
+        let scope = Scoped::make();
+        let auth =
+            make_codex_chat_gpt_auth_at(options, client, secrets, ENVIRONMENT, &scope.0).await;
+        let owner = Arc::new(Mutex::new(auth.ok()));
+        let (kept, kept_for) = (Arc::clone(&owner), instance_id.to_owned());
+        let owners: ChatGptOwners = Arc::new(move |instance_id| {
+            let owner = kept.lock().unwrap().clone();
+            owner.filter(|_| instance_id == kept_for)
+        });
+        let broker = Arc::new(CodexManagedTokenBroker::make(
+            ENVIRONMENT,
+            owned_chat_gpt_access(Arc::clone(&owners)),
+        ));
+        let make = make_codex_managed_runtime(CodexManagedRuntimeServices {
+            installation: Arc::new(installation),
+            broker: Arc::clone(&broker),
+            auth: owners,
+            environment_id: ENVIRONMENT.to_owned(),
+            host_process: HostProcess {
+                executable_path: "/ortres/bin/node".to_owned(),
+                is_executable: false,
+                // The server passes its script as an absolute path, and what that is depends on
+                // the system.
+                arguments: vec![
+                    "/ortres/bin/node".to_owned(),
+                    text(&directory.path().join("bin.ts")),
+                ],
+                platform: "linux".to_owned(),
+                environment: HashMap::new(),
+            },
+            home: text(directory.path()),
+            state_dir: text(&directory.path().join("userdata")),
+        });
+        let server = Self {
+            directory,
+            storage,
+            instance_id: instance_id.to_owned(),
+            credentials,
+            renewals,
+            owner,
+            leases,
+            broker,
+            make,
+            _scope: scope,
+        };
+        server.save(&server.credentials);
+        server
+    }
+
+    fn shared_home(&self) -> std::path::PathBuf {
+        self.directory.path().join("codex-shared-home")
+    }
+
+    fn save(&self, credentials: &Value) {
+        let secrets = &self.storage.secrets;
+        provider_credential_store::make(secrets, "codex-chatgpt", &self.instance_id)
+            .set(credentials.to_string().as_bytes())
+            .unwrap();
+    }
+
+    fn expire(&self) {
+        let mut expired = self.credentials.clone();
+        expired["expiresAt"] = json!(0);
+        self.save(&expired);
+    }
+
+    async fn runtime(
+        &self,
+        instance_id: &str,
+        environment: HashMap<String, String>,
+    ) -> Result<CodexManagedRuntime, ProviderDriverError> {
+        let config = json!({ "setupMode": "managed", "homePath": text(&self.shared_home()) });
+        (self.make)(CodexManagedRuntimeOptions {
+            instance_id: instance_id.to_owned(),
+            enabled: true,
+            config: serde_json::from_value(config).unwrap(),
+            environment,
+        })
+        .await
+    }
+
+    /// What Codex gets for a session of the connection with `profile_key`.
+    async fn token(&self, profile_key: &str) -> Option<Value> {
+        let request = json!({
+            "version": 1,
+            "instanceId": self.instance_id,
+            "environmentId": ENVIRONMENT,
+            "profileKey": profile_key,
+        });
+        let endpoint = self.broker.endpoint().unwrap();
+        let answer = within(ask(&endpoint, &request.to_string())).await;
+        serde_json::from_str(&answer).ok()
+    }
+}
+
+fn executable_path(source: CodexSource) -> &'static str {
+    match source {
+        CodexSource::Managed => "/isolated/tools/codex/0.156.1/bin/codex",
+        CodexSource::Local => "/user/bin/codex",
+    }
+}
+
 async fn shares_home_state_without_routing_owned_tokens_through_ambient_cli_overrides(
     source: CodexSource,
     is_primary: bool,
@@ -91,51 +252,13 @@ async fn shares_home_state_without_routing_owned_tokens_through_ambient_cli_over
     } else {
         "codex-personal"
     };
-    let directory = tempfile::tempdir().unwrap();
-    let shared_home = directory.path().join("codex-shared-home");
+    let server = Server::make(source, instance_id).await;
+    let (directory, shared_home) = (&server.directory, server.shared_home());
     std::fs::create_dir(&shared_home).unwrap();
     std::fs::write(shared_home.join("auth.json"), "native-auth-unchanged").unwrap();
     std::fs::write(shared_home.join("config.toml"), "# shared config\n").unwrap();
-    let is_managed = source == CodexSource::Managed;
-    let executable_path = if is_managed {
-        "/isolated/tools/codex/0.156.1/bin/codex"
-    } else {
-        "/user/bin/codex"
-    };
-    let leases = Arc::new(AtomicUsize::new(0));
-    let installation = Installation {
-        executable: CodexExecutable {
-            executable_path: executable_path.to_owned(),
-            source,
-            version: "0.156.1".to_owned(),
-            managed_version_directory: is_managed
-                .then(|| "/isolated/tools/codex/0.156.1".to_owned()),
-        },
-        leases: Arc::clone(&leases),
-    };
-    let renewals = Arc::new(AtomicUsize::new(0));
-    let counted = Arc::clone(&renewals);
-    let client = ChatGptAuthClient {
-        http: http_client(move |request| openai(request, Arc::clone(&counted))),
-        ..ChatGptAuthClient::live()
-    };
-    let storage = Storage::of(ENVIRONMENT).await;
-    let save = |credentials: &Value| {
-        provider_credential_store::make(&storage.secrets, "codex-chatgpt", instance_id)
-            .set(credentials.to_string().as_bytes())
-            .unwrap();
-    };
-    save(&json!({
-        "clientId": "oaiapp_test",
-        "accessToken": "dummy-owned-access",
-        "refreshToken": "dummy-refresh",
-        "expiresAt": (client.now_ms)() + 3_600_000,
-        "earliestRefreshAt": null,
-        "scopes": ["chatgpt.tokens.use.direct"],
-        "subject": "test-user",
-        "email": null,
-    }));
-    // The server passes its script as an absolute path, and what that is depends on the system.
+    let (is_managed, executable_path) = (source == CodexSource::Managed, executable_path(source));
+    let (leases, broker) = (&server.leases, &server.broker);
     let entrypoint = text(&directory.path().join("bin.ts"));
     let wrong_server_home = shared_home.join("wrong-server-home");
     let ambient: HashMap<String, String> = [
@@ -152,45 +275,8 @@ async fn shares_home_state_without_routing_owned_tokens_through_ambient_cli_over
     ]
     .map(|(name, value)| (name.to_owned(), value))
     .into();
-    let auth = CodexChatGptAuthServices {
-        client,
-        secrets: Arc::clone(&storage.secrets),
-        environment: storage.environment.clone(),
-    };
-    let broker = Arc::new(CodexManagedTokenBroker::make(
-        ENVIRONMENT,
-        chat_gpt_auth_access(auth.clone()),
-    ));
-    let make = make_codex_managed_runtime(CodexManagedRuntimeServices {
-        installation: Arc::new(installation),
-        broker: Arc::clone(&broker),
-        auth,
-        host_process: HostProcess {
-            executable_path: "/ortres/bin/node".to_owned(),
-            is_executable: false,
-            arguments: vec!["/ortres/bin/node".to_owned(), entrypoint.clone()],
-            platform: "linux".to_owned(),
-            environment: HashMap::new(),
-        },
-        home: text(directory.path()),
-        state_dir: text(&directory.path().join("userdata")),
-        dev_url: None,
-        host: None,
-        port: 3773,
-    });
-    let runtime = make(CodexManagedRuntimeOptions {
-        instance_id: instance_id.to_owned(),
-        enabled: true,
-        config: serde_json::from_value(json!({
-            "setupMode": "managed",
-            "homePath": text(&shared_home),
-        }))
-        .unwrap(),
-        environment: ambient.clone(),
-    })
-    .await
-    .ok()
-    .unwrap();
+    let runtime = server.runtime(instance_id, ambient.clone()).await;
+    let runtime = runtime.ok().unwrap();
 
     let scope = ProviderAuthScope::make();
     let effective = (runtime.resolve)(scope.clone()).await.ok().unwrap();
@@ -261,37 +347,24 @@ async fn shares_home_state_without_routing_owned_tokens_through_ambient_cli_over
     // Regression #16132: Codex fetches each token through this helper, so a running session picks
     // up renewals. ortresd has no such command yet; the test asks the broker as the helper does.
     if is_managed && is_primary {
-        let request = json!({
-            "version": 1,
-            "instanceId": helper_args[3],
-            "environmentId": helper_args[4],
-            "profileKey": helper_args[5],
-        })
-        .to_string();
-        let token = async || {
-            let answer = within(ask(&helper_args[2], &request)).await;
-            serde_json::from_str::<Value>(&answer).ok()
-        };
+        let token = async || server.token(&helper_args[5]).await;
         assert_eq!(
             token().await,
             Some(json!({ "token": "dummy-owned-access" }))
         );
         let read = async || (runtime.auth.read)().await.ok().flatten().unwrap();
-        let saved = serde_json::to_value(read().await).unwrap();
-        let mut expired = saved.clone();
-        expired["expiresAt"] = json!(0);
-        save(&expired);
+        server.expire();
         assert_eq!(token().await, Some(json!({ "token": "renewed-access" })));
-        assert_eq!(renewals.load(Ordering::SeqCst), 1);
+        assert_eq!(server.renewals.load(Ordering::SeqCst), 1);
         assert_eq!(
             read().await.refresh_token.as_deref(),
             Some("renewed-refresh")
         );
         let again = (runtime.resolve)(scope.clone()).await.ok().unwrap();
         assert_eq!(again.revision, effective.revision);
-        let mut replaced = saved;
+        let mut replaced = server.credentials.clone();
         replaced["subject"] = json!("replacement-user");
-        save(&replaced);
+        server.save(&replaced);
         assert_eq!(token().await, None);
         assert!(!wrong_server_home.exists());
     }
@@ -372,6 +445,91 @@ async fn local_codex_additional_account_shares_home_state_without_routing_owned_
         false,
     )
     .await;
+}
+
+#[tokio::test]
+async fn a_start_and_a_running_session_spend_one_refresh_token() {
+    let server = Server::make(CodexSource::Local, "codex").await;
+    let runtime = server.runtime("codex", HashMap::new()).await.ok().unwrap();
+    let (first, scope) = (ProviderAuthScope::make(), ProviderAuthScope::make());
+    let revision = (runtime.resolve)(first.clone())
+        .await
+        .ok()
+        .unwrap()
+        .revision;
+    server.expire();
+    let (effective, token, access) = within(async {
+        tokio::join!(
+            (runtime.resolve)(scope.clone()),
+            server.token(&revision),
+            (runtime.auth.access)(),
+        )
+    })
+    .await;
+    assert_eq!(effective.ok().unwrap().revision, revision);
+    assert_eq!(token, Some(json!({ "token": "renewed-access" })));
+    assert_eq!(access.ok().unwrap().access_token, "renewed-access");
+    assert_eq!(server.renewals.load(Ordering::SeqCst), 1);
+    first.close().await;
+    scope.close().await;
+    within(server.broker.close()).await;
+}
+
+#[tokio::test]
+async fn a_sign_out_ends_the_runtime_that_exists() {
+    let server = Server::make(CodexSource::Local, "codex").await;
+    let runtime = server.runtime("codex", HashMap::new()).await.ok().unwrap();
+    let scope = ProviderAuthScope::make();
+    let revision = (runtime.resolve)(scope.clone())
+        .await
+        .ok()
+        .unwrap()
+        .revision;
+    let owner = server.owner.lock().unwrap().clone().unwrap();
+    let stop_sessions = std::future::ready(Ok(())).boxed();
+    within(owner.controller.logout(stop_sessions))
+        .await
+        .unwrap();
+    assert_eq!(server.token(&revision).await, None);
+    let refused = (runtime.resolve)(scope.clone()).await.err().unwrap();
+    assert_eq!(refused.detail, "Sign in with ChatGPT to use managed Codex.");
+    assert!((runtime.auth.read)().await.ok().unwrap().is_none());
+    scope.close().await;
+    within(server.broker.close()).await;
+}
+
+#[tokio::test]
+async fn an_instance_whose_connection_nobody_keeps_gets_no_token() {
+    let server = Server::make(CodexSource::Local, "codex").await;
+    let unknown = server
+        .runtime("another", HashMap::new())
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(unknown.detail, UNPREPARED);
+
+    let runtime = server.runtime("codex", HashMap::new()).await.ok().unwrap();
+    let scope = ProviderAuthScope::make();
+    let revision = (runtime.resolve)(scope.clone())
+        .await
+        .ok()
+        .unwrap()
+        .revision;
+    let owner = server.owner.lock().unwrap().take();
+    let refused = (runtime.resolve)(scope.clone()).await.err().unwrap();
+    assert_eq!(refused.detail, UNPREPARED);
+    assert_eq!(
+        (runtime.auth.access)().await.err().unwrap().detail,
+        UNPREPARED
+    );
+    assert_eq!(server.token(&revision).await, None);
+
+    // Node registers the instance again.
+    *server.owner.lock().unwrap() = owner;
+    let again = (runtime.resolve)(scope.clone()).await.ok().unwrap();
+    assert_eq!(again.revision, revision);
+    scope.close().await;
+    within(server.broker.close()).await;
 }
 
 #[test]

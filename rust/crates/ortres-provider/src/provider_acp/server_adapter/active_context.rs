@@ -197,8 +197,9 @@ impl AcpSession {
             );
         });
         self.emit_node(node);
-        self.emit_runtime_request(Some(thread_id), runtime_request);
         self.emit_turn_item(turn_item);
+        // A response can commit as soon as the actionable request is published.
+        self.emit_runtime_request(Some(thread_id), runtime_request);
     }
 
     fn emit_runtime_request(&self, thread_id: Option<String>, runtime_request: Value) {
@@ -685,17 +686,17 @@ mod tests {
             summary(&events),
             [
                 json!(["node.updated", "approval-node:request:tool", "waiting"]),
-                json!(["runtime_request.updated", "request:tool", "pending"]),
                 json!(["turn_item.updated", "approval-item:request:tool", "waiting"]),
+                json!(["runtime_request.updated", "request:tool", "pending"]),
             ]
         );
-        let item = &events[2]["turnItem"];
+        let item = &events[1]["turnItem"];
         assert_eq!(item["type"], "approval_request");
         assert_eq!(item["requestKind"], "command");
         assert_eq!(item["options"], json!([{ "decision": "accept" }]));
         assert_eq!(item["ordinal"], 201);
         assert_eq!(
-            events[1]["runtimeRequest"]["responseCapability"],
+            events[2]["runtimeRequest"]["responseCapability"],
             json!({ "type": "live", "providerSessionId": "provider-session" })
         );
         test.session.with_state(|state| {
