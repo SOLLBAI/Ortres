@@ -178,3 +178,9 @@ Not an RPC method: what Node's `CheckpointService` and `CheckpointCaptureService
 and read back over a run's life. `record.mts` runs both on an in-memory database over a scripted
 `CheckpointStore`, so no Git repository is involved, and writes `node.jsonl`. Every id and time in
 it is made up; the random ids of the committed events are left out.
+## `limit_recovery`
+
+Not an RPC method: what `getLimitRecoveryCandidates` and `getLimitRecoveryWakeAt` of Node's
+`ProjectionStore` answer after each change of the rows they read. `record.mts` changes an in-memory
+database with the SQL statements it writes to `node.jsonl`, so the Rust test runs the same ones.
+
