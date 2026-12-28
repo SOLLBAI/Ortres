@@ -86,6 +86,7 @@ use crate::thread_viewers::{self, ThreadViewers};
 mod adapters;
 mod client_commands;
 mod client_launch;
+mod client_message_fields;
 mod client_shell;
 mod client_thread;
 mod lifecycle;
@@ -93,10 +94,12 @@ mod lifecycle;
 mod tests;
 
 pub use client_commands::{
-    ClientCommandError, is_client_command, is_client_launch, launches_with_sign_out_prompt,
+    ClientCommandError, dispatch_for_client, is_client_command, is_client_launch,
+    is_preparation_retry, launches_with_sign_out_prompt, retry_for_client,
     sends_provider_sign_out_prompt,
 };
 pub use client_launch::launch_for_client;
+pub use client_message_fields::named_attachments;
 pub use client_shell::{ProjectIdentity, ShellProjects, ShellSubscription};
 pub use client_thread::{ThreadItems, ThreadSubscription};
 pub use lifecycle::{RunningWorkers, StartError};

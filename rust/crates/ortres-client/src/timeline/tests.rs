@@ -554,3 +554,75 @@ fn names_the_left_out_work_a_fold_holds() {
     let fold = states[1].turn_fold.as_ref().unwrap();
     assert_eq!(fold.deferred, ["more".into()]);
 }
+
+fn live(thread: Thread, has_activity: bool) -> Option<LiveRow> {
+    let projection = thread.projection();
+    let entries: Vec<Entry> = thread.items.iter().map(Entry::read).collect();
+    live_row(&entries, &projection, has_activity)
+}
+
+fn running(items: Vec<VisibleRow>) -> Thread {
+    thread(items).with(json!({"runs": [{"id": "r", "ordinal": 1, "status": "running"}]}))
+}
+
+fn subagent(id: &str, second: u32, status: &str) -> VisibleRow {
+    item(id, "subagent", second, json!({"status": status}))
+}
+
+#[test]
+fn a_turn_thinks_before_its_first_step_and_between_steps() {
+    assert_eq!(
+        live(running(vec![user("u", 1)]), false),
+        Some(LiveRow::Thinking)
+    );
+    assert_eq!(live(running(vec![]), false), Some(LiveRow::Thinking));
+    assert_eq!(
+        live(running(vec![user("u", 1), answer("a", 2)]), false),
+        Some(LiveRow::Thinking)
+    );
+}
+
+#[test]
+fn no_live_row_while_something_else_shows_what_happens() {
+    assert_eq!(live(running(vec![command("c", 1)]), true), None);
+    let streaming = item("a", "assistant_message", 2, json!({"streaming": true}));
+    assert_eq!(live(running(vec![user("u", 1), streaming]), false), None);
+    let done = thread(vec![user("u", 1)]).with(
+        json!({"runs": [{"id": "r", "ordinal": 1, "status": "completed",
+            "completedAt": at(3)}]}),
+    );
+    assert_eq!(live(done, false), None);
+    let asking = thread(vec![user("u", 1)]).with(json!({
+        "runs": [{"id": "r", "ordinal": 1, "status": "waiting"}],
+        "requests": [{"id": "q", "status": "pending", "kind": "command"}],
+    }));
+    assert_eq!(live(asking, false), None);
+    let compaction = item("k", "compaction", 2, json!({"status": "running"}));
+    assert_eq!(live(running(vec![user("u", 1), compaction]), false), None);
+    let bare = item(
+        "u",
+        "user_message",
+        1,
+        json!({"inputIntent": "turn_start", "text": " /compact"}),
+    );
+    assert_eq!(live(running(vec![bare]), false), None);
+}
+
+#[test]
+fn counts_the_running_subagents_the_run_parked_on() {
+    let items = vec![
+        user("u", 1),
+        subagent("s0", 2, "running"),
+        command("c", 3),
+        subagent("s1", 4, "running"),
+        subagent("s2", 5, "completed"),
+        subagent("s3", 6, "waiting"),
+        answer("a", 7),
+    ];
+    assert_eq!(
+        live(running(items), false),
+        Some(LiveRow::WaitingOnSubagents(2))
+    );
+    let worked_on = vec![subagent("s1", 1, "running"), command("c", 2)];
+    assert_eq!(live(running(worked_on), false), Some(LiveRow::Thinking));
+}

@@ -13,7 +13,8 @@ use ortres_orchestration::command_output_hub::CommandOutputTarget;
 use ortres_orchestration::provider_session_manager::ProviderSessionManagerV2Shape as _;
 use ortres_orchestration::runtime_layer::{
     ClientCommandError, ProjectIdentity, ShellProjects, ShellSubscription, ThreadSubscription,
-    is_client_command, is_client_launch, launch_for_client, launches_with_sign_out_prompt,
+    dispatch_for_client, is_client_command, is_client_launch, is_preparation_retry,
+    launch_for_client, launches_with_sign_out_prompt, retry_for_client,
     sends_provider_sign_out_prompt,
 };
 use ortres_protocol::server::{ChunkStream, UnaryResult};
@@ -21,7 +22,7 @@ use ortres_protocol::{Failure, Router};
 use serde_json::{Value, json};
 
 use super::run::{self, RunningThreads};
-use crate::methods::{is_untrimmed, require_scope};
+use crate::methods::{is_untrimmed, missing_scope, require_scope};
 use crate::orchestration_subscribe_prompt_suggestion as prompt_suggestion;
 use crate::orchestration_thread_stop::{self as thread_stop, read_force_stop, read_stop_workflow};
 use crate::project::project_enrichment_service::{ProjectEnrichment, ProjectEnrichmentService};
@@ -37,6 +38,8 @@ const SUBSCRIBE_SHELL: &str = "orchestration.subscribeShell";
 const SUBSCRIBE_THREAD: &str = "orchestration.subscribeThread";
 const SUBSCRIBE_COMMAND_OUTPUT: &str = "orchestration.subscribeCommandOutput";
 const SUBSCRIBE_PROMPT_SUGGESTION: &str = "orchestration.subscribePromptSuggestion";
+
+const MANAGE_PROVIDERS: &str = "providers:manage";
 
 const UNARY: [&str; 5] = [
     DISPATCH_COMMAND,
@@ -87,7 +90,11 @@ fn is_valid_input(tag: &str, payload: &Value) -> bool {
 
 /// Asked for each request: Node can leave the threads to ortresd while a client is connected.
 pub fn is_here(tag: &str, payload: &Value) -> bool {
-    run::running().is_ok() && is_valid_input(tag, payload)
+    let Ok(threads) = run::running() else {
+        return false;
+    };
+    is_valid_input(tag, payload)
+        && (!matches!(tag, DISPATCH_COMMAND | LAUNCH_THREAD) || threads.files.has_texts(payload))
 }
 
 /// `requiredScopesForRpcCall`.
@@ -100,7 +107,7 @@ fn authorize(scopes: &[String], tag: &str, payload: &Value) -> Result<(), Failur
         _ => false,
     };
     if signs_out {
-        require_scope(scopes, "providers:manage")?;
+        require_scope(scopes, MANAGE_PROVIDERS)?;
     }
     Ok(())
 }
@@ -116,19 +123,31 @@ fn running() -> Result<Arc<RunningThreads>, Failure> {
 fn refused(error: ClientCommandError) -> Failure {
     match error {
         ClientCommandError::Refused(error) => Failure::Fail(error),
+        ClientCommandError::MissingScope(scope) => missing_scope(scope),
         ClientCommandError::Defect(message) => Failure::Die(json!(message)),
     }
 }
 
-async fn answer(threads: &RunningThreads, tag: &str, payload: Value) -> Result<Value, Failure> {
+async fn answer(
+    threads: &RunningThreads,
+    tag: &str,
+    payload: Value,
+    manages_providers: bool,
+) -> Result<Value, Failure> {
     let runtime = &threads.runtime;
+    let intake = &threads.files.intake;
+    let launches = &threads.launches.launches;
     match tag {
+        DISPATCH_COMMAND if is_preparation_retry(&payload) => {
+            let retried = retry_for_client(launches, payload).await;
+            retried.map_err(refused)
+        }
         DISPATCH_COMMAND => {
-            let dispatched = runtime.dispatch_client_command(payload).await;
+            let dispatched = dispatch_for_client(intake, payload, manages_providers).await;
             dispatched.map_err(refused)
         }
         LAUNCH_THREAD => {
-            let launched = launch_for_client(&threads.launches.launches, payload).await;
+            let launched = launch_for_client(intake, launches, payload).await;
             launched.map_err(refused)
         }
         WORKTREE_SETUP_CANCEL => {
@@ -215,7 +234,9 @@ fn unary(scopes: Arc<Vec<String>>, tag: &'static str, payload: Value) -> UnaryRe
         authorize(&scopes, tag, &payload)?;
         let threads = running()?;
         // Its own task: a write that began goes on to its end when the client goes away.
-        let answered = tokio::spawn(async move { answer(&threads, tag, payload).await });
+        let manages_providers = scopes.iter().any(|scope| scope == MANAGE_PROVIDERS);
+        let answered = async move { answer(&threads, tag, payload, manages_providers).await };
+        let answered = tokio::spawn(answered);
         let failed = |error: tokio::task::JoinError| Failure::Die(json!(error.to_string()));
         answered.await.map_err(failed)?
     }

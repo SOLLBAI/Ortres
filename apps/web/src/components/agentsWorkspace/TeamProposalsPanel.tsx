@@ -29,7 +29,7 @@ export function TeamProposalsPanel({
   const nameOf = (id: string) => members.find((member) => member.id === id)?.name ?? id;
   return (
     <section className="shrink-0 space-y-2 border-b border-border bg-primary/5 px-3 py-3">
-      <h2 className="flex items-center gap-1.5 text-3xs font-semibold uppercase tracking-widest text-muted-foreground">
+      <h2 className="flex items-center gap-1.5 text-3xs font-semibold text-muted-foreground">
         <ClipboardListIcon className="size-3" />
         <T>Waiting for your approval</T>
       </h2>
@@ -55,7 +55,7 @@ export function TeamProposalsPanel({
               <p className="text-3xs text-muted-foreground">{proposal.summary}</p>
               {changes !== null && changes.prompts.length > 0 ? (
                 <div className="mt-2 space-y-1.5 rounded-lg bg-muted/50 px-2 py-1.5">
-                  <p className="text-3xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  <p className="text-3xs font-semibold text-muted-foreground">
                     <T>System prompt changes</T>
                   </p>
                   {changes.prompts.map((change) => (
@@ -75,7 +75,7 @@ export function TeamProposalsPanel({
               ) : null}
               {changes !== null && changes.links.length > 0 ? (
                 <div className="mt-2 space-y-1 rounded-lg bg-muted/50 px-2 py-1.5">
-                  <p className="text-3xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  <p className="text-3xs font-semibold text-muted-foreground">
                     <T>Link changes</T>
                   </p>
                   <ul className="space-y-0.5">

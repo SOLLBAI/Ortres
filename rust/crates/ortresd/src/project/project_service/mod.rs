@@ -902,6 +902,14 @@ impl ProjectService {
         to_project(row, enrichment)
     }
 
+    /// The sync that a read starts, for the reads of Node's own service.
+    pub async fn sync_folders(&self, project_id: &str) -> Outcome<()> {
+        match self.inner.read_row(project_id, false).await? {
+            Some(row) => self.inner.sync_folders(row).await,
+            None => Ok(()),
+        }
+    }
+
     fn fork_folder_sync(&self, row: ProjectRow) {
         let inner = Arc::clone(&self.inner);
         let mut syncs = (self.folder_syncs.lock()).unwrap_or_else(PoisonError::into_inner);

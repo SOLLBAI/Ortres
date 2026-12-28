@@ -1028,7 +1028,7 @@ impl Inner {
     }
 
     /// Whether the service still takes work, so that a retry is worth another try.
-    fn is_open(&self) -> bool {
+    pub(super) fn is_open(&self) -> bool {
         self.scope.upgrade().is_some_and(|scope| !scope.is_closed())
     }
 
@@ -1078,6 +1078,10 @@ impl Inner {
             .await
             .map_err(could_not_list)?;
         for task in tasks {
+            // Closed meanwhile: the rest stays due for the next start.
+            if !self.is_open() {
+                return Ok(());
+            }
             let Some(due) = task.next_run_at.as_deref().and_then(date_parse) else {
                 continue;
             };

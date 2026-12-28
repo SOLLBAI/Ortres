@@ -10,7 +10,7 @@ use ortres_provider::provider_core::server_id_allocator::layer_with_legacy_subag
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
 use ortres_provider::provider_core::server_snapshot_probe::ProbeCommands;
 use ortres_provider::server_mcp_provider_sessions::McpProviderSessions;
-use ortres_shared::agent_scope::AgentScope;
+use ortres_shared::agent_scope::AgentScopeShape;
 use ortres_shared::host_process;
 
 use super::node_instances::{KnownInstances, MakeAdapter};
@@ -27,6 +27,7 @@ pub struct NodeCodexInput {
     pub node: Arc<NodeCalls>,
     pub instances: KnownInstances,
     pub ports: Arc<PortDiscovery>,
+    pub agent_scope: Arc<dyn AgentScopeShape>,
     pub native_events: Option<EventNdjsonLogger>,
     /// The sessions that the session manager writes.
     pub mcp_sessions: McpProviderSessions,
@@ -41,7 +42,7 @@ pub struct NodeCodexInput {
 
 pub fn make_adapter(input: NodeCodexInput) -> MakeAdapter {
     let (client_factory, watch_command_stops) =
-        codex_processes(&input.ports, Arc::new(AgentScope), input.native_events);
+        codex_processes(&input.ports, input.agent_scope, input.native_events);
     let env = CodexAdapterV2DriverEnv {
         codex: CodexProviderServices {
             open_app_server: open_codex_app_server(),

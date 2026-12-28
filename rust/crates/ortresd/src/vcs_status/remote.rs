@@ -90,6 +90,18 @@ pub async fn read_remote_details(
         .ok()
 }
 
+/// `resolveBaseBranchForNoUpstream` finds a branch to compare a branch without an upstream with.
+pub async fn has_comparable_base(caches: &Caches, git: &str, cwd: &str, branch: &str) -> bool {
+    let cwd = resolve_absolute(cwd);
+    let runner = Runner { git, caches };
+    let base = async {
+        let common_dir = common_dir(&runner, &cwd).await?;
+        let has_remote = local::primary_remote_exists(&runner, &common_dir).await?;
+        local::cached_base(&runner, &cwd, &common_dir, branch, has_remote, false).await
+    };
+    matches!(base.await, Ok(Some(_)))
+}
+
 async fn read(
     runner: &Runner<'_>,
     cwd: &str,

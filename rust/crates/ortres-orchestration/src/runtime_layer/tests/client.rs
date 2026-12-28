@@ -2,9 +2,16 @@
 
 use std::time::Duration;
 
+use futures::future::BoxFuture;
 use pretty_assertions::assert_eq;
+use tokio::sync::Semaphore;
 
 use super::*;
+use crate::attachment_claims::ServerConfigLike;
+use crate::thread_message_intake::tests::{Paths, files, pending_id};
+use crate::thread_message_intake::{
+    self, ThreadLaunchFailure, ThreadLaunchResult, ThreadLaunches, ThreadMessageIntakeServices,
+};
 
 const LIMIT: Duration = Duration::from_secs(30);
 
@@ -198,19 +205,99 @@ fn a_subscription_that_node_would_refuse_is_not_read() {
     }
 }
 
+struct NoLaunches;
+
+impl ThreadLaunches for NoLaunches {
+    fn launch<'a>(
+        &'a self,
+        input: &'a Value,
+    ) -> BoxFuture<'a, Result<ThreadLaunchResult, ThreadLaunchFailure>> {
+        panic!("launched {input}");
+    }
+}
+
+/// As a client whose token does not let it manage providers.
+async fn send_as_client(world: &World, command: Value) -> Result<Value, ClientCommandError> {
+    assert!(is_client_command(&command), "{command}");
+    let intake = thread_message_intake::layer(ThreadMessageIntakeServices {
+        threads: world.runtime.threads.management(),
+        launches: Arc::new(NoLaunches),
+        answer_paths: Arc::new(Paths),
+        config: ServerConfigLike {
+            attachments_dir: world.folder.directory("attachments"),
+        },
+        fs: Arc::new(files(Arc::new(Semaphore::new(100)))),
+        ensure_extracted: Arc::new(|_| Box::pin(async { None })),
+    });
+    dispatch_for_client(&intake, command, false).await
+}
+
+#[tokio::test]
+async fn a_message_gets_its_own_copy_of_a_file() {
+    let world = World::new().await;
+    world.dispatch(create("a", json!({}))).await;
+    let id = format!("{}-txt", pending_id());
+    let file = json!({ "type": "file", "id": id, "name": "a.txt", "mimeType": "text/plain",
+        "sizeBytes": 5 });
+    let record = json!({ "version": 1, "kind": "file", "contextId": "file_1", "label": "a.txt",
+        "attachmentId": id, "name": "a.txt", "mimeType": "text/plain", "sizeBytes": 5 });
+    let context = json!({ "version": 1, "records": [record] });
+    let send = message(
+        "a",
+        "1",
+        json!({ "attachments": [file], "context": context }),
+    );
+
+    let refused = send_as_client(&world, send.clone()).await;
+    let Err(ClientCommandError::Refused(error)) = refused else {
+        panic!("{refused:?}");
+    };
+    let why = "Attachment 'a.txt' cannot be sent: attachment not found (removed or expired).";
+    assert_eq!(error["message"], why);
+    assert_eq!(
+        error["cause"],
+        json!({ "name": "AttachmentClaimError", "message": why })
+    );
+
+    let folder = PathBuf::from(world.folder.directory("attachments"));
+    std::fs::write(folder.join(format!("{id}.txt")), "Hello").unwrap();
+    send_as_client(&world, send).await.unwrap();
+    let projection = world.projection("a").await;
+    let sent = &list(&projection, "messages")[0];
+    let own = sent["attachments"][0]["id"].as_str().unwrap();
+    assert!(own.starts_with("a-"), "{own}");
+    assert_eq!(sent["context"]["records"][0]["attachmentId"], own);
+    let copy = std::fs::read_to_string(folder.join(format!("{own}.txt")));
+    assert_eq!(copy.unwrap(), "Hello");
+}
+
+#[tokio::test]
+async fn an_edit_that_would_sign_out_needs_the_scope() {
+    let world = World::new().await;
+    world.dispatch(create("a", json!({}))).await;
+    let edit = on(
+        "a",
+        "queued-run.edit",
+        json!({ "runId": "run", "text": "/logout" }),
+    );
+    assert!(!sends_provider_sign_out_prompt(&edit));
+    let refused = send_as_client(&world, edit).await;
+    let missing = ClientCommandError::MissingScope("providers:manage");
+    assert_eq!(refused, Err(missing));
+}
+
 #[tokio::test]
 async fn a_command_answers_its_sequence_and_runs_once() {
     let world = World::new().await;
-    let runtime = &world.runtime;
     // Only the server says who made a thread.
     let made = create(
         "a",
         json!({ "createdBy": "agent", "creationSource": "mobile" }),
     );
-    runtime.dispatch_client_command(made).await.unwrap();
+    send_as_client(&world, made).await.unwrap();
     let send = message("a", "1", json!({}));
-    let first = runtime.dispatch_client_command(send.clone()).await.unwrap();
-    let again = runtime.dispatch_client_command(send).await.unwrap();
+    let first = send_as_client(&world, send.clone()).await.unwrap();
+    let again = send_as_client(&world, send).await.unwrap();
     assert_eq!(first, again);
     assert!(first["sequence"].is_i64());
     world.work().await;
@@ -226,7 +313,7 @@ async fn a_refused_command_says_why() {
     let world = World::new().await;
     world.dispatch(create("a", json!({}))).await;
     let again = create("a", json!({ "commandId": "again" }));
-    let refused = world.runtime.dispatch_client_command(again).await;
+    let refused = send_as_client(&world, again).await;
     let Err(ClientCommandError::Refused(error)) = refused else {
         panic!("{refused:?}");
     };

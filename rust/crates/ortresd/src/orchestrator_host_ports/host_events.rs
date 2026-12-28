@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! The changes that only Node sees and ortresd's background services wait for
 //! (OrtresdHostFeeds.ts). Node tells of a feed only while it is followed here.
 

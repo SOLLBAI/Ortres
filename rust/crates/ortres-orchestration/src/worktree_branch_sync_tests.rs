@@ -376,3 +376,12 @@ async fn dropping_run_drops_a_waiting_dispatch() {
 
     assert!(world.abandoned.load(Ordering::SeqCst));
 }
+
+#[tokio::test]
+async fn a_change_reported_again_after_a_restart_writes_nothing() {
+    let world = Arc::new(old_threads(&[("a", "/a")]));
+    for _ in 0..2 {
+        run_all(&world, vec![change("/a", Some("new"))]).await;
+        assert_eq!(updated_threads(&world), vec![json!("a")]);
+    }
+}

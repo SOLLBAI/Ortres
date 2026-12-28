@@ -6,7 +6,7 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodePath from "node:path";
-import { expect, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@ortres/contracts";
 import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -109,6 +109,26 @@ const noSpawn = ChildProcessSpawner.make(() =>
 const encodeCredentials = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 it.layer(layerTest)("CodexDriver", (it) => {
+  it.effect("builds each reset credit claim from the environment at that moment", () =>
+    Effect.gen(function* () {
+      const environment: NodeJS.ProcessEnv = { PATH: "/before" };
+      const instance = yield* CodexDriver.create({
+        instanceId: ProviderInstanceId.make("codex-reset-claim"),
+        displayName: undefined,
+        environment: [],
+        enabled: false,
+        config: CodexDriver.defaultConfig(),
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, environment),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+      );
+      environment.PATH = "/after";
+      const claim = yield* instance.resetCredit!.claim(undefined);
+      assert(claim?.driver === "codex");
+      expect(claim.environment.PATH).toBe("/after");
+    }),
+  );
+
   const checkManagedAccount = (replacementTiming: "unchanged" | "during-probe") =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("restored-managed-account");

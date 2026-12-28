@@ -86,7 +86,7 @@ it("asks for a harness when there are no agents at all", async () => {
   await userEvent.click(page.getByRole("button", { name: "Add existing agents" }));
 
   await expect
-    .element(page.getByText("You have no agents yet. Add a harness instead."))
+    .element(page.getByText("You have no agents yet. Add a new agent instead."))
     .toBeVisible();
 });
 
@@ -99,7 +99,7 @@ it("asks for a harness when every agent already belongs to a team", async () => 
   await userEvent.click(page.getByRole("button", { name: "Add existing agents" }));
 
   await expect
-    .element(page.getByText("All your agents are already in a team. Add a harness instead."))
+    .element(page.getByText("All your agents are already in a team. Add a new agent instead."))
     .toBeVisible();
 });
 

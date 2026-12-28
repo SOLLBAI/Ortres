@@ -81,7 +81,12 @@ function formatDurationMicros(value: number): string {
   return `${(value / 1_000_000).toFixed(2).replace(/\.0+$/, "")} s`;
 }
 
-function formatProcessName(process: Pick<ResourceMonitorProcess, "command" | "name">): string {
+function formatProcessName(
+  process: Pick<ResourceMonitorProcess, "command" | "name">,
+  resolve: MessageResolver = m,
+): string {
+  if (process.name === "app-window") return resolve(msg("App window"));
+  if (process.name === "preview-tab") return resolve(msg("Browser tab"));
   if (process.name.trim()) return process.name;
   const firstToken = process.command.trim().split(/\s+/)[0] ?? process.command;
   const normalized = firstToken.replace(/^['"]|['"]$/g, "");
@@ -810,7 +815,7 @@ function HistoryProcessTable({
                     <TooltipTrigger
                       render={
                         <span className="block truncate font-medium text-foreground">
-                          {process.name || process.command}
+                          {formatProcessName(process)}
                         </span>
                       }
                     />

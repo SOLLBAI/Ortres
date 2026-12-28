@@ -208,6 +208,15 @@ export class GitManager extends Context.Service<
       input: GitRunStackedActionInput,
       options?: GitRunStackedActionOptions,
     ) => Effect.Effect<GitRunStackedActionResult, GitManagerServiceError>;
+    /** The title and body `runStackedAction` gives a new pull request, for ortresd's stacked action. */
+    readonly writePullRequest: (input: {
+      readonly cwd: string;
+      readonly threadId?: ThreadId | undefined;
+      readonly projectId?: ProjectId | undefined;
+      readonly baseBranch: string;
+      readonly baseRef: string;
+      readonly headBranch: string;
+    }) => Effect.Effect<{ readonly title: string; readonly body: string }, GitManagerServiceError>;
     /** Pushes the checkout's branch when needed, then opens its PR or returns the one already open. */
     readonly createPullRequest: (input: {
       readonly cwd: string;
@@ -2902,6 +2911,45 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const writePrContent = Effect.fn("writePrContent")(function* (
+    settings: SourceControlTextGenerationSettings,
+    input: {
+      readonly cwd: string;
+      readonly provider: SourceControlProvider.SourceControlProvider["Service"];
+      readonly threadId: ThreadId | undefined;
+      readonly baseBranch: string;
+      readonly baseRef: string;
+      readonly headBranch: string;
+    },
+  ) {
+    const { cwd, provider, baseBranch, headBranch } = input;
+    const baseRangeRef = yield* resolveBaseRangeRef(cwd, input.baseRef);
+    const rangeContext = yield* gitCore.readRangeContext(cwd, baseRangeRef);
+    const policy = yield* resolveStylePolicy(cwd, settings);
+    const changeRequestTemplate =
+      settings.style.followChangeRequestTemplates && provider.readChangeRequestTemplate
+        ? Option.getOrUndefined(
+            yield* provider.readChangeRequestTemplate({ cwd, treeish: baseRangeRef }),
+          )
+        : undefined;
+    const { history: threadContext, producedBy } = yield* readThreadContext(input.threadId);
+
+    return yield* textGeneration.generatePrContent({
+      cwd,
+      baseBranch,
+      headBranch,
+      commitSummary: limitContext(rangeContext.commitSummary, 20_000),
+      diffSummary: limitContext(rangeContext.diffSummary, 20_000),
+      diffPatch: limitContext(rangeContext.diffPatch, 60_000),
+      ...(changeRequestTemplate ? { changeRequestTemplate } : {}),
+      ...(threadContext ? { threadContext } : {}),
+      producedBy,
+      ...(policy ? { policy } : {}),
+      modelSelection: settings.modelSelection,
+      projectId: settings.projectId,
+    });
+  });
+
   const runPrStep = (
     settings: SourceControlTextGenerationSettings,
     cwd: string,
@@ -2910,47 +2958,12 @@ export const make = Effect.gen(function* () {
     emit: GitActionProgressEmitter,
     pushRemoteRef?: { readonly remoteName: string; readonly upstreamRef: string },
   ) =>
-    openPrFromBranch(
-      cwd,
-      fallbackBranch,
-      emit,
-      pushRemoteRef,
-      undefined,
-      false,
-      ({ provider, baseBranch, baseRef, headBranch }) =>
-        Effect.gen(function* () {
-          const terms = sourceControlDefinitions.get(provider.kind).changeRequest;
-          yield* emit({
-            kind: "phase_started",
-            phase: "pr",
-            label: `Generating ${terms.shortLabel} content...`,
-          });
-          const baseRangeRef = yield* resolveBaseRangeRef(cwd, baseRef);
-          const rangeContext = yield* gitCore.readRangeContext(cwd, baseRangeRef);
-          const policy = yield* resolveStylePolicy(cwd, settings);
-          const changeRequestTemplate =
-            settings.style.followChangeRequestTemplates && provider.readChangeRequestTemplate
-              ? Option.getOrUndefined(
-                  yield* provider.readChangeRequestTemplate({ cwd, treeish: baseRangeRef }),
-                )
-              : undefined;
-          const { history: threadContext, producedBy } = yield* readThreadContext(threadId);
-
-          return yield* textGeneration.generatePrContent({
-            cwd,
-            baseBranch,
-            headBranch,
-            commitSummary: limitContext(rangeContext.commitSummary, 20_000),
-            diffSummary: limitContext(rangeContext.diffSummary, 20_000),
-            diffPatch: limitContext(rangeContext.diffPatch, 60_000),
-            ...(changeRequestTemplate ? { changeRequestTemplate } : {}),
-            ...(threadContext ? { threadContext } : {}),
-            producedBy,
-            ...(policy ? { policy } : {}),
-            modelSelection: settings.modelSelection,
-            projectId: settings.projectId,
-          });
-        }),
+    openPrFromBranch(cwd, fallbackBranch, emit, pushRemoteRef, undefined, false, (content) =>
+      emit({
+        kind: "phase_started",
+        phase: "pr",
+        label: `Generating ${sourceControlDefinitions.get(content.provider.kind).changeRequest.shortLabel} content...`,
+      }).pipe(Effect.andThen(writePrContent(settings, { ...content, cwd, threadId }))),
     );
 
   const openPrivatePullRequest = Effect.fn("GitManager.openPrivatePullRequest")(function* (
@@ -4113,6 +4126,47 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const textGenerationSettingsFor = (input: Parameters<typeof projectSettingsFor>[0]) =>
+    projectSettingsFor(input).pipe(
+      Effect.flatMap(({ settings, projectId }) =>
+        settings.sourceControlWriterModelSelection === null
+          ? Effect.succeed({
+              modelSelection: settings.textGenerationModelSelection,
+              projectId,
+              style: settings.sourceControlWritingStyle,
+            })
+          : providerRegistry.getProviders.pipe(
+              Effect.map((providers) => ({
+                modelSelection: ServerSettings.resolveSourceControlWriterModelSelection(
+                  settings,
+                  providers,
+                  projectId,
+                ),
+                projectId,
+                style: settings.sourceControlWritingStyle,
+              })),
+            ),
+      ),
+      Effect.mapError(
+        (cause) =>
+          new GitManagerError({
+            operation: "runStackedAction",
+            cwd: input.cwd,
+            detail: "Failed to get server settings.",
+            cause,
+          }),
+      ),
+    );
+
+  const writePullRequest: GitManager["Service"]["writePullRequest"] = Effect.fn("writePullRequest")(
+    function* (input) {
+      const settings = yield* textGenerationSettingsFor(input);
+      const provider = yield* sourceControlProvider(input.cwd);
+      return yield* writePrContent(settings, { ...input, provider, threadId: input.threadId });
+    },
+    asUserAction,
+  );
+
   const runStackedAction: GitManager["Service"]["runStackedAction"] = Effect.fn("runStackedAction")(
     function* (input, options) {
       const progress = yield* createProgressEmitter(input, options);
@@ -4170,36 +4224,7 @@ export const make = Effect.gen(function* () {
         let commitMessageForStep = input.commitMessage;
         let preResolvedCommitSuggestion: CommitAndBranchSuggestion | undefined = undefined;
 
-        const textGenerationSettings = yield* projectSettingsFor(input).pipe(
-          Effect.flatMap(({ settings, projectId }) =>
-            settings.sourceControlWriterModelSelection === null
-              ? Effect.succeed({
-                  modelSelection: settings.textGenerationModelSelection,
-                  projectId,
-                  style: settings.sourceControlWritingStyle,
-                })
-              : providerRegistry.getProviders.pipe(
-                  Effect.map((providers) => ({
-                    modelSelection: ServerSettings.resolveSourceControlWriterModelSelection(
-                      settings,
-                      providers,
-                      projectId,
-                    ),
-                    projectId,
-                    style: settings.sourceControlWritingStyle,
-                  })),
-                ),
-          ),
-          Effect.mapError(
-            (cause) =>
-              new GitManagerError({
-                operation: "runStackedAction",
-                cwd: input.cwd,
-                detail: "Failed to get server settings.",
-                cause,
-              }),
-          ),
-        );
+        const textGenerationSettings = yield* textGenerationSettingsFor(input);
 
         if (input.featureBranch) {
           yield* Ref.set(currentPhase, Option.some("branch"));
@@ -4341,6 +4366,7 @@ export const make = Effect.gen(function* () {
     invalidateLocalStatus,
     invalidateRemoteStatus,
     invalidateStatus,
+    writePullRequest,
     resolvePullRequest,
     preparePullRequestThread,
     runStackedAction,

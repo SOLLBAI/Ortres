@@ -57,6 +57,54 @@ fn normalize_verification_code(code: &str) -> String {
         .collect()
 }
 
+/// The links `listPairingLinks` shows, newest first. `exclude_subjects` defaults to the
+/// startup link's.
+pub(crate) fn listed_pairing_links(
+    links: Vec<AuthPairingLink>,
+    exclude_subjects: Option<&[String]>,
+) -> Vec<WithPermissions<AuthPairingLink>> {
+    let is_excluded = |subject: &str| match exclude_subjects {
+        Some(excluded) => excluded.iter().any(|excluded| excluded == subject),
+        None => subject == INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
+    };
+    let mut listed: Vec<_> = links
+        .into_iter()
+        .filter(|link| {
+            !is_excluded(&link.subject) && !link.subject.starts_with(MCP_APPROVAL_SUBJECT_PREFIX)
+        })
+        .map(|mut link| {
+            let response = auth_scope_response(std::mem::take(&mut link.scopes));
+            link.scopes = response.scopes;
+            WithPermissions {
+                listed: link,
+                permissions: response.permissions,
+            }
+        })
+        .collect();
+    // ISO strings of one format, so they sort as the times they name.
+    listed.sort_by(|left, right| right.listed.created_at.cmp(&left.listed.created_at));
+    listed
+}
+
+/// Sessions as `listClientSessions` shows them to the caller.
+pub(crate) fn marked_client_sessions(
+    sessions: Vec<AuthClientSession>,
+    current_session_id: &str,
+) -> Vec<WithPermissions<AuthClientSession>> {
+    sessions
+        .into_iter()
+        .map(|mut session| {
+            let response = auth_scope_response(std::mem::take(&mut session.scopes));
+            session.scopes = response.scopes;
+            session.current = session.session_id == current_session_id;
+            WithPermissions {
+                listed: session,
+                permissions: response.permissions,
+            }
+        })
+        .collect()
+}
+
 fn to_pairing_credential(issued: IssuedPairingLink) -> AuthPairingCredentialResult {
     AuthPairingCredentialResult {
         id: issued.id,
@@ -257,28 +305,7 @@ impl EnvironmentAuth {
                     cause: cause.into(),
                 },
             )?;
-        let is_excluded = |subject: &str| match exclude_subjects {
-            Some(excluded) => excluded.iter().any(|excluded| excluded == subject),
-            None => subject == INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
-        };
-        let mut listed: Vec<_> = links
-            .into_iter()
-            .filter(|link| {
-                !is_excluded(&link.subject)
-                    && !link.subject.starts_with(MCP_APPROVAL_SUBJECT_PREFIX)
-            })
-            .map(|mut link| {
-                let response = auth_scope_response(std::mem::take(&mut link.scopes));
-                link.scopes = response.scopes;
-                WithPermissions {
-                    listed: link,
-                    permissions: response.permissions,
-                }
-            })
-            .collect();
-        // ISO strings of one format, so they sort as the times they name.
-        listed.sort_by(|left, right| right.listed.created_at.cmp(&left.listed.created_at));
-        Ok(listed)
+        Ok(listed_pairing_links(links, exclude_subjects))
     }
 
     pub async fn revoke_pairing_link(&self, id: &str) -> Result<bool, ServerAuthInternalError> {
@@ -542,18 +569,7 @@ impl EnvironmentAuth {
         current_session_id: &str,
     ) -> Result<Vec<WithPermissions<AuthClientSession>>, ServerAuthInternalError> {
         let sessions = self.list_sessions().await?;
-        Ok(sessions
-            .into_iter()
-            .map(|mut session| {
-                let response = auth_scope_response(std::mem::take(&mut session.scopes));
-                session.scopes = response.scopes;
-                session.current = session.session_id == current_session_id;
-                WithPermissions {
-                    listed: session,
-                    permissions: response.permissions,
-                }
-            })
-            .collect())
+        Ok(marked_client_sessions(sessions, current_session_id))
     }
 
     async fn proof_key_of(

@@ -13,7 +13,7 @@ import { AgentAvatar } from "./WorkspaceChrome";
 import { ProviderModelLabel } from "./ProviderModelLabel";
 import {
   newHarnessMember,
-  nextFreeMemberName,
+  suggestMemberName,
   uniqueMemberName,
   type TeamMemberEntry,
 } from "./teamDraft";
@@ -103,7 +103,10 @@ export function TeamMemberPicker({
         name:
           typedName.length > 0
             ? uniqueMemberName(typedName, usedNames)
-            : nextFreeMemberName(harness.label, usedNames),
+            : suggestMemberName(harness.label, [
+                ...usedNames,
+                ...agents.map((agent) => agent.name),
+              ]),
         providerInstanceId: harness.id,
         providerLabel: harness.label,
         model: harnessModel,
@@ -157,9 +160,9 @@ export function TeamMemberPicker({
                 {existingOnly ? (
                   <T>No agent is free to join. Create a new one below.</T>
                 ) : agents.length === 0 ? (
-                  <T>You have no agents yet. Add a harness instead.</T>
+                  <T>You have no agents yet. Add a new agent instead.</T>
                 ) : (
-                  <T>All your agents are already in a team. Add a harness instead.</T>
+                  <T>All your agents are already in a team. Add a new agent instead.</T>
                 )}
               </p>
             ) : visibleAgents.length === 0 ? (
@@ -224,7 +227,7 @@ export function TeamMemberPicker({
               }}
             >
               <SelectTrigger size="sm">
-                <SelectValue>{harness?.label ?? gt("No harness available")}</SelectValue>
+                <SelectValue>{harness?.label ?? gt("No provider available")}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {providerOptions.map((option) => (
@@ -269,7 +272,7 @@ export function TeamMemberPicker({
           </label>
           <div className="flex items-center justify-between gap-2 @md:col-span-2">
             <p className="text-3xs text-muted-foreground">
-              <T>No role yet. Roles, skills and MCP servers can be set later.</T>
+              <T>You can set the rest later.</T>
             </p>
             <Button
               size="sm"

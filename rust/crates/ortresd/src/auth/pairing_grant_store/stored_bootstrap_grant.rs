@@ -15,7 +15,9 @@ use futures::channel::mpsc;
 use futures::stream::BoxStream;
 use jiff::{SignedDuration, Timestamp};
 use ortres_shared::js_text::{is_js_space, js_trim};
-use ortres_store::auth_connect_devices::{self, AuthConnectDeviceRepository, TrustInput};
+use ortres_store::auth_connect_devices::{
+    self, AuthConnectDeviceRecord, AuthConnectDeviceRepository, TrustInput,
+};
 use ortres_store::auth_pairing_links::get_active_by_id::{self, AuthPairingLinkService};
 use ortres_store::auth_pairing_links::{
     self, AuthPairingLinkMethod, AuthPairingLinkRecord, ConsumeAuthPairingLinkInput,
@@ -171,6 +173,26 @@ fn to_pairing_link(row: AuthPairingLinkRecord) -> AuthPairingLink {
             client: row.requested_client.filter(|client| !client.is_null()),
         }),
     }
+}
+
+/// What `listActive` shows of the stored rows.
+pub(crate) fn active_pairing_links(rows: Vec<AuthPairingLinkRecord>) -> Vec<AuthPairingLink> {
+    // An approved request only waits for its device to come back and spend it.
+    rows.into_iter()
+        .filter(|row| !(row.requires_connect_approval == 1 && row.connect_approved == 1))
+        .map(to_pairing_link)
+        .collect()
+}
+
+pub(crate) fn to_connect_devices(rows: Vec<AuthConnectDeviceRecord>) -> Vec<AuthConnectDevice> {
+    rows.into_iter()
+        .map(|row| AuthConnectDevice {
+            verification_code: connect_device_verification_code(&row.proof_key_thumbprint),
+            proof_key_thumbprint: row.proof_key_thumbprint,
+            client: row.client.filter(|client| !client.is_null()),
+            approved_at: row.approved_at,
+        })
+        .collect()
 }
 
 /// Whether `scopes` lack what the request asks for.
@@ -349,12 +371,7 @@ impl Inner {
         let now = format_iso(self.now());
         let rows =
             self.read_links(|links| links.list_active(&ListActiveAuthPairingLinksInput { now }))?;
-        // An approved request only waits for its device to come back and spend it.
-        Ok(rows
-            .into_iter()
-            .filter(|row| !(row.requires_connect_approval == 1 && row.connect_approved == 1))
-            .map(to_pairing_link)
-            .collect())
+        Ok(active_pairing_links(rows))
     }
 
     fn revoke(&self, id: String) -> Result<bool, String> {
@@ -700,15 +717,7 @@ impl Inner {
 
     fn list_connect_devices(&self) -> Result<Vec<AuthConnectDevice>, String> {
         let rows = self.read_devices(|devices| devices.list())?;
-        Ok(rows
-            .into_iter()
-            .map(|row| AuthConnectDevice {
-                verification_code: connect_device_verification_code(&row.proof_key_thumbprint),
-                proof_key_thumbprint: row.proof_key_thumbprint,
-                client: row.client.filter(|client| !client.is_null()),
-                approved_at: row.approved_at,
-            })
-            .collect())
+        Ok(to_connect_devices(rows))
     }
 
     /// A credential minted before revocation is still spendable; it must die with the trust,
