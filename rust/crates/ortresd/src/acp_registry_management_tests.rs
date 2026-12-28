@@ -201,7 +201,7 @@ async fn answers_every_recorded_case_like_node() {
         return;
     };
     let host = Host::new(&node);
-    let mut compared = 0;
+    let (mut answers, mut recorded) = (Vec::new(), Vec::new());
     for line in golden(&format!("{FIXTURE}/node.ndjson")).lines() {
         let case: Value = serde_json::from_str(line).unwrap();
         let name = case["name"].as_str().unwrap();
@@ -224,10 +224,11 @@ async fn answers_every_recorded_case_like_node() {
             assert_eq!(answer, handed_back.encode(), "{name}");
             continue;
         }
-        assert_eq!(answer, case["exit"], "{name}");
-        compared += 1;
+        answers.push(json!([name, answer]));
+        recorded.push(json!([name, case["exit"]]));
     }
-    assert_eq!(compared, 39);
+    assert_eq!(answers, recorded);
+    assert_eq!(answers.len(), 39);
 }
 
 #[tokio::test]
