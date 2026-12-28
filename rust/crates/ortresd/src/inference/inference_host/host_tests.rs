@@ -1,13 +1,15 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
+use futures::StreamExt as _;
 use ortres_protocol::server::ChunkStream;
 use ortres_protocol::{Exit, Failure};
 use pretty_assertions::assert_eq;
+use serde_json::json;
 
 use super::rpc::{CHECK_IMAGES, REFRESH, admit, answer, answer_internal, changes};
 use super::*;
-use crate::forge::source_control_github::server_git_hub_rest::HttpRequest;
+use crate::forge::source_control_github::server_git_hub_rest::{HttpRequest, fetch_http_client};
 use crate::inference::inference_image_checks::{COLOURS, challenge_image_url};
 use crate::inference::inference_server_registry::test_support::respond;
 use crate::project::project_clone_node::test_node::{FakeNode, start};

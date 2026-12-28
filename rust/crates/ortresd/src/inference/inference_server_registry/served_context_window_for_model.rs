@@ -163,7 +163,7 @@ enum Fetched {
 
 /// The services `make` takes from its context.
 pub struct InferenceServerRegistryServices {
-    /// `fetch_http_client(direct_http_client())` on a real server.
+    /// `fetch_client()` on a real server.
     pub client: HttpClient,
     pub get_settings: GetSettings,
     /// `ServerSettingsService.streamChanges`.

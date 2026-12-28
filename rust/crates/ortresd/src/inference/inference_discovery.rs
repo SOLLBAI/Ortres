@@ -204,7 +204,7 @@ pub type RunProcess = Arc<
 
 /// The services `make` takes from its context.
 pub struct InferenceDiscoveryServices {
-    /// `fetch_http_client(direct_http_client())` on a real server.
+    /// `fetch_client()` on a real server.
     pub client: HttpClient,
     /// `FileSystem.readFileString`; `None` when the file cannot be read.
     pub read_file_string: Arc<dyn Fn(&str) -> Option<String> + Send + Sync>,

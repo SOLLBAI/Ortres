@@ -40,11 +40,13 @@ import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
 import * as OrtresdReviewGuides from "./OrtresdReviewGuides.ts";
+import * as OrtresdSecrets from "./OrtresdSecrets.ts";
 import * as OrtresdSourceControlDiscovery from "./OrtresdSourceControlDiscovery.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
 import * as OrtresdTriage from "./OrtresdTriage.ts";
+import * as OrtresdUsageLimits from "./OrtresdUsageLimits.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
 import * as OrtresdWorkspaceEntries from "./OrtresdWorkspaceEntries.ts";
@@ -75,6 +77,8 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   // The provider has changed by then, and a probe may first install the agent.
   "acpManagementConfigured",
   "acpManagementRefresh",
+  // It rebuilds and probes provider instances. ortresd waits five minutes for it.
+  "applySecret",
 ]);
 /**
  * Answered beside the slots. Requests that wait for a lock may fill all of them, and the holder
@@ -115,6 +119,9 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "scheduledTaskWebhookOrigin",
   // A probe waits for it, and what holds the slots can wait for a probe.
   "inferenceSettings",
+  "usageLimitSettings",
+  // It rebuilds provider instances, whose installs and probes can wait for a slot.
+  "applySecret",
   // It would hold its slot while a model writes.
   "reviewGuideWrite",
   // A link request waits for these, and they wait for no other request of ortresd's.
@@ -164,9 +171,8 @@ export const serve = Effect.fn("OrtresdNodeRequests.serve")(function* (
       Effect.flatMap((exit) =>
         ortresd["internal.vcs.answer"]({ id: request.id, exit: answerOf(exit) }),
       ),
-      Effect.catchCause((cause) =>
-        Effect.logDebug("Could not answer ortresd", { tag: request.tag, cause }),
-      ),
+      // Not the cause, here and below: requests and answers can hold secrets.
+      Effect.catchCause(() => Effect.logDebug("Could not answer ortresd", { tag: request.tag })),
     );
     return SLOTLESS_TAGS.has(request.tag) ? answer : slots.withPermits(1)(answer);
   };
@@ -181,7 +187,7 @@ export const serve = Effect.fn("OrtresdNodeRequests.serve")(function* (
     const lasted = (yield* Clock.currentTimeMillis) - started;
     failures = lasted >= Duration.toMillis(HEALTHY_AFTER) ? 1 : failures + 1;
     if (Exit.isFailure(exit)) {
-      yield* Effect.logDebug("ortresd's request stream failed", { cause: exit.cause });
+      yield* Effect.logDebug("ortresd's request stream failed", { failures });
     }
     yield* Effect.sleep(retryDelay(failures));
   }
@@ -357,6 +363,8 @@ export const layer = Layer.effectDiscard(
     OrtresdWorkspaceEntries.makeHandlers,
     OrtresdLocalEngines.makeHandlers,
     OrtresdInference.makeHandlers,
+    OrtresdSecrets.makeHandlers,
+    OrtresdUsageLimits.makeHandlers,
     OrtresdPortDiscovery.makeHandlers,
     OrtresdPreviews.makeHandlers,
     OrtresdDevices.makeHandlers,
