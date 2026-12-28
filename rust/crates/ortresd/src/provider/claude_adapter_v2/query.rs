@@ -528,7 +528,6 @@ impl SessionInner {
                 allow_dangerously_skip_permissions: policy.allow_dangerously_skip_permissions,
                 append_system_prompt_file_text,
                 tool_search_override: tool_search_override.map(str::to_owned),
-                ..ClaudeQueryOptionsInput::default()
             },
             &options_selection(&selection),
         );

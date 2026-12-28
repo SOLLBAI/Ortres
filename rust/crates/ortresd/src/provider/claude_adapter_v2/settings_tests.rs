@@ -186,7 +186,7 @@ fn query_options(changes: Value) -> Value {
         api_model_id: "claude-opus-5-5".to_owned(),
         ..CompiledClaudeSelection::default()
     };
-    Value::Object(make_claude_query_options(&input, &compiled).unwrap())
+    make_claude_query_options(&input, &compiled).unwrap()
 }
 
 fn launched(arguments: &str) -> Value {
