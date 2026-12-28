@@ -10,6 +10,7 @@ pub mod composer_context;
 pub mod control_reads;
 pub mod database_maintenance;
 pub mod database_storage;
+pub mod deferred_command_message;
 pub mod domain_event;
 pub mod errors;
 pub mod initialize_v2_database;

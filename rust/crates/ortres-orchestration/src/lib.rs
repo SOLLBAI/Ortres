@@ -11,7 +11,6 @@ pub mod command_receipt_store;
 pub mod context_boundary;
 pub mod context_handoff_delivery;
 pub mod context_handoff_service;
-pub mod deferred_command_message;
 pub mod delegated_task_message;
 pub mod dispatch_mode_limit;
 pub mod effect_outbox;
