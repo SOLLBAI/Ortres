@@ -1,0 +1,4802 @@
+[
+  {
+    "name": "answers",
+    "method": "mcpApps.callTool",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "name": "refresh",
+      "arguments": { "city": "Oslo" }
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "no item",
+    "method": "mcpApps.callTool",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "name": "refresh",
+      "arguments": { "city": "Oslo" }
+    },
+    "world": {
+      "item": null,
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "a call without an app",
+    "method": "mcpApps.callTool",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "name": "refresh",
+      "arguments": { "city": "Oslo" }
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": { "text": "rain" }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "an app of another tool",
+    "method": "mcpApps.callTool",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "name": "refresh",
+      "arguments": { "city": "Oslo" }
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.other",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "an item without a provider thread",
+    "method": "mcpApps.callTool",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "name": "refresh",
+      "arguments": { "city": "Oslo" }
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": null,
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "an item that cannot be read",
+    "method": "mcpApps.callTool",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "name": "refresh",
+      "arguments": { "city": "Oslo" }
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      },
+      "itemFails": true
+    }
+  },
+  {
+    "name": "a thread that cannot be read",
+    "method": "mcpApps.callTool",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "name": "refresh",
+      "arguments": { "city": "Oslo" }
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {},
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "no such provider thread",
+    "method": "mcpApps.callTool",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "name": "refresh",
+      "arguments": { "city": "Oslo" }
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "a provider thread without a session",
+    "method": "mcpApps.callTool",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "name": "refresh",
+      "arguments": { "city": "Oslo" }
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": null }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "a session that ended",
+    "method": "mcpApps.callTool",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "name": "refresh",
+      "arguments": { "city": "Oslo" }
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "sessions that cannot be looked up",
+    "method": "mcpApps.callTool",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "name": "refresh",
+      "arguments": { "city": "Oslo" }
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      },
+      "sessionFails": true
+    }
+  },
+  {
+    "name": "a provider without apps",
+    "method": "mcpApps.callTool",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "name": "refresh",
+      "arguments": { "city": "Oslo" }
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {}
+    }
+  },
+  {
+    "name": "an agent that stopped",
+    "method": "mcpApps.callTool",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "name": "refresh",
+      "arguments": { "city": "Oslo" }
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ],
+          "fails": "stopped"
+        }
+      }
+    }
+  },
+  {
+    "name": "an agent that fails",
+    "method": "mcpApps.callTool",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "name": "refresh",
+      "arguments": { "city": "Oslo" }
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ],
+          "fails": "failed"
+        }
+      }
+    }
+  },
+  {
+    "name": "answers",
+    "method": "mcpApps.toolInfo",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "name": "refresh" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "no item",
+    "method": "mcpApps.toolInfo",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "name": "refresh" },
+    "world": {
+      "item": null,
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "a call without an app",
+    "method": "mcpApps.toolInfo",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "name": "refresh" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": { "text": "rain" }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "an app of another tool",
+    "method": "mcpApps.toolInfo",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "name": "refresh" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.other",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "an item without a provider thread",
+    "method": "mcpApps.toolInfo",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "name": "refresh" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": null,
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "an item that cannot be read",
+    "method": "mcpApps.toolInfo",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "name": "refresh" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      },
+      "itemFails": true
+    }
+  },
+  {
+    "name": "a thread that cannot be read",
+    "method": "mcpApps.toolInfo",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "name": "refresh" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {},
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "no such provider thread",
+    "method": "mcpApps.toolInfo",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "name": "refresh" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "a provider thread without a session",
+    "method": "mcpApps.toolInfo",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "name": "refresh" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": null }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "a session that ended",
+    "method": "mcpApps.toolInfo",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "name": "refresh" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "sessions that cannot be looked up",
+    "method": "mcpApps.toolInfo",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "name": "refresh" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      },
+      "sessionFails": true
+    }
+  },
+  {
+    "name": "a provider without apps",
+    "method": "mcpApps.toolInfo",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "name": "refresh" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {}
+    }
+  },
+  {
+    "name": "an agent that stopped",
+    "method": "mcpApps.toolInfo",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "name": "refresh" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ],
+          "fails": "stopped"
+        }
+      }
+    }
+  },
+  {
+    "name": "an agent that fails",
+    "method": "mcpApps.toolInfo",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "name": "refresh" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ],
+          "fails": "failed"
+        }
+      }
+    }
+  },
+  {
+    "name": "answers",
+    "method": "mcpApps.readResource",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "uri": "ui://weather/app.html" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "no item",
+    "method": "mcpApps.readResource",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "uri": "ui://weather/app.html" },
+    "world": {
+      "item": null,
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "a call without an app",
+    "method": "mcpApps.readResource",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "uri": "ui://weather/app.html" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": { "text": "rain" }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "an app of another tool",
+    "method": "mcpApps.readResource",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "uri": "ui://weather/app.html" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.other",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "an item without a provider thread",
+    "method": "mcpApps.readResource",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "uri": "ui://weather/app.html" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": null,
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "an item that cannot be read",
+    "method": "mcpApps.readResource",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "uri": "ui://weather/app.html" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      },
+      "itemFails": true
+    }
+  },
+  {
+    "name": "a thread that cannot be read",
+    "method": "mcpApps.readResource",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "uri": "ui://weather/app.html" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {},
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "no such provider thread",
+    "method": "mcpApps.readResource",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "uri": "ui://weather/app.html" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "a provider thread without a session",
+    "method": "mcpApps.readResource",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "uri": "ui://weather/app.html" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": null }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "a session that ended",
+    "method": "mcpApps.readResource",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "uri": "ui://weather/app.html" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "sessions that cannot be looked up",
+    "method": "mcpApps.readResource",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "uri": "ui://weather/app.html" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      },
+      "sessionFails": true
+    }
+  },
+  {
+    "name": "a provider without apps",
+    "method": "mcpApps.readResource",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "uri": "ui://weather/app.html" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {}
+    }
+  },
+  {
+    "name": "an agent that stopped",
+    "method": "mcpApps.readResource",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "uri": "ui://weather/app.html" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ],
+          "fails": "stopped"
+        }
+      }
+    }
+  },
+  {
+    "name": "an agent that fails",
+    "method": "mcpApps.readResource",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "uri": "ui://weather/app.html" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ],
+          "fails": "failed"
+        }
+      }
+    }
+  },
+  {
+    "name": "the tool save",
+    "method": "mcpApps.callTool",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "name": "save",
+      "arguments": { "city": "Oslo" }
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "the tool model_only",
+    "method": "mcpApps.callTool",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "name": "model_only",
+      "arguments": { "city": "Oslo" }
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "the tool unknown",
+    "method": "mcpApps.callTool",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "name": "unknown",
+      "arguments": { "city": "Oslo" }
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "the tool save",
+    "method": "mcpApps.toolInfo",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "name": "save" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "the tool model_only",
+    "method": "mcpApps.toolInfo",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "name": "model_only" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "the tool unknown",
+    "method": "mcpApps.toolInfo",
+    "payload": { "threadId": "thread-app", "itemId": "item-app", "name": "unknown" },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "a text",
+    "method": "mcpApps.updateModelContext",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "conversationThreadId": "thread-app",
+      "content": [{ "type": "text", "text": "  indented value  " }]
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "texts and structured content",
+    "method": "mcpApps.updateModelContext",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "conversationThreadId": "thread-app",
+      "content": [
+        { "type": "text", "text": "one" },
+        { "type": "text", "text": "two" }
+      ],
+      "structuredContent": { "9": "a", "10": "b", "filter": "overdue" }
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "nothing",
+    "method": "mcpApps.updateModelContext",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "conversationThreadId": "thread-app"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "blank text",
+    "method": "mcpApps.updateModelContext",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "conversationThreadId": "thread-app",
+      "content": [{ "type": "text", "text": "  " }]
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "an image",
+    "method": "mcpApps.updateModelContext",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "conversationThreadId": "thread-app",
+      "content": [{ "type": "image", "data": "x" }]
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "a text block without text",
+    "method": "mcpApps.updateModelContext",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "conversationThreadId": "thread-app",
+      "content": [{ "type": "text" }]
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "more than 16 KiB",
+    "method": "mcpApps.updateModelContext",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "conversationThreadId": "thread-app",
+      "content": [
+        {
+          "type": "text",
+          "text": "表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表表"
+        }
+      ]
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "the conversation thread-fork",
+    "method": "mcpApps.updateModelContext",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "conversationThreadId": "thread-fork",
+      "content": [{ "type": "text", "text": "seen" }]
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "the conversation thread-fork-of-fork",
+    "method": "mcpApps.updateModelContext",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "conversationThreadId": "thread-fork-of-fork",
+      "content": [{ "type": "text", "text": "seen" }]
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "the conversation thread-child",
+    "method": "mcpApps.updateModelContext",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "conversationThreadId": "thread-child",
+      "content": [{ "type": "text", "text": "seen" }]
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "the conversation thread-other",
+    "method": "mcpApps.updateModelContext",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "conversationThreadId": "thread-other",
+      "content": [{ "type": "text", "text": "seen" }]
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "the conversation thread-cycle-a",
+    "method": "mcpApps.updateModelContext",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "conversationThreadId": "thread-cycle-a",
+      "content": [{ "type": "text", "text": "seen" }]
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "the conversation thread-cycle-b",
+    "method": "mcpApps.updateModelContext",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "conversationThreadId": "thread-cycle-b",
+      "content": [{ "type": "text", "text": "seen" }]
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "a conversation that cannot be read",
+    "method": "mcpApps.updateModelContext",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "conversationThreadId": "thread-gone",
+      "content": [{ "type": "text", "text": "seen" }]
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "a call without an app",
+    "method": "mcpApps.updateModelContext",
+    "payload": {
+      "threadId": "thread-app",
+      "itemId": "item-app",
+      "conversationThreadId": "thread-app",
+      "content": [{ "type": "text", "text": "seen" }]
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": { "text": "rain" }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "a page",
+    "method": "provider.mcpSignIn.start",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpSignIn": { "authorizationUrl": "https://auth.example/approve?state=made-up" }
+      }
+    }
+  },
+  {
+    "name": "a page",
+    "method": "provider.mcpSignIn.complete",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear",
+      "callbackUrl": "http://localhost/callback?code=made-up"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpSignIn": { "authorizationUrl": "https://auth.example/approve?state=made-up" }
+      }
+    }
+  },
+  {
+    "name": "signed in already",
+    "method": "provider.mcpSignIn.start",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": { "mcpSignIn": { "authorizationUrl": null } }
+    }
+  },
+  {
+    "name": "signed in already",
+    "method": "provider.mcpSignIn.complete",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear",
+      "callbackUrl": "http://localhost/callback?code=made-up"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": { "mcpSignIn": { "authorizationUrl": null } }
+    }
+  },
+  {
+    "name": "the agent's own error",
+    "method": "provider.mcpSignIn.start",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": { "mcpSignIn": { "fails": "Approve the sign-in first." } }
+    }
+  },
+  {
+    "name": "the agent's own error",
+    "method": "provider.mcpSignIn.complete",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear",
+      "callbackUrl": "http://localhost/callback?code=made-up"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": { "mcpSignIn": { "fails": "Approve the sign-in first." } }
+    }
+  },
+  {
+    "name": "an agent that stopped",
+    "method": "provider.mcpSignIn.start",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": { "mcpSignIn": { "fails": "stopped" } }
+    }
+  },
+  {
+    "name": "an agent that stopped",
+    "method": "provider.mcpSignIn.complete",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear",
+      "callbackUrl": "http://localhost/callback?code=made-up"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": { "mcpSignIn": { "fails": "stopped" } }
+    }
+  },
+  {
+    "name": "an agent that fails",
+    "method": "provider.mcpSignIn.start",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": { "mcpSignIn": { "fails": "failed" } }
+    }
+  },
+  {
+    "name": "an agent that fails",
+    "method": "provider.mcpSignIn.complete",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear",
+      "callbackUrl": "http://localhost/callback?code=made-up"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": { "mcpSignIn": { "fails": "failed" } }
+    }
+  },
+  {
+    "name": "an agent without sign-in",
+    "method": "provider.mcpSignIn.start",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {}
+    }
+  },
+  {
+    "name": "an agent without sign-in",
+    "method": "provider.mcpSignIn.complete",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear",
+      "callbackUrl": "http://localhost/callback?code=made-up"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {}
+    }
+  },
+  {
+    "name": "a session that ended",
+    "method": "provider.mcpSignIn.start",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "a session that ended",
+    "method": "provider.mcpSignIn.complete",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear",
+      "callbackUrl": "http://localhost/callback?code=made-up"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": null
+    }
+  },
+  {
+    "name": "sessions that cannot be looked up",
+    "method": "provider.mcpSignIn.start",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      },
+      "sessionFails": true
+    }
+  },
+  {
+    "name": "sessions that cannot be looked up",
+    "method": "provider.mcpSignIn.complete",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear",
+      "callbackUrl": "http://localhost/callback?code=made-up"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      },
+      "sessionFails": true
+    }
+  },
+  {
+    "name": "no such provider thread",
+    "method": "provider.mcpSignIn.start",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "no such provider thread",
+    "method": "provider.mcpSignIn.complete",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear",
+      "callbackUrl": "http://localhost/callback?code=made-up"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {
+        "thread-app": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-fork": { "parentThreadId": "thread-app", "relationshipToParent": "fork" },
+        "thread-fork-of-fork": { "parentThreadId": "thread-fork", "relationshipToParent": "fork" },
+        "thread-child": { "parentThreadId": "thread-app", "relationshipToParent": "subagent" },
+        "thread-other": { "parentThreadId": null, "relationshipToParent": null },
+        "thread-cycle-a": { "parentThreadId": "thread-cycle-b", "relationshipToParent": "fork" },
+        "thread-cycle-b": { "parentThreadId": "thread-cycle-a", "relationshipToParent": "fork" }
+      },
+      "providerThreads": [],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "a thread that cannot be read",
+    "method": "provider.mcpSignIn.start",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {},
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "a thread that cannot be read",
+    "method": "provider.mcpSignIn.complete",
+    "payload": {
+      "threadId": "thread-app",
+      "providerThreadId": "provider-thread",
+      "server": "linear",
+      "callbackUrl": "http://localhost/callback?code=made-up"
+    },
+    "world": {
+      "item": {
+        "id": "item-app",
+        "type": "dynamic_tool",
+        "toolName": "weather.get_weather",
+        "providerThreadId": "provider-thread",
+        "output": {
+          "t3McpApp": {
+            "attachmentId": "thread-app-00000000-0000-0000-0000-000000000000-html",
+            "server": "weather",
+            "tool": "get_weather",
+            "resourceUri": "ui://weather/dashboard"
+          }
+        }
+      },
+      "threads": {},
+      "providerThreads": [{ "id": "provider-thread", "providerSessionId": "provider-session" }],
+      "session": {
+        "mcpApps": {
+          "tools": [
+            {
+              "name": "refresh",
+              "description": "Does it.",
+              "inputSchema": { "type": "object" },
+              "annotations": { "readOnlyHint": true, "title": "Refresh" }
+            },
+            { "name": "save", "inputSchema": { "type": "object" } },
+            {
+              "name": "model_only",
+              "inputSchema": { "type": "object" },
+              "_meta": { "ui": { "visibility": ["model"] } }
+            }
+          ],
+          "result": {
+            "content": [{ "type": "text", "text": "ok" }],
+            "structuredContent": { "rows": 2 },
+            "isError": false
+          },
+          "contents": [
+            { "uri": "ui://weather/app.html", "mimeType": "text/html", "text": "<p>Rain</p>" }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "name": "the page that waits",
+    "method": "server.acceptAcpRegistryUrlAuth",
+    "payload": { "instanceId": "agent", "elicitationId": "elicitation-1" },
+    "world": { "waiting": { "instanceId": "agent", "elicitationId": "elicitation-1" } }
+  },
+  {
+    "name": "no page",
+    "method": "server.acceptAcpRegistryUrlAuth",
+    "payload": { "instanceId": "agent", "elicitationId": "elicitation-1" },
+    "world": {}
+  },
+  {
+    "name": "another page",
+    "method": "server.acceptAcpRegistryUrlAuth",
+    "payload": { "instanceId": "agent", "elicitationId": "elicitation-2" },
+    "world": { "waiting": { "instanceId": "agent", "elicitationId": "elicitation-1" } }
+  },
+  {
+    "name": "another agent",
+    "method": "server.acceptAcpRegistryUrlAuth",
+    "payload": { "instanceId": "other", "elicitationId": "elicitation-1" },
+    "world": { "waiting": { "instanceId": "agent", "elicitationId": "elicitation-1" } }
+  },
+  {
+    "name": "saved",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "saved with all a card can hold",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending",
+        "url": "https://github.com/settings/tokens",
+        "placeholder": "ghp_…",
+        "delivery": "file"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "declined",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "decline" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "a reference",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": {
+        "type": "reference",
+        "reference": { "provider": "vault", "reference": "fake://github/token" }
+      }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "a reference that reads nothing",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": {
+        "type": "reference",
+        "reference": { "provider": "vault", "reference": "fake://github/other" }
+      }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "a reference of an unknown provider",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": {
+        "type": "reference",
+        "reference": { "provider": "other", "reference": "fake://github/token" }
+      }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "each field",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "values": { "email": "ada", "password": "made-up" } }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending",
+        "fields": [
+          { "name": "email", "label": "Email" },
+          { "name": "password", "label": "Password" }
+        ]
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "declined with fields",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "decline" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending",
+        "fields": [
+          { "name": "email", "label": "Email" },
+          { "name": "password", "label": "Password" }
+        ]
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "a field too few",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "values": { "email": "ada" } }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending",
+        "fields": [
+          { "name": "email", "label": "Email" },
+          { "name": "password", "label": "Password" }
+        ]
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "a field of another name",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "values": { "email": "a", "pin": "1" } }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending",
+        "fields": [
+          { "name": "email", "label": "Email" },
+          { "name": "password", "label": "Password" }
+        ]
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "one secret for two fields",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending",
+        "fields": [
+          { "name": "email", "label": "Email" },
+          { "name": "password", "label": "Password" }
+        ]
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "a reference for two fields",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": {
+        "type": "reference",
+        "reference": { "provider": "vault", "reference": "fake://github/token" }
+      }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending",
+        "fields": [
+          { "name": "email", "label": "Email" },
+          { "name": "password", "label": "Password" }
+        ]
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "fields for one secret",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "values": { "email": "ada", "password": "made-up" } }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "no such card",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": null,
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "another kind of item",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "dynamic_tool",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "a card without a run",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": null,
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "a card without a node",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": null,
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "answered already",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "saved"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "no such run",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "a run that is completed",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "completed" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "a run that is failed",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "failed" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "a run that is cancelled",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "cancelled" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "a run that is interrupted",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "interrupted" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "a run that is rolled_back",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "rolled_back" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "a run that is waiting",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "waiting" }],
+      "vault": { "fake://github/token": "made-up-from-vault" }
+    }
+  },
+  {
+    "name": "a thread that cannot be read",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" },
+      "readFails": true
+    }
+  },
+  {
+    "name": "a store that is full",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" },
+      "storeFails": true
+    }
+  },
+  {
+    "name": "not recorded",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" },
+      "recordFails": true
+    }
+  },
+  {
+    "name": "a decline that is not recorded",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "decline" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" },
+      "recordFails": true
+    }
+  },
+  {
+    "name": "closed before it was recorded",
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "thread-app",
+      "turnItemId": "turn-item:secret-request:1",
+      "answer": { "type": "save", "secret": "made-up" }
+    },
+    "world": {
+      "card": {
+        "id": "turn-item:secret-request:1",
+        "type": "secret_request",
+        "runId": "run-1",
+        "nodeId": "node-root",
+        "label": "GitHub token",
+        "reason": "Used as GH_TOKEN.",
+        "secretStatus": "pending"
+      },
+      "projectId": "project-1",
+      "runs": [{ "id": "run-1", "status": "running" }],
+      "vault": { "fake://github/token": "made-up-from-vault" },
+      "closedFirst": true
+    }
+  }
+]

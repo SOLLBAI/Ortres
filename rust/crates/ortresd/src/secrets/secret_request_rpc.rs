@@ -111,10 +111,13 @@ fn encoded_cause(cause: &(dyn std::error::Error + 'static)) -> Value {
     let Some(store) = cause.downcast_ref::<SecretStoreError>() else {
         return cause_defect(cause);
     };
-    let message = cause.to_string();
-    match cause.source() {
-        Some(inner) => caused_by(store.tag(), &message, cause_defect(inner)),
-        None => error_defect(store.tag(), &message),
+    match store.cause() {
+        Some(inner) => caused_by(
+            store.tag(),
+            &store.message(),
+            error_defect("PlatformError", inner),
+        ),
+        None => error_defect(store.tag(), &store.message()),
     }
 }
 

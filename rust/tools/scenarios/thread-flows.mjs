@@ -6,7 +6,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { getProjection } from "./flows.mjs";
+import { getProjection, launchThread } from "./flows.mjs";
 import { makeGitRepository, sleep, TERMINAL_RUN_STATUSES, unwrapExit } from "./harness.mjs";
 import {
   entityOf,
@@ -25,6 +25,8 @@ const QUESTION = { instanceId: "devReplay", model: "question" };
 const APPROVAL = { instanceId: "devReplay", model: "approval" };
 /** Answers at once: "first fixture turn complete", then "second fixture turn complete". */
 const ANSWERS = { instanceId: "devReplay", model: "multi-turn" };
+/** Runs one command that prints a line of JSON. */
+const COMMAND = { instanceId: "devReplay", model: "command-output" };
 
 function expect(condition, message, value) {
   if (!condition) throw new Error(`${message}: ${JSON.stringify(value)?.slice(0, 1500)}`);
@@ -43,6 +45,30 @@ function expectEqual(actual, expected, message) {
 async function dispatch(client, command) {
   const exit = await client.request("orchestration.dispatchCommand", command);
   return unwrapExit(exit, command.type);
+}
+
+/** What a stream says until `isLast` holds for an item, or until it ends. */
+function follow(client, tag, payload, isLast) {
+  return new Promise((resolve, reject) => {
+    const items = [];
+    const finish = (settle, value) => {
+      clearTimeout(timer);
+      settle(value);
+    };
+    const late = () => finish(reject, new Error(`${tag} said only ${JSON.stringify(items)}`));
+    const timer = setTimeout(late, WAIT_MS);
+    const subscription = client.stream(
+      tag,
+      payload,
+      (item) => {
+        items.push(item);
+        if (!isLast(item)) return;
+        subscription.interrupt();
+        finish(resolve, { items });
+      },
+      (exit) => finish(resolve, { items, exit }),
+    );
+  });
 }
 
 /** One open thread of the client: what it was told, and the records that follow from it. */
@@ -193,10 +219,6 @@ class OpenThread {
 
   async decide(name, decision) {
     const request = await this.pending();
-    // An answer that comes before the item is stored leaves the item open for good.
-    await this.until("the item of the request", () =>
-      [...this.records.values()].some((record) => record.requestId === request.id),
-    );
     await this.command("runtime-request.respond", name, { requestId: request.id, decision });
   }
 
@@ -589,6 +611,143 @@ export const threadFlows = [
   }),
   threadFlow("thread-restart", async (flow) => {
     await cutAndGoOn(flow, "a");
+  }),
+  threadFlow("thread-methods", async (flow, record) => {
+    const { client } = flow;
+    const ask = async (step, method, payload) => {
+      const exit = await client.request(method, payload);
+      record(step, exit);
+      return exit;
+    };
+    const nowhere = flow.id("nowhere");
+
+    const command = await flow.thread("command", COMMAND);
+    await command.send("run");
+    await command.over("run");
+    const { turnItems } = await command.projection();
+    const { id: itemId } = turnItems.find((item) => item.type === "command_execution");
+    for (const [step, target] of [
+      ["the output of a command", { threadId: command.id, itemId }],
+      ["the output of no command", { threadId: command.id, itemId: nowhere }],
+      ["the output in no thread", { threadId: nowhere, itemId }],
+    ]) {
+      const output = await follow(
+        client,
+        "orchestration.subscribeCommandOutput",
+        target,
+        (frame) => !frame.running,
+      );
+      record(step, output);
+    }
+    const suggestions = { threadId: command.id };
+    const always = () => true;
+    record(
+      "no suggested prompt",
+      await follow(client, "orchestration.subscribePromptSuggestion", suggestions, always),
+    );
+
+    // Where systemd holds the agent in a scope this kills it, and whether its turn then ends as
+    // failed or as interrupted depends on which the server hears of first. So the
+    // answer, the run and the next turn are compared, not the rows of the thread.
+    const killed = await flow.thread("killed", QUESTION);
+    await killed.send("killed-first");
+    await killed.pending();
+    const { id: killedRun } = await killed.runOf("killed-first");
+    const forceStop = "orchestration.forceStopThread";
+    await ask("a force stop", forceStop, { threadId: killed.id, runId: killedRun });
+    await killed.over("killed-first", "interrupted");
+    await flow.quiet();
+    await killed.send("killed-second", { modelSelection: ANSWERS });
+    await killed.over("killed-second");
+    await flow.quiet();
+    const { runs } = await killed.projection();
+    record("a thread after a force stop", {
+      runs: runs.map(({ status }) => status),
+      messages: await killed.said(),
+    });
+    killed.close();
+    flow.threads = flow.threads.filter((thread) => thread !== killed);
+
+    const stopped = await flow.thread("stopped", QUESTION);
+    await stopped.send("first");
+    await stopped.pending();
+    const { id: runId } = await stopped.runOf("first");
+    await ask("a force stop of an older run", forceStop, { threadId: stopped.id, runId: nowhere });
+    expectEqual((await stopped.runOf("first")).status, "running", "The run that goes on");
+    await stopped.command("run.interrupt", "interrupt", { runId });
+    await stopped.over("first", "interrupted");
+    await flow.quiet();
+    await ask("a force stop of a run that is over", forceStop, { threadId: stopped.id, runId });
+    await ask("a force stop of no thread", forceStop, { threadId: nowhere });
+    await stopped.send("second", { modelSelection: ANSWERS });
+    await stopped.over("second");
+
+    const stopWorkflow = "orchestration.stopWorkflow";
+    await ask("no such workflow", stopWorkflow, { threadId: stopped.id, subagentId: nowhere });
+    await ask("a workflow of no thread", stopWorkflow, { threadId: nowhere, subagentId: nowhere });
+
+    await ask("a message to no thread", "orchestration.dispatchCommand", {
+      type: "thread.archive",
+      commandId: flow.id("archive-nowhere"),
+      threadId: nowhere,
+    });
+    record(
+      "a subscription to no thread",
+      await follow(client, "orchestration.subscribeThread", { threadId: nowhere }, always),
+    );
+  }),
+  threadFlow("thread-launch", async (flow, record) => {
+    const { client } = flow;
+    const launch = (name, fields = {}) =>
+      launchThread(client, {
+        commandId: flow.id(`launch-${name}`),
+        threadId: flow.id(name),
+        projectId: flow.projectId,
+        title: name,
+        modelSelection: ANSWERS,
+        initialMessage: { messageId: flow.id(`${name}-first`), text: "Hello", attachments: [] },
+        ...fields,
+      });
+    const setupOf = (threadId, isLast) =>
+      follow(client, "subscribeWorktreeSetup", { threadId }, isLast);
+    const cancel = (threadId) => client.request("worktreeSetup.cancel", { threadId });
+
+    const launched = await launch("root");
+    const root = await flow.openThread("root");
+    await root.over("root-first");
+    const repeated = await launch("root");
+    record("a launch, twice", [launched.resumed, repeated.resumed]);
+    expectEqual(repeated.projection.runs.length, 1, "The runs after the second launch");
+    record("the setup of a thread without a worktree", await setupOf(root.id, () => true));
+    record("a cancel of no setup", await cancel(root.id));
+
+    // Git runs this hook in the new worktree, so its setup lasts until it is cancelled.
+    const hook = NodePath.join(flow.workspace, ".git", "hooks", "post-checkout");
+    NodeFS.mkdirSync(NodePath.dirname(hook), { recursive: true });
+    NodeFS.writeFileSync(hook, "#!/bin/sh\nsleep 20\n", { mode: 0o755 });
+    const threadId = flow.id("worktree");
+    const launching = launch("worktree", {
+      workspaceStrategy: { type: "worktree", baseRef: "main", branch: "launch/worktree" },
+    });
+    await setupOf(threadId, (setup) =>
+      setup?.stages.some(({ id, status }) => id === "checkout" && status === "running"),
+    );
+    record("a cancel", await cancel(threadId));
+    await launching;
+    const { items } = await setupOf(threadId, (setup) => setup?.phase !== "running");
+    const { phase, baseRef, stages } = items.at(-1);
+    record("a cancelled setup", {
+      phase,
+      baseRef,
+      stages: stages.map(({ id, status }) => ({ id, status })),
+    });
+    // The stream to compare begins once nothing more happens, so it starts at the same event.
+    const watcher = await flow.openThread("worktree");
+    await watcher.over("worktree-first", "failed");
+    await flow.quiet();
+    watcher.close();
+    flow.threads = flow.threads.filter((thread) => thread !== watcher);
+    await flow.openThread("worktree");
   }),
   // From the owner of the threads to a Node server alone and back, each time in the middle of a
   // turn. The threads of all flows before must come through too.
