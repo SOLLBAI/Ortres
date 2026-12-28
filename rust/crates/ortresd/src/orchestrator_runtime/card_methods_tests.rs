@@ -52,7 +52,7 @@ fn missing(scope: &str) -> Failure {
 
 #[test]
 fn node_answers_every_method_while_it_runs_the_threads() {
-    let router = routes(Router::new(), &Arc::default(), "secrets");
+    let router = routes(Router::new(), &Arc::default(), Path::new("secrets"));
     let session = Session::new(Arc::new(router), Vec::new());
     assert_eq!(payloads().len(), METHODS.len());
     for (tag, payload) in payloads() {

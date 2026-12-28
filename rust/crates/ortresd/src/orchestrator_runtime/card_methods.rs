@@ -257,8 +257,8 @@ fn unary(
     .boxed()
 }
 
-pub fn routes(mut router: Router, scopes: &Arc<Vec<String>>, secrets_dir: &str) -> Router {
-    let secrets_dir: Arc<Path> = Arc::from(Path::new(secrets_dir));
+pub fn routes(mut router: Router, scopes: &Arc<Vec<String>>, secrets_dir: &Path) -> Router {
+    let secrets_dir: Arc<Path> = Arc::from(secrets_dir);
     for tag in METHODS {
         let (scopes, secrets_dir) = (Arc::clone(scopes), Arc::clone(&secrets_dir));
         router = router.unary(tag, move |payload, _| {
