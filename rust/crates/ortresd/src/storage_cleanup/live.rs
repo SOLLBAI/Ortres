@@ -377,7 +377,7 @@ impl StorageCleanupInputs for LiveInputs {
         Box::pin(async {
             // Only the owner of the threads writes their tables.
             if let Ok(threads) = running() {
-                return clean_thread_records(&threads.runtime.sql, self).await;
+                return clean_thread_records(&threads.runtime.stores.sql, self).await;
             }
             ask(self.vcs.node(), THREAD_RECORDS, json!({}), RECORDS_TIMEOUT).await?;
             Ok(())
