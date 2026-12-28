@@ -207,14 +207,15 @@ const openOwnershipLock = (stateDir: string) =>
         : new ServerOwnershipError({ stateDir, cause }),
   });
 
-/** Whether a running server holds the ownership lock. Read-only, so it never creates the lock file. */
-export const isServerOwnershipHeld = (statePath: string): boolean => {
+/** Whether a running server holds the ownership lock. */
+export const isServerOwnershipHeld = (statePath: string): boolean =>
+  isLockHeld(ownershipLockPath(NodePath.dirname(statePath)));
+
+/** Whether another process has an exclusive transaction on the file. Read-only, so it never creates it. */
+export const isLockHeld = (lockPath: string): boolean => {
   let db: NodeSqlite.DatabaseSync | undefined;
   try {
-    db = new NodeSqlite.DatabaseSync(ownershipLockPath(NodePath.dirname(statePath)), {
-      readOnly: true,
-      timeout: 0,
-    });
+    db = new NodeSqlite.DatabaseSync(lockPath, { readOnly: true, timeout: 0 });
     db.prepare("SELECT 1 FROM sqlite_schema").get();
     return false;
   } catch (cause) {

@@ -25,7 +25,6 @@ import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Console from "effect/Console";
 import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -269,8 +268,8 @@ import * as RunFinalizationService from "./orchestration-v2/RunFinalizationServi
 import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
 import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
-import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./startupAccess.ts";
-import { SidecarConfig, sidecarListenLine } from "./sidecar.ts";
+import { closeNonPrivateNetworkConnections, localListener } from "./startupAccess.ts";
+import { SidecarConfig, SidecarHost } from "./sidecar.ts";
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
 import * as NetService from "@ortres/shared/Net";
@@ -429,32 +428,30 @@ const layerHttpServer = Layer.unwrap(
         libraryDirectory: config.libraryDir,
       });
       // ortresd binds the public listener this config resolved to; see sidecar.ts.
-      yield* Console.log(
-        sidecarListenLine({
-          host: bindHost ?? null,
-          port: config.port,
-          privateNetworkOnly: config.privateNetworkOnly === true,
-          mtls: mtlsResolved !== undefined,
-          homeDir: yield* HostProcess.HomeDirectory,
-          stateDir: config.stateDir,
-          secretsDir: config.secretsDir,
-          mtlsDir: config.mtlsDir,
-          dbPath: config.dbPath,
-          migrationHead: BUILD_MIGRATION_HEAD,
-          gitCommand: yield* resolveSpawnCommand("git", []).pipe(
-            Effect.map((git) => (git.shell ? null : git.command)),
-          ),
-          collationLocale: new Intl.Collator().resolvedOptions().locale,
-          managedPolicy: policy.summary !== undefined,
-          marketplaceLibraryDir: marketplace.libraryDir,
-          marketplaceCatalog: marketplace.catalog,
-          cwd: config.cwd,
-          serverSelfUpdate: ServerSelfUpdate.resolveServerSelfUpdateCapability({
-            desktopManaged: config.mode === "desktop",
-            launcherManaged: (yield* ServiceLauncherClient.resolveServiceLauncherMode()).managed,
-          }),
+      yield* (yield* SidecarHost).listening({
+        host: bindHost ?? null,
+        port: config.port,
+        privateNetworkOnly: config.privateNetworkOnly === true,
+        mtls: mtlsResolved !== undefined,
+        homeDir: yield* HostProcess.HomeDirectory,
+        stateDir: config.stateDir,
+        secretsDir: config.secretsDir,
+        mtlsDir: config.mtlsDir,
+        dbPath: config.dbPath,
+        migrationHead: BUILD_MIGRATION_HEAD,
+        gitCommand: yield* resolveSpawnCommand("git", []).pipe(
+          Effect.map((git) => (git.shell ? null : git.command)),
+        ),
+        collationLocale: new Intl.Collator().resolvedOptions().locale,
+        managedPolicy: policy.summary !== undefined,
+        marketplaceLibraryDir: marketplace.libraryDir,
+        marketplaceCatalog: marketplace.catalog,
+        cwd: config.cwd,
+        serverSelfUpdate: ServerSelfUpdate.resolveServerSelfUpdateCapability({
+          desktopManaged: config.mode === "desktop",
+          launcherManaged: (yield* ServiceLauncherClient.resolveServiceLauncherMode()).managed,
         }),
-      );
+      });
     }
     if (mtlsResolved !== undefined) {
       yield* Effect.logInfo("Starting local TLS 1.3 mTLS server", {
@@ -1209,15 +1206,13 @@ const layerMakeServer = Layer.unwrap(
         yield* Deferred.succeed(runtimeStateParked, undefined).pipe(Effect.orDie);
         yield* awaitActivation;
         const server = yield* HttpServer.HttpServer;
-        const address = server.address;
-        if (typeof address === "string" || !("port" in address)) {
-          return;
-        }
+        const listener = yield* localListener(yield* SidecarHost, server.address);
+        if (listener === undefined) return;
 
         const launcher = yield* ServiceLauncherClient.ServiceLauncherClient;
         const state = yield* makePersistedServerRuntimeState({
           config,
-          port: address.port,
+          port: listener.port,
           serviceManaged: launcher.managed,
           managedPolicy: yield* ManagedPolicy.loadedPolicy(yield* ManagedPolicy.ManagedPolicy),
         });
@@ -1239,13 +1234,10 @@ const layerMakeServer = Layer.unwrap(
               yield* Deferred.succeed(tailscaleParked, undefined).pipe(Effect.orDie);
               yield* awaitActivation;
               const server = yield* HttpServer.HttpServer;
-              const address = server.address;
-              if (typeof address === "string" || !("port" in address)) {
-                return null;
-              }
+              const listener = yield* localListener(yield* SidecarHost, server.address);
+              if (listener === undefined) return null;
 
-              const localPort = address.port;
-              const localHost = loopbackUrlHostForAddress(address);
+              const { port: localPort, urlHost: localHost } = listener;
               const route = {
                 localPort,
                 urlHost: localHost,
@@ -1407,10 +1399,10 @@ const layerMakeServer = Layer.unwrap(
               yield* Effect.addFinalizer(() => releaseManagedTunnel);
             }
             const server = yield* HttpServer.HttpServer;
-            const address = server.address;
-            if (typeof address === "string" || !("port" in address)) return;
+            const listener = yield* localListener(yield* SidecarHost, server.address);
+            if (listener === undefined) return;
             const localScheme = isMtlsEnabled(config) ? "https" : "http";
-            const localOrigin = `${localScheme}://${loopbackUrlHostForAddress(address)}:${address.port}`;
+            const localOrigin = `${localScheme}://${listener.urlHost}:${listener.port}`;
             const endpointRuntime = yield* CloudManagedEndpointRuntime.CloudManagedEndpointRuntime;
             const runManagedTunnelRecovery = yield* makeManagedTunnelRecovery({
               recover: (config: RelayManagedEndpointRuntimeConfig) =>

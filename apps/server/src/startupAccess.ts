@@ -21,6 +21,7 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { isMtlsEnabled } from "./auth/MtlsServer.ts";
+import { SidecarHost } from "./sidecar.ts";
 
 export interface HeadlessServeAccessInfo {
   readonly connectionString: string;
@@ -132,6 +133,24 @@ export const loopbackUrlHostForAddress = (address: NetAddress.InetAddress): stri
     ? "127.0.0.1"
     : NetAddress.formatUrlHostString(NetAddress.formatIp(address.address));
 
+/** Where a program on this machine reaches the listener that clients use, ortresd's when it has it. */
+export const localListener = (
+  sidecarHost: typeof SidecarHost.Service,
+  address: NetAddress.SocketAddress,
+): Effect.Effect<{ readonly urlHost: string; readonly port: number } | undefined> =>
+  Effect.map(sidecarHost.publicListener, (listener) => {
+    if (listener !== undefined) {
+      const { host, port } = listener;
+      return {
+        urlHost: host === null || isWildcardHost(host) ? "127.0.0.1" : formatHostForUrl(host),
+        port,
+      };
+    }
+    return "port" in address
+      ? { urlHost: loopbackUrlHostForAddress(address), port: address.port }
+      : undefined;
+  });
+
 const normalizeHost = (host: string): string =>
   host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
 
@@ -211,18 +230,6 @@ export const resolveHeadlessConnectionString = (
   return `${scheme}://${formatHostForUrl(connectionHost)}:${port}`;
 };
 
-const resolveListeningPort = (address: unknown, fallbackPort: number): number => {
-  if (
-    typeof address === "object" &&
-    address !== null &&
-    "port" in address &&
-    typeof address.port === "number"
-  ) {
-    return address.port;
-  }
-  return fallbackPort;
-};
-
 export const buildPairingUrl = (
   connectionString: string,
   token: string,
@@ -293,9 +300,10 @@ export const issueHeadlessServeAccessInfo = Effect.fn("issueHeadlessServeAccessI
   const httpServer = yield* HttpServer.HttpServer;
   const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
   const platform = yield* HostProcess.Platform;
+  const listener = yield* localListener(yield* SidecarHost, httpServer.address);
   const connectionString = resolveHeadlessConnectionString(
     serverConfig.host,
-    resolveListeningPort(httpServer.address, serverConfig.port),
+    listener?.port ?? serverConfig.port,
     {
       privateNetworkOnly: serverConfig.privateNetworkOnly,
       mtlsEnabled: isMtlsEnabled(serverConfig),

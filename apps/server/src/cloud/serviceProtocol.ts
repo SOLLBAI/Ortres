@@ -14,6 +14,8 @@ export const isSupportedLauncherProtocol = (
 export const SERVICE_LAUNCHER_CONTEXT_ENV = "T3_SERVICE_LAUNCHER_CONTEXT";
 export const SERVICE_ENV_FILE = "service.env";
 export const SERVICE_STATE_FILE = "service-state.json";
+/** Beside the database, locked by an ortresd that `t3` started until that process is gone. */
+export const ORTRESD_LOCK_FILE = "ortresd-owner.sqlite";
 /** Set by the unit or launch agent to its own file name, so the launcher can
     find the definition that started it. */
 export const SERVICE_UNIT_ENV = "T3_BOOT_SERVICE_UNIT";
