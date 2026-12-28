@@ -14,6 +14,7 @@ use std::sync::Arc;
 pub use self::entry::Entry;
 use self::entry::{Kind, WorkKind};
 pub use self::folds::{Fold, FoldLabel};
+use crate::composer_dispatch::is_compact_command;
 use crate::store::{Row, ThreadProjection};
 use crate::thread_workflows::{active_run, activity_run, is_active_run, run_status};
 
@@ -210,14 +211,7 @@ pub fn entry_states(
     expanded: &HashSet<String>,
 ) -> Vec<EntryState> {
     let run = activity_run(projection);
-    let unsettled = active_run(projection)
-        .or_else(|| {
-            run.filter(|run| {
-                run.str("completedAt").is_none()
-                    || matches!(run_status(run), "running" | "starting" | "waiting")
-            })
-        })
-        .map(Row::id);
+    let unsettled = unsettled_run(projection);
     let told = told_answers(entries);
     let mut scene = Scene {
         entries,
@@ -337,6 +331,111 @@ impl<'a> Scene<'a> {
             .as_deref()
             .is_some_and(|request| self.pending_approvals.contains(request)))
     }
+}
+
+/// What the row at the end of a working timeline says when no step shows activity (the
+/// `thinking` row of `deriveMessagesTimelineRows`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveRow {
+    Thinking,
+    /// The run has done nothing since launching this many subagents, which still run.
+    WaitingOnSubagents(usize),
+}
+
+/// `has_activity`: a step at the end already shows what the agent does.
+pub fn live_row(
+    entries: &[Entry],
+    projection: &ThreadProjection,
+    has_activity: bool,
+) -> Option<LiveRow> {
+    let run = activity_run(projection);
+    if has_activity
+        || !Activity::read(projection).working
+        || run.is_some_and(|run| turn_ended(projection, run))
+        || projection.runtime_requests.iter().any(is_pending_approval)
+    {
+        return None;
+    }
+    let mut shown = entries
+        .iter()
+        .rev()
+        .filter(|entry| !matches!(entry.kind, Kind::Never));
+    if let Some(Kind::Assistant {
+        streaming: true, ..
+    }) = shown.clone().next().map(|entry| &entry.kind)
+    {
+        return None;
+    }
+    let unsettled = unsettled_run(projection);
+    let of_run = |entry: &&Entry| entry.run.as_deref() == unsettled;
+    if unsettled.is_some() && compacts(entries.iter().filter(of_run), projection, unsettled) {
+        return None;
+    }
+    let mut waiting = 0;
+    if let Some(run) = unsettled {
+        for entry in shown.by_ref() {
+            match &entry.kind {
+                // The run's own finished reply is the parent parking on the children.
+                Kind::Assistant {
+                    streaming: false, ..
+                } if entry.run.as_deref() == Some(run) => {}
+                Kind::Event(entry::Event::Subagent { live, .. })
+                    if entry.run.as_deref() == Some(run) =>
+                {
+                    waiting += usize::from(*live);
+                }
+                _ => break,
+            }
+        }
+    }
+    Some(match waiting {
+        0 => LiveRow::Thinking,
+        waiting => LiveRow::WaitingOnSubagents(waiting),
+    })
+}
+
+fn is_pending_approval(request: &Row) -> bool {
+    request.str("status") == Some("pending")
+        && !matches!(
+            request.str("kind"),
+            Some("user_input" | "auth_refresh" | "dynamic_tool_call")
+        )
+}
+
+/// Whether the compaction row already shows what the run does: one is running, or the run is a
+/// bare `/compact`.
+fn compacts<'a>(
+    mut of_run: impl Iterator<Item = &'a Entry> + Clone,
+    projection: &ThreadProjection,
+    run: Option<&str>,
+) -> bool {
+    let compaction = |entry: &Entry| match &entry.kind {
+        Kind::Work(work) if work.kind == WorkKind::Compaction => Some(work.active),
+        _ => None,
+    };
+    if of_run.clone().any(|entry| compaction(entry) == Some(true)) {
+        return true;
+    }
+    let asked_to = projection.visible_turn_items.iter().any(|row| {
+        row.item.str("runId") == run
+            && row.item.str("type") == Some("user_message")
+            && is_compact_command(row.item.str("text").unwrap_or_default())
+    });
+    asked_to
+        && of_run
+            .all(|entry| compaction(entry).is_some() || matches!(entry.kind, Kind::User { .. }))
+}
+
+/// The run whose work stays in view.
+fn unsettled_run(projection: &ThreadProjection) -> Option<&str> {
+    active_run(projection)
+        .or_else(|| {
+            activity_run(projection).filter(|run| {
+                run.str("completedAt").is_none()
+                    || matches!(run_status(run), "running" | "starting" | "waiting")
+            })
+        })
+        .map(Row::id)
 }
 
 fn shared(item: &Row, key: &str) -> Option<Arc<str>> {

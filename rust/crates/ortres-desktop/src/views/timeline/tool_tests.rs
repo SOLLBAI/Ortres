@@ -304,3 +304,35 @@ fn a_thread_that_was_read_shows_its_title() {
     window.threads = thread("Fixed", "2026-01-01T00:00:00Z".into());
     assert!(!has(&window.settle(&state), "Fixed"));
 }
+
+#[test]
+fn a_working_turn_ends_with_what_it_does_while_no_step_shows_it() {
+    let mut window = window();
+    let prompt = in_run(
+        "u",
+        json!({"type": "user_message", "inputIntent": "turn_start", "text": "go"}),
+    );
+    let shown = window.settle(&working(vec![prompt.clone()]));
+    assert!(has(&shown, "Thinking"));
+
+    let now = json!({"type": "command_execution", "input": "cargo a", "status": "running"});
+    let shown = window.settle(&working(vec![prompt.clone(), in_run("a", now)]));
+    assert!(has(&shown, "Running cargo") && !has(&shown, "Thinking"));
+
+    let agent = |id: &str| {
+        in_run(
+            id,
+            json!({"type": "subagent", "subagentId": id, "title": format!("Agent {id}"),
+                "status": "running", "childThreadId": format!("thread-{id}"), "result": null}),
+        )
+    };
+    let rows = vec![prompt.clone(), agent("a")];
+    let shown = window.settle(&working(rows.clone()));
+    assert!(has(&shown, "Waiting on a subagent") && !has(&shown, "Thinking"));
+    let shown = window.settle(&working(vec![prompt, agent("a"), agent("b")]));
+    assert!(has(&shown, "Waiting on 2 subagents"));
+
+    // The turn ends, and the row goes.
+    let shown = window.settle(&state_of(rows));
+    assert!(!has(&shown, "Waiting on a subagent"));
+}

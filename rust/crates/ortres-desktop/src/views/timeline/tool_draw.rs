@@ -204,6 +204,16 @@ impl Painter<'_> {
                         self.opened_thread = Some(thread.clone());
                     }
                 }
+    /// The `thinking` row.
+    pub(super) fn live(&mut self, ui: &mut Ui, label: &str) {
+        ui.horizontal(|ui| {
+            let (at, _) = ui.allocate_exact_size(vec2(ICON_SIZE, ICON_SIZE), Sense::hover());
+            let muted = color(self.tokens.muted);
+            tool_icon::draw(ui, at.center(), ICON_SIZE, Icon::Brain, muted);
+            ui.add(Label::new(self.small(label)).truncate());
+        });
+    }
+
                 clicked
             })
             .inner;
