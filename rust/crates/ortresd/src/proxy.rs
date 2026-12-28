@@ -53,6 +53,8 @@ pub struct AppState {
     pub source_control_rpc: Option<crate::source_control::source_control_rpc::SourceControlRpc>,
     /// The project clones; `None` leaves their methods with Node.
     pub project_clones: Option<Arc<crate::source_control::source_control_rpc::SourceControlState>>,
+    /// Host resources, npm releases, source control discovery and the update refusals.
+    pub server_methods: Arc<crate::server_methods::ServerMethods>,
     pub device_credentials: Arc<crate::device_eas_account::DeviceCredentials>,
     pub device_test_host: Arc<crate::device_test_host::DeviceTestHost>,
     /// The one background policy, which Node asks too.

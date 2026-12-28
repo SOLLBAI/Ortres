@@ -507,6 +507,11 @@ it.effect("asks again once discovery finds a new sign-in, not on every discovery
     yield* registry.discover;
     assert.strictEqual((yield* resolveUnknown(registry, "c")).provider.kind, "gitlab");
     assert.strictEqual(refinements, 2);
+
+    // ortresd answered a discovery that found something new.
+    yield* registry.forgetUnknownRemotes;
+    assert.strictEqual((yield* resolveUnknown(registry, "d")).provider.kind, "gitlab");
+    assert.strictEqual(refinements, 3);
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 

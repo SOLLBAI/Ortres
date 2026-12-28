@@ -66,6 +66,8 @@ export class SourceControlProviderRegistry extends Context.Service<
       SourceControlProviderError
     >;
     readonly discover: Effect.Effect<ReadonlyArray<SourceControlProviderDiscoveryItem>>;
+    /** Asks again which forge claims each remote: a discovery elsewhere found the tools changed. */
+    readonly forgetUnknownRemotes: Effect.Effect<void>;
   }
 >()("ortres/sourceControl/SourceControlProviderRegistry") {}
 
@@ -355,6 +357,7 @@ export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWit
       );
 
     return SourceControlProviderRegistry.of({
+      forgetUnknownRemotes: Cache.invalidateAll(unknownRemoteCache),
       resolveLink: (input) => {
         if (input.url.protocol !== "https:" || input.url.username || input.url.password) {
           return undefined;

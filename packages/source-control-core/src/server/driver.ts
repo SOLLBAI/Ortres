@@ -64,6 +64,11 @@ export interface SourceControlAppToken {
   readonly token: (host: string) => Effect.Effect<Option.Option<string>, Error>;
   /** Refreshes on the next `token` when `rejected` is the token the host just refused. */
   readonly invalidate: (host: string, rejected: string) => Effect.Effect<void>;
+  /**
+   * Saves the session that caller's `signIn` got, or drops it when null. Only this server writes
+   * settings, and it forgets what it read under the sign-in before.
+   */
+  readonly save: (host: string, session: string | null) => Effect.Effect<void, Error>;
 }
 
 export interface SourceControlDriverInstance {
