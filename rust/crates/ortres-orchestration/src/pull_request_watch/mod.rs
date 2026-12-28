@@ -1,11 +1,29 @@
+//! Ports `orchestration-v2/pullRequestWatch.ts`: what a read of a watched pull request changes, and
+//! the wake that tells its thread.
+
 use std::collections::HashSet;
 
+use ortres_shared::date_parse::date_parse;
+use ortres_shared::js_text::is_js_space;
+use ortres_store::payload_scalars::format_iso_millis;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::orchestrator::helpers::{list, number, text};
+
 pub mod tag_names;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod tests;
 
-pub const PULL_REQUEST_WATCH_WAKE_LIMIT: usize = 10;
-pub const PULL_REQUEST_WATCH_NO_CHECKS_MS: u64 = 15 * 60_000;
+/// Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news
+/// resets it.
+pub const PULL_REQUEST_WATCH_WAKE_LIMIT: i64 = 10;
+/// How long a head may go without any check before the agent is told none reported.
+pub const PULL_REQUEST_WATCH_NO_CHECKS_MS: i64 = 15 * 60_000;
+const MINUTE_MS: i64 = 60_000;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct PullRequestCheck {
     pub name: String,
     pub status: String,
@@ -14,7 +32,8 @@ pub struct PullRequestCheck {
     pub placeholder: Option<bool>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PullRequestComment {
     pub id: String,
     pub author: Option<Author>,
@@ -26,34 +45,13 @@ pub struct PullRequestComment {
     pub review_state: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Author {
     pub login: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ThreadPullRequestWatch {
-    pub started_at: String,
-    pub head_sha: Option<String>,
-    pub failed_checks: Vec<String>,
-    pub passed: bool,
-    pub passed_checks: Vec<String>,
-    pub owed_checks: Option<Vec<String>>,
-    pub awaiting_approval: Option<Vec<String>>,
-    pub approval_announced: Option<bool>,
-    pub remarks_through: String,
-    pub remark_ids: Vec<String>,
-    pub conflicting: bool,
-    pub rebase_required: Option<bool>,
-    pub merge_queue_removal_id: Option<Option<String>>,
-    pub wakes: usize,
-    pub awaiting_baseline: Option<String>,
-    pub checks_awaited_since: Option<Option<String>>,
-    pub checks_pending: Option<bool>,
-    pub until: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum PullRequestWatchChange {
     ChecksFailed {
         failed: Vec<PullRequestCheck>,
@@ -73,7 +71,7 @@ pub enum PullRequestWatchChange {
         remarks: Vec<PullRequestComment>,
     },
     NoChecks {
-        minutes: usize,
+        minutes: i64,
     },
     Conflicting,
     NeedsRebase,
@@ -82,36 +80,75 @@ pub enum PullRequestWatchChange {
     },
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct PullRequestWatchReport {
     pub changes: Vec<PullRequestWatchChange>,
-    pub next: ThreadPullRequestWatch,
+    /// A `ThreadPullRequestWatch`.
+    pub next: Value,
     pub exhausted: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Capabilities {
+    pub checks_always_report: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeQueueRemoval {
+    pub id: String,
+    pub reason: Option<String>,
+    pub removed_at: String,
+}
+
+/// The fields of `PullRequestDetail` that the evaluation reads.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestDetail {
+    pub capabilities: Capabilities,
+    pub head_sha: Option<String>,
+    pub checks: Vec<PullRequestCheck>,
+    pub mergeability: String,
+    pub viewer: Option<String>,
+    pub author: Option<Author>,
+    pub rebase_required: Option<bool>,
+    pub merge_queue_removal: Option<MergeQueueRemoval>,
 }
 
 fn is_failed_check(check: &PullRequestCheck) -> bool {
     check.status == "failure" || check.status == "cancelled"
 }
 
-fn workflow_run_of(url: Option<&str>) -> Option<String> {
-    let url = url?;
-    let lower = url.to_lowercase();
-    if let Some(pos) = lower.find("/actions/runs/") {
-        let after = &url[pos + "/actions/runs/".len()..];
-        let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
-        if !digits.is_empty() {
-            return Some(format!("{}/actions/runs/{}", &url[..pos], digits));
-        }
-    }
-    None
+fn is_pending(check: &PullRequestCheck) -> bool {
+    check.status == "pending"
 }
 
-fn approval_key(check: &PullRequestCheck) -> String {
-    if let Some(run) = workflow_run_of(check.url.as_deref()) {
-        run
-    } else {
-        check.name.clone()
-    }
+fn is_awaiting(check: &PullRequestCheck) -> bool {
+    check.status == "action-required"
+}
+
+/// `/^.*\/actions\/runs\/\d+/`. A GitHub Actions job's URL extends its workflow run's URL; their
+/// names need not match.
+fn workflow_run_of(url: &str) -> Option<&str> {
+    const RUNS: &str = "/actions/runs/";
+    let line = url
+        .split(['\n', '\r', '\u{2028}', '\u{2029}'])
+        .next()
+        .unwrap_or_default();
+    line.rmatch_indices(RUNS).find_map(|(index, _)| {
+        let id = index + RUNS.len();
+        let digits = line[id..].bytes().take_while(u8::is_ascii_digit).count();
+        (digits > 0).then(|| &line[..id + digits])
+    })
+}
+
+fn run_of_check(check: &PullRequestCheck) -> Option<&str> {
+    workflow_run_of(check.url.as_deref()?)
+}
+
+fn approval_key(check: &PullRequestCheck) -> &str {
+    run_of_check(check).unwrap_or(&check.name)
 }
 
 fn first_utf16_units(text: &str, limit: usize) -> &str {
@@ -131,25 +168,8 @@ fn first_utf16_units(text: &str, limit: usize) -> &str {
 const REVIEW_ACKNOWLEDGEMENT_PREFIX: &str =
     "<!-- This is an auto-generated reply by CodeRabbit -->";
 
-fn is_js_whitespace(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{0009}'..='\u{000D}'
-            | '\u{0020}'
-            | '\u{00A0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200A}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202F}'
-            | '\u{205F}'
-            | '\u{3000}'
-            | '\u{FEFF}'
-    )
-}
-
 fn skip_js_whitespace(text: &str) -> &str {
-    text.trim_start_matches(is_js_whitespace)
+    text.trim_start_matches(is_js_space)
 }
 
 fn is_unicode_letter(ch: char) -> bool {
@@ -223,610 +243,421 @@ fn is_review_acknowledgement(remark: &PullRequestComment) -> bool {
     false
 }
 
-#[derive(Debug, Clone)]
-pub struct Capabilities {
-    pub checks_always_report: bool,
+fn names<'a>(checks: impl IntoIterator<Item = &'a PullRequestCheck>) -> Vec<String> {
+    let names = checks.into_iter().map(|check| check.name.clone());
+    names.collect()
 }
 
-#[derive(Debug, Clone)]
-pub struct MergeQueueRemoval {
-    pub id: String,
-    pub reason: Option<String>,
-    pub removed_at: String,
+fn strings(watch: &Value, key: &str) -> Vec<String> {
+    let values = list(watch, key).iter().filter_map(Value::as_str);
+    values.map(str::to_owned).collect()
 }
 
-#[derive(Debug, Clone)]
-pub struct PullRequestDetail {
-    pub capabilities: Capabilities,
-    pub head_sha: Option<String>,
-    pub checks: Vec<PullRequestCheck>,
-    pub mergeability: String,
-    pub viewer: Option<String>,
-    pub author: Option<Author>,
-    pub rebase_required: Option<bool>,
-    pub merge_queue_removal: Option<MergeQueueRemoval>,
+fn flag(watch: &Value, key: &str) -> bool {
+    watch[key] == true
 }
 
-fn parse_iso_millis(s: &str) -> Option<u64> {
-    let dt = time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok()?;
-    Some((dt.unix_timestamp() * 1000 + dt.millisecond() as i64) as u64)
+/// What the checks of one read say, and what the watch remembers of them.
+struct Checks {
+    failed: Vec<String>,
+    passed: bool,
+    passed_names: Vec<String>,
+    owed: Vec<String>,
+    awaiting_approval: Vec<String>,
+    approval_announced: bool,
+    pending: bool,
 }
 
-fn format_iso(millis: u64) -> String {
-    let dt = time::OffsetDateTime::from_unix_timestamp((millis / 1000) as i64).ok();
-    if let Some(dt) = dt {
-        let dt = dt.replace_millisecond((millis % 1000) as u16).unwrap_or(dt);
-        dt.format(&time::format_description::well_known::Rfc3339)
-            .unwrap_or_else(|_| "2026-01-01T00:00:00.000Z".to_string())
-    } else {
-        "2026-01-01T00:00:00.000Z".to_string()
+impl Checks {
+    fn of(watch: &Value, head_moved: bool) -> Self {
+        if head_moved {
+            return Self {
+                failed: Vec::new(),
+                passed: false,
+                passed_names: Vec::new(),
+                owed: Vec::new(),
+                awaiting_approval: Vec::new(),
+                approval_announced: false,
+                pending: false,
+            };
+        }
+        Self {
+            failed: strings(watch, "failedChecks"),
+            passed: flag(watch, "passed"),
+            passed_names: strings(watch, "passedChecks"),
+            owed: strings(watch, "owedChecks"),
+            awaiting_approval: strings(watch, "awaitingApproval"),
+            approval_announced: flag(watch, "approvalAnnounced"),
+            // A watch with no answer (saved before the field, or since a push) waits only while
+            // the clock of `checksAwaitedSince` runs.
+            pending: match watch.get("checksPending") {
+                Some(pending) => pending == true,
+                None => !watch["checksAwaitedSince"].is_null(),
+            },
+        }
     }
-}
 
-pub fn evaluate_pull_request_watch(
-    watch: ThreadPullRequestWatch,
-    detail: PullRequestDetail,
-    remarks: Option<Vec<PullRequestComment>>,
-    now: u64,
-) -> PullRequestWatchReport {
-    let mut changes = Vec::new();
-    let head_sha = detail.head_sha.clone().or(watch.head_sha.clone());
-    let head_moved = watch.head_sha.is_some() && head_sha != watch.head_sha;
-    let checks_baseline = watch.awaiting_baseline.is_some() && !head_moved;
+    /// `is_baseline`: what this read shows was there before the watch. `was_pending`: CI ran at
+    /// the start of the watch, or at its last read. `is_unread`: the read of approvals failed,
+    /// which cannot establish success or that no checks exist.
+    fn read(
+        &mut self,
+        checks: &[&PullRequestCheck],
+        is_baseline: bool,
+        was_pending: bool,
+        is_unread: bool,
+        changes: &mut Vec<PullRequestWatchChange>,
+    ) {
+        let all = || checks.iter().copied();
+        let cloned = |checks: &[&PullRequestCheck]| -> Vec<PullRequestCheck> {
+            checks.iter().map(|&check| check.clone()).collect()
+        };
+        let is_any_pending = all().any(is_pending);
+        let failed: Vec<&PullRequestCheck> = all().filter(|check| is_failed_check(check)).collect();
+        let newly_failed: Vec<&PullRequestCheck> = failed
+            .iter()
+            .copied()
+            .filter(|check| !self.failed.contains(&check.name))
+            .collect();
 
-    let mut failed_checks = if head_moved {
-        vec![]
-    } else {
-        watch.failed_checks.clone()
-    };
-    let mut passed = if head_moved { false } else { watch.passed };
-    let mut passed_checks = if head_moved {
-        vec![]
-    } else {
-        watch.passed_checks.clone()
-    };
-    let mut owed_checks = if head_moved {
-        vec![]
-    } else {
-        watch.owed_checks.clone().unwrap_or_default()
-    };
-    let owed_before = owed_checks.clone();
-    let mut awaiting_approval = if head_moved {
-        vec![]
-    } else {
-        watch.awaiting_approval.clone().unwrap_or_default()
-    };
-    let mut approval_announced = if head_moved {
-        false
-    } else {
-        watch.approval_announced.unwrap_or(false)
-    };
-    let mut checks_pending = if head_moved {
-        false
-    } else {
-        watch
-            .checks_pending
-            .unwrap_or(watch.checks_awaited_since.is_some())
-    };
-    let unread = detail.checks.iter().any(|c| c.placeholder == Some(true));
-    let checks: Vec<PullRequestCheck> = detail
-        .checks
-        .iter()
-        .filter(|c| c.placeholder != Some(true))
-        .cloned()
-        .collect();
-    let failed: Vec<PullRequestCheck> = checks
-        .iter()
-        .filter(|c| is_failed_check(c))
-        .cloned()
-        .collect();
-    let awaiting: Vec<PullRequestCheck> = checks
-        .iter()
-        .filter(|c| c.status == "action-required")
-        .cloned()
-        .collect();
-    let failed_before = failed_checks.clone();
-    let newly_failed: Vec<PullRequestCheck> = failed
-        .iter()
-        .filter(|c| !failed_before.contains(&c.name))
-        .cloned()
-        .collect();
-
-    if !checks.is_empty() {
-        checks_pending = checks.iter().any(|c| c.status == "pending")
-            || (checks_baseline && unread && watch.checks_pending == Some(true));
-        if !newly_failed.is_empty() && (!checks_baseline || watch.checks_pending == Some(true)) {
+        // A run awaiting approval waits on a person, like a review, so only running checks count.
+        // An unfinished baseline read keeps the seed below for the next one.
+        self.pending = is_any_pending || (is_baseline && is_unread && was_pending);
+        // The baseline hides failures from before the watch, but CI running at the start can fail
+        // before the first read.
+        if !newly_failed.is_empty() && (!is_baseline || was_pending) {
             changes.push(PullRequestWatchChange::ChecksFailed {
-                failed: newly_failed.clone(),
+                failed: cloned(&newly_failed),
             });
         }
-        if !approval_announced && !awaiting.is_empty() {
-            if !checks_baseline {
+        let awaiting: Vec<&PullRequestCheck> = all().filter(|check| is_awaiting(check)).collect();
+        if !self.approval_announced && !awaiting.is_empty() {
+            if !is_baseline {
                 changes.push(PullRequestWatchChange::ChecksAwaitingApproval {
-                    checks: awaiting.clone(),
+                    checks: cloned(&awaiting),
                 });
             }
-            approval_announced = true;
+            self.approval_announced = true;
         }
-        failed_checks = failed.iter().map(|c| c.name.clone()).collect();
+        let failed_before = std::mem::replace(&mut self.failed, names(failed.iter().copied()));
+        self.awaiting_approval = still_awaiting(checks, &awaiting, &self.awaiting_approval);
 
-        let awaiting_now: Vec<String> = {
-            let mut set = HashSet::new();
-            let mut v = Vec::new();
-            for c in &awaiting {
-                let k = approval_key(c);
-                if set.insert(k.clone()) {
-                    v.push(k);
-                }
-            }
-            v
-        };
-
-        let name_unfinished = |name: &str| -> bool {
-            let matching: Vec<&PullRequestCheck> =
-                checks.iter().filter(|c| c.name == name).collect();
-            matching.is_empty()
-                || matching
-                    .iter()
-                    .any(|c| c.status == "pending" || c.status == "action-required")
-        };
-
-        let jobs_pending = checks.iter().any(|c| {
-            c.status == "pending"
-                && (c.url.is_none() || workflow_run_of(c.url.as_deref()).is_some())
-        });
-
-        let finished: HashSet<String> = if jobs_pending {
-            HashSet::new()
-        } else {
-            checks
+        let required: Vec<&PullRequestCheck> =
+            all().filter(|check| check.required == Some(true)).collect();
+        let is_gated = !required.is_empty();
+        let gate = if is_gated { &required[..] } else { checks };
+        let is_passed = self.awaiting_approval.is_empty()
+            && !gate
                 .iter()
-                .filter(|c| c.status != "action-required" && c.status != "pending")
-                .filter_map(|c| workflow_run_of(c.url.as_deref()))
-                .collect()
-        };
-
-        let mut new_awaiting = awaiting_now.clone();
-        for key in awaiting_approval.iter() {
-            if awaiting_now.contains(key) {
-                continue;
-            }
-            let keep = if key.contains("/actions/runs/") {
-                !finished.contains(key)
-            } else {
-                name_unfinished(key)
-            };
-            if keep {
-                new_awaiting.push(key.clone());
-            }
+                .any(|check| is_pending(check) || is_failed_check(check));
+        if is_unread && is_passed {
+            return;
         }
-        awaiting_approval = new_awaiting;
-    }
-
-    let required: Vec<PullRequestCheck> = checks
-        .iter()
-        .filter(|c| c.required == Some(true))
-        .cloned()
-        .collect();
-    let gate: Vec<PullRequestCheck> = if !required.is_empty() {
-        required.clone()
-    } else {
-        checks.clone()
-    };
-    let passed_now = awaiting_approval.is_empty()
-        && gate
-            .iter()
-            .all(|c| c.status != "pending" && !is_failed_check(c));
-
-    if !checks.is_empty() && !(unread && passed_now) {
-        let gate_names: Vec<String> = gate.iter().map(|c| c.name.clone()).collect();
-        let told = if passed && passed_checks.is_empty() {
-            gate_names.clone()
+        let gate_names = names(gate.iter().copied());
+        let told = if self.passed && self.passed_names.is_empty() {
+            &gate_names
         } else {
-            passed_checks.clone()
+            &self.passed_names
         };
-        let gate_grew = !required.is_empty() && gate_names.iter().any(|n| !told.contains(n));
-        let owed = if passed_now && passed {
-            checks
-                .iter()
-                .filter(|c| c.required != Some(true) && owed_checks.contains(&c.name))
-                .map(|c| c.name.clone())
-                .collect::<Vec<_>>()
-        } else {
-            vec![]
-        };
-        let settled = failed.is_empty()
-            && awaiting_approval.is_empty()
-            && checks.iter().all(|c| c.status != "pending");
-        owed_checks = owed.clone();
-        if passed_now && (!passed || gate_grew) {
-            if !checks_baseline || (watch.checks_pending == Some(true) && settled) {
+        // Required checks can finish between sweeps; detect new names. With no required checks,
+        // ignore advisory gate growth.
+        let has_gate_grown = is_gated && gate_names.iter().any(|name| !told.contains(name));
+        let owed_before = std::mem::take(&mut self.owed);
+        let optional = || all().filter(|check| check.required != Some(true));
+        // Other checks still pending when required ones passed are owed one wake when all settle.
+        // Only those are owed, so later advisory churn never wakes. One turned required is gate
+        // news.
+        if is_passed && self.passed {
+            self.owed = names(optional().filter(|check| owed_before.contains(&check.name)));
+        }
+        let is_settled = failed.is_empty() && self.awaiting_approval.is_empty() && !is_any_pending;
+        if is_passed && (!self.passed || has_gate_grown) {
+            // CI running at the start that has since settled green is news. The start rollup can be
+            // pending only on optional checks, so a passed gate alone is not.
+            if !is_baseline || (was_pending && is_settled) {
                 changes.push(PullRequestWatchChange::ChecksPassed {
                     count: gate.len(),
-                    required: !required.is_empty(),
+                    required: is_gated,
                 });
             }
-            owed_checks = if !required.is_empty() {
-                checks
-                    .iter()
-                    .filter(|c| c.required != Some(true) && c.status == "pending")
-                    .map(|c| c.name.clone())
-                    .collect()
+            self.owed = if is_gated {
+                names(optional().filter(|check| is_pending(check)))
             } else {
-                vec![]
+                Vec::new()
             };
-        } else if settled && !owed.is_empty() {
+        } else if is_settled && !self.owed.is_empty() {
             changes.push(PullRequestWatchChange::ChecksPassed {
                 count: checks.len(),
                 required: false,
             });
-            owed_checks = vec![];
-        } else if gate.iter().any(is_failed_check) {
-            let rerun = failed_before
-                .iter()
-                .any(|name| !failed_checks.contains(name));
-            let running = unread
-                || !awaiting_approval.is_empty()
-                || checks
-                    .iter()
-                    .any(|c| c.status == "pending" || c.status == "action-required");
-            if running {
-                if !owed_before.is_empty() || rerun || !newly_failed.is_empty() {
-                    owed_checks = failed_checks.clone();
+            self.owed = Vec::new();
+        } else if gate.iter().any(|check| is_failed_check(check)) {
+            // A failed gate never sends the passed wake. A failure seen while other checks still
+            // run, or a failed check that ran again, owes one wake once every check has finished.
+            // Only whether the list is empty matters here, and the failed checks are never empty.
+            let is_owed = !owed_before.is_empty()
+                || failed_before.iter().any(|name| !self.failed.contains(name));
+            let is_running = is_unread
+                || !self.awaiting_approval.is_empty()
+                || is_any_pending
+                || !awaiting.is_empty();
+            if is_running {
+                if is_owed || !newly_failed.is_empty() {
+                    self.owed.clone_from(&self.failed);
                 }
-            } else if !owed_before.is_empty() || rerun {
+            } else if is_owed {
                 changes.push(PullRequestWatchChange::ChecksFinished {
-                    passed: checks.iter().filter(|c| c.status == "success").count(),
-                    failing: failed.clone(),
+                    passed: all().filter(|check| check.status == "success").count(),
+                    failing: cloned(&failed),
                 });
             }
         }
-        passed = passed_now;
-        passed_checks = if passed_now { gate_names } else { vec![] };
-    }
-
-    let awaited_before: Option<String> =
-        if head_moved || watch.awaiting_baseline.as_deref() == Some("all") {
-            Some(format_iso(now))
-        } else {
-            watch.checks_awaited_since.clone().flatten()
-        };
-    let mut checks_awaited_since: Option<Option<String>> = if !checks.is_empty() {
-        Some(None)
-    } else if let Some(s) = awaited_before.clone() {
-        Some(Some(s))
-    } else {
-        Some(None)
-    };
-    let awaited_ms = if let Some(Some(ref s)) = checks_awaited_since {
-        if let Some(dt_millis) = parse_iso_millis(s) {
-            now.saturating_sub(dt_millis)
-        } else {
-            0
-        }
-    } else {
-        0
-    };
-    if !unread && awaited_ms >= PULL_REQUEST_WATCH_NO_CHECKS_MS {
-        if detail.capabilities.checks_always_report {
-            changes.push(PullRequestWatchChange::NoChecks {
-                minutes: (awaited_ms / 60_000) as usize,
-            });
-        }
-        checks_awaited_since = None;
-        checks_pending = false;
-    } else if checks_awaited_since.is_some() {
-        checks_pending = true;
-    }
-
-    let own = detail
-        .viewer
-        .as_ref()
-        .or(detail.author.as_ref().map(|a| &a.login))
-        .map(|s| s.to_lowercase());
-    let through = parse_iso_millis(&watch.remarks_through).unwrap_or(0);
-    let active_at = |r: &PullRequestComment| -> u64 {
-        if let Some(ref ed) = r.edited_at
-            && let Some(m) = parse_iso_millis(ed)
-        {
-            return m;
-        }
-        parse_iso_millis(&r.created_at).unwrap_or(0)
-    };
-    let fresh: Vec<PullRequestComment> = remarks
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|remark| {
-            let at = active_at(remark);
-            (at > through || (at == through && !watch.remark_ids.contains(&remark.id)))
-                && remark.author.as_ref().map(|a| a.login.to_lowercase()) != own
-        })
-        .collect();
-    let actionable: Vec<PullRequestComment> = fresh
-        .iter()
-        .filter(|r| !is_review_acknowledgement(r))
-        .cloned()
-        .collect();
-    if !actionable.is_empty() {
-        changes.push(PullRequestWatchChange::Remarks {
-            remarks: actionable.clone(),
-        });
-    }
-    let latest = std::cmp::max(
-        through,
-        fresh.iter().map(active_at).max().unwrap_or(through),
-    );
-    let at_latest: Vec<PullRequestComment> = fresh
-        .iter()
-        .filter(|r| active_at(r) == latest)
-        .cloned()
-        .collect();
-    let remarks_through = if latest == through {
-        watch.remarks_through.clone()
-    } else {
-        at_latest
-            .first()
-            .map(|r| r.edited_at.clone().unwrap_or_else(|| r.created_at.clone()))
-            .unwrap_or_else(|| watch.remarks_through.clone())
-    };
-    let mut remark_ids = if latest == through {
-        watch.remark_ids.clone()
-    } else {
-        vec![]
-    };
-    remark_ids.extend(at_latest.iter().map(|r| r.id.clone()));
-
-    let told_conflict = !head_moved && watch.conflicting;
-    if watch.awaiting_baseline.as_deref() != Some("all")
-        && detail.mergeability == "conflicting"
-        && !told_conflict
-    {
-        changes.push(PullRequestWatchChange::Conflicting);
-    }
-    let told_rebase = !head_moved && watch.rebase_required == Some(true);
-    if watch.awaiting_baseline.as_deref() != Some("all")
-        && detail.rebase_required == Some(true)
-        && !told_rebase
-    {
-        changes.push(PullRequestWatchChange::NeedsRebase);
-    }
-    let rebase_required = detail.rebase_required.or(watch.rebase_required);
-    let conflicting = if detail.mergeability == "unknown" {
-        told_conflict
-    } else {
-        detail.mergeability == "conflicting"
-    };
-
-    let removal = detail.merge_queue_removal;
-    let mut merge_queue_removal_id = watch.merge_queue_removal_id.clone();
-    if let Some(ref rem) = removal {
-        if rem.reason.as_deref() != Some("merged")
-            && rem.id
-                != watch
-                    .merge_queue_removal_id
-                    .clone()
-                    .flatten()
-                    .unwrap_or_default()
-        {
-            let should_wake = if watch.merge_queue_removal_id.is_some() {
-                true
-            } else {
-                let removed_at = parse_iso_millis(&rem.removed_at).unwrap_or(0);
-                let started_at = parse_iso_millis(&watch.started_at).unwrap_or(0);
-                removed_at >= (started_at / 1000) * 1000
-            };
-            if should_wake {
-                changes.push(PullRequestWatchChange::MergeQueueRemoved {
-                    reason: rem.reason.clone(),
-                });
-            }
-        }
-        merge_queue_removal_id = Some(Some(rem.id.clone()));
-    }
-
-    let comments_only = !changes.is_empty()
-        && changes
-            .iter()
-            .all(|c| matches!(c, PullRequestWatchChange::Remarks { .. }));
-    let progress = head_moved || (!changes.is_empty() && !comments_only);
-    let wakes = if progress { 0 } else { watch.wakes } + if comments_only { 1 } else { 0 };
-
-    PullRequestWatchReport {
-        changes,
-        next: ThreadPullRequestWatch {
-            started_at: watch.started_at.clone(),
-            head_sha,
-            failed_checks,
-            passed,
-            passed_checks,
-            owed_checks: if owed_checks.is_empty() {
-                None
-            } else {
-                Some(owed_checks)
-            },
-            awaiting_approval: if awaiting_approval.is_empty() {
-                None
-            } else {
-                Some(awaiting_approval)
-            },
-            approval_announced: Some(approval_announced),
-            remarks_through,
-            remark_ids,
-            conflicting,
-            rebase_required,
-            merge_queue_removal_id,
-            wakes,
-            awaiting_baseline: if checks_baseline
-                && (unread || (detail.head_sha.is_none() && checks.is_empty()))
-            {
-                Some("checks".to_string())
-            } else {
-                None
-            },
-            checks_awaited_since,
-            checks_pending: Some(checks_pending),
-            until: watch.until.clone(),
-        },
-        exhausted: comments_only && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
+        self.passed = is_passed;
+        self.passed_names = if is_passed { gate_names } else { Vec::new() };
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn watch(_overrides: ThreadPullRequestWatch) -> ThreadPullRequestWatch {
-        ThreadPullRequestWatch {
-            started_at: "2026-10-02T12:00:00.000Z".to_string(),
-            head_sha: None,
-            failed_checks: vec![],
-            passed: false,
-            passed_checks: vec![],
-            owed_checks: None,
-            awaiting_approval: None,
-            approval_announced: None,
-            remarks_through: "2026-10-02T12:00:00.000Z".to_string(),
-            remark_ids: vec![],
-            conflicting: false,
-            rebase_required: None,
-            merge_queue_removal_id: None,
-            wakes: 0,
-            awaiting_baseline: None,
-            checks_awaited_since: None,
-            checks_pending: None,
-            until: None,
+/// Approval reads can omit gated runs. Keeps each hold until its jobs finish.
+fn still_awaiting(
+    checks: &[&PullRequestCheck],
+    awaiting: &[&PullRequestCheck],
+    held: &[String],
+) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for check in awaiting {
+        let key = approval_key(check);
+        if !keys.iter().any(|known| known == key) {
+            keys.push(key.to_owned());
         }
     }
-
-    fn check(name: &str, status: &str) -> PullRequestCheck {
-        PullRequestCheck {
-            name: name.to_string(),
-            status: status.to_string(),
-            required: None,
-            url: Some(format!("https://ci.example/{}", name)),
-            placeholder: None,
+    let is_name_unfinished = |name: &str| {
+        let mut matching = checks.iter().filter(|check| check.name == name).peekable();
+        matching.peek().is_none() || matching.any(|check| is_pending(check) || is_awaiting(check))
+    };
+    // GitHub deduplicates jobs across runs, so a visible pending job may hide one in an awaited
+    // run. A pending check without a URL could be such a job; one with another host's URL cannot.
+    let are_jobs_pending = checks
+        .iter()
+        .any(|check| is_pending(check) && (check.url.is_none() || run_of_check(check).is_some()));
+    let finished: HashSet<&str> = checks
+        .iter()
+        .filter(|check| !are_jobs_pending && !is_awaiting(check) && !is_pending(check))
+        .filter_map(|check| run_of_check(check))
+        .collect();
+    let held = held.iter().filter(|key| {
+        if workflow_run_of(key) == Some(key.as_str()) {
+            !finished.contains(key.as_str())
+        } else {
+            is_name_unfinished(key)
         }
-    }
+    });
+    let kept: Vec<String> = held.filter(|key| !keys.contains(key)).cloned().collect();
+    keys.extend(kept);
+    keys
+}
 
-    fn detail(_overrides: PullRequestDetail) -> PullRequestDetail {
-        PullRequestDetail {
-            capabilities: Capabilities {
-                checks_always_report: true,
-            },
-            head_sha: Some("aaaaaaaaaa".to_string()),
-            checks: vec![check("lint", "success"), check("test", "pending")],
-            mergeability: "mergeable".to_string(),
-            viewer: Some("agent-user".to_string()),
-            author: Some(Author {
-                login: "agent-user".to_string(),
-            }),
-            rebase_required: None,
-            merge_queue_removal: None,
+/// The remarks that nobody was told about.
+struct Remarks {
+    actionable: Vec<PullRequestComment>,
+    through: Value,
+    ids: Vec<Value>,
+}
+
+fn read_remarks(
+    watch: &Value,
+    detail: &PullRequestDetail,
+    remarks: &[PullRequestComment],
+) -> Remarks {
+    let own = detail.viewer.as_ref();
+    let own = own.or_else(|| detail.author.as_ref().map(|author| &author.login));
+    let own = own.map(|login| login.to_lowercase());
+    let through = text(watch, "remarksThrough").and_then(date_parse);
+    let told = list(watch, "remarkIds");
+    let active_at = |remark: &PullRequestComment| {
+        let at = remark.edited_at.as_ref().unwrap_or(&remark.created_at);
+        date_parse(at)
+    };
+    // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
+    let is_fresh = |remark: &&PullRequestComment| {
+        let at = active_at(remark);
+        let author = remark.author.as_ref();
+        at.is_some()
+            && (at > through || (at == through && !told.iter().any(|id| *id == remark.id)))
+            && author.map(|author| author.login.to_lowercase()) != own
+    };
+    let fresh: Vec<&PullRequestComment> = remarks.iter().filter(is_fresh).collect();
+    let latest = fresh.iter().map(|remark| active_at(remark)).max();
+    let latest = latest.map_or(through, |latest| latest.max(through));
+    let mut at_latest = fresh
+        .iter()
+        .filter(|remark| active_at(remark) == latest)
+        .peekable();
+    let (through, mut ids) = match at_latest.peek() {
+        Some(first) if latest != through => {
+            let at = first.edited_at.as_ref().unwrap_or(&first.created_at);
+            (json!(at), Vec::new())
         }
+        _ => (watch["remarksThrough"].clone(), told.to_vec()),
+    };
+    ids.extend(at_latest.map(|remark| json!(remark.id)));
+    let actionable = fresh
+        .iter()
+        .filter(|remark| !is_review_acknowledgement(remark));
+    Remarks {
+        actionable: actionable.map(|&remark| remark.clone()).collect(),
+        through,
+        ids,
+    }
+}
+
+/// `evaluatePullRequestWatch`. `watch` is a `ThreadPullRequestWatch`; `remarks` is `None` when they
+/// were not read whole.
+pub fn evaluate_pull_request_watch(
+    watch: &Value,
+    detail: &PullRequestDetail,
+    remarks: Option<&[PullRequestComment]>,
+    now: i64,
+) -> PullRequestWatchReport {
+    let mut changes = Vec::new();
+    // A read without a head says nothing about pushes, so it keeps the last known one.
+    let head_sha = detail.head_sha.as_deref().or(text(watch, "headSha"));
+    let head_moved = !watch["headSha"].is_null() && head_sha != text(watch, "headSha");
+    let is_baseline = watch.get("awaitingBaseline").is_some() && !head_moved;
+    let is_first_read = watch["awaitingBaseline"] == "all";
+
+    // Hosts can return no checks on read failure; preserve prior state.
+    let mut told = Checks::of(watch, head_moved);
+    let is_placeholder = |check: &PullRequestCheck| check.placeholder == Some(true);
+    let is_unread = detail.checks.iter().any(is_placeholder);
+    let checks: Vec<&PullRequestCheck> = detail
+        .checks
+        .iter()
+        .filter(|check| !is_placeholder(check))
+        .collect();
+    if !checks.is_empty() {
+        let was_pending = flag(watch, "checksPending");
+        told.read(&checks, is_baseline, was_pending, is_unread, &mut changes);
     }
 
-    #[test]
-    fn reports_required_rebase_once() {
-        let blocked = PullRequestDetail {
-            head_sha: Some("aaaaaaaaaa".to_string()),
-            checks: vec![check("test", "pending")],
-            mergeability: "unknown".to_string(),
-            rebase_required: Some(true),
-            ..detail(PullRequestDetail {
-                capabilities: Capabilities {
-                    checks_always_report: true,
-                },
-                head_sha: Some("aaaaaaaaaa".to_string()),
-                checks: vec![check("test", "pending")],
-                mergeability: "unknown".to_string(),
-                viewer: Some("agent-user".to_string()),
-                author: Some(Author {
-                    login: "agent-user".to_string(),
-                }),
-                rebase_required: Some(true),
-                merge_queue_removal: None,
-            })
-        };
-        let first =
-            evaluate_pull_request_watch(watch(Default::default()), blocked.clone(), None, 0);
-        assert!(
-            first
-                .changes
-                .iter()
-                .any(|c| matches!(c, PullRequestWatchChange::NeedsRebase))
-        );
-    }
-
-    #[test]
-    fn review_acknowledgement_handles_long_multibyte_body() {
-        let body = format!("{}{}", "é".repeat(499), "😀".repeat(600));
-        assert!(body.chars().count() > 1000);
-        assert!(!body.is_char_boundary(1000));
-        let remark = PullRequestComment {
-            id: "remark-1".to_string(),
-            author: Some(Author {
-                login: "coderabbitai[bot]".to_string(),
-            }),
-            body,
-            created_at: "2026-10-02T12:00:00.000Z".to_string(),
-            edited_at: None,
-            url: None,
-            path: None,
-            review_state: None,
-        };
-        assert!(!is_review_acknowledgement(&remark));
-    }
-
-    fn coderabbit_remark(body: &str) -> PullRequestComment {
-        PullRequestComment {
-            id: "remark-ack".to_string(),
-            author: Some(Author {
-                login: "coderabbitai[bot]".to_string(),
-            }),
-            body: body.to_string(),
-            created_at: "2026-10-02T12:00:00.000Z".to_string(),
-            edited_at: None,
-            url: None,
-            path: None,
-            review_state: None,
+    // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
+    // push. CI can register late on any host, so every host waits, but running out of time is news
+    // only where a host always reports checks: elsewhere an empty list can mean there are none.
+    let mut checks_awaited_since = if !checks.is_empty() {
+        None
+    } else if head_moved || is_first_read {
+        Some(format_iso_millis(now))
+    } else {
+        text(watch, "checksAwaitedSince").map(str::to_owned)
+    };
+    let awaited_ms = checks_awaited_since
+        .as_deref()
+        .and_then(date_parse)
+        .map_or(0, |since| now - since);
+    if !is_unread && awaited_ms >= PULL_REQUEST_WATCH_NO_CHECKS_MS {
+        if detail.capabilities.checks_always_report == Some(true) {
+            let minutes = (awaited_ms + MINUTE_MS / 2) / MINUTE_MS;
+            changes.push(PullRequestWatchChange::NoChecks { minutes });
         }
+        checks_awaited_since = None;
+        told.pending = false;
+    } else if checks_awaited_since.is_some() {
+        told.pending = true;
     }
 
-    #[test]
-    fn review_acknowledgement_requires_ordered_coderabbit_structure() {
-        let prefix = "<!-- This is an auto-generated reply by CodeRabbit -->";
-        assert!(is_review_acknowledgement(&coderabbit_remark(&format!(
-            "{prefix}\n<summary>Actions performed</summary>\n<dl>\n<dd>\n<br>\nFull review triggered."
-        ))));
-        assert!(is_review_acknowledgement(&coderabbit_remark(&format!(
-            "junk {prefix}<summary> Action performed</summary> Review triggered."
-        ))));
-        assert!(!is_review_acknowledgement(&coderabbit_remark(&format!(
-            "{prefix}\nFull review triggered. <summary>Actions performed</summary>"
-        ))));
-        assert!(!is_review_acknowledgement(&coderabbit_remark(&format!(
-            "{prefix}\n<summary>Actions performed</summary>\nfull review triggered."
-        ))));
-        assert!(!is_review_acknowledgement(&coderabbit_remark(&format!(
-            "{prefix}\n<Summary>Actions performed</Summary> Full review triggered."
-        ))));
-        assert!(!is_review_acknowledgement(&coderabbit_remark(&format!(
-            "{prefix}\n<summary>Note: Actions performed</summary> Full review triggered."
-        ))));
-        assert!(!is_review_acknowledgement(&coderabbit_remark(&format!(
-            "{prefix}\n<summary>Actions performed</summary> <dl><br><dd>Review triggered."
-        ))));
-        assert!(!is_review_acknowledgement(&coderabbit_remark(&format!(
-            "{prefix}\nActions performed <summary>Full review triggered.</summary>"
-        ))));
-        assert!(!is_review_acknowledgement(&coderabbit_remark(
-            "<summary>Actions performed</summary> Full review triggered."
-        )));
-        assert!(is_review_acknowledgement(&coderabbit_remark(&format!(
-            "{prefix}<summary>\u{0345}Actions performed</summary> Review triggered."
-        ))));
-        assert!(!is_review_acknowledgement(&coderabbit_remark(&format!(
-            "{prefix}<summary>αActions performed</summary> Review triggered."
-        ))));
+    let remarks = read_remarks(watch, detail, remarks.unwrap_or_default());
+    if !remarks.actionable.is_empty() {
+        changes.push(PullRequestWatchChange::Remarks {
+            remarks: remarks.actionable,
+        });
+    }
+
+    // Like a failed check, a conflict or rebase a push did not resolve is news for the new head.
+    let told_conflict = !head_moved && flag(watch, "conflicting");
+    let is_conflicting = detail.mergeability == "conflicting";
+    if !is_first_read && is_conflicting && !told_conflict {
+        changes.push(PullRequestWatchChange::Conflicting);
+    }
+    let told_rebase = !head_moved && flag(watch, "rebaseRequired");
+    if !is_first_read && detail.rebase_required == Some(true) && !told_rebase {
+        changes.push(PullRequestWatchChange::NeedsRebase);
+    }
+    // "unknown" is a host still computing after a push; only a clean answer clears a conflict.
+    let conflicting = if detail.mergeability == "unknown" {
+        told_conflict
+    } else {
+        is_conflicting
+    };
+
+    // Null records an empty baseline; historical IDs are saved without waking the watch.
+    let mut merge_queue_removal_id = watch["mergeQueueRemovalId"].clone();
+    if let Some(removal) = &detail.merge_queue_removal {
+        if is_removal_news(watch, removal) {
+            changes.push(PullRequestWatchChange::MergeQueueRemoved {
+                reason: removal.reason.clone(),
+            });
+        }
+        merge_queue_removal_id = json!(removal.id);
+    }
+
+    let is_remarks =
+        |change: &PullRequestWatchChange| matches!(change, PullRequestWatchChange::Remarks { .. });
+    let is_comments_only = !changes.is_empty() && changes.iter().all(is_remarks);
+    let is_progress = head_moved || (!changes.is_empty() && !is_comments_only);
+    let wakes = if is_progress {
+        0
+    } else {
+        number(watch, "wakes")
+    } + i64::from(is_comments_only);
+    let mut next = json!({
+        "startedAt": watch["startedAt"],
+        "headSha": head_sha,
+        "failedChecks": told.failed,
+        "passed": told.passed,
+        "passedChecks": told.passed_names,
+        "owedChecks": told.owed,
+        "awaitingApproval": told.awaiting_approval,
+        "approvalAnnounced": told.approval_announced,
+        "remarksThrough": remarks.through,
+        "remarkIds": remarks.ids,
+        "conflicting": conflicting,
+        "mergeQueueRemovalId": merge_queue_removal_id,
+        "wakes": wakes,
+        "checksAwaitedSince": checks_awaited_since,
+        "checksPending": told.pending,
+    });
+    let rebase_required = detail.rebase_required.map(Value::from);
+    if let Some(required) = rebase_required.or_else(|| watch.get("rebaseRequired").cloned()) {
+        next["rebaseRequired"] = required;
+    }
+    // Only a read that cannot be trusted to show the checks leaves the baseline to the next one.
+    if is_baseline && (is_unread || (detail.head_sha.is_none() && checks.is_empty())) {
+        next["awaitingBaseline"] = json!("checks");
+    }
+    if let Some(until) = watch.get("until") {
+        next["until"] = until.clone();
+    }
+    PullRequestWatchReport {
+        changes,
+        next,
+        exhausted: is_comments_only && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
+    }
+}
+
+/// The queue's checks run on a commit of its own, so its head can stay green after the queue drops
+/// it. After the first read, IDs avoid comparing the server clock with the host clock. The initial
+/// read uses whole seconds to exclude historical removals.
+fn is_removal_news(watch: &Value, removal: &MergeQueueRemoval) -> bool {
+    // Merging also records a removal, up to a second before the pull request reads as merged.
+    if removal.reason.as_deref() == Some("merged") {
+        return false;
+    }
+    if let Some(told) = watch.get("mergeQueueRemovalId") {
+        return *told != removal.id;
+    }
+    let started_at = text(watch, "startedAt").and_then(date_parse);
+    let removed_at = date_parse(&removal.removed_at);
+    match (removed_at, started_at) {
+        (Some(removed_at), Some(started_at)) => removed_at >= started_at.div_euclid(1000) * 1000,
+        _ => false,
     }
 }

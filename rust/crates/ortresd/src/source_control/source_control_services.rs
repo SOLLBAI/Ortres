@@ -133,7 +133,7 @@ impl SourceControlServices {
     /// runs, so that nothing has been done yet.
     pub fn require_settings(&self) -> Result<(), Failure> {
         let settings = (self.read_settings)().ok_or_else(hand_back)?;
-        // A reload of secrets reaches only Node's resolver; ortresd's would keep the old value.
+        // These answers have not been compared with Node's.
         let references = settings
             .get("sourceControlHosts")
             .map(collect_source_control_host_secret_references);
