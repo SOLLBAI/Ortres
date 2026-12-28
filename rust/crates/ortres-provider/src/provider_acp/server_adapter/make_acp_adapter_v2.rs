@@ -367,6 +367,10 @@ mod tests {
     use crate::server_mcp_session::McpProviderSessionConfig;
     use ortres_shared::node_runtime::SelfInvocation;
 
+    mod instructions;
+    mod messages;
+    mod session_config;
+
     type Started = Result<AcpSessionRuntimeStartResult, AcpError>;
     type Terminated = Option<Result<(), AcpProcessGroupTerminationError>>;
     type Input = AcpAdapterV2RuntimeInput<AcpSharedProcessPoolRef>;
@@ -456,14 +460,16 @@ mod tests {
         Ok(json!({ "stopReason": "end_turn" }))
     }
 
+    /// The `session/update` params of `update`.
+    fn in_session(update: Value) -> Value {
+        json!({ "sessionId": "mock-session-1", "update": update })
+    }
+
     fn message(text: &str) -> Value {
-        json!({
-            "sessionId": "mock-session-1",
-            "update": {
-                "sessionUpdate": "agent_message_chunk",
-                "content": { "type": "text", "text": text },
-            },
-        })
+        in_session(json!({
+            "sessionUpdate": "agent_message_chunk",
+            "content": { "type": "text", "text": text },
+        }))
     }
 
     /// `T3_ACP_HANG_PROMPT_FOREVER`.
@@ -727,6 +733,28 @@ mod tests {
 
         async fn start(&self, ordinal: u64) {
             self.start_in(&self.thread, ordinal).await.unwrap();
+        }
+
+        /// The input of a turn, for a test to change.
+        fn turn_json(&self, ordinal: u64) -> Value {
+            let mut input = json!(turn_input());
+            input["providerThread"] = self.thread.clone();
+            input["runOrdinal"] = json!(ordinal);
+            input["providerTurnOrdinal"] = json!(ordinal);
+            input
+        }
+
+        async fn start_json(&self, input: Value) {
+            let input = serde_json::from_value(input).unwrap();
+            soon(self.runtime.start_turn(input)).await.unwrap();
+        }
+
+        /// The events of a whole turn that sends `text`.
+        async fn run_text(&mut self, ordinal: u64, text: &str) -> Vec<Value> {
+            let mut input = self.turn_json(ordinal);
+            input["message"]["text"] = json!(text);
+            self.start_json(input).await;
+            self.until(|event| event["type"] == "turn.terminal").await
         }
 
         /// A turn still running makes the next start fail, without waiting on time.

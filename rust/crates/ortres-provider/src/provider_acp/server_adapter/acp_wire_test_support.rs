@@ -29,6 +29,7 @@ use crate::acp_session_config::{
     AcpSessionModeState, collect_session_config_option_values, find_session_config_option,
     parse_session_mode_state,
 };
+use crate::acp_session_update::AcpParsedSessionEvent;
 use crate::provider_acp::server_client_terminals::AcpClientTerminalsServices;
 use crate::provider_acp_registry::server_probe::acp_registry_probe_result::AcpSessionRuntimeStartResult;
 use crate::provider_adapter_error::ProviderAdapterV2Error;
@@ -43,6 +44,7 @@ use crate::provider_core::server_provider_host::ProviderHostPaths;
 use crate::provider_options::{ModelSelection, OptionValue};
 use crate::server_acp_session_router::{AcpError, AcpRequestContext};
 use crate::server_acp_session_runtime::AcpProcessGroupTerminationError;
+use crate::server_acp_session_runtime::events::update_mode_state;
 use crate::server_mcp_provider_sessions::{McpProviderSessions, make as make_mcp_sessions};
 
 pub const WORKSPACE: &str = "/work";
@@ -151,6 +153,8 @@ struct WireShared {
     gate: WireGate,
     cancel_sent: AcpDeferred,
     ended: AcpDeferred,
+    events: mpsc::UnboundedSender<AcpSessionRuntimeEvent>,
+    events_receiver: Mutex<Option<mpsc::UnboundedReceiver<AcpSessionRuntimeEvent>>>,
 }
 
 /// The runtime of one scripted agent process.
@@ -212,6 +216,9 @@ impl WireShared {
     }
 
     fn set_config_options(&self, holder: &Value) {
+        if let Some(mode_state) = parse_session_mode_state(holder) {
+            lock(&self.state).mode_state = Some(mode_state);
+        }
         self.config_options.send_replace(
             holder["configOptions"]
                 .as_array()
@@ -220,10 +227,27 @@ impl WireShared {
         );
     }
 
+    /// An agent that leaves its mode itself changes the mode option too.
+    fn set_current_mode(&self, mode_id: &str) {
+        if let Some(state) = &mut lock(&self.state).mode_state {
+            update_mode_state(state, mode_id);
+        }
+        self.config_options.send_modify(|options| {
+            for option in options {
+                if option["category"] == "mode" {
+                    option["currentValue"] = json!(mode_id);
+                }
+            }
+        });
+    }
+
     async fn notify(&self, params: &Value) {
         let update = &params["update"];
         if update["sessionUpdate"] == "config_option_update" {
             self.set_config_options(update);
+        }
+        if update["sessionUpdate"] == "current_mode_update" {
+            self.set_current_mode(update["currentModeId"].as_str().unwrap());
         }
         if let Some(handler) = self.handlers.update_handler() {
             handler(params.clone()).await.unwrap();
@@ -431,13 +455,25 @@ impl AcpRuntime for WireRuntime {
         None
     }
     fn get_events(&self) -> BoxStream<'static, AcpSessionRuntimeEvent> {
-        futures::stream::pending().boxed()
+        let receiver = lock(&self.shared.events_receiver).take();
+        let receiver = receiver.expect("the events of a runtime are read once");
+        futures::stream::unfold(receiver, |mut receiver| async move {
+            let event = receiver.recv().await?;
+            Some((event, receiver))
+        })
+        .chain(futures::stream::pending())
+        .boxed()
     }
     fn drain_events(&self) -> BoxFuture<'static, ()> {
         std::future::ready(()).boxed()
     }
     fn get_mode_state(&self) -> BoxFuture<'static, Option<AcpSessionModeState>> {
-        std::future::ready(lock(&self.shared.state).mode_state.clone()).boxed()
+        let shared = Arc::clone(&self.shared);
+        async move {
+            shared.gate.hold("get_mode_state").await;
+            lock(&shared.state).mode_state.clone()
+        }
+        .boxed()
     }
     fn get_config_options(&self) -> BoxFuture<'static, Vec<Value>> {
         std::future::ready(self.shared.config_options.borrow().clone()).boxed()
@@ -492,7 +528,9 @@ impl AcpRuntime for WireRuntime {
     ) -> BoxFuture<'static, Result<Value, AcpError>> {
         let mut params = Map::from_iter([("sessionId".to_owned(), json!(self.session_id()))]);
         params.extend(payload.as_object().unwrap().clone());
-        let answer = self.write("session/prompt", Value::Object(params));
+        let params = Value::Object(params);
+        lock(&self.handlers.sent).push(("prompt", params.clone()));
+        let answer = self.write("session/prompt", params);
         if let Some(dispatched) = options.dispatched {
             dispatched.succeed(());
         }
@@ -625,6 +663,7 @@ impl WireScript {
     pub fn runtime(&self, input: WireInput) -> Arc<WireRuntime> {
         let handlers = Arc::new(RecordingRuntime::default());
         lock(&handlers.on_outgoing_response).clone_from(&input.on_outgoing_response);
+        let (events, events_receiver) = mpsc::unbounded_channel();
         let shared = Arc::new(WireShared {
             script: Mutex::new(self.entries.clone().into()),
             failures: Mutex::default(),
@@ -634,6 +673,8 @@ impl WireScript {
             gate: self.gate.clone(),
             cancel_sent: self.cancel_sent.clone(),
             ended: AcpDeferred::new(),
+            events,
+            events_receiver: Mutex::new(Some(events_receiver)),
         });
         let previous = lock(&self.shared).replace(Arc::clone(&shared));
         assert!(previous.is_none(), "a transcript starts one agent process");
@@ -671,9 +712,43 @@ impl WireScript {
         })
     }
 
+    fn started(&self) -> Arc<WireShared> {
+        lock(&self.shared).clone().expect("no agent was started")
+    }
+
+    /// The params of every prompt sent so far.
+    pub fn prompts(&self) -> Vec<Value> {
+        let shared = self.started();
+        let sent = lock(&shared.handlers.sent);
+        sent.iter().map(|(_, params)| params.clone()).collect()
+    }
+
+    /// `adoptLateSessionLoad`: the answer to `session/load` comes after its replay went idle.
+    pub fn adopt_late_setup(&self, setup: &Value) {
+        let shared = self.started();
+        let session_id = lock(&shared.state).session_id.clone();
+        shared.adopt(&session_id, setup);
+        let initialize_result = lock(&shared.state).initialize_result.clone();
+        for event in [
+            AcpSessionRuntimeEvent::Parsed(AcpParsedSessionEvent::ConfigOptionsUpdated {
+                config_options: setup["configOptions"].clone(),
+                raw_payload: Value::Null,
+            }),
+            AcpSessionRuntimeEvent::SessionSetupAdopted {
+                result: AcpSessionRuntimeStartResult {
+                    session_id,
+                    initialize_result,
+                    session_setup_result: setup.clone(),
+                },
+            },
+        ] {
+            shared.events.send(event).unwrap();
+        }
+    }
+
     /// `makeAcpReplayCompletenessAssertion`.
     pub async fn assert_complete(&self) {
-        let shared = lock(&self.shared).clone().expect("no agent was started");
+        let shared = self.started();
         for _ in 0..500 {
             if lock(&shared.script).is_empty() || !lock(&shared.failures).is_empty() {
                 break;
@@ -810,6 +885,16 @@ impl WireSession {
     ) -> Result<Self, ProviderAdapterV2Error> {
         let runtime_policy =
             json!({ "runtimeMode": runtime_mode, "interactionMode": "default", "cwd": cwd });
+        Self::open_with(adapter, runtime_policy, model_selection, load_session_id).await
+    }
+
+    /// `runtime_policy` is also the one of every [`turn`](Self::turn).
+    pub async fn open_with(
+        adapter: &dyn ProviderAdapterV2,
+        runtime_policy: Value,
+        model_selection: ModelSelection,
+        load_session_id: Option<&str>,
+    ) -> Result<Self, ProviderAdapterV2Error> {
         let thread_id = format!("thread-{}", THREADS.fetch_add(1, Ordering::Relaxed));
         let policy = serde_json::from_value(runtime_policy.clone()).unwrap();
         let runtime = soon(adapter.open_session(ProviderAdapterV2OpenSessionInput {
