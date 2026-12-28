@@ -336,6 +336,23 @@ const CASES = [
     },
   },
   {
+    name: "a registry agent and a default model",
+    file: {
+      defaultModelSelection: { instanceId: "devReplay", model: "multi-turn" },
+      providerInstances: {
+        devReplay: {
+          driver: "acpRegistry",
+          displayName: "Replay (dev)",
+          config: { source: "local", commandPath: "/fake/node", commandArgs: ["/fake/agent.ts"] },
+        },
+      },
+    },
+    patch: {
+      addProjectBaseDirectory: "~/work",
+      cloudSpeechCredentials: { openai: "fake-openai" },
+    },
+  },
+  {
     name: "custom words with aliases",
     forwarded: true,
     patch: { speechProjectCustomWords: [{ term: "Ortres", aliases: ["or tress"] }] },
