@@ -335,7 +335,7 @@ impl Sources {
             field: "managementKey".to_owned(),
             keyed: false,
         }];
-        let resolved = resolve_settings_secrets(&self.secrets, &schema, config).await;
+        let resolved = resolve_settings_secrets(&*self.secrets, &schema, config).await;
         match settings_secret_value(resolved.get("managementKey")) {
             SettingsSecretValue::Literal(key) => key,
             SettingsSecretValue::Reference(_) => String::new(),
