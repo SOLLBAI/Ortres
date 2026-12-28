@@ -30,7 +30,7 @@ use crate::claude_tool_result::{
     claude_tool_result_blocks_from_assistant_message, claude_tool_result_blocks_from_user_message,
     claude_tool_use_blocks_from_assistant_message,
 };
-use crate::provider_core::server_notification::{BackgroundWorkReport, NotificationOutcome};
+use crate::server_notification::{BackgroundWorkReport, NotificationOutcome};
 
 /// How many ended tasks and task-to-tool-call links are remembered.
 const REMEMBERED_TASK_CAP: usize = 64;

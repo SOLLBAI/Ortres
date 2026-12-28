@@ -31,7 +31,7 @@ use crate::claude_subagent_text::{
 };
 use crate::claude_tool_result::parent_tool_use_id_from_sdk_message;
 use crate::claude_turn_usage::RuntimeTurnState;
-use crate::provider_core::server_notification::{
+use crate::server_notification::{
     BackgroundWorkReport, NotificationOutcome, background_work_notification,
 };
 
