@@ -335,6 +335,7 @@ export class PullRequestService extends Context.Service<
         readonly instance: number;
         readonly reads: number;
         readonly filesViewed: number;
+        readonly listings: number;
         readonly everything: number;
       },
       PullRequestError
@@ -4102,6 +4103,7 @@ export const make = Effect.gen(function* () {
         instance: epochInstance,
         reads: refEpoch(ref),
         filesViewed: filesViewedEpoch(ref),
+        listings: listingsEpoch,
         everything: everyFileRevisionEpoch,
       })),
     );

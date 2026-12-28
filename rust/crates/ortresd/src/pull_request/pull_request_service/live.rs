@@ -374,6 +374,7 @@ impl PullRequestLive {
             .await
             .map_err(|_| hand_back())?;
         self.forget_everything_old(&now).await;
+        self.forget_listings_old(&now);
         self.forget_reads_old(reference, &now).await;
         Ok(())
     }

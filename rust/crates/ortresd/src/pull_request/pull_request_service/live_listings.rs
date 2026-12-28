@@ -148,20 +148,23 @@ impl PullRequestLive {
             .filter(|pulls| pulls.len() == references.len())
             .ok_or_else(hand_back)?;
         self.forget_everything_old(&now).await;
-        let listings = json!([now["instance"], now["listings"]]);
-        {
-            let mut seen = lock(&self.seen);
-            if seen.listings != listings {
-                lock(&self.rpc.pull_requests.0.epochs).bump_listings();
-                seen.listings = listings;
-            }
-        }
+        self.forget_listings_old(&now);
         for (reference, pull) in references.iter().zip(pulls) {
             let mut pull = pull.clone();
             pull["instance"] = now["instance"].clone();
             self.forget_reads_old(reference, &pull).await;
         }
         Ok(now)
+    }
+
+    /// Before every read, since a detail's line counts are held for the listings of its time.
+    pub(super) fn forget_listings_old(&self, now: &Value) {
+        let listings = json!([now["instance"], now["listings"]]);
+        let mut seen = lock(&self.seen);
+        if seen.listings != listings {
+            lock(&self.rpc.pull_requests.0.epochs).bump_listings();
+            seen.listings = listings;
+        }
     }
 
     fn note_listed(&self, answer: &Value, now: &Value) {
