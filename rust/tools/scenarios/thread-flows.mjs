@@ -219,10 +219,6 @@ class OpenThread {
 
   async decide(name, decision) {
     const request = await this.pending();
-    // An answer that comes before the item is stored leaves the item open for good.
-    await this.until("the item of the request", () =>
-      [...this.records.values()].some((record) => record.requestId === request.id),
-    );
     await this.command("runtime-request.respond", name, { requestId: request.id, decision });
   }
 
