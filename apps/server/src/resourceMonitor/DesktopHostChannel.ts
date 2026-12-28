@@ -34,6 +34,7 @@ import * as Stream from "effect/Stream";
 import * as Ndjson from "effect/encoding/Ndjson";
 
 import * as ServerConfig from "../config.ts";
+import { environmentRefreshes } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { subscribeBeforeSnapshotWithoutMutex } from "../utils/subscribeBeforeSnapshot.ts";
 
@@ -273,6 +274,7 @@ export function makeApplyDesktopShellEnvironmentSnapshot(
       );
     }
     if (message.discovered) delete environment.ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING;
+    yield* PubSub.publish(environmentRefreshes, undefined);
   });
 }
 

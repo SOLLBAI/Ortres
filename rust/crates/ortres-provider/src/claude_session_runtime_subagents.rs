@@ -15,22 +15,27 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
+use super::workflow::WorkflowMembers;
 use super::{
     CLAUDE_PROVIDER, CLAUDE_SYNTHETIC_MODEL, ClaudeSessionHost, ClaudeSessionRuntime, ToolCall,
     TurnContext, build_tool_call_artifacts, derive_id, iso, js_trim, native_ref, str_field,
     utf16_len, utf16_prefix,
 };
 use crate::claude_background_tasks::{
-    claude_task_type_from_sdk_message, is_claude_non_subagent_task,
+    claude_task_type_from_sdk_message, is_claude_background_tasks_changed_message,
+    is_claude_non_subagent_task,
 };
 use crate::claude_message_text::{assistant_text_from_sdk_message, normalize_claude_result_text};
 use crate::claude_subagent_text::{
     claude_subagent_result_text, claude_tool_result_settles_subagent,
 };
-use crate::claude_tool_input::{ClaudeNativeToolInput, first_string_input_field};
+use crate::claude_tool_input::{
+    ClaudeNativeToolInput, ClaudeToolItemType, first_string_input_field,
+};
 use crate::claude_tool_result::{
     ClaudeNativeToolOutput, claude_native_tool_output_value,
-    claude_tool_result_blocks_from_user_message, is_claude_tool_result_error,
+    claude_tool_result_blocks_from_assistant_message, claude_tool_result_blocks_from_user_message,
+    claude_tool_use_blocks_from_assistant_message, is_claude_tool_result_error,
     parent_tool_use_id_from_sdk_message,
 };
 use crate::claude_workflow::{
@@ -51,6 +56,16 @@ pub(super) struct PendingLaunch {
     pub(super) owner_tool_use_id: Option<String>,
 }
 
+/// A subagent's outcome that Claude, or the end of its process, confirmed
+/// (`ProviderAdapterV2SubagentOutcome`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaudeSubagentOutcome {
+    /// `completed`, `failed` or `cancelled`.
+    pub status: &'static str,
+    pub completed_at: String,
+    pub result: Option<String>,
+}
+
 /// `ActiveClaudeSubagent`.
 #[derive(Debug, Clone)]
 pub(super) struct ActiveSubagent {
@@ -60,8 +75,8 @@ pub(super) struct ActiveSubagent {
     pub(super) native_task_type: Option<String>,
     pub(super) root_node_id: String,
     pub(super) child_thread_id: String,
-    /// Whether the child app thread was created (`childThread !== null`).
-    pub(super) child_thread_created: bool,
+    /// The child app thread, once it was created.
+    pub(super) child_thread: Option<Value>,
     pub(super) child_root_node_id: String,
     pub(super) turn_item_id: String,
     pub(super) turn_item_ordinal: u64,
@@ -75,6 +90,9 @@ pub(super) struct ActiveSubagent {
     pub(super) result_item_ordinal: Option<u64>,
     pub(super) last_assistant_text: Option<String>,
     pub(super) last_assistant_message_id: Option<String>,
+    pub(super) confirmed_outcome: Option<ClaudeSubagentOutcome>,
+    /// Changes with every new record of the task, so a process can name the ones it did not run.
+    pub(super) generation: u64,
 }
 
 impl ActiveSubagent {
@@ -85,8 +103,12 @@ impl ActiveSubagent {
             .unwrap_or_default()
     }
 
-    fn run_id(&self) -> Option<&str> {
+    pub(super) fn run_id(&self) -> Option<&str> {
         self.task.get("runId").and_then(Value::as_str)
+    }
+
+    fn started_at(&self) -> Option<&str> {
+        self.task.get("startedAt").and_then(Value::as_str)
     }
 
     fn model(&self) -> Option<&str> {
@@ -130,6 +152,19 @@ pub(super) struct SessionSubagents {
     applied_outcomes: HashSet<String>,
     nested_task_ids: HashSet<String>,
     backgrounded_task_ids: HashSet<String>,
+    next_generation: u64,
+    pub(super) workflow_members: WorkflowMembers,
+    /// `workflowStopRequestedAt`: Claude reports a stopped workflow's members as failed; this is
+    /// the only evidence it was Stop.
+    workflow_stops: HashMap<String, i64>,
+    /// Tasks whose stop waits for a native outcome, and the outcomes that answered one.
+    awaited_stops: HashSet<String>,
+    confirmed_stops: Vec<(String, ClaudeSubagentOutcome)>,
+    /// Workflow tasks a stopped turn asks the CLI to stop.
+    stop_requests: Vec<String>,
+    /// Launch calls and models read from the CLI's storage for the frames handled next.
+    looked_up_launches: HashMap<String, String>,
+    looked_up_models: HashMap<String, String>,
 }
 
 impl SessionSubagents {
@@ -140,23 +175,34 @@ impl SessionSubagents {
             .map(|(_, subagent)| subagent)
     }
 
-    fn get_mut(&mut self, task_id: &str) -> Option<&mut ActiveSubagent> {
+    pub(super) fn get_mut(&mut self, task_id: &str) -> Option<&mut ActiveSubagent> {
         self.by_task_id
             .iter_mut()
             .find(|(id, _)| id == task_id)
             .map(|(_, subagent)| subagent)
     }
 
-    fn set(&mut self, task_id: &str, subagent: ActiveSubagent) {
+    pub(super) fn set(&mut self, task_id: &str, mut subagent: ActiveSubagent) {
+        self.next_generation += 1;
+        subagent.generation = self.next_generation;
         match self.get_mut(task_id) {
             Some(existing) => *existing = subagent,
             None => self.by_task_id.push((task_id.to_owned(), subagent)),
         }
     }
 
-    /// The task ids of every known subagent, oldest first.
-    pub(super) fn task_ids(&self) -> Vec<String> {
-        self.by_task_id.iter().map(|(id, _)| id.clone()).collect()
+    /// Every known subagent by task id, oldest first.
+    pub(super) fn iter(&self) -> std::slice::Iter<'_, (String, ActiveSubagent)> {
+        self.by_task_id.iter()
+    }
+
+    pub(super) fn workflow_stop_requested_at(&self, task_id: &str) -> Option<i64> {
+        self.workflow_stops.get(task_id).copied()
+    }
+
+    /// The task whose launch, or a later message to it, was this tool use.
+    pub(super) fn task_id_of_tool_use(&self, tool_use_id: &str) -> Option<String> {
+        self.task_ids_by_tool_use_id.get(tool_use_id).cloned()
     }
 
     /// `isNestedSubagentTask`.
@@ -296,7 +342,7 @@ pub(super) fn subagent_thread_title(
 }
 
 /// `makeSubagentChildThread`.
-fn make_subagent_child_thread(
+pub(super) fn make_subagent_child_thread(
     parent_thread: &Value,
     child_thread_id: &str,
     parent_node_id: &str,
@@ -360,15 +406,15 @@ fn make_subagent_child_thread(
 }
 
 /// A message of a subagent's child thread (`emitSubagentConversationMessage`).
-struct SubagentMessage<'a> {
-    native_item_id: &'a str,
-    thread_id: &'a str,
-    sender_thread_id: Option<&'a str>,
-    root_node_id: &'a str,
-    role: &'static str,
-    text: &'a str,
-    workflow_script: Option<bool>,
-    ordinal: u64,
+pub(super) struct SubagentMessage<'a> {
+    pub(super) native_item_id: &'a str,
+    pub(super) thread_id: &'a str,
+    pub(super) sender_thread_id: Option<&'a str>,
+    pub(super) root_node_id: &'a str,
+    pub(super) role: &'static str,
+    pub(super) text: &'a str,
+    pub(super) workflow_script: Option<bool>,
+    pub(super) ordinal: u64,
 }
 
 /// What [`ClaudeSessionRuntime::update_subagent_node`] applies (`updateClaudeSubagentNode`'s
@@ -395,6 +441,8 @@ pub(super) struct SubagentUpdate {
     pub(super) native_run_id: Option<String>,
     /// The `task_notification` that confirmed the outcome (its uuid is remembered).
     pub(super) native_outcome: Option<Value>,
+    /// The process that ran it exited, which confirms the outcome as a native one would.
+    pub(super) process_exited: bool,
     /// `onlyIfRunningInRun`: `Some(run)` applies only while the task still runs in that run.
     pub(super) only_if_running_in_run: Option<Option<String>>,
 }
@@ -487,7 +535,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     }
 
     /// `emitSubagentConversationMessage`.
-    fn emit_subagent_message(&mut self, input: &SubagentMessage<'_>, now: &str) {
+    pub(super) fn emit_subagent_message(&mut self, input: &SubagentMessage<'_>, now: &str) {
         let message_id = derive_id(&[
             "message",
             "provider",
@@ -806,9 +854,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     known.root_node_id.clone()
                 }),
             child_thread_id: child_thread_id.clone(),
-            child_thread_created: existing
+            child_thread: existing
                 .as_ref()
-                .is_some_and(|known| known.child_thread_created),
+                .and_then(|known| known.child_thread.clone()),
             child_root_node_id: child_root_node_id.clone(),
             turn_item_id: existing
                 .as_ref()
@@ -857,6 +905,17 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     .as_ref()
                     .and_then(|known| known.last_assistant_message_id.clone())
             },
+            confirmed_outcome: None,
+            generation: 0,
+        };
+        subagent.confirmed_outcome = if input.native_outcome.is_some() || input.process_exited {
+            confirmed_outcome(&subagent.task)
+        } else if is_reopen {
+            None
+        } else {
+            existing
+                .as_ref()
+                .and_then(|known| known.confirmed_outcome.clone())
         };
         // Ingestion can terminalize after lookup; reopen only that generation to preserve newer
         // results.
@@ -894,7 +953,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             self.subagents.tool_calls = kept;
             for call in &open {
                 let (node, item) = build_tool_call_artifacts(
-                    context,
+                    Some(context),
                     call,
                     &ClaudeNativeToolOutput::None,
                     ending_status,
@@ -917,7 +976,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 .insert(tool_use_id.clone(), task_id.clone());
         }
 
-        if !subagent.child_thread_created {
+        if subagent.child_thread.is_none() {
             let parent_title = context
                 .app_thread
                 .get("title")
@@ -963,14 +1022,13 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 crate::adapter_event::ProviderAdapterV2Event::AppThreadCreated(
                     crate::adapter_event::AppThreadCreated {
                         driver: CLAUDE_PROVIDER.to_owned(),
-                        app_thread: child_thread,
+                        app_thread: child_thread.clone(),
                         create_only: existing.is_some().then_some(true),
                     },
                 ),
             );
-            subagent.child_thread_created = true;
             if let Some(registered) = self.subagents.get_mut(&task_id) {
-                registered.child_thread_created = true;
+                registered.child_thread = Some(child_thread);
             }
         }
 
@@ -1066,8 +1124,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 &now,
             );
         }
-        // TODO(#967): workflow members project as their own child threads
-        // (`projectClaudeWorkflowMembers`).
+        if subagent.workflow.is_some() {
+            self.project_workflow_members(&task_id);
+        }
         let mut item = Map::new();
         for (key, value) in [
             ("id", json!(subagent.turn_item_id)),
@@ -1132,8 +1191,14 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             subagent.task.get("result").cloned().unwrap_or(Value::Null),
         );
         self.emit_turn_item(Value::Object(item));
-        // TODO(#967): a confirmed outcome answers the stop that waits for it
-        // (`subagentStopOutcomes`).
+        if input.native_outcome.is_some()
+            && let Some(outcome) = &subagent.confirmed_outcome
+            && self.subagents.awaited_stops.contains(&task_id)
+        {
+            self.subagents
+                .confirmed_stops
+                .push((task_id.clone(), outcome.clone()));
+        }
 
         let result_already_shown = input.status == "completed"
             && input.result.as_ref().is_some_and(|result| {
@@ -1176,9 +1241,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     }
 
     /// The subagent half of `handleSdkMessageFrame`, after the root snapshot, notices and
-    /// retries: subagent model updates, frames held for an unknown subagent, `task_*` frames,
-    /// `Agent` launches and the results that settle them. Returns `true` when the frame was
-    /// held for its subagent (nothing else applies to it).
+    /// retries: subagent model updates, frames held for an unknown subagent, the background
+    /// roster, `task_*` frames, `Agent` launches and the results that settle them. Returns `true`
+    /// when nothing else applies to the frame.
     pub(super) fn apply_subagent_frame_start(
         &mut self,
         context: &mut TurnContext,
@@ -1198,7 +1263,11 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             let _dropped = self.subagents.hold_frame(&parent, message);
             return true;
         }
-        // TODO(#967): `background_tasks_changed` rosters (`applyBackgroundTaskRosterMessage`).
+        if is_claude_background_tasks_changed_message(message) {
+            let native_thread_id = self.live_native_thread();
+            self.apply_background_roster(&native_thread_id, message, Some(context));
+            return true;
+        }
         if message_type == Some("system") {
             match str_field(message, "subtype") {
                 Some("task_started") => self.apply_task_started(context, message),
@@ -1263,9 +1332,10 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     fn apply_task_started(&mut self, context: &mut TurnContext, message: &Value) {
         let task_id = str_field(message, "task_id").unwrap_or_default().to_owned();
         if is_claude_non_subagent_task(message) {
-            // TODO(#967): foreground `local_bash` tasks tail their output file, and the task
-            // joins the background roster (`applyBackgroundTaskRosterMessage`).
+            self.tail_task_output(context, message, &task_id);
             context.ignored_task_ids.insert(task_id);
+            let native_thread_id = self.live_native_thread();
+            self.apply_background_roster(&native_thread_id, message, Some(context));
             return;
         }
         let tool_use_id = str_field(message, "tool_use_id").map(str::to_owned);
@@ -1288,7 +1358,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         {
             self.subagents.backgrounded_task_ids.insert(task_id.clone());
         }
-        // TODO(#967): a resumed subagent recovers its launch (`recoverResumedClaudeSubagent`).
+        self.recover_resumed_subagent(
+            context,
+            &task_id,
+            tool_use_id.as_deref(),
+            str_field(message, "description"),
+        );
         let task_type = claude_task_type_from_sdk_message(message);
         let is_workflow = task_type.as_deref() == Some(CLAUDE_WORKFLOW_TASK_TYPE);
         let workflow_name = if is_workflow {
@@ -1302,7 +1377,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         self.update_subagent_node(
             context,
             SubagentUpdate {
-                task_id,
+                task_id: task_id.clone(),
                 native_task_type: task_type,
                 tool_use_id,
                 prompt: str_field(message, "prompt").map(str::to_owned),
@@ -1318,7 +1393,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 ..SubagentUpdate::default()
             },
         );
-        // TODO(#967): the wake buffer forgets this task's earlier start and outcome.
+        let native_thread_id = self.live_native_thread();
+        self.wakes.forget_earlier_task_frames(
+            &native_thread_id,
+            &task_id,
+            &["task_started", "task_notification"],
+        );
     }
 
     fn apply_task_progress(&mut self, context: &mut TurnContext, message: &Value) {
@@ -1327,8 +1407,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             .map(js_trim)
             .unwrap_or_default()
             .to_owned();
-        // TODO(#967): tasks of the background roster are not subagents
-        // (`hasPendingBackgroundTaskOnNativeThread`).
+        let is_background_task = self
+            .background
+            .has_task(&self.live_native_thread(), &task_id);
         let carries_workflow_snapshot = has_claude_workflow_snapshot(message);
         let is_workflow_coordinator = self
             .subagents
@@ -1336,6 +1417,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             .is_some_and(|subagent| subagent.workflow.is_some());
         if (carries_workflow_snapshot || (!progress.is_empty() && !is_workflow_coordinator))
             && !context.ignored_task_ids.contains(&task_id)
+            && !is_background_task
         {
             self.update_subagent_node(
                 context,
@@ -1353,12 +1435,43 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
 
     fn apply_task_notification(&mut self, context: &mut TurnContext, message: &Value) {
         let task_id = str_field(message, "task_id").unwrap_or_default().to_owned();
-        // TODO(#967): an outcome whose start is still in the wake buffer waits behind it, and
-        // backgrounded tasks report to the wake (`recordWakeReport`); opaque background tasks
-        // (`isKnownOpaqueBackgroundTaskOnNativeThread`) and the roster are not ported yet.
-        self.subagents.backgrounded_task_ids.remove(&task_id);
+        let native_thread_id = self.live_native_thread();
         let applied = str_field(message, "uuid")
             .is_some_and(|uuid| self.subagents.applied_outcomes.contains(uuid));
+        if self.subagents.get(&task_id).is_none() {
+            self.wakes
+                .hold_outcome_behind_start(&native_thread_id, message);
+        } else if !applied {
+            self.wakes.forget_earlier_task_frames(
+                &native_thread_id,
+                &task_id,
+                &["task_started", "task_progress"],
+            );
+        }
+        let was_background_task = self
+            .background
+            .is_known_opaque_task(&native_thread_id, &task_id);
+        let was_backgrounded_subagent = self.subagents.backgrounded_task_ids.remove(&task_id);
+        if !context.continuation {
+            let report = if was_background_task {
+                Some(
+                    self.background
+                        .opaque_task_report(&native_thread_id, message),
+                )
+            } else {
+                was_backgrounded_subagent.then(|| self.subagent_wake_report(message, None))
+            };
+            if let Some(report) = report {
+                self.background
+                    .record_wake_report(&native_thread_id, &task_id, report);
+            }
+        }
+        self.apply_background_roster(&native_thread_id, message, Some(context));
+        if was_background_task {
+            self.background
+                .clear_replay_tombstone(&native_thread_id, &task_id);
+            return;
+        }
         if !context.ignored_task_ids.contains(&task_id) && !applied {
             self.update_subagent_node(
                 context,
@@ -1526,27 +1639,48 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             subagent.next_child_item_ordinal += 1;
             let ordinal = subagent.next_child_item_ordinal;
             let native_item_id = format!("{uuid}:thinking:{index}");
-            let item = json!({
-                "id": derive_id(&["turn-item", "provider", CLAUDE_PROVIDER, "native-item", &native_item_id]),
-                "threadId": subagent.child_thread_id,
-                "runId": null,
-                "nodeId": subagent.child_root_node_id,
-                "providerThreadId": null,
-                "providerTurnId": null,
-                "nativeItemRef": native_ref(&native_item_id, "strong"),
-                "parentItemId": null,
-                "ordinal": ordinal,
-                "type": "reasoning",
-                "title": "Thinking",
-                "text": text,
-                "streaming": false,
-                "status": "completed",
-                "startedAt": at,
-                "completedAt": at,
-                "updatedAt": at,
-            });
-            self.emit_turn_item(item);
+            let thread_id = subagent.child_thread_id.clone();
+            let root_node_id = subagent.child_root_node_id.clone();
+            self.emit_subagent_reasoning(
+                &thread_id,
+                &root_node_id,
+                &native_item_id,
+                text,
+                ordinal,
+                &at,
+            );
         }
+    }
+
+    /// A completed thinking item of a subagent's child thread.
+    pub(super) fn emit_subagent_reasoning(
+        &mut self,
+        thread_id: &str,
+        root_node_id: &str,
+        native_item_id: &str,
+        text: &str,
+        ordinal: u64,
+        at: &str,
+    ) {
+        self.emit_turn_item(json!({
+            "id": derive_id(&["turn-item", "provider", CLAUDE_PROVIDER, "native-item", native_item_id]),
+            "threadId": thread_id,
+            "runId": null,
+            "nodeId": root_node_id,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": native_ref(native_item_id, "strong"),
+            "parentItemId": null,
+            "ordinal": ordinal,
+            "type": "reasoning",
+            "title": "Thinking",
+            "text": text,
+            "streaming": false,
+            "status": "completed",
+            "startedAt": at,
+            "completedAt": at,
+            "updatedAt": at,
+        }));
     }
 
     /// `startSubagentToolCall`: a call a subagent made, in its child thread.
@@ -1569,7 +1703,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         };
         self.subagents.tool_calls.push(call.clone());
         let (node, item) = build_tool_call_artifacts(
-            context,
+            Some(context),
             &call,
             &ClaudeNativeToolOutput::None,
             "running",
@@ -1643,38 +1777,60 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             .filter(|(_, subagent)| {
                 subagent.status() == "running"
                     && (completed || (live && subagent.run_id() != Some(context.run_id.as_str())))
+                    && !self.is_from_earlier_process(subagent)
             })
             .map(|(_, subagent)| subagent.child_thread_id.clone())
             .collect()
     }
 
     /// `endSubagentsOfClosedQuery`: subagents still running when their process exited end with
-    /// it, cancelled when it was stopped and failed otherwise.
+    /// it, with the outcome the wake buffer still holds, else cancelled when the process was
+    /// stopped and failed otherwise.
     pub(super) fn end_subagents_of_closed_query(
         &mut self,
         context: &mut TurnContext,
-        task_ids: &[String],
+        subagents: &[ClosingSubagent],
         interrupted: bool,
     ) {
-        for task_id in task_ids {
-            let Some(subagent) = self.subagents.get(task_id) else {
-                continue;
-            };
-            if subagent.status() != "running" {
-                continue;
-            }
-            let run = subagent.run_id().map(str::to_owned);
-            // TODO(#967): an outcome the wake buffer still holds settles it instead.
+        for closing in subagents {
+            let outcome = closing.outcome.as_ref();
             self.update_subagent_node(
                 context,
                 SubagentUpdate {
-                    task_id: task_id.clone(),
-                    status: if interrupted { "cancelled" } else { "failed" },
-                    only_if_running_in_run: Some(run),
+                    task_id: closing.task_id.clone(),
+                    status: match outcome {
+                        Some(outcome) => claude_task_outcome(str_field(outcome, "status")),
+                        None if interrupted => "cancelled",
+                        None => "failed",
+                    },
+                    result: outcome
+                        .and_then(|outcome| str_field(outcome, "summary"))
+                        .map(str::to_owned),
+                    workflow_frame: outcome.cloned(),
+                    process_exited: true,
+                    only_if_running_in_run: Some(closing.run_id.clone()),
                     ..SubagentUpdate::default()
                 },
             );
         }
+    }
+
+    /// The running subagents a closed query ran, and what the wake buffer holds of their
+    /// outcomes. Settling the query's turn can clear that buffer, so this is read before.
+    pub(super) fn closing_subagents(
+        &self,
+        native_thread_id: &str,
+        ran_here: impl Fn(&ActiveSubagent) -> bool,
+    ) -> Vec<ClosingSubagent> {
+        self.subagents
+            .iter()
+            .filter(|(_, subagent)| subagent.status() == "running" && ran_here(subagent))
+            .map(|(task_id, subagent)| ClosingSubagent {
+                task_id: task_id.clone(),
+                run_id: subagent.run_id().map(str::to_owned),
+                outcome: self.wakes.latest_task_outcome(native_thread_id, task_id),
+            })
+            .collect()
     }
 
     /// `endSubagentCallsOfClosedQuery`: calls subagents left open when the process exited.
@@ -1689,7 +1845,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let completed_at = self.now();
         for call in std::mem::take(&mut self.subagents.tool_calls) {
             let (node, item) = build_tool_call_artifacts(
-                context,
+                Some(context),
                 &call,
                 &ClaudeNativeToolOutput::None,
                 status,
@@ -1702,8 +1858,31 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     }
 }
 
+/// A subagent whose process exited.
+pub(super) struct ClosingSubagent {
+    task_id: String,
+    run_id: Option<String>,
+    /// The `task_notification` still waiting in the wake buffer.
+    outcome: Option<Value>,
+}
+
+/// `confirmedSubagentOutcome`.
+fn confirmed_outcome(task: &Map<String, Value>) -> Option<ClaudeSubagentOutcome> {
+    let text = |key: &str| task.get(key).and_then(Value::as_str);
+    Some(ClaudeSubagentOutcome {
+        status: match text("status")? {
+            "completed" => "completed",
+            "failed" => "failed",
+            "cancelled" => "cancelled",
+            _ => return None,
+        },
+        completed_at: text("completedAt")?.to_owned(),
+        result: text("result").map(str::to_owned),
+    })
+}
+
 /// `withWorkflowMemberThreadIds`.
-fn with_workflow_member_thread_ids(
+pub(super) fn with_workflow_member_thread_ids(
     mut workflow: SubagentWorkflow,
     coordinator_child_thread_id: &str,
 ) -> SubagentWorkflow {
@@ -1754,7 +1933,6 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             }) {
             true
         } else {
-            // TODO(#967): a subagent whose start the wake buffer still holds waits for the wake.
             let parent = parent_tool_use_id_from_sdk_message(message);
             let task_id = if str_field(message, "type") == Some("system")
                 && str_field(message, "subtype") == Some("task_progress")
@@ -1766,13 +1944,39 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     .and_then(|parent| self.subagents.task_ids_by_tool_use_id.get(parent))
                     .cloned()
             };
-            match task_id {
-                None => parent.is_some(),
-                Some(task_id) => self
-                    .subagents
-                    .get(&task_id)
-                    .is_some_and(|subagent| subagent.status() == "running"),
+            let assistant_results = claude_tool_result_blocks_from_assistant_message(message);
+            let returned: HashSet<&str> = assistant_results
+                .iter()
+                .chain(&user_results)
+                .filter_map(|result| str_field(result, "tool_use_id"))
+                .collect();
+            // A subagent whose start the wake buffer still holds waits for the wake.
+            let mut waits_for_wake = false;
+            let mut unnamed_start = false;
+            for start in self.wakes.messages(native_thread_id).filter(|entry| {
+                str_field(entry, "type") == Some("system")
+                    && str_field(entry, "subtype") == Some("task_started")
+                    && !is_claude_non_subagent_task(entry)
+            }) {
+                let launch = str_field(start, "tool_use_id");
+                unnamed_start |= launch.is_none();
+                waits_for_wake |= (task_id.is_some()
+                    && str_field(start, "task_id") == task_id.as_deref())
+                    || launch.is_some_and(|launch| {
+                        parent.as_deref() == Some(launch) || returned.contains(launch)
+                    });
             }
+            !waits_for_wake
+                && match task_id {
+                    None => parent.is_some(),
+                    Some(task_id) => {
+                        (returned.is_empty() || !unnamed_start)
+                            && self
+                                .subagents
+                                .get(&task_id)
+                                .is_some_and(|subagent| subagent.status() == "running")
+                    }
+                }
         };
         if !belongs {
             return None;
@@ -1796,22 +2000,25 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         if crate::claude_background_tasks::is_claude_local_command_echo(message) {
             return;
         }
-        // TODO(#967): workflow progress without a turn (`applyWorkflowProgressWithoutTurn`) and
-        // the background roster.
-        // Buffer wake evidence before clearing the task from the roster.
-        self.buffer_wake_message(native_thread_id, message);
+        self.apply_workflow_progress_without_turn(message);
         if str_field(message, "type") != Some("system")
             || str_field(message, "subtype") != Some("task_notification")
         {
+            self.apply_background_roster(native_thread_id, message, None);
+            self.buffer_wake_message(native_thread_id, message);
             return;
         }
+        // Buffer wake evidence before clearing the task from the roster.
+        self.buffer_wake_message(native_thread_id, message);
+        self.apply_background_roster(native_thread_id, message, None);
         let task_id = str_field(message, "task_id").unwrap_or_default().to_owned();
         let Some(registered) = self.subagents.get(&task_id) else {
             return;
         };
-        // TODO(#967): a stop waiting for this outcome (`subagentStopOutcomes`) and a start the
-        // wake buffer still holds decide whether it applies.
-        if registered.workflow.is_some() {
+        if !self.subagents.awaited_stops.contains(&task_id)
+            && (registered.workflow.is_some()
+                || self.wakes.holds_task_start(native_thread_id, &task_id))
+        {
             return;
         }
         let run = registered.run_id().map(str::to_owned);
@@ -1822,6 +2029,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         else {
             return;
         };
+        self.wakes
+            .forget_task_frames_before_outcome(native_thread_id, &task_id, message);
         self.update_subagent_node(
             &mut context,
             SubagentUpdate {
@@ -1856,7 +2065,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             .map(|(task_id, _)| task_id.clone())
             .collect();
         for task_id in running {
-            // TODO(#967): the stop request itself (`liveQuery.query.stopTask(taskId)`).
+            if self.query.as_ref().is_some_and(|query| !query.stopping) {
+                self.subagents.stop_requests.push(task_id.clone());
+            }
             self.update_subagent_node(
                 context,
                 SubagentUpdate {
@@ -1868,4 +2079,458 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             );
         }
     }
+}
+
+/// An output file the caller follows, emitting what it gains as the command item's output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaudeTaskOutputTail {
+    /// The command's tool call.
+    pub native_item_id: String,
+    pub item_id: String,
+    pub thread_id: String,
+    pub session_id: String,
+    pub task_id: String,
+}
+
+/// What a caller looks up in the CLI's storage before the frames that need it are handled.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClaudeSubagentLookups {
+    /// Resumed subagents whose launch call is unknown (`subagentLaunchToolUseId`).
+    pub launches: Vec<String>,
+    /// Finished subagents whose model no frame named (`subagentModel`).
+    pub models: Vec<String>,
+}
+
+impl ClaudeSubagentLookups {
+    pub fn is_empty(&self) -> bool {
+        self.launches.is_empty() && self.models.is_empty()
+    }
+}
+
+impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
+    /// Asks for the output file of a foreground `local_bash` task to be followed: its command item
+    /// shows what the CLI reports only once the command ends.
+    fn tail_task_output(&mut self, context: &TurnContext, message: &Value, task_id: &str) {
+        // Older Claude Code builds omit `is_backgrounded` on foreground calls.
+        if str_field(message, "task_type") != Some("local_bash")
+            || message.get("is_backgrounded") == Some(&Value::Bool(true))
+        {
+            return;
+        }
+        let Some(call) = str_field(message, "tool_use_id")
+            .and_then(|id| self.find_tool_call(context, id))
+            .filter(|call| call.classification.item_type == ClaudeToolItemType::CommandExecution)
+        else {
+            return;
+        };
+        self.output_tails.push(ClaudeTaskOutputTail {
+            item_id: derive_id(&[
+                "turn-item",
+                "provider",
+                CLAUDE_PROVIDER,
+                "native-item",
+                &call.native_item_id,
+            ]),
+            native_item_id: call.native_item_id,
+            thread_id: call.thread_id,
+            session_id: str_field(message, "session_id")
+                .unwrap_or_default()
+                .to_owned(),
+            task_id: task_id.to_owned(),
+        });
+    }
+
+    /// The task output files to follow since the last call.
+    pub fn take_output_tails(&mut self) -> Vec<ClaudeTaskOutputTail> {
+        std::mem::take(&mut self.output_tails)
+    }
+
+    /// The open tool calls `message` ends. The caller reads their output files a last time before
+    /// it hands the message over.
+    pub fn tool_calls_ended_by(&self, message: &Value) -> Vec<String> {
+        if str_field(message, "type") != Some("result") {
+            return claude_tool_result_blocks_from_assistant_message(message)
+                .iter()
+                .chain(&claude_tool_result_blocks_from_user_message(message))
+                .filter_map(|result| str_field(result, "tool_use_id"))
+                .map(str::to_owned)
+                .collect();
+        }
+        let Some(context) = &self.active else {
+            return Vec::new();
+        };
+        let running = self.running_child_thread_ids(context, true);
+        context
+            .tool_calls
+            .iter()
+            .chain(
+                self.subagents
+                    .tool_calls
+                    .iter()
+                    .filter(|call| !running.contains(&call.thread_id)),
+            )
+            .map(|call| call.native_item_id.clone())
+            .collect()
+    }
+
+    /// The live query's native thread; frames are only handled while there is one.
+    fn live_native_thread(&self) -> String {
+        self.query
+            .as_ref()
+            .map(|query| query.native_thread_id.clone())
+            .unwrap_or_default()
+    }
+
+    /// `subagentsFromEarlierProcesses.has(subagent)`.
+    pub(super) fn is_from_earlier_process(&self, subagent: &ActiveSubagent) -> bool {
+        self.query
+            .as_ref()
+            .is_some_and(|query| query.earlier_subagents.contains(&subagent.generation))
+    }
+
+    /// The running subagents the root turn waits for, by task and the tool call that runs them. A
+    /// steer moves them to the background, or Claude reads it only after they end
+    /// (`backgroundForegroundSubagents`).
+    pub fn foreground_subagents(&self) -> Vec<(String, String)> {
+        self.subagents
+            .iter()
+            .filter(|(task_id, subagent)| {
+                subagent.status() == "running"
+                    && subagent.task.get("parentNodeId").and_then(Value::as_str)
+                        == Some(subagent.root_node_id.as_str())
+                    && !self.is_from_earlier_process(subagent)
+                    && !self.subagents.is_nested(task_id)
+            })
+            .filter_map(|(task_id, subagent)| {
+                Some((task_id.clone(), subagent.run_tool_use_id.clone()?))
+            })
+            .collect()
+    }
+
+    /// Claude moved this tool call's subagent to the background.
+    pub fn subagent_moved_to_background(&mut self, task_id: &str, tool_use_id: &str) {
+        if self.subagents.get(task_id).is_some_and(|subagent| {
+            subagent.status() == "running"
+                && subagent.run_tool_use_id.as_deref() == Some(tool_use_id)
+        }) {
+            self.subagents
+                .backgrounded_task_ids
+                .insert(task_id.to_owned());
+        }
+    }
+
+    /// The lookups `frames` need: with a continuation turn, the frames it replays.
+    pub fn subagent_lookups<'a>(
+        &'a self,
+        frames: impl Iterator<Item = &'a Value>,
+    ) -> ClaudeSubagentLookups {
+        let mut lookups = ClaudeSubagentLookups::default();
+        let mut started_calls: HashSet<String> = HashSet::new();
+        let mut settles = false;
+        for frame in frames {
+            started_calls.extend(
+                claude_tool_use_blocks_from_assistant_message(frame)
+                    .iter()
+                    .filter_map(|tool_use| str_field(tool_use, "id"))
+                    .map(str::to_owned),
+            );
+            settles |= str_field(frame, "type") == Some("result");
+            if str_field(frame, "type") != Some("system")
+                || str_field(frame, "subtype") != Some("task_started")
+                || is_claude_non_subagent_task(frame)
+            {
+                continue;
+            }
+            // Resume frames reference the launch call, but `task_started` names `SendMessage`.
+            let (Some(task_id), Some(tool_use_id)) =
+                (str_field(frame, "task_id"), str_field(frame, "tool_use_id"))
+            else {
+                continue;
+            };
+            let call_is_known = started_calls.contains(tool_use_id)
+                || self.subagents.find_tool_call(tool_use_id).is_some()
+                || self
+                    .active
+                    .as_ref()
+                    .is_some_and(|context| context.tool_call(tool_use_id).is_some());
+            if call_is_known && self.subagents.get(task_id).is_none() {
+                lookups.launches.push(task_id.to_owned());
+            }
+        }
+        if settles {
+            lookups.models = self
+                .subagents
+                .iter()
+                .filter(|(task_id, subagent)| {
+                    subagent.model().is_none()
+                        && (subagent.status() != "running"
+                            || self.query.as_ref().is_some_and(|query| {
+                                self.wakes
+                                    .holds_task_outcome(&query.native_thread_id, task_id)
+                            }))
+                        && self
+                            .active
+                            .as_ref()
+                            .is_none_or(|context| context.subagent_task_ids.contains(task_id))
+                })
+                .map(|(task_id, _)| task_id.clone())
+                .collect();
+        }
+        lookups
+    }
+
+    /// [`Self::subagent_lookups`] for the frames a continuation turn of this native thread
+    /// replays.
+    pub fn buffered_subagent_lookups(&self, native_thread_id: &str) -> ClaudeSubagentLookups {
+        self.subagent_lookups(self.wakes.messages(native_thread_id))
+    }
+
+    /// The folder and app thread the lookups of the frame handled next are made for.
+    pub fn lookup_context(&self) -> Option<(Option<String>, String)> {
+        self.active
+            .as_ref()
+            .map(|context| (context.cwd.clone(), context.thread_id.clone()))
+    }
+
+    /// Records a lookup's answer for the frames handled next.
+    pub fn provide_subagent_launch(&mut self, task_id: &str, tool_use_id: String) {
+        self.subagents
+            .looked_up_launches
+            .insert(task_id.to_owned(), tool_use_id);
+    }
+
+    /// Records a lookup's answer for the frames handled next.
+    pub fn provide_subagent_model(&mut self, task_id: &str, model: String) {
+        self.subagents
+            .looked_up_models
+            .insert(task_id.to_owned(), model);
+    }
+
+    /// `transcriptModel`: a `context: fork` skill, or a foreground subagent whose replies were
+    /// never streamed, leaves no model on any frame; only its transcript records it.
+    pub(super) fn apply_transcript_models(&mut self, context: &mut TurnContext) {
+        for task_id in context.subagent_task_ids.clone() {
+            let Some(model) = self.subagents.looked_up_models.remove(&task_id) else {
+                continue;
+            };
+            let Some(status) = self
+                .subagents
+                .get(&task_id)
+                .filter(|subagent| subagent.model().is_none())
+                .map(|subagent| match subagent.status() {
+                    "completed" => "completed",
+                    "failed" => "failed",
+                    "cancelled" => "cancelled",
+                    _ => "running",
+                })
+                .filter(|status| *status != "running")
+            else {
+                continue;
+            };
+            if model == CLAUDE_SYNTHETIC_MODEL {
+                continue;
+            }
+            let model = self.host.model_slug(&model);
+            self.update_subagent_node(
+                context,
+                SubagentUpdate {
+                    task_id,
+                    model: Some(model),
+                    status,
+                    ..SubagentUpdate::default()
+                },
+            );
+        }
+    }
+
+    /// `recoverResumedClaudeSubagent`: the record of a subagent an earlier session ran, settled,
+    /// so the start that resumes it reopens it under its launch call.
+    fn recover_resumed_subagent(
+        &mut self,
+        context: &mut TurnContext,
+        task_id: &str,
+        tool_use_id: Option<&str>,
+        title: Option<&str>,
+    ) {
+        let Some(launch) = self.subagents.looked_up_launches.remove(task_id) else {
+            return;
+        };
+        let Some(tool_use_id) = tool_use_id else {
+            return;
+        };
+        if self.find_tool_call(context, tool_use_id).is_none()
+            || self.subagents.get(task_id).is_some()
+            || launch == tool_use_id
+        {
+            return;
+        }
+        let ids = claude_subagent_ids(context, task_id);
+        let now = iso(self.now());
+        let mut task = Map::new();
+        for (key, value) in [
+            ("id", json!(ids.node_id)),
+            ("threadId", json!(context.thread_id)),
+            ("runId", json!(context.run_id)),
+            ("parentNodeId", json!(context.root_node_id)),
+            ("origin", json!("provider_native")),
+            ("createdBy", json!("agent")),
+            ("driver", json!(CLAUDE_PROVIDER)),
+            (
+                "providerInstanceId",
+                context
+                    .model_selection
+                    .get("instanceId")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            ),
+            ("providerThreadId", Value::Null),
+            ("childThreadId", json!(ids.child_thread_id)),
+            ("nativeTaskRef", native_ref(task_id, "strong")),
+            ("prompt", json!("")),
+            ("title", json!(title)),
+            ("model", Value::Null),
+            ("result", Value::Null),
+            ("status", json!("completed")),
+            ("startedAt", json!(now)),
+            ("completedAt", json!(now)),
+            ("updatedAt", json!(now)),
+        ] {
+            task.insert(key.to_owned(), value);
+        }
+        let subagent = ActiveSubagent {
+            task,
+            workflow: None,
+            native_task_type: None,
+            root_node_id: context.root_node_id.clone(),
+            child_thread_id: ids.child_thread_id,
+            child_thread: None,
+            child_root_node_id: ids.child_root_node_id,
+            turn_item_id: ids.turn_item_id,
+            turn_item_ordinal: context.resolve_item_ordinal(&format!("task:{task_id}:subagent")),
+            provider_turn_id: context.provider_turn_id.clone(),
+            run_tool_use_id: Some(launch.clone()),
+            effort: None,
+            next_child_item_ordinal: 100,
+            result_native_item_id: format!("task:{task_id}:result"),
+            result_item_ordinal: None,
+            last_assistant_text: None,
+            last_assistant_message_id: None,
+            confirmed_outcome: None,
+            generation: 0,
+        };
+        self.subagents.set(task_id, subagent);
+        self.subagents
+            .task_ids_by_tool_use_id
+            .insert(launch, task_id.to_owned());
+    }
+
+    /// The workflow tasks the caller asks the CLI to stop, without waiting for an answer.
+    pub fn take_stop_requests(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.subagents.stop_requests)
+    }
+
+    /// The first half of `stopTask`: whether the live query runs this workflow of the app thread.
+    /// The caller sends the stop request, and takes the mark back when that fails.
+    pub fn begin_workflow_stop(
+        &mut self,
+        native_thread_id: Option<&str>,
+        app_thread_id: Option<&str>,
+        task_id: &str,
+    ) -> bool {
+        let live = self.query.as_ref().is_some_and(|query| {
+            !query.stopping && Some(query.native_thread_id.as_str()) == native_thread_id
+        });
+        let runs = live
+            && self.subagents.get(task_id).is_some_and(|subagent| {
+                subagent.task.get("threadId").and_then(Value::as_str) == app_thread_id
+                    && subagent.workflow.is_some()
+                    && subagent.status() == "running"
+                    && !self.is_from_earlier_process(subagent)
+            });
+        if runs {
+            let now = self.now();
+            self.subagents
+                .workflow_stops
+                .insert(task_id.to_owned(), now);
+        }
+        runs
+    }
+
+    pub fn forget_workflow_stop(&mut self, task_id: &str) {
+        self.subagents.workflow_stops.remove(task_id);
+    }
+
+    /// The first half of `stopSubagent`. The caller of [`ClaudeSubagentStop::Requested`] sends
+    /// the stop request and waits for [`Self::take_confirmed_stops`] to name the task, then calls
+    /// [`Self::end_subagent_stop`].
+    pub fn begin_subagent_stop(
+        &mut self,
+        native_thread_id: Option<&str>,
+        app_thread_id: Option<&str>,
+        task_id: &str,
+        requested_at_ms: Option<i64>,
+    ) -> ClaudeSubagentStop {
+        let Some(subagent) = self.subagents.get(task_id).filter(|subagent| {
+            subagent.task.get("threadId").and_then(Value::as_str) == app_thread_id
+        }) else {
+            return ClaudeSubagentStop::UnknownTask;
+        };
+        let started_at = subagent.started_at().map(str::to_owned);
+        if let (Some(requested_at), Some(started_at)) = (
+            requested_at_ms,
+            started_at
+                .as_deref()
+                .and_then(ortres_shared::date_parse::date_parse),
+        ) && started_at > requested_at
+        {
+            return ClaudeSubagentStop::Restarted;
+        }
+        if let Some(outcome) = &subagent.confirmed_outcome {
+            return ClaudeSubagentStop::Confirmed(outcome.clone());
+        }
+        let owned = self
+            .query
+            .as_ref()
+            .is_some_and(|query| Some(query.native_thread_id.as_str()) == native_thread_id)
+            && !self.is_from_earlier_process(subagent);
+        if !owned {
+            return ClaudeSubagentStop::NoOwningQuery;
+        }
+        self.subagents.awaited_stops.insert(task_id.to_owned());
+        ClaudeSubagentStop::Requested { started_at }
+    }
+
+    /// The outcomes that answered an awaited stop since the last call.
+    pub fn take_confirmed_stops(&mut self) -> Vec<(String, ClaudeSubagentOutcome)> {
+        std::mem::take(&mut self.subagents.confirmed_stops)
+    }
+
+    /// No stop of the task is awaited any more.
+    pub fn end_subagent_stop(&mut self, task_id: &str) {
+        self.subagents.awaited_stops.remove(task_id);
+    }
+
+    /// When the task's current run started, to tell whether an outcome is still its latest.
+    pub fn subagent_started_at(&self, task_id: &str) -> Option<String> {
+        self.subagents
+            .get(task_id)
+            .and_then(ActiveSubagent::started_at)
+            .map(str::to_owned)
+    }
+}
+
+/// What [`ClaudeSessionRuntime::begin_subagent_stop`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClaudeSubagentStop {
+    /// No task of that id belongs to the app thread.
+    UnknownTask,
+    /// The task started again after the stop was asked for.
+    Restarted,
+    /// The task already ended.
+    Confirmed(ClaudeSubagentOutcome),
+    /// No live process of the thread runs the task.
+    NoOwningQuery,
+    Requested {
+        started_at: Option<String>,
+    },
 }

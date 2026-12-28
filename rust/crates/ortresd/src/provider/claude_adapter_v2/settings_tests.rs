@@ -632,3 +632,62 @@ fn a_resumed_history_ends_before_its_interruption() {
         assert_eq!(history.ends_on_failed_request, ends_on_failed_request);
     }
 }
+
+/// The tools a toolkit file annotates `Tool.Readonly, true`, with a name constant kept as it is.
+fn read_only_tools(source: &'static str) -> Vec<&'static str> {
+    let mut tools = Vec::new();
+    for tool in source.split("Tool.make(").skip(1) {
+        let name = tool.split(',').next().unwrap().trim().trim_matches('"');
+        let annotated: Vec<&str> = tool
+            .split(".annotate(Tool.Readonly, ")
+            .skip(1)
+            .map(|rest| rest.split(')').next().unwrap())
+            .collect();
+        if annotated == ["true"] {
+            tools.push(name);
+        }
+    }
+    tools
+}
+
+// 829 "matches the read-only allowlist to the orchestrator toolkit annotations"
+#[test]
+fn pre_approves_only_tools_annotated_read_only() {
+    macro_rules! toolkit {
+        ($name:literal) => {
+            include_str!(concat!(
+                "../../../../../../apps/server/src/mcp/toolkits/",
+                $name,
+                "/tools.ts"
+            ))
+        };
+    }
+    let mut annotated: Vec<String> = [
+        toolkit!("orchestrator"),
+        toolkit!("thread"),
+        toolkit!("worktree"),
+        toolkit!("project"),
+        toolkit!("environment"),
+        toolkit!("theme"),
+        toolkit!("previewControls"),
+        toolkit!("html"),
+        toolkit!("message"),
+    ]
+    .into_iter()
+    .flat_map(read_only_tools)
+    .map(|tool| match tool {
+        "HTML_RENDER_TOOL_NAME" => "html_render",
+        "SEND_TO_USER_TOOL_NAME" => "send_to_user",
+        tool => tool,
+    })
+    .map(|tool| format!("mcp__t3-code__{tool}"))
+    .collect();
+    // `ClaudeAdapterV2.ts` does not pre-approve this one either, so it asks.
+    let asks = "mcp__t3-code__t3_agent_profiles";
+    assert!(annotated.iter().any(|tool| tool == asks));
+    annotated.retain(|tool| tool != asks);
+    annotated.sort();
+    let mut allowed = CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS.to_vec();
+    allowed.sort_unstable();
+    assert_eq!(allowed, annotated);
+}

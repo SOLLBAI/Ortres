@@ -19,6 +19,13 @@ pub type ClaudeAppContext = Vec<(String, String)>;
 
 const CLAUDE_ATTACHMENT_MAX_BYTES: u64 = 28 * 1024 * 1024;
 const CLAUDE_ATTACHMENT_MAX_PAGES: u64 = 100;
+/// `CLAUDE_GOAL_DEFERRING_TASK_TYPES`.
+const GOAL_DEFERRING_TASK_TYPES: [&str; 4] = [
+    "local_agent",
+    "remote_agent",
+    "in_process_teammate",
+    "local_workflow",
+];
 
 impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     /// The head of `startTurn`, before anything suspends: refuses a second active turn, then
@@ -43,8 +50,28 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 reason: Some("previous_turn_active"),
             });
         }
-        // TODO(#967): owed wake tasks join the remembered thread's pending background tasks.
-        self.remember_provider_thread(provider_thread);
+        // A queued turn's snapshot can predate another task's exit.
+        let owed = self.owed_wake_tasks(&native_thread_id);
+        if owed.is_empty() {
+            self.remember_provider_thread(provider_thread);
+        } else {
+            let mut provider_thread = provider_thread.clone();
+            let mut tasks = provider_thread
+                .get("pendingBackgroundTasks")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            for task in owed {
+                if !tasks
+                    .iter()
+                    .any(|known| known.get("taskId") == task.get("taskId"))
+                {
+                    tasks.push(task);
+                }
+            }
+            provider_thread["pendingBackgroundTasks"] = Value::Array(tasks);
+            self.remember_provider_thread(&provider_thread);
+        }
         if !self.goals.contains_key(&native_thread_id) {
             let goal = provider_thread
                 .get("goal")
@@ -199,29 +226,67 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         self.cleared_native_sessions.remove(native_thread_id);
     }
 
-    /// Whether work the live process started is still running.
-    // TODO(#967): the background-task roster and scheduled wakeups count too.
+    /// `liveProcessRunsBackgroundWork`: whether work the live process started is still running.
     pub fn runs_background_work(&self) -> bool {
+        self.live_process_runs_work(false)
+    }
+
+    /// Whether running work keeps the native thread's goal open past its check.
+    pub(super) fn background_work_defers_goal(&self, native_thread_id: &str) -> bool {
+        !self.background.roster(native_thread_id).is_empty()
+            || (self.live_native_thread_id() == Some(native_thread_id)
+                && self.live_process_runs_work(true))
+    }
+
+    /// `for_goal_check` counts only the tasks for which Claude Code defers its own goal check.
+    fn live_process_runs_work(&self, for_goal_check: bool) -> bool {
         let Some(query) = &self.query else {
             return false;
         };
-        self.subagents.task_ids().iter().any(|task_id| {
-            self.subagents
-                .get(task_id)
-                .is_some_and(|subagent| subagent.status() == "running")
-                && !self
-                    .wakes
-                    .holds_task_outcome(&query.native_thread_id, task_id)
-        })
+        !self.background.roster(&query.native_thread_id).is_empty()
+            || self.subagents.iter().any(|(task_id, subagent)| {
+                subagent.status() == "running"
+                    && !self.is_from_earlier_process(subagent)
+                    && (!for_goal_check
+                        || subagent
+                            .native_task_type
+                            .as_deref()
+                            .is_none_or(|kind| GOAL_DEFERRING_TASK_TYPES.contains(&kind)))
+                    && !self
+                        .wakes
+                        .holds_task_outcome(&query.native_thread_id, task_id)
+            })
     }
 
-    /// `hasPendingBackgroundWork`: running subagents, or output no turn has taken yet.
+    /// Whether Claude scheduled a wakeup of the native thread that has not fired.
+    pub fn has_scheduled_wakeup(&self, native_thread_id: &str) -> bool {
+        self.background.has_scheduled_wakeup(native_thread_id)
+    }
+
+    /// `hasPendingBackgroundWork`: scheduled wakeups, background tasks, running subagents, or
+    /// output no turn has taken yet.
     pub fn has_pending_background_work(&self) -> bool {
-        self.subagents.task_ids().iter().any(|task_id| {
-            self.subagents
-                .get(task_id)
-                .is_some_and(|subagent| subagent.status() == "running")
-        }) || self.wakes.holds_turn_output()
+        // A wakeup can be up to an hour out, past the idle timeout, and dies with the process.
+        self.background.has_any_scheduled_wakeup()
+            || self.background.has_any_roster()
+            || self
+                .subagents
+                .iter()
+                .any(|(_, subagent)| subagent.status() == "running")
+            || self.wakes.holds_turn_output()
+    }
+
+    /// `hasPendingBackgroundWorkForThread`.
+    pub fn has_pending_background_work_for_thread(
+        &self,
+        native_thread_id: &str,
+        include_subagents: bool,
+    ) -> bool {
+        (include_subagents
+            && self.live_native_thread_id() == Some(native_thread_id)
+            && !self.is_query_stopping()
+            && self.runs_background_work())
+            || !self.background.roster(native_thread_id).is_empty()
     }
 
     /// The active turn's model selection and folder.

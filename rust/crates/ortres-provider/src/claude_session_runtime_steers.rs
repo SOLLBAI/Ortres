@@ -109,8 +109,6 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let message = input.get("message").unwrap_or(&Value::Null);
         let message_id = required_str(message, "messageId")?;
         let text = str_field(message, "text").unwrap_or_default().to_owned();
-        // TODO(#967): moving foreground subagents to the background before the steer
-        // (`backgroundForegroundSubagents`).
         let Some(mut context) = self.active.take() else {
             return Err(protocol(format!(
                 "Claude provider turn {provider_turn_id} is not the active turn."

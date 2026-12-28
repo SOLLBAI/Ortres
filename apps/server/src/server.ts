@@ -179,6 +179,7 @@ import * as OrtresdWorkflowCheck from "./ortresd/OrtresdWorkflowCheck.ts";
 import * as OrtresdNodeRequests from "./ortresd/OrtresdNodeRequests.ts";
 import * as OrtresdReviewGuides from "./ortresd/OrtresdReviewGuides.ts";
 import * as OrtresdTables from "./ortresd/OrtresdTables.ts";
+import * as OrtresdSecrets from "./ortresd/OrtresdSecrets.ts";
 import * as OrtresdStorageCleanup from "./ortresd/OrtresdStorageCleanup.ts";
 import * as OrtresdPreviews from "./ortresd/OrtresdPreviews.ts";
 import * as OrtresdProviderInstances from "./ortresd/OrtresdProviderInstances.ts";
@@ -188,6 +189,7 @@ import * as OrtresdThreadCredentials from "./ortresd/OrtresdThreadCredentials.ts
 import * as OrtresdThreadAgents from "./ortresd/OrtresdThreadAgents.ts";
 import * as OrtresdThreadTitles from "./ortresd/OrtresdThreadTitles.ts";
 import * as OrtresdTriage from "./ortresd/OrtresdTriage.ts";
+import * as OrtresdUsageLimits from "./ortresd/OrtresdUsageLimits.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
@@ -665,7 +667,12 @@ const layerVcs = Layer.empty.pipe(
   // Empty until the `layerRegister` of each, next to the runtime, fills it. Merged, because `pipe`
   // loses the types past 20 steps.
   Layer.provideMerge(
-    Layer.mergeAll(OrtresdAcpManagement.layer, OrtresdAcpRegistry.layer, OrtresdInstallation.layer),
+    Layer.mergeAll(
+      OrtresdAcpManagement.layer,
+      OrtresdAcpRegistry.layer,
+      OrtresdInstallation.layer,
+      OrtresdSecrets.layer,
+    ),
   ),
   // Empty until the `layerRegister` of each, next to the runtime, fills it.
   Layer.provideMerge(
@@ -930,6 +937,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   OrtresdAcpRegistry.layerRegister,
   // Gives ortresd the provider instances behind its ACP session and provider management.
   OrtresdAcpManagement.layerRegister,
+  // Gives ortresd the provider instances that a checked secret rebuilds.
+  OrtresdSecrets.layerRegister,
   // Gives ortresd the project work around its clones and publishes.
   OrtresdProjectClones.layerRegister,
   // Gives ortresd the commands it has this server dispatch.
@@ -974,7 +983,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       Layer.mergeAll(
         Keybindings.layer,
         EnvironmentTheme.layer,
-        UsageLimitSources.layer,
+        OrtresdUsageLimits.layer,
         InferenceRequests.layer,
         InferenceStops.layer,
         OrtresdInference.layerImageChecks,

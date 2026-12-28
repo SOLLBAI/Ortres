@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use futures::StreamExt as _;
 use ortres_shared::agent_scope::AgentScope;
@@ -618,6 +618,40 @@ async fn a_cli_that_ends_while_starting_fails_its_messages() {
             }),
         )
     );
+}
+
+// ClaudeAdapterV2.test.ts "commits queued delivery before interruptible protocol logging"
+#[tokio::test]
+async fn a_prompt_counts_as_queued_before_it_is_logged() {
+    let mut harness = harness(Cli::default(), |_, frame| registered(frame));
+    let (logging, mut logged) = tokio::sync::mpsc::unbounded_channel();
+    harness.runner.protocol_logger_for = Some(Arc::new(move |_, _| {
+        let logging = logging.clone();
+        Arc::new(move |event| {
+            if event["payload"]["type"] == "prompt.offer" {
+                logging.send(()).unwrap();
+                futures::future::pending().boxed()
+            } else {
+                futures::future::ready(()).boxed()
+            }
+        })
+    }));
+    let session = harness.runner.open(&without_servers()).await.unwrap();
+    let queued = Arc::new(AtomicBool::new(false));
+    let on_queued = Arc::clone(&queued);
+    let message = json!({
+        "type": "user", "message": { "role": "user", "content": "Inspect the attachment." },
+    });
+    let offering = session.offer(
+        message,
+        Some(Box::new(move || on_queued.store(true, Ordering::SeqCst))),
+    );
+    tokio::select! {
+        result = offering => panic!("the log never ends: {result:?}"),
+        started = logged.recv() => assert!(started.is_some()),
+    }
+    assert!(queued.load(Ordering::SeqCst));
+    session.close().await;
 }
 
 #[tokio::test]
