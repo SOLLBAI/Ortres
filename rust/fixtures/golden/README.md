@@ -184,6 +184,13 @@ Not an RPC method: when Node's `idleCompactionWindow` lets an idle thread compac
 `resolveIdleCompaction` gives an instance. `record.mts` writes made-up records and settings with the
 answers to `node.jsonl`.
 
+## `pull_request_watch`
+
+Not an RPC method: what Node's `evaluatePullRequestWatch` reports for a read of a watched pull
+request, and the wakes that `pullRequestWatch.ts` writes, which a model reads. `record.mts` runs the
+cases of `pullRequestWatch.test.ts` with a recorder in between, and then made-up watches over reads
+that change at random from a fixed seed.
+
 ## `limit_recovery`
 
 Not an RPC method: what `getLimitRecoveryCandidates` and `getLimitRecoveryWakeAt` of Node's

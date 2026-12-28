@@ -6,6 +6,10 @@
 
 use std::collections::HashMap;
 
+use ortres_shared::js_text::{is_js_space, js_trim};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
 use super::{
     Author, PULL_REQUEST_WATCH_WAKE_LIMIT, PullRequestCheck, PullRequestWatchChange,
     PullRequestWatchReport,
@@ -71,24 +75,6 @@ const TAG_NAMES: &[&str] = &[
 
 const LISTED_ITEMS: usize = 10;
 const SNIPPET_LENGTH: usize = 200;
-
-fn is_js_whitespace(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200a}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202f}'
-                | '\u{205f}'
-                | '\u{3000}'
-                | '\u{feff}'
-    )
-}
-
-fn js_trim(value: &str) -> &str {
-    value.trim_matches(is_js_whitespace)
-}
 
 fn is_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
@@ -171,7 +157,7 @@ impl Scanner {
             }
             if !self
                 .at(name_end)
-                .is_some_and(|c| is_js_whitespace(c) || c == '>' || c == '/')
+                .is_some_and(|c| is_js_space(c) || c == '>' || c == '/')
             {
                 continue;
             }
@@ -299,7 +285,7 @@ fn is_indented_code(line: &str) -> bool {
             None => return false,
         }
     };
-    rest.chars().any(|c| !is_js_whitespace(c))
+    rest.chars().any(|c| !is_js_space(c))
 }
 
 // Drops HTML tags from Markdown prose. Fenced and indented code blocks pass through untouched.
@@ -400,7 +386,7 @@ fn collapse_whitespace(text: &str) -> String {
     let mut out = String::new();
     let mut in_whitespace = false;
     for c in text.chars() {
-        if is_js_whitespace(c) {
+        if is_js_space(c) {
             if !in_whitespace {
                 out.push(' ');
                 in_whitespace = true;
@@ -606,6 +592,20 @@ pub struct PullRequestWatchWake {
     pub notification: OrchestrationV2Notification,
 }
 
+impl PullRequestWatchWake {
+    /// The encoded `PullRequestWatchWake`.
+    pub fn to_value(&self) -> Value {
+        json!({
+            "text": self.text,
+            "notification": {
+                "source": { "kind": self.notification.source.as_str() },
+                "outcome": self.notification.outcome.as_str(),
+                "summary": self.notification.summary,
+            },
+        })
+    }
+}
+
 /// `combinePullRequestWatchWakes`: one wake for news on several pull requests, with the
 /// closing instructions said once. `None` for no wakes (the TS tuple type requires at least one).
 pub fn combine_pull_request_wakes(wakes: &[PullRequestWatchWake]) -> Option<PullRequestWatchWake> {
@@ -657,7 +657,8 @@ fn multi(wakes: &[PullRequestWatchWake]) -> PullRequestWatchWake {
 }
 
 /// The `detail` fields `pullRequestWatchEndMessage` reads.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PullRequestWatchEndDetail {
     pub state: String,
     pub base_branch: String,
@@ -803,7 +804,7 @@ mod tests {
     fn report_with(changes: Vec<PullRequestWatchChange>) -> PullRequestWatchReport {
         PullRequestWatchReport {
             changes,
-            next: crate::pull_request_watch::ThreadPullRequestWatch::default(),
+            next: serde_json::Value::Null,
             exhausted: false,
         }
     }
