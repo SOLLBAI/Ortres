@@ -930,7 +930,7 @@ it.effect.each(["selection", "drain"] as const)(
 
 type SessionOwner = Parameters<OrtresdProviderAuth.OrtresdProviderAuth["Service"]["attach"]>[0];
 
-it.effect.each(["start", "logout"] as const)(
+it.effect.each(["start", "removeMethod", "logout"] as const)(
   "lets a sign-in that runs elsewhere ask to be admitted during its own %s",
   (action) =>
     Effect.gen(function* () {
@@ -946,19 +946,23 @@ it.effect.each(["start", "logout"] as const)(
       const owner = yield* Deferred.await(attached);
       const { credentialBinding } = harness.auth;
       const admitted = Effect.gen(function* () {
-        yield* owner.admit(instanceId, action, credentialBinding, Effect.void);
+        const admitted = action === "logout" ? action : "start";
+        yield* owner.admit(instanceId, admitted, credentialBinding, Effect.void);
         return idleAuthState;
       });
       harness.replaceAuth({
         ...harness.auth,
         runsElsewhere: Effect.succeed(true),
         start: () => admitted,
+        removeMethod: () => admitted,
         logout: () => admitted,
       });
       const change =
         action === "start"
           ? harness.service.start({ instanceId }, "session-1")
-          : harness.service.logout({ instanceId });
+          : action === "removeMethod"
+            ? harness.service.removeMethod({ instanceId, methodId: "saved" })
+            : harness.service.logout({ instanceId });
       assert.deepStrictEqual(yield* change, idleAuthState);
     }),
 );

@@ -1,0 +1,266 @@
+[
+  {
+    "name": "a single record of an older server",
+    "before": {
+      "sessions": {
+        "clientId": "oaiapp_test",
+        "accessToken": "access-0",
+        "refreshToken": "refresh-0",
+        "expiresAt": 0,
+        "earliestRefreshAt": null,
+        "scopes": ["chatgpt.tokens.use.direct"],
+        "subject": "user-test",
+        "email": "hidden@example.test"
+      },
+      "registrations": {
+        "clientId": "oaiapp_test"
+      }
+    },
+    "after": {
+      "result": {
+        "accessToken": "access-1",
+        "profileKey": "b607d190fe1b57d1e99aeb3ddbb4617176ddca64422c5bfac7dd3afe10c9f587"
+      },
+      "sessions": {
+        "activeClientId": "oaiapp_test",
+        "sessions": [
+          {
+            "clientId": "oaiapp_test",
+            "accessToken": "access-1",
+            "refreshToken": "refresh-1",
+            "expiresAt": 3600000,
+            "earliestRefreshAt": null,
+            "scopes": ["chatgpt.tokens.use.direct"],
+            "subject": "user-test",
+            "email": "hidden@example.test"
+          }
+        ]
+      },
+      "registrations": {
+        "clientId": "oaiapp_test"
+      }
+    }
+  },
+  {
+    "name": "several accounts",
+    "before": {
+      "sessions": {
+        "activeClientId": "oaiapp_test",
+        "sessions": [
+          {
+            "clientId": "oaiapp_test",
+            "accessToken": "access-0",
+            "refreshToken": "refresh-0",
+            "expiresAt": 0,
+            "earliestRefreshAt": null,
+            "scopes": ["chatgpt.tokens.use.direct"],
+            "subject": "user-test",
+            "email": "hidden@example.test",
+            "idToken": "identity-test",
+            "issuer": "https://auth.openai.com"
+          },
+          {
+            "clientId": "oaiapp_other",
+            "accessToken": "other-access",
+            "refreshToken": "other-refresh",
+            "expiresAt": 1234567.5,
+            "earliestRefreshAt": 99,
+            "scopes": ["chatgpt.tokens.use.direct"],
+            "subject": "other-user",
+            "email": null,
+            "idToken": "identity-test",
+            "issuer": "https://auth.openai.com"
+          }
+        ]
+      },
+      "registrations": {
+        "profiles": [
+          {
+            "clientId": "oaiapp_other"
+          },
+          {
+            "clientId": "oaiapp_test",
+            "redirectUri": "http://127.0.0.1:50000/auth/callback",
+            "sharingEnabled": true
+          }
+        ],
+        "lastClientId": "oaiapp_test"
+      }
+    },
+    "after": {
+      "result": {
+        "accessToken": "access-1",
+        "profileKey": "38c18810d53445a940298fa645cb776ed11ae3fd7abf6336612c76d614c179bb"
+      },
+      "sessions": {
+        "activeClientId": "oaiapp_test",
+        "sessions": [
+          {
+            "clientId": "oaiapp_other",
+            "accessToken": "other-access",
+            "refreshToken": "other-refresh",
+            "expiresAt": 1234567.5,
+            "earliestRefreshAt": 99,
+            "scopes": ["chatgpt.tokens.use.direct"],
+            "subject": "other-user",
+            "email": null,
+            "idToken": "identity-test",
+            "issuer": "https://auth.openai.com"
+          },
+          {
+            "clientId": "oaiapp_test",
+            "accessToken": "access-1",
+            "refreshToken": "refresh-1",
+            "expiresAt": 3600000,
+            "earliestRefreshAt": null,
+            "scopes": ["chatgpt.tokens.use.direct"],
+            "subject": "user-test",
+            "email": "hidden@example.test",
+            "idToken": "identity-test",
+            "issuer": "https://auth.openai.com"
+          }
+        ]
+      },
+      "registrations": {
+        "profiles": [
+          {
+            "clientId": "oaiapp_other"
+          },
+          {
+            "clientId": "oaiapp_test",
+            "redirectUri": "http://127.0.0.1:50000/auth/callback",
+            "sharingEnabled": true
+          }
+        ],
+        "lastClientId": "oaiapp_test"
+      }
+    }
+  },
+  {
+    "name": "a used refresh token of the only account",
+    "spent": true,
+    "before": {
+      "sessions": {
+        "clientId": "oaiapp_test",
+        "accessToken": "access-0",
+        "refreshToken": "refresh-0",
+        "expiresAt": 0,
+        "earliestRefreshAt": null,
+        "scopes": ["chatgpt.tokens.use.direct"],
+        "subject": "user-test",
+        "email": "hidden@example.test",
+        "idToken": "identity-test",
+        "issuer": "https://auth.openai.com"
+      },
+      "registrations": {
+        "clientId": "oaiapp_test"
+      }
+    },
+    "after": {
+      "result": {
+        "operation": "refresh",
+        "detail": "Could not renew the ChatGPT connection. Retry, or sign in again."
+      },
+      "sessions": null,
+      "registrations": {
+        "profiles": [
+          {
+            "clientId": "oaiapp_test",
+            "subject": "user-test",
+            "connectionLabel": "Connection 1",
+            "email": "hidden@example.test"
+          }
+        ],
+        "lastClientId": "oaiapp_test"
+      }
+    }
+  },
+  {
+    "name": "a used refresh token beside another account",
+    "spent": true,
+    "before": {
+      "sessions": {
+        "activeClientId": "oaiapp_test",
+        "sessions": [
+          {
+            "clientId": "oaiapp_test",
+            "accessToken": "access-0",
+            "refreshToken": "refresh-0",
+            "expiresAt": 0,
+            "earliestRefreshAt": null,
+            "scopes": ["chatgpt.tokens.use.direct"],
+            "subject": "user-test",
+            "email": "hidden@example.test",
+            "idToken": "identity-test",
+            "issuer": "https://auth.openai.com"
+          },
+          {
+            "clientId": "oaiapp_other",
+            "accessToken": "other-access",
+            "refreshToken": "other-refresh",
+            "expiresAt": 1234567.5,
+            "earliestRefreshAt": 99,
+            "scopes": ["chatgpt.tokens.use.direct"],
+            "subject": "other-user",
+            "email": null,
+            "idToken": "identity-test",
+            "issuer": "https://auth.openai.com"
+          }
+        ]
+      },
+      "registrations": {
+        "profiles": [
+          {
+            "clientId": "oaiapp_other"
+          },
+          {
+            "clientId": "oaiapp_test",
+            "redirectUri": "http://127.0.0.1:50000/auth/callback",
+            "sharingEnabled": true
+          }
+        ],
+        "lastClientId": "oaiapp_test"
+      }
+    },
+    "after": {
+      "result": {
+        "operation": "refresh",
+        "detail": "Could not renew the ChatGPT connection. Retry, or sign in again."
+      },
+      "sessions": {
+        "activeClientId": null,
+        "sessions": [
+          {
+            "clientId": "oaiapp_other",
+            "accessToken": "other-access",
+            "refreshToken": "other-refresh",
+            "expiresAt": 1234567.5,
+            "earliestRefreshAt": 99,
+            "scopes": ["chatgpt.tokens.use.direct"],
+            "subject": "other-user",
+            "email": null,
+            "idToken": "identity-test",
+            "issuer": "https://auth.openai.com"
+          }
+        ]
+      },
+      "registrations": {
+        "profiles": [
+          {
+            "clientId": "oaiapp_test",
+            "subject": "user-test",
+            "connectionLabel": "Connection 2",
+            "sharingEnabled": true,
+            "email": "hidden@example.test",
+            "redirectUri": "http://127.0.0.1:50000/auth/callback"
+          },
+          {
+            "clientId": "oaiapp_other",
+            "connectionLabel": "Connection 1"
+          }
+        ],
+        "lastClientId": "oaiapp_test"
+      }
+    }
+  }
+]

@@ -2,7 +2,8 @@
 
 use serde_json::{Value, json};
 
-use crate::orchestrator::helpers::list;
+use crate::orchestrator::errors::OrchestratorError;
+use crate::orchestrator::helpers::{list, spread};
 use crate::orchestrator::world::{World, create, message, on};
 
 /// "cancels preparing work on archive and keeps it cancelled through replay".
@@ -52,10 +53,29 @@ async fn cancels_preparing_work_and_keeps_it_cancelled() {
     };
     assert!(world.thread("a").await["archivedAt"].is_string());
     cancelled().await;
+    world.rebuild().await;
+    cancelled().await;
 
-    // Reopening does not revive the run. The late `prepared-run.*` callbacks wait for their port.
+    // Late preparation callbacks do not revive the run, even after reopening.
     let unarchive = on("a", "thread.unarchive", json!({}));
     world.dispatch(&unarchive).await.unwrap();
+    let failure = json!({
+        "class": "validation_error",
+        "message": "Late preparation failure",
+        "code": null,
+        "retryable": false,
+    });
+    for (callback, fields) in [
+        ("prepared-run.progress", json!({"phase": "setup"})),
+        ("prepared-run.release", json!({})),
+        ("prepared-run.fail", json!({"failure": failure})),
+    ] {
+        let fields = spread(&json!({"runId": run["id"]}), fields);
+        let refused = world.refused(&on("a", callback, fields)).await;
+        assert!(matches!(refused, OrchestratorError::Dispatch { .. }));
+    }
+    cancelled().await;
+    world.rebuild().await;
     cancelled().await;
 }
 

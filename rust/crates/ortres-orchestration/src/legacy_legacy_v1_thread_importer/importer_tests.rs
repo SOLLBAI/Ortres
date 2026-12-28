@@ -7,22 +7,19 @@ use std::pin::Pin;
 
 use futures::future::{BoxFuture, FutureExt as _};
 use futures::poll;
-use futures::stream::TryStreamExt as _;
-use ortres_store::projection_apply::{ProjectionWriter, record_projected_sequence};
-use ortres_store::shell_snapshot::{
-    ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION, get_shell_snapshot,
-};
+use ortres_store::shell_snapshot::get_shell_snapshot;
 use ortres_store::shell_thread_rows::ShellRowOptions;
 use ortres_store::thread_projection::{ThreadProjectionRead, read_thread_projection};
 use ortres_store::thread_pull_requests::ChangeRequestLink;
 use pretty_assertions::assert_eq;
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 use std::sync::Arc;
 
 use super::chunks::{LegacyV1ThreadImporter, layer};
 use super::*;
 use crate::event_sink::sql_context::{self, EventSinkOptions, SqlEventSink};
 use crate::event_sink::write_effect::WriteWithEffectsInput;
+use crate::projection_replay;
 use crate::sql_client::SqlClient;
 use crate::sql_client::tests::DatabaseFolder;
 
@@ -184,116 +181,14 @@ impl Fixture {
         .await
     }
 
-    /// `maintenance.verify` (`testkit/ProjectionReplay.ts`).
+    /// `maintenance.verify`.
     async fn verify(&self) -> bool {
-        let expected = self
-            .texts(
-                "SELECT DISTINCT stream_id FROM orchestration_events
-                 WHERE application_event_version = 2
-                   AND aggregate_kind = 'thread'
-                   AND event_type = 'thread.created'
-                 ORDER BY stream_id ASC",
-            )
-            .await;
-        let actual = self
-            .texts("SELECT thread_id FROM orchestration_v2_projection_threads ORDER BY thread_id")
-            .await;
-        for thread_id in &actual {
-            self.projection(thread_id).await;
-        }
-        let sequence = self
-            .sink
-            .writes
-            .event_store
-            .latest_sequence(None)
-            .await
-            .unwrap();
-        let metadata: (i64, i64) = self
-            .sql
-            .run(|connection| {
-                connection.query_row(
-                    "SELECT schema_version, last_sequence
-                     FROM orchestration_v2_projection_metadata
-                     WHERE projection_name = 'thread-projections'",
-                    [],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-            })
-            .await
-            .unwrap();
-        expected == actual
-            && metadata.0 == ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION
-            && metadata.1 as f64 == sequence
+        projection_replay::verify(&self.sql, &self.sink).await
     }
 
-    /// `maintenance.rebuild`: the projections, made again from the whole event log.
+    /// `maintenance.rebuild`.
     async fn rebuild(&self) -> bool {
-        let events: Vec<Value> = self
-            .sink
-            .writes
-            .event_store
-            .read(None, None, None, None, None)
-            .try_collect()
-            .await
-            .unwrap();
-        self.sql
-            .run(|connection| {
-                connection.execute_batch("BEGIN").unwrap();
-                for table in [
-                    "projection_context_transfers",
-                    "projection_context_handoffs",
-                    "projection_checkpoints",
-                    "projection_checkpoint_scopes",
-                    "projection_turn_items",
-                    "projection_plans",
-                    "projection_messages",
-                    "projection_runtime_requests",
-                    "projection_provider_turns",
-                    "projection_provider_threads",
-                    "projection_provider_session_bindings",
-                    "projection_provider_sessions",
-                    "projection_subagents",
-                    "projection_nodes",
-                    "projection_run_attempts",
-                    "projection_runs",
-                    "projection_threads",
-                    "turn_item_positions",
-                ] {
-                    connection
-                        .execute(&format!("DELETE FROM orchestration_v2_{table}"), [])
-                        .unwrap();
-                }
-                let writer = ProjectionWriter {
-                    connection,
-                    hosts: &NoHosts,
-                };
-                for stored in &events {
-                    let event = &stored["event"];
-                    writer.apply(event, None).unwrap();
-                    if event["type"] == "turn-item.updated" {
-                        connection
-                            .execute(
-                                "INSERT INTO orchestration_v2_turn_item_positions
-                                   (thread_id, turn_item_id, ordinal)
-                                 VALUES (?1, ?2, ?3)
-                                 ON CONFLICT(thread_id, turn_item_id)
-                                 DO UPDATE SET ordinal = excluded.ordinal",
-                                params![
-                                    event["threadId"].as_str(),
-                                    event["payload"]["id"].as_str(),
-                                    event["payload"]["ordinal"].as_i64(),
-                                ],
-                            )
-                            .unwrap();
-                    }
-                }
-                let last = events.last().unwrap()["sequence"].as_f64().unwrap();
-                record_projected_sequence(connection, last as i64, "2026-10-06T14:00:00.000Z")
-                    .unwrap();
-                connection.execute_batch("COMMIT").unwrap();
-            })
-            .await;
-        self.verify().await
+        projection_replay::rebuild(&self.sql, &self.sink, &NoHosts).await
     }
 
     /// A transaction that keeps every other statement waiting until it is dropped.

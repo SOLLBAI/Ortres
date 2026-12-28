@@ -1,3 +1,4 @@
+import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -7,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as PlatformError from "effect/PlatformError";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
@@ -163,12 +165,19 @@ export class ServerSecretStore extends Context.Service<
   }
 >()("ortres/auth/ServerSecretStore") {}
 
+/** Windows does not replace a file while another process, such as another server, reads it. */
+const isHeldOpen = (error: PlatformError.PlatformError) =>
+  ["EPERM", "EACCES", "EBUSY"].includes(
+    (error.reason.cause as NodeJS.ErrnoException | undefined)?.code ?? "",
+  );
+
 /** @public */
 export const make = Effect.gen(function* () {
   const crypto = yield* SecureRandom.SecureRandom;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
+  const platform = yield* HostProcess.Platform;
 
   yield* fileSystem.makeDirectory(serverConfig.secretsDir, { recursive: true });
   yield* fileSystem.chmod(serverConfig.secretsDir, 0o700).pipe(
@@ -230,7 +239,14 @@ export const make = Effect.gen(function* () {
         return Effect.gen(function* () {
           yield* fileSystem.writeFile(tempPath, value);
           yield* fileSystem.chmod(tempPath, 0o600);
-          yield* fileSystem.rename(tempPath, secretPath);
+          yield* fileSystem.rename(tempPath, secretPath).pipe(
+            // The value can be a renewed token that exists nowhere else.
+            Effect.retry({
+              while: (error) => platform === "win32" && isHeldOpen(error),
+              schedule: Schedule.spaced("50 millis"),
+              times: 40,
+            }),
+          );
           yield* fileSystem.chmod(secretPath, 0o600);
         }).pipe(
           Effect.catch((cause) =>
