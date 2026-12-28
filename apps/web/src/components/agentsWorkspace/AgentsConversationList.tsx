@@ -206,12 +206,14 @@ export function AgentsConversationList({
     row.kind === "agent" &&
     row.groupId === null &&
     row.projectKey === undefined;
-  const needsYou = (row: ConversationRow) =>
+  const waitsForAnswer = (row: ConversationRow) =>
     (row.sessions?.some(
       (session) => session.threadId !== null && waitingThreadIds.has(session.threadId),
     ) ??
       false) ||
     agentSessionsOf(row).some((shell) => waitingThreadIds.has(String(shell.id)));
+  const needsYou = (row: ConversationRow) =>
+    waitsForAnswer(row) || (row.sessions?.some((session) => session.status === "failed") ?? false);
   const needsYouCount = rows.filter(needsYou).length;
 
   const needle = query.trim().toLowerCase();
@@ -484,7 +486,7 @@ export function AgentsConversationList({
             return (
               <Fragment key={row.key}>
                 {index === 0 && pinned.length > 0 ? (
-                  <div className="px-2 pb-1 pt-2 text-4xs font-medium uppercase tracking-widest text-muted-foreground">
+                  <div className="px-2 pb-1 pt-2 text-4xs font-medium text-muted-foreground">
                     {gt("Pinned")}
                   </div>
                 ) : null}
@@ -543,11 +545,12 @@ export function AgentsConversationList({
                           <PinIcon className="size-2.5 shrink-0 fill-current text-primary" />
                         ) : null}
                       </span>
-                      <span className="block truncate text-3xs text-muted-foreground">
-                        {row.subtitle}
+                      <span className="flex min-w-0 items-center gap-1.5 text-3xs text-muted-foreground">
+                        {needsYou(row) ? <NeedsYouPill waiting={waitsForAnswer(row)} /> : null}
+                        <span className="truncate">{row.subtitle}</span>
                       </span>
                     </span>
-                    {needsYou(row) ? <NeedsYouPill /> : <StatusDot status={row.status} />}
+                    {needsYou(row) ? null : <StatusDot status={row.status} />}
                   </button>
                   {canStartSession(row) ? (
                     <div className="absolute end-8 top-3.5">
@@ -630,7 +633,7 @@ export function AgentsConversationList({
           <button
             type="button"
             aria-expanded={deletedOpen}
-            className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-4xs font-medium uppercase tracking-widest text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+            className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-4xs font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground"
             onClick={() => setDeletedOpen((open) => !open)}
           >
             <Trash2Icon className="size-3" />
@@ -699,12 +702,12 @@ export function AgentsConversationList({
   );
 }
 
-/** A member waits on an approval or an answer: the one state the user must act on. */
-function NeedsYouPill() {
+/** What the user has to look at: an open question or approval, else a failed member. */
+function NeedsYouPill({ waiting }: { waiting: boolean }) {
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-3xs font-semibold text-warning-foreground">
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warning/15 px-1.5 text-3xs font-semibold text-warning-foreground">
       <span className="size-1.5 rounded-full bg-warning" />
-      <T>Needs you</T>
+      {waiting ? <T>Waiting for you</T> : <T>Stuck</T>}
     </span>
   );
 }
