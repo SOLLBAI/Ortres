@@ -327,13 +327,22 @@ const CASES = [
     patch: {
       hiddenThreadTags: ["c"],
       snoozePresets: [],
-      speechProjectCustomWords: [{ term: "Ortres", aliases: ["or tress"] }],
+      speechProjectCustomWords: [{ term: "Ortres", aliases: [] }],
       defaultProjectScripts: [
         { id: "a", name: "n", command: "c", icon: "play", runOnWorktreeCreate: true },
       ],
       sourceControlAuthorizedRepositories: { github: [" a/b "] },
       offeredSourceControlProviders: { github: true },
     },
+  },
+  {
+    name: "custom words with aliases",
+    forwarded: true,
+    patch: { speechProjectCustomWords: [{ term: "Ortres", aliases: ["or tress"] }] },
+  },
+  {
+    name: "project overrides keep the keys of a newer client",
+    patch: { projectSettingsOverrides: { p1: { later: { a: [1] }, defaultAutoPull: true } } },
   },
   {
     name: "usage prices and retention",
@@ -837,6 +846,7 @@ for (const entry of CASES) {
     JSON.stringify({
       name: entry.name,
       ...(entry.scopes === undefined ? {} : { scopes: entry.scopes }),
+      ...(entry.forwarded ? { forwarded: true } : {}),
       client: {
         secretReferences: capabilities.includes("settingsSecretReferences"),
         httpUsageLimitSources: capabilities.includes("httpUsageLimitSources"),
