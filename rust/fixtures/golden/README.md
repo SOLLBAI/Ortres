@@ -140,6 +140,11 @@ subscription, `during` after the first snapshot, and `null` removes a file. A ca
 Replace the folder with `<root>`. Recorded on Windows, where Node's file watcher tells of a hook only
 after Git printed, so the replay compares hook starts and ends apart from the other events.
 
+`publish/` holds the pushes and pull requests, each repository with a bare one beside it as its remote.
+`node publish/record.mjs <checkout with packages> <empty folder> <port>` starts a server of its own on
+the empty folder, where fake `glab` and `ssh` stand for the host and a fake `codex` writes the text of
+every merge request. The cases run in order: some repeat an action that failed halfway.
+
 ## `provider.auth`
 
 Node's answers to `provider.auth.*` and `server.logoutAcpRegistry` over the fake agent `agent.cjs`, each

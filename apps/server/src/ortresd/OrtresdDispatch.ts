@@ -1,5 +1,6 @@
 import {
   CommandId,
+  GitRunStackedActionResult,
   GuestShareId,
   MessageId,
   ModelSelection,
@@ -21,12 +22,18 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
+import { linkCreatedPullRequest } from "../git/linkCreatedPullRequest.ts";
+import { refreshPushedPullRequests } from "../git/refreshPushedPullRequests.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 
 const Project = {
   commandId: CommandId,
@@ -101,6 +108,15 @@ const Request = Schema.Union([
     input: OrchestrationV2LinkRequestRecord,
   }),
   Schema.Struct({
+    op: Schema.Literal("stackedActionFinished"),
+    input: Schema.Struct({
+      cwd: Schema.String,
+      threadId: Schema.optionalKey(ThreadId),
+      projectId: Schema.optionalKey(ProjectId),
+      result: GitRunStackedActionResult,
+    }),
+  }),
+  Schema.Struct({
     op: Schema.Literal("guestShareOpen"),
     input: Schema.Struct({
       commandId: CommandId,
@@ -165,6 +181,14 @@ export const make = Effect.gen(function* () {
   const tasks = yield* ScheduledTaskService.ScheduledTaskService;
   const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const random = yield* SecureRandom.SecureRandom;
+  const stackedActionServices = yield* Effect.context<
+    | Orchestrator.OrchestratorV2
+    | ProjectService.ProjectService
+    | ProjectStore.ProjectStoreV2
+    | PullRequestService.PullRequestService
+    | RepositoryIdentityResolver.RepositoryIdentityResolver
+  >();
   const endpoint = yield* CloudManagedEndpointRuntime.CloudManagedEndpointRuntime;
   const answer = <E extends { readonly message: string }>(run: Effect.Effect<unknown, E>) =>
     run.pipe(
@@ -244,6 +268,26 @@ export const make = Effect.gen(function* () {
         return answer(
           threads.dispatch(request.input).pipe(Effect.map(({ sequence }) => ({ sequence }))),
         );
+      // What ws.ts does once an action succeeded. Neither fails.
+      case "stackedActionFinished": {
+        const { result, threadId, ...input } = request.input;
+        return (
+          threadId === undefined
+            ? Effect.void
+            : linkCreatedPullRequest({
+                threadId,
+                cwd: input.cwd,
+                result,
+                commandId: random
+                  .uuidV4()
+                  .pipe(Effect.map((id) => CommandId.make(`server:pr-created-link:${id}`))),
+              })
+        ).pipe(
+          Effect.andThen(refreshPushedPullRequests({ ...input, threadId }, result)),
+          Effect.provideContext(stackedActionServices),
+          Effect.as<DispatchAnswer>({ ok: null }),
+        );
+      }
       // `GuestShareService.create` dispatches on the orchestrator itself.
       case "guestShareOpen":
         return answer(

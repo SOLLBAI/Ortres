@@ -1368,7 +1368,13 @@ pub fn router(
         &state.vcs,
         git.clone(),
     );
-    let router = crate::git_run_stacked_action::mount(router, &scopes, &state.vcs, git.clone());
+    let router = crate::git_run_stacked_action::mount(
+        router,
+        &scopes,
+        state.source_control.as_ref(),
+        &state.vcs,
+        git.clone(),
+    );
     let router = with_project_clones(router, &scopes, state.project_clones.as_ref());
     let router = with_devices(router, &scopes, state);
     let router = with_chat_gpt_handoff(router, &scopes);
@@ -3418,6 +3424,12 @@ mod tests {
         ));
         let mut push = commit;
         push["action"] = json!("commit_push");
+        assert!(is_local(
+            &request(GIT_RUN_STACKED_ACTION, push.clone()),
+            &session
+        ));
+        // A model writes the message.
+        push["commitMessage"] = Value::Null;
         assert!(!is_local(&request(GIT_RUN_STACKED_ACTION, push), &session));
         assert!(may_hand_back(GIT_RUN_STACKED_ACTION));
         let valid = json!({

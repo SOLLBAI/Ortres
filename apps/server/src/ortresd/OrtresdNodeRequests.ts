@@ -48,6 +48,7 @@ import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
 import * as OrtresdReviewGuides from "./OrtresdReviewGuides.ts";
 import * as OrtresdSecrets from "./OrtresdSecrets.ts";
 import * as OrtresdSourceControlDiscovery from "./OrtresdSourceControlDiscovery.ts";
+import * as OrtresdStackedActions from "./OrtresdStackedActions.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
@@ -84,6 +85,7 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "reviewGuideWrite",
   "orchestrationTitle",
   "orchestrationBranchName",
+  "stackedActionPullRequestText",
   // It stops the agents that ortresd runs, which can take longer.
   "orchestrationPromptCommand",
   // A probe may first install the agent.
@@ -144,6 +146,7 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "reviewGuideWrite",
   "orchestrationTitle",
   "orchestrationBranchName",
+  "stackedActionPullRequestText",
   // A link request waits for these, and they wait for no other request of ortresd's.
   "peerLinksEnabled",
   "peerLinkProbeFailure",
@@ -416,6 +419,7 @@ export const layer = Layer.effectDiscard(
     OrtresdThreadAgents.makeHandlers,
     OrtresdThreadCleanup.makeHandlers,
     OrtresdThreadCredentials.makeHandlers,
+    OrtresdStackedActions.makeHandlers,
     OrtresdThreadTitles.makeHandlers,
     OrtresdProviderInstances.makeHandlers,
     OrtresdTriage.makeHandlers,
