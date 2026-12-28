@@ -37,7 +37,7 @@ impl PreviewAgentActivity {
     }
 
     /// Marks the thread active until the returned effect runs; it runs at most once.
-    pub fn begin(&self, thread_id: &str) -> impl FnOnce() {
+    pub fn begin(&self, thread_id: &str) -> impl FnOnce() + Send + use<> {
         // A token per turn, so overlapping turns on one thread end only when the last does.
         let (token, was_inactive) = {
             let mut turns = self.lock();

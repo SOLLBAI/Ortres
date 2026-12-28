@@ -383,6 +383,7 @@ fn router(
     let router = crate::scheduled_tasks::host::routes(router, &tables, vcs.node());
     let router = crate::database_storage_host::routes(router, &tables, vcs.node());
     let router = crate::peer::rpc::internal_routes(router, &tables, vcs.node());
+    let router = crate::orchestrator_runtime::takeover_rpc::routes(router);
     router
         .stream(SCHEDULE_EFFECT_WORK, move |_, _| attempts.start())
         .unary(FINISH_EFFECT_ATTEMPT, move |payload, _| {
@@ -752,6 +753,25 @@ mod tests {
                 "Expected a non-negative integer\n  at [\"count\"]"
             )))]
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn leaves_the_threads_to_node_without_touching_its_database() -> Result<(), String> {
+        let home = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let url = listen().await.map_err(|e| e.to_string())?;
+        let client = connect(&url, Some("secret")).await?;
+        let answer = client
+            .call(
+                "internal.orchestration.takeOver",
+                json!({ "databasePath": home.path().join("statev2.sqlite"), "migrationHead": 1 }),
+            )
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+        assert_eq!(answer["owner"], json!("node"));
+        assert!(answer["reason"].is_string());
+        let mut files = std::fs::read_dir(home.path()).map_err(|e| e.to_string())?;
+        assert!(files.next().is_none());
         Ok(())
     }
 

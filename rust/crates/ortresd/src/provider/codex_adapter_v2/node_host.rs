@@ -28,6 +28,7 @@ use tokio::sync::Mutex;
 
 use super::create::{CodexAdapterV2DriverEnv, create_codex_adapter_v2};
 use crate::node_calls::NodeCalls;
+use crate::orchestrator_runtime::node_instances::MakeAdapter;
 use crate::provider::codex_gateway::{CredentialLease, InferenceGatewayAccess};
 use crate::provider::codex_provider::{CodexSettings, CodexSetupMode};
 use crate::provider::drivers::codex_driver::{
@@ -45,22 +46,12 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// Well inside Node's 20 s `LEASE_TTL`.
 const RENEW_EVERY: Duration = Duration::from_secs(5);
 
-/// Gives the adapter of a provider instance: the same one for as long as its input is the same.
-/// An error reaches the user, so it never holds a value of the input.
-pub type MakeAdapter = Arc<
-    dyn Fn(
-            ProviderDriverCreateInput<Value>,
-        ) -> BoxFuture<'static, Result<Arc<dyn ProviderAdapterV2>, String>>
-        + Send
-        + Sync,
->;
-
 /// The `ServerProvider` Node last sent for an instance.
 pub type SnapshotOf = Arc<dyn Fn(&str) -> Option<Value> + Send + Sync>;
 
 type Kept = HashMap<String, (ProviderDriverCreateInput<Value>, Arc<dyn ProviderAdapterV2>)>;
 
-/// `env.gateway` is replaced by Node's.
+/// Keeps each adapter for as long as its input is the same. `env.gateway` is replaced by Node's.
 pub fn make_node_codex_adapter(
     node: Arc<NodeCalls>,
     env: CodexAdapterV2DriverEnv,

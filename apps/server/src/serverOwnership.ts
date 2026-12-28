@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import {
@@ -207,6 +208,38 @@ const openOwnershipLock = (stateDir: string) =>
         : new ServerOwnershipError({ stateDir, cause }),
   });
 
+/** ortresd holds this lock from before it writes the threads until its process ends (takeover.rs). */
+const ORCHESTRATION_LOCK_FILE = "orchestration-owner.sqlite";
+
+/**
+ * The server lock ends with the Node server, but an ortresd that ran the threads for it can take
+ * some seconds more to stop. Without the file no ortresd ever ran them here.
+ */
+const awaitThreadsReleased = Effect.fn("awaitThreadsReleased")(function* (stateDir: string) {
+  const lockPath = NodePath.join(stateDir, ORCHESTRATION_LOCK_FILE);
+  if (!NodeFS.existsSync(lockPath)) return;
+  yield* Effect.try({
+    try: () => {
+      const db = new NodeSqlite.DatabaseSync(lockPath, { timeout: 0 });
+      try {
+        db.exec("BEGIN EXCLUSIVE;");
+      } finally {
+        db.close();
+      }
+    },
+    catch: (cause) =>
+      isSqliteBusy(cause)
+        ? new ServerAlreadyRunningError({ stateDir })
+        : new ServerOwnershipError({ stateDir, cause }),
+  }).pipe(
+    Effect.retry({
+      while: (error) => error._tag === "ServerAlreadyRunningError",
+      schedule: Schedule.spaced("250 millis"),
+      times: 60,
+    }),
+  );
+});
+
 /** Whether a running server holds the ownership lock. Read-only, so it never creates the lock file. */
 export const isServerOwnershipHeld = (statePath: string): boolean => {
   let db: NodeSqlite.DatabaseSync | undefined;
@@ -228,9 +261,11 @@ export const isServerOwnershipHeld = (statePath: string): boolean => {
 export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(function* (
   statePath: string,
 ) {
-  yield* Effect.acquireRelease(openOwnershipLock(NodePath.dirname(statePath)), ({ db }) =>
+  const stateDir = NodePath.dirname(statePath);
+  yield* Effect.acquireRelease(openOwnershipLock(stateDir), ({ db }) =>
     Effect.sync(() => db.close()),
   );
+  yield* awaitThreadsReleased(stateDir);
 });
 
 /** Hold an exclusive lock on the state directory until the scope closes. */
@@ -255,6 +290,7 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
     ),
   );
 
+  yield* awaitThreadsReleased(stateDir);
   const previous = yield* readPersistedServerRuntimeState(statePath).pipe(
     Effect.orElseSucceed(() => Option.none<PersistedServerRuntimeState>()),
   );
