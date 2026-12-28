@@ -2,9 +2,10 @@
 //! Port of `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`: the app-server session,
 //! its threads and turns, the agents and commands Codex starts by itself, and what it asks the user.
 //!
-//! Nothing uses this adapter yet. Not ported: provider and capacity retries, usage limits
-//! and next-prompt suggestions.
+//! Nothing uses this adapter yet. Not ported: provider and capacity retries, the reset time
+//! of a usage limit that ended a turn, and next-prompt suggestions.
 
+pub mod create;
 mod params;
 mod session;
 mod state;
@@ -32,6 +33,7 @@ use super::codex_app_server_client_factory::{
     CodexAppServerClientFactory, CodexAppServerOpenInput, CodexAppServerSettings,
 };
 use super::codex_gateway::CodexGatewaySource;
+use super::drivers::codex_driver::OnUsageLimits;
 use super::drivers::codex_managed_provider::ResolveManagedRuntime;
 use super::provider_compatibility::CompatibilityAdvisory;
 use crate::preview::port_scanner::discovery::{AgentCommandStopWatcher, Registration};
@@ -183,6 +185,9 @@ fn open_session_error(provider_session_id: &str, cause: Box<Value>) -> ProviderA
     }
 }
 
+/// `PortDiscovery.watchAgentCommandStops`.
+pub type WatchCommandStops = Arc<dyn Fn(AgentCommandStopWatcher) -> Registration + Send + Sync>;
+
 /// `CodexAdapterV2Options`.
 pub struct CodexAdapterV2Options {
     pub instance_id: String,
@@ -192,6 +197,7 @@ pub struct CodexAdapterV2Options {
     /// Routes a linked inference server through the gateway; absent means unmanaged.
     pub gateway: Option<CodexGatewaySource>,
     pub linked_to_inference_server: bool,
+    pub on_usage_limits: Option<OnUsageLimits>,
     /// The provider's published models, read per turn for catalog defaults.
     pub models: Option<CodexModelsSource>,
     pub resolve_runtime: Option<ResolveManagedRuntime>,
@@ -205,8 +211,7 @@ pub struct CodexAdapterV2Options {
     /// Takes the wakes of idle threads whose commands or children finished.
     pub continuation_requests: Option<ProviderContinuationRequests>,
     /// `watchCommandStops`.
-    pub watch_command_stops:
-        Option<Arc<dyn Fn(AgentCommandStopWatcher) -> Registration + Send + Sync>>,
+    pub watch_command_stops: Option<WatchCommandStops>,
 }
 
 /// `makeCodexAdapterV2`.
@@ -214,6 +219,7 @@ pub struct CodexAdapterV2Options {
 pub struct CodexAdapterV2 {
     options: Arc<CodexAdapterV2Options>,
     capabilities: Value,
+    delete_native_thread: Option<create::DeleteNativeThread>,
 }
 
 impl CodexAdapterV2 {
@@ -221,6 +227,7 @@ impl CodexAdapterV2 {
         Self {
             capabilities: codex_capabilities(options.linked_to_inference_server),
             options: Arc::new(options),
+            delete_native_thread: None,
         }
     }
 

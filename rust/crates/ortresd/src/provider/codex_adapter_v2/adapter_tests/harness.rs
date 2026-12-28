@@ -612,6 +612,7 @@ impl Setup {
             }),
             gateway: None,
             linked_to_inference_server: false,
+            on_usage_limits: None,
             models: None,
             resolve_runtime: None,
             compatibility: None,

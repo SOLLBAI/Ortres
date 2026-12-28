@@ -33,7 +33,7 @@ const CALLBACK_TIMEOUT: Duration = Duration::from_secs(10);
 const LOOPBACK_HOSTNAMES: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
 
 /// `isCodexThreadNotFoundError`.
-pub(super) fn is_thread_not_found(failure: &CodexFailure) -> bool {
+pub(in super::super) fn is_thread_not_found(failure: &CodexFailure) -> bool {
     request_error(failure).is_some_and(|error| {
         has_code(error, -32600) && error.error_message.starts_with("thread not found:")
     })

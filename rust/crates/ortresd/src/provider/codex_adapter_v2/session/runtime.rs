@@ -65,6 +65,11 @@ impl ProviderAdapterV2 for CodexAdapterV2 {
         }
         .boxed()
     }
+
+    fn delete_native_thread(&self, native_thread_id: String) -> Option<Answer<()>> {
+        let delete = self.delete_native_thread.as_ref()?;
+        Some(delete(native_thread_id))
+    }
 }
 
 /// A session behind `ProviderAdapterV2SessionRuntime`, whose calls outlive the borrow of it.

@@ -8,6 +8,8 @@ pub(super) mod runtime;
 mod stop;
 pub(super) mod threads;
 
+pub(super) use mcp::is_thread_not_found;
+
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
@@ -38,6 +40,7 @@ use ortres_provider::provider_core::server_provider_adapter::{
     ProviderAdapterV2ResumeThreadInput, ProviderAdapterV2UnloadThreadInput,
 };
 use ortres_provider::provider_core::server_provider_auth_flow::ProviderAuthScope;
+use ortres_provider::provider_core::server_snapshot::ProviderUsageLimitsReport;
 use ortres_provider::provider_options::ModelSelection;
 use ortres_provider::server_adapter_prompt_resolution::base64_encode;
 use ortres_provider::server_attachment_prompt::{
@@ -1253,6 +1256,23 @@ fn handle_notifications(client: &CodexAppServerClient, session: &Weak<CodexSessi
             let waits_for_wake = payload["turn"]["status"] == "completed"
                 && session.goal_waits_for_wake(turn_id).await;
             session.state().turn_completed(&payload, waits_for_wake);
+        },
+    );
+    on(
+        client,
+        session,
+        "account/rateLimits/updated",
+        |session, payload| async move {
+            let update = session.state().rate_limits_updated(&payload["rateLimits"]);
+            if let (Some(update), Some(report)) = (update, &session.options.on_usage_limits) {
+                report(ProviderUsageLimitsReport {
+                    windows: update.windows,
+                    checked_at: now_iso(),
+                    auth_label: None,
+                    complete: None,
+                })
+                .await;
+            }
         },
     );
     // Text can come before its turn registers; the flush looks the turn up.

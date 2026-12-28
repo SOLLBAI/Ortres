@@ -5,6 +5,7 @@
 
 mod approval_tests;
 mod background_tests;
+mod create_tests;
 mod goal_tests;
 mod harness;
 mod history_tests;

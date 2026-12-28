@@ -33,6 +33,7 @@ use ortres_provider::provider_adapter_input::{
 };
 use ortres_provider::provider_core::server_id_allocator::{IdAllocatorV2, derive};
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
+use ortres_provider::provider_core::server_usage_limits::ProviderUsageLimitsUpdate;
 use ortres_provider::provider_failure_text::{ProviderFailureInput, make_provider_failure};
 use ortres_provider::text_delta_coalescer::{ProviderTextDeltaCoalescer, ProviderTextDeltaUpdate};
 use serde_json::{Map, Value, json};
@@ -41,6 +42,7 @@ use tokio::task::AbortHandle;
 
 use super::params::{codex_provider_turn_token_usage, native_thread_id_of};
 use super::{CODEX_PROVIDER, CodexAdapterV2Options, codex_timestamp, now_iso};
+use crate::provider::codex_usage_limits::{codex_rate_limits_to_update, merge_codex_rate_limits};
 use goals::Goals;
 pub(super) use goals::{GoalHold, provider_goal};
 use items::ImageWork;
@@ -302,6 +304,8 @@ pub(super) struct State {
     goals: Goals,
     terminalized_non_completed: HashSet<String>,
     usage_by_thread: HashMap<String, CodexTurnTokenUsageState>,
+    /// `rateLimitSnapshot`.
+    rate_limits: Option<Value>,
     /// `subagentSelections`: what every native thread runs with, as far as Codex said.
     thread_selections: HashMap<String, ThreadSelection>,
     /// A reroute names one turn; until new settings arrive, the thread's model is unknown.
@@ -374,6 +378,7 @@ impl State {
             goals: Goals::default(),
             terminalized_non_completed: HashSet::new(),
             usage_by_thread: HashMap::new(),
+            rate_limits: None,
             thread_selections: HashMap::new(),
             subagents: HashMap::new(),
             pending_child_turns: HashMap::new(),
@@ -848,6 +853,13 @@ impl State {
                 .or_default()
                 .accumulate(turn_id, &usage);
         }
+    }
+
+    /// `account/rateLimits/updated`: what changed for the user, if anything.
+    pub fn rate_limits_updated(&mut self, limits: &Value) -> Option<ProviderUsageLimitsUpdate> {
+        let previous = self.rate_limits.take();
+        self.rate_limits = merge_codex_rate_limits(previous.as_ref(), limits);
+        codex_rate_limits_to_update(limits, previous.as_ref())
     }
 
     /// The event of `thread/tokenUsage/updated`.
