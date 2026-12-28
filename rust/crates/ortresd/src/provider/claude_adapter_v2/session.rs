@@ -17,8 +17,8 @@ use ortres_provider::claude_query_runner_session::ClaudeAgentSdkQueryRunnerError
 use ortres_provider::claude_result_failure::iso_from_epoch_ms;
 use ortres_provider::claude_session_runtime::{
     CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL, CLAUDE_STOP_CONFIRM_TIMEOUT_MS, ClaudeAppContext,
-    ClaudeQueryExit, ClaudeSessionRuntime, ClaudeSessionRuntimeError, ClaudeStalledTurn,
-    ClaudeSteerStart, ClaudeTurnStart, is_claude_provider_continuation_turn,
+    ClaudeQueryExit, ClaudeRequestAnswer, ClaudeSessionRuntime, ClaudeSessionRuntimeError,
+    ClaudeStalledTurn, ClaudeSteerStart, ClaudeTurnStart, is_claude_provider_continuation_turn,
 };
 use ortres_provider::provider_adapter_error::{
     ProviderAdapterFailureReason, ProviderAdapterV2Error,
@@ -33,10 +33,11 @@ use ortres_provider::provider_core::server_id_allocator::derive;
 use ortres_provider::provider_core::server_provider_adapter::{
     ProviderAdapterV2ApplyModelSelectionInput, ProviderAdapterV2ApplyThreadTitleInput,
     ProviderAdapterV2EventStream, ProviderAdapterV2ForkThreadInput,
-    ProviderAdapterV2HasPendingBackgroundWorkForThreadOptions,
-    ProviderAdapterV2ReadThreadSnapshotInput, ProviderAdapterV2ResumeThreadInput,
-    ProviderAdapterV2RollbackTarget, ProviderAdapterV2RollbackThreadInput,
-    ProviderAdapterV2SessionRuntime, ProviderAdapterV2ThreadSnapshot,
+    ProviderAdapterV2HasPendingBackgroundWorkForThreadOptions, ProviderAdapterV2McpApps,
+    ProviderAdapterV2McpSignIn, ProviderAdapterV2ReadThreadSnapshotInput,
+    ProviderAdapterV2ResumeThreadInput, ProviderAdapterV2RollbackTarget,
+    ProviderAdapterV2RollbackThreadInput, ProviderAdapterV2SessionRuntime,
+    ProviderAdapterV2ThreadSnapshot,
 };
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequest;
 use ortres_provider::provider_core::server_random_uuid::random_uuid_v4;
@@ -49,6 +50,8 @@ use super::history::{
     NewProviderThread, TranscriptState, fork_up_to_message_id, make_provider_thread, native_id,
     native_thread_id, rollback_resume_session_at, transcript_state,
 };
+use super::mcp_apps::McpApps;
+use super::mcp_sign_in::McpSignIn;
 use super::prompt::{
     PromptBudget, PromptInput, add_app_context, make_claude_user_message_with_attachments,
     sdk_user_message, skill_mentions_from,
@@ -65,7 +68,7 @@ const RENAME_TIMEOUT: Duration = Duration::from_secs(10);
 const WAKE_TURN_START_DEADLINE: Duration = Duration::from_secs(2 * 60);
 const NO_DEADLINE: i64 = i64::MAX;
 
-type Runtime = ClaudeSessionRuntime<ClaudeHost>;
+pub(super) type Runtime = ClaudeSessionRuntime<ClaudeHost>;
 type AdapterResult<T> = Result<T, ProviderAdapterV2Error>;
 
 /// The error that stopped an operation, as the `cause` of the adapter error around it.
@@ -111,7 +114,7 @@ impl From<ClaudeSessionRuntimeError> for Cause {
 }
 
 impl Cause {
-    fn boxed(self) -> Option<Box<Value>> {
+    pub(super) fn boxed(self) -> Option<Box<Value>> {
         Some(Box::new(self.0))
     }
 }
@@ -266,7 +269,7 @@ impl SessionInner {
     }
 
     /// The live query of a provider thread that is not being closed.
-    fn live_for(&self, provider_thread: &Value) -> Option<Arc<LiveQuery>> {
+    pub(super) fn live_for(&self, provider_thread: &Value) -> Option<Arc<LiveQuery>> {
         let native_thread_id = native_id(provider_thread)?;
         self.live()
             .filter(|live| live.native_thread_id == native_thread_id)
@@ -817,16 +820,20 @@ impl SessionInner {
         &self,
         input: &ProviderAdapterV2RuntimeRequestResponseInput,
     ) -> Result<(), Cause> {
-        let answer =
-            self.with_runtime(|runtime| runtime.respond_to_runtime_request(&to_json(input)))?;
-        if let Some(live) = self.live()
-            && let Err(error) = live
-                .query
-                .answer_permission(answer.request, answer.result)
-                .await
-        {
-            // The process ended; its end settles the turn.
-            tracing::warn!(%error, "orchestration-v2.claude-permission-answer-failed");
+        let (live, answer) = self.with_runtime(|runtime| {
+            let answer = runtime.respond_to_runtime_request(&to_json(input))?;
+            Ok::<_, ClaudeSessionRuntimeError>((self.live(), answer))
+        })?;
+        let Some(live) = live else {
+            return Ok(());
+        };
+        match answer {
+            ClaudeRequestAnswer::ToolPermission { request, result } => {
+                live.answer_permission(*request, result).await;
+            }
+            ClaudeRequestAnswer::Callback { request_id, result } => {
+                live.answer_callback(&request_id, Ok(result)).await;
+            }
         }
         Ok(())
     }
@@ -970,13 +977,14 @@ impl SessionInner {
     }
 
     async fn close(&self) {
-        // The tasks end first, so closing settles nothing.
+        // The tasks end first, so closing settles nothing but the cards still open.
         lock(&self.tasks).abort_all();
         if let Some(live) = self.live() {
             // Marked first so a concurrent Stop tolerates writes to the closing CLI.
             live.mark_closed();
             live.query.close().await;
         }
+        self.with_runtime(|runtime| runtime.withdraw_requests());
     }
 }
 
@@ -1091,17 +1099,18 @@ impl ClaudeSession {
             "updatedAt": now,
             "lastError": null,
         });
-        let claude_config_dir = state
-            .input
-            .environment
-            .iter()
-            .find(|(name, _)| name == "CLAUDE_CONFIG_DIR")
-            .map(|(_, value)| value.clone());
+        let variable = |wanted: &str| {
+            let environment = &state.input.environment;
+            let set = environment.iter().find(|(name, _)| name == wanted);
+            set.map(|(_, value)| value.clone())
+        };
+        let claude_config_dir = variable("CLAUDE_CONFIG_DIR");
         let host = ClaudeHost {
             clock: Arc::clone(&state.input.clock),
             catalog: Arc::clone(&state.catalog),
             scoped_limit_names: Arc::clone(&state.input.hooks.scoped_limit_names),
             claude_config_dir: claude_config_dir.clone(),
+            task_list_id: variable("CLAUDE_CODE_TASK_LIST_ID"),
             home_directory: state.input.home_directory.clone(),
         };
         let mut runtime =
@@ -1328,6 +1337,14 @@ impl ProviderAdapterV2SessionRuntime for ClaudeSession {
             ))),
         }))
         .boxed()
+    }
+
+    fn mcp_apps(&self) -> Option<Arc<dyn ProviderAdapterV2McpApps>> {
+        Some(Arc::new(McpApps(Arc::clone(&self.inner))))
+    }
+
+    fn mcp_sign_in(&self) -> Option<Arc<dyn ProviderAdapterV2McpSignIn>> {
+        Some(Arc::new(McpSignIn(Arc::clone(&self.inner))))
     }
 
     fn rollback_thread(

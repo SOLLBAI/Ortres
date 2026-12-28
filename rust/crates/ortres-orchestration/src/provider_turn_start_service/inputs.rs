@@ -5,8 +5,10 @@ use std::sync::Arc;
 use futures::future::BoxFuture;
 use ortres_provider::provider_options::ModelSelection;
 use ortres_shared::server_settings::ServerSettings;
+pub use ortres_store::control_reads::turn_start::TurnStartContext;
 use ortres_store::control_reads::{
-    ControlReadError, ProjectionStoreV2Error, ReadCause, single_records,
+    ControlReadError, ProjectionStoreV2Error, ReadCause, runtime_recovery, single_records,
+    turn_start,
 };
 use ortres_store::run_checks;
 use ortres_store::thread_records::records::{self, ThreadRecords};
@@ -31,15 +33,6 @@ use crate::turn_item_position_store::{
 
 type Read<'a, T> = BoxFuture<'a, Result<T, ProjectionStoreV2Error>>;
 
-/// What `getTurnStartContext` answers. `runs`, `attempts`, `nodes`, `subagents`,
-/// `provider_sessions`, `provider_threads`, `provider_turns`, `messages`, `checkpoint_scopes`,
-/// `context_handoffs`, `context_transfers` and `turn_items` are read; the rest stays empty.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct TurnStartContext {
-    pub records: ThreadRecords,
-    pub has_conversation: bool,
-}
-
 /// The reads of `ProjectionStoreV2` that only a turn start makes.
 pub trait ProviderTurnStartProjections: Send + Sync {
     fn get_turn_start_context<'a>(
@@ -57,6 +50,46 @@ pub trait ProviderTurnStartProjections: Send + Sync {
 
     fn get_runtime_recovery_projection<'a>(&'a self, thread_id: &'a str)
     -> Read<'a, ThreadRecords>;
+}
+
+impl ProviderTurnStartProjections for SqlClient {
+    fn get_turn_start_context<'a>(
+        &'a self,
+        thread_id: &'a str,
+        run_id: &'a str,
+    ) -> Read<'a, TurnStartContext> {
+        Box::pin(async move {
+            let context = self.read(|connection| {
+                turn_start::get_turn_start_context(connection, thread_id, run_id)
+            });
+            Ok(context.await?)
+        })
+    }
+
+    fn get_turn_start_history<'a>(
+        &'a self,
+        thread_id: &'a str,
+        run_ids: Option<Vec<String>>,
+    ) -> Read<'a, Vec<Value>> {
+        Box::pin(async move {
+            let history = self.read(|connection| {
+                turn_start::get_turn_start_history(connection, thread_id, run_ids.as_deref())
+            });
+            Ok(history.await?)
+        })
+    }
+
+    fn get_runtime_recovery_projection<'a>(
+        &'a self,
+        thread_id: &'a str,
+    ) -> Read<'a, ThreadRecords> {
+        Box::pin(async move {
+            let projection = self.read(|connection| {
+                runtime_recovery::get_runtime_recovery_projection(connection, thread_id)
+            });
+            Ok(projection.await?)
+        })
+    }
 }
 
 /// The other reads of `ProjectionStoreV2` this service needs.

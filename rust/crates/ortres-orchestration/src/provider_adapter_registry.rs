@@ -21,6 +21,7 @@ use ortres_provider::provider_core::server_provider_adapter::{
 use ortres_provider::provider_core::server_provider_auth_flow::{
     Controller, CredentialBinding, ProviderAuthScope, ProviderSetupError,
 };
+use ortres_provider::provider_cursor::server_auth::ProviderAuthController as CursorController;
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -127,6 +128,20 @@ impl ProviderAdapterAuth for Controller {
         Box::new(move |scope| {
             async move { Controller::with_access(&self, &scope, start).await }.boxed()
         })
+    }
+}
+
+impl ProviderAdapterAuth for CursorController {
+    fn credential_binding(&self) -> Option<CredentialBinding> {
+        Some(CursorController::credential_binding(self))
+    }
+
+    fn is_changing_credentials(&self) -> Option<bool> {
+        Some(CursorController::is_changing_credentials(self))
+    }
+
+    fn with_access(self: Arc<Self>, start: SessionStart) -> SessionStart {
+        start
     }
 }
 

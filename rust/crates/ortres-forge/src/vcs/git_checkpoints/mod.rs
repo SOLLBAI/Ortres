@@ -24,6 +24,7 @@ use std::sync::Arc;
 use checkpoint_untracked_blobs::UntrackedBlobs;
 pub use clean_head::CaptureHeadInput;
 use clean_head::UnflaggedIndexes;
+pub use file_work::off_thread;
 use ortres_shared::host_process;
 use publish::Link;
 use tokio::sync::Semaphore;

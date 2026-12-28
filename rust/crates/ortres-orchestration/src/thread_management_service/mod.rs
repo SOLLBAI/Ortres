@@ -123,7 +123,7 @@ pub struct ThreadManagementServices<O> {
     pub output_schemas: Arc<dyn OutputSchemas>,
     pub change_request_hosts: Arc<dyn ChangeRequestHosts + Send + Sync>,
     pub clock: Arc<dyn ProviderSessionClock>,
-    /// `projectTurnItemForDetail` of `WireProjection.ts`, which has no Rust version yet.
+    /// `projectTurnItemForDetail` of `WireProjection.ts`.
     pub project_turn_item_for_detail: Arc<dyn Fn(Value) -> Value + Send + Sync>,
 }
 
