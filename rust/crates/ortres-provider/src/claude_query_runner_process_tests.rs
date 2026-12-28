@@ -440,6 +440,43 @@ echo '{"sessionId":"forked-1","headMessageId":"m1"}'"#,
 }
 
 #[tokio::test]
+async fn reads_settings_and_subagents_through_the_history_worker() {
+    let (worker, host) = fake_worker(
+        r#"printf '%s\n' "$2" "$3" "$4" "$CLAUDE_CONFIG_DIR" > "$(dirname "$0")/seen"
+case "$2" in
+  resolveSettings) echo '{"effective":{"model":"opus"},"sources":[]}' ;;
+  *) echo '[{"type":"user"}]' ;;
+esac"#,
+    );
+    let environment = vec![
+        ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+        ("CLAUDE_CONFIG_DIR".to_owned(), "/home/claude".to_owned()),
+    ];
+    let seen = || std::fs::read_to_string(worker.path("seen")).unwrap();
+
+    let options = json!({ "settingSources": ["user"], "cwd": "/repo" });
+    let settings = host.resolve_settings(&options, &environment).await.unwrap();
+    assert_eq!(
+        settings,
+        json!({ "effective": { "model": "opus" }, "sources": [] })
+    );
+    assert_eq!(
+        seen(),
+        format!("resolveSettings\nnone\n{options}\n/home/claude\n")
+    );
+
+    let read = Arc::new(host).subagent_messages(environment);
+    let options = json!({ "dir": "/repo", "limit": 1 });
+    let messages = read(FORK_SESSION_ID.to_owned(), "agent-1".to_owned(), options).await;
+    assert_eq!(messages, Ok(vec![json!({ "type": "user" })]));
+    let options = json!({ "dir": "/repo", "limit": 1, "agentId": "agent-1" });
+    assert_eq!(
+        seen(),
+        format!("getSubagentMessages\n{FORK_SESSION_ID}\n{options}\n/home/claude\n")
+    );
+}
+
+#[tokio::test]
 async fn only_a_forks_output_is_bounded() {
     let big = "head -c 9000000 /dev/zero | tr '\\000' ' '";
     let (_worker, host) = fake_worker(&format!("{big}\necho '[]'"));

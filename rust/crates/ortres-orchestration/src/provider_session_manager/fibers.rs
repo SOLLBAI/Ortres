@@ -38,6 +38,10 @@ impl Fiber {
         while ended.changed().await.is_ok() {}
     }
 
+    pub(crate) fn has_ended(&self) -> bool {
+        self.ended.has_changed().is_err()
+    }
+
     /// `===`.
     pub(super) fn is(&self, other: &Self) -> bool {
         self.ended.same_channel(&other.ended)

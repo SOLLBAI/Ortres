@@ -17,6 +17,7 @@ use ortres_provider::claude_query_runner_layer::ClaudeAgentSdkQueryOpenInput;
 use ortres_provider::claude_query_runner_session::{
     ClaudeAgentSdkQueryRunnerError, ClaudeAgentSdkQuerySession,
 };
+use ortres_provider::claude_result_failure::iso_from_epoch_ms;
 use ortres_provider::claude_session::{ClaudeInbound, ClaudeToolPermissionRequest};
 use ortres_provider::claude_session_runtime::{
     CLAUDE_STOP_CONFIRM_TIMEOUT_MS, ClaudeQueryExit, ClaudeToolPermissionOutcome,
@@ -25,6 +26,8 @@ use ortres_provider::claude_session_runtime::{
 use ortres_provider::provider_adapter_input::{
     ProviderAdapterV2RuntimePolicy, ProviderAdapterV2TurnInput,
 };
+use ortres_provider::provider_core::server_snapshot::ProviderUsageLimitsReport;
+use ortres_provider::provider_core::server_usage_limits::ServerProviderUsageWindow;
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 
@@ -39,6 +42,7 @@ use super::session::{Cause, Runtime, SessionInner};
 use super::settings::{claude_query_environment, sdk_launch_arg_settings};
 use super::{DRIVER, failure, lock, protocol};
 use crate::claude_model_options::CompiledClaudeModelSelection;
+use crate::provider::claude_usage_limits::{RateLimitInfo, claude_rate_limit_event_to_update};
 use crate::provider::drivers::claude_executable::claude_program_was_replaced;
 
 pub(super) const STOP_CONFIRM_TIMEOUT: Duration =
@@ -78,6 +82,8 @@ pub(super) struct LiveQuery {
     query_policy_key: String,
     program: Option<String>,
     started_with_api_model_id: String,
+    /// Where the process writes the output of its tasks.
+    pub task_output_root: Option<String>,
     closed: watch::Sender<bool>,
     state: Mutex<LiveState>,
 }
@@ -361,7 +367,9 @@ impl SessionInner {
             // Decided before the transcript read: with no pending wakeup then, none can fire
             // during it.
             let keeps_work = self.with_runtime(|runtime| {
-                runtime.runs_background_work() || runtime.holds_buffered_wake(native_thread_id)
+                runtime.runs_background_work()
+                    || runtime.has_scheduled_wakeup(native_thread_id)
+                    || runtime.holds_buffered_wake(native_thread_id)
             });
             if self.missed_transcript_messages(live).await {
                 if keeps_work {
@@ -451,7 +459,7 @@ impl SessionInner {
             // Its end settles its subagents before the new process can report any.
             self.close_live(live).await;
             if !replaces_own_process {
-                self.with_runtime(|runtime| runtime.clear_wake_state(&live.native_thread_id));
+                self.with_runtime(|runtime| runtime.reset_idle_thread(&live.native_thread_id));
             }
         }
 
@@ -553,7 +561,7 @@ impl SessionInner {
             Ok(opened) => opened,
             Err(error) => {
                 if replaces_own_process {
-                    self.with_runtime(|runtime| runtime.clear_wake_state(native_thread_id));
+                    self.with_runtime(|runtime| runtime.reset_idle_thread(native_thread_id));
                 }
                 return Err(error.into());
             }
@@ -570,6 +578,7 @@ impl SessionInner {
             query_policy_key,
             program,
             started_with_api_model_id: selection.api_model_id.clone(),
+            task_output_root: self.task_output_root(cwd),
             closed: watch::Sender::new(false),
             state: Mutex::new(LiveState {
                 selection,
@@ -640,7 +649,8 @@ impl SessionInner {
                 native_thread_id = live.native_thread_id,
                 "orchestration-v2.claude-query-close-timeout"
             );
-            self.settle_ended_query(live, ClaudeQueryExit::default());
+            self.settle_ended_query(live, ClaudeQueryExit::default())
+                .await;
         }
     }
 
@@ -658,14 +668,90 @@ impl SessionInner {
         }
     }
 
-    pub(super) fn settle_ended_query(&self, live: &Arc<LiveQuery>, exit: ClaudeQueryExit) {
+    pub(super) async fn settle_ended_query(&self, live: &Arc<LiveQuery>, exit: ClaudeQueryExit) {
+        if self.is_live(live) {
+            self.stop_output_tails(None).await;
+        }
+        let ended_at = self.now();
+        let flush = self.ask(live, Runtime::exit_flush_wait_ms).unwrap_or(0);
+        if flush > 0 {
+            tokio::time::sleep(Duration::from_millis(flush)).await;
+        }
         self.with_runtime(|runtime| {
             if self.remove_live(live) {
+                runtime.set_frame_time((flush > 0).then_some(ended_at));
                 runtime.query_exited(exit);
+                runtime.set_frame_time(None);
                 self.forget_mcp_sign_ins(live, runtime.take_mcp_sign_ins());
             }
         });
         live.mark_closed();
+    }
+
+    /// Waits for what `message` needs before the runtime handles it: the last output of the
+    /// calls it ends, subagent details only the CLI's storage has, and transcripts still being
+    /// flushed. Returns when it arrived, if that took a wait for a flush.
+    async fn await_frame_needs(&self, live: &Arc<LiveQuery>, message: &Value) -> Option<i64> {
+        let arrived_at = self.now();
+        let (ended, lookups, context) = self.ask(live, |runtime| {
+            (
+                runtime.tool_calls_ended_by(message),
+                runtime.subagent_lookups(std::iter::once(message)),
+                runtime.lookup_context(),
+            )
+        })?;
+        self.stop_output_tails(Some(&ended)).await;
+        if !lookups.is_empty()
+            && let Some((cwd, thread_id)) = context
+        {
+            self.look_up_subagents(&live.native_thread_id, cwd, &thread_id, lookups)
+                .await;
+        }
+        let flush = self.ask(live, |runtime| runtime.flush_wait_ms(message))?;
+        if flush == 0 {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(flush)).await;
+        Some(arrived_at)
+    }
+
+    /// Hands the driver what a `rate_limit_event` says about the account's limits.
+    async fn report_usage_limits(&self, message: &Value) {
+        let info = &message["rate_limit_info"];
+        if message["type"] != "rate_limit_event" || !info.is_object() {
+            return;
+        }
+        let hooks = &self.state.input.hooks;
+        let limit = RateLimitInfo {
+            rate_limit_type: info["rateLimitType"].as_str().map(str::to_owned),
+            utilization: info["utilization"].as_f64(),
+            resets_at: info["resetsAt"].as_f64(),
+        };
+        let update = claude_rate_limit_event_to_update(&limit, &lock(&hooks.scoped_limit_names));
+        let Some(update) = update else {
+            return;
+        };
+        let windows = update
+            .windows
+            .into_iter()
+            .map(|window| ServerProviderUsageWindow {
+                id: window.id,
+                kind: window.kind,
+                label: window.label,
+                model_ids: window.model_ids,
+                provider_ids: window.provider_ids,
+                used_percent: window.used_percent,
+                resets_at: window.resets_at,
+                window_duration_mins: window.window_duration_mins,
+            })
+            .collect();
+        (hooks.on_usage_limits)(ProviderUsageLimitsReport {
+            windows,
+            checked_at: iso_from_epoch_ms(self.now()),
+            auth_label: None,
+            complete: None,
+        })
+        .await;
     }
 
     async fn handle_inbound(self: &Arc<Self>, live: &Arc<LiveQuery>, inbound: ClaudeInbound) {
@@ -676,12 +762,16 @@ impl SessionInner {
                     (self.state.input.hooks.on_session_init)(cwd.clone());
                 }
                 self.look_up_mcp_sign_ins(live, &message).await;
+                self.report_usage_limits(&message).await;
                 self.capture_mcp_apps(live, &message).await;
+                let arrived_at = self.await_frame_needs(live, &message).await;
                 let blocked = self.with_runtime(|runtime| {
                     if !self.is_live(live) {
                         return false;
                     }
+                    runtime.set_frame_time(arrived_at);
                     runtime.handle_message(&message);
+                    runtime.set_frame_time(None);
                     runtime.take_blocked_by_pane()
                 });
                 if blocked {
@@ -767,7 +857,7 @@ async fn pump(session: Weak<SessionInner>, live: Arc<LiveQuery>) {
             .map(|(message, code)| (message, code.to_owned()));
         lock(&live.state).exit_cause = exit.cause.clone();
     }
-    session.settle_ended_query(&live, exit);
+    session.settle_ended_query(&live, exit).await;
 }
 
 /// `ProviderAdapterProtocolError` of a turn whose thread has no live query.

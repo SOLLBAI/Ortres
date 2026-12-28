@@ -198,7 +198,7 @@ fn translate_legacy_project_override_patch(
 }
 
 /// `globalIdleCompaction`: the stored mode, else the one the legacy switch stands for.
-fn global_idle_compaction(current: &Map<String, Value>) -> String {
+pub fn global_idle_compaction(current: &Map<String, Value>) -> String {
     let mode = current
         .get("idleCompaction")
         .and_then(Value::as_str)

@@ -53,7 +53,7 @@ mod guest_share;
 pub(crate) mod helpers;
 mod ids;
 mod inputs;
-mod message;
+pub(crate) mod message;
 pub(crate) mod mode_limit;
 pub(crate) mod policy_views;
 pub(crate) mod prelude;

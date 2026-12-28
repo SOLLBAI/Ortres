@@ -337,7 +337,7 @@ fn shuffled_colours() -> [&'static str; CHALLENGES] {
 
 /// The services `make` takes from its context.
 pub struct InferenceImageChecksServices {
-    /// `fetch_http_client(direct_http_client())` on a real server.
+    /// `fetch_client()` on a real server.
     pub client: HttpClient,
     pub get_settings: GetSettings,
     pub secrets: SecretResolver,

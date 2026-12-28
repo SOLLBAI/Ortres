@@ -50,7 +50,7 @@ fn trimmed(value: &Value) -> Option<String> {
 }
 
 /// `SecretReference`.
-fn read_reference(reference: &Value) -> Option<SecretReference> {
+pub(super) fn read_reference(reference: &Value) -> Option<SecretReference> {
     let provider = trimmed(reference.get("provider")?)?;
     if !is_slug(&provider, PROVIDER_MAX_LENGTH, |first| {
         first.is_ascii_alphanumeric()

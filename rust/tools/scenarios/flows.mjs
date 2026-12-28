@@ -927,6 +927,135 @@ export const flows = [
     },
   },
   {
+    name: "check-secret",
+    async run({ client, backend }, record) {
+      const call = async (method, payload) =>
+        unwrapExit(await client.request(method, payload), method);
+      const vault = {
+        kind: "one_password",
+        label: "Scenario vault",
+        config: { account: "scenario" },
+      };
+      await call("server.updateSettings", { patch: { secretProviders: { scenario: vault } } });
+      // Not a 1Password reference, so no `op` of this machine is run.
+      const source = { provider: "scenario", reference: "no-reference" };
+      const checked = await call("server.checkSecretSource", { source });
+      record("server.checkSecretSource", checked);
+      if (checked._tag !== "Failed" || !checked.detail.includes("Scenario vault")) {
+        throw new Error("Expected a failed check that names the provider");
+      }
+      await call("server.updateSettings", { patch: { secretProviders: { scenario: null } } });
+      if (backend.backend === "ortresd") {
+        const log = NodePath.join(backend.home, "userdata", "logs", "ortresd-rpc.ndjson");
+        const answered = NodeFS.readFileSync(log, "utf8")
+          .split("\n")
+          .filter((line) => line.includes('"m":"server.checkSecretSource"'))
+          .map((line) => JSON.parse(line).o);
+        if (answered.join() !== "answered") {
+          throw new Error(`ortresd left the secret check to Node: ${answered.join(", ")}`);
+        }
+      }
+    },
+  },
+  {
+    name: "usage-limit-source",
+    async run({ client, backend }, record) {
+      const redeemed = [];
+      // A hub with one Codex account. It asks no provider.
+      const hub = NodeHttp.createServer(async (request, response) => {
+        let body = "";
+        for await (const chunk of request) body += chunk;
+        const answer = (status, value) => {
+          response.writeHead(status, { "content-type": "application/json" });
+          response.end(JSON.stringify(value));
+        };
+        if (request.headers.authorization !== "Bearer fake-scenario") return answer(401, {});
+        const route = request.url.replace("/v0/management/", "");
+        if (route === "auth-files") {
+          const file = { id: "scenario.json", auth_index: "1", provider: "codex" };
+          return answer(200, { files: [file] });
+        }
+        if (route === "reset-quota") return answer(200, {});
+        if (route !== "api-call") return answer(404, {});
+        const { url, data } = JSON.parse(body);
+        const upstream = (value) => answer(200, { status_code: 200, body: JSON.stringify(value) });
+        if (url.endsWith("/consume")) {
+          redeemed.push(JSON.parse(data).credit_id);
+          return upstream({ code: "reset" });
+        }
+        if (url.endsWith("/rate-limit-reset-credits")) return upstream({ credits: [] });
+        const used = redeemed.length === 0 ? 90 : 0;
+        upstream({ plan_type: "plus", rate_limit: { primary_window: { used_percent: used } } });
+      });
+      const port = await reservePort();
+      await new Promise((resolve) => hub.listen(port, "127.0.0.1", resolve));
+      const seen = [];
+      let wake = () => {};
+      const subscription = client.stream(
+        "subscribeServerConfig",
+        { usageLimitSources: true },
+        (event) => {
+          if (event.type !== "usageLimitSourcesUpdated") return;
+          seen.push(event.payload.sources);
+          wake();
+        },
+      );
+      const heard = async (what, holds) => {
+        const deadline = Date.now() + 30_000;
+        while (!holds(seen.at(-1))) {
+          if (Date.now() > deadline) throw new Error(`No subscriber heard of ${what}`);
+          await Promise.race([new Promise((resolve) => (wake = resolve)), sleep(500)]);
+        }
+        const text = JSON.stringify(seen.at(-1));
+        if (text.includes("fake-scenario")) throw new Error("A subscriber was sent the key");
+        record(
+          `subscribeServerConfig.${what}`,
+          JSON.parse(text.replaceAll(String(port), "<PORT>")),
+        );
+      };
+      const usedPercent = (sources) =>
+        sources?.[0]?.accounts[0]?.usageLimits?.windows[0]?.usedPercent;
+      const call = async (method, payload) =>
+        unwrapExit(await client.request(method, payload), method);
+      const change = (scenario) =>
+        call("server.updateSettings", { patch: { usageLimitSources: { scenario } } });
+      try {
+        await change({
+          kind: "cliproxy",
+          label: "Scenario hub",
+          url: `http://127.0.0.1:${port}`,
+          managementKey: "fake-scenario",
+          enabled: true,
+        });
+        await heard("read", (sources) => usedPercent(sources) === 90);
+        const credit = { accountId: "scenario.json", creditId: "scenario-credit" };
+        const method = "provider.consumeResetCredit";
+        record(method, await call(method, { sourceId: "scenario", ...credit }));
+        await heard("redeemed", (sources) => usedPercent(sources) === 0);
+        record(`${method}.unknown`, await client.request(method, { sourceId: "gone", ...credit }));
+        if (redeemed.join() !== "scenario-credit") {
+          throw new Error(`Expected one redemption, not ${redeemed.length}`);
+        }
+        await change(null);
+        await heard("removed", (sources) => sources?.length === 0);
+        if (backend.backend === "ortresd") {
+          const log = NodePath.join(backend.home, "userdata", "logs", "ortresd-rpc.ndjson");
+          const outcomes = NodeFS.readFileSync(log, "utf8")
+            .split("\n")
+            .filter((line) => line.includes(`"m":"${method}"`))
+            .map((line) => JSON.parse(line).o);
+          if (outcomes.join() !== "answered,failed") {
+            throw new Error(`ortresd left reset credits to Node: ${outcomes.join(", ")}`);
+          }
+        }
+      } finally {
+        subscription.interrupt();
+        hub.close();
+        hub.closeAllConnections();
+      }
+    },
+  },
+  {
     name: "provider-sign-in",
     async run({ client, backend, repoRoot }, record) {
       const instanceId = "scenarioSignIn";
