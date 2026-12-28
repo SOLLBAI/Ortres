@@ -15,7 +15,7 @@ use tokio::sync::watch;
 use super::super::params::native_thread_id_of;
 use super::super::{CODEX_PROVIDER, codex_timestamp, now_iso};
 use super::turns::TurnContext;
-use super::{ActiveTurn, Chore, State, root_terminal, text_of};
+use super::{ActiveTurn, Chore, State, text_of};
 
 /// `CodexGoalHold`: a completed turn whose run waits for the next turn Codex starts for the goal.
 pub struct GoalHold {
@@ -237,6 +237,10 @@ impl State {
             .or_default() += 1;
     }
 
+    pub(super) fn goal_is_stopping(&self, native_thread_id: &str) -> bool {
+        self.goals.stops.contains_key(native_thread_id)
+    }
+
     pub fn end_goal_stop(&mut self, native_thread_id: &str) {
         if let Some(stops) = self.goals.stops.get_mut(native_thread_id) {
             *stops -= 1;
@@ -330,7 +334,7 @@ impl State {
         self.chore(match claimed {
             Some(hold) => Chore::PauseGoalForWake {
                 native_thread_id,
-                hold,
+                hold: Box::new(hold),
             },
             None => Chore::ExpireGoalHold {
                 native_thread_id,
@@ -399,6 +403,9 @@ impl State {
         self.emit(context.updated(record));
         terminal.status = status;
         self.emit_root_terminal(&context, TurnTerminal::Settled(terminal));
+        if status == SettledTurnStatus::Completed {
+            self.chore(Chore::SamplePromptSuggestion { context });
+        }
     }
 
     /// `heldGoalTurn`: what tells which turn continues a held run.
@@ -436,15 +443,8 @@ impl State {
             );
             if let Some(turn) = self.turns.active.get(native_turn_id) {
                 let continued = Arc::clone(&turn.context);
-                let run = self.goals.runs.iter_mut().find(|run| {
-                    run.iter()
-                        .any(|turn| turn.provider_turn_id == context.provider_turn_id)
-                });
                 next.send_replace(Some(continued.provider_turn_id.clone()));
-                match run {
-                    Some(run) => run.push(continued),
-                    None => self.goals.runs.push(vec![context, continued]),
-                }
+                self.continue_run(context, continued);
             }
             return true;
         }
@@ -466,6 +466,18 @@ impl State {
         orphan
     }
 
+    /// Makes `next` the latest turn of the run that `previous` belongs to.
+    pub(super) fn continue_run(&mut self, previous: Arc<TurnContext>, next: Arc<TurnContext>) {
+        let run = self.goals.runs.iter_mut().find(|run| {
+            run.iter()
+                .any(|turn| turn.provider_turn_id == previous.provider_turn_id)
+        });
+        match run {
+            Some(run) => run.push(next),
+            None => self.goals.runs.push(vec![previous, next]),
+        }
+    }
+
     /// `emitRootTerminal`.
     pub(super) fn emit_root_terminal(
         &mut self,
@@ -476,7 +488,12 @@ impl State {
             &terminal,
             TurnTerminal::Settled(settled) if settled.status == SettledTurnStatus::Completed
         );
-        self.emit(ProviderAdapterV2Event::TurnTerminal(terminal));
+        let unpublished = if self.awaits_reset(&terminal) {
+            Some(terminal)
+        } else {
+            self.publish_root_terminal(context, terminal);
+            None
+        };
         if !completed {
             let run = self.run_turns(context);
             self.terminalized_non_completed
@@ -491,6 +508,12 @@ impl State {
             .and_then(|id| self.goals.root_threads.get_mut(id))
         {
             thread["status"] = json!("idle");
+        }
+        if let Some(terminal) = unpublished {
+            self.chore(Chore::ReadUsageReset {
+                context: Arc::clone(context),
+                terminal: Box::new(terminal),
+            });
         }
     }
 
@@ -523,7 +546,7 @@ impl State {
                 .emit(&self.events, true);
         }
         self.emit(record("completed", Some(&now)));
-        let terminal = root_terminal(&turn, "completed", &Value::Null);
+        let terminal = self.root_terminal(&turn, "completed", &now, &Value::Null, None);
         self.emit_root_terminal(&context, terminal);
     }
 

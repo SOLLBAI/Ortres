@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 use super::super::CodexFailure;
 use super::super::state::Chore;
@@ -24,13 +24,11 @@ pub(super) async fn run_chores(
 ) {
     let start = async {
         while let Some(chore) = chores.recv().await {
-            let Some(session) = session.upgrade() else {
-                return;
-            };
-            let is_closed = session.closed.subscribe();
+            let run = run_later(Weak::clone(&session), chore);
+            let is_closed = is_closed.clone();
             tokio::spawn(async move {
                 tokio::select! {
-                    () = session.run_chore(chore) => {}
+                    () = run => {}
                     () = closed(is_closed) => {}
                 }
             });
@@ -38,7 +36,17 @@ pub(super) async fn run_chores(
     };
     tokio::select! {
         () = start => {}
-        () = closed(is_closed) => {}
+        () = closed(is_closed.clone()) => {}
+    }
+}
+
+/// A chore that waits first does not keep the session alive meanwhile.
+async fn run_later(session: Weak<CodexSession>, chore: Chore) {
+    if let Some(delay) = chore.delay() {
+        sleep(delay).await;
+    }
+    if let Some(session) = session.upgrade() {
+        session.run_chore(chore).await;
     }
 }
 
@@ -85,6 +93,10 @@ impl CodexSession {
                 ("end a goal run", Duration::MAX)
             }
             Chore::StopOrphanGoalTurn { .. } => ("stop a goal turn without a run", Duration::MAX),
+            Chore::FailStalledRetry { .. } => ("stop a stalled turn", INTERRUPT_TIMEOUT),
+            Chore::RetryAtCapacity { .. } => ("retry a turn at capacity", Duration::MAX),
+            Chore::ReadUsageReset { .. } => ("read a usage limit", Duration::MAX),
+            Chore::SamplePromptSuggestion { .. } => ("sample a prompt suggestion", Duration::MAX),
         };
         let failure = match timeout(limit, self.ask_chore(chore)).await {
             Ok(Ok(())) => return,
@@ -121,7 +133,8 @@ impl CodexSession {
                 native_thread_id,
                 hold,
             } => {
-                self.pause_claimed_goal(&native_thread_id, hold, true).await;
+                self.pause_claimed_goal(&native_thread_id, *hold, true)
+                    .await;
             }
             Chore::StopOrphanGoalTurn {
                 native_thread_id,
@@ -139,6 +152,26 @@ impl CodexSession {
                     "items": context_items(&context),
                 });
                 self.request("thread/inject_items", &params).await?;
+            }
+            Chore::FailStalledRetry {
+                native_thread_id,
+                native_turn_id,
+                retry_id,
+                ..
+            } => {
+                let failed = self.state().fail_stalled_retry(&native_turn_id, retry_id);
+                if failed {
+                    let params = json!({ "threadId": native_thread_id, "turnId": native_turn_id });
+                    self.request("turn/interrupt", &params).await?;
+                }
+            }
+            Chore::RetryAtCapacity { failure, .. } => self.retry_at_capacity(*failure).await?,
+            Chore::ReadUsageReset { context, terminal } => {
+                self.read_usage_reset().await;
+                self.state().publish_root_terminal(&context, *terminal);
+            }
+            Chore::SamplePromptSuggestion { context } => {
+                self.sample_prompt_suggestion(&context).await;
             }
         }
         Ok(())

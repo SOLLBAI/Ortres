@@ -4,6 +4,7 @@
 //! `turnTerminalizationPermit`. Here one lock holds all of it and no handler waits while holding
 //! it, so a turn's events leave in one piece without a permit.
 
+mod failures;
 mod goals;
 mod items;
 mod requests;
@@ -13,19 +14,15 @@ mod turns;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
+use jiff::tz::TimeZone;
 use ortres_provider::adapter_event::{
-    FailedTurnStatus, MessageUpdated, NodeUpdated, ProviderAdapterV2Event, ProviderSessionUpdated,
-    SettledTurnStatus, ThreadDisposition, TurnItemUpdated, TurnTerminal, TurnTerminalFailed,
-    TurnTerminalSettled,
+    MessageUpdated, NodeUpdated, ProviderAdapterV2Event, ProviderSessionUpdated, TurnItemUpdated,
+    TurnTerminal,
 };
 use ortres_provider::codex_approvals::PatchChangeKind;
-use ortres_provider::codex_failure::{
-    codex_error_info_code, codex_terminal_failure_class, with_codex_managed_failure,
-};
-use ortres_provider::codex_items::{
-    codex_native_item_ref, map_codex_turn_status, provider_turn_status_to_terminal,
-};
+use ortres_provider::codex_items::{codex_native_item_ref, map_codex_turn_status};
 use ortres_provider::codex_turn_usage::{CodexThreadTokenUsage, CodexTurnTokenUsageState};
 use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
 use ortres_provider::provider_adapter_input::{
@@ -33,8 +30,6 @@ use ortres_provider::provider_adapter_input::{
 };
 use ortres_provider::provider_core::server_id_allocator::{IdAllocatorV2, derive};
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
-use ortres_provider::provider_core::server_usage_limits::ProviderUsageLimitsUpdate;
-use ortres_provider::provider_failure_text::{ProviderFailureInput, make_provider_failure};
 use ortres_provider::text_delta_coalescer::{ProviderTextDeltaCoalescer, ProviderTextDeltaUpdate};
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, watch};
@@ -42,7 +37,8 @@ use tokio::task::AbortHandle;
 
 use super::params::{codex_provider_turn_token_usage, native_thread_id_of};
 use super::{CODEX_PROVIDER, CodexAdapterV2Options, codex_timestamp, now_iso};
-use crate::provider::codex_usage_limits::{codex_rate_limits_to_update, merge_codex_rate_limits};
+pub(super) use failures::CapacityFailure;
+use failures::{CapacityContinuation, LimitedItem, NextAttempt, NoticedFailure, ProviderRetry};
 use goals::Goals;
 pub(super) use goals::{GoalHold, provider_goal};
 use items::ImageWork;
@@ -79,7 +75,7 @@ pub(super) enum Chore {
     /// A delegated task will wake the thread, so its goal rests until then.
     PauseGoalForWake {
         native_thread_id: String,
-        hold: GoalHold,
+        hold: Box<GoalHold>,
     },
     StopOrphanGoalTurn {
         native_thread_id: String,
@@ -95,6 +91,37 @@ pub(super) enum Chore {
         native_thread_id: String,
         context: Value,
     },
+    /// Codex still tries again by itself when the retry budget ends.
+    FailStalledRetry {
+        native_thread_id: String,
+        native_turn_id: String,
+        retry_id: u64,
+        after: Duration,
+    },
+    RetryAtCapacity {
+        failure: Box<CapacityFailure>,
+        after: Duration,
+    },
+    /// A usage limit ended a run and nothing said yet when it resets.
+    ReadUsageReset {
+        context: Arc<TurnContext>,
+        terminal: Box<TurnTerminal>,
+    },
+    SamplePromptSuggestion {
+        context: Arc<TurnContext>,
+    },
+}
+
+impl Chore {
+    /// How long the chore waits before it begins.
+    pub fn delay(&self) -> Option<Duration> {
+        match self {
+            Self::FailStalledRetry { after, .. } | Self::RetryAtCapacity { after, .. } => {
+                Some(*after)
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Where events go; `None` once the stream has failed or closed.
@@ -137,6 +164,16 @@ struct ActiveTurn {
     unknown_outcome_command_ids: HashSet<String>,
     /// `offeredContinuationItemsByTurn`.
     offered_command_ids: HashSet<String>,
+    /// `recoveredProviderRetries`.
+    recovered_retries: u64,
+    /// `latestProviderFailure`: what Codex said ends the turn.
+    latest_failure: Option<NoticedFailure>,
+    /// The turn's entry in `providerRetries`.
+    retry: Option<ProviderRetry>,
+    /// `capacityRetryAttempt`.
+    capacity_attempts: u64,
+    capacity_pending: Option<NextAttempt>,
+    applied_service_tier: Option<String>,
 }
 
 impl ActiveTurn {
@@ -157,6 +194,12 @@ impl ActiveTurn {
             closed_command_ids: HashSet::new(),
             unknown_outcome_command_ids: HashSet::new(),
             offered_command_ids: HashSet::new(),
+            recovered_retries: 0,
+            latest_failure: None,
+            retry: None,
+            capacity_attempts: 0,
+            capacity_pending: None,
+            applied_service_tier: None,
         }
     }
 
@@ -306,6 +349,13 @@ pub(super) struct State {
     usage_by_thread: HashMap<String, CodexTurnTokenUsageState>,
     /// `rateLimitSnapshot`.
     rate_limits: Option<Value>,
+    /// The zone Codex writes times in.
+    time_zone: TimeZone,
+    /// `limitedTurnItems`, by provider thread.
+    limited_items: HashMap<String, LimitedItem>,
+    last_retry_id: u64,
+    /// `capacityContinuations`, by native thread.
+    capacity_continuations: HashMap<String, CapacityContinuation>,
     /// `subagentSelections`: what every native thread runs with, as far as Codex said.
     thread_selections: HashMap<String, ThreadSelection>,
     /// A reroute names one turn; until new settings arrive, the thread's model is unknown.
@@ -358,6 +408,7 @@ impl State {
         events: mpsc::UnboundedSender<EventResult>,
         chores: mpsc::UnboundedSender<Chore>,
         options: &CodexAdapterV2Options,
+        time_zone: TimeZone,
         session: Value,
     ) -> Self {
         Self {
@@ -379,6 +430,10 @@ impl State {
             terminalized_non_completed: HashSet::new(),
             usage_by_thread: HashMap::new(),
             rate_limits: None,
+            time_zone,
+            limited_items: HashMap::new(),
+            last_retry_id: 0,
+            capacity_continuations: HashMap::new(),
             thread_selections: HashMap::new(),
             subagents: HashMap::new(),
             pending_child_turns: HashMap::new(),
@@ -777,6 +832,8 @@ impl State {
         {
             self.report_startup_phase();
         }
+        let continuation = native_thread_id_of(&input.provider_thread)
+            .and_then(|native_thread_id| self.capacity_continuations.remove(native_thread_id));
         let context = Arc::new(TurnContext::of_root(
             input,
             native_turn_id,
@@ -789,6 +846,10 @@ impl State {
             native_turn_id.to_owned(),
             ActiveTurn::new(Arc::clone(&context)),
         );
+        self.limited_items.remove(context.provider_thread_id());
+        if let Some(continuation) = continuation {
+            self.adopt_capacity_retry(continuation, native_turn_id);
+        }
         self.emit(context.updated(context.record("running", None)));
         self.remember_root_thread(&context.provider_thread);
         self.emit_mcp_startup_failures(native_turn_id);
@@ -855,13 +916,6 @@ impl State {
         }
     }
 
-    /// `account/rateLimits/updated`: what changed for the user, if anything.
-    pub fn rate_limits_updated(&mut self, limits: &Value) -> Option<ProviderUsageLimitsUpdate> {
-        let previous = self.rate_limits.take();
-        self.rate_limits = merge_codex_rate_limits(previous.as_ref(), limits);
-        codex_rate_limits_to_update(limits, previous.as_ref())
-    }
-
     /// The event of `thread/tokenUsage/updated`.
     pub fn token_usage_updated(&mut self, turn_id: &str, token_usage: &Value) {
         let Some(turn) = self.turns.active.get(turn_id) else {
@@ -892,16 +946,22 @@ impl State {
             return;
         };
         let stopped = status == "completed" && self.interrupting.contains(turn_id);
+        let completed_at = codex_timestamp(&native_turn["completedAt"]);
+        let error = &native_turn["error"];
+        if status == "failed" && self.retry_at_capacity(turn_id, &completed_at, error) {
+            return;
+        }
         self.finalize_turn(
             turn_id,
             if stopped { "interrupted" } else { status },
-            &codex_timestamp(&native_turn["completedAt"]),
-            &native_turn["error"],
+            &completed_at,
+            error,
             waits_for_wake,
+            false,
         );
     }
 
-    /// `finalizeCodexTurn` and `emitRootTerminal`.
+    /// `finalizeCodexTurn`. With `continue_run` the turn ends and its run goes on in another.
     fn finalize_turn(
         &mut self,
         turn_id: &str,
@@ -909,8 +969,10 @@ impl State {
         completed_at: &str,
         error: &Value,
         waits_for_wake: bool,
+        continue_run: bool,
     ) {
         if status != "completed"
+            && !continue_run
             && let Some(turn) = self.turns.active.get(turn_id)
         {
             let run = self.run_turns(&turn.context);
@@ -933,6 +995,12 @@ impl State {
             return;
         };
         turn.file_change_kinds.clear();
+        let retry = turn.retry.take();
+        if let Some(retry) = &retry
+            && !continue_run
+        {
+            self.end_retry(&turn, retry, status, completed_at);
+        }
         turn.settle_compactions(&self.events, status, completed_at);
         turn.settle_images(&self.events, status == "completed");
         let context = Arc::clone(&turn.context);
@@ -957,13 +1025,25 @@ impl State {
         self.settle_child_turn(&context, status, completed_at);
         let running_commands = turn.running_commands.clone();
         turn.settle_tools(&self.events, status, completed_at);
-        if context.subagent.is_none() {
-            match (root_terminal(&turn, status, error), held_record) {
+        let ends_run = context.subagent.is_none() && !continue_run;
+        // A held goal samples once its run settles.
+        let suggests = ends_run && status == "completed" && held_record.is_none();
+        if ends_run {
+            let terminal = self.root_terminal(&turn, status, completed_at, error, retry.as_ref());
+            match (terminal, held_record) {
                 (TurnTerminal::Settled(terminal), Some(record)) => {
                     self.hold_run(&context, terminal, record, waits_for_wake);
                 }
                 (terminal, _) => self.end_root(&context, terminal),
             }
+        }
+        if suggests {
+            self.chore(Chore::SamplePromptSuggestion {
+                context: Arc::clone(&context),
+            });
+        }
+        if !continue_run && let Some(next) = &turn.capacity_pending {
+            next.settle(None);
         }
         if status == "completed" && turn.has_retained_work() {
             self.turns.settled.insert(turn_id.to_owned(), turn);
@@ -1062,6 +1142,7 @@ impl State {
             text_of(payload, "itemId"),
             text_of(payload, "delta"),
         ) {
+            self.recovered(turn_id);
             self.agent_message_deltas
                 .append(now_ms, turn_id, item_id, delta);
         }
@@ -1145,6 +1226,7 @@ impl State {
         if delta.is_empty() || !self.is_active(turn_id) {
             return;
         }
+        self.recovered(turn_id);
         let key = self.reasoning_part_key(turn_id, item_id, stream, index);
         // Reserve positions before delayed flushes so later tools stay after them.
         if let Some(turn) = self.turns.active.get_mut(turn_id) {
@@ -1235,60 +1317,4 @@ impl State {
             self.emit_proposed_plan(&update);
         }
     }
-}
-
-/// `makeRootTerminalEvent`, from the turn's own error alone.
-fn root_terminal(turn: &ActiveTurn, status: &str, error: &Value) -> TurnTerminal {
-    let context = &turn.context;
-    let provider_thread_id = context.provider_thread_id().to_owned();
-    let settled = match provider_turn_status_to_terminal(status) {
-        Some("completed") => SettledTurnStatus::Completed,
-        Some("interrupted") => SettledTurnStatus::Interrupted,
-        Some("cancelled") => SettledTurnStatus::Cancelled,
-        _ => {
-            let message = error["message"].as_str();
-            let error_info = error.get("codexErrorInfo").filter(|info| !info.is_null());
-            let code = codex_error_info_code(error_info);
-            let failure = with_codex_managed_failure(
-                &make_provider_failure(&ProviderFailureInput {
-                    cause: None,
-                    message,
-                    code: code.as_deref(),
-                    class: Some(codex_terminal_failure_class(error_info, code.as_deref())),
-                    retryable: None,
-                    reset_at: None,
-                }),
-                &json!(message),
-            );
-            let failure_item = format!("terminal-failure:{}", context.provider_turn_id);
-            return TurnTerminal::Failed(TurnTerminalFailed {
-                driver: CODEX_PROVIDER.to_owned(),
-                provider_thread_id,
-                provider_turn_id: context.provider_turn_id.clone(),
-                run_ordinal: context.input.run_ordinal,
-                failure_item_ordinal: context.position(&failure_item, None).0,
-                failure_item_id: None,
-                status: FailedTurnStatus::Failed,
-                failure,
-                retry: None,
-                retry_started_at: None,
-                thread_disposition: ThreadDisposition::Reusable,
-                prompt_dropped: None,
-                child_turns_continue: None,
-                retained_runtime_request_ids: None,
-            });
-        }
-    };
-    TurnTerminal::Settled(TurnTerminalSettled {
-        driver: CODEX_PROVIDER.to_owned(),
-        provider_thread_id,
-        provider_turn_id: context.provider_turn_id.clone(),
-        run_ordinal: context.input.run_ordinal,
-        status: settled,
-        failure: None,
-        reason: turn.hook_stop_reason.clone(),
-        thread_disposition: ThreadDisposition::Reusable,
-        prompt_dropped: None,
-        retained_runtime_request_ids: None,
-    })
 }

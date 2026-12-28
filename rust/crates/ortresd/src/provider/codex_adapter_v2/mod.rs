@@ -2,8 +2,7 @@
 //! Port of `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`: the app-server session,
 //! its threads and turns, the agents and commands Codex starts by itself, and what it asks the user.
 //!
-//! Nothing uses this adapter yet. Not ported: provider and capacity retries, the reset time
-//! of a usage limit that ended a turn, and next-prompt suggestions.
+//! Nothing uses this adapter yet.
 
 pub mod create;
 mod params;
@@ -33,6 +32,7 @@ use super::codex_app_server_client_factory::{
     CodexAppServerClientFactory, CodexAppServerOpenInput, CodexAppServerSettings,
 };
 use super::codex_gateway::CodexGatewaySource;
+use super::codex_usage_limits::codex_time_zone;
 use super::drivers::codex_driver::OnUsageLimits;
 use super::drivers::codex_managed_provider::ResolveManagedRuntime;
 use super::provider_compatibility::CompatibilityAdvisory;
@@ -290,6 +290,7 @@ impl CodexAdapterV2 {
                 runtime.environment,
             ),
         };
+        let time_zone = codex_time_zone(environment.get("TZ").map(String::as_str));
         let opened = options
             .client_factory
             .open(CodexAppServerOpenInput {
@@ -313,6 +314,7 @@ impl CodexAdapterV2 {
             Arc::clone(options),
             app_server,
             scope,
+            time_zone,
             &self.capabilities,
             &input,
         );

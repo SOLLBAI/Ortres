@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
+use super::super::params::native_thread_id_of;
 use super::super::state::{Signal, Terminal, TurnContext};
 use super::super::{CODEX_PROVIDER, CodexFailure};
 use super::goals::GoalStop;
@@ -110,11 +111,33 @@ impl CodexSession {
         mut input: ProviderAdapterV2InterruptInput,
         mut caller_gone: oneshot::Receiver<()>,
     ) -> Result<Delivered, CodexFailure> {
+        let starting = native_thread_id_of(&input.provider_thread).and_then(|native_thread_id| {
+            let state = self.state();
+            let latest = state.latest_run_turn_id(&input.provider_turn_id);
+            state.starting_retry(native_thread_id, &latest)
+        });
+        if let Some((_, next)) = &starting {
+            let started = tokio::select! {
+                started = timeout(REQUEST_TIMEOUT, next.wait()) => started.is_ok(),
+                _ = &mut caller_gone => return Ok(Delivered::Confirmed),
+            };
+            if !started {
+                return Err(protocol_error(
+                    "Codex did not start the capacity retry within 10 seconds; Stop could not be delivered.".to_owned(),
+                )
+                .into());
+            }
+        }
         let _goal_stop = GoalStop::begin(&self, &input.provider_thread);
-        let goal_turns = tokio::select! {
+        let mut goal_turns = tokio::select! {
             goal_turns = self.resolve_goal_stop(&mut input) => goal_turns,
             _ = &mut caller_gone => return Ok(Delivered::Confirmed),
         };
+        if let Some((context, _)) = starting
+            && !goal_turns.iter().any(|turn| Arc::ptr_eq(turn, &context))
+        {
+            goal_turns.push(context);
+        }
         let Some(mut stop) = self.plan_stop(&input, goal_turns)? else {
             return Ok(Delivered::Confirmed);
         };
@@ -212,6 +235,10 @@ impl CodexSession {
 
     async fn deliver(self: &Arc<Self>, stop: &mut Stop) -> Result<Delivered, CodexFailure> {
         for context in stop.contexts() {
+            if self.state().waits_for_capacity(&context) {
+                self.state().interrupt(&context);
+                continue;
+            }
             // Codex accepted a queued turn; it can only be interrupted once it runs.
             if let Some(start) = &context.native_start
                 && timeout(REQUEST_TIMEOUT, start.wait()).await.is_err()

@@ -506,6 +506,7 @@ impl State {
         });
         if parent.subagent.is_some()
             || parent_runs
+            || self.capacity_retry_starts(parent.native_thread_id())
             || self
                 .terminalized_non_completed
                 .contains(&parent.native_turn_id)

@@ -1,6 +1,7 @@
 //! One Codex app-server and the threads it runs.
 
 mod chores;
+mod failures;
 mod goals;
 mod mcp;
 mod requests;
@@ -16,16 +17,18 @@ use std::time::Duration;
 
 use futures::FutureExt as _;
 use futures::StreamExt as _;
+use jiff::tz::TimeZone;
 use ortres_orchestration::attachment_claims::{ChatAttachment, resolve_attachment_path};
 use ortres_provider::codex_app_server::client::CodexAppServerClient;
 use ortres_provider::codex_app_server::errors::{CodexAppServerError, CodexAppServerRequestError};
+use ortres_provider::codex_app_server::protocol::OnResult;
 use ortres_provider::codex_developer_instructions::T3CodeToolAvailability;
 use ortres_provider::codex_tool_output::codex_skill_mention_text;
 use ortres_provider::provider_adapter_error::{
     ProviderAdapterFailureReason, ProviderAdapterV2Error,
 };
 use ortres_provider::provider_adapter_input::{
-    ProviderAdapterV2EnsureThreadInput, ProviderAdapterV2OpenSessionInput,
+    PromptSuggestionsFlag, ProviderAdapterV2EnsureThreadInput, ProviderAdapterV2OpenSessionInput,
     ProviderAdapterV2ResumeTurnInput, ProviderAdapterV2RuntimePolicy, ProviderAdapterV2SteerInput,
     ProviderAdapterV2TurnInput, ProviderAdapterV2TurnMessage, resume_turn_input,
 };
@@ -177,7 +180,9 @@ async fn closed(mut closed: watch::Receiver<bool>) {
 
 /// The runtime that `openSession` returns.
 pub struct CodexSession {
+    this: Weak<CodexSession>,
     options: Arc<CodexAdapterV2Options>,
+    prompt_suggestions: Option<PromptSuggestionsFlag>,
     provider_session_id: String,
     /// Empty once the session is closed.
     app_server: Arc<RwLock<Option<CodexAppServerSession>>>,
@@ -248,6 +253,7 @@ impl CodexSession {
         options: Arc<CodexAdapterV2Options>,
         app_server: CodexAppServerSession,
         scope: ProviderAuthScope,
+        time_zone: TimeZone,
         capabilities: &Value,
         input: &ProviderAdapterV2OpenSessionInput,
     ) -> Arc<Self> {
@@ -268,8 +274,10 @@ impl CodexSession {
                 .watch_command_stops
                 .as_ref()
                 .map(|watch| watch(command_stop_watcher(session)));
-            let state = State::new(sender, chores, &options, record);
+            let state = State::new(sender, chores, &options, time_zone, record);
             Self {
+                this: Weak::clone(session),
+                prompt_suggestions: input.prompt_suggestions.clone(),
                 options,
                 provider_session_id: input.provider_session_id.clone(),
                 app_server: Arc::new(RwLock::new(Some(app_server))),
@@ -354,12 +362,24 @@ impl CodexSession {
     }
 
     async fn request(&self, method: &str, params: &Value) -> Result<Value, CodexFailure> {
+        self.request_then(method, params, Box::new(|_| {})).await
+    }
+
+    /// [`Self::request`], with something to do on the result before Codex's next notification is
+    /// handled.
+    async fn request_then(
+        &self,
+        method: &str,
+        params: &Value,
+        on_result: OnResult,
+    ) -> Result<Value, CodexFailure> {
         let app_server = self.app_server.read().await;
         let Some(app_server) = app_server.as_ref() else {
             return Err(CodexAppServerError::InputStreamEnded.into());
         };
+        let client = &app_server.client;
         tokio::select! {
-            answer = app_server.client.request(method, Some(params)) => Ok(answer?.unwrap_or_default()),
+            answer = client.request_then(method, Some(params), on_result) => Ok(answer?.unwrap_or_default()),
             () = closed(self.closed.subscribe()) => Err(CodexAppServerError::InputStreamEnded.into()),
         }
     }
@@ -746,8 +766,13 @@ impl CodexSession {
             return;
         };
         let params = json!({ "threadId": native_thread_id, "serviceTier": service_tier });
-        if let Err(failure) = self.request("thread/settings/update", &params).await {
-            tracing::warn!(cause = %failure.into_cause(), "Codex did not take a new service tier.");
+        match self.request("thread/settings/update", &params).await {
+            Ok(_) => self
+                .state()
+                .service_tier_applied(native_thread_id, &service_tier),
+            Err(failure) => {
+                tracing::warn!(cause = %failure.into_cause(), "Codex did not take a new service tier.");
+            }
         }
     }
 
@@ -794,15 +819,26 @@ impl CodexSession {
                 .and_then(|next| next.clone()),
             None => None,
         };
+        let not_active = || {
+            protocol_error(format!(
+                "Provider turn {} is not active and cannot be steered.",
+                input.provider_turn_id
+            ))
+        };
+        let mut provider_turn_id = continued.unwrap_or(latest_turn_id);
+        loop {
+            let next = self
+                .state()
+                .next_attempt(native_thread_id, &provider_turn_id);
+            let Some(next) = next else {
+                break;
+            };
+            provider_turn_id = next.wait().await.ok_or_else(not_active)?;
+        }
         let native_turn_id = self
             .state()
-            .native_turn_of(&continued.unwrap_or(latest_turn_id))
-            .ok_or_else(|| {
-                protocol_error(format!(
-                    "Provider turn {} is not active and cannot be steered.",
-                    input.provider_turn_id
-                ))
-            })?;
+            .native_turn_of(&provider_turn_id)
+            .ok_or_else(not_active)?;
         self.apply_service_tier(native_thread_id, input.model_selection.as_ref())
             .await;
         let codex_input = self.to_codex_input(&input.message).await?;
@@ -1315,6 +1351,9 @@ fn handle_notifications(client: &CodexAppServerClient, session: &Weak<CodexSessi
             session.schedule_flush();
         },
     );
+    on_turn(client, session, "error", |state, _, payload| {
+        state.error_noticed(payload);
+    });
     on_turn(client, session, "item/plan/delta", State::plan_delta);
     on_turn(client, session, "turn/plan/updated", |state, _, payload| {
         state.turn_plan_updated(payload);

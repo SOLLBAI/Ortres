@@ -10,9 +10,11 @@ use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
 use super::super::params::{CodexTurnStartInput, build_codex_turn_start_params};
+use super::failure_tests::{failed, retrying};
 use super::harness::{
-    Entry, Harness, Setup, exchange, expect, held, labelled, model_selection, notify, of_type,
-    preamble, replay_turn, runtime_policy, thread_config, turn_completed, turn_items, with_id,
+    Entry, Harness, Setup, delayed, exchange, expect, held, labelled, model_selection, notify,
+    of_type, preamble, replay_turn, runtime_policy, thread_config, turn_completed, turn_items,
+    with_id,
 };
 use super::thread_tests::{mcp_session, resume};
 
@@ -420,6 +422,30 @@ async fn settles_the_run_when_codex_never_answers_the_pause() {
     harness.await_terminals(1).await;
     assert_eq!(harness.terminal_statuses(), ["completed"]);
     assert_eq!(harness.seen.params_of("thread/goal/set").len(), 1);
+}
+
+// CodexAdapterV2.test.ts:13365
+#[tokio::test(start_paused = true)]
+async fn prevents_a_capacity_retry_while_a_stop_pauses_the_goal() {
+    let at_capacity = json!({
+        "message": "Selected model is at capacity.",
+        "codexErrorInfo": "serverOverloaded",
+    });
+    let mut entries = preamble(THREAD, TURN, PROMPT);
+    entries.push(updated(goal("active", 10)));
+    entries.push(failed(THREAD, TURN, &at_capacity));
+    let [asked, paused] = change(4, "paused", goal("paused", 10));
+    entries.extend([asked, labelled("paused", paused)]);
+    let harness = Setup::new("goal-capacity-stop", entries)
+        .gate(delayed(&[("paused", 3_000)]))
+        .start()
+        .await;
+    harness.run_turn("goal-capacity-stop", PROMPT).await;
+    retrying(&harness, 1).await;
+    harness.interrupt(TURN).await.unwrap();
+    assert_eq!(harness.seen.params_of("turn/start").len(), 1);
+    harness.await_terminals(1).await;
+    assert_eq!(harness.terminal_statuses(), ["interrupted"]);
 }
 
 // CodexAdapterV2.test.ts:13460

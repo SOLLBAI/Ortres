@@ -549,9 +549,13 @@ impl State {
             turn.emit_compaction(&self.events, native_item_id, "running", &started_at);
             return;
         }
+        self.recovered(turn_id);
         if item_type == "reasoning" {
             return;
         }
+        let Some(turn) = self.turns.active.get_mut(turn_id) else {
+            return;
+        };
         turn.context.position(native_item_id, started_at);
         match item_type {
             "agentMessage" => self.note_agent_message(turn_id, native_item_id, item),
@@ -880,6 +884,7 @@ impl State {
             text_of(payload, "delta"),
         ) && self.is_active(turn_id)
         {
+            self.recovered(turn_id);
             self.plan_deltas
                 .append(now_ms, turn_id, native_item_id, delta);
         }
@@ -906,6 +911,7 @@ impl State {
         let Some(turn_id) = text_of(payload, "turnId") else {
             return;
         };
+        self.recovered(turn_id);
         let Some(turn) = self.turns.active.get_mut(turn_id) else {
             return;
         };
@@ -972,7 +978,8 @@ impl State {
         let mut settled = Vec::new();
         for (turn_id, turn) in &mut self.turns.settled {
             if turn.context.native_thread_id() == Some(native_thread_id) {
-                turn.closed_command_ids = turn.running_commands.keys().cloned().collect();
+                turn.closed_command_ids
+                    .extend(turn.running_commands.keys().cloned());
                 turn.settle_commands(&self.events, "interrupted", &completed_at);
                 settled.push(turn_id.clone());
             }

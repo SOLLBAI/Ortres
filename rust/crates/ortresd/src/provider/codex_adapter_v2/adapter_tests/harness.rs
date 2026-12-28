@@ -14,7 +14,7 @@ use ortres_provider::codex_app_server::errors::CodexAppServerError;
 use ortres_provider::codex_app_server::stdio::make_child_stdio;
 use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
 use ortres_provider::provider_adapter_input::{
-    ProviderAdapterV2EnsureThreadInput, ProviderAdapterV2InterruptInput,
+    PromptSuggestionsFlag, ProviderAdapterV2EnsureThreadInput, ProviderAdapterV2InterruptInput,
     ProviderAdapterV2OpenSessionInput, ProviderAdapterV2RuntimePolicy,
     ProviderAdapterV2RuntimeRequestResponseInput, ProviderAdapterV2TurnInput,
     ProviderApprovalDecision, ProviderInteractionMode, RuntimeMode,
@@ -558,6 +558,7 @@ pub struct Setup {
     pub command_stops: Arc<Mutex<Vec<AgentCommandStopWatcher>>>,
     pub mcp_sessions: McpProviderSessions,
     pub base_dir: TempDir,
+    pub prompt_suggestions: Option<PromptSuggestionsFlag>,
     pub change_options: Option<Box<dyn FnOnce(&mut CodexAdapterV2Options) + Send>>,
 }
 
@@ -576,6 +577,7 @@ impl Setup {
             command_stops: Arc::default(),
             mcp_sessions: server_mcp_provider_sessions::make(),
             base_dir: tempfile::tempdir().unwrap(),
+            prompt_suggestions: None,
             change_options: None,
         }
     }
@@ -641,7 +643,7 @@ impl Setup {
             provider_session_id: format!("provider-session-{}", self.scenario),
             model_selection: model_selection(),
             runtime_policy: runtime_policy(),
-            prompt_suggestions: None,
+            prompt_suggestions: self.prompt_suggestions.clone(),
             resume_from_session: None,
             initial_native_thread_id: None,
             initial_provider_item_identity_version: None,

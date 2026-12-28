@@ -25,7 +25,7 @@ use super::meta::{
 use super::protocol::{
     CodexAppServerIncomingNotification, CodexAppServerIncomingRequest,
     CodexAppServerPatchedProtocol, CodexAppServerPatchedProtocolOptions,
-    CodexAppServerProtocolLogger, CodexAppServerStdio, CodexHandlerFailure, LogError,
+    CodexAppServerProtocolLogger, CodexAppServerStdio, CodexHandlerFailure, LogError, OnResult,
     make_codex_app_server_patched_protocol,
 };
 use super::stdio::{StderrTail, make_child_stdio, make_stderr_tail, make_termination_error};
@@ -245,6 +245,19 @@ impl CodexAppServerClient {
     ) -> Result<Option<Value>, CodexAppServerError> {
         reject_payload(&CLIENT_REQUEST_METHODS_WITHOUT_PARAMS, method, payload)?;
         self.raw.request(method, payload).await
+    }
+
+    /// [`Self::request`], with something to do on its result before what follows it is read.
+    pub async fn request_then(
+        &self,
+        method: &str,
+        payload: Option<&Value>,
+        on_result: OnResult,
+    ) -> Result<Option<Value>, CodexAppServerError> {
+        reject_payload(&CLIENT_REQUEST_METHODS_WITHOUT_PARAMS, method, payload)?;
+        self.raw
+            .request_then(method, payload, Some(on_result))
+            .await
     }
 
     /// `notify`.

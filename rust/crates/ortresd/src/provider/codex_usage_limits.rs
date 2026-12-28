@@ -2,8 +2,12 @@
 
 //! Port of `apps/server/src/provider/codexUsageLimits.ts`. The snapshots stay the raw JSON of
 //! `CodexRateLimitSnapshot`, because a merge must tell an omitted field from a `null` one.
-//! `codexTimeZone` and `codexMessageResetAt` are not here: only `CodexAdapterV2.ts` reads them.
 
+use std::sync::LazyLock;
+
+use jiff::civil::{Date, DateTime, Time};
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp};
 use ortres_provider::claude_result_failure::iso_from_epoch_ms;
 use ortres_provider::codex_app_server::errors::CodexAppServerError;
 use ortres_provider::provider_core::server_usage_limits::{
@@ -11,6 +15,7 @@ use ortres_provider::provider_core::server_usage_limits::{
     ServerProviderUsageLimits, ServerProviderUsageWindow, clamp_percent, make_usage_limits,
 };
 use ortres_shared::date_parse::date_parse;
+use regex::Regex;
 use serde_json::Value;
 
 const SESSION_MINS: f64 = 5.0 * 60.0;
@@ -220,6 +225,56 @@ pub fn codex_usage_limit_reset_at(snapshot: Option<&Value>) -> Option<String> {
         }
     }
     latest
+}
+
+static RESET_TEXT: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        r"[Tt]ry again at (?:([A-Z][a-z]{2}) ([0-9]{1,2})(?:st|nd|rd|th), ([0-9]{4}) )?([0-9]{1,2}):([0-9]{2}) ([AP]M)\.",
+    )
+    .ok()
+});
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// `codexTimeZone`: the zone Codex prints reset times in, its own `TZ` or else the server's.
+pub fn codex_time_zone(tz: Option<&str>) -> TimeZone {
+    let name = tz.map(|tz| tz.strip_prefix(':').unwrap_or(tz));
+    name.filter(|name| !name.is_empty())
+        .and_then(|name| TimeZone::get(name).ok())
+        .unwrap_or_else(TimeZone::system)
+}
+
+/// `codexMessageResetAt`. Codex writes a usage limit's reset into its error text in its own local
+/// time: "Try again at 3:37 PM." for today, else "try again at Nov 11th, 2026 3:37 PM.". It is the
+/// only reset left when a proxy strips the rate-limit snapshot. `failed_at` is when Codex reported
+/// the failure, which fixes the date of today's form.
+pub fn codex_message_reset_at(
+    message: &str,
+    failed_at: Timestamp,
+    zone: &TimeZone,
+) -> Option<String> {
+    let text = RESET_TEXT.as_ref()?.captures(message)?;
+    let number = |group: usize| text.get(group)?.as_str().parse::<i16>().ok();
+    let date = match text.get(1) {
+        None => zone.to_datetime(failed_at).date(),
+        Some(name) => {
+            let month = MONTHS.iter().position(|month| *month == name.as_str())? + 1;
+            let day = i8::try_from(number(2)?).ok()?;
+            Date::new(number(3)?, i8::try_from(month).ok()?, day).ok()?
+        }
+    };
+    let afternoon = if &text[6] == "PM" { 12 } else { 0 };
+    let hour = i8::try_from(number(4)? % 12 + afternoon).ok()?;
+    let time = Time::new(hour, i8::try_from(number(5)?).ok()?, 0, 0).ok()?;
+    // The repeated hour at a DST fall-back takes its later instant so a resume never fires early.
+    let reset = zone
+        .to_ambiguous_timestamp(DateTime::from_parts(date, time))
+        .later()
+        .ok()?;
+    // Codex drops the seconds, so the next minute is the first one past the reset.
+    let reset_at = reset.checked_add(SignedDuration::from_mins(1)).ok()?;
+    (reset_at > failed_at).then(|| iso_from_epoch_ms(reset_at.as_millisecond()))
 }
 
 #[cfg(test)]
@@ -650,5 +705,84 @@ mod tests {
             assert_eq!(codex_usage_limit_reset_at(Some(&unknown)), None);
         }
         assert_eq!(codex_usage_limit_reset_at(None), None);
+    }
+
+    fn at(iso: &str) -> Timestamp {
+        iso.parse().unwrap()
+    }
+
+    // apps/server/src/provider/codexUsageLimits.test.ts:326
+    #[test]
+    fn reads_same_day_and_dated_reset_text_in_codexs_zone() {
+        let dhaka = codex_time_zone(Some("Asia/Dhaka"));
+        let failed_at = at("2026-11-07T03:00:00Z");
+        for (message, reset) in [
+            (
+                "You’ve hit your usage limit. Try again at 3:37 PM.",
+                "2026-11-07T09:38:00.000Z",
+            ),
+            (
+                "Upgrade, or try again at Dec 1st, 2026 12:05 AM.",
+                "2026-11-30T18:06:00.000Z",
+            ),
+            ("Try again at 12:30 PM.", "2026-11-07T06:31:00.000Z"),
+        ] {
+            assert_eq!(
+                codex_message_reset_at(message, failed_at, &dhaka).as_deref(),
+                Some(reset)
+            );
+        }
+    }
+
+    // apps/server/src/provider/codexUsageLimits.test.ts:338
+    #[test]
+    fn dates_todays_form_by_when_codex_failed() {
+        let dhaka = codex_time_zone(Some("Asia/Dhaka"));
+        assert_eq!(
+            codex_message_reset_at("Try again at 11:59 PM.", at("2026-11-07T17:59:59Z"), &dhaka)
+                .as_deref(),
+            Some("2026-11-07T18:00:00.000Z")
+        );
+    }
+
+    // apps/server/src/provider/codexUsageLimits.test.ts:344
+    #[test]
+    fn takes_the_later_instant_of_a_repeated_hour() {
+        let new_york = codex_time_zone(Some("America/New_York"));
+        for failed_at in ["2026-11-01T05:15:00Z", "2026-11-01T06:15:00Z"] {
+            assert_eq!(
+                codex_message_reset_at("Try again at 1:30 AM.", at(failed_at), &new_york)
+                    .as_deref(),
+                Some("2026-11-01T06:31:00.000Z")
+            );
+        }
+    }
+
+    // apps/server/src/provider/codexUsageLimits.test.ts:354
+    #[test]
+    fn leaves_the_reset_unknown_without_text_or_once_it_has_passed() {
+        let dhaka = codex_time_zone(Some("Asia/Dhaka"));
+        for message in [
+            "You’ve hit your usage limit. Try again later.",
+            "exceeded retry limit, last status: 429 Too Many Requests",
+            "Try again at 8:15 AM.",
+        ] {
+            assert_eq!(
+                codex_message_reset_at(message, at("2026-11-07T03:00:00Z"), &dhaka),
+                None
+            );
+        }
+    }
+
+    // apps/server/src/provider/codexUsageLimits.test.ts:370
+    #[test]
+    fn uses_codexs_zone_and_falls_back_to_the_servers() {
+        assert_eq!(
+            codex_time_zone(Some(":Asia/Dhaka")).iana_name(),
+            Some("Asia/Dhaka")
+        );
+        for unknown in [Some("not/a-zone"), Some(""), None] {
+            assert_eq!(codex_time_zone(unknown), TimeZone::system());
+        }
     }
 }

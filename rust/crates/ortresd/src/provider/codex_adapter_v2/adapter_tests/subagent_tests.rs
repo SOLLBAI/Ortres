@@ -1,6 +1,7 @@
 //! The agents Codex starts by itself.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::FutureExt as _;
 use ortres_provider::claude_result_failure::iso_from_epoch_ms;
@@ -8,10 +9,12 @@ use ortres_provider::provider_core::server_provider_continuation_requests::Conti
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use tokio::sync::watch;
+use tokio::time::sleep;
 
+use super::failure_tests::{failed, retry_start, retrying, turn_answer};
 use super::harness::{
     Entry, Harness, Setup, assistant_texts, both, exchange, held, labelled, lock, notify, of_type,
-    preamble, replay_turn, subagents, turn_completed, with_id,
+    preamble, refuse, replay_turn, subagents, turn_completed, with_id,
 };
 
 const THREAD: &str = "native-codex-resume-thread";
@@ -139,6 +142,119 @@ async fn wakes_the_parent_when_a_child_finishes_after_the_parents_turn() {
     assert!(harness.wakes()[0].contains("NATIVE_CHILD_16900_DONE"));
     let delivery = lock(&harness.collected.continuations)[0].delivery;
     assert_eq!(delivery, Some(ContinuationDelivery::MessageText));
+}
+
+// CodexAdapterV2.test.ts:10895
+#[tokio::test(start_paused = true)]
+async fn wakes_a_parent_that_went_on_after_a_capacity_failure() {
+    let retried = "native-capacity-recovered-parent";
+    let at_capacity = json!({
+        "message": "Selected model is at capacity.",
+        "codexErrorInfo": "serverOverloaded",
+    });
+    for (case, wakes) in [
+        ("completed", 1),
+        ("failed", 0),
+        ("interrupted", 0),
+        ("starting", 0),
+        ("replied-last", 1),
+    ] {
+        let failure = failed(THREAD, TURN, &at_capacity);
+        let begun = started(THREAD, retried, 1_782_622_440);
+        let mut entries = with_child();
+        entries.extend([failure, retry_start(4, THREAD)]);
+        if case == "starting" {
+            entries.push(turn_completed(CHILD, CHILD_TURN, "completed"));
+        }
+        // Codex may answer the start only after everything else.
+        let answered = turn_answer(4, retried);
+        if case != "replied-last" {
+            entries.push(answered.clone());
+        }
+        entries.push(begun);
+        entries.push(match case {
+            "failed" => {
+                let error = json!({
+                    "message": "Recovery failed.",
+                    "codexErrorInfo": "internalServerError",
+                });
+                failed(THREAD, retried, &error)
+            }
+            "interrupted" => turn_completed(THREAD, retried, "interrupted"),
+            _ => turn_completed(THREAD, retried, "completed"),
+        });
+        let text = message(CHILD, CHILD_TURN, "child-after", "CAPACITY_CHILD_DONE");
+        entries.push(labelled("late", text));
+        entries.push(turn_completed(CHILD, CHILD_TURN, "completed"));
+        if case == "replied-last" {
+            entries.push(answered);
+        }
+        let (finish, gate) = held("late");
+        let harness = Setup::new("capacity-late-child", entries)
+            .gate(gate)
+            .start()
+            .await;
+        harness.run_turn("capacity-late-child", PROMPT).await;
+        retrying(&harness, 1).await;
+        if case == "interrupted" {
+            // An interrupted run ends once its child has.
+            sleep(Duration::from_secs(3)).await;
+            assert_eq!(harness.terminals(), Vec::<Value>::new());
+        } else {
+            harness.await_terminals(1).await;
+            if case == "failed" {
+                assert_eq!(harness.terminals()[0]["childTurnsContinue"], true);
+            }
+        }
+        finish.send_replace(true);
+        harness
+            .until_events(|events| {
+                subagents(events)
+                    .last()
+                    .is_some_and(|subagent| subagent["status"] == "completed")
+            })
+            .await;
+        harness.await_terminals(1).await;
+        harness.await_continuations(wakes).await;
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(harness.wakes().len(), wakes, "{case}");
+        for wake in harness.wakes() {
+            assert!(wake.contains("CAPACITY_CHILD_DONE"), "{case}: {wake}");
+        }
+    }
+}
+
+// CodexAdapterV2.test.ts:11040
+#[tokio::test(start_paused = true)]
+async fn stops_the_children_of_a_turn_whose_retry_does_not_start() {
+    let at_capacity = json!({ "message": "At capacity", "codexErrorInfo": "serverOverloaded" });
+    let mut entries = with_child();
+    entries.push(failed(THREAD, TURN, &at_capacity));
+    entries.push(retry_start(4, THREAD));
+    let refused = refuse(4, "turn/start", -32603, "Start failed");
+    entries.push(labelled("refused", refused));
+    entries.extend(exchange(
+        5,
+        "turn/interrupt",
+        json!({ "threadId": CHILD, "turnId": CHILD_TURN }),
+        json!({ "result": {} }),
+    ));
+    entries.push(turn_completed(CHILD, CHILD_TURN, "interrupted"));
+    let (refuse_start, gate) = held("refused");
+    let harness = Setup::new("capacity-start-fails", entries)
+        .gate(gate)
+        .start()
+        .await;
+    harness.run_turn("capacity-start-fails", PROMPT).await;
+    harness.until_sent("turn/start", 2).await;
+    let release = async {
+        tokio::task::yield_now().await;
+        refuse_start.send_replace(true);
+    };
+    let (stopped, ()) = tokio::join!(harness.interrupt(TURN), release);
+    stopped.unwrap();
+    assert_eq!(harness.seen.params_of("turn/interrupt").len(), 1);
+    assert_eq!(last_subagent(&harness)["status"], "interrupted");
 }
 
 // CodexAdapterV2.test.ts:11160

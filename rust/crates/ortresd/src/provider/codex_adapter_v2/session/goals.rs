@@ -1,7 +1,7 @@
 //! `/goal`, which Codex runs natively.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use ortres_orchestration::orchestrator::parse_goal_command;
@@ -157,11 +157,40 @@ fn describe(goal: &Value) -> String {
 }
 
 impl CodexSession {
-    /// `thread/goal/set`; answers the goal the thread has now, which is not remembered yet.
-    async fn set_native_goal(&self, params: &Value) -> Result<Value, CodexFailure> {
-        let method = "thread/goal/set";
-        let answer = self.request(method, params).await?;
-        provider_goal(&answer["goal"]).ok_or(CodexFailure::InvalidResponse(method))
+    /// Asks Codex about a thread's goal and remembers what `goal_of` reads from the answer. That
+    /// happens before Codex's next notification is handled, which can bring a newer goal.
+    async fn request_goal(
+        &self,
+        native_thread_id: &str,
+        method: &'static str,
+        params: &Value,
+        goal_of: fn(&Value) -> Option<Value>,
+    ) -> Result<Value, CodexFailure> {
+        let session = Weak::clone(&self.this);
+        let thread = native_thread_id.to_owned();
+        let remember = Box::new(move |answer: &Value| {
+            if let (Some(session), Some(goal)) = (session.upgrade(), goal_of(answer)) {
+                session.state().set_goal(&thread, goal);
+            }
+        });
+        let answer = self.request_then(method, params, remember).await?;
+        if goal_of(&answer).is_none() {
+            return Err(CodexFailure::InvalidResponse(method));
+        }
+        Ok(answer)
+    }
+
+    /// `thread/goal/set`; answers the goal the thread has now.
+    async fn set_native_goal(
+        &self,
+        native_thread_id: &str,
+        params: &Value,
+    ) -> Result<Value, CodexFailure> {
+        let goal_of = |answer: &Value| provider_goal(&answer["goal"]);
+        let answer = self
+            .request_goal(native_thread_id, "thread/goal/set", params, goal_of)
+            .await?;
+        Ok(goal_of(&answer).unwrap_or_default())
     }
 
     async fn set_goal_status(
@@ -169,18 +198,8 @@ impl CodexSession {
         native_thread_id: &str,
         status: &str,
     ) -> Result<Value, CodexFailure> {
-        self.set_native_goal(&json!({ "threadId": native_thread_id, "status": status }))
-            .await
-    }
-
-    async fn change_goal_status(
-        &self,
-        native_thread_id: &str,
-        status: &str,
-    ) -> Result<(), CodexFailure> {
-        let goal = self.set_goal_status(native_thread_id, status).await?;
-        self.state().set_goal(native_thread_id, goal);
-        Ok(())
+        let params = json!({ "threadId": native_thread_id, "status": status });
+        self.set_native_goal(native_thread_id, &params).await
     }
 
     /// The `/goal` command of a turn that is no continuation, or the turn that resumes a goal
@@ -231,14 +250,14 @@ impl CodexSession {
         let thread = json!({ "threadId": native_thread_id });
         self.state()
             .set_root_thread(native_thread_id, input.provider_thread.clone());
-        let answer = self.request("thread/goal/get", &thread).await?;
-        let current = match answer.get("goal") {
-            None | Some(Value::Null) => Value::Null,
-            Some(goal) => {
-                provider_goal(goal).ok_or(CodexFailure::InvalidResponse("thread/goal/get"))?
-            }
+        let goal_of = |answer: &Value| match answer.get("goal") {
+            None | Some(Value::Null) => Some(Value::Null),
+            Some(goal) => provider_goal(goal),
         };
-        self.state().set_goal(native_thread_id, current.clone());
+        let answer = self
+            .request_goal(native_thread_id, "thread/goal/get", &thread, goal_of)
+            .await?;
+        let current = goal_of(&answer).unwrap_or_default();
         let complete = |reply: Option<&str>| {
             self.state().complete_goal_command(Arc::clone(input), reply);
         };
@@ -253,19 +272,18 @@ impl CodexSession {
         }
         self.state().forget_goal_wake(native_thread_id);
         if kind == "clear" {
-            let answer = self.request("thread/goal/clear", &thread).await?;
-            let cleared = answer["cleared"]
-                .as_bool()
-                .ok_or(CodexFailure::InvalidResponse("thread/goal/clear"))?;
-            self.state().set_goal(native_thread_id, Value::Null);
-            complete((!cleared).then_some(NO_GOAL));
+            let goal_of = |answer: &Value| answer["cleared"].is_boolean().then_some(Value::Null);
+            let answer = self
+                .request_goal(native_thread_id, "thread/goal/clear", &thread, goal_of)
+                .await?;
+            complete((answer["cleared"] == false).then_some(NO_GOAL));
             return Ok(());
         }
         let Some(objective) = objective else {
             if current.is_null() {
                 complete(Some(NO_GOAL));
             } else if kind == "pause" {
-                self.change_goal_status(native_thread_id, "paused").await?;
+                self.set_goal_status(native_thread_id, "paused").await?;
                 complete(None);
             } else {
                 self.activate_goal(input, native_thread_id, None).await?;
@@ -282,8 +300,7 @@ impl CodexSession {
             "objective": objective,
             "status": "paused",
         });
-        let goal = self.set_native_goal(&params).await?;
-        self.state().set_goal(native_thread_id, goal);
+        self.set_native_goal(native_thread_id, &params).await?;
         // A bare objective gets echoed back, and "start this goal" gets a create_goal call that
         // Codex rejects because the goal already exists.
         let message = ProviderAdapterV2TurnMessage {
@@ -325,9 +342,9 @@ impl CodexSession {
         if stopped() {
             return Ok(());
         }
-        self.change_goal_status(native_thread_id, "active").await?;
+        self.set_goal_status(native_thread_id, "active").await?;
         if stopped() {
-            self.change_goal_status(native_thread_id, "paused").await?;
+            self.set_goal_status(native_thread_id, "paused").await?;
         }
         Ok(())
     }
@@ -350,8 +367,7 @@ impl CodexSession {
                 state.goal_is_active(native_thread_id),
             )
         };
-        if goal_active
-            && let Err(failure) = self.change_goal_status(native_thread_id, "paused").await
+        if goal_active && let Err(failure) = self.set_goal_status(native_thread_id, "paused").await
         {
             tracing::warn!(cause = %failure.into_cause(), "Codex did not pause a goal.");
         }
@@ -419,7 +435,6 @@ impl CodexSession {
                 if waits_for_wake && goal["status"] == "paused" {
                     state.goal_paused_for_wake(native_thread_id);
                 }
-                state.set_goal(native_thread_id, goal);
                 state.emit_goal_update(native_thread_id);
             }
             Err(failure) => {
@@ -435,7 +450,8 @@ impl CodexSession {
         native_thread_id: &str,
         native_turn_id: &str,
     ) -> Result<(), CodexFailure> {
-        if let Err(failure) = self.set_goal_status(native_thread_id, "paused").await {
+        let params = json!({ "threadId": native_thread_id, "status": "paused" });
+        if let Err(failure) = self.request("thread/goal/set", &params).await {
             tracing::warn!(cause = %failure.into_cause(), "Codex did not pause a goal.");
         }
         let params = json!({ "threadId": native_thread_id, "turnId": native_turn_id });
