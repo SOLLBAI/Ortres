@@ -1,0 +1,54 @@
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+
+import { GitManager } from "../git/GitManager.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as Settings from "../serverSettings.ts";
+import * as OrtresdHostFeeds from "./OrtresdHostFeeds.ts";
+import * as OrtresdInternal from "./OrtresdInternal.ts";
+
+it.effect("tells ortresd of the changes it follows, once for each id, until it stops", () =>
+  Effect.gen(function* () {
+    const told = yield* Queue.unbounded<unknown>();
+    const keys = yield* Queue.unbounded<{ host: string; repository: string; number: number }>();
+    const key = { host: "github.com", repository: "o/r", number: 7 };
+    let subscriptions = 0;
+    let ends = 0;
+    const layerServices = Layer.mergeAll(
+      Layer.mock(OrtresdInternal.OrtresdInternal)({
+        "internal.orchestration.hostEvent": (event: unknown) =>
+          Queue.offer(told, event).pipe(Effect.as(null)),
+      } as never),
+      Layer.mock(PullRequestService.PullRequestService)({
+        subscribeStateChanges: Effect.gen(function* () {
+          subscriptions += 1;
+          yield* Effect.addFinalizer(() => Effect.sync(() => (ends += 1)));
+          return Stream.fromQueue(keys) as never;
+        }),
+        changes: () => Stream.make(undefined),
+      }),
+      Layer.mock(GitManager)({}),
+      Settings.layerTest(),
+    );
+    yield* Effect.gen(function* () {
+      const handlers = yield* OrtresdHostFeeds.makeHandlers;
+      const follow = { id: "states", feed: { topic: "pullRequestStates" } };
+      yield* handlers.orchestrationFollow(follow);
+      yield* handlers.orchestrationFollow(follow);
+      yield* Queue.offer(keys, key);
+      assert.deepEqual(yield* Queue.take(told), { id: "states", value: key, ended: false });
+      assert.strictEqual(subscriptions, 1);
+      yield* handlers.orchestrationUnfollow({ id: "states" });
+      assert.strictEqual(ends, 1);
+
+      const reference = { projectId: "project-1", repository: "o/r", number: 7 };
+      const feed = { topic: "pullRequestChanges", reference };
+      yield* handlers.orchestrationFollow({ id: "changes", feed });
+      assert.deepEqual(yield* Queue.take(told), { id: "changes", value: null, ended: false });
+      assert.deepEqual(yield* Queue.take(told), { id: "changes", value: null, ended: true });
+    }).pipe(Effect.provide(layerServices));
+  }).pipe(Effect.scoped),
+);

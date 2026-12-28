@@ -87,6 +87,7 @@ export const tableDeferrals = {
   "internal.reviewGuides.get": () => Effect.die(deferral),
   "internal.reviewGuides.generate": () => Effect.die(deferral),
   "internal.orchestration.cleanupAttachments": () => Effect.die(deferral),
+  "internal.orchestration.hostEvent": () => Effect.die(deferral),
   "internal.orchestration.takeOver": () => Effect.die(deferral),
   "internal.orchestration.begin": () => Effect.die(deferral),
   "internal.orchestration.instances": () => Effect.die(deferral),
