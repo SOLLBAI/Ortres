@@ -7,6 +7,7 @@ import { HttpRouter, HttpServer, HttpServerRequest } from "effect/http";
 import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as OrtresdInternal from "./OrtresdInternal.ts";
+import { OrtresdDevicesRpcs } from "./OrtresdDevicesRpcs.ts";
 import { OrtresdThreadsRpcs } from "./OrtresdThreadsRpcs.ts";
 
 const deferral = { _tag: "OrtresdDefer" };
@@ -163,32 +164,6 @@ export const tableDeferrals = {
   "internal.previewPorts.retain": () => Stream.die(deferral),
   "internal.previewPorts.subscribe": () => Stream.die(deferral),
   "internal.previewPorts.stop": () => Effect.die(deferral),
-  "internal.devices.settings": () => Effect.die(deferral),
-  "internal.devices.testHost": () => Effect.die(deferral),
-  "internal.devices.easAccount": () => Effect.die(deferral),
-  "internal.devices.simlockIdentity": () => Effect.die(deferral),
-  "internal.devices.agentTarget": () => Effect.die(deferral),
-  "internal.devices.agentLauncher": () => Effect.die(deferral),
-  "internal.devices.state": () => Effect.die(deferral),
-  "internal.devices.stream": () => Stream.die(deferral),
-  "internal.devices.configure": () => Effect.die(deferral),
-  "internal.devices.list": () => Effect.die(deferral),
-  "internal.devices.updateTool": () => Effect.die(deferral),
-  "internal.devices.inspect": () => Effect.die(deferral),
-  "internal.devices.retryHost": () => Effect.die(deferral),
-  "internal.devices.open": () => Effect.die(deferral),
-  "internal.devices.close": () => Effect.die(deferral),
-  "internal.devices.shutdown": () => Effect.die(deferral),
-  "internal.devices.detail": () => Effect.die(deferral),
-  "internal.devices.action": () => Effect.die(deferral),
-  "internal.devices.screenshot": () => Effect.die(deferral),
-  "internal.devices.locateDevice": () => Effect.die(deferral),
-  "internal.devices.locateSession": () => Effect.die(deferral),
-  "internal.devices.readiness": () => Effect.die(deferral),
-  "internal.devices.readinessIfSupported": () => Effect.die(deferral),
-  "internal.devices.agentReadinessIfSupported": () => Effect.die(deferral),
-  "internal.devices.currentReadiness": () => Effect.die(deferral),
-  "internal.devices.upstream": () => Effect.die(deferral),
   "internal.terminal.start": () => Effect.die("Unknown request tag"),
   "internal.storageCleanup.sweep": () => Effect.die(deferral),
   "internal.terminal.open": () => Effect.die("Unknown request tag"),
@@ -249,6 +224,35 @@ export const vcsDeferrals = {
   "internal.vcs.answer": () => Effect.succeed(null),
 };
 
+export const devicesDeferrals = {
+  "internal.devices.settings": () => Effect.die(deferral),
+  "internal.devices.testHost": () => Effect.die(deferral),
+  "internal.devices.easAccount": () => Effect.die(deferral),
+  "internal.devices.simlockIdentity": () => Effect.die(deferral),
+  "internal.devices.agentTarget": () => Effect.die(deferral),
+  "internal.devices.agentLauncher": () => Effect.die(deferral),
+  "internal.devices.state": () => Effect.die(deferral),
+  "internal.devices.stream": () => Stream.die(deferral),
+  "internal.devices.configure": () => Effect.die(deferral),
+  "internal.devices.list": () => Effect.die(deferral),
+  "internal.devices.updateTool": () => Effect.die(deferral),
+  "internal.devices.inspect": () => Effect.die(deferral),
+  "internal.devices.retryHost": () => Effect.die(deferral),
+  "internal.devices.open": () => Effect.die(deferral),
+  "internal.devices.close": () => Effect.die(deferral),
+  "internal.devices.shutdown": () => Effect.die(deferral),
+  "internal.devices.detail": () => Effect.die(deferral),
+  "internal.devices.action": () => Effect.die(deferral),
+  "internal.devices.screenshot": () => Effect.die(deferral),
+  "internal.devices.locateDevice": () => Effect.die(deferral),
+  "internal.devices.locateSession": () => Effect.die(deferral),
+  "internal.devices.readiness": () => Effect.die(deferral),
+  "internal.devices.readinessIfSupported": () => Effect.die(deferral),
+  "internal.devices.agentReadinessIfSupported": () => Effect.die(deferral),
+  "internal.devices.currentReadiness": () => Effect.die(deferral),
+  "internal.devices.upstream": () => Effect.die(deferral),
+};
+
 const threadsDeferrals = {
   "internal.orchestration.hostEvent": () => Effect.die(deferral),
   "internal.orchestration.begin": () => Effect.die(deferral),
@@ -279,6 +283,7 @@ export const serveFake = Effect.fn("OrtresdInternalTestkit.serveFake")(function*
     ...handlers,
   });
   const layerThreads = OrtresdThreadsRpcs.toLayer({ ...threadsDeferrals, ...threads });
+  const layerDevices = OrtresdDevicesRpcs.toLayer(devicesDeferrals);
   const services = yield* Layer.build(
     HttpRouter.serve(
       HttpRouter.add(
@@ -292,7 +297,9 @@ export const serveFake = Effect.fn("OrtresdInternalTestkit.serveFake")(function*
           sockets += 1;
           return yield* yield* RpcServer.toHttpEffectWebsocket(OrtresdInternal.OrtresdServedRpcs);
         }).pipe(
-          Effect.provide(Layer.mergeAll(layerHandlers, layerThreads, RpcSerialization.layerJson)),
+          Effect.provide(
+            Layer.mergeAll(layerHandlers, layerThreads, layerDevices, RpcSerialization.layerJson),
+          ),
         ),
       ),
       { disableListenLog: true },
