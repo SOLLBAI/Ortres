@@ -61,6 +61,7 @@ type Managed = Arc<dyn ManagedInstallation>;
 pub struct Installs {
     codex: Managed,
     antigravity: Managed,
+    antigravity_service: Arc<dyn AntigravityInstallationService>,
 }
 
 /// What `provider.install.*` answer from.
@@ -273,12 +274,36 @@ impl ProviderInstalls {
         antigravity.hold = Some(node_hold(Arc::clone(&self.node), ANTIGRAVITY));
         let codex: Managed = Arc::new(make_codex_installation(codex, services.clone()).await);
         watch_changes(Arc::clone(&self.node), CODEX, &codex);
-        let antigravity: Arc<dyn AntigravityInstallationService> =
+        let antigravity_service: Arc<dyn AntigravityInstallationService> =
             Arc::new(make_antigravity_installation(antigravity, services).await);
-        let antigravity: Managed = Arc::new(antigravity);
+        let antigravity: Managed = Arc::new(Arc::clone(&antigravity_service));
         watch_changes(Arc::clone(&self.node), ANTIGRAVITY, &antigravity);
-        self.installs
-            .send_replace(Some(Installs { codex, antigravity }));
+        self.installs.send_replace(Some(Installs {
+            codex,
+            antigravity,
+            antigravity_service,
+        }));
+    }
+
+    /// The managed Antigravity installation once start-up has built it.
+    pub async fn antigravity_service(
+        &self,
+    ) -> Result<Arc<dyn AntigravityInstallationService>, String> {
+        let mut ready = self.installs.subscribe();
+        let wait = async {
+            loop {
+                if let Some(installs) = ready.borrow_and_update().as_ref().cloned() {
+                    return Ok(Arc::clone(&installs.antigravity_service));
+                }
+                if ready.changed().await.is_err() {
+                    return Err("Provider installs are unavailable.".to_owned());
+                }
+            }
+        };
+        let service = tokio::time::timeout(READY_TIMEOUT, wait)
+            .await
+            .map_err(|_| "Provider installs did not become ready.".to_owned())?;
+        service
     }
 
     async fn plan(&self, instance_id: &str, operation: &str) -> Result<Plan, ProviderSetupError> {

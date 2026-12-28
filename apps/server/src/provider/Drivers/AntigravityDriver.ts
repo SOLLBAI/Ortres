@@ -620,6 +620,27 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
+    const installationState = Effect.fn("installationState")(function* (binaryPath?: string) {
+      const state = yield* installation.state;
+      const resolved = yield* installation
+        .resolve(binaryPath ?? settings.binaryPath, processEnvironment)
+        .pipe(
+          Effect.map((executable) => ({ _tag: "executable" as const, executable })),
+          Effect.catch((error) =>
+            Effect.succeed({
+              _tag: "error" as const,
+              operation: error.operation,
+              detail: error.detail,
+            }),
+          ),
+        );
+      const compatibility =
+        resolved._tag === "executable" && resolved.executable.version !== null
+          ? yield* installation.compatibility(resolved.executable.version)
+          : undefined;
+      return { state, resolved, compatibility };
+    });
+
     const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
@@ -760,6 +781,12 @@ export const AntigravityDriver: ProviderDriver<
             cwd,
           ),
         authRequired: provider.onAuthRequired,
+        installation: installationState,
+        authState: authFlow.authState,
+        waitForAuthIdle: authFlow.waitForAuthIdle,
+        modelCatalog: currentCatalog,
+        refreshModelCatalog: modelCatalog.refreshInBackground,
+        snapshot: provider.snapshot.getSnapshot.pipe(Effect.orDie),
       },
     } satisfies ProviderInstance;
   }),

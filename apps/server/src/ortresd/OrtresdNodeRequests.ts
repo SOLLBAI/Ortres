@@ -93,6 +93,8 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "providerExecutionHold",
   // It waits up to two minutes for the first probe.
   "orchestrationClaudeModels",
+  // It may resolve an executable, wait for sign-in to idle or trigger a catalog refresh.
+  "orchestrationAntigravity",
   // It may first install the agent.
   "orchestrationAgentResolve",
   // A user is reading what the page asks for; it ends when its operation closes.

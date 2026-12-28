@@ -84,6 +84,10 @@ export interface AntigravityAuth {
   ) => Effect.Effect<A, E | ProviderSetupError, R | Scope.Scope>;
   /** A session started outside a flow, so an earlier flow's failure no longer describes sign-in. */
   readonly onSignedInElsewhere: Effect.Effect<void>;
+  /** The current sign-in state, as another client sees it. */
+  readonly authState: Effect.Effect<ProviderAuthState>;
+  /** Waits until no sign-in or sign-out operation is in progress. */
+  readonly waitForAuthIdle: Effect.Effect<void>;
 }
 
 /** `agy acp --login`: it prints a Google link and reads the code the Antigravity page shows. */
@@ -713,5 +717,12 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
       : value,
   );
 
-  return { controller, withProcess, onSignedInElsewhere };
+  const authState = currentState("");
+  const waitForAuthIdle: Effect.Effect<void> = Effect.gen(function* () {
+    while (operation !== "closed" && (operation !== "idle" || activeFlow !== undefined)) {
+      yield* Effect.sleep("50 millis");
+    }
+  });
+
+  return { controller, withProcess, onSignedInElsewhere, authState, waitForAuthIdle };
 });

@@ -94,6 +94,42 @@ const setup = Effect.gen(function* () {
         authRequired: Effect.sync(() => {
           antigravityLog.push("auth");
         }),
+        installation: (binaryPath?: string) =>
+          Effect.succeed({
+            state: { phase: "idle" },
+            resolved: {
+              _tag: "executable",
+              executable: {
+                executablePath: "/opt/antigravity",
+                source: "managed",
+                version: "1.2.3",
+                managedVersionDirectory: "/opt/versions/1.2.3",
+              },
+            },
+            compatibility: undefined,
+            binaryPath,
+          }),
+        authState: Effect.succeed({ phase: "idle" }),
+        waitForAuthIdle: Effect.sync(() => {
+          antigravityLog.push("idle");
+        }),
+        modelCatalog: Effect.succeed({
+          models: [
+            {
+              slug: "gemini-3-pro",
+              name: "Gemini 3 Pro",
+              status: "current",
+              capabilities: null,
+              adapter: null,
+              profileAdapter: null,
+            },
+          ],
+          defaultChatModel: "gemini-3-pro",
+        }),
+        refreshModelCatalog: Effect.sync(() => {
+          antigravityLog.push("refresh");
+        }),
+        snapshot: Effect.succeed({ slashCommands: [{ name: "goal" }] }),
       },
     },
     instance(codex, "codex"),
@@ -301,11 +337,69 @@ describe("OrtresdProviderInstances", () => {
         yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "authRequired" }),
         null,
       );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({
+          instanceId: replay,
+          op: "installation",
+          binaryPath: "/custom/antigravity",
+        }),
+        {
+          state: { phase: "idle" },
+          resolved: {
+            _tag: "executable",
+            executable: {
+              executablePath: "/opt/antigravity",
+              source: "managed",
+              version: "1.2.3",
+              managedVersionDirectory: "/opt/versions/1.2.3",
+            },
+          },
+          compatibility: undefined,
+          binaryPath: "/custom/antigravity",
+        },
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "authState" }),
+        { phase: "idle" },
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "waitForAuthIdle" }),
+        null,
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "modelCatalog" }),
+        {
+          models: [
+            {
+              slug: "gemini-3-pro",
+              name: "Gemini 3 Pro",
+              status: "current",
+              capabilities: null,
+              adapter: null,
+              profileAdapter: null,
+            },
+          ],
+          defaultChatModel: "gemini-3-pro",
+        },
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({
+          instanceId: replay,
+          op: "refreshModelCatalog",
+        }),
+        null,
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "snapshot" }),
+        { slashCommands: [{ name: "goal" }] },
+      );
       assert.deepStrictEqual(antigravityLog, [
         "started:/work",
         "config:1",
         "commands:/work:2",
         "auth",
+        "idle",
+        "refresh",
       ]);
       yield* startSignIn;
       const gone = yield* Effect.exit(

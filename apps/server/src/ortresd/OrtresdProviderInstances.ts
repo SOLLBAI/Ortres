@@ -192,6 +192,16 @@ const decodeAntigravity = Schema.decodeUnknownEffect(
       commands: Schema.Array(Schema.Unknown),
     }),
     Schema.Struct({ op: Schema.Literal("authRequired"), instanceId: ProviderInstanceId }),
+    Schema.Struct({
+      op: Schema.Literal("installation"),
+      instanceId: ProviderInstanceId,
+      binaryPath: Schema.optional(Schema.String),
+    }),
+    Schema.Struct({ op: Schema.Literal("authState"), instanceId: ProviderInstanceId }),
+    Schema.Struct({ op: Schema.Literal("waitForAuthIdle"), instanceId: ProviderInstanceId }),
+    Schema.Struct({ op: Schema.Literal("modelCatalog"), instanceId: ProviderInstanceId }),
+    Schema.Struct({ op: Schema.Literal("refreshModelCatalog"), instanceId: ProviderInstanceId }),
+    Schema.Struct({ op: Schema.Literal("snapshot"), instanceId: ProviderInstanceId }),
   ]),
 );
 
@@ -238,7 +248,8 @@ export const makeHandlers = Effect.gen(function* () {
     ) {
       const request = yield* decodeAntigravity(payload).pipe(Effect.orDie);
       const { antigravitySessions } = yield* instanceOf(payload);
-      if (antigravitySessions === undefined) return yield* Effect.die("Not an Antigravity instance");
+      if (antigravitySessions === undefined)
+        return yield* Effect.die("Not an Antigravity instance");
       switch (request.op) {
         case "defaultModel":
           return { defaultChatModel: yield* antigravitySessions.defaultChatModel };
@@ -254,6 +265,20 @@ export const makeHandlers = Effect.gen(function* () {
         case "authRequired":
           yield* antigravitySessions.authRequired;
           return null;
+        case "installation":
+          return yield* antigravitySessions.installation(request.binaryPath);
+        case "authState":
+          return yield* antigravitySessions.authState;
+        case "waitForAuthIdle":
+          yield* antigravitySessions.waitForAuthIdle;
+          return null;
+        case "modelCatalog":
+          return yield* antigravitySessions.modelCatalog;
+        case "refreshModelCatalog":
+          yield* antigravitySessions.refreshModelCatalog;
+          return null;
+        case "snapshot":
+          return yield* antigravitySessions.snapshot;
       }
     }),
     orchestrationSdkWorker: Effect.fn("OrtresdProviderInstances.sdkWorker")(function* (
