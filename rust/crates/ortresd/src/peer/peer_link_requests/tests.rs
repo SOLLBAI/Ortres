@@ -132,7 +132,7 @@ struct Links {
     stored: Mutex<HashMap<String, PeerLink>>,
     /// Codes the box minted and nobody used.
     codes: Mutex<HashSet<String>>,
-    made: Mutex<Vec<AnsweredLink>>,
+    made: Mutex<Vec<PeerLinkCreateInput>>,
     /// A link with this access, or to the slow machine, waits for `release`.
     held_access: Option<&'static str>,
     reached: Notify,
@@ -166,10 +166,10 @@ impl PeerLinks for Links {
         environment_id: &'a str,
     ) -> BoxFuture<'a, Result<Option<PeerLink>, PeerLinkError>> {
         let found = if self.broken.load(Ordering::SeqCst) {
-            Err(PeerLinkError {
-                reason: PeerLinkErrorReason::Storage,
-                message: "Linked environments could not be read.".to_owned(),
-            })
+            Err(PeerLinkError::new(
+                PeerLinkErrorReason::Storage,
+                "Linked environments could not be read.".to_owned(),
+            ))
         } else {
             Ok(locked(&self.stored).get(environment_id).cloned())
         };
@@ -190,7 +190,7 @@ impl PeerLinks for Links {
 }
 
 impl LinkPeer for Links {
-    fn link(&self, input: AnsweredLink) -> BoxFuture<'_, Result<PeerLink, PeerLinkError>> {
+    fn link(&self, input: PeerLinkCreateInput) -> BoxFuture<'_, Result<PeerLink, PeerLinkError>> {
         async move {
             locked(&self.made).push(input.clone());
             if input.url == SLOW_URL || self.held_access == Some(input.access.as_str()) {
@@ -201,16 +201,16 @@ impl LinkPeer for Links {
                 .chain(&input.alternate_urls)
                 .any(|url| url == BOX_URL);
             if !reaches_box {
-                return Err(PeerLinkError {
-                    reason: PeerLinkErrorReason::Unreachable,
-                    message: format!("{} did not answer.", input.url),
-                });
+                return Err(PeerLinkError::new(
+                    PeerLinkErrorReason::Unreachable,
+                    format!("{} did not answer.", input.url),
+                ));
             }
             if !locked(&self.codes).remove(&input.pairing_code) {
-                return Err(PeerLinkError {
-                    reason: PeerLinkErrorReason::PairingRejected,
-                    message: "Box refused the pairing code.".to_owned(),
-                });
+                return Err(PeerLinkError::new(
+                    PeerLinkErrorReason::PairingRejected,
+                    "Box refused the pairing code.".to_owned(),
+                ));
             }
             self.store(&input.access);
             Ok(self.linked().unwrap())
@@ -324,8 +324,8 @@ fn keyed(input: EnvironmentLinkInput, key: &str) -> EnvironmentLinkInput {
     }
 }
 
-fn link_with(code: &str, access: &str) -> AnsweredLink {
-    AnsweredLink {
+fn link_with(code: &str, access: &str) -> PeerLinkCreateInput {
+    PeerLinkCreateInput {
         url: BOX_URL.to_owned(),
         alternate_urls: Vec::new(),
         pairing_code: code.to_owned(),
@@ -581,7 +581,7 @@ async fn a_slow_machine_holds_up_only_its_own_cards_answer() {
     };
     let slow = a.ask(slow).await;
     let other = a.ask(at_box()).await;
-    let answer = PeerLinkRequestAnswer::Link(AnsweredLink {
+    let answer = PeerLinkRequestAnswer::Link(PeerLinkCreateInput {
         url: SLOW_URL.to_owned(),
         ..link_with("code", "auto")
     });
@@ -642,7 +642,7 @@ async fn a_card_an_older_server_left_naming_a_machine_beside_its_address_links_n
     locked(&a.thread.cards)[0]["environmentId"] = json!(BOX);
     // An older client takes the machine from the card and mints a code on it.
     let code = a.mint_code("box-code");
-    let answer = PeerLinkRequestAnswer::Link(AnsweredLink {
+    let answer = PeerLinkRequestAnswer::Link(PeerLinkCreateInput {
         expected_environment_id: Some(BOX.to_owned()),
         expected_label: Some("Box".to_owned()),
         ..link_with(&code, "auto")
@@ -676,7 +676,7 @@ async fn an_agent_that_names_no_machine_leaves_the_pick_to_the_user_who_links_on
 
     // The user picks the box; their client knows a stale address for it first.
     let code = a.mint_code("box-code");
-    let answer = PeerLinkRequestAnswer::Link(AnsweredLink {
+    let answer = PeerLinkRequestAnswer::Link(PeerLinkCreateInput {
         url: "http://127.0.0.1:9".to_owned(),
         alternate_urls: vec![BOX_URL.to_owned()],
         expected_environment_id: Some(BOX.to_owned()),

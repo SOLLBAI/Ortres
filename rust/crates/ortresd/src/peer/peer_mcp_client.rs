@@ -11,6 +11,7 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use futures::{FutureExt, StreamExt, TryStreamExt};
+use ortres_protocol::message::error_defect;
 use ortres_shared::host_classification::is_local_loopback_host;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
@@ -21,6 +22,7 @@ use crate::mcp::mcp_invocation_context::{
     LINK_EXPIRES_AT_HEADER, MODE_LIMIT_HEADER, OrchestrationV2LinkedSender,
     ProviderInteractionMode, SENDER_THREAD_HEADER,
 };
+use crate::nested_defect;
 
 /// The only MCP protocol version an Ortres `/mcp` registers.
 const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -45,10 +47,89 @@ pub enum PeerLinkErrorReason {
     Disabled,
 }
 
+impl PeerLinkErrorReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unreachable => "unreachable",
+            Self::NotAT3Environment => "not_a_t3_environment",
+            Self::Incompatible => "incompatible",
+            Self::OwnEnvironment => "self",
+            Self::PairingRejected => "pairing_rejected",
+            Self::Expired => "expired",
+            Self::UnknownLink => "unknown_link",
+            Self::Storage => "storage",
+            Self::Disabled => "disabled",
+        }
+    }
+
+    pub fn parse(reason: &str) -> Option<Self> {
+        [
+            Self::Unreachable,
+            Self::NotAT3Environment,
+            Self::Incompatible,
+            Self::OwnEnvironment,
+            Self::PairingRejected,
+            Self::Expired,
+            Self::UnknownLink,
+            Self::Storage,
+            Self::Disabled,
+        ]
+        .into_iter()
+        .find(|known| known.as_str() == reason)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeerLinkError {
     pub reason: PeerLinkErrorReason,
     pub message: String,
+    /// The environment that answered at the addresses of the one the user picked, when one did.
+    pub answered_as: Option<String>,
+    /// As `Schema.Defect` sends it. Boxed to keep the error small.
+    pub cause: Option<Box<Value>>,
+}
+
+impl PeerLinkError {
+    pub fn new(reason: PeerLinkErrorReason, message: impl Into<String>) -> Self {
+        Self {
+            reason,
+            message: message.into(),
+            answered_as: None,
+            cause: None,
+        }
+    }
+
+    pub fn caused_by(self, cause: Value) -> Self {
+        Self {
+            cause: Some(Box::new(cause)),
+            ..self
+        }
+    }
+
+    /// The error as another one's cause.
+    pub fn defect(&self) -> Value {
+        match &self.cause {
+            Some(cause) => {
+                nested_defect::caused_by("PeerLinkError", &self.message, (**cause).clone())
+            }
+            None => error_defect("PeerLinkError", &self.message),
+        }
+    }
+
+    pub fn encode(&self) -> Value {
+        let mut error = json!({
+            "_tag": "PeerLinkError",
+            "reason": self.reason.as_str(),
+            "message": self.message,
+        });
+        if let Some(answered_as) = &self.answered_as {
+            error["answeredAs"] = json!(answered_as);
+        }
+        if let Some(cause) = &self.cause {
+            error["cause"] = (**cause).clone();
+        }
+        error
+    }
 }
 
 /// The fields of a `PeerLink` its callers read.
@@ -70,6 +151,8 @@ pub struct ResolvedPeerLink {
     /// The first address that answered as this peer.
     pub url: String,
     pub token: String,
+    /// What the peer said it can do when it answered, for Node's callers.
+    pub capabilities: Value,
     /// `capabilities.linkThreadStream`.
     pub link_thread_stream: bool,
     /// `capabilities.linkClientPairing`.
@@ -701,6 +784,7 @@ pub(super) mod tests {
                     },
                     url: url.to_owned(),
                     token: "fixture".to_owned(),
+                    capabilities: Value::Null,
                     link_thread_stream,
                     link_client_pairing: false,
                     link_pairing_for_link: false,
@@ -735,12 +819,9 @@ pub(super) mod tests {
             let resolved = self.resolved.lock().unwrap().clone();
             let answer = match self.refusal.lock().unwrap().clone() {
                 Some(refusal) => Err(refusal),
-                None if resolved.link.expires_at <= *self.now.lock().unwrap() => {
-                    Err(PeerLinkError {
-                        reason: PeerLinkErrorReason::Expired,
-                        message: "expired".to_owned(),
-                    })
-                }
+                None if resolved.link.expires_at <= *self.now.lock().unwrap() => Err(
+                    PeerLinkError::new(PeerLinkErrorReason::Expired, "expired".to_owned()),
+                ),
                 None => Ok(resolved),
             };
             async move { answer }.boxed()
@@ -1327,10 +1408,7 @@ pub(super) mod tests {
             (PeerLinkErrorReason::Incompatible, "capability_denied"),
             (PeerLinkErrorReason::Unreachable, "orchestration_error"),
         ] {
-            let error = PeerLinkError {
-                reason,
-                message: "why".to_owned(),
-            };
+            let error = PeerLinkError::new(reason, "why");
             assert_eq!(from_link_error(error), failure(code, "why"));
         }
     }

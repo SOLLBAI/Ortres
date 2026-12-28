@@ -18,6 +18,7 @@ use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use super::peer_links::PeerLinkCreateInput;
 use super::peer_mcp_client::{
     LINKED_ENVIRONMENTS_OFF, PeerLink, PeerLinkError, PeerLinkErrorReason, PeerLinks,
     encode_uri_component,
@@ -62,22 +63,9 @@ pub enum EnvironmentLinkResult {
     },
 }
 
-/// `PeerLinkCreateInput` as an answer fills it in.
-#[derive(Clone)]
-pub struct AnsweredLink {
-    pub url: String,
-    pub alternate_urls: Vec<String>,
-    pub pairing_code: String,
-    /// An `AuthMcpClientAccess`.
-    pub access: String,
-    /// Only an address that answers as this machine receives the pairing code.
-    pub expected_environment_id: Option<String>,
-    pub expected_label: Option<String>,
-}
-
 /// `PeerLinks.link`.
 pub trait LinkPeer: Send + Sync {
-    fn link(&self, input: AnsweredLink) -> BoxFuture<'_, Result<PeerLink, PeerLinkError>>;
+    fn link(&self, input: PeerLinkCreateInput) -> BoxFuture<'_, Result<PeerLink, PeerLinkError>>;
 }
 
 /// `PeerLinkRequestAnswerInput["answer"]`. Its `Debug` names the kind of answer and no more.
@@ -85,7 +73,7 @@ pub trait LinkPeer: Send + Sync {
 pub enum PeerLinkRequestAnswer {
     /// `expected_environment_id` and `expected_label` are the answer's `environmentId` and `label`;
     /// `url` and `alternate_urls` are its `urls`.
-    Link(AnsweredLink),
+    Link(PeerLinkCreateInput),
     UseExisting {
         environment_id: String,
     },
@@ -620,10 +608,7 @@ impl PeerLinkRequests {
             PeerLinkRequestAnswer::Decline => return LinkRequestOutcome::Declined,
             PeerLinkRequestAnswer::UseExisting { environment_id } => {
                 self.usable_link(&environment_id).await.and_then(|linked| {
-                    linked.ok_or_else(|| PeerLinkError {
-                        reason: PeerLinkErrorReason::UnknownLink,
-                        message: "That environment is no longer linked here, or its link expired. Link it again.".to_owned(),
-                    })
+                    linked.ok_or_else(|| PeerLinkError::new(PeerLinkErrorReason::UnknownLink, "That environment is no longer linked here, or its link expired. Link it again.".to_owned()))
                 })
             }
             PeerLinkRequestAnswer::Link(link) => self.dependencies.link_peer.link(link).await,

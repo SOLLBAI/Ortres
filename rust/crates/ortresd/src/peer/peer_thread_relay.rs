@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Port of `apps/server/src/peer/PeerThreadRelay.ts`.
 
 use ortres_forge::sse::{SseDecoder, SseEvent};
@@ -9,9 +7,10 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
+use ortres_protocol::message::error_defect;
 use ortres_provider::thread_decode::{decode_history_page, decode_stream_item, decode_turn_item};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::peer_mcp_client::{
     LINKED_ENVIRONMENTS_OFF, PeerHttp, PeerLinkError, PeerLinkErrorReason, PeerLinks, PeerRequest,
@@ -47,14 +46,71 @@ pub enum PeerLinkThreadReadReason {
     Incompatible,
 }
 
+impl PeerLinkThreadReadReason {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::UnknownLink => "unknown_link",
+            Self::Expired => "expired",
+            Self::Rejected => "rejected",
+            Self::Unreachable => "unreachable",
+            Self::ThreadNotFound => "thread_not_found",
+            Self::Incompatible => "incompatible",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeerLinkThreadReadError {
     pub reason: PeerLinkThreadReadReason,
     /// What this environment calls the linked one, when it still has the link.
     pub label: Option<String>,
     pub message: String,
-    /// The failure underneath, when the read got as far as the link or the linked environment.
-    pub cause: Option<String>,
+    /// The failure underneath, when the read got as far as the link or the linked environment, as
+    /// `Schema.Defect` sends it. Boxed to keep the error small.
+    pub cause: Option<Box<Value>>,
+}
+
+impl PeerLinkThreadReadError {
+    pub fn encode(&self) -> Value {
+        let mut error = json!({
+            "_tag": "PeerLinkThreadReadError",
+            "reason": self.reason.as_str(),
+            "label": self.label,
+            "message": self.message,
+        });
+        if let Some(cause) = &self.cause {
+            error["cause"] = (**cause).clone();
+        }
+        error
+    }
+}
+
+/// Why a page or an item could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PeerReadFailure {
+    Read(PeerLinkThreadReadError),
+    /// The peer's JSON does not match the schema. Only Node words what is wrong with it.
+    Shape,
+}
+
+impl From<PeerLinkThreadReadError> for PeerReadFailure {
+    fn from(error: PeerLinkThreadReadError) -> Self {
+        Self::Read(error)
+    }
+}
+
+fn http_client_error(message: String) -> Value {
+    error_defect("HttpClientError", &message)
+}
+
+fn timed_out(message: String) -> Value {
+    error_defect("TimeoutError", &message)
+}
+
+/// The rest of an answer to `url` that arrived with status 200 was lost or is not JSON.
+fn broken_answer(url: &str) -> Value {
+    http_client_error(format!("Decode error (200 GET {url})"))
 }
 
 fn decode_refusal(text: &str) -> Option<String> {
@@ -67,12 +123,12 @@ fn decode_refusal(text: &str) -> Option<String> {
         .map(|refusal| refusal.error)
 }
 
-fn unreachable(label: &str, cause: Option<String>) -> PeerLinkThreadReadError {
+fn unreachable(label: &str, cause: Option<Value>) -> PeerLinkThreadReadError {
     PeerLinkThreadReadError {
         reason: PeerLinkThreadReadReason::Unreachable,
         label: Some(label.to_owned()),
         message: format!("{label} did not answer."),
-        cause,
+        cause: cause.map(Box::new),
     }
 }
 
@@ -86,8 +142,8 @@ fn from_link_error(error: PeerLinkError, label: &str) -> PeerLinkThreadReadError
             _ => PeerLinkThreadReadReason::Unreachable,
         },
         label: Some(label.to_owned()),
-        message: error.message.clone(),
-        cause: Some(error.message),
+        cause: Some(Box::new(error.defect())),
+        message: error.message,
     }
 }
 
@@ -117,7 +173,7 @@ fn from_status(status: u16, code: Option<&str>, label: &str) -> PeerLinkThreadRe
                 )
             },
         ),
-        _ => return unreachable(label, Some(format!("HTTP {status}"))),
+        _ => return unreachable(label, Some(json!(format!("HTTP {status}")))),
     };
     PeerLinkThreadReadError {
         reason,
@@ -129,6 +185,7 @@ fn from_status(status: u16, code: Option<&str>, label: &str) -> PeerLinkThreadRe
 
 struct Opened {
     label: String,
+    url: String,
     response: PeerResponse,
     /// How long the peer may take over the rest of an answer that is not a stream.
     timeout: Duration,
@@ -159,6 +216,7 @@ pub fn make(
 struct Relayed {
     relay: PeerThreadRelay,
     label: String,
+    url: String,
     body: BoxStream<'static, Result<Vec<u8>, String>>,
     decoder: SseDecoder,
     events: VecDeque<SseEvent>,
@@ -185,8 +243,8 @@ impl Relayed {
                     .decoder
                     .feed(&chunk, &mut self.events)
                     .err()
-                    .map(|cause| unreachable(&self.label, Some(cause))),
-                Ok(Some(Err(cause))) => Some(unreachable(&self.label, Some(cause))),
+                    .map(|cause| unreachable(&self.label, Some(error_defect("Error", &cause)))),
+                Ok(Some(Err(_))) => Some(unreachable(&self.label, Some(broken_answer(&self.url)))),
                 // The peer closed the stream, or lost it: the client hears it and asks again.
                 Ok(None) | Err(_) => Some(unreachable(&self.label, None)),
             };
@@ -203,32 +261,31 @@ impl PeerThreadRelay {
         route: &str,
         params: &[(&str, &str)],
     ) -> Result<Opened, PeerLinkThreadReadError> {
-        let without_label = |reason, message: &str, cause| PeerLinkThreadReadError {
+        let without_label = |reason, message: &str| PeerLinkThreadReadError {
             reason,
             label: None,
             message: message.to_owned(),
-            cause,
+            cause: None,
         };
         if !self.links.enabled().await {
             return Err(without_label(
                 PeerLinkThreadReadReason::Disabled,
                 LINKED_ENVIRONMENTS_OFF,
-                None,
             ));
         }
         let environment_id = input.environment_id.as_str();
         let link = self.links.get(environment_id).await.map_err(|error| {
-            without_label(
-                PeerLinkThreadReadReason::Unreachable,
-                "This environment could not read its links.",
-                Some(error.message),
-            )
+            let cause = Some(Box::new(error.defect()));
+            let message = "This environment could not read its links.";
+            PeerLinkThreadReadError {
+                cause,
+                ..without_label(PeerLinkThreadReadReason::Unreachable, message)
+            }
         })?;
         let Some(link) = link else {
             return Err(without_label(
                 PeerLinkThreadReadReason::UnknownLink,
                 "This environment is no longer linked to the one this thread is on.",
-                None,
             ));
         };
         let label = link.label;
@@ -241,21 +298,27 @@ impl PeerThreadRelay {
             return Err(from_status(404, None, &label));
         }
         let timeout = probe_timeout(&resolved.url);
-        let mut url = reqwest::Url::parse(&format!("{}{route}", resolved.url))
-            .map_err(|error| unreachable(&label, Some(error.to_string())))?;
+        let mut url =
+            reqwest::Url::parse(&format!("{}{route}", resolved.url)).map_err(|error| {
+                unreachable(&label, Some(error_defect("Error", &error.to_string())))
+            })?;
         url.query_pairs_mut()
             .append_pair("thread", &input.thread_id)
             .extend_pairs(params);
+        let url = String::from(url);
         let request = self.http_client.execute(PeerRequest {
             method: reqwest::Method::GET,
-            url: url.into(),
+            url: url.clone(),
             headers: vec![("authorization", format!("Bearer {}", resolved.token))],
             body: None,
         });
         // Bounds the headers only: an open stream stays quiet for as long as the thread does.
         let answered = with_timeout(&self.sleep, timeout, request)
             .await
-            .and_then(|answered| answered);
+            .map_err(timed_out)
+            .and_then(|answered| {
+                answered.map_err(|_| http_client_error(format!("Transport error (GET {url})")))
+            });
         let response = match answered {
             Ok(response) => response,
             Err(cause) => {
@@ -289,6 +352,7 @@ impl PeerThreadRelay {
         }
         Ok(Opened {
             label,
+            url,
             response,
             timeout,
         })
@@ -298,14 +362,19 @@ impl PeerThreadRelay {
         &self,
         opened: Opened,
         decode: impl FnOnce(Value) -> Result<Value, String>,
-    ) -> Result<Value, PeerLinkThreadReadError> {
+    ) -> Result<Value, PeerReadFailure> {
         // A peer that sends headers and then stalls must not leave the read waiting.
-        with_timeout(&self.sleep, opened.timeout, opened.response.text())
-            .await
-            .and_then(|text| text)
-            .and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))
-            .and_then(decode)
-            .map_err(|cause| unreachable(&opened.label, Some(cause)))
+        let answered = with_timeout(&self.sleep, opened.timeout, opened.response.text()).await;
+        let body = match answered {
+            Ok(Ok(text)) if text.is_empty() => Ok(Value::Null),
+            Ok(text) => text
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .ok_or_else(|| broken_answer(&opened.url)),
+            Err(timeout) => Err(timed_out(timeout)),
+        };
+        let body = body.map_err(|cause| unreachable(&opened.label, Some(cause)))?;
+        decode(body).map_err(|_| PeerReadFailure::Shape)
     }
 
     /// A snapshot of the thread, then its live items, until the client or the peer ends it. The
@@ -328,6 +397,7 @@ impl PeerThreadRelay {
                         Ok(opened) => Box::new(Relayed {
                             relay,
                             label: opened.label,
+                            url: opened.url,
                             body: opened.response.body,
                             decoder: SseDecoder::default(),
                             events: VecDeque::new(),
@@ -350,7 +420,7 @@ impl PeerThreadRelay {
         &self,
         input: &PeerLinkThreadInput,
         cursor: &str,
-    ) -> Result<Value, PeerLinkThreadReadError> {
+    ) -> Result<Value, PeerReadFailure> {
         let opened = self
             .open(input, PEER_LINK_THREAD_HISTORY_ROUTE, &[("cursor", cursor)])
             .await?;
@@ -362,7 +432,7 @@ impl PeerThreadRelay {
         &self,
         input: &PeerLinkThreadInput,
         item_id: &str,
-    ) -> Result<Value, PeerLinkThreadReadError> {
+    ) -> Result<Value, PeerReadFailure> {
         let opened = self
             .open(input, PEER_LINK_THREAD_ITEM_ROUTE, &[("item", item_id)])
             .await?;
@@ -557,7 +627,9 @@ mod tests {
         let silent: Vec<_> = relay.subscribe(input()).collect().await;
         assert_eq!(silent, [Err(unreachable("Box", None))]);
         let broken: Vec<_> = relay.subscribe(input()).collect().await;
-        assert_eq!(broken, [Err(unreachable("Box", Some("reset".to_owned())))]);
+        let cause =
+            broken_answer("https://box.example/api/links/thread/stream?thread=thread%3Abox");
+        assert_eq!(broken, [Err(unreachable("Box", Some(cause)))]);
     }
 
     #[tokio::test]
@@ -627,7 +699,7 @@ mod tests {
         );
         assert_eq!(
             error_of(input()).await,
-            unreachable("Box", Some("HTTP 500".to_owned()))
+            unreachable("Box", Some(json!("HTTP 500")))
         );
         assert_eq!(asked(), 5);
 
@@ -695,6 +767,9 @@ mod tests {
         assert_eq!(duration, Duration::from_secs(10));
         body.send(()).unwrap();
         let error = item.await.unwrap().unwrap_err();
+        let PeerReadFailure::Read(error) = error else {
+            panic!("{error:?}");
+        };
         assert_eq!(error.reason, PeerLinkThreadReadReason::Unreachable);
         assert_eq!(error.label.as_deref(), Some("Box"));
 
@@ -703,6 +778,9 @@ mod tests {
         sleeps.recv().await.unwrap();
         sleeps.recv().await.unwrap().1.send(()).unwrap();
         let error = page.await.unwrap().unwrap_err();
+        let PeerReadFailure::Read(error) = error else {
+            panic!("{error:?}");
+        };
         assert_eq!(error.reason, PeerLinkThreadReadReason::Rejected);
         assert_eq!(error.label.as_deref(), Some("Box"));
     }
