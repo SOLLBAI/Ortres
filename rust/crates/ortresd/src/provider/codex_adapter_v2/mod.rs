@@ -1,10 +1,9 @@
 #![allow(dead_code, clippy::result_large_err, clippy::type_complexity)]
-//! Port of `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`, parts 1 and 2: the
-//! app-server session, starting and resuming threads, starting and ending turns, everything a root
-//! turn shows, and what Codex asks the user.
+//! Port of `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`: the app-server session,
+//! its threads and turns, the agents and commands Codex starts by itself, and what it asks the user.
 //!
-//! Nothing uses this adapter yet, and it does not implement `ProviderAdapterV2`: that trait needs
-//! subagents, steering, interrupts, snapshots, rollback and forks, which are not ported.
+//! Nothing uses this adapter yet. Not ported: `/goal`, provider and capacity retries, usage limits
+//! and next-prompt suggestions.
 
 mod params;
 mod session;
@@ -12,7 +11,7 @@ mod state;
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ortres_provider::claude_result_failure::iso_from_epoch_ms;
 use ortres_provider::codex_app_server::errors::CodexAppServerError;
@@ -21,9 +20,11 @@ use ortres_provider::provider_adapter_input::ProviderAdapterV2OpenSessionInput;
 use ortres_provider::provider_core::selection_transition::{
     ProviderSelectionTransitionPlan, turn_scoped_selection_transition,
 };
+use ortres_provider::provider_core::server_id_allocator::IdAllocatorV2;
 use ortres_provider::provider_core::server_provider_auth_flow::{
     ProviderAuthScope, ProviderSetupError,
 };
+use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
 use ortres_provider::server_mcp_provider_sessions::McpProviderSessions;
 use serde_json::{Value, json};
 
@@ -33,6 +34,7 @@ use super::codex_app_server_client_factory::{
 use super::codex_gateway::CodexGatewaySource;
 use super::drivers::codex_managed_provider::ResolveManagedRuntime;
 use super::provider_compatibility::CompatibilityAdvisory;
+use crate::preview::port_scanner::discovery::{AgentCommandStopWatcher, Registration};
 use crate::text_generation::codex_text_generation::CodexModelsSource;
 
 use params::codex_capabilities;
@@ -72,6 +74,8 @@ enum CodexFailure {
     Retired,
     /// An answer that lacks what the TypeScript decodes from it.
     InvalidResponse(&'static str),
+    /// `TimeoutError`.
+    TimedOut(Duration),
     /// A runtime policy Codex's schema refuses.
     InvalidPolicy(&'static str),
 }
@@ -110,8 +114,12 @@ impl CodexFailure {
                 "message": "Codex app-server was retired and accepts no new work.",
             }),
             Self::InvalidResponse(method) => {
-                json!({ "message": format!("Codex answered {method} without a thread or turn.") })
+                json!({ "message": format!("Codex answered {method} with something unexpected.") })
             }
+            Self::TimedOut(limit) => json!({
+                "_tag": "TimeoutError",
+                "message": format!("Codex did not answer within {} seconds.", limit.as_secs()),
+            }),
             Self::InvalidPolicy(policy) => json!({
                 "_tag": "SchemaError",
                 "message": format!("Codex does not accept this {policy}."),
@@ -182,9 +190,16 @@ pub struct CodexAdapterV2Options {
     pub base_dir: String,
     /// `serverConfig.attachmentsDir`.
     pub attachments_dir: String,
+    pub id_allocator: IdAllocatorV2,
+    /// Takes the wakes of idle threads whose commands or children finished.
+    pub continuation_requests: Option<ProviderContinuationRequests>,
+    /// `watchCommandStops`.
+    pub watch_command_stops:
+        Option<Arc<dyn Fn(AgentCommandStopWatcher) -> Registration + Send + Sync>>,
 }
 
 /// `makeCodexAdapterV2`.
+#[derive(Clone)]
 pub struct CodexAdapterV2 {
     options: Arc<CodexAdapterV2Options>,
     capabilities: Value,

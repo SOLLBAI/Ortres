@@ -33,7 +33,7 @@ const CALLBACK_TIMEOUT: Duration = Duration::from_secs(10);
 const LOOPBACK_HOSTNAMES: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
 
 /// `isCodexThreadNotFoundError`.
-fn is_thread_not_found(failure: &CodexFailure) -> bool {
+pub(super) fn is_thread_not_found(failure: &CodexFailure) -> bool {
     request_error(failure).is_some_and(|error| {
         has_code(error, -32600) && error.error_message.starts_with("thread not found:")
     })
@@ -73,8 +73,7 @@ impl CodexSession {
     }
 
     /// `withLoadedThread`. Codex unloads idle threads; MCP requests against one fail until it is
-    /// resumed. The model and the cwd are left out, so that Codex resumes with the thread's own
-    /// and loads that workspace's MCP servers.
+    /// resumed.
     async fn request_of_thread(
         &self,
         provider_thread: &Value,
@@ -89,15 +88,7 @@ impl CodexSession {
             Err(failure) if is_thread_not_found(&failure) => {}
             answered => return answered,
         }
-        let mut resume = Map::new();
-        resume.insert("threadId".to_owned(), json!(native_thread_id));
-        resume.insert("excludeTurns".to_owned(), json!(true));
-        resume.extend(
-            self.thread_runtime_params(provider_thread["appThreadId"].as_str(), None, None)
-                .await?,
-        );
-        self.resume_native_thread(native_thread_id, &Value::Object(resume))
-            .await?;
+        self.load_thread(provider_thread).await?;
         self.request(method, &params).await
     }
 

@@ -1,7 +1,9 @@
 //! The native items of a turn, other than its texts, as nodes and turn items.
 
+use std::sync::Arc;
+
 use ortres_provider::adapter_event::{
-    BackgroundWorkUpdated, CommandOutputDelta, PlanUpdated, ProviderAdapterV2Event,
+    BackgroundWorkUpdated, CommandOutputDelta, PlanUpdated, ProviderAdapterV2Event, TurnItemUpdated,
 };
 use ortres_provider::codex_approvals::{FileUpdateChange, PatchChangeKind, codex_multi_file_patch};
 use ortres_provider::codex_items::{
@@ -22,9 +24,8 @@ use ortres_store::tool_output_attachments::MCP_APP_OUTPUT_KEY;
 use serde_json::{Map, Value, json};
 use tokio::task::AbortHandle;
 
-use super::super::params::native_thread_id_of;
 use super::super::{CODEX_PROVIDER, now_iso, timestamp_from_ms};
-use super::{ActiveTurn, Events, State, text_of, turn_item_updated};
+use super::{ActiveTurn, Events, State, is_final_answer, node_updated, text_of, turn_item_updated};
 
 /// The `imageTurns` state of one turn.
 #[derive(Default)]
@@ -160,30 +161,31 @@ impl ActiveTurn {
     /// `buildCommandExecutionArtifacts`; `None` for a status the schema does not know.
     fn command(&mut self, item: &Value) -> Option<(Value, Value)> {
         let status = codex_item_status(text_of(item, "status")?)?;
-        Some(self.command_as(
-            item,
-            (status.node, status.turn_item),
-            status.completed,
-            &now_iso(),
-        ))
+        let statuses = (status.node, status.turn_item);
+        let (node, mut turn_item) = self.command_as(item, statuses, status.completed, &now_iso());
+        if present(&item["exitCode"]) {
+            turn_item["exitCode"] = item["exitCode"].clone();
+        }
+        if self.context.wakes {
+            turn_item["completionWake"] = json!("always");
+        }
+        Some((node, turn_item))
     }
 
-    fn command_as(
-        &mut self,
+    pub(super) fn command_as(
+        &self,
         item: &Value,
         statuses: (&str, &str),
         completed: bool,
         updated_at: &str,
     ) -> (Value, Value) {
         let (node, mut turn_item) =
-            self.item(item_id(item), "tool_call", statuses, completed, updated_at);
+            self.context
+                .item(item_id(item), "tool_call", statuses, completed, updated_at);
         turn_item["type"] = json!("command_execution");
         turn_item["input"] = item["command"].clone();
         if present(&item["aggregatedOutput"]) {
             turn_item["output"] = item["aggregatedOutput"].clone();
-        }
-        if present(&item["exitCode"]) {
-            turn_item["exitCode"] = item["exitCode"].clone();
         }
         (node, turn_item)
     }
@@ -193,7 +195,7 @@ impl ActiveTurn {
         let status = codex_item_status(text_of(item, "status")?)?;
         let changes = file_changes(item)?;
         let first = changes.first()?;
-        let (node, mut turn_item) = self.item(
+        let (node, mut turn_item) = self.context.item(
             item_id(item),
             "tool_call",
             (status.node, status.turn_item),
@@ -213,7 +215,7 @@ impl ActiveTurn {
 
     /// `buildWebSearchArtifacts`.
     fn web_search(&mut self, item: &Value, status: &str, updated_at: &str) -> (Value, Value) {
-        let (node, mut turn_item) = self.item(
+        let (node, mut turn_item) = self.context.item(
             item_id(item),
             "tool_call",
             (status, status),
@@ -231,7 +233,7 @@ impl ActiveTurn {
     /// `buildDynamicToolArtifacts`; `None` for a status the schema does not know.
     fn dynamic_tool(&mut self, item: &Value) -> Option<(Value, Value)> {
         let status = codex_item_status(text_of(item, "status")?)?;
-        let (node, mut turn_item) = self.item(
+        let (node, mut turn_item) = self.context.item(
             item_id(item),
             "tool_call",
             (status.node, status.turn_item),
@@ -251,20 +253,21 @@ impl ActiveTurn {
         status: &str,
         updated_at: &str,
     ) {
-        self.position(native_item_id, Some(updated_at.to_owned()));
+        self.context
+            .position(native_item_id, Some(updated_at.to_owned()));
         self.running_compactions.retain(|id| id != native_item_id);
         let running = status == "running";
         if running {
             self.running_compactions.push(native_item_id.to_owned());
         }
-        let (_, mut turn_item) = self.item(
+        let (_, mut turn_item) = self.context.item(
             native_item_id,
             "compaction",
             (status, status),
             !running,
             updated_at,
         );
-        turn_item["nodeId"] = json!(self.input.root_node_id);
+        turn_item["nodeId"] = json!(self.context.node_id);
         turn_item["type"] = json!("compaction");
         turn_item["driver"] = json!(CODEX_PROVIDER);
         turn_item["title"] = json!(match status {
@@ -355,7 +358,7 @@ impl ActiveTurn {
         events.emit(ProviderAdapterV2Event::BackgroundWorkUpdated(
             BackgroundWorkUpdated {
                 driver: CODEX_PROVIDER.to_owned(),
-                provider_turn_id: self.provider_turn_id.clone(),
+                provider_turn_id: self.context.provider_turn_id.clone(),
                 pending,
             },
         ));
@@ -434,6 +437,11 @@ impl ActiveTurn {
             self.emit_image_work_state(events, !self.images.running.is_empty());
             return;
         }
+        self.clear_image_work(events);
+    }
+
+    /// `clearImageWork`.
+    pub(super) fn clear_image_work(&mut self, events: &Events) {
         for (_, mut item) in std::mem::take(&mut self.images.running) {
             item["status"] = json!("cancelled");
             self.emit_image_generation(events, &item, true);
@@ -446,11 +454,15 @@ impl ActiveTurn {
 
     /// `resolvePlanId`.
     fn plan_id(&mut self, native_item_id: &str) -> String {
-        let input = &self.input;
+        let context = &self.context;
         self.plan_ids
             .entry(native_item_id.to_owned())
             .or_insert_with(|| {
-                allocate::plan(&input.thread_id, Some(&input.run_id), CODEX_PROVIDER)
+                allocate::plan(
+                    &context.thread_id,
+                    context.run_id.as_deref(),
+                    CODEX_PROVIDER,
+                )
             })
             .clone()
     }
@@ -468,7 +480,7 @@ impl ActiveTurn {
     ) {
         let plan_id = self.plan_id(native_item_id);
         let status = if completed { "completed" } else { "running" };
-        let (node, mut turn_item) = self.item(
+        let (node, mut turn_item) = self.context.item(
             native_item_id,
             node_kind,
             (status, status),
@@ -477,8 +489,8 @@ impl ActiveTurn {
         );
         let mut plan = json!({
             "id": plan_id,
-            "threadId": self.input.thread_id,
-            "runId": self.input.run_id,
+            "threadId": self.context.thread_id,
+            "runId": self.context.run_id,
             "nodeId": node["id"],
             "kind": plan_kind,
             // A finished proposal stays active until Implement consumes it.
@@ -519,6 +531,18 @@ impl State {
         let Some(turn) = self.turns.active.get_mut(turn_id) else {
             return;
         };
+        let context = Arc::clone(&turn.context);
+        match item_type {
+            "userMessage" => {
+                self.child_user_message(&context, item, &payload["startedAtMs"]);
+                return;
+            }
+            "subAgentActivity" => {
+                self.child_activity_started(&context, item);
+                return;
+            }
+            _ => {}
+        }
         let started_at = timestamp_from_ms(&payload["startedAtMs"]);
         if item_type == "contextCompaction" {
             let started_at = started_at.unwrap_or_else(now_iso);
@@ -528,7 +552,7 @@ impl State {
         if item_type == "reasoning" {
             return;
         }
-        turn.position(native_item_id, started_at);
+        turn.context.position(native_item_id, started_at);
         match item_type {
             "agentMessage" => self.note_agent_message(turn_id, native_item_id, item),
             "fileChange" => {
@@ -545,6 +569,7 @@ impl State {
                         .collect(),
                 );
             }
+            "imageGeneration" if self.interrupting.contains(turn_id) => {}
             "imageGeneration" => {
                 turn.images
                     .running
@@ -559,6 +584,7 @@ impl State {
                             .insert(native_item_id.to_owned(), item.clone());
                     }
                     self.events.emit_item(records);
+                    self.report_progress(&context, text_of(item, "command"));
                 }
             }
             "mcpToolCall" | "dynamicToolCall" => {
@@ -567,7 +593,11 @@ impl State {
                         turn.running_tools
                             .insert(native_item_id.to_owned(), item.clone());
                     }
+                    let (_, shown) = &records;
+                    let progress = text_of(shown, "title").or_else(|| text_of(shown, "toolName"));
+                    let progress = progress.map(str::to_owned);
                     self.events.emit_item(records);
+                    self.report_progress(&context, progress.as_deref());
                 }
             }
             "webSearch" => {
@@ -584,10 +614,21 @@ impl State {
     /// captured the app and called [`Self::mcp_app_captured`].
     pub fn item_completed(&mut self, payload: &Value) -> Option<McpAppCapture> {
         let item = &payload["item"];
+        let item_type = text_of(item, "type")?;
+        if item_type == "contextCompaction"
+            && let Some(native_thread_id) = text_of(payload, "threadId")
+        {
+            self.threads_awaiting_context
+                .insert(native_thread_id.to_owned());
+        }
         let turn_id = text_of(payload, "turnId")?;
         let native_item_id = text_of(item, "id")?;
         let turn = self.turns.get_mut(turn_id)?;
-        match text_of(item, "type")? {
+        let context = Arc::clone(&turn.context);
+        match item_type {
+            "userMessage" => self.child_user_message(&context, item, &Value::Null),
+            "collabAgentToolCall" => self.children_spawned(&context, item),
+            "subAgentActivity" => self.child_activity_started(&context, item),
             "reasoning" => self.complete_reasoning(turn_id, native_item_id, item),
             "agentMessage" if item["delivery"] == "async" && item["questions"][0].is_object() => {
                 self.ask_async_question(turn_id, native_item_id, item);
@@ -604,7 +645,20 @@ impl State {
                 }
                 let records = turn.command(item)?;
                 turn.running_commands.shift_remove(native_item_id);
-                self.events.emit_item(records);
+                // Its run stopped listening once the command settled.
+                let late = turn.unknown_outcome_command_ids.remove(native_item_id);
+                let user_stopped = self.user_stopped_commands.remove(native_item_id);
+                let (node, turn_item) = records;
+                self.events.emit(node_updated(node));
+                self.events
+                    .emit(ProviderAdapterV2Event::TurnItemUpdated(TurnItemUpdated {
+                        driver: CODEX_PROVIDER.to_owned(),
+                        turn_item,
+                        session_scoped: late.then_some(true),
+                    }));
+                if !user_stopped {
+                    self.offer_command_wake(turn_id, item);
+                }
                 self.release_settled_turn_if_idle(turn_id);
             }
             "mcpToolCall" | "dynamicToolCall" => {
@@ -613,9 +667,8 @@ impl State {
                 if let Some(resource_uri) = codex_mcp_app_resource_uri(item) {
                     return Some(McpAppCapture {
                         native_turn_id: turn_id.to_owned(),
-                        native_thread_id: native_thread_id_of(&turn.input.provider_thread)
-                            .map(str::to_owned),
-                        thread_id: turn.input.thread_id.clone(),
+                        native_thread_id: turn.context.native_thread_id().map(str::to_owned),
+                        thread_id: turn.context.thread_id.clone(),
                         item: item.clone(),
                         resource_uri,
                     });
@@ -642,6 +695,7 @@ impl State {
                     self.emit_proposed_plan(&update);
                 }
             }
+            "imageGeneration" if self.interrupting.contains(turn_id) => {}
             "imageGeneration" => {
                 self.complete_image_generation(turn_id, native_item_id, item);
             }
@@ -663,7 +717,12 @@ impl State {
 
     fn complete_agent_message(&mut self, turn_id: &str, native_item_id: &str, item: &Value) {
         self.note_agent_message(turn_id, native_item_id, item);
-        let (update, _) = self.agent_message_deltas.complete(
+        let known_texts = self
+            .completed_final_answer_texts
+            .get(turn_id)
+            .cloned()
+            .unwrap_or_default();
+        let (update, text) = self.agent_message_deltas.complete(
             turn_id,
             native_item_id,
             text_of(item, "text"),
@@ -673,6 +732,14 @@ impl State {
             self.emit_agent_message(&update);
         }
         self.forget_final_answer_item(turn_id, native_item_id);
+        let shown = known_texts.is_empty() || (!text.is_empty() && !known_texts.contains(&text));
+        let context = self
+            .turns
+            .get_mut(turn_id)
+            .map(|turn| Arc::clone(&turn.context));
+        if let Some(context) = context.filter(|_| shown && is_final_answer(item)) {
+            self.set_child_result(&context, &text);
+        }
     }
 
     fn forget_final_answer_item(&mut self, turn_id: &str, native_item_id: &str) {
@@ -797,7 +864,7 @@ impl State {
             self.events.emit(ProviderAdapterV2Event::CommandOutputDelta(
                 CommandOutputDelta {
                     driver: CODEX_PROVIDER.to_owned(),
-                    thread_id: turn.input.thread_id.clone(),
+                    thread_id: turn.context.thread_id.clone(),
                     item_id: derive::turn_item_from_provider_item(CODEX_PROVIDER, native_item_id),
                     chunk: delta.to_owned(),
                 },
@@ -882,7 +949,7 @@ impl State {
         else {
             return;
         };
-        if native_thread_id_of(&turn.input.provider_thread) != text_of(payload, "threadId") {
+        if turn.context.native_thread_id() != text_of(payload, "threadId") {
             return;
         }
         let entries = run["entries"].as_array().into_iter().flatten();
@@ -904,7 +971,7 @@ impl State {
         let completed_at = now_iso();
         let mut settled = Vec::new();
         for (turn_id, turn) in &mut self.turns.settled {
-            if native_thread_id_of(&turn.input.provider_thread) == Some(native_thread_id) {
+            if turn.context.native_thread_id() == Some(native_thread_id) {
                 turn.closed_command_ids = turn.running_commands.keys().cloned().collect();
                 turn.settle_commands(&self.events, "interrupted", &completed_at);
                 settled.push(turn_id.clone());
@@ -951,19 +1018,24 @@ impl State {
         let Some(turn) = self.turns.active.get_mut(turn_id) else {
             return;
         };
-        let failures = native_thread_id_of(&turn.input.provider_thread)
+        let failures = turn
+            .context
+            .native_thread_id()
             .and_then(|native_thread_id| self.mcp_startup_failures.remove(native_thread_id));
         for (name, failure) in failures.into_iter().flatten() {
-            let native_item_id = format!("mcp-startup-failed:{}:{name}", turn.provider_turn_id);
-            let (_, started_at) = turn.position(&native_item_id, None);
-            let (_, mut turn_item) = turn.item(
+            let native_item_id = format!(
+                "mcp-startup-failed:{}:{name}",
+                turn.context.provider_turn_id
+            );
+            let (_, started_at) = turn.context.position(&native_item_id, None);
+            let (_, mut turn_item) = turn.context.item(
                 &native_item_id,
                 "system_notice",
                 ("completed", "completed"),
                 true,
                 &started_at,
             );
-            turn_item["nodeId"] = json!(turn.input.root_node_id);
+            turn_item["nodeId"] = json!(turn.context.node_id);
             turn_item["nativeItemRef"]["strength"] = json!("weak");
             turn_item["type"] = json!("system_notice");
             turn_item["title"] = json!(format!("MCP server {name} failed to start"));
