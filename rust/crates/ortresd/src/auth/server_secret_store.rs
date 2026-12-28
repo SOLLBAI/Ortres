@@ -265,7 +265,7 @@ impl ServerSecretStore {
         let temp_path = append_suffix(secret_path, &format!(".{}.tmp", uuid::Uuid::new_v4()));
         let result = fs::write(&temp_path, value)
             .and_then(|()| chmod(&temp_path, 0o600))
-            .and_then(|()| fs::rename(&temp_path, secret_path))
+            .and_then(|()| replace(&temp_path, secret_path))
             .and_then(|()| chmod(secret_path, 0o600));
         if let Err(error) = result {
             let _ = fs::remove_file(&temp_path);
@@ -386,11 +386,60 @@ impl ServerSecretStore {
     }
 }
 
+#[cfg(not(windows))]
+fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)
+}
+
+/// Windows does not replace a file that another process, such as a virus scanner, holds open. The
+/// new value can be a renewed token that exists nowhere else.
+#[cfg(windows)]
+fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let is_held_open = |error: &io::Error| {
+        matches!(
+            error.raw_os_error(),
+            Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+        )
+    };
+    let mut renamed = fs::rename(from, to);
+    for _ in 0..40 {
+        if !renamed.as_ref().is_err_and(is_held_open) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        renamed = fs::rename(from, to);
+    }
+    renamed
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+
+    #[cfg(windows)]
+    #[test]
+    fn waits_for_whoever_holds_the_secret_it_replaces() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const FILE_SHARE_READ: u32 = 1;
+        let (_root, store) = store();
+        store.set("rotating-token", b"old").expect("set");
+        let path = store.directory().join("rotating-token.bin");
+        let mut options = fs::OpenOptions::new();
+        let reader = options.read(true).share_mode(FILE_SHARE_READ).open(path);
+        let reader = reader.expect("reader");
+        let reading = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(reader);
+        });
+        store.set("rotating-token", b"new").expect("set");
+        reading.join().expect("reader");
+        let saved = store.get("rotating-token").expect("get");
+        assert_eq!(saved.as_deref(), Some(b"new".as_slice()));
+    }
 
     fn store() -> (tempfile::TempDir, ServerSecretStore) {
         let root = tempfile::tempdir().expect("temp dir");

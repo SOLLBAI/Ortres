@@ -84,9 +84,14 @@ const setup = Effect.fnUntraced(function* (options: Setup = {}) {
   openai.issue("refresh-0");
   const node = yield* makeProcess(openai.http);
   const other = yield* makeProcess(openai.http);
-  const ortresdAuth = codexChatGptConnection(
+  const kept = codexChatGptConnection(
     yield* makeCodexChatGptAuth({ instanceId }).pipe(Effect.provide(other.context)),
   );
+  // ortresd ends a renewal it began also when nobody waits for it any more.
+  const ortresdAuth = {
+    ...kept,
+    access: kept.access.pipe(Effect.forkDetach, Effect.flatMap(Fiber.join)),
+  };
   yield* node.sessions.write(expiredRecord);
 
   const calls: Array<{ readonly method: string; readonly payload: unknown }> = [];
