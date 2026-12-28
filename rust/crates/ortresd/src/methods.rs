@@ -134,8 +134,10 @@ const AGENT_PROFILES_SUBSCRIBE: &str =
 const GIT_RUN_STACKED_ACTION: &str = crate::git_run_stacked_action::GIT_RUN_STACKED_ACTION;
 const MARKETPLACE_SUBSCRIBE: &str = crate::marketplace::manager::rpc::MARKETPLACE_SUBSCRIBE;
 const PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE: &str = "provider.chatgpt.handoff.subscribe";
+use crate::project::agent_session_routes::{
+    self as agent_sessions, IMPORT as AGENT_SESSIONS_IMPORT, SCAN as AGENT_SESSIONS_SCAN,
+};
 use crate::provider_chatgpt_reconnect_profile::PROVIDER_CHATGPT_RECONNECT_PROFILE;
-const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
 const ATTACHMENTS_CREATE_UPLOAD_URL: &str = "attachments.createUploadUrl";
 const ATTACHMENTS_DELETE: &str = "attachments.delete";
 const ASSETS_CREATE_URL: &str = "assets.createUrl";
@@ -261,8 +263,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(GET_DIFF_FILE_CONTENTS) => {
                         payload.is_some_and(is_valid_diff_file_contents)
                     }
-                    Some(PEER_LINK_NAMES | AGENT_SESSIONS_SCAN | GET_SETTINGS) => {
-                        payload.is_some_and(Value::is_object)
+                    Some(PEER_LINK_NAMES | GET_SETTINGS) => payload.is_some_and(Value::is_object),
+                    Some(tag @ (AGENT_SESSIONS_SCAN | AGENT_SESSIONS_IMPORT)) => {
+                        payload.is_some_and(|payload| agent_sessions::is_valid_input(tag, payload))
                     }
                     Some(UPDATE_SETTINGS) => {
                         payload.is_some_and(crate::server_update_settings::is_valid_input)
@@ -939,6 +942,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | GIT_RUN_STACKED_ACTION
             | PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE
             | AGENT_SESSIONS_SCAN
+            | AGENT_SESSIONS_IMPORT
             | ATTACHMENTS_CREATE_UPLOAD_URL
             | ATTACHMENTS_DELETE
             | ASSETS_CREATE_URL
@@ -1319,8 +1323,6 @@ pub fn router(
     let list_files = files.clone();
     let list_git = git.clone();
     let list_indexes = state.search_indexes.clone();
-    let scan_scopes = scopes.clone();
-    let scan_settings = state.settings.clone();
     let get_settings_scopes = scopes.clone();
     let get_settings_source = state.settings.clone();
     let probe_scopes = scopes.clone();
@@ -1375,7 +1377,13 @@ pub fn router(
         &state.vcs,
         git.clone(),
     );
-    let router = crate::git_run_stacked_action::mount(router, &scopes, &state.vcs, git.clone());
+    let router = crate::git_run_stacked_action::mount(
+        router,
+        &scopes,
+        state.source_control.as_ref(),
+        &state.vcs,
+        git.clone(),
+    );
     let router = with_project_clones(router, &scopes, state.project_clones.as_ref());
     let router = with_devices(router, &scopes, state);
     let router = with_chat_gpt_handoff(router, &scopes);
@@ -1407,6 +1415,13 @@ pub fn router(
     let router = project_methods::routes(router, &scopes);
     let router = import_session::routes(router, &scopes, state.vcs.node());
     let router = card_methods::routes(router, &scopes, &state.files.server.secrets_dir);
+    let router = agent_sessions::routes(
+        router,
+        &scopes,
+        &state.settings,
+        &state.db,
+        state.vcs.node(),
+    );
     with_environment_tools(router, &scopes, state)
         .stream(SUBSCRIBE_SERVER_LIFECYCLE, move |_, _| {
             if let Err(failure) = require_scope(&lifecycle_scopes, "orchestration:read") {
@@ -2070,21 +2085,6 @@ pub fn router(
                 require_scope(&scopes, "orchestration:read")?;
                 read_store(db, move |connection| {
                     crate::pr_linked_threads::answer(connection, &payload)
-                })
-                .await
-            }
-            .boxed()
-        })
-        .unary(AGENT_SESSIONS_SCAN, move |_, _| {
-            let scopes = scan_scopes.clone();
-            let settings = scan_settings.clone();
-            async move {
-                require_scope(&scopes, "orchestration:read")?;
-                read_db(move || {
-                    let now = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .ok()?;
-                    crate::agent_sessions::scan(&settings, now.as_millis() as f64)
                 })
                 .await
             }
@@ -3428,6 +3428,12 @@ mod tests {
         ));
         let mut push = commit;
         push["action"] = json!("commit_push");
+        assert!(is_local(
+            &request(GIT_RUN_STACKED_ACTION, push.clone()),
+            &session
+        ));
+        // A model writes the message.
+        push["commitMessage"] = Value::Null;
         assert!(!is_local(&request(GIT_RUN_STACKED_ACTION, push), &session));
         assert!(may_hand_back(GIT_RUN_STACKED_ACTION));
         let valid = json!({
@@ -4073,6 +4079,22 @@ mod tests {
         assert!(!is_local(&request(json!(null)), &session));
         assert!(!is_local(&request(json!([])), &session));
         assert!(may_hand_back(AGENT_SESSIONS_SCAN));
+    }
+
+    #[test]
+    fn takes_an_agent_session_import_that_node_reads_as_it_is() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": AGENT_SESSIONS_IMPORT, "payload": payload, "headers": [] });
+        assert!(is_local(&request(json!({ "projectId": "p" })), &session));
+        for refused in [
+            json!({}),
+            json!(null),
+            json!({ "projectId": 1 }),
+            json!({ "projectId": "" }),
+        ] {
+            assert!(!is_local(&request(refused), &session));
+        }
+        assert!(may_hand_back(AGENT_SESSIONS_IMPORT));
     }
 
     #[test]

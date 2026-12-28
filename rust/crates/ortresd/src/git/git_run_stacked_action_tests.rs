@@ -14,7 +14,7 @@ fn with(mut payload: Value, key: &str, value: Value) -> Value {
 }
 
 #[test]
-fn leaves_every_other_action_to_node() {
+fn leaves_what_a_model_or_a_new_branch_needs_to_node() {
     let root = env!("CARGO_MANIFEST_DIR");
     let valid = commit(root);
     assert!(is_valid_input(&valid));
@@ -24,14 +24,13 @@ fn leaves_every_other_action_to_node() {
         ("projectId", json!("project")),
         ("filePaths", json!(["a", " b "])),
         ("commitMessage", json!("é".repeat(10_000))),
+        ("action", json!("commit_push")),
+        ("action", json!("commit_push_pr")),
     ] {
         assert!(is_valid_input(&with(valid.clone(), key, value)), "{key}");
     }
     for (key, value) in [
-        ("action", json!("push")),
-        ("action", json!("create_pr")),
-        ("action", json!("commit_push")),
-        ("action", json!("commit_push_pr")),
+        ("action", json!("deploy")),
         ("commitMessage", Value::Null),
         ("commitMessage", json!("")),
         ("commitMessage", json!(" padded")),
@@ -51,7 +50,16 @@ fn leaves_every_other_action_to_node() {
     }
     let mut unwritten = valid;
     unwritten.as_object_mut().unwrap().remove("commitMessage");
-    assert!(!is_valid_input(&unwritten));
+    for (action, is_local) in [
+        ("commit", false),
+        ("commit_push", false),
+        ("commit_push_pr", false),
+        ("push", true),
+        ("create_pr", true),
+    ] {
+        let payload = with(unwritten.clone(), "action", json!(action));
+        assert_eq!(is_valid_input(&payload), is_local, "{action}");
+    }
 }
 
 #[test]
@@ -62,7 +70,7 @@ fn splits_a_message_like_node() {
             "commitMessage",
             json!(message),
         );
-        let input = CommitInput::read(&payload).unwrap();
+        let input = ActionInput::read(&payload).unwrap();
         (input.subject, input.body)
     };
     assert_eq!(read("One"), ("One".to_owned(), String::new()));
@@ -186,8 +194,8 @@ mod over_repositories {
 
     impl Fixture {
         fn start(&self, payload: &Value) -> BoxStream<'static, Result<Vec<Value>, Failure>> {
-            let input = CommitInput::read(payload).unwrap();
-            stream(self.vcs.clone(), "git".to_owned(), input)
+            let input = ActionInput::read(payload).unwrap();
+            stream(None, self.vcs.clone(), "git".to_owned(), input)
         }
 
         async fn run(&self, payload: &Value) -> (Vec<Value>, Option<Failure>) {
@@ -410,11 +418,31 @@ mod over_repositories {
     }
 
     #[tokio::test]
+    async fn needs_to_read_the_thread_a_pull_request_is_written_from() {
+        let fixture = fixture(false);
+        let scopes = Arc::new(vec!["source-control:write".to_owned()]);
+        let git = Arc::new(Some("git".to_owned()));
+        let router = mount(Router::new(), &scopes, None, &fixture.vcs, git);
+        let mut session = Session::new(Arc::new(router), Vec::new());
+        session.handle_value(&json!({
+            "_tag": "Request", "id": "1", "tag": GIT_RUN_STACKED_ACTION, "headers": [],
+            "payload": {
+                "actionId": "a", "cwd": format!("{}/all", fixture.root), "action": "create_pr",
+                "threadId": "thread",
+            },
+        }));
+        let reply = session.next().await.encode();
+        let error = &reply["exit"]["cause"][0]["error"];
+        assert_eq!(error["requiredPermission"], "orchestration:read", "{reply}");
+        assert!(fixture.node.asked().is_empty());
+    }
+
+    #[tokio::test]
     async fn needs_the_source_control_scope() {
         let fixture = fixture(false);
         let scopes = Arc::new(vec!["orchestration:read".to_owned()]);
         let git = Arc::new(Some("git".to_owned()));
-        let router = mount(Router::new(), &scopes, &fixture.vcs, git);
+        let router = mount(Router::new(), &scopes, None, &fixture.vcs, git);
         let mut session = Session::new(Arc::new(router), Vec::new());
         session.handle_value(&json!({
             "_tag": "Request", "id": "1", "tag": GIT_RUN_STACKED_ACTION, "headers": [],
@@ -429,3 +457,7 @@ mod over_repositories {
         assert!(fixture.node.asked().is_empty());
     }
 }
+
+#[cfg(unix)]
+#[path = "git_stacked_publish_tests.rs"]
+mod publishes;
