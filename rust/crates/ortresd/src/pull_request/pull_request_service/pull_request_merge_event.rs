@@ -172,7 +172,7 @@ pub struct Revisions {
 }
 
 impl Revisions {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             current: Mutex::new(0),
             changes: broadcast::Sender::new(64),
@@ -191,7 +191,7 @@ impl Revisions {
     }
 
     /// `SubscriptionRef.changes`, without the revision nothing has happened at.
-    fn subscribe(&self) -> BoxStream<'static, i64> {
+    pub(super) fn subscribe(&self) -> BoxStream<'static, i64> {
         let current = lock(&self.current);
         let changes = events(self.changes.subscribe());
         stream::iter([*current])

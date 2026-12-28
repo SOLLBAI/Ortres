@@ -30,9 +30,8 @@ use crate::pull_request::pull_request_sync_key::{PullRequestRef, pull_request_sy
 
 /// Each method that answers once, with the scope its caller needs.
 ///
-/// Node still writes the tables behind `setFilesViewed` and the review guides, and keeps the
-/// guides' runs in memory. `setFilesViewed`, `generateReviewGuide` and `reviewGuide` can be mounted
-/// only once ortresd owns those tables.
+/// `generateReviewGuide` and `reviewGuide` share runs kept in memory, and a guide is written by a
+/// provider's text generation, which ortresd does not run. Both can be mounted only once it does.
 pub const METHODS: [(&str, &str); 32] = [
     ("pullRequests.activity", "orchestration:read"),
     ("pullRequests.changeBreakdown", "orchestration:read"),
@@ -77,7 +76,7 @@ pub const STREAMS: [(&str, &str); 2] = [
     ("pullRequests.subscribeRefreshes", "orchestration:read"),
 ];
 
-/// `PullRequestSyncReactor`, which this server has not ported.
+/// `PullRequestSyncReactor`, which runs in Node.
 pub trait PullRequestSyncReactor: Send + Sync {
     /// `requestSync`.
     fn request_sync(&self, key: ThreadPullRequestKey) -> BoxFuture<'_, ()>;
@@ -540,17 +539,25 @@ impl PullRequestRpc {
         let identity = if wanted.host.is_some() && wanted.repository.contains('/') {
             None
         } else {
-            dependencies
+            let shell = dependencies
                 .projects
                 .get_shell(wanted.project_id.clone())
                 .await
-                .ok()?
-                .and_then(|shell| serde_json::from_value(shell["repositoryIdentity"].clone()).ok())
+                .ok()?;
+            let identity = match shell {
+                // The shells ortresd reads from the database carry no identity.
+                Some(shell) if shell["repositoryIdentity"].is_null() => {
+                    let root = shell["workspaceRoot"].as_str().unwrap_or_default();
+                    (dependencies.resolve_repository_identity)(root.to_owned()).await
+                }
+                shell => shell.map(|shell| shell["repositoryIdentity"].clone()),
+            };
+            identity.and_then(|identity| serde_json::from_value(identity).ok())
         };
         pull_request_sync_key(&dependencies.definitions, &wanted, identity.as_ref())
     }
 
-    async fn request_sync(&self, reference: &Value) {
+    pub(super) async fn request_sync(&self, reference: &Value) {
         if let Some(sync) = &self.sync
             && let Some(key) = self.resolve_sync_key(reference).await
         {
