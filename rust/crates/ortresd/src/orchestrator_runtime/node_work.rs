@@ -9,11 +9,10 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use ortres_orchestration::run_finalization_service::RunFinalizationCaches;
 use ortres_orchestration::thread_title_regeneration_service::TitleGeneration;
-use ortres_provider::provider_core::server_text_generation_operations::{
-    PromptAttachmentWithId, ThreadTitleGenerationResult, ThreadTitlePromptInput,
-};
+use ortres_provider::provider_core::server_text_generation_operations::ThreadTitleGenerationResult;
+use ortres_provider::provider_core::server_text_generation_prompts::prompt_from_message_input::ThreadTitlePromptInput;
 use ortres_provider::provider_core::server_text_generation_utils::TextGenerationError;
-use ortres_provider::provider_options::ModelSelection;
+use ortres_shared::server_settings::ModelSelection;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -53,20 +52,6 @@ fn failed(detail: String) -> TextGenerationError {
     }
 }
 
-fn attachment(attachment: &PromptAttachmentWithId) -> Value {
-    let is_image = attachment
-        .mime_type
-        .to_ascii_lowercase()
-        .starts_with("image/");
-    json!({
-        "type": if is_image { "image" } else { "file" },
-        "id": attachment.id,
-        "name": attachment.name,
-        "mimeType": attachment.mime_type,
-        "sizeBytes": attachment.size_bytes,
-    })
-}
-
 /// Without the members that are `None`.
 fn title_request(
     cwd: &str,
@@ -84,7 +69,7 @@ fn title_request(
         "projectTitle": input.project_title,
         "previousTitle": input.previous_title,
         "forkSource": fork.map(|fork| json!({ "title": fork.title, "history": fork.history })),
-        "attachments": input.attachments.map(|all| all.iter().map(attachment).collect::<Vec<_>>()),
+        "attachments": input.attachments,
         "instructions": input.instructions,
     });
     if let Some(members) = request.as_object_mut() {
