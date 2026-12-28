@@ -500,6 +500,8 @@ pub struct ClaudeSessionRuntime<H: ClaudeSessionHost> {
     requested_turns: HashSet<String>,
     /// `pendingRuntimeRequests`, oldest first.
     pending_requests: Vec<requests::PendingRuntimeRequest>,
+    /// `mcpElicitationSessionGrants`.
+    elicitation_grants: HashSet<String>,
     /// `latestPlanByKind`, keyed `<threadId>:<kind>`.
     latest_plan_by_kind: HashMap<String, Value>,
     /// `heldProposedPlansByToolUseId`.
@@ -551,6 +553,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             connecting_turn: None,
             requested_turns: HashSet::new(),
             pending_requests: Vec::new(),
+            elicitation_grants: HashSet::new(),
             latest_plan_by_kind: HashMap::new(),
             held_proposed_plans: HashMap::new(),
             announced_bypass_downgrades: VecDeque::new(),
@@ -967,6 +970,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         if self.holds_frames_for_echo() {
             self.release_held_root_frames();
         }
+        self.withdraw_requests();
         let Some(query) = self.query.take() else {
             return;
         };
@@ -3204,6 +3208,8 @@ fn build_tool_call_artifacts(
     (node, Value::Object(item))
 }
 
+#[path = "claude_session_runtime_callbacks.rs"]
+mod callbacks;
 #[path = "claude_session_runtime_compaction.rs"]
 mod compaction;
 #[path = "claude_session_runtime_echo.rs"]
@@ -3227,7 +3233,7 @@ mod wake;
 #[path = "claude_session_runtime_watch.rs"]
 mod watch;
 pub use compaction::is_compaction_command_message;
-pub use requests::{ClaudePermissionAnswer, ClaudeToolPermissionOutcome};
+pub use requests::{ClaudeRequestAnswer, ClaudeToolPermissionOutcome};
 pub use session::ClaudeAppContext;
 pub use steers::ClaudeSteerStart;
 pub use wake::ClaudeContinuationRequest;

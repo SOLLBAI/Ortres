@@ -17,8 +17,8 @@ use ortres_provider::claude_query_runner_session::ClaudeAgentSdkQueryRunnerError
 use ortres_provider::claude_result_failure::iso_from_epoch_ms;
 use ortres_provider::claude_session_runtime::{
     CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL, CLAUDE_STOP_CONFIRM_TIMEOUT_MS, ClaudeAppContext,
-    ClaudeQueryExit, ClaudeSessionRuntime, ClaudeSessionRuntimeError, ClaudeStalledTurn,
-    ClaudeSteerStart, ClaudeTurnStart, is_claude_provider_continuation_turn,
+    ClaudeQueryExit, ClaudeRequestAnswer, ClaudeSessionRuntime, ClaudeSessionRuntimeError,
+    ClaudeStalledTurn, ClaudeSteerStart, ClaudeTurnStart, is_claude_provider_continuation_turn,
 };
 use ortres_provider::provider_adapter_error::{
     ProviderAdapterFailureReason, ProviderAdapterV2Error,
@@ -65,7 +65,7 @@ const RENAME_TIMEOUT: Duration = Duration::from_secs(10);
 const WAKE_TURN_START_DEADLINE: Duration = Duration::from_secs(2 * 60);
 const NO_DEADLINE: i64 = i64::MAX;
 
-type Runtime = ClaudeSessionRuntime<ClaudeHost>;
+pub(super) type Runtime = ClaudeSessionRuntime<ClaudeHost>;
 type AdapterResult<T> = Result<T, ProviderAdapterV2Error>;
 
 /// The error that stopped an operation, as the `cause` of the adapter error around it.
@@ -817,16 +817,20 @@ impl SessionInner {
         &self,
         input: &ProviderAdapterV2RuntimeRequestResponseInput,
     ) -> Result<(), Cause> {
-        let answer =
-            self.with_runtime(|runtime| runtime.respond_to_runtime_request(&to_json(input)))?;
-        if let Some(live) = self.live()
-            && let Err(error) = live
-                .query
-                .answer_permission(answer.request, answer.result)
-                .await
-        {
-            // The process ended; its end settles the turn.
-            tracing::warn!(%error, "orchestration-v2.claude-permission-answer-failed");
+        let (live, answer) = self.with_runtime(|runtime| {
+            let answer = runtime.respond_to_runtime_request(&to_json(input))?;
+            Ok::<_, ClaudeSessionRuntimeError>((self.live(), answer))
+        })?;
+        let Some(live) = live else {
+            return Ok(());
+        };
+        match answer {
+            ClaudeRequestAnswer::ToolPermission { request, result } => {
+                live.answer_permission(*request, result).await;
+            }
+            ClaudeRequestAnswer::Callback { request_id, result } => {
+                live.answer_callback(&request_id, Ok(result)).await;
+            }
         }
         Ok(())
     }
@@ -970,13 +974,14 @@ impl SessionInner {
     }
 
     async fn close(&self) {
-        // The tasks end first, so closing settles nothing.
+        // The tasks end first, so closing settles nothing but the cards still open.
         lock(&self.tasks).abort_all();
         if let Some(live) = self.live() {
             // Marked first so a concurrent Stop tolerates writes to the closing CLI.
             live.mark_closed();
             live.query.close().await;
         }
+        self.with_runtime(|runtime| runtime.withdraw_requests());
     }
 }
 

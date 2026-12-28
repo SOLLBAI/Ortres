@@ -90,6 +90,14 @@ fn runtime() -> ClaudeSessionRuntime<TestHost> {
     )
 }
 
+/// The tool request a card answered and the permission result it writes back.
+fn permission(answer: ClaudeRequestAnswer) -> (ClaudeToolPermissionRequest, Value) {
+    let ClaudeRequestAnswer::ToolPermission { request, result } = answer else {
+        panic!("a tool approval answers a tool request");
+    };
+    (*request, result)
+}
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
@@ -268,9 +276,10 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
                     ClaudeToolPermissionOutcome::Pending { runtime_request_id } => {
                         let response = responses.pop_front().expect("a recorded response");
                         assert_eq!(response["requestId"], json!(runtime_request_id));
-                        let answer = runtime.respond_to_runtime_request(&response).unwrap();
-                        assert_eq!(answer.request, request);
-                        answer.result
+                        let (asked, result) =
+                            permission(runtime.respond_to_runtime_request(&response).unwrap());
+                        assert_eq!(asked, request);
+                        result
                     }
                 };
                 // What the CLI reads back: the control response's `response`.
@@ -844,15 +853,15 @@ fn an_approval_round_trip_answers_the_cli_and_the_turn_completes() {
     assert_eq!(item["ordinal"], 102);
     assert_eq!(runtime.pending_runtime_request_ids(), [request_id]);
 
-    let answer = runtime
-        .respond_to_runtime_request(
-            &json!({ "requestId": request_id, "decision": "acceptForSession" }),
-        )
-        .unwrap();
+    let (asked, result) = permission(
+        runtime
+            .respond_to_runtime_request(
+                &json!({ "requestId": request_id, "decision": "acceptForSession" }),
+            )
+            .unwrap(),
+    );
     assert!(runtime.pending_runtime_request_ids().is_empty());
-    let line = channel
-        .permission_response(&answer.request, answer.result)
-        .unwrap();
+    let line = channel.permission_response(&asked, result).unwrap();
     let written: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(
         written,
@@ -946,13 +955,15 @@ fn ask_user_question_waits_for_answers() {
         }])
     );
     // Decisions are for approvals; a user-input request takes answers.
-    let answer = runtime
-        .respond_to_runtime_request(
-            &json!({ "requestId": runtime_request_id, "answers": { "Which color?": "Blue" } }),
-        )
-        .unwrap();
+    let (_, result) = permission(
+        runtime
+            .respond_to_runtime_request(
+                &json!({ "requestId": runtime_request_id, "answers": { "Which color?": "Blue" } }),
+            )
+            .unwrap(),
+    );
     assert_eq!(
-        answer.result,
+        result,
         json!({
             "behavior": "allow",
             "updatedInput": { "questions": questions, "answers": { "Which color?": "Blue" } },
@@ -979,8 +990,8 @@ fn a_withdrawn_request_closes_its_card() {
         panic!("Write needs approval");
     };
     runtime.take_events();
-    assert_eq!(runtime.withdraw_tool_permission("other"), None);
-    let answer = runtime.withdraw_tool_permission("perm-1").unwrap();
+    assert_eq!(runtime.withdraw_request("other"), None);
+    let (_, answer) = permission(runtime.withdraw_request("perm-1").unwrap());
     assert_eq!(answer["behavior"], "deny");
     assert_eq!(answer["interrupt"], true);
     let events = event_values(&mut runtime);
@@ -1020,11 +1031,13 @@ fn approval_answers_need_a_decision() {
         error.to_string(),
         format!("Claude command request {runtime_request_id} requires an approval decision.")
     );
-    let answer = runtime
-        .respond_to_runtime_request(&json!({ "requestId": runtime_request_id, "decision": "decline", "feedback": " use dir " }))
-        .unwrap();
+    let (_, result) = permission(
+        runtime
+            .respond_to_runtime_request(&json!({ "requestId": runtime_request_id, "decision": "decline", "feedback": " use dir " }))
+            .unwrap(),
+    );
     assert_eq!(
-        answer.result,
+        result,
         json!({
             "behavior": "deny",
             "message": "The user declined this tool call and said:\nuse dir",

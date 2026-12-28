@@ -658,8 +658,22 @@ fn policy_turn(harness: &Harness, ordinal: u64, cwd: &str, mode: &str) -> Value 
     )
 }
 
-/// 5253 "asks before restricted Full access tools and follows policy across turns", without its
-/// approval cards, which the runtime's own tests cover.
+async fn declines_a_command(harness: &Harness, id: &str, more: Value) {
+    let before = harness.cards().len();
+    harness
+        .ask_tool(id, "Bash", json!({ "command": "git status" }), more)
+        .await;
+    assert_eq!(harness.cards().len(), before + 1, "{id} must ask");
+    let card = harness.open_card();
+    assert_eq!(card["kind"], "command");
+    harness
+        .respond(&card, json!({ "decision": "decline" }))
+        .await
+        .unwrap();
+    assert_eq!(harness.answer_to(id).unwrap()["behavior"], "deny");
+}
+
+/// 5253 "asks before restricted Full access tools and follows policy across turns"
 #[tokio::test(start_paused = true)]
 async fn full_access_follows_the_bypass_policy_across_turns() {
     let harness = Harness::with(Options {
@@ -672,6 +686,15 @@ async fn full_access_follows_the_bypass_policy_across_turns() {
                 } }),
                 _ => json!({ "permissions": { "disableBypassPermissionsMode": "disable" } }),
             })
+        }),
+        answer: Arc::new(|request| {
+            if request["mode"] == "bypassPermissions" {
+                Reply::Failure(
+                    "Cannot set permission mode to bypassPermissions because it is disabled by settings or configuration",
+                )
+            } else {
+                Reply::Success(json!({}))
+            }
         }),
         ..Options::default()
     })
@@ -698,6 +721,7 @@ async fn full_access_follows_the_bypass_policy_across_turns() {
     let options = harness.options();
     assert_eq!(options["permissionMode"], "auto");
     assert_eq!(options.get("allowDangerouslySkipPermissions"), None);
+    declines_a_command(&harness, "policy-command", json!({})).await;
     harness
         .offer(system_frame(
             "status",
@@ -743,6 +767,73 @@ async fn full_access_follows_the_bypass_policy_across_turns() {
     let options = harness.options();
     assert_eq!(options["permissionMode"], "bypassPermissions");
     assert_eq!(options["allowDangerouslySkipPermissions"], true);
+    // Requests the CLI forwards still need a decision before its init and status frames arrive.
+    declines_a_command(&harness, "forwarded-before-init", json!({})).await;
+    harness
+        .offer(system_frame(
+            "init",
+            "policy-cli-init",
+            json!({ "permissionMode": "bypassPermissions" }),
+        ))
+        .await;
+    declines_a_command(&harness, "forwarded-before-status", json!({})).await;
+    harness
+        .offer(system_frame(
+            "status",
+            "policy-cli-downgrade",
+            json!({ "status": null, "permissionMode": "default" }),
+        ))
+        .await;
+    let reason = "Dangerous rm operation not ruled out — the shell may read this command differently than it was parsed";
+    declines_a_command(
+        &harness,
+        "safety-check-after-downgrade",
+        json!({ "decision_reason": reason }),
+    )
+    .await;
+    harness.finish("policy-result-5").await;
+
+    let modes = || {
+        let requests = harness.requested("set_permission_mode");
+        let modes = requests.iter().map(|request| request["mode"].clone());
+        modes.collect::<Vec<_>>()
+    };
+    let processes = harness.processes();
+    harness
+        .start(policy_turn(&harness, 6, "/unrestricted", "full-access"))
+        .await
+        .unwrap();
+    assert_eq!(harness.processes(), processes);
+    assert_eq!(modes(), ["auto"], "a downgrade is not restored to bypass");
+    assert_eq!(resolved(), 3);
+    harness
+        .offer(system_frame(
+            "status",
+            "policy-restricted-enter-plan",
+            json!({ "status": null, "permissionMode": "plan" }),
+        ))
+        .await;
+    harness.finish("policy-result-6").await;
+    assert_eq!(notices(), 1);
+
+    for ordinal in [7, 8] {
+        harness
+            .start(policy_turn(
+                &harness,
+                ordinal,
+                "/unrestricted",
+                "full-access",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(harness.processes(), processes);
+        assert_eq!(modes(), ["auto", "bypassPermissions", "default"]);
+        assert_eq!(harness.offered().len() as u64, ordinal);
+        declines_a_command(&harness, &format!("after-plan-{ordinal}"), json!({})).await;
+        let status = harness.finish(&format!("policy-result-{ordinal}")).await;
+        assert_eq!(status, "completed");
+    }
+    assert_eq!(notices(), 1);
 }
 
 fn custom_home(home: &Path) -> ClaudeDriverSettings {

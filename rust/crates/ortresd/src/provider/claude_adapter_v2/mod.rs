@@ -41,6 +41,7 @@ use crate::provider::drivers::claude_skills::resolve_claude_config_dir_path::{
 };
 use crate::provider_installation_gate::ProviderInstallationGate;
 
+mod callbacks;
 mod history;
 pub mod mcp;
 mod prompt;
@@ -58,6 +59,8 @@ pub const DRIVER: &str = "claudeAgent";
 
 /// `DateTime.now`, in milliseconds since 1970.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
+
+pub type ReadIdleCompaction = Arc<dyn Fn() -> BoxFuture<'static, Option<String>> + Send + Sync>;
 
 type RunnerResult<T> = Result<T, ClaudeAgentSdkQueryRunnerError>;
 
@@ -118,6 +121,9 @@ pub struct ClaudeAdapterV2Input {
     pub resolve_settings: ResolveClaudeSettings,
     /// `claudeProgramReader`: the program the binary path leads to now.
     pub read_program: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    /// `resolveIdleCompaction` of the instance in the server's settings, or `None` when they
+    /// cannot be read.
+    pub idle_compaction: ReadIdleCompaction,
     pub hooks: ClaudeAdapterV2Options,
     pub clock: Clock,
 }

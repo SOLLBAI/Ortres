@@ -28,13 +28,14 @@ use ortres_provider::provider_adapter_input::{
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 
+use super::callbacks::RESUME_DIALOG;
 use super::history::{locate_transcript, missed_transcript_messages, native_conversation_head_id};
 use super::mcp::{SharedLibrary, claude_effective_query_policy_key, claude_mcp_query_overrides};
 use super::selection::{
     can_apply_selection_live, compile_selection, live_selection_flag_settings, options_selection,
     to_json,
 };
-use super::session::{Cause, SessionInner};
+use super::session::{Cause, Runtime, SessionInner};
 use super::settings::{claude_query_environment, sdk_launch_arg_settings};
 use super::{DRIVER, failure, lock, protocol};
 use crate::claude_model_options::CompiledClaudeModelSelection;
@@ -66,6 +67,8 @@ pub(super) struct LiveQuery {
     pub query: ClaudeAgentSdkQuerySession,
     pub policy: ClaudeRuntimeQueryPolicy,
     pub native_thread_id: String,
+    /// The app thread whose turn opened the process.
+    pub opened_for: String,
     pub settings_cwd: Option<String>,
     pub launch_arg_settings: Option<Map<String, Value>>,
     query_policy_key: String,
@@ -105,6 +108,23 @@ impl LiveQuery {
         let mut closed = self.closed.subscribe();
         let ended = async { closed.wait_for(|closed| *closed).await.is_ok() };
         tokio::time::timeout(limit, ended).await.unwrap_or(false)
+    }
+
+    pub(super) async fn answer_permission(
+        &self,
+        request: ClaudeToolPermissionRequest,
+        result: Value,
+    ) {
+        // A process that ended no longer reads the answer; its end settles the turn.
+        if let Err(error) = self.query.answer_permission(request, result).await {
+            tracing::warn!(%error, "orchestration-v2.claude-permission-answer-failed");
+        }
+    }
+
+    pub(super) async fn answer_callback(&self, request_id: &str, returned: Result<Value, String>) {
+        if let Err(error) = self.query.answer_callback(request_id, returned).await {
+            tracing::warn!(%error, "orchestration-v2.claude-callback-answer-failed");
+        }
     }
 
     /// Whether the process already runs what the selection asks for.
@@ -435,8 +455,6 @@ impl SessionInner {
             Some(tools) => json!(tools),
             None => json!({ "type": "preset", "preset": "claude_code" }),
         };
-        // TODO(#967): the session answers no hook, dialog or elicitation yet, so none is
-        // installed: the goal's Stop hook, `resume_return` dialogs and MCP forms.
         let options = make_claude_query_options(
             &ClaudeQueryOptionsInput {
                 native_thread_id: native_thread_id.to_owned(),
@@ -473,6 +491,10 @@ impl SessionInner {
                 disallowed_tools: overrides.disallowed_tools,
                 permission_mode: Some(policy.permission_mode.to_owned()),
                 can_use_tool: true,
+                on_elicitation: true,
+                on_user_dialog: true,
+                supported_dialog_kinds: Some(vec![RESUME_DIALOG.to_owned()]),
+                on_stop: true,
                 allow_dangerously_skip_permissions: policy.allow_dangerously_skip_permissions,
                 append_system_prompt_file_text,
                 tool_search_override: tool_search_override.map(str::to_owned),
@@ -513,6 +535,7 @@ impl SessionInner {
             query,
             policy,
             native_thread_id: native_thread_id.to_owned(),
+            opened_for: input.thread_id.clone(),
             settings_cwd: input.runtime_policy.cwd.clone(),
             launch_arg_settings,
             query_policy_key,
@@ -613,7 +636,7 @@ impl SessionInner {
         live.mark_closed();
     }
 
-    async fn handle_inbound(&self, live: &Arc<LiveQuery>, inbound: ClaudeInbound) {
+    async fn handle_inbound(self: &Arc<Self>, live: &Arc<LiveQuery>, inbound: ClaudeInbound) {
         match inbound {
             ClaudeInbound::Message(message) => {
                 let first_init = live.observe(&message);
@@ -629,10 +652,11 @@ impl SessionInner {
             ClaudeInbound::ToolPermission(request) => {
                 self.answer_tool_permission(live, *request).await;
             }
+            ClaudeInbound::Callback(request) => self.answer_callback(live, *request).await,
             ClaudeInbound::RequestCancelled { request_id } => {
                 self.with_runtime(|runtime| {
                     // The CLI no longer reads the answer.
-                    let _ = runtime.withdraw_tool_permission(&request_id);
+                    let _ = runtime.withdraw_request(&request_id);
                 });
             }
             ClaudeInbound::ControlResponse { .. } => {}
@@ -644,15 +668,26 @@ impl SessionInner {
         live: &Arc<LiveQuery>,
         request: ClaudeToolPermissionRequest,
     ) {
-        let outcome = self.with_runtime(|runtime| runtime.handle_tool_permission(&request));
+        let Some(outcome) = self.ask(live, |runtime| runtime.handle_tool_permission(&request))
+        else {
+            return;
+        };
         let answer = match outcome {
             Ok(ClaudeToolPermissionOutcome::Answer(answer)) => answer,
             Ok(ClaudeToolPermissionOutcome::Pending { .. }) => return,
             Err(error) => json!({ "behavior": "deny", "message": error.to_string() }),
         };
-        if let Err(error) = live.query.answer_permission(request, answer).await {
-            tracing::warn!(%error, "orchestration-v2.claude-permission-answer-failed");
-        }
+        live.answer_permission(request, answer).await;
+    }
+
+    /// Runs `ask` on the runtime, unless the process already was settled: nothing would withdraw
+    /// a card it opened.
+    pub(super) fn ask<R>(
+        &self,
+        live: &Arc<LiveQuery>,
+        ask: impl FnOnce(&mut Runtime) -> R,
+    ) -> Option<R> {
+        self.with_runtime(|runtime| self.is_live(live).then(|| ask(runtime)))
     }
 }
 
