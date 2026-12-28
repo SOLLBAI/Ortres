@@ -237,11 +237,14 @@ impl ProviderAdapterV2SessionRuntime for AnsweringSession {
     }
 
     fn unload_thread(&self, input: ProviderAdapterV2UnloadThreadInput) -> Option<Answer<()>> {
-        assert!(self.seen.deleted.lock().unwrap().is_empty());
-        let native = &input.provider_thread["nativeThreadRef"]["nativeId"];
-        let native = native.as_str().unwrap().to_owned();
-        self.seen.unloaded.lock().unwrap().push(native);
-        Some(Box::pin(async { Ok(()) }))
+        let seen = Arc::clone(&self.seen);
+        Some(Box::pin(async move {
+            assert!(seen.deleted.lock().unwrap().is_empty());
+            let native = &input.provider_thread["nativeThreadRef"]["nativeId"];
+            let native = native.as_str().unwrap().to_owned();
+            seen.unloaded.lock().unwrap().push(native);
+            Ok(())
+        }))
     }
 
     fn read_thread_snapshot(

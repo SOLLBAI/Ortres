@@ -118,7 +118,7 @@ impl<'a> Import<'_, 'a> {
             schema.contains_key(*key)
                 && (*key != "if" || schema.contains_key("then") || schema.contains_key("else"))
         };
-        if REFUSED.iter().any(|key| is_refused(&key)) {
+        if REFUSED.iter().any(|key| is_refused(key)) {
             return false;
         }
         for kind in kinds(schema).unwrap_or_default() {

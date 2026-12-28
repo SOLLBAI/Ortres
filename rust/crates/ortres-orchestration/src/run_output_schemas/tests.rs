@@ -18,7 +18,56 @@ fn answer(schema: &Value, json: &str) -> Value {
 }
 
 /// Where the answer is another one than Node's: the case, the submission, and the answer here.
-const DIFFERENCES: &[(&str, Option<&str>, &str)] = &[];
+const DIFFERENCES: &[(&str, Option<&str>, &str)] = &[
+    // `serde_json` reads no number beyond a double, and no lone surrogate.
+    ("integer", Some("1e400"), NOT_JSON),
+    ("number", Some("1e400"), NOT_JSON),
+    // Effect repeats the properties of the object in each alternative.
+    (
+        "required alternatives",
+        Some(r#"{"a":1}"#),
+        "The result does not match the schema.\nExpected string\n  at [\"a\"]",
+    ),
+    // Node overflows its stack when it checks a value.
+    ("circular alias", None, "unusable"),
+    // The library still knows this keyword of older drafts, which Node ignores.
+    (
+        "dependencies",
+        Some(r#"{"a":1}"#),
+        "The result does not match the schema.\n\"b\" is a required property",
+    ),
+    // Effect does not expand overlapping alternatives.
+    ("two unions", None, "usable"),
+    // Node ignores a keyword whose value is not valid JSON Schema.
+    ("wrong type name", None, "unusable"),
+    ("bad minLength", None, "unusable"),
+    ("negative minLength", None, "unusable"),
+    ("fractional minLength", None, "unusable"),
+    ("bad properties", None, "unusable"),
+    ("bad required", None, "unusable"),
+    ("bad property schema", None, "unusable"),
+    ("empty anyOf", None, "unusable"),
+    ("non-ascii", Some(r#"{"é":"\ud800"}"#), NOT_JSON),
+    ("choices beside anyOf", None, "usable"),
+    // Effect merges the parts of `allOf` into one object, and only says that it is impossible.
+    (
+        "allOf with closed",
+        Some(r#"{"b":"x"}"#),
+        "The result does not match the schema.\nExpected no excess property\n  at [\"b\"]",
+    ),
+    (
+        "allOf with closed",
+        Some(r#"{"a":"x"}"#),
+        "The result does not match the schema.\nMissing key\n  at [\"b\"]",
+    ),
+    (
+        "allOf with optional closed",
+        Some(r#"{"b":"x"}"#),
+        "The result does not match the schema.\nExpected no excess property\n  at [\"b\"]",
+    ),
+    ("alias through anyOf", None, "unusable"),
+];
+const NOT_JSON: &str = "`json` is not valid JSON text.";
 
 #[test]
 fn schemas_and_submissions_are_answered_as_node_answers_them() {
