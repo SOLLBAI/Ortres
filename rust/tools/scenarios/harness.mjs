@@ -95,6 +95,9 @@ export function writeReplaySettings(home, repoRoot) {
   const userdata = NodePath.join(home, "userdata");
   NodeFS.mkdirSync(userdata, { recursive: true });
   const settings = {
+    // As Node leaves the file at the first start with a project. Until then ortresd leaves the
+    // settings to Node.
+    projectSettingsFolded: true,
     defaultModelSelection: { instanceId: "devReplay", model: "multi-turn" },
     providerInstances: {
       devReplay: {

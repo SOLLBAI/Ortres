@@ -670,6 +670,55 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     ).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect(
+    "follows a write from outside before its own next one, with the secret it changed",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const secrets = yield* ServerSecretStore.ServerSecretStore;
+          const config = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          yield* service.updateSettings({ cloudSpeechCredentials: { openai: "fake-first" } });
+          assert.equal((yield* service.getSettings).cloudSpeechCredentials.openai, "fake-first");
+          const saved = yield* fs.readFileString(config.settingsPath);
+          const changes = yield* service.subscribeChanges;
+
+          const writing = yield* Deferred.make<void>();
+          const written = yield* Deferred.make<void>();
+          const outside = yield* Effect.forkChild(
+            service.withExternalWrite(
+              Effect.gen(function* () {
+                yield* Deferred.succeed(writing, undefined);
+                yield* Deferred.await(written);
+                // Only the secret changes: the file marks it as stored either way.
+                yield* secrets
+                  .set("voice-cloud-openai", new TextEncoder().encode("fake-second"))
+                  .pipe(Effect.orDie);
+              }),
+            ),
+          );
+          yield* Deferred.await(writing);
+          const own = yield* Effect.forkChild(
+            service.updateSettings({ addProjectBaseDirectory: "~/next" }),
+          );
+          yield* Effect.yieldNow;
+          assert.isUndefined(own.pollUnsafe());
+          assert.equal(yield* fs.readFileString(config.settingsPath), saved);
+          yield* Deferred.succeed(written, undefined);
+          yield* Fiber.join(outside);
+
+          const next = yield* Fiber.join(own);
+          assert.equal(next.cloudSpeechCredentials.openai, "fake-second");
+          assert.equal(next.addProjectBaseDirectory, "~/next");
+          const [followed, last] = yield* changes.pipe(Stream.take(2), Stream.runCollect);
+          assert.equal(followed?.cloudSpeechCredentials.openai, "fake-second");
+          assert.equal(followed?.addProjectBaseDirectory, "");
+          assert.equal(last?.addProjectBaseDirectory, "~/next");
+        }),
+      ).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("preserves saved usage settings during cleanup edits and removes custom prices", () =>
     Effect.scoped(
       Effect.gen(function* () {

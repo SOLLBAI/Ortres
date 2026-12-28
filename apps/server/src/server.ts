@@ -640,6 +640,7 @@ const layerVcs = Layer.empty.pipe(
           layerWorkspaceEntries,
           AgentProfiles.layer,
           Keybindings.layer,
+          layerServerSettings,
         ),
       ),
       Layer.provide(

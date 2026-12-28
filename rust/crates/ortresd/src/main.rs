@@ -501,6 +501,7 @@ mod server_methods;
 mod server_refresh_usage_rates;
 mod server_run_storage_cleanup;
 mod server_settings;
+mod server_update_settings;
 pub(crate) use ortres_forge::server_source_control_host;
 pub(crate) use ortres_forge::server_source_control_provider;
 mod settings_models;
