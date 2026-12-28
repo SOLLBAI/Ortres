@@ -176,12 +176,13 @@ async function runBackend(backendName, options, flowList) {
       ...extra,
     });
   let backend = await start();
-  const normalize = createNormalizer(replacementList(backend));
   const maskPaths = createPathMask(replacementList(backend));
   const shared = new Map();
   const results = [];
   try {
     for (const flow of flowList) {
+      // One for each flow: it numbers ids, and not every server runs the flows before this one.
+      const normalize = createNormalizer(replacementList(backend));
       const steps = [];
       const record = (step, value) => {
         steps.push({ step, value: normalize(value) });
