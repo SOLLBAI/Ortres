@@ -4,6 +4,7 @@
 
 use crate::methods;
 use crate::net::upstream_headers;
+use crate::peer::rpc::SessionClient;
 use crate::proxy::{AppState, status};
 use crate::rpc_log::{self, Outcome};
 use axum::body::Body;
@@ -119,14 +120,16 @@ async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode, state: 
     } = mode
     {
         // Node writes the session's scopes first on every socket it gets from us.
-        let Some(scopes) = read_session_frame(&mut upstream).await else {
+        let Some(session) = read_session_frame(&mut upstream).await else {
             let _ = upstream.close(None).await;
             let _ = client.send(AxumMessage::Close(None)).await;
             return;
         };
         split_frames = split;
         if answer_locally {
-            let router = Arc::new(methods::router(scopes, &state, settings_client));
+            let scopes = session.scopes.as_ref().clone();
+            let router = methods::router(scopes, &state, settings_client);
+            let router = Arc::new(crate::peer::rpc::routes(router, &session));
             calls.routed = Some(router.clone());
             local = Some(Session::new(router, Vec::new()));
         }
@@ -210,7 +213,7 @@ async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode, state: 
     let _ = client.send(AxumMessage::Close(None)).await;
 }
 
-async fn read_session_frame(upstream: &mut Upstream) -> Option<Vec<String>> {
+async fn read_session_frame(upstream: &mut Upstream) -> Option<SessionClient> {
     let first = tokio::time::timeout(SESSION_FRAME_TIMEOUT, upstream.next()).await;
     let Ok(Some(Ok(UpMessage::Text(text)))) = first else {
         return None;
@@ -219,12 +222,14 @@ async fn read_session_frame(upstream: &mut Upstream) -> Option<Vec<String>> {
     if value.get("_tag")?.as_str()? != "OrtresdSession" {
         return None;
     }
-    value
-        .get("scopes")?
-        .as_array()?
-        .iter()
+    let scopes = value.get("scopes")?.as_array()?.iter();
+    let scopes: Option<Vec<String>> = scopes
         .map(|scope| scope.as_str().map(str::to_string))
-        .collect()
+        .collect();
+    Some(SessionClient {
+        scopes: Arc::new(scopes?),
+        id: value["sessionId"].as_str().map(str::to_string),
+    })
 }
 
 /// The requests of one connection, for the local RPC log (`rpc_log`).

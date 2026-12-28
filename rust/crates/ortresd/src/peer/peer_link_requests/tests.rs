@@ -5,14 +5,11 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use futures::FutureExt as _;
-use ortres_orchestration::orchestrator::OrchestratorV2DispatchResult;
-use ortres_store::thread_records::records::ThreadRecords;
 use pretty_assertions::assert_eq;
 use tokio::sync::Notify;
 
 use super::PeerLinkRequestFailureReason as Reason;
 use super::*;
-use crate::mcp::mcp_invocation_context::{McpCapability, McpThreadCaller};
 use crate::peer::peer_mcp_client::ResolvedPeerLink;
 
 const THREAD: &str = "thread:laptop";
@@ -39,20 +36,17 @@ struct Thread {
     records_fail: AtomicBool,
 }
 
-fn unavailable() -> OrchestratorError {
-    OrchestratorError::Projection {
-        thread_id: THREAD.to_owned(),
-        cause: None,
-    }
+fn unavailable() -> ThreadFailure {
+    ThreadFailure::unread(THREAD)
 }
 
-impl ThreadManagement for Thread {
-    fn get_thread_records<'a>(
+impl CardThreads for Thread {
+    fn records<'a>(
         &'a self,
         thread_id: &'a str,
-        _fields: &'a [ProjectionRecordField],
+        _field: ProjectionRecordField,
         _filter: ProjectionRecordFilter,
-    ) -> BoxFuture<'a, Result<ThreadRecords, OrchestratorError>> {
+    ) -> BoxFuture<'a, Result<ThreadRecords, ThreadFailure>> {
         async move {
             assert_eq!(thread_id, THREAD);
             tokio::task::yield_now().await;
@@ -69,10 +63,7 @@ impl ThreadManagement for Thread {
         .boxed()
     }
 
-    fn dispatch<'a>(
-        &'a self,
-        command: &'a Value,
-    ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, OrchestratorError>> {
+    fn record(&self, command: Value) -> BoxFuture<'_, Result<(), ThreadFailure>> {
         async move {
             tokio::task::yield_now().await;
             if self.records_fail.load(Ordering::SeqCst) {
@@ -83,7 +74,7 @@ impl ThreadManagement for Thread {
             let id = &command["turnItemId"];
             let index = cards.iter().position(|card| card["id"] == *id);
             if index.is_some_and(|index| cards[index]["linkStatus"] != "pending") {
-                return Ok(OrchestratorV2DispatchResult::default());
+                return Ok(());
             }
             let index = index.unwrap_or_else(|| {
                 cards.push(json!({ "id": id, "type": "link_request" }));
@@ -118,7 +109,7 @@ impl ThreadManagement for Thread {
                     }
                 }
             }
-            Ok(OrchestratorV2DispatchResult::default())
+            Ok(())
         }
         .boxed()
     }
@@ -132,7 +123,7 @@ struct Links {
     stored: Mutex<HashMap<String, PeerLink>>,
     /// Codes the box minted and nobody used.
     codes: Mutex<HashSet<String>>,
-    made: Mutex<Vec<AnsweredLink>>,
+    made: Mutex<Vec<PeerLinkCreateInput>>,
     /// A link with this access, or to the slow machine, waits for `release`.
     held_access: Option<&'static str>,
     reached: Notify,
@@ -166,10 +157,10 @@ impl PeerLinks for Links {
         environment_id: &'a str,
     ) -> BoxFuture<'a, Result<Option<PeerLink>, PeerLinkError>> {
         let found = if self.broken.load(Ordering::SeqCst) {
-            Err(PeerLinkError {
-                reason: PeerLinkErrorReason::Storage,
-                message: "Linked environments could not be read.".to_owned(),
-            })
+            Err(PeerLinkError::new(
+                PeerLinkErrorReason::Storage,
+                "Linked environments could not be read.".to_owned(),
+            ))
         } else {
             Ok(locked(&self.stored).get(environment_id).cloned())
         };
@@ -190,7 +181,7 @@ impl PeerLinks for Links {
 }
 
 impl LinkPeer for Links {
-    fn link(&self, input: AnsweredLink) -> BoxFuture<'_, Result<PeerLink, PeerLinkError>> {
+    fn link(&self, input: PeerLinkCreateInput) -> BoxFuture<'_, Result<PeerLink, PeerLinkError>> {
         async move {
             locked(&self.made).push(input.clone());
             if input.url == SLOW_URL || self.held_access == Some(input.access.as_str()) {
@@ -201,16 +192,16 @@ impl LinkPeer for Links {
                 .chain(&input.alternate_urls)
                 .any(|url| url == BOX_URL);
             if !reaches_box {
-                return Err(PeerLinkError {
-                    reason: PeerLinkErrorReason::Unreachable,
-                    message: format!("{} did not answer.", input.url),
-                });
+                return Err(PeerLinkError::new(
+                    PeerLinkErrorReason::Unreachable,
+                    format!("{} did not answer.", input.url),
+                ));
             }
             if !locked(&self.codes).remove(&input.pairing_code) {
-                return Err(PeerLinkError {
-                    reason: PeerLinkErrorReason::PairingRejected,
-                    message: "Box refused the pairing code.".to_owned(),
-                });
+                return Err(PeerLinkError::new(
+                    PeerLinkErrorReason::PairingRejected,
+                    "Box refused the pairing code.".to_owned(),
+                ));
             }
             self.store(&input.access);
             Ok(self.linked().unwrap())
@@ -259,7 +250,7 @@ fn laptop_holding(held_access: Option<&'static str>) -> Laptop {
     });
     let clock = Arc::clone(&now);
     let requests = Arc::new(make(PeerLinkRequestsDependencies {
-        thread_management: Arc::clone(&thread) as Arc<dyn ThreadManagement>,
+        threads: Arc::clone(&thread) as Arc<dyn CardThreads>,
         peer_links: Arc::clone(&links) as Arc<dyn PeerLinks>,
         link_peer: Arc::clone(&links) as Arc<dyn LinkPeer>,
         now: Arc::new(move || clock.load(Ordering::SeqCst)),
@@ -282,24 +273,11 @@ fn run(id: &str, ordinal: u32, status: &str) -> Value {
     })
 }
 
-fn scope(session: &str) -> McpInvocationScope {
-    McpInvocationScope {
-        environment_id: "environment-laptop".to_owned(),
-        capabilities: HashSet::from([McpCapability::Orchestration]),
-        issued_at: 1.0,
+fn scope(session: &str) -> LinkAsker {
+    LinkAsker {
+        thread_id: THREAD.to_owned(),
+        provider_instance_id: "codex".to_owned(),
         request_namespace: session.to_owned(),
-        thread: Some(McpThreadCaller {
-            thread_id: THREAD.to_owned(),
-            provider_session_id: session.to_owned(),
-            provider_instance_id: "codex".to_owned(),
-            subagent: false,
-        }),
-        client: None,
-        linked_environments: None,
-        runtime_mode_ceiling: None,
-        workflows: false,
-        origin: None,
-        forge: None,
     }
 }
 
@@ -324,8 +302,8 @@ fn keyed(input: EnvironmentLinkInput, key: &str) -> EnvironmentLinkInput {
     }
 }
 
-fn link_with(code: &str, access: &str) -> AnsweredLink {
-    AnsweredLink {
+fn link_with(code: &str, access: &str) -> PeerLinkCreateInput {
+    PeerLinkCreateInput {
         url: BOX_URL.to_owned(),
         alternate_urls: Vec::new(),
         pairing_code: code.to_owned(),
@@ -581,7 +559,7 @@ async fn a_slow_machine_holds_up_only_its_own_cards_answer() {
     };
     let slow = a.ask(slow).await;
     let other = a.ask(at_box()).await;
-    let answer = PeerLinkRequestAnswer::Link(AnsweredLink {
+    let answer = PeerLinkRequestAnswer::Link(PeerLinkCreateInput {
         url: SLOW_URL.to_owned(),
         ..link_with("code", "auto")
     });
@@ -642,7 +620,7 @@ async fn a_card_an_older_server_left_naming_a_machine_beside_its_address_links_n
     locked(&a.thread.cards)[0]["environmentId"] = json!(BOX);
     // An older client takes the machine from the card and mints a code on it.
     let code = a.mint_code("box-code");
-    let answer = PeerLinkRequestAnswer::Link(AnsweredLink {
+    let answer = PeerLinkRequestAnswer::Link(PeerLinkCreateInput {
         expected_environment_id: Some(BOX.to_owned()),
         expected_label: Some("Box".to_owned()),
         ..link_with(&code, "auto")
@@ -676,7 +654,7 @@ async fn an_agent_that_names_no_machine_leaves_the_pick_to_the_user_who_links_on
 
     // The user picks the box; their client knows a stale address for it first.
     let code = a.mint_code("box-code");
-    let answer = PeerLinkRequestAnswer::Link(AnsweredLink {
+    let answer = PeerLinkRequestAnswer::Link(PeerLinkCreateInput {
         url: "http://127.0.0.1:9".to_owned(),
         alternate_urls: vec![BOX_URL.to_owned()],
         expected_environment_id: Some(BOX.to_owned()),
@@ -920,19 +898,8 @@ async fn a_request_needs_the_running_turn_of_its_own_provider_session() {
 }
 
 #[tokio::test]
-async fn a_request_is_refused_outside_a_thread_and_while_linked_environments_is_off() {
+async fn a_request_is_refused_while_linked_environments_is_off() {
     let a = laptop();
-    let outside = McpInvocationScope {
-        thread: None,
-        ..scope("client:1")
-    };
-    let refused = a.requests.request(&outside, at_box()).await;
-    assert!(
-        refused
-            .expect_err("refused")
-            .message
-            .contains("t3_environment_link")
-    );
     a.links.enabled.store(false, Ordering::SeqCst);
     let off = a.call(at_box()).await.expect_err("off");
     assert_eq!(off.code, "capability_denied");

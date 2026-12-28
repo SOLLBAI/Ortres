@@ -13,7 +13,7 @@ use crate::auth::environment_auth::{
     AuthenticateError, IssueBearerSessionInput, IssueMcpClientSessionInput, IssuedBearerSession,
 };
 use crate::peer::peer_links::PeerLinkCreateInput;
-use crate::peer::peer_links::tests::{Linking, linking_from};
+use crate::peer::peer_links::tests::{Linking, REGISTERED, linking_from};
 use crate::peer::peer_mcp_client::PeerResponse;
 use crate::peer::peer_mcp_client::tests::{header, manual_sleep, respond};
 
@@ -142,7 +142,7 @@ impl ServedBox {
             "/oauth/mcp/register" => {
                 self.signing_in.lock().unwrap().0 =
                     body["client_name"].as_str().unwrap().to_owned();
-                (201, r#"{"client_id":"client"}"#.to_owned())
+                (201, REGISTERED.to_owned())
             }
             "/oauth/mcp/decision" => {
                 let access = body["decision"]["access"].as_str().unwrap().to_owned();
@@ -197,6 +197,20 @@ impl PeerHttp for Network {
     }
 }
 
+fn client_of(here: &Fixture) -> ClientOf {
+    let auth = here.auth.clone();
+    Arc::new(move |session_id| {
+        let auth = auth.clone();
+        async move {
+            let sessions = auth.list_client_sessions(&session_id).await.unwrap();
+            let mut listed = sessions.into_iter().map(|session| session.listed);
+            let session = listed.find(|session| session.session_id == session_id)?;
+            Some(json!(session.client))
+        }
+        .boxed()
+    })
+}
+
 /// The laptop: its links, its own clients, and what answers a client asking to pair with a link.
 struct Laptop {
     linking: Linking,
@@ -219,7 +233,7 @@ impl Laptop {
         let here = fixture(Options::default()).await;
         let pairing = PeerClientPairing {
             links: Arc::clone(&linking.links) as Arc<dyn PeerLinks>,
-            auth: here.auth.clone(),
+            client_of: client_of(&here),
             http_client,
             now,
             sleep: manual_sleep().0,
@@ -241,6 +255,8 @@ impl Laptop {
                 alternate_urls: Vec::new(),
                 pairing_code: "pairing".to_owned(),
                 access: access.to_owned(),
+                expected_environment_id: None,
+                expected_label: None,
             })
             .await
             .unwrap();
@@ -483,10 +499,10 @@ async fn pairs_no_client_while_linked_environments_is_off_on_either_side() {
     *laptop.linking.enabled.lock().unwrap() = false;
     assert_eq!(
         laptop.request(&phone).await.unwrap_err(),
-        PeerLinkError {
-            reason: PeerLinkErrorReason::Disabled,
-            message: LINKED_ENVIRONMENTS_OFF.to_owned(),
-        }
+        PeerLinkError::new(
+            PeerLinkErrorReason::Disabled,
+            LINKED_ENVIRONMENTS_OFF.to_owned()
+        )
     );
     assert!(served.links().await.is_empty());
 }

@@ -21,6 +21,7 @@ const request = {
   input: { commandId: "c", projectId: "p", title: "T", workspaceRoot: "/a" },
 };
 
+const dispatched: Array<object> = [];
 const setupRuns: Array<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput> = [];
 
 const services = Layer.mergeAll(
@@ -41,7 +42,13 @@ const services = Layer.mergeAll(
         }),
       ),
   }),
-  Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+  Layer.mock(ThreadManagementService.ThreadManagementService)({
+    dispatch: (command) =>
+      Effect.sync(() => {
+        dispatched.push(command);
+        return { sequence: 7, storedEvents: [] };
+      }),
+  }),
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
   Layer.mock(Orchestrator.OrchestratorV2)({}),
   Layer.mock(CloudManagedEndpointRuntime.CloudManagedEndpointRuntime)({
@@ -70,6 +77,22 @@ describe("OrtresdDispatch", () => {
       assert.deepEqual(yield* handlers.orchestrationDispatch({ op: "connectHostname" }), {
         ok: null,
       });
+
+      const card = {
+        type: "link_request.record",
+        commandId: "command:link",
+        threadId: "thread",
+        runId: "run",
+        nodeId: "node",
+        turnItemId: "item",
+        reason: "To run the tests there",
+        linkStatus: "declined",
+      };
+      assert.deepEqual(
+        yield* handlers.orchestrationDispatch({ op: "linkRequestRecord", input: card }),
+        { ok: { sequence: 7 } },
+      );
+      assert.deepEqual(dispatched, [card]);
 
       const refused = yield* handlers.orchestrationDispatch(request);
       assert.isTrue("error" in refused);

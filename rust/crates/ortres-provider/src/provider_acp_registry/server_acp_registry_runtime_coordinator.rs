@@ -410,6 +410,16 @@ impl AcpRegistryRuntimeCoordinator {
     }
 
     pub async fn accept_url_authentication(&self, input: &Value) -> bool {
+        self.settle_url_authentication(input, true)
+    }
+
+    /// Has no counterpart in Node, where only a later action or the expiry declines one: ortresd
+    /// asks Node for the consent, and Node may answer no.
+    pub fn decline_url_authentication(&self, input: &Value) -> bool {
+        self.settle_url_authentication(input, false)
+    }
+
+    fn settle_url_authentication(&self, input: &Value, accepted: bool) -> bool {
         let instance_id = input
             .get("instanceId")
             .and_then(Value::as_str)
@@ -431,7 +441,7 @@ impl AcpRegistryRuntimeCoordinator {
             let _ = pending.consent.send_replace(Some(false));
             return false;
         }
-        pending.consent.send_replace(Some(true)).is_none()
+        pending.consent.send_replace(Some(accepted)).is_none()
     }
 
     pub async fn get_url_auth_action(&self, instance_id: &str) -> Option<Value> {
