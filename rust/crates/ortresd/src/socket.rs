@@ -129,7 +129,9 @@ async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode, state: 
         if answer_locally {
             let scopes = session.scopes.as_ref().clone();
             let router = methods::router(scopes, &state, settings_client);
-            let router = Arc::new(crate::peer::rpc::routes(router, &session));
+            let router = crate::peer::rpc::routes(router, &session);
+            let router = crate::provider_sign_in::routes(router, &session, state.vcs.node());
+            let router = Arc::new(router);
             calls.routed = Some(router.clone());
             local = Some(Session::new(router, Vec::new()));
         }

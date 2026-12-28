@@ -119,6 +119,13 @@ subscription, `during` after the first snapshot, and `null` removes a file. A ca
 Replace the folder with `<root>`. Recorded on Windows, where Node's file watcher tells of a hook only
 after Git printed, so the replay compares hook starts and ends apart from the other events.
 
+## `provider.auth`
+
+Node's answers to `provider.auth.*` and `server.logoutAcpRegistry` over the fake agent `agent.cjs`, each
+with the state `provider.auth.subscribe` settles on. `node record.mjs <checkout with packages> <empty
+folder> <port>` starts a server of its own on the empty folder, with that as its home, and runs the
+requests of `cases.json` in order. Flow ids, expiry times and terminal output are replaced.
+
 ## `server.acpRegistryManagement`
 
 The cases of listing, setting and disabling the providers of an ACP agent, and of listing, importing

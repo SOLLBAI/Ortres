@@ -309,6 +309,7 @@ mod preview {
     pub mod sessions_rpc;
 }
 mod provider_install;
+mod provider_sign_in;
 #[path = "provider/provider_installation_gate.rs"]
 mod provider_installation_gate;
 mod provider {
@@ -762,6 +763,7 @@ async fn close_agents() {
         let devices = device::device_service::live::DEVICES.get();
         tokio::join!(
             acp_registry_host::close_all(),
+            provider_sign_in::close_all(),
             project::project_clone_host::PROJECT_CLONES.close(),
             terminal_rpc::TERMINALS.shutdown(),
             async {
