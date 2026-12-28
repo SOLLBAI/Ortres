@@ -185,6 +185,22 @@ describe("ORTRES_RUST_ORCHESTRATOR", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.live("leaves the threads of Claude to ortresd", () =>
+    Effect.gen(function* () {
+      const ortresd = yield* fakeOrtresd(Effect.succeed({ owner: "ortresd", backup: "/backup" }));
+      const claude = ProviderInstanceId.make("claude_work");
+      const driver = ProviderDriverKind.make("claudeAgent");
+      const started = yield* start(
+        { ...ortresd.environment, ORTRES_RUST_ORCHESTRATOR: "1" },
+        {
+          settings: { providerInstances: { [claude]: { driver, enabled: true } } },
+          threads: ["claude_work"],
+        },
+      );
+      assert.strictEqual(started.owner, "ortresd");
+    }).pipe(Effect.scoped),
+  );
+
   const codex = ProviderInstanceId.make("codex");
   const codexKind = ProviderDriverKind.make("codex");
   it.live.each([

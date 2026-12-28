@@ -51,6 +51,7 @@ use crate::orchestrator_host_ports::settings::NodeSettings;
 use crate::orchestrator_host_ports::workspace::{WorkspaceInputs, workspace_ports};
 use crate::owned_tables::{OwnedTables, now_millis};
 use crate::preview_agent_activity;
+use crate::provider::claude_adapter_v2::node_host::{NodeClaudeHost, make_node_claude_adapter};
 use crate::provider::model_manifest::{BUNDLED_MODEL_MANIFEST, provider_compatibility};
 use crate::provider_installation_gate::NodeInstallationGate;
 use crate::resource_monitor::host_resources::{self, HostResourcesInput};
@@ -174,10 +175,22 @@ async fn start(granted: Granted) -> Result<(), String> {
         continuation_requests: continuation_requests.clone(),
         process: agent_process_host(),
     });
+    let claude = make_node_claude_adapter(NodeClaudeHost {
+        node: Arc::clone(&node),
+        process: agent_process_host(),
+        mcp_sessions: mcp_sessions.clone(),
+        continuation_requests: continuation_requests.clone(),
+        base_dir: base_dir.clone(),
+        attachments_dir: attachments_dir.clone(),
+        native_events: agents.native_events(),
+    });
     let instances = NodeInstances::new(
         Arc::clone(&node),
         INSTANCES.clone(),
-        HashMap::from([("acpRegistry".to_owned(), agents.make_adapter())]),
+        HashMap::from([
+            ("acpRegistry".to_owned(), agents.make_adapter()),
+            ("claudeAgent".to_owned(), claude),
+        ]),
     );
     let workspace = workspace_ports(WorkspaceInputs {
         vcs: Arc::clone(&services.vcs),

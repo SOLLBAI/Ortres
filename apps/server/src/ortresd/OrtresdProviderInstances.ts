@@ -22,9 +22,12 @@ import * as OrtresdInternal from "./OrtresdInternal.ts";
  */
 
 /** The drivers whose sessions ortresd can run. It gets the launch input of no other. */
-const RUNNABLE_DRIVERS: ReadonlySet<DriverKind> = new Set([ProviderDriverKind.make("acpRegistry")]);
+const RUNNABLE_DRIVERS: ReadonlySet<DriverKind> = new Set([
+  ProviderDriverKind.make("acpRegistry"),
+  ProviderDriverKind.make("claudeAgent"),
+]);
 
-const isRunnable = (driver: DriverKind) => RUNNABLE_DRIVERS.has(driver);
+export const isRunnable = (driver: DriverKind) => RUNNABLE_DRIVERS.has(driver);
 
 type Registry = ProviderInstanceRegistry.ProviderInstanceRegistry["Service"];
 type Auth = ProviderAuthService.ProviderAuthService["Service"];

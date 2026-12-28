@@ -21,6 +21,7 @@ use ortres_provider::provider_acp_registry::server_probe::acp_registry_probe_res
 use ortres_provider::provider_core::server_driver::ProviderDriverCreateInput;
 use ortres_provider::provider_core::server_id_allocator::layer_with_legacy_subagent_threads;
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
+use ortres_provider::provider_cursor::server_cursor_agent_sdk::cursor_agent_sdk_protocol_logger::EventNdjsonWriteFn;
 use ortres_provider::server_acp_session_runtime::spawn::AcpProcessHost;
 use ortres_provider::server_mcp_provider_sessions::McpProviderSessions;
 use ortres_provider::settings::AcpRegistrySettings;
@@ -138,6 +139,7 @@ pub struct ThreadAgents {
     host: AcpRegistryHost,
     coordinator: AcpRegistryRuntimeCoordinator,
     told: Told,
+    native_events: Option<NativeEventWrite>,
     /// The instances whose published commands, options and sign-in links Node gets.
     watched: Mutex<HashSet<String>>,
     tasks: Mutex<JoinSet<()>>,
@@ -171,7 +173,7 @@ impl ThreadAgents {
             }),
             catalog: Arc::new(NodeCatalog(input.node)),
             runtime_coordinator: coordinator.clone(),
-            native_events,
+            native_events: native_events.clone(),
             self_invocation: input.host.self_invocation.into(),
             process: input.process,
         });
@@ -179,9 +181,21 @@ impl ThreadAgents {
             host,
             coordinator,
             told,
+            native_events,
             watched: Mutex::default(),
             tasks: Mutex::new(tasks),
         })
+    }
+
+    /// `ProviderEventLoggers.native`, for the adapters that other drivers have here.
+    pub fn native_events(&self) -> Option<EventNdjsonWriteFn> {
+        let write = self.native_events.clone()?;
+        Some(Arc::new(move |event, thread_id| {
+            let written = write(event, thread_id);
+            written
+                .map(|written| written.map_err(|error| error.to_string()))
+                .boxed()
+        }))
     }
 
     /// The user accepted the sign-in link of an agent in Node.

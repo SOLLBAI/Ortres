@@ -41,6 +41,7 @@ use crate::orchestrator_runtime::node_instances::MakeAdapter;
 use crate::orchestrator_runtime::node_settings::NodeServerSettings;
 use crate::owned_tables::now_millis;
 use crate::preview::port_scanner::discovery::PortDiscovery;
+use crate::preview::port_scanner::rpc::PORT_DISCOVERY;
 use crate::provider::built_in_drivers::decode_claude_settings;
 use crate::provider::claude_code_model_routes::touches_model_settings;
 use crate::provider::claude_usage_limits::{
@@ -75,8 +76,6 @@ pub struct NodeClaudeHost {
     pub attachments_dir: String,
     /// `ProviderEventLoggers.native`, when Node logs native events.
     pub native_events: Option<EventNdjsonWriteFn>,
-    /// Looks for the servers that agents start while one runs.
-    pub ports: Option<Arc<PortDiscovery>>,
 }
 
 pub fn make_node_claude_adapter(host: NodeClaudeHost) -> MakeAdapter {
@@ -101,7 +100,7 @@ fn driver_env(host: NodeClaudeHost) -> ClaudeAdapterV2DriverEnv {
         provider_processes: process
             .process_watch
             .map(|watch| Arc::new(WatchedProcesses(watch)) as Arc<dyn ProcessOwnership>),
-        track_agent: track_agent(host.ports),
+        track_agent: track_agent(),
     });
     let library = Path::new(&host.base_dir).join("library");
     let settings = Arc::new(NodeServerSettings(host.node));
@@ -144,9 +143,10 @@ impl ProcessOwnership for WatchedProcesses {
     }
 }
 
-fn track_agent(ports: Option<Arc<PortDiscovery>>) -> TrackAgent {
-    Arc::new(move || {
-        let agent = SyncMutex::new(ports.as_ref().map(PortDiscovery::track_agent));
+/// The search for servers that agents start is made after the threads can begin.
+fn track_agent() -> TrackAgent {
+    Arc::new(|| {
+        let agent = SyncMutex::new(PORT_DISCOVERY.get().map(PortDiscovery::track_agent));
         Box::new(move || drop(agent.lock().unwrap_or_else(PoisonError::into_inner).take()))
     })
 }
