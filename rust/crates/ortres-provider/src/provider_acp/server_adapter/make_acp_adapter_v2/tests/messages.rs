@@ -616,6 +616,7 @@ async fn keeps_devin_parent_paragraphs_intact_while_projecting_native_child_work
         let request = json!({
             "sessionId": "mock-session-1",
             "command": "true acp-mcp-call task_status {}",
+            "cwd": std::env::temp_dir(),
         });
         Some(soon(create(request, context)).await.unwrap()["terminalId"].clone())
     } else {

@@ -29,7 +29,6 @@ use crate::provider_adapter_input::{
     ProviderAdapterV2SteerInput, ProviderAdapterV2TurnMessage, ProviderApprovalDecision,
     ProviderInteractionMode, RuntimeMode,
 };
-use crate::provider_core::server_driver::ProviderDriverCreateInput;
 use crate::provider_core::server_driver_snapshot_test_support::create_input;
 use crate::provider_core::server_provider_adapter::{
     ProviderAdapterV2, ProviderAdapterV2EventStream, ProviderAdapterV2ReadThreadSnapshotInput,
@@ -2669,7 +2668,12 @@ async fn shows_a_workflow_child_that_completed_with_a_failure_kind_as_failed() {
 async fn runs_a_whole_turn_through_the_adapter_of_a_driver_instance() {
     let fake = fake_muse();
     let host = Arc::clone(&fake);
-    let create_host: CreateMuseHostFn = Arc::new(move |_, on_process_exit| {
+    let create_host: CreateMuseHostFn = Arc::new(move |options, on_process_exit| {
+        // The probe of an enabled instance; the fake is the host of the session alone.
+        if options.read_only == Some(true) {
+            let error = crate::server_sdk::MuseSdkError::new("connect", "no probe here");
+            return Box::pin(async move { Err(error) });
+        }
         *host.on_process_exit.lock().unwrap() = Some(on_process_exit);
         let host = Arc::clone(&host) as Arc<dyn MuseHost>;
         Box::pin(async move { Ok(host) })
@@ -2678,11 +2682,7 @@ async fn runs_a_whole_turn_through_the_adapter_of_a_driver_instance() {
     let path = home.path().to_str().unwrap();
     let (env, _) = driver_env(path, create_host);
     let config = crate::provider_muse::settings::MuseSettings::default();
-    // An enabled instance also probes Muse, and the fake is one host.
-    let input = ProviderDriverCreateInput {
-        enabled: false,
-        ..create_input("instance", config)
-    };
+    let input = create_input("instance", config);
     let (instance, _snapshot) = create_muse_provider_instance(input, env).await.unwrap();
     let adapter = &*instance.orchestration_adapter;
     let model = || selection(MODEL, &[]);

@@ -117,7 +117,7 @@ async fn interrupted_with_a_subagent(continuation: bool) -> Interrupted {
                     subagent_update("task-generic-1", AcpSubagentUpdateStatus::Running, None)
                 };
                 (tool.tool_call_id == "tool-call-generic-1").then_some(AcpAdapterV2SubagentUpdate {
-                    suppress_normal_tool: false,
+                    suppress_normal_tool: true,
                     ..update
                 })
             }));

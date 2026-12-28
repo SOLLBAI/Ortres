@@ -20,7 +20,7 @@ use crate::provider_core::server_driver_snapshot_test_support::{
 };
 use crate::provider_core::server_snapshot::ManagedServerProvider;
 use crate::provider_omp::server::{default_omp_config, omp_driver};
-use crate::provider_pi::server_adapter::fake_pi::{FakePi, resolve_spawn};
+use crate::provider_pi::server_adapter::fake_pi::{FAKE_SESSION_FILE, FakePi, resolve_spawn};
 use crate::provider_pi::server_adapter::{
     PI_INHERIT_MODEL_SLUG, PiAdapterServices, PiProviderHost, PiTimeouts,
 };
@@ -381,6 +381,10 @@ async fn runs_a_whole_turn(
     config: PiSettings,
 ) {
     let fake = FakePi::start().await;
+    fake.queue_state(json!({
+        "sessionFile": FAKE_SESSION_FILE,
+        "model": { "provider": "anthropic", "id": "large", "contextWindow": 1_000_000 },
+    }));
     let mut machine = default_machine();
     machine.env.adapter.adapter.resolve_spawn = resolve_spawn(&fake, None);
     let workspace = machine.path("work");
@@ -413,6 +417,9 @@ async fn runs_a_whole_turn(
 
     session.start(1, model()).await;
     fake.take_request("prompt").await;
+    fake.queue_stats(json!({
+        "contextUsage": { "tokens": 50_791, "contextWindow": 1_000_000 },
+    }));
     fake.acknowledge_prompt();
     fake.emit(json!({ "type": "agent_start" }));
     fake.emit(json!({

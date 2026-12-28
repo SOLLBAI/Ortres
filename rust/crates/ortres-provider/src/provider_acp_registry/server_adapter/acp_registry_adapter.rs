@@ -427,7 +427,7 @@ pub(crate) fn subagent_update(update: &Value) -> Option<AcpAdapterV2SubagentUpda
         },
         child_session_id: string("childSessionId"),
         result: string("result"),
-        suppress_normal_tool: update["suppressNormalTool"] == true,
+        suppress_normal_tool: update["suppressNormalTool"] != false,
     })
 }
 

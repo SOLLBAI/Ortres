@@ -39,7 +39,12 @@ impl Open {
         } else {
             ("env", json!([]))
         };
-        let create = json!({ "sessionId": session_id, "command": command, "args": args });
+        let create = json!({
+            "sessionId": session_id,
+            "command": command,
+            "args": args,
+            "cwd": std::env::temp_dir(),
+        });
         let created = soon(self.ask("handle_create_terminal", create))
             .await
             .unwrap();
