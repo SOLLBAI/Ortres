@@ -3,6 +3,7 @@
 //! Port of `apps/server/src/orchestration-v2/ProjectionStore.ts`: the errors of the store and what
 //! its control reads share.
 
+pub mod capture_context;
 pub mod contexts;
 pub mod rollback_context;
 pub mod runtime_recovery;

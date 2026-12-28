@@ -14,6 +14,7 @@ use tokio::sync::Notify;
 
 use super::*;
 use crate::checkpoint_capture_service::CheckpointCaptureExecutionError;
+use crate::run_execution_service::RunExecutionCause;
 use crate::effect_outbox::sql::SqlEffectOutbox;
 use crate::effect_outbox::{
     EffectOutboxV2Shape, OrchestrationEffectRequestV2, OrchestrationEffectStatusV2,
@@ -258,7 +259,8 @@ async fn names_the_step_a_finalization_failed_at() {
         }
     }
     let input = finalize_input("failure");
-    let failure = CheckpointCaptureExecutionError::new("thread", "run", "scope", "disk full");
+    let cause = RunExecutionCause("disk full".into());
+    let failure = CheckpointCaptureExecutionError::new("thread", "run", "scope", cause);
     for (capture, operation, cause) in [
         (
             Err(failure),
@@ -678,7 +680,7 @@ impl EffectExecutor for Executor {
                         let cause = error
                             .cause
                             .downcast_ref::<CheckpointCaptureExecutionError>();
-                        let cause = cause.and_then(|cause| cause.cause.clone());
+                        let cause = cause.map(|cause| cause.cause.to_string());
                         EffectExecutionError::Retry(cause.unwrap())
                     })
                 }
@@ -775,7 +777,7 @@ async fn keeps_the_next_turn_queued_when_checkpoint_capture_fails() {
             "thread:finalization-queue",
             "run:finalization-queue",
             "scope:finalization-queue",
-            "checkpoint storage unavailable",
+            RunExecutionCause("checkpoint storage unavailable".into()),
         );
         Box::pin(async { Err(failure) })
     });

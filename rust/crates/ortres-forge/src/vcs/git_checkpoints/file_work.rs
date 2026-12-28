@@ -13,7 +13,7 @@ impl Drop for Ended {
 
 /// Runs `work` in `spawn_blocking`, which a dropped future does not stop: the drop waits until the
 /// work is over, so what cleans up after a capture never races with it. The error is a panic.
-pub(super) async fn off_thread<T: Send + 'static>(
+pub async fn off_thread<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> std::io::Result<T> {
     let (running, ended) = mpsc::channel();

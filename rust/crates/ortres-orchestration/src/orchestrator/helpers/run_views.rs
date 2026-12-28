@@ -4,7 +4,6 @@ use ortres_store::thread_records::records::ThreadRecords;
 use serde_json::Value;
 
 use super::values::{number, text};
-use crate::checkpoint_capture_service;
 use crate::command_policy::{self, RunStatus};
 use crate::event_sink::write_effect::WriteCause;
 use crate::model_switch;
@@ -137,12 +136,6 @@ pub fn provider_turn_state(turn: &Value) -> restart_background_note::ProviderTur
     }
 }
 
-pub fn checkpoint_capture_run(
-    run: &Value,
-) -> Result<checkpoint_capture_service::Run, OrchestratorError> {
-    serde_json::from_value(run.clone()).map_err(|error| undecodable(run, Box::new(error)))
-}
-
 /// The fields of a message that the mailbox checks read. Messages decode with every field, so a
 /// missing one only fails the check.
 pub fn notification_mailbox_message(
@@ -186,7 +179,6 @@ mod tests {
         assert_eq!(run_interrupt_result_run(&run).unwrap().thread_id, "thread");
         assert_eq!(command_policy_run(&run).unwrap().status, RunStatus::Queued);
         assert_eq!(restart_background_note_run(&run).unwrap().ordinal, 2);
-        assert_eq!(checkpoint_capture_run(&run).unwrap().thread_id, "thread");
     }
 
     #[test]
