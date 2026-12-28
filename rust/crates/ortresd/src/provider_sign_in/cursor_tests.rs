@@ -212,6 +212,7 @@ async fn keeps_the_new_sign_in_when_node_goes_away_while_checking_it() {
     let (_, login, _) = node.begin().await;
     node.answer(&login, json!({ "credentials": credentials() }))
         .await;
+    node.released(&[&login]).await;
     node.asked("Changed").await;
     node.sign_ins.close().await;
     assert_eq!(node.saved(), Some(credentials()));
