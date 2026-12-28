@@ -248,6 +248,12 @@ export class Keybindings extends Context.Service<
     readonly removeKeybindingRule: (
       input: ServerRemoveKeybindingInput,
     ) => Effect.Effect<KeybindingsConfigState, KeybindingsConfigError>;
+
+    /**
+     * Runs `write`, in which ortresd changes the config file, in turn with the writes made here.
+     * Subscribers hear of the change before the turn ends, however it ends.
+     */
+    readonly withExternalWrite: (write: Effect.Effect<void>) => Effect.Effect<void>;
   }
 >()("ortres/keybindings") {}
 
@@ -458,16 +464,15 @@ const make = Effect.gen(function* () {
     return configState;
   });
 
-  const revalidateAndEmit = upsertSemaphore.withPermits(1)(
-    Effect.gen(function* () {
-      const previousState = yield* Ref.get(lastEmittedStateRef);
-      const configState = yield* reloadConfigState;
-      if (!(previousState && isSameKeybindingsConfigState(previousState, configState))) {
-        yield* emitChange(configState);
-      }
-      return configState;
-    }),
-  );
+  const revalidateInTurn = Effect.gen(function* () {
+    const previousState = yield* Ref.get(lastEmittedStateRef);
+    const configState = yield* reloadConfigState;
+    if (!(previousState && isSameKeybindingsConfigState(previousState, configState))) {
+      yield* emitChange(configState);
+    }
+    return configState;
+  });
+  const revalidateAndEmit = upsertSemaphore.withPermits(1)(revalidateInTurn);
 
   const syncDefaultKeybindingsOnStartup = upsertSemaphore.withPermits(1)(
     Effect.gen(function* () {
@@ -741,6 +746,10 @@ const make = Effect.gen(function* () {
           yield* writeConfigAtomically(nextConfig.map(({ value }) => value));
           return yield* reloadAndEmit;
         }),
+      ),
+    withExternalWrite: (write) =>
+      upsertSemaphore.withPermits(1)(
+        write.pipe(Effect.ensuring(revalidateInTurn.pipe(Effect.ignoreCause({ log: true })))),
       ),
   } satisfies Keybindings["Service"];
 });

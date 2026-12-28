@@ -16,6 +16,7 @@ import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import { GitManager } from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as Keybindings from "../keybindings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { VcsAutomaticFetchInterval } from "../vcs/VcsAutomaticFetchInterval.ts";
@@ -213,12 +214,15 @@ export const makeHandlers = Effect.gen(function* () {
   const autoPullPolicy = yield* VcsAutoPullPolicy;
   const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
   const agentProfiles = yield* AgentProfiles.AgentProfileService;
+  const keybindings = yield* Keybindings.Keybindings;
   const path = yield* Path.Path;
   const writeLeases = yield* OrtresdWriteLeases.make({
     withFileLock: (files, effect) =>
       files === "library"
         ? libraryWritePermit.withPermits(1)(effect)
-        : agentProfiles.withFolderLock(effect),
+        : files === "agentProfiles"
+          ? agentProfiles.withFolderLock(effect)
+          : keybindings.withExternalWrite(effect),
     resolveRepository: (cwd) => registry.resolve({ cwd }).pipe(Effect.orDie, Effect.asVoid),
     withSharedConfigLock: (cwd, effect) => driver.withSharedConfigLock(cwd, effect),
     withCheckoutLease: (cwd, effect) => workflow.withCheckoutLease(cwd, effect).pipe(Effect.orDie),
