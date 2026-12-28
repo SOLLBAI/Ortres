@@ -389,7 +389,10 @@ pub fn node_gateway_access(
                     "providerInstanceId": instance_id,
                     "protocol": protocol.as_str(),
                 });
-                let answer = node.call(ORCHESTRATION_CODEX, payload, CALL_TIMEOUT).await.ok()?;
+                let answer = node
+                    .call(ORCHESTRATION_CODEX, payload, CALL_TIMEOUT)
+                    .await
+                    .ok()?;
                 let held: GatewayCredentialAnswer = serde_json::from_value(answer).ok()?;
                 let release_node = Arc::clone(&node);
                 let lease = server_inference_gateway::CredentialLease::new(move || {
