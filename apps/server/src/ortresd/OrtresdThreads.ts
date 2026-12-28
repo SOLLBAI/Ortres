@@ -36,6 +36,7 @@ import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1Thre
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderRuntimeRecoveryService from "../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -43,6 +44,7 @@ import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { readLegacySubagentThreadIds } from "../provider/legacySubagentThreadIds.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { forkParked } from "../serverActivation.ts";
 import { wireJson } from "./OrtresdAcpSessions.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdProviderInstances from "./OrtresdProviderInstances.ts";
@@ -68,6 +70,8 @@ type Method =
   | "forceStopThread"
   | "stopWorkflow"
   | "ensureTranscript"
+  | "reactors.start"
+  | "reactors.syncPullRequest"
   | "launch"
   | "checkWorktreeBase"
   | "isNonGitProject"
@@ -120,6 +124,7 @@ class OrtresdThreads extends Context.Service<
 >()("ortres/ortresd/OrtresdThreads") {}
 
 const FOLLOW_RETRY = "1 second";
+const REACTORS_RETRY = "5 seconds";
 const PUBLISH_RETRIES = 5;
 const dies = (what: string) => () =>
   Effect.die(`${what} was called in this server, but ortresd runs the threads`);
@@ -668,6 +673,39 @@ export const layerProviderSessionManager = Layer.effect(
       releaseUnlessBusy: dies("ProviderSessionManager.releaseUnlessBusy"),
       otherWorkingThreads: dies("ProviderSessionManager.otherWorkingThreads"),
       forgetLoadedProviderThread: dies("ProviderSessionManager.forgetLoadedProviderThread"),
+    });
+  }),
+).pipe(Layer.provide(layerLink));
+
+/**
+ * Starts ortresd's reactors once this server is in charge, as its own would. They need this server,
+ * so ortresd refuses while it cannot reach it, and starting them again changes nothing.
+ */
+export const layerThreadReactors = Layer.effect(
+  PullRequestSyncReactor.PullRequestSyncReactor,
+  Effect.gen(function* () {
+    const threads = yield* OrtresdThreads;
+    yield* forkParked(
+      threads.call("reactors.start", null).pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("ortresd did not start to act on its threads; retrying", { cause }),
+        ),
+        Effect.retry(Schedule.spaced(REACTORS_RETRY)),
+        Effect.ignore,
+      ),
+    );
+    return PullRequestSyncReactor.PullRequestSyncReactor.of({
+      start: dies("PullRequestSyncReactor.start"),
+      drain: Effect.void,
+      requestSync: Effect.fn("OrtresdThreads.requestSync")((key) =>
+        threads.call("reactors.syncPullRequest", key).pipe(
+          // Its next sweep reads the pull request.
+          Effect.catch((cause) =>
+            Effect.logWarning("ortresd did not take a request to read a pull request", { cause }),
+          ),
+          Effect.asVoid,
+        ),
+      ),
     });
   }),
 ).pipe(Layer.provide(layerLink));

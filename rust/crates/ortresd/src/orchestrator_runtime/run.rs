@@ -8,7 +8,7 @@ use std::time::Duration;
 use futures::FutureExt as _;
 use ortres_db::Database;
 use ortres_orchestration::provider_adapter_registry::from_provider_instance_registry;
-use ortres_orchestration::provider_commit_batch;
+use ortres_orchestration::provider_commit_batch::{self, BoxError};
 use ortres_orchestration::provider_continuation_service::ProviderContinuationService;
 use ortres_orchestration::provider_session_manager::{
     ProviderSessionManagerV2LayerOptions, RuntimeClock,
@@ -25,6 +25,7 @@ use ortres_shared::agent_scope::AgentScope;
 use ortres_shared::composer_context_references::project_composer_context_for_provider;
 use ortres_shared::host_process;
 use serde::Deserialize;
+use serde_json::Value;
 use tokio::sync::{Mutex, watch};
 
 use super::host_ports::{
@@ -46,6 +47,7 @@ use crate::acp_registry_routes::ConnectPayload;
 use crate::agent_profiles::agent_profile_service::rpc::AgentProfilesHost;
 use crate::device::local_device_host::scope::SystemClock;
 use crate::forge::source_control_definitions::registry::canonicalize_git_cafe_pull_request_url;
+use crate::orchestrator_host_ports::reactors::{self, ReactorInputs, RunningReactors};
 use crate::orchestrator_host_ports::reads::{
     read_timeline_index, resolve_branch_name, usage_limit_reset_at,
 };
@@ -55,6 +57,7 @@ use crate::owned_tables::{OwnedTables, now_millis};
 use crate::preview::port_scanner::discovery::PortDiscovery;
 use crate::project::project_enrichment_service::ProjectEnrichmentService;
 use crate::provider::model_manifest::{BUNDLED_MODEL_MANIFEST, provider_compatibility};
+use crate::pull_request::pull_request_service::live::PullRequestLive;
 use crate::resource_monitor::host_resources::{self, HostResourcesInput};
 use crate::source_control::source_control_services::SourceControlServices;
 use crate::source_control::thread_pull_requests;
@@ -70,6 +73,7 @@ pub struct ServerServices {
     pub vcs: Arc<VcsState>,
     pub tables: Arc<OwnedTables>,
     pub source_control: Arc<SourceControlServices>,
+    pub pull_requests: Arc<PullRequestLive>,
     pub git: String,
     pub agent_profiles: Arc<AgentProfilesHost>,
     pub ports: Arc<PortDiscovery>,
@@ -103,6 +107,8 @@ struct Server {
 }
 
 struct Work {
+    /// Empty until Node, which they need, is in charge of its server.
+    reactors: Option<RunningReactors>,
     workers: RunningWorkers,
     _continuations: ProviderContinuationService,
 }
@@ -113,11 +119,35 @@ pub struct RunningThreads {
     pub agents: Arc<ThreadAgents>,
     pub project_enrichment: Arc<ProjectEnrichmentService>,
     pub launches: NodeLaunches,
+    reactor_inputs: ReactorInputs,
     /// Empty once the threads were stopped.
     work: Mutex<Option<Work>>,
     /// Held for the life of the process, as `runtime` can write that long. Its connection is not
     /// `Sync`; nobody locks it.
     _ownership: std::sync::Mutex<Ownership>,
+}
+
+impl RunningThreads {
+    /// Starts what acts on the threads without a request, once. A restarted Node asks again, and
+    /// after the stop nothing starts.
+    pub async fn start_reactors(&self) -> Result<(), BoxError> {
+        let mut work = self.work.lock().await;
+        if let Some(work) = work.as_mut().filter(|work| work.reactors.is_none()) {
+            let inputs = self.reactor_inputs.clone();
+            let started = Box::pin(reactors::start(&self.runtime, inputs)).await?;
+            work.reactors = Some(started);
+            tracing::info!("ortresd acts on its threads by itself");
+        }
+        Ok(())
+    }
+
+    /// Has a pull request read soon. Before the start nobody has to: the first sweep reads it.
+    pub async fn sync_pull_request(&self, key: &Value) {
+        let work = self.work.lock().await;
+        if let Some(reactors) = work.as_ref().and_then(|work| work.reactors.as_ref()) {
+            reactors.sync_pull_request(key);
+        }
+    }
 }
 
 static RUNNING: OnceLock<Arc<RunningThreads>> = OnceLock::new();
@@ -136,10 +166,13 @@ pub async fn stop() {
     // Held until the end, so that a second caller waits for the first.
     let mut work = threads.work.lock().await;
     if let Some(Work {
+        reactors,
         workers,
         _continuations: continuations,
     }) = work.take()
     {
+        // First, so that none of them starts a run on what stops.
+        drop(reactors);
         drop(continuations);
         threads.launches.stop().await;
         threads.runtime.stop(workers).await;
@@ -218,6 +251,14 @@ async fn start(granted: Granted) -> Result<(), String> {
         home_directory: server.home_directory,
     });
     let project_enrichment = Arc::clone(&workspace.enrichment);
+    let reactor_inputs = ReactorInputs {
+        vcs: Arc::clone(&services.vcs),
+        source_control: Arc::clone(&services.source_control),
+        pull_requests: services.pull_requests,
+        projects: Arc::clone(&workspace.projects),
+        setup_script_runner: Arc::clone(&workspace.setup_script_runner),
+        git: services.git.clone(),
+    };
     let profiles = services.agent_profiles.service().await;
     let profiles = profiles.map_err(|error| format!("The agent profiles: {error}"))?;
     let credentials = Arc::new(NodeCredentials(Arc::clone(&node)));
@@ -317,7 +358,9 @@ async fn start(granted: Granted) -> Result<(), String> {
         agents,
         project_enrichment,
         launches,
+        reactor_inputs,
         work: Mutex::new(Some(Work {
+            reactors: None,
             workers,
             _continuations: continuations,
         })),

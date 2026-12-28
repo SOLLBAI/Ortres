@@ -1,7 +1,5 @@
 import * as HostResources from "../resourceMonitor/HostResources.ts";
-import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
-import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
 import * as OrtresdInternal from "../ortresd/OrtresdInternal.ts";
@@ -110,6 +108,10 @@ const layerNodeEventSink = EventSink.layerFromStores.pipe(
 );
 // What the link to ortresd reads and publishes with.
 const layerOrtresdLinkDependencies = Layer.merge(layerNodeEventSink, layerEventInfrastructure);
+/** What acts on threads without a request, once ortresd runs them (threadReactors.ts). */
+export const layerOrtresdThreadReactors = OrtresdThreads.layerThreadReactors.pipe(
+  Layer.provide(layerOrtresdLinkDependencies),
+);
 /** The setups that clients follow, of the process that launches the threads. */
 export const layerWorktreeSetupTracker = layerByOwner(
   WorktreeSetupTracker.layer,
@@ -494,9 +496,6 @@ export const layer = Layer.mergeAll(
 );
 
 export const layerProduction = Layer.mergeAll(
-  WorktreeBranchSync.layer.pipe(
-    Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectionStore.layer)),
-  ),
   layer,
   layerManagedProjectFoldersProvided,
   layerThreadLaunchProvided,
@@ -508,15 +507,6 @@ export const layerProduction = Layer.mergeAll(
   layerSecretRequestsProvided,
   GuestShareService.layer.pipe(
     Layer.provide(Layer.merge(layerOrchestratorProvided, layerCommandOutputHubProvided)),
-  ),
-  UsageLimitRecoveryWorker.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        ProjectionStore.layer,
-        layerThreadManagementProvided,
-        layerOrchestratorProvided,
-      ),
-    ),
   ),
   // The process that writes the threads runs both.
   layerByOwner(layerProviderContinuationWorkerProvided, Layer.empty),

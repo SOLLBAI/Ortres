@@ -420,6 +420,16 @@ async fn call(threads: &RunningThreads, method: &str, input: Value) -> Answer {
             let instance_ids: Vec<String> = read(method, input)?;
             Ok(Value::Bool(sessions.is_closing_late(&instance_ids)))
         }
+        "reactors.start" => {
+            let started = threads.start_reactors().await;
+            started
+                .map(|()| Value::Null)
+                .map_err(|error| Failure::Die(json!(error.to_string())))
+        }
+        "reactors.syncPullRequest" => {
+            threads.sync_pull_request(&input).await;
+            Ok(Value::Null)
+        }
         _ if is_launch_method(method) => {
             let launches = &threads.launches;
             launches.call(&threads.runtime, method, input).await
