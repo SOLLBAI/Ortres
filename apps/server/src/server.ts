@@ -639,6 +639,7 @@ const layerVcs = Layer.empty.pipe(
           layerTaskFolders,
           layerWorkspaceEntries,
           AgentProfiles.layer,
+          Keybindings.layer,
           layerServerSettings,
         ),
       ),

@@ -10,6 +10,7 @@ use crate::vcs_write::{WriteLease, WriteLock};
 
 static LIBRARY: Mutex<()> = Mutex::const_new(());
 static AGENT_PROFILES: Mutex<()> = Mutex::const_new(());
+static KEYBINDINGS: Mutex<()> = Mutex::const_new(());
 static SETTINGS: Mutex<()> = Mutex::const_new(());
 
 /// Asked before each write under a turn.
@@ -21,6 +22,8 @@ pub enum SharedFiles {
     /// `<data directory>/library`: the marketplace state, `mcp.json`, skills and templates.
     Library,
     AgentProfiles,
+    /// `keybindings.json`. Node reads it again, and tells its subscribers, when the turn ends.
+    Keybindings,
     /// `settings.json` and the secrets it names. Node reads them again, and tells its
     /// subscribers, when the turn ends.
     Settings,
@@ -40,6 +43,7 @@ pub async fn take_turn(
     let (turns, lock) = match files {
         SharedFiles::Library => (&LIBRARY, WriteLock::Library),
         SharedFiles::AgentProfiles => (&AGENT_PROFILES, WriteLock::AgentProfiles),
+        SharedFiles::Keybindings => (&KEYBINDINGS, WriteLock::Keybindings),
         SharedFiles::Settings => (&SETTINGS, WriteLock::Settings),
     };
     let turn = turns.lock().await;

@@ -173,6 +173,8 @@ pub enum WriteLock<'a> {
     Library,
     /// `AgentProfileService.withFolderLock`. No repository.
     AgentProfiles,
+    /// `Keybindings.withExternalWrite`. No repository.
+    Keybindings,
     /// `ServerSettingsService.withExternalWrite`. No repository.
     Settings,
     /// `withWorkspaceLease` on `cwd` itself, which Node holds to restore or remove a worktree.
@@ -190,6 +192,7 @@ impl WriteLock<'_> {
             WriteLock::Checkout => "checkout",
             WriteLock::Library => "library",
             WriteLock::AgentProfiles => "agentProfiles",
+            WriteLock::Keybindings => "keybindings",
             WriteLock::Settings => "settings",
             WriteLock::Workspace => "workspace",
         };
@@ -249,7 +252,12 @@ impl WriteLease {
         // The wait may have used up the lease's time, so work that goes on for long under these
         // counts from a renewal.
         let renewed = match lock {
-            WriteLock::Library | WriteLock::AgentProfiles | WriteLock::Settings if given => {
+            WriteLock::Library
+            | WriteLock::AgentProfiles
+            | WriteLock::Keybindings
+            | WriteLock::Settings
+                if given =>
+            {
                 renew_once(node, &id, &held).await == Ok(Value::Bool(true))
             }
             _ => {

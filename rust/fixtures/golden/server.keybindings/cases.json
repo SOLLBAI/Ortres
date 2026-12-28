@@ -1,0 +1,117 @@
+[
+  {
+    "name": "add a second shortcut keeps the inherited ones",
+    "file": "[]",
+    "method": "server.upsertKeybinding",
+    "payload": {
+      "key": "mod+shift+y",
+      "command": "chat.new",
+      "when": "!terminalFocus"
+    }
+  },
+  {
+    "name": "replace an inherited shortcut",
+    "file": "[]",
+    "method": "server.upsertKeybinding",
+    "payload": {
+      "key": "mod+shift+y",
+      "command": "chat.new",
+      "when": "!terminalFocus",
+      "replace": {
+        "key": "mod+n",
+        "command": "chat.new",
+        "when": "!terminalFocus"
+      }
+    }
+  },
+  {
+    "name": "replace in a hand-edited file",
+    "file": "// mine\n[\n  null, [1, {}], 5, \"x\",\n  {\"note\": \"kept\", \"when\": \" a&&b \", \"command\": \"chat.find\", \"key\": \" CMD+K \"},\n  {\"key\": \"mod+\", \"command\": \"chat.new\", \"note\": \"unparsed\"},\n  {\"key\": \"mod+j\", \"command\": \"terminal.toggle\", \"when\": \"x\"},\n]\n",
+    "method": "server.upsertKeybinding",
+    "payload": {
+      "key": " mod+shift+k ",
+      "command": "chat.find",
+      "when": " !(a || b) ",
+      "replace": {
+        "key": "meta+k",
+        "command": "chat.find",
+        "when": "a && b"
+      }
+    }
+  },
+  {
+    "name": "a shortcut that does not parse is saved and reported",
+    "file": "[]",
+    "method": "server.upsertKeybinding",
+    "payload": {
+      "key": "mod+",
+      "command": "chat.new"
+    }
+  },
+  {
+    "name": "a script in a missing file",
+    "file": null,
+    "method": "server.upsertKeybinding",
+    "payload": {
+      "key": "mod++",
+      "command": "script.build-all.run"
+    }
+  },
+  {
+    "name": "saving the same rule moves it last",
+    "file": "[{\"key\": \"space\", \"command\": \"thread.stop\"}, {\"key\": \"mod+j\", \"command\": \"terminal.toggle\"}]",
+    "method": "server.upsertKeybinding",
+    "payload": {
+      "key": "space",
+      "command": "thread.stop"
+    }
+  },
+  {
+    "name": "the oldest rules leave a full file",
+    "file": "[{\"key\": \"mod+x\", \"command\": \"script.s0.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s1.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s2.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s3.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s4.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s5.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s6.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s7.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s8.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s9.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s10.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s11.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s12.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s13.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s14.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s15.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s16.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s17.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s18.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s19.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s20.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s21.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s22.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s23.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s24.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s25.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s26.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s27.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s28.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s29.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s30.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s31.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s32.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s33.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s34.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s35.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s36.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s37.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s38.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s39.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s40.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s41.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s42.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s43.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s44.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s45.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s46.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s47.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s48.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s49.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s50.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s51.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s52.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s53.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s54.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s55.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s56.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s57.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s58.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s59.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s60.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s61.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s62.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s63.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s64.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s65.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s66.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s67.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s68.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s69.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s70.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s71.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s72.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s73.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s74.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s75.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s76.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s77.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s78.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s79.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s80.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s81.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s82.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s83.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s84.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s85.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s86.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s87.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s88.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s89.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s90.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s91.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s92.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s93.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s94.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s95.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s96.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s97.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s98.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s99.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s100.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s101.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s102.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s103.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s104.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s105.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s106.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s107.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s108.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s109.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s110.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s111.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s112.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s113.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s114.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s115.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s116.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s117.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s118.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s119.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s120.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s121.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s122.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s123.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s124.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s125.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s126.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s127.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s128.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s129.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s130.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s131.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s132.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s133.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s134.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s135.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s136.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s137.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s138.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s139.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s140.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s141.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s142.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s143.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s144.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s145.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s146.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s147.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s148.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s149.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s150.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s151.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s152.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s153.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s154.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s155.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s156.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s157.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s158.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s159.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s160.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s161.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s162.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s163.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s164.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s165.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s166.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s167.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s168.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s169.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s170.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s171.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s172.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s173.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s174.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s175.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s176.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s177.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s178.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s179.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s180.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s181.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s182.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s183.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s184.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s185.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s186.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s187.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s188.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s189.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s190.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s191.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s192.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s193.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s194.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s195.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s196.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s197.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s198.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s199.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s200.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s201.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s202.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s203.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s204.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s205.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s206.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s207.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s208.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s209.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s210.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s211.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s212.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s213.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s214.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s215.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s216.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s217.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s218.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s219.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s220.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s221.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s222.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s223.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s224.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s225.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s226.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s227.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s228.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s229.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s230.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s231.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s232.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s233.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s234.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s235.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s236.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s237.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s238.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s239.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s240.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s241.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s242.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s243.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s244.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s245.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s246.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s247.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s248.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s249.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s250.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s251.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s252.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s253.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s254.run\"}, {\"key\": \"mod+x\", \"command\": \"script.s255.run\"}]",
+    "method": "server.upsertKeybinding",
+    "payload": {
+      "key": "mod+x",
+      "command": "script.s0.run",
+      "when": "x"
+    }
+  },
+  {
+    "name": "no room for the inherited shortcuts",
+    "file": "[null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null]",
+    "method": "server.upsertKeybinding",
+    "payload": {
+      "key": "mod+shift+y",
+      "command": "chat.new"
+    }
+  },
+  {
+    "name": "remove by another spelling",
+    "file": "[{\"key\": \"cmd+k\", \"command\": \"chat.find\", \"when\": \"a&&!b\"}, {\"key\": \"esc\", \"command\": \"thread.stop\"}]",
+    "method": "server.removeKeybinding",
+    "payload": {
+      "key": "meta+k",
+      "command": "chat.find",
+      "when": "a && !(b)"
+    }
+  },
+  {
+    "name": "remove the last rule",
+    "file": "[{\"key\": \"esc\", \"command\": \"thread.stop\"}]",
+    "method": "server.removeKeybinding",
+    "payload": {
+      "key": "escape",
+      "command": "thread.stop"
+    }
+  },
+  {
+    "name": "remove a rule that is not there",
+    "file": "[{\"command\": \"thread.stop\", \"key\": \"esc\"}]",
+    "method": "server.removeKeybinding",
+    "payload": {
+      "key": "escape",
+      "command": "thread.stop",
+      "when": "x"
+    }
+  }
+]
