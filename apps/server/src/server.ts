@@ -184,6 +184,7 @@ import * as OrtresdTables from "./ortresd/OrtresdTables.ts";
 import * as OrtresdStorageCleanup from "./ortresd/OrtresdStorageCleanup.ts";
 import * as OrtresdPreviews from "./ortresd/OrtresdPreviews.ts";
 import * as OrtresdTerminals from "./ortresd/OrtresdTerminals.ts";
+import * as OrtresdThreadCleanup from "./ortresd/OrtresdThreadCleanup.ts";
 import * as OrtresdThreadCredentials from "./ortresd/OrtresdThreadCredentials.ts";
 import * as OrtresdTriage from "./ortresd/OrtresdTriage.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
@@ -260,6 +261,7 @@ import * as CursorAccountReader from "@ortres/provider-cursor/server/CursorAccou
 import * as CursorUsageAccounts from "@ortres/provider-cursor/server/CursorUsageAccounts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
+import * as ResourceCleanupService from "./orchestration-v2/ResourceCleanupService.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
@@ -665,7 +667,13 @@ const layerVcs = Layer.empty.pipe(
     Layer.mergeAll(OrtresdAcpManagement.layer, OrtresdAcpRegistry.layer, OrtresdInstallation.layer),
   ),
   // Empty until the `layerRegister` of each, next to the runtime, fills it.
-  Layer.provideMerge(Layer.mergeAll(OrtresdLocalEngines.layer, OrtresdThreadCredentials.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      OrtresdLocalEngines.layer,
+      OrtresdThreadCleanup.layer,
+      OrtresdThreadCredentials.layer,
+    ),
+  ),
   // Empty until `OrtresdPortDiscovery.layerPortDiscovery` and `OrtresdPreviews.layerManager` fill it.
   Layer.provideMerge(Layer.mergeAll(OrtresdPortDiscovery.layer, OrtresdPreviews.layer)),
   // Filled by `OrtresdDevices.layerDevice`, which is built below this.
@@ -927,6 +935,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   OrtresdLocalEngines.layerRegister,
   // Gives ortresd the credentials of the threads it runs.
   OrtresdThreadCredentials.layerRegister,
+  // Gives ortresd what closes the terminals, tabs, devices and tasks of a deleted thread.
+  OrtresdThreadCleanup.layerRegister.pipe(Layer.provide(ResourceCleanupService.layer)),
   // Gives ortresd the restore of a thread's missing worktree, for the terminals it opens.
   OrtresdTerminals.layerRegister,
   ProviderInstallation.layer,

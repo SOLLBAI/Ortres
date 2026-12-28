@@ -44,6 +44,7 @@ import * as OrtresdSourceControlDiscovery from "./OrtresdSourceControlDiscovery.
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
+import * as OrtresdThreadCleanup from "./OrtresdThreadCleanup.ts";
 import * as OrtresdThreadCredentials from "./OrtresdThreadCredentials.ts";
 import * as OrtresdTriage from "./OrtresdTriage.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
@@ -366,6 +367,7 @@ export const layer = Layer.effectDiscard(
     OrtresdScheduledTasks.makeHandlers,
     OrtresdDatabaseStorage.makeHandlers,
     OrtresdOrchestration.makeHandlers,
+    OrtresdThreadCleanup.makeHandlers,
     OrtresdThreadCredentials.makeHandlers,
     OrtresdTriage.makeHandlers,
     OrtresdPeerLinks.makeHandlers,
