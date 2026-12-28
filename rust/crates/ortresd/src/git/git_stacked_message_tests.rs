@@ -252,5 +252,5 @@ async fn commits_nothing_once_the_checkout_went_to_somebody_else() {
     assert_eq!(error["detail"], LEASE_LOST);
     assert_eq!(fixture.head("repos/staged"), head);
     let status = fixture.git("repos/staged", &["status", "--porcelain"]);
-    assert_eq!(status, "M  a.txt\n M sub/b.txt\n?? new.txt\n");
+    assert_eq!(status, "M  a.txt\n M sub/b.txt\n?? new.txt");
 }
