@@ -9,14 +9,14 @@ use ortres_shared::agent_scope::AgentScope;
 use pretty_assertions::assert_eq;
 
 use super::super::host_test_support::{NativeHost, recording_hosts};
-use super::super::server_adapter::tools_with_native_rows::{MuseAdapterV2, MuseProviderHost};
+use super::super::server_adapter::tools_with_native_rows::MuseProviderHost;
 use super::*;
 use crate::provider_adapter_input::ProviderAdapterV2OpenSessionInput;
 use crate::provider_core::server_driver_snapshot_test_support::{
     Launches, create_input, recorded, recording_spawner, snapshot_services,
 };
 use crate::provider_core::server_provider_adapter::{
-    ProviderAdapterV2, ProviderAdapterV2EventStream, ProviderAdapterV2SessionRuntime,
+    ProviderAdapterV2EventStream, ProviderAdapterV2SessionRuntime,
 };
 use crate::server_mcp_provider_sessions;
 
@@ -125,10 +125,7 @@ async fn keeps_the_newest_account_report_across_late_reports_and_refresh() {
     assert_eq!(first["status"], "ready");
     assert_eq!(first.get("usageLimits"), None);
 
-    let adapter = instance
-        .orchestration_adapter
-        .downcast_ref::<MuseAdapterV2>()
-        .unwrap();
+    let adapter = &instance.orchestration_adapter;
     let selection = json!({ "instanceId": "muse-test", "model": "muse-wonder-1.0", "options": [] });
     let policy = json!({ "runtimeMode": "full-access", "interactionMode": "default", "cwd": null });
     let mut sessions = Vec::new();

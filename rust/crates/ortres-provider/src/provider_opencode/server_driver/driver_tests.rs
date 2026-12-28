@@ -26,7 +26,6 @@ use crate::provider_core::server_driver::ProviderInstance;
 use crate::provider_core::server_provider_continuation_requests;
 use crate::provider_core::server_snapshot::ManagedServerProvider;
 use crate::provider_core::server_text_generation_operations::{
-    ProviderTextGeneration,
 };
 use crate::provider_core::server_text_generation_prompts::prompt_from_message_input::ThreadTitlePromptInput as AskedThreadTitle;
 use crate::provider_opencode::server_adapter::OPEN_CODE_PROVIDER_CAPABILITIES_V2;
@@ -481,10 +480,7 @@ fn slugs(snapshot: &Value) -> Vec<&str> {
 async fn open_session(
     instance: &ProviderInstance,
 ) -> Result<Arc<dyn ProviderAdapterV2SessionRuntime>, ProviderAdapterV2Error> {
-    let adapter = instance
-        .orchestration_adapter
-        .downcast_ref::<Arc<dyn ProviderAdapterV2>>()
-        .expect("adapter");
+    let adapter = &instance.orchestration_adapter;
     let policy: ProviderAdapterV2RuntimePolicy = serde_json::from_value(json!({
         "runtimeMode": "full-access",
         "interactionMode": "default",
@@ -511,8 +507,6 @@ async fn open_session(
 async fn native_goals(instance: &ProviderInstance) -> Option<bool> {
     let capabilities = instance
         .orchestration_adapter
-        .downcast_ref::<Arc<dyn ProviderAdapterV2>>()
-        .expect("adapter")
         .get_capabilities()
         .await
         .expect("capabilities");
@@ -520,10 +514,7 @@ async fn native_goals(instance: &ProviderInstance) -> Option<bool> {
 }
 
 async fn title(instance: &ProviderInstance) -> bool {
-    let generation = instance
-        .text_generation
-        .downcast_ref::<ProviderTextGeneration>()
-        .expect("text generation");
+    let generation = &instance.text_generation;
     let selection = serde_json::from_value(
         json!({ "instanceId": "opencode-test", "model": "opencode/big-pickle" }),
     )

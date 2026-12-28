@@ -1404,8 +1404,8 @@ pub async fn create_open_code_provider_instance(
         })),
         after_update,
         consume_reset_credit: None,
-        orchestration_adapter: Box::new(orchestration_adapter),
-        text_generation: Box::new(text_generation),
+        orchestration_adapter,
+        text_generation: Arc::new(text_generation),
         auth: None,
         acp_session_management: None,
     };
