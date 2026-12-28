@@ -70,6 +70,7 @@ import * as OrtresdPeerLinks from "../ortresd/OrtresdPeerLinks.ts";
 import * as OrtresdScheduledTasks from "../ortresd/OrtresdScheduledTasks.ts";
 import * as OrtresdTables from "../ortresd/OrtresdTables.ts";
 import * as OrtresdThreads from "../ortresd/OrtresdThreads.ts";
+import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
@@ -109,6 +110,11 @@ const layerNodeEventSink = EventSink.layerFromStores.pipe(
 );
 // What the link to ortresd reads and publishes with.
 const layerOrtresdLinkDependencies = Layer.merge(layerNodeEventSink, layerEventInfrastructure);
+/** The setups that clients follow, of the process that launches the threads. */
+export const layerWorktreeSetupTracker = layerByOwner(
+  WorktreeSetupTracker.layer,
+  OrtresdThreads.layerWorktreeSetupTracker.pipe(Layer.provide(layerOrtresdLinkDependencies)),
+);
 // The server provides this same layer to thread subscriptions; memoized, they share one registry.
 export const layerEventSink = layerByOwner(
   layerNodeEventSink,
@@ -348,7 +354,7 @@ export const layerProjectSetupScriptRunner = ProjectSetupScriptRunner.layer.pipe
 const layerManagedProjectFoldersProvided = ManagedProjectFolders.layer.pipe(
   Layer.provide(layerProjectService),
 );
-const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
+const layerNodeThreadLaunchProvided = ThreadLaunchService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerProjectSetupScriptRunner,
@@ -358,6 +364,12 @@ const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
       layerEventSink,
       IdAllocator.layer,
     ).pipe(Layer.provideMerge(layerProjectService)),
+  ),
+);
+const layerThreadLaunchProvided = layerByOwner(
+  layerNodeThreadLaunchProvided,
+  OrtresdThreads.layerThreadLaunch.pipe(
+    Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrtresdLinkDependencies)),
   ),
 );
 const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(

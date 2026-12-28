@@ -196,7 +196,6 @@ import * as SourceControlProviderRegistry from "./sourceControl/SourceControlPro
 import * as PullRequestReadCache from "./pullRequest/PullRequestReadCache.ts";
 import * as SourceControlRateLimit from "@ortres/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
-import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as HeapSnapshot from "./observability/HeapSnapshot.ts";
 import * as HeapTrim from "./observability/HeapTrim.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
@@ -572,7 +571,7 @@ const layerGitManager = GitManager.layer.pipe(
   Layer.provide(Layer.merge(ProjectionStoreV2.layer, ProjectStore.layer)),
   Layer.provide(layerPullRequestService.pipe(Layer.provide(RuntimeLayer.layerProjectService))),
   Layer.provideMerge(RuntimeLayer.layerProjectSetupScriptRunner),
-  Layer.provideMerge(WorktreeSetupTracker.layer),
+  Layer.provideMerge(RuntimeLayer.layerWorktreeSetupTracker),
   // Remote status reads go through ortresd when it started this server.
   Layer.provideMerge(GitVcsDriver.layerFromEnvironment),
   Layer.provideMerge(layerSourceControlProviderRegistry),

@@ -17,7 +17,7 @@ use ortres_orchestration::event_sink::write_effect::{
 };
 use ortres_orchestration::event_store::OrchestrationEventStore as _;
 use ortres_orchestration::orchestrator::{
-    AutoArmLimitRecovery, CancelDelegatedTaskInput, OrchestratorError,
+    AutoArmLimitRecovery, CancelDelegatedTaskInput, OrchestratorError, OrchestratorV2DispatchResult,
 };
 use ortres_orchestration::provider_session_manager::{
     ProviderSessionManagerV2Error, ProviderSessionManagerV2Shape as _,
@@ -31,12 +31,15 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::node_launches::is_launch_method;
+use super::node_limit::limited;
 use super::run::{self, RunningThreads};
 
 const CALL: &str = "internal.orchestration.call";
 const COMMITTED: &str = "internal.orchestration.committed";
 const COMMAND_OUTPUT: &str = "internal.orchestration.commandOutput";
 const PROMPT_SUGGESTION: &str = "internal.orchestration.promptSuggestion";
+const WORKTREE_SETUP: &str = "internal.orchestration.worktreeSetup";
 
 /// Commits that wait for Node are told in one go.
 const COMMITTED_BATCH: usize = 256;
@@ -164,17 +167,17 @@ struct Release {
 }
 
 /// What a call answers, or the error of Node's service as its schema encodes it.
-type Answer = Result<Value, Failure>;
+pub(super) type Answer = Result<Value, Failure>;
 
-fn invalid(method: &str) -> Failure {
+pub(super) fn invalid(method: &str) -> Failure {
     Failure::Die(json!(format!("Invalid input for {CALL} {method}")))
 }
 
-fn read<T: DeserializeOwned>(method: &str, input: Value) -> Result<T, Failure> {
+pub(super) fn read<T: DeserializeOwned>(method: &str, input: Value) -> Result<T, Failure> {
     serde_json::from_value(input).map_err(|_| invalid(method))
 }
 
-fn text(method: &str, input: &Value) -> Result<String, Failure> {
+pub(super) fn text(method: &str, input: &Value) -> Result<String, Failure> {
     let text = input.as_str().map(str::to_owned);
     text.ok_or_else(|| invalid(method))
 }
@@ -224,7 +227,15 @@ fn project_receipt(receipt: ProjectCommandReceiptV2) -> Value {
     })
 }
 
-/// The writes that Node's importers, project service and thread launch still plan themselves.
+pub(super) fn dispatched(result: OrchestratorV2DispatchResult) -> Value {
+    json!({
+        "sequence": result.sequence,
+        "storedEvents": result.stored_events,
+        "replayed": result.replayed,
+    })
+}
+
+/// The writes that Node's importers and project service still plan themselves.
 async fn write(runtime: &OrchestrationRuntime, method: &str, input: Value) -> Answer {
     let sink = &runtime.stores.event_sink;
     let threads = &runtime.stores.thread_commands;
@@ -300,12 +311,8 @@ async fn orchestrate(runtime: &OrchestrationRuntime, method: &str, input: Value)
     let orchestrator = &runtime.orchestrator;
     match method {
         "dispatch" => {
-            let result = orchestrator.dispatch(&input).await.map_err(refused)?;
-            Ok(json!({
-                "sequence": result.sequence,
-                "storedEvents": result.stored_events,
-                "replayed": result.replayed,
-            }))
+            let result = orchestrator.dispatch(&input).await;
+            result.map(dispatched).map_err(refused)
         }
         "autoArmLimitRecovery" => {
             let input: ArmLimitRecovery = read(method, input)?;
@@ -413,6 +420,10 @@ async fn call(threads: &RunningThreads, method: &str, input: Value) -> Answer {
             let instance_ids: Vec<String> = read(method, input)?;
             Ok(Value::Bool(sessions.is_closing_late(&instance_ids)))
         }
+        _ if is_launch_method(method) => {
+            let launches = &threads.launches;
+            launches.call(&threads.runtime, method, input).await
+        }
         _ => orchestrate(&threads.runtime, method, input).await,
     }
 }
@@ -473,11 +484,14 @@ pub fn routes(router: Router) -> Router {
     router
         .unary(CALL, |mut payload, _| {
             async move {
-                let input = payload["input"].take();
+                let (input, limit) = (payload["input"].take(), payload["limit"].take());
                 let method = payload["method"].as_str().unwrap_or_default().to_owned();
                 let threads = running()?;
                 // Its own task: a change that began goes on to its end when Node stops waiting.
-                let called = tokio::spawn(async move { call(&threads, &method, input).await });
+                let called =
+                    tokio::spawn(
+                        async move { limited(&limit, call(&threads, &method, input)).await },
+                    );
                 let failed = |error: tokio::task::JoinError| Failure::Die(json!(error.to_string()));
                 called.await.map_err(failed)?
             }
@@ -489,6 +503,12 @@ pub fn routes(router: Router) -> Router {
                 let target = serde_json::from_value(payload);
                 let target = target.map_err(|_| invalid(COMMAND_OUTPUT))?;
                 Ok(command_output(threads, target))
+            })
+        })
+        .stream(WORKTREE_SETUP, |payload, _| {
+            follow(|threads| {
+                let thread_id = text(WORKTREE_SETUP, &payload["threadId"])?;
+                Ok(threads.launches.follow_setup(&thread_id))
             })
         })
         .stream(PROMPT_SUGGESTION, |payload, _| {
