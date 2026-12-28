@@ -23,6 +23,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
 import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
+import { CodexChatGptAuthHost } from "./CodexChatGptAuthHost.ts";
 
 const assertSameCallback = (actual: string | null, expected: string | null) => {
   const left = new URL(actual!);
@@ -1853,6 +1854,31 @@ it.effect("server-owned renewal persists rotated credentials after the helper di
       assert.equal(persisted.refreshToken, "rotated-refresh");
       assert.equal((yield* h.auth.access).accessToken, "renewed-access");
       assert.deepEqual(h.refreshTokens, ["single-use-refresh"]);
+    }),
+  ),
+);
+
+it.live("the private broker leaves the renewal to the process that keeps the sign-in", () =>
+  provideBroker(
+    Effect.gen(function* () {
+      const asked: unknown[] = [];
+      const h = yield* makeRenewalBroker.pipe(
+        Effect.provideService(CodexChatGptAuthHost, {
+          make: () => Effect.die("Not used by the broker"),
+          accessFor: ({ instanceId, profileKey }) =>
+            Effect.sync(() => {
+              asked.push({ instanceId, profileKey });
+              return { accessToken: "access-from-ortresd", profileKey };
+            }),
+        }),
+      );
+      const client = yield* brokerClient(h.endpoint, h.request);
+      assert.deepEqual(JSON.parse(yield* Effect.promise(() => client.response)), {
+        token: "access-from-ortresd",
+      });
+      yield* h.broker.awaitIdle;
+      assert.deepEqual(asked, [{ instanceId, profileKey: h.request.profileKey }]);
+      assert.deepEqual(h.refreshTokens, []);
     }),
   ),
 );

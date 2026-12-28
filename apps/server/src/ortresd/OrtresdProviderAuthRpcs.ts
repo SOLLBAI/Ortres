@@ -1,6 +1,7 @@
 import {
   ProviderAuthCancelInput,
   ProviderAuthCompleteInput,
+  ProviderAuthRemoveMethodInput,
   ProviderAuthRespondInput,
   ProviderAuthStartInput,
   ProviderAuthState,
@@ -11,6 +12,8 @@ import {
 import { AcpRegistrySettings } from "@ortres/provider-acp-registry/settings";
 import * as Schema from "effect/Schema";
 import { Rpc, RpcGroup } from "effect/rpc";
+
+import { CodexChatGptAccess, CodexChatGptProfile } from "../provider/CodexChatGptAuthHost.ts";
 
 const Ask = { id: Schema.Int };
 
@@ -60,6 +63,29 @@ export class OrtresdProviderAuthRpcs extends RpcGroup.make(
     success: ProviderAuthAsk,
     stream: true,
   }),
+  /** The same for the ChatGPT sign-in of managed Codex, whose records ortresd uses meanwhile. */
+  Rpc.make("internal.providerAuth.registerChatGpt", {
+    payload: {
+      ...Registration,
+      instanceId: ProviderInstanceId,
+      secretsDirectory: Schema.String,
+      environmentId: Schema.String,
+      defaultReturnUrl: Schema.String,
+    },
+    success: ProviderAuthAsk,
+    stream: true,
+  }),
+  Rpc.make("internal.providerAuth.chatGptProfile", {
+    payload: Registration,
+    success: Schema.NullOr(CodexChatGptProfile),
+    error: ProviderSetupError,
+  }),
+  /** An access token, renewed if it is about to expire. A refresh token never comes here. */
+  Rpc.make("internal.providerAuth.chatGptAccess", {
+    payload: { ...Registration, profileKey: Schema.optionalKey(Schema.String) },
+    success: CodexChatGptAccess,
+    error: ProviderSetupError,
+  }),
   Rpc.make("internal.providerAuth.answer", {
     payload: {
       ...Registration,
@@ -73,6 +99,7 @@ export class OrtresdProviderAuthRpcs extends RpcGroup.make(
   Rpc.make("internal.providerAuth.respond", change(ProviderAuthRespondInput)),
   Rpc.make("internal.providerAuth.complete", change(ProviderAuthCompleteInput)),
   Rpc.make("internal.providerAuth.cancel", change(ProviderAuthCancelInput)),
+  Rpc.make("internal.providerAuth.removeMethod", change(ProviderAuthRemoveMethodInput)),
   Rpc.make("internal.providerAuth.logout", change(ProviderSetupInput)),
   Rpc.make("internal.providerAuth.subscribe", {
     payload: { ...Registration, ownerSessionId: Schema.String },
