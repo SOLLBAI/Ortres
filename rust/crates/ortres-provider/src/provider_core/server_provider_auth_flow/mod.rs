@@ -292,6 +292,10 @@ impl ProviderAuthScope {
         }
     }
 
+    pub fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+
     /// `Scope.addFinalizer`. On a closed scope the finalizer starts at once.
     pub fn add_finalizer(&self, finalizer: impl Future<Output = ()> + Send + 'static) {
         match lock(&self.inner.finalizers).as_mut() {
@@ -568,6 +572,8 @@ struct Inner {
     /// Written only while `state` is locked.
     snapshot: watch::Sender<Snapshot>,
     state: Mutex<FlowState>,
+    /// Told when the operation is over.
+    freed: tokio::sync::Notify,
 }
 
 fn now_ms() -> i64 {
@@ -721,6 +727,7 @@ impl Inner {
         });
         state.active = None;
         state.operation = Operation::Idle;
+        self.freed.notify_waiters();
     }
 
     async fn sign_in(
@@ -836,6 +843,7 @@ pub fn make(options: ProviderAuthFlowOptions, scope: &ProviderAuthScope) -> Cont
             sessions: Vec::new(),
             next_session: 0,
         }),
+        freed: tokio::sync::Notify::new(),
         options,
     });
     let discovering = Arc::clone(&inner);
@@ -849,6 +857,7 @@ pub fn make(options: ProviderAuthFlowOptions, scope: &ProviderAuthScope) -> Cont
             state.operation = Operation::Closed;
             state.active.take()
         };
+        closing.freed.notify_waiters();
         if let Some(flow) = flow {
             flow.interrupt().await;
         }
@@ -952,6 +961,22 @@ impl Controller {
     /// `isChangingCredentials`.
     pub fn is_changing_credentials(&self) -> bool {
         lock(&self.inner.state).operation != Operation::Idle
+    }
+
+    /// Waits until no sign-in, sign-out or import runs, or the controller is closed.
+    pub async fn until_idle(&self) {
+        loop {
+            let mut freed = std::pin::pin!(self.inner.freed.notified());
+            // Before the look, so an end between the two is not missed.
+            freed.as_mut().enable();
+            if matches!(
+                lock(&self.inner.state).operation,
+                Operation::Idle | Operation::Closed
+            ) {
+                return;
+            }
+            freed.await;
+        }
     }
 
     /// `withAccess`. `task` gets the session's scope, which closes with `parent`, when the task
@@ -1166,6 +1191,7 @@ impl Controller {
             };
             flow.interrupt().await;
             lock(&inner.state).operation = Operation::Idle;
+            inner.freed.notify_waiters();
             Ok(inner.current())
         })
         .await
@@ -1250,6 +1276,7 @@ impl Inner {
             self.set_snapshot(None, state.clone());
             lock(&self.state).operation = Operation::Idle;
         }
+        self.freed.notify_waiters();
         result.map(|value| (state, value)).map_err(Failure::raise)
     }
 }

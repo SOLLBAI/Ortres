@@ -42,6 +42,7 @@ use crate::provider_opencode::server_open_code_runtime::resolve_open_code_varian
     ChildProcessCommand, ChildProcessHandle, ChildProcessSpawner,
 };
 use crate::provider_opencode::server_open_code_sdk_client::create_opencode_client;
+use crate::provider_opencode::server_open_code_sdk_client::tests::{SdkRequest, read_request};
 use crate::provider_opencode::server_v2_open_code2_client::{
     HttpMethod, HttpRequest, HttpResponse, HttpSendFn, basic_authorization, reqwest_http,
 };
@@ -1835,4 +1836,254 @@ async fn a_whole_turn_with_an_approval_runs_through_the_adapter() {
     let failed = session.collect_turn().await.pop().unwrap();
     assert_eq!(failed["status"], "failed");
     assert_eq!(failed["failure"]["message"], "Out of retries");
+}
+
+/// An OpenCode 1 server on loopback. Each request is answered, then the events of `script` go to
+/// the open `/event` streams.
+async fn serve_open_code1(
+    received: Arc<Mutex<Vec<SdkRequest>>>,
+    script: impl Fn(&SdkRequest) -> Vec<Value> + Send + Sync + 'static,
+) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    let events = tokio::sync::broadcast::Sender::<Value>::new(64);
+    let script = Arc::new(script);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let (events, script) = (events.clone(), Arc::clone(&script));
+            let received = Arc::clone(&received);
+            tokio::spawn(async move {
+                let request = read_request(&mut stream).await;
+                lock(&received).push(request.clone());
+                if request.path == "/event" {
+                    let mut subscription = events.subscribe();
+                    let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+                    let mut frame = format!(
+                        "{head}data: {}\n\n",
+                        json!({ "type": "server.connected", "properties": {} })
+                    );
+                    while stream.write_all(frame.as_bytes()).await.is_ok() {
+                        let Ok(event) = subscription.recv().await else {
+                            return;
+                        };
+                        frame = format!("data: {event}\n\n");
+                    }
+                    return;
+                }
+                let body = open_code1_body(&request).to_string();
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(answer.as_bytes()).await;
+                let _ = stream.shutdown().await;
+                for event in script(&request) {
+                    // Without a subscriber the turn never ends, which the test reports.
+                    let _ = events.send(event);
+                }
+            });
+        }
+    });
+    url
+}
+
+fn open_code1_body(request: &SdkRequest) -> Value {
+    let session = json!({ "id": ADAPTER_SESSION, "time": { "created": 1, "updated": 1 } });
+    match request.path.as_str() {
+        "/global/health" => json!({ "healthy": true, "version": "1.18.32" }),
+        "/provider" => {
+            let model = json!({
+                "id": "big-pickle",
+                "name": "Big Pickle",
+                "release_date": "2026-01-01",
+                "limit": { "context": 200_000, "output": 8_000 },
+            });
+            let provider =
+                json!({ "id": "opencode", "name": "OpenCode", "models": { "big-pickle": model } });
+            json!({ "all": [provider], "connected": ["opencode"], "default": {} })
+        }
+        "/session" => session,
+        path if path == format!("/session/{ADAPTER_SESSION}") => session,
+        path if path.ends_with("/prompt_async") || path.ends_with("/reply") => json!(true),
+        "/session/status" | "/mcp" => json!({}),
+        _ => json!([]),
+    }
+}
+
+/// A Supervised shell command, then a prompt the model provider fails.
+fn supervised_open_code1_script() -> impl Fn(&SdkRequest) -> Vec<Value> + Send + Sync {
+    let event = |kind: &str, mut properties: Value| {
+        properties["sessionID"] = json!(ADAPTER_SESSION);
+        json!({ "type": kind, "properties": properties })
+    };
+    let message = move |mut info: Value| {
+        info["sessionID"] = json!(ADAPTER_SESSION);
+        event("message.updated", json!({ "info": info }))
+    };
+    let part = move |mut part: Value| {
+        part["sessionID"] = json!(ADAPTER_SESSION);
+        part["messageID"] = json!("msg_reply");
+        event("message.part.updated", json!({ "part": part }))
+    };
+    let shell = move |state: Value| {
+        part(json!({
+            "id": "prt_shell",
+            "type": "tool",
+            "callID": "call_1",
+            "tool": "bash",
+            "state": state,
+        }))
+    };
+    let status =
+        move |status: &str| event("session.status", json!({ "status": { "type": status } }));
+    let input = json!({ "command": "echo FIRST" });
+    let prompted = Mutex::new(Vec::<String>::new());
+    move |request| {
+        let reply = |time: Value| {
+            let prompt = lock(&prompted).last().cloned();
+            message(json!({
+                "id": "msg_reply",
+                "role": "assistant",
+                "parentID": prompt,
+                "time": time,
+            }))
+        };
+        if request.path == "/permission/per_1/reply" {
+            return vec![
+                event(
+                    "permission.replied",
+                    json!({ "requestID": "per_1", "reply": "once" }),
+                ),
+                shell(json!({
+                    "status": "completed",
+                    "input": input,
+                    "output": "FIRST\n",
+                    "title": "echo FIRST",
+                    "metadata": { "output": "FIRST\n", "exit": 0, "truncated": false },
+                    "time": { "start": 1, "end": 2 },
+                })),
+                part(json!({
+                    "id": "prt_text",
+                    "type": "text",
+                    "text": "Done.",
+                    "time": { "start": 2, "end": 3 },
+                })),
+                part(json!({
+                    "id": "prt_step",
+                    "type": "step-finish",
+                    "reason": "stop",
+                    "cost": 0,
+                    "tokens": {
+                        "input": 8774,
+                        "output": 35,
+                        "reasoning": 0,
+                        "cache": { "read": 486, "write": 0 },
+                    },
+                })),
+                reply(json!({ "created": 2, "completed": 3 })),
+                status("idle"),
+            ];
+        }
+        if !request.path.ends_with("/prompt_async") {
+            return Vec::new();
+        }
+        let body: Value = serde_json::from_str(&request.body).expect("a prompt");
+        let prompt = body["messageID"].as_str().expect("its id").to_owned();
+        let is_second = {
+            let mut prompted = lock(&prompted);
+            prompted.push(prompt.clone());
+            prompted.len() > 1
+        };
+        let admitted = [
+            message(json!({ "id": prompt, "role": "user", "time": { "created": 1 } })),
+            status("busy"),
+        ];
+        let rest = if is_second {
+            let error = json!({ "name": "APIError", "data": { "message": "Out of retries" } });
+            vec![event("session.error", json!({ "error": error }))]
+        } else {
+            vec![
+                reply(json!({ "created": 2 })),
+                shell(json!({
+                    "status": "running",
+                    "input": input,
+                    "title": "echo FIRST",
+                    "time": { "start": 1 },
+                })),
+                event(
+                    "permission.asked",
+                    json!({
+                        "id": "per_1",
+                        "permission": "bash",
+                        "patterns": ["echo FIRST"],
+                        "always": ["echo *"],
+                        "metadata": {},
+                        "tool": { "messageID": "msg_reply", "callID": "call_1" },
+                    }),
+                ),
+            ]
+        };
+        [admitted.to_vec(), rest].concat()
+    }
+}
+
+#[tokio::test]
+async fn a_whole_turn_with_an_approval_runs_through_the_open_code_1_adapter() {
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let url = serve_open_code1(Arc::clone(&received), supervised_open_code1_script()).await;
+    let setup = Setup::external(&url);
+    let (instance, _snapshot) = setup.create().await;
+    let model = || selection("opencode/big-pickle", &[]);
+    let adapter = &*instance.orchestration_adapter;
+    let mut session =
+        WireSession::open_in(adapter, Value::Null, "approval-required", model(), None)
+            .await
+            .expect("session");
+
+    session.start(1, model()).await;
+    let mut events = session.accept_approval().await;
+    events.extend(session.collect_turn().await);
+    assert_eq!(events.last().unwrap()["status"], "completed");
+    let command = last_item(&events, "command_execution");
+    assert_eq!(command["status"], "completed");
+    assert_eq!(command["input"], "echo FIRST");
+    assert_eq!(command["output"], "FIRST\n");
+    assert_eq!(last_item(&events, "assistant_message")["text"], "Done.");
+    let turn = last_turn(&events);
+    // Input counts the cached tokens too.
+    assert_eq!(turn["turnTokenUsage"]["usageStatus"], "complete");
+    assert_eq!(turn["turnTokenUsage"]["inputTokens"], 9260);
+    assert_eq!(turn["turnTokenUsage"]["cachedInputTokens"], 486);
+    assert_eq!(turn["turnTokenUsage"]["outputTokens"], 35);
+    assert_eq!(turn["tokenUsage"]["maxTokens"], 200_000);
+
+    session.start(2, model()).await;
+    let failed = session.collect_turn().await.pop().unwrap();
+    assert_eq!(failed["status"], "failed");
+    assert_eq!(failed["failure"]["message"], "Out of retries");
+
+    let received = lock(&received);
+    let of = |path: &str| -> Vec<Value> {
+        let sent = received.iter().filter(|request| request.path == path);
+        sent.map(|request| serde_json::from_str(&request.body).expect("a body"))
+            .collect()
+    };
+    assert_eq!(of("/permission/per_1/reply"), [json!({ "reply": "once" })]);
+    let prompts = of(&format!("/session/{ADAPTER_SESSION}/prompt_async"));
+    assert_eq!(prompts.len(), 2);
+    let authorization = basic_authorization("secret");
+    for request in received.iter() {
+        assert_eq!(
+            request.header("authorization"),
+            Some(&*authorization),
+            "{}",
+            request.path
+        );
+        // Nothing of OpenCode 2's API is used but the probe of its version.
+        assert!(
+            !request.path.starts_with("/api/") || request.path == "/api/info",
+            "{}",
+            request.path
+        );
+    }
 }

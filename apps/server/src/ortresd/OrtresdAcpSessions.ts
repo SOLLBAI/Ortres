@@ -48,6 +48,14 @@ const SIDECAR_VARIABLES = new Set(
   ["ORTRES_SIDECAR_SECRET", "ORTRES_ORTRESD_URL"].flatMap((name) => [name, legacyEnvName(name)]),
 );
 
+/** This server's environment for an agent of ortresd's, without what the two servers share. */
+export const wireEnvironment = (environment: NodeJS.ProcessEnv): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(environment).flatMap(([name, value]) =>
+      value === undefined || SIDECAR_VARIABLES.has(name) ? [] : [[name, value.toWellFormed()]],
+    ),
+  );
+
 class OrtresdLostError extends Schema.TaggedError<OrtresdLostError>()("OrtresdLostError", {}) {
   override get message(): string {
     return "The connection to ortresd, which ran this agent, ended.";
@@ -505,13 +513,7 @@ const make = Effect.gen(function* () {
                   instanceId,
                   settings,
                   cwd: services.paths.cwd,
-                  environment: Object.fromEntries(
-                    Object.entries(environment).flatMap(([name, value]) =>
-                      value === undefined || SIDECAR_VARIABLES.has(name)
-                        ? []
-                        : [[name, value.toWellFormed()]],
-                    ),
-                  ),
+                  environment: wireEnvironment(environment),
                   methodId,
                 }).pipe(
                   Stream.runForEach((step) =>
