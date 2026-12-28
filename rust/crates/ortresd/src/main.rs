@@ -309,9 +309,9 @@ mod preview {
     pub mod sessions_rpc;
 }
 mod provider_install;
-mod provider_sign_in;
 #[path = "provider/provider_installation_gate.rs"]
 mod provider_installation_gate;
+mod provider_sign_in;
 mod provider {
     mod acp {
         pub mod antigravity_acp_support;

@@ -22,6 +22,11 @@ if (command === "login") {
     { id: "browser", name: "Browser", description: "Opens a page" },
     { id: "terminal", name: "Terminal", type: "terminal", args: ["login"] },
   ];
+  const logout = () => {
+    if (profile === "refuses") return { error: { code: -32603, message: "Still busy" } };
+    fs.rmSync(signedIn, { force: true });
+    return { result: {} };
+  };
   // The id of the `authenticate` that waits for the user.
   let authenticating;
   const answers = {
@@ -49,11 +54,9 @@ if (command === "login") {
       });
       return undefined;
     },
-    "auth/logout": () => {
-      if (profile === "refuses") return { error: { code: -32603, message: "Still busy" } };
-      fs.rmSync(signedIn, { force: true });
-      return { result: {} };
-    },
+    logout,
+    // Node picks the method before it knows the agent's version, so it sends the v2 name to all.
+    "auth/logout": logout,
     "session/new": () =>
       bare || profile === "refuses" || fs.existsSync(signedIn)
         ? { result: { sessionId: "session" } }

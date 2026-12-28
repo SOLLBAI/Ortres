@@ -174,6 +174,7 @@ import * as OrtresdInstallOwner from "./ortresd/OrtresdInstallOwner.ts";
 import * as OrtresdPortDiscovery from "./ortresd/OrtresdPortDiscovery.ts";
 import * as OrtresdPeerLinks from "./ortresd/OrtresdPeerLinks.ts";
 import * as OrtresdProjectClones from "./ortresd/OrtresdProjectClones.ts";
+import * as OrtresdProviderAuth from "./ortresd/OrtresdProviderAuth.ts";
 import * as OrtresdResourceMonitor from "./ortresd/OrtresdResourceMonitor.ts";
 import * as OrtresdUsagePlan from "./ortresd/OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./ortresd/OrtresdWorkflowCheck.ts";
@@ -1011,6 +1012,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       ResetCreditCoordinator.layer,
       ProviderLatestVersions.layer,
       OrtresdAcpSessions.layerMcpProviderSessions,
+      OrtresdProviderAuth.layerFromEnvironment,
     ),
   ),
   Layer.provideMerge(

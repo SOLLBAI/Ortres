@@ -25,6 +25,7 @@ import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionMana
 import { AcpProviderCapabilitiesV2 } from "@ortres/provider-acp/server/adapter";
 import type { ProviderInstance } from "@ortres/provider-core/server/driver";
 import * as ProviderAuthService from "./ProviderAuthService.ts";
+import * as OrtresdProviderAuth from "../ortresd/OrtresdProviderAuth.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 
 const instanceId = ProviderInstanceId.make("antigravity-personal");
@@ -893,4 +894,64 @@ it.effect.each(["selection", "drain"] as const)(
       assert.isFalse(harness.sessions.has(ThreadId.make("target-draining")));
       assert.include(harness.actions, "native-logout");
     }),
+);
+
+type SessionOwner = Parameters<OrtresdProviderAuth.OrtresdProviderAuth["Service"]["attach"]>[0];
+
+it.effect.each(["start", "logout"] as const)(
+  "lets a sign-in that runs elsewhere ask to be admitted during its own %s",
+  (action) =>
+    Effect.gen(function* () {
+      const attached = yield* Deferred.make<SessionOwner>();
+      const harness = yield* makeHarness({
+        sharedCredentials: true,
+        ...sessionThreads([makeSession("running")]),
+      }).pipe(
+        Effect.provideService(OrtresdProviderAuth.OrtresdProviderAuth, {
+          attach: (owner) => Deferred.succeed(attached, owner).pipe(Effect.asVoid),
+        }),
+      );
+      const owner = yield* Deferred.await(attached);
+      const { credentialBinding } = harness.auth;
+      const admitted = Effect.gen(function* () {
+        yield* owner.admit(instanceId, action, credentialBinding, Effect.void);
+        return idleAuthState;
+      });
+      harness.replaceAuth({
+        ...harness.auth,
+        runsElsewhere: true,
+        start: () => admitted,
+        logout: () => admitted,
+      });
+      const change =
+        action === "start"
+          ? harness.service.start({ instanceId }, "session-1")
+          : harness.service.logout({ instanceId });
+      assert.deepStrictEqual(yield* change, idleAuthState);
+    }),
+);
+
+it.effect("admits no sign-in from elsewhere while a peer changes the same credentials", () =>
+  Effect.gen(function* () {
+    const attached = yield* Deferred.make<SessionOwner>();
+    const harness = yield* makeHarness({ sharedCredentials: true, sharedBusy: true }).pipe(
+      Effect.provideService(OrtresdProviderAuth.OrtresdProviderAuth, {
+        attach: (owner) => Deferred.succeed(attached, owner).pipe(Effect.asVoid),
+      }),
+    );
+    const owner = yield* Deferred.await(attached);
+    let closed = false;
+    const refused = yield* owner
+      .admit(
+        instanceId,
+        "start",
+        harness.auth.credentialBinding,
+        Effect.sync(() => {
+          closed = true;
+        }),
+      )
+      .pipe(Effect.flip);
+    assert.include(refused.detail, "shared sign-in");
+    assert.isFalse(closed);
+  }),
 );

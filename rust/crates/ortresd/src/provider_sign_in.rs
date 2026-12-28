@@ -60,12 +60,11 @@ const LOGOUT_ACP_REGISTRY: &str = "server.logoutAcpRegistry";
 
 const SCOPE: &str = "providers:manage";
 /// Those that Node passes on as `internal.providerAuth.<name>` with the session that asks.
-static PASSED_ON: [(&str, &str); 6] = [
+static PASSED_ON: [(&str, &str); 5] = [
     (START, "internal.providerAuth.start"),
     (RESPOND, "internal.providerAuth.respond"),
     (COMPLETE, "internal.providerAuth.complete"),
     (CANCEL, "internal.providerAuth.cancel"),
-    (REMOVE_METHOD, "internal.providerAuth.removeMethod"),
     (LOGOUT, "internal.providerAuth.logout"),
 ];
 const REGISTER: &str = "internal.providerAuth.register";
@@ -87,7 +86,8 @@ type SetupResult<T = ProviderAuthState> = Result<T, ProviderSetupError>;
 type SetupFuture<T = ProviderAuthState> = BoxFuture<'static, SetupResult<T>>;
 
 pub fn handles(tag: &str) -> bool {
-    tag == SUBSCRIBE || tag == LOGOUT_ACP_REGISTRY || PASSED_ON.iter().any(|(own, _)| *own == tag)
+    matches!(tag, SUBSCRIBE | REMOVE_METHOD | LOGOUT_ACP_REGISTRY)
+        || PASSED_ON.iter().any(|(own, _)| *own == tag)
 }
 
 pub fn is_valid_input(tag: &str, payload: &Value) -> bool {
@@ -818,17 +818,18 @@ impl SignIns {
 
     fn routes(&self, router: Router, client: &SessionClient, node: &Arc<NodeCalls>) -> Router {
         let unary = PASSED_ON.iter().map(|(own, _)| *own);
-        let router = unary
-            .chain([LOGOUT_ACP_REGISTRY])
-            .fold(router, |router, tag| {
-                let (sign_ins, client, node) = (self.clone(), client.clone(), Arc::clone(node));
-                router.unary(tag, move |payload, _| {
-                    let (sign_ins, client, node) =
-                        (sign_ins.clone(), client.clone(), Arc::clone(&node));
-                    async move { sign_ins.answer_client(&node, tag, &payload, &client).await }
-                        .boxed()
-                })
-            });
+        let router =
+            unary
+                .chain([REMOVE_METHOD, LOGOUT_ACP_REGISTRY])
+                .fold(router, |router, tag| {
+                    let (sign_ins, client, node) = (self.clone(), client.clone(), Arc::clone(node));
+                    router.unary(tag, move |payload, _| {
+                        let (sign_ins, client, node) =
+                            (sign_ins.clone(), client.clone(), Arc::clone(&node));
+                        async move { sign_ins.answer_client(&node, tag, &payload, &client).await }
+                            .boxed()
+                    })
+                });
         let (sign_ins, client) = (self.clone(), client.clone());
         router.stream(SUBSCRIBE, move |payload, _| {
             sign_ins.subscribe_client(&payload, &client)
