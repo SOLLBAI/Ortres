@@ -207,7 +207,10 @@ async fn deletes_a_native_thread_with_no_session_open() {
         let servers = lock(&servers);
         assert_eq!(servers.len(), 1);
         assert!(servers[0].closed.load(Ordering::SeqCst));
-        let home = ("CODEX_HOME".to_owned(), "/codex-home".to_owned());
+        // As `path.resolve` does, Windows adds the drive.
+        let home = std::path::absolute("/codex-home").unwrap();
+        let home = home.to_string_lossy().into_owned();
+        let home = ("CODEX_HOME".to_owned(), home);
         assert!(servers[0].command.env.as_ref().unwrap().contains(&home));
     }
 }
