@@ -261,6 +261,26 @@ describe("OrtresdProcess.run", () => {
       }),
     );
 
+    it.effect("names the public port behind the ortresd of the desktop app, not its own", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const publicListener = (port: number) =>
+          harness.run(
+            Effect.gen(function* () {
+              const host = yield* SidecarHost;
+              yield* host.listening({ ...listen, port });
+              return yield* host.publicListener;
+            }),
+            { mode: "desktop" },
+          );
+        assert.isUndefined(yield* publicListener(3773));
+        harness.state.env = { ...harness.state.env, ORTRES_SIDECAR_PORT: "41001" };
+        assert.deepStrictEqual(yield* publicListener(3773), { host: "0.0.0.0", port: 3773 });
+        assert.isUndefined(yield* publicListener(0));
+        assert.strictEqual(harness.started.length, 0);
+      }),
+    );
+
     it.effect("leaves a server of the desktop app alone, also after its fallback", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness();

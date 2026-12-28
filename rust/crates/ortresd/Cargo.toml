@@ -4,6 +4,11 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Has ORTRESD_FAKE_OPENAI name a server on this machine that stands in for OpenAI's sign-in, for
+# rust/tools/scenarios/chatgpt.mjs. It does not compile without debug assertions.
+fake-openai = []
+
 [dependencies]
 ortres-provider = { path = "../ortres-provider" }
 anyhow = "1"

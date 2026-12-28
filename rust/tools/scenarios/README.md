@@ -21,6 +21,9 @@ node rust/tools/scenarios/run.mjs --backend ortresd --ortresd rust/target/debug/
 # t3 starting ortresd itself, as `t3 serve` does with ORTRES_ORTRESD=1:
 node rust/tools/scenarios/run.mjs --backend t3 --ortresd rust/target/debug/ortresd
 
+# Started as the desktop app starts them, without the app:
+node rust/tools/scenarios/run.mjs --backend desktop --ortresd rust/target/debug/ortresd
+
 # One flow and a machine-readable report:
 node rust/tools/scenarios/run.mjs --flows approval-and-diff --out results.json
 ```
@@ -48,6 +51,29 @@ traces; `--keep` keeps the temporary data directories.
 | `relay-and-sign-in`          | `cloud.getRelayClientStatus`, and `sourceControl.signInCancel` and `signOut` with nobody signed in. Nothing is installed or signed in.                                                                                                                                  |
 | `pull-request-refreshes`     | Follow the pull request refreshes, invalidate everything and wait for a new revision, then list the pull requests of a project without a remote. Asks no host.                                                                                                          |
 
+## ChatGPT sign-in
+
+```sh
+cargo build -p ortresd --features fake-openai   # in rust/
+node rust/tools/scenarios/chatgpt.mjs --ortresd rust/target/debug/ortresd
+node rust/tools/scenarios/chatgpt.mjs --node-only
+```
+
+`chatgpt.mjs` compares nothing. It runs Node and ortresd on one home, as the desktop does, and
+checks that a refresh token is never spent twice and that the user stays signed in: over a sign-in,
+a Codex session, a renewal in that session, a killed ortresd, a restart and a sign-out. At the end
+it searches all output, answers and files of both for every token that was given out.
+
+- `fake-openai.mjs` takes each code and refresh token once. `fake-codex.mjs` is the Codex.
+- ortresd finds the fake OpenAI through `ORTRESD_FAKE_OPENAI`, which only a debug build with the
+  feature `fake-openai` reads. The feature does not compile in a release build, and
+  `scripts/ortresd-fake-openai.test.ts` keeps it out of the builds that are shipped.
+- Node has no such setting: `fake-openai-reroute.mjs` is loaded before the server and sends its
+  OpenAI requests to the fake one. It refuses any other machine and a home that is not temporary.
+
+A killed server leaves the lock of the connection, which the next one takes over after two minutes.
+The scenario makes the lock that old instead of waiting.
+
 ## Architecture
 
 - `run.mjs` parses flags, starts each backend sequentially, runs the flows, normalizes outputs,
@@ -65,4 +91,5 @@ traces; `--keep` keeps the temporary data directories.
   both servers.
 
 The suite uses only Node built-ins and runs on Linux, macOS, and Windows. CI runs it on the Linux
-job of `.github/workflows/rust-workspace.yml` after the release `ortresd` build.
+job of `.github/workflows/rust-workspace.yml` after the release `ortresd` build, and `chatgpt.mjs`
+after the tests of ortresd, with the binary they built.

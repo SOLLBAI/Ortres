@@ -47,6 +47,7 @@ jobs:
         check: ${{ fromJSON(inputs.os == 'windows-latest' && '["test"]' || '["lint", "test"]') }}
     env:
       PACKAGE: ${{ inputs.package }}
+      FEATURES: ${{ inputs.scenarios && matrix.check == 'test' && (inputs.package == '' || contains(format(' {0} ', inputs.package), ' ortresd ')) && '--features=ortresd/fake-openai' || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -92,7 +93,8 @@ jobs:
       - name: Build unit tests
         if: ${{ matrix.check == 'test' && inputs.package == '' }}
         working-directory: rust
-        run: cargo test --locked --workspace --exclude ortres-types --bins --no-run
+        shell: bash
+        run: cargo test --locked --workspace --exclude ortres-types $FEATURES --bins --no-run
 
       - name: Test
         if: ${{ !cancelled() && matrix.check == 'test' }}
@@ -104,15 +106,17 @@ jobs:
         run: |
           if [ -n "$PACKAGE" ]; then
             read -ra names <<< "$PACKAGE"
-            cargo test --locked "${names[@]/#/-p=}" --no-fail-fast
+            cargo test --locked "${names[@]/#/-p=}" $FEATURES --no-fail-fast
           else
-            cargo test --locked --workspace --exclude ortres-types --no-fail-fast
+            cargo test --locked --workspace --exclude ortres-types $FEATURES --no-fail-fast
           fi
 
+      # The tests of ortresd leave this binary behind. Without their development dependencies Cargo
+      # would build most of it again, for five minutes on Windows.
       - name: Build ortresd
-        if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios }}
+        if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios && env.FEATURES == '' }}
         working-directory: rust
-        run: cargo build --locked -p ortresd
+        run: cargo build --locked -p ortresd --features ortresd/fake-openai
 
       - name: Setup Vite+
         if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios }}
@@ -123,9 +127,20 @@ jobs:
       - name: Scenario suite
         if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios }}
         shell: bash
+        env:
+          ORTRESD: rust/target/debug/ortresd${{ runner.os == 'Windows' && '.exe' || '' }}
         run: |
           status=0
-          for backend in both t3; do
-            node rust/tools/scenarios/run.mjs --backend "$backend" --ortresd rust/target/debug/ortresd || status=1
+          for backend in both t3 desktop; do
+            node rust/tools/scenarios/run.mjs --backend "$backend" --ortresd "$ORTRESD" || status=1
           done
           exit "$status"
+
+      - name: ChatGPT sign-in (Node and ortresd on one home)
+        if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios }}
+        shell: bash
+        env:
+          ORTRESD: rust/target/debug/ortresd${{ runner.os == 'Windows' && '.exe' || '' }}
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+        run: node rust/tools/scenarios/chatgpt.mjs --ortresd "$ORTRESD"
