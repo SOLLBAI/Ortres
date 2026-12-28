@@ -140,7 +140,7 @@ function WindowHarness({
 }
 
 /** Tools and skills, and Advanced, start folded; open the one a test uses. */
-async function openGroup(title: "Tools and skills" | "Advanced") {
+async function openGroup(title: "Tools and skills" | "Advanced" | "Model and access") {
   await userEvent.click(page.getByText(title, { exact: true }));
 }
 
@@ -167,7 +167,9 @@ it("switches tabs from the rail", async () => {
   await expect.element(page.getByText("No tasks yet.")).toBeVisible();
 
   await userEvent.click(page.getByRole("button", { name: "Instructions" }));
-  await expect.element(page.getByRole("textbox", { name: "System instructions" })).toBeVisible();
+  await expect
+    .element(page.getByRole("textbox", { name: "Instructions", exact: true }))
+    .toBeVisible();
 });
 
 it("closes without saving when nothing changed", async () => {
@@ -184,7 +186,7 @@ it("saves edited instructions from the footer", async () => {
   const onUpdate = vi.fn();
   await using _screen = await render(window_({}, onUpdate, "context"));
 
-  const instructions = page.getByRole("textbox", { name: "System instructions" });
+  const instructions = page.getByRole("textbox", { name: "Instructions", exact: true });
   await userEvent.fill(instructions, "Ship the API.");
   await userEvent.click(page.getByRole("button", { name: "Save" }));
 
@@ -215,6 +217,7 @@ it("keeps every settings field inside the window, with a long model id", async (
   expect(scroller).not.toBeNull();
   expect(scroller!.scrollWidth).toBeLessThanOrEqual(scroller!.clientWidth);
 
+  await openGroup("Model and access");
   // The long model id truncates in the trigger instead of stretching the window.
   const trigger = page.getByRole("combobox", { name: "Model" });
   await expect.element(trigger).toBeVisible();
@@ -392,4 +395,12 @@ it("scrolls the settings body inside the window", async () => {
 it("opens on Settings when no tab of its own is chosen", async () => {
   await using _screen = await render(window_({}, vi.fn(), "chat" as never));
   await expect.element(page.getByRole("textbox", { name: "Name" })).toBeVisible();
+});
+
+it("says on a folded group that it holds a changed or invalid value", async () => {
+  await page.viewport(1280, 900);
+  await using _screen = await render(window_({ worktree: "/tmp/w", model: "gone-model" }));
+
+  await expect.element(page.getByText("Needs attention", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Changed", { exact: true })).toBeVisible();
 });

@@ -14,6 +14,8 @@ const DEFAULT_VIEWPORT: WorkspaceViewport = { x: 0, y: 0, zoom: 1 };
 
 export const executionModeOptions = ["manual", "supervised", "autonomous"] as const;
 
+export const DEFAULT_DELEGATION_DEPTH = 2;
+
 export const roleTemplates: ReadonlyArray<{
   readonly role: string;
   readonly specialization: string;
@@ -159,7 +161,7 @@ export function createAgent(input: {
     ...(input.followsTeamAccess === undefined
       ? {}
       : { followsTeamAccess: input.followsTeamAccess }),
-    maxDelegationDepth: input.maxDelegationDepth ?? 2,
+    maxDelegationDepth: input.maxDelegationDepth ?? DEFAULT_DELEGATION_DEPTH,
     parentId: input.parentId ?? null,
     groupId: input.groupId ?? null,
     worktree: input.worktree ?? "",

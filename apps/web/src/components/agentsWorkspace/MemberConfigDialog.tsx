@@ -31,6 +31,7 @@ import type { ProviderOption } from "./agentForm";
 import { AccessLevelPicker } from "./AccessLevelPicker";
 import { AvatarPicker } from "./AvatarPicker";
 import { ModelPicker } from "./ModelPicker";
+import { SettingsGroup } from "./SettingsGroup";
 import type { TeamMemberEntry, TeamMemberSettings } from "./teamDraft";
 import { ROLE_COLORS, type WorkspaceAgent } from "./types";
 
@@ -81,8 +82,8 @@ function listWith(values: ReadonlyArray<string> | undefined, value: string, chec
 }
 
 /**
- * Edits one member before the team is created: avatar, role, description, model, skills, MCP
- * servers and tools, and instructions. The values are applied to the agent copied into the team.
+ * Edits one member before the team is created. Who it is stays open; the model, behaviour and
+ * tools are folded. The values are applied to the agent copied into the team.
  */
 export function MemberConfigDialog({
   open,
@@ -203,6 +204,16 @@ function MemberConfigDialogContent({
   const toggleIntegration = (id: string, checked: boolean) =>
     update({ integrations: listWith(values.integrations, id, checked) });
 
+  const toolCount =
+    (values.skills?.length ?? 0) +
+    (values.mcpServers?.length ?? 0) +
+    (values.integrations?.length ?? 0);
+  const unavailable =
+    orphanToolEntries.length > 0 ||
+    [skillEntries, mcpServerEntries, integrationEntries].some((entries) =>
+      entries.some((capability) => capability.unavailable),
+    );
+
   const apply = () => {
     onSave(values);
     onOpenChange(false);
@@ -278,21 +289,8 @@ function MemberConfigDialogContent({
                 onValueChange={(role) => update({ role })}
               />
               <span className="text-3xs leading-relaxed text-muted-foreground">
-                <T>
-                  Shown under the name and given to the agent as "You are @Name, Backend developer".
-                  The team position (Manager / Member) is set in the team, not here.
-                </T>
+                <T>Shown under the name.</T>
               </span>
-            </label>
-            <label className="grid gap-1 sm:col-span-2">
-              <span className={LABEL_CLASS}>
-                <T>Specialization</T>
-              </span>
-              <Input
-                size="sm"
-                value={values.specialization ?? ""}
-                onValueChange={(specialization) => update({ specialization })}
-              />
             </label>
             <label className="grid gap-1 sm:col-span-2">
               <span className={LABEL_CLASS}>
@@ -306,163 +304,226 @@ function MemberConfigDialogContent({
               />
             </label>
 
-            <label className="grid gap-1">
-              <span className={LABEL_CLASS}>
-                <T>Harness</T>
-              </span>
-              <Select
-                value={values.providerInstanceId ?? ""}
-                onValueChange={(value) => {
-                  if (value === null) return;
-                  const option = providerOptions.find((candidate) => candidate.id === value);
-                  update({
-                    providerInstanceId: value,
-                    providerLabel: option?.label ?? values.providerLabel,
-                    model: option?.models[0]?.slug ?? values.model,
-                    harness: option?.label ?? values.harness,
-                  });
-                }}
-              >
-                <SelectTrigger size="sm">
-                  <SelectValue>{provider?.label ?? gt("No harness")}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {providerOptions.map((option) => (
-                    <SelectItem key={option.id} value={option.id}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            </label>
-            <label className="grid gap-1">
-              <span className={LABEL_CLASS}>
-                <T>Model</T>
-              </span>
-              <ModelPicker
-                models={provider?.models ?? []}
-                value={values.model ?? ""}
-                onChange={(model) => update({ model })}
-              />
-            </label>
-            <div className="grid gap-1">
-              <span className={LABEL_CLASS}>
-                <T>Access</T>
-              </span>
-              <AccessLevelPicker
-                agent={{
-                  executionMode: values.executionMode ?? "supervised",
-                  ...(values.followsTeamAccess === undefined
-                    ? {}
-                    : { followsTeamAccess: values.followsTeamAccess }),
-                }}
-                group={
-                  teamDefaultExecutionMode === undefined
-                    ? null
-                    : { defaultExecutionMode: teamDefaultExecutionMode }
+            <div className="sm:col-span-2">
+              <SettingsGroup
+                title={gt("Model and access")}
+                hint={gt("Which AI it uses and what it may do.")}
+                status={
+                  provider === undefined ||
+                  !provider.models.some((model) => model.slug === values.model)
+                    ? { label: gt("Needs attention"), invalid: true }
+                    : values.followsTeamAccess === false
+                      ? { label: gt("Changed") }
+                      : undefined
                 }
-                environmentId={environmentId}
-                onChange={(patch) => update(patch)}
-              />
-              <span className="text-3xs leading-relaxed text-muted-foreground">
-                <T>How much this member may do on its own. Applies on its next turn.</T>
-              </span>
+                collapsible
+              >
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label className="grid gap-1">
+                    <span className={LABEL_CLASS}>
+                      <T>Provider</T>
+                    </span>
+                    <Select
+                      value={values.providerInstanceId ?? ""}
+                      onValueChange={(value) => {
+                        if (value === null) return;
+                        const option = providerOptions.find((candidate) => candidate.id === value);
+                        update({
+                          providerInstanceId: value,
+                          providerLabel: option?.label ?? values.providerLabel,
+                          model: option?.models[0]?.slug ?? values.model,
+                          harness: option?.label ?? values.harness,
+                        });
+                      }}
+                    >
+                      <SelectTrigger size="sm">
+                        <SelectValue>{provider?.label ?? gt("No provider")}</SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        {providerOptions.map((option) => (
+                          <SelectItem key={option.id} value={option.id}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  </label>
+                  <label className="grid gap-1">
+                    <span className={LABEL_CLASS}>
+                      <T>Model</T>
+                    </span>
+                    <ModelPicker
+                      models={provider?.models ?? []}
+                      value={values.model ?? ""}
+                      onChange={(model) => update({ model })}
+                    />
+                  </label>
+                  <div className="grid gap-1">
+                    <span className={LABEL_CLASS}>
+                      <T>Access</T>
+                    </span>
+                    <AccessLevelPicker
+                      agent={{
+                        executionMode: values.executionMode ?? "supervised",
+                        ...(values.followsTeamAccess === undefined
+                          ? {}
+                          : { followsTeamAccess: values.followsTeamAccess }),
+                      }}
+                      group={
+                        teamDefaultExecutionMode === undefined
+                          ? null
+                          : { defaultExecutionMode: teamDefaultExecutionMode }
+                      }
+                      environmentId={environmentId}
+                      onChange={(patch) => update(patch)}
+                    />
+                    <span className="text-3xs leading-relaxed text-muted-foreground">
+                      <T>What it may do without asking you.</T>
+                    </span>
+                  </div>
+                </div>
+              </SettingsGroup>
             </div>
+            <div className="sm:col-span-2">
+              <SettingsGroup
+                title={gt("Behaviour")}
+                hint={gt("How it does its work.")}
+                status={
+                  values.instructions?.trim() || values.specialization?.trim()
+                    ? { label: gt("Filled in") }
+                    : undefined
+                }
+                collapsible
+              >
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label className="grid gap-1 sm:col-span-2">
+                    <span className={LABEL_CLASS}>
+                      <T>Instructions</T>
+                    </span>
+                    <Textarea
+                      value={values.instructions ?? ""}
+                      placeholder={gt("How this member should do its work.")}
+                      onChange={(event) => update({ instructions: event.currentTarget.value })}
+                      rows={3}
+                    />
+                  </label>
 
-            <label className="grid gap-1 sm:col-span-2">
-              <span className={LABEL_CLASS}>
-                <T>Instructions</T>
-              </span>
-              <Textarea
-                value={values.instructions ?? ""}
-                placeholder={gt("How this member should do its work.")}
-                onChange={(event) => update({ instructions: event.currentTarget.value })}
-                rows={3}
-              />
-            </label>
+                  <label className="grid gap-1 sm:col-span-2">
+                    <span className={LABEL_CLASS}>
+                      <T>Best at</T>
+                    </span>
+                    <Input
+                      size="sm"
+                      value={values.specialization ?? ""}
+                      onValueChange={(specialization) => update({ specialization })}
+                    />
+                  </label>
+                </div>
+              </SettingsGroup>
+            </div>
+            <div className="sm:col-span-2">
+              <SettingsGroup
+                title={gt("Tools and skills")}
+                hint={gt("Extra things this agent can use.")}
+                status={
+                  unavailable
+                    ? { label: gt("Needs attention"), invalid: true }
+                    : toolCount > 0
+                      ? { label: gt("{count} selected", { count: toolCount }) }
+                      : undefined
+                }
+                collapsible
+              >
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <CapabilityList
+                    title={gt("Skills")}
+                    empty={gt("No installed skills")}
+                    items={skillEntries.map((entry) => ({
+                      ...entry,
+                      onChange: (checked) => toggleSkill(entry.id, checked),
+                    }))}
+                  />
+                  <CapabilityList
+                    title={gt("Integrations")}
+                    empty={gt("No installed integrations")}
+                    items={integrationEntries.map((entry) => ({
+                      ...entry,
+                      onChange: (checked) => toggleIntegration(entry.id, checked),
+                    }))}
+                  />
 
-            <CapabilityList
-              title={gt("Skills")}
-              empty={gt("No installed skills")}
-              items={skillEntries.map((entry) => ({
-                ...entry,
-                onChange: (checked) => toggleSkill(entry.id, checked),
-              }))}
-            />
-            <CapabilityList
-              title={gt("Integrations")}
-              empty={gt("No installed integrations")}
-              items={integrationEntries.map((entry) => ({
-                ...entry,
-                onChange: (checked) => toggleIntegration(entry.id, checked),
-              }))}
-            />
-
-            <div className="grid gap-2 sm:col-span-2">
-              <span className={LABEL_CLASS}>
-                <T>MCP servers and tools</T>
-              </span>
-              {mcpServerEntries.length === 0 && orphanToolEntries.length === 0 ? (
-                <p className="text-2xs text-muted-foreground">
-                  <T>No installed MCP servers</T>
-                </p>
-              ) : (
-                <>
-                  {mcpServerEntries.map((entry) => {
-                    const item = installedMcpServers.find((candidate) => candidate.id === entry.id);
-                    const toolEntries =
-                      item === undefined
-                        ? []
-                        : capabilityEntries(
-                            enabledMcpTools(item).map((tool) => ({
-                              id: mcpToolKey(item.id, tool.name),
-                              label: tool.name,
-                            })),
-                            (values.mcpTools ?? []).filter((key) => isToolOfServer(key, item.id)),
+                  <div className="grid gap-2 sm:col-span-2">
+                    <span className={LABEL_CLASS}>
+                      <T>MCP servers and tools</T>
+                    </span>
+                    {mcpServerEntries.length === 0 && orphanToolEntries.length === 0 ? (
+                      <p className="text-2xs text-muted-foreground">
+                        <T>No installed MCP servers</T>
+                      </p>
+                    ) : (
+                      <>
+                        {mcpServerEntries.map((entry) => {
+                          const item = installedMcpServers.find(
+                            (candidate) => candidate.id === entry.id,
                           );
-                    return (
-                      <div key={entry.id} className="rounded-lg border border-border/60 p-2">
-                        <CapabilityRow
-                          entry={entry}
-                          onChange={(checked) =>
+                          const toolEntries =
                             item === undefined
-                              ? toggleMcpServerId(entry.id, checked)
-                              : toggleMcp(item, checked)
-                          }
-                        />
-                        {entry.checked && !entry.unavailable
-                          ? toolEntries.map((tool) => (
-                              <div key={tool.id} className="ms-5 mt-1">
-                                <CapabilityRow
-                                  compact
-                                  entry={tool}
-                                  onChange={(checked) => toggleMcpTool(tool.id, checked)}
-                                />
-                              </div>
-                            ))
-                          : null}
-                      </div>
-                    );
-                  })}
-                  {orphanToolEntries.length === 0 ? null : (
-                    <div className="pt-1">
-                      <span className={LABEL_CLASS}>
-                        <T>Unavailable tools</T>
-                      </span>
-                      {orphanToolEntries.map((entry) => (
-                        <CapabilityRow
-                          key={entry.id}
-                          entry={{
-                            ...entry,
-                            label: parseMcpToolKey(entry.id)?.toolName ?? entry.label,
-                          }}
-                          onChange={(checked) => toggleMcpTool(entry.id, checked)}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
+                              ? []
+                              : capabilityEntries(
+                                  enabledMcpTools(item).map((tool) => ({
+                                    id: mcpToolKey(item.id, tool.name),
+                                    label: tool.name,
+                                  })),
+                                  (values.mcpTools ?? []).filter((key) =>
+                                    isToolOfServer(key, item.id),
+                                  ),
+                                );
+                          return (
+                            <div key={entry.id} className="rounded-lg border border-border/60 p-2">
+                              <CapabilityRow
+                                entry={entry}
+                                onChange={(checked) =>
+                                  item === undefined
+                                    ? toggleMcpServerId(entry.id, checked)
+                                    : toggleMcp(item, checked)
+                                }
+                              />
+                              {entry.checked && !entry.unavailable
+                                ? toolEntries.map((tool) => (
+                                    <div key={tool.id} className="ms-5 mt-1">
+                                      <CapabilityRow
+                                        compact
+                                        entry={tool}
+                                        onChange={(checked) => toggleMcpTool(tool.id, checked)}
+                                      />
+                                    </div>
+                                  ))
+                                : null}
+                            </div>
+                          );
+                        })}
+                        {orphanToolEntries.length === 0 ? null : (
+                          <div className="pt-1">
+                            <span className={LABEL_CLASS}>
+                              <T>Unavailable tools</T>
+                            </span>
+                            {orphanToolEntries.map((entry) => (
+                              <CapabilityRow
+                                key={entry.id}
+                                entry={{
+                                  ...entry,
+                                  label: parseMcpToolKey(entry.id)?.toolName ?? entry.label,
+                                }}
+                                onChange={(checked) => toggleMcpTool(entry.id, checked)}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              </SettingsGroup>
             </div>
           </div>
         </DialogPanel>

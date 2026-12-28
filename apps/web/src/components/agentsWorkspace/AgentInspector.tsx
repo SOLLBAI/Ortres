@@ -29,7 +29,7 @@ import { ModelPicker } from "./ModelPicker";
 import { MultiSelectPicker, type MultiSelectOption } from "./MultiSelectPicker";
 import type { InspectorTab } from "./useAgentsWorkspace";
 import { providerSwitchPatch, type ProviderOption } from "./agentForm";
-import { roleTemplates } from "./workspaceData";
+import { DEFAULT_DELEGATION_DEPTH, roleTemplates } from "./workspaceData";
 
 export interface AgentInspectorBodyProps {
   agent: WorkspaceAgent;
@@ -196,12 +196,29 @@ export function AgentInspectorBody(props: AgentInspectorBodyProps) {
       ?.installation?.tools?.filter((tool) => tool.enabled)
       .map((tool) => mcpToolKey(serverId, tool.name)) ?? [];
 
+  const toolCount =
+    agent.tools.length +
+    agent.skills.length +
+    (agent.mcpServers?.length ?? 0) +
+    (agent.integrations?.length ?? 0);
+  // While the catalog loads, everything looks unavailable.
+  const toolsNeedAttention =
+    props.marketplaceError != null ||
+    (props.marketplaceLoading !== true &&
+      [skillOptions, mcpServerOptions, mcpToolOptions, integrationOptions].some((options) =>
+        options.some((option) => option.unavailable),
+      ));
+  const advancedChanged =
+    agent.worktree !== "" ||
+    agent.maxDelegationDepth !== DEFAULT_DELEGATION_DEPTH ||
+    (agent.harness !== agent.providerLabel && agent.harness !== provider?.label);
+
   // Beside the create form's frame the content gets its width, so it is one column.
   return (
     <div className="mx-auto grid w-full max-w-2xl min-w-0 gap-4">
       {activeTab === "context" ? (
         <div className="grid min-w-0 gap-3">
-          <Field label={gt("System instructions")}>
+          <Field label={gt("Instructions")}>
             <Textarea
               size="compact"
               className="min-h-40"
@@ -209,7 +226,7 @@ export function AgentInspectorBody(props: AgentInspectorBodyProps) {
               onChange={(event) => props.onInstructionsChange(event.target.value)}
             />
           </Field>
-          <Field label={gt("Specialization")}>
+          <Field label={gt("Best at")}>
             <Input
               size="compact"
               value={agent.specialization}
@@ -233,7 +250,7 @@ export function AgentInspectorBody(props: AgentInspectorBodyProps) {
               >
                 <div className="flex items-center justify-between gap-2 text-2xs">
                   <span className="truncate text-muted-foreground">{task.title}</span>
-                  <span className="shrink-0 text-4xs uppercase tracking-wider text-muted-foreground">
+                  <span className="shrink-0 text-4xs text-muted-foreground">
                     {messages(TASK_STATUS_LABELS[task.status])}
                   </span>
                 </div>
@@ -262,10 +279,7 @@ export function AgentInspectorBody(props: AgentInspectorBodyProps) {
                 onValueChange={(value) => props.onUpdate({ name: value })}
               />
             </Field>
-            <Field
-              label={gt("Job title (optional)")}
-              hint={gt("Shown under the name. Manager or member is set in the team.")}
-            >
+            <Field label={gt("Job title (optional)")} hint={gt("Shown under the name.")}>
               <Input
                 size="compact"
                 value={agent.role}
@@ -292,7 +306,15 @@ export function AgentInspectorBody(props: AgentInspectorBodyProps) {
 
           <SettingsGroup
             title={gt("Model and access")}
-            hint={gt("Which AI runs this agent and what it may do on its own.")}
+            hint={gt("Which AI it uses and what it may do.")}
+            status={
+              provider === undefined || !provider.models.some((model) => model.slug === agent.model)
+                ? { label: gt("Needs attention"), invalid: true }
+                : agent.effort || (props.group != null && agent.followsTeamAccess !== true)
+                  ? { label: gt("Changed") }
+                  : undefined
+            }
+            collapsible
           >
             <Field label={gt("Provider")}>
               <Select
@@ -351,7 +373,7 @@ export function AgentInspectorBody(props: AgentInspectorBodyProps) {
             {props.environmentId === undefined ? null : (
               <CaptionField
                 label={gt("Access mode")}
-                hint={gt("What the agent may do without asking you first.")}
+                hint={gt("What it may do without asking you.")}
               >
                 <AccessLevelPicker
                   agent={agent}
@@ -366,7 +388,14 @@ export function AgentInspectorBody(props: AgentInspectorBodyProps) {
 
           <SettingsGroup
             title={gt("Tools and skills")}
-            hint={gt("Extra tools, skills and MCP servers this agent may use.")}
+            hint={gt("Extra things this agent can use.")}
+            status={
+              toolsNeedAttention
+                ? { label: gt("Needs attention"), invalid: true }
+                : toolCount > 0
+                  ? { label: gt("{count} selected", { count: toolCount }) }
+                  : undefined
+            }
             collapsible
           >
             <CaptionField label={gt("Tools")}>
@@ -457,6 +486,7 @@ export function AgentInspectorBody(props: AgentInspectorBodyProps) {
           <SettingsGroup
             title={gt("Advanced")}
             hint={gt("Most agents never need these.")}
+            status={advancedChanged ? { label: gt("Changed") } : undefined}
             collapsible
           >
             <Field
