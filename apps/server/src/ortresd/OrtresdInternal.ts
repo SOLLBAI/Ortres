@@ -465,6 +465,8 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
       Schema.Struct({ owner: Schema.Literal("ortresd"), backup: Schema.String }),
     ]),
   }),
+  // Confirms the answer above: only then does ortresd write.
+  Rpc.make("internal.orchestration.begin", { success: Schema.Null }),
   Rpc.make("internal.orchestration.scheduleEffectWork", {
     success: Schema.Struct({ id: Schema.Int }),
     stream: true,

@@ -92,6 +92,15 @@ one owner when a process dies
 - ortresd writes only after Node confirmed the answer, and a Node that lost the answer ends instead
   of guessing.
 
+An Ortres release from before this lock does not look at it. Started on the same home after Node
+ended and before its ortresd did, it runs beside that ortresd. ortresd gives its agents, engines and
+terminals 10 seconds to stop, so the gap is normally that long at most, but nothing ends an ortresd
+that hangs or is suspended. SQLite keeps the file itself intact. The older release, though, takes the
+runs still in progress for interrupted and may continue them while ortresd's agents still work in
+the same folders, an effect may run twice, and the history can mix what both wrote. It takes an older
+release, the switch and a restart within the gap, such as a downgrade; waiting until no `ortresd`
+process is left avoids it.
+
 Before ortresd takes over it copies the database to `orchestration-backups` beside it. Without a
 checked copy it refuses, and Node goes on. To go back, stop Ortres, unset the variable, move the
 database and its `-wal` and `-shm` files away, and put the copy in its place; what was done since the

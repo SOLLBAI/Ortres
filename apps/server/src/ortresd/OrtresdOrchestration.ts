@@ -1,12 +1,15 @@
+import { ServerSettings } from "@ortres/contracts";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import { BUILD_MIGRATION_HEAD } from "../persistence/databaseMigrationHead.ts";
+import * as Settings from "../serverSettings.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 
 /** Runs the threads in ortresd. Off unless the variable is set. */
@@ -70,6 +73,27 @@ const askOrtresd = Effect.gen(function* () {
   if (answer.owner === "node") return yield* keepThreadsHere(answer.reason);
   // Never with this ortresd (takeover_rpc.rs): this server cannot run without an orchestrator yet.
   return yield* Effect.die("ortresd took over the threads, which this server cannot leave to it");
+});
+
+const encodeSettings = Schema.encodeEffect(ServerSettings);
+
+/** What ortresd's orchestrator asks of this server while it runs the threads. */
+export const makeHandlers = Effect.gen(function* () {
+  const settings = yield* Settings.ServerSettingsService;
+  return {
+    // Its orchestrator reads most of the settings, but no secret (node_settings.rs).
+    orchestrationSettings: () =>
+      settings.getSettings.pipe(
+        Effect.map((current) =>
+          Settings.redactServerSettingsForClient(current, {
+            secretReferences: true,
+            httpUsageLimitSources: true,
+          }),
+        ),
+        Effect.flatMap(encodeSettings),
+        Effect.orDie,
+      ),
+  };
 });
 
 /** Settles who owns the threads. What uses the database must build after it. */

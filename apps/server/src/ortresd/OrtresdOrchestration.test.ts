@@ -1,6 +1,7 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { InferenceServerId } from "@ortres/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -14,6 +15,7 @@ import { RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as ServerConfig from "../config.ts";
 import { BUILD_MIGRATION_HEAD } from "../persistence/databaseMigrationHead.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
 import * as OrtresdOrchestration from "./OrtresdOrchestration.ts";
@@ -163,5 +165,29 @@ describe("ORTRES_RUST_ORCHESTRATOR", () => {
         started.before.filter((name) => !name.endsWith("current.json")),
       );
     }).pipe(Effect.scoped),
+  );
+});
+
+describe("orchestrationSettings", () => {
+  it.effect("gives ortresd the settings without a saved secret", () =>
+    Effect.gen(function* () {
+      const { orchestrationSettings } = yield* OrtresdOrchestration.makeHandlers;
+      const answer = JSON.stringify(yield* orchestrationSettings());
+      assert.include(answer, "http://localhost:1234/v1");
+      assert.include(answer, '"promptSuggestionsEnabled"');
+      assert.notInclude(answer, "saved-key");
+    }).pipe(
+      Effect.provide(
+        ServerSettings.layerTest({
+          inferenceServers: {
+            [InferenceServerId.make("local")]: {
+              enabled: true,
+              baseUrl: "http://localhost:1234/v1",
+              apiKey: "saved-key",
+            },
+          },
+        }),
+      ),
+    ),
   );
 });
