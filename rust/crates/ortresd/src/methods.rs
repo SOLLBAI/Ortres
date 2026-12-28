@@ -10,6 +10,7 @@ use crate::git_prepare_pull_request_thread::{
     PreparePullRequestServices, PreparePullRequestThreadInput, prepare_pull_request_thread,
 };
 use crate::git_resolve_pull_request::{ResolvePullRequestInput, resolve_pull_request};
+use crate::inference::inference_host::rpc as inference_host;
 use crate::inference::latest_for_thread;
 use crate::layout_command_approval_writes::{ApproveLayoutCommandsInput, approve_layout_commands};
 use crate::list_entries;
@@ -440,6 +441,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     ) => payload.is_some_and(|payload| {
                         crate::inference::local_engine_manager::rpc::is_valid_input(tag, payload)
                     }),
+                    Some(tag @ (inference_host::REFRESH | inference_host::CHECK_IMAGES)) => {
+                        payload.is_some_and(|payload| inference_host::is_valid_input(tag, payload))
+                    }
                     Some(tag) if preview_sessions::handles(tag) => payload
                         .is_some_and(|payload| preview_sessions::is_valid_input(tag, payload)),
                     Some(preview_ports::STOP_LOCAL_SERVER) => {
@@ -3065,6 +3069,17 @@ fn with_environment_tools(
             .boxed()
         });
     }
+    for (tag, scope) in inference_host::UNARY {
+        let scopes = scopes.clone();
+        router = router.unary(tag, move |payload, _| {
+            let scopes = scopes.clone();
+            async move {
+                require_scope(&scopes, scope)?;
+                inference_host::answer_here(tag, &payload).await
+            }
+            .boxed()
+        });
+    }
     let marketplace = state.marketplace_manager.clone();
     for tag in crate::marketplace::manager::rpc::UNARY {
         let (scopes, marketplace) = (scopes.clone(), marketplace.clone());
@@ -3551,6 +3566,40 @@ mod tests {
         }
         let logs = json!({ "kind": "ollama", "limit": -1 });
         assert!(!is_local(&request("localEngines.getLogs", logs), &session));
+    }
+
+    #[test]
+    fn answers_every_model_server_request_node_would_and_never_hands_one_back() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |tag: &str, payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+        let taken = [
+            (inference_host::REFRESH, json!({})),
+            (inference_host::REFRESH, json!({ "id": " gpu " })),
+            (
+                inference_host::CHECK_IMAGES,
+                json!({ "serverId": "gpu", "model": "m" }),
+            ),
+        ];
+        for (tag, payload) in taken {
+            assert!(is_local(&request(tag, payload), &session), "{tag}");
+            assert!(!may_hand_back(tag), "{tag}");
+        }
+        let refused = [
+            (inference_host::REFRESH, json!([])),
+            (inference_host::REFRESH, json!({ "id": null })),
+            (inference_host::REFRESH, json!({ "id": "1gpu" })),
+            (inference_host::CHECK_IMAGES, json!({ "serverId": "gpu" })),
+            (
+                inference_host::CHECK_IMAGES,
+                json!({ "serverId": "gpu", "model": " " }),
+            ),
+        ];
+        for (tag, payload) in refused {
+            assert!(!is_local(&request(tag, payload), &session), "{tag}");
+        }
+        for (tag, scope) in inference_host::UNARY {
+            assert_eq!(crate::rpc_scopes::required_scope(tag), Some(scope), "{tag}");
+        }
     }
 
     #[test]

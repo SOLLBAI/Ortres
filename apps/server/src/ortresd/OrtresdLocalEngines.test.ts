@@ -14,7 +14,6 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import { RpcTest } from "effect/rpc";
 
-import * as InferenceServerRegistry from "../inference/InferenceServerRegistry.ts";
 import * as LocalEngineManager from "../inference/LocalEngineManager.ts";
 import * as Settings from "../serverSettings.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
@@ -40,44 +39,23 @@ const makeServices = (settingsFail = false) => {
     inferenceServers: { [mine]: server },
   };
   const patches: ServerSettingsPatch[] = [];
-  const refreshed: Array<InferenceServerId | undefined> = [];
-  const layer = OrtresdLocalEngines.layerRegister.pipe(
-    Layer.provideMerge(OrtresdLocalEngines.layer),
-    Layer.provide(
-      Layer.mock(Settings.ServerSettingsService)({
-        getSettings: settingsFail
-          ? Effect.fail(
-              new ServerSettingsError({ settingsPath: "settings.json", operation: "read-file" }),
-            )
-          : Effect.succeed(settings),
-        updateSettings: (patch) =>
-          Effect.sync(() => {
-            patches.push(patch);
-            return settings;
-          }),
-      }),
-    ),
-    Layer.provide(
-      Layer.mock(InferenceServerRegistry.InferenceServerRegistry)({
-        refresh: (id) =>
-          Effect.sync(() => {
-            refreshed.push(id);
-            return [];
-          }),
-      }),
-    ),
-    Layer.provideMerge(environment),
+  const layer = Layer.merge(
+    Layer.mock(Settings.ServerSettingsService)({
+      getSettings: settingsFail
+        ? Effect.fail(
+            new ServerSettingsError({ settingsPath: "settings.json", operation: "read-file" }),
+          )
+        : Effect.succeed(settings),
+      updateSettings: (patch) =>
+        Effect.sync(() => {
+          patches.push(patch);
+          return settings;
+        }),
+    }),
+    environment,
   );
-  return { layer, patches, refreshed };
+  return { layer, patches };
 };
-
-it.effect("dies until the registry is there, so ortresd sees no servers", () =>
-  Effect.gen(function* () {
-    const handlers = yield* OrtresdLocalEngines.makeHandlers;
-    const answer = yield* Effect.exit(handlers.localEngineSettings({ op: "get" }));
-    assert.isTrue(Exit.isFailure(answer));
-  }).pipe(Effect.provide(Layer.merge(OrtresdLocalEngines.layer, environment))),
-);
 
 it.effect("gives ortresd the repaired PATH and the servers, never a key", () =>
   Effect.gen(function* () {
@@ -89,8 +67,8 @@ it.effect("gives ortresd the repaired PATH and the servers, never a key", () =>
   }).pipe(Effect.provide(makeServices().layer)),
 );
 
-it.effect("turns a server on with the rest of its settings, adds one, and probes one", () => {
-  const { layer, patches, refreshed } = makeServices();
+it.effect("turns a server on with the rest of its settings, and adds one", () => {
+  const { layer, patches } = makeServices();
   return Effect.gen(function* () {
     const { localEngineSettings } = yield* OrtresdLocalEngines.makeHandlers;
     assert.isNull(yield* localEngineSettings({ op: "enable", id: "mine" }));
@@ -106,8 +84,6 @@ it.effect("turns a server on with the rest of its settings, adds one, and probes
       { inferenceServers: { [mine]: { ...server, enabled: true } } },
       { inferenceServers: { [InferenceServerId.make("local-vllm")]: added } },
     ]);
-    assert.isNull(yield* localEngineSettings({ op: "refresh", id: "mine" }));
-    assert.deepStrictEqual(refreshed, [mine]);
   }).pipe(Effect.provide(layer));
 });
 

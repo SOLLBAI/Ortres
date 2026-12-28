@@ -1,5 +1,6 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 
 import {
@@ -842,6 +843,87 @@ export const flows = [
         }
       }
       subscription.interrupt();
+    },
+  },
+  {
+    name: "model-servers",
+    async run({ client, backend }, record) {
+      const port = await reservePort();
+      // Serves one model that refuses images.
+      const models = NodeHttp.createServer(async (request, response) => {
+        let body = "";
+        for await (const chunk of request) body += chunk;
+        const answer = (status, value) => {
+          response.writeHead(status, { "content-type": "application/json" });
+          response.end(JSON.stringify(value));
+        };
+        if (request.headers.authorization !== "Bearer fake-scenario") return answer(401, {});
+        if (request.url === "/v1/models") {
+          return answer(200, { data: [{ id: "scenario", owned_by: "vllm" }] });
+        }
+        if (request.url !== "/v1/chat/completions" || !body.includes("messages")) {
+          return answer(request.url === "/v1/chat/completions" ? 400 : 404, {});
+        }
+        if (body.includes("image_url")) return answer(400, { error: "no images" });
+        answer(200, { choices: [{ message: { content: "None." }, finish_reason: "stop" }] });
+      });
+      await new Promise((resolve) => models.listen(port, "127.0.0.1", resolve));
+      const withoutPort = (value) =>
+        JSON.parse(JSON.stringify(value).replaceAll(String(port), "<PORT>"));
+      let heard = () => {};
+      const published = new Promise((resolve) => {
+        heard = resolve;
+      });
+      const subscription = client.stream("subscribeServerConfig", {}, (event) => {
+        const servers = event.payload?.inferenceServers ?? [];
+        if (servers.some((server) => server.models[0]?.capabilities?.image)) heard(servers);
+      });
+      const call = async (method, payload) =>
+        unwrapExit(await client.request(method, payload), method);
+      try {
+        const server = {
+          displayName: "Scenario",
+          baseUrl: `http://127.0.0.1:${port}/v1`,
+          apiKey: "fake-scenario",
+          enabled: true,
+        };
+        await call("server.updateSettings", { patch: { inferenceServers: { scenario: server } } });
+        // Right after the change, which the answer must show already.
+        const probed = await call("server.refreshInferenceServers", { id: "scenario" });
+        record("server.refreshInferenceServers", withoutPort(probed));
+        if (probed.inferenceServers[0]?.status !== "ready") throw new Error("Expected it ready");
+        record(
+          "server.checkInferenceModelImages",
+          await call("server.checkInferenceModelImages", {
+            serverId: "scenario",
+            model: "scenario",
+          }),
+        );
+        const late = setTimeout(() => heard(null), 20_000);
+        const servers = await published;
+        clearTimeout(late);
+        if (servers === null) throw new Error("No subscriber heard of the check");
+        record("subscribeServerConfig.inferenceServers", withoutPort(servers));
+        await call("server.updateSettings", { patch: { inferenceServers: { scenario: null } } });
+        record(
+          "server.refreshInferenceServers.removed",
+          await call("server.refreshInferenceServers", {}),
+        );
+        if (backend.backend === "ortresd") {
+          const log = NodePath.join(backend.home, "userdata", "logs", "ortresd-rpc.ndjson");
+          const answered = NodeFS.readFileSync(log, "utf8")
+            .split("\n")
+            .filter((line) => /"m":"server\.(refreshInference|checkInference)/.test(line))
+            .map((line) => JSON.parse(line).o);
+          if (answered.length === 0 || answered.some((outcome) => outcome !== "answered")) {
+            throw new Error(`ortresd left model servers to Node: ${answered.join(", ")}`);
+          }
+        }
+      } finally {
+        subscription.interrupt();
+        models.close();
+        models.closeAllConnections();
+      }
     },
   },
   {

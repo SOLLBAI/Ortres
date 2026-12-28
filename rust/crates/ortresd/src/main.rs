@@ -1076,6 +1076,12 @@ async fn serve(
             },
         )
     });
+    inference::inference_host::INFERENCE.get_or_init(|| {
+        Arc::new(inference::inference_host::InferenceHost::production(
+            vcs.node().clone(),
+            prepared.background.clone(),
+        ))
+    });
     device::device_service::live::DEVICES.get_or_init(|| {
         Arc::new(device::device_service::live::Devices::production(
             vcs.node().clone(),

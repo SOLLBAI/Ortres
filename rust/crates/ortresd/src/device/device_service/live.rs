@@ -276,29 +276,13 @@ impl Devices {
         })
     }
 
-    /// Node's own resolver, whose cache only Node knows when to drop.
     fn secrets(&self) -> SecretResolver {
-        let driver: Arc<dyn SecretProviderDriver> = Arc::new(NodeSecrets {
-            node: Arc::clone(&self.node),
-            closing: self.closing.subscribe(),
-        });
-        let (settings, reads) = (Arc::clone(&self.settings), AtomicU64::new(0));
-        server_secret_resolver::make(vec![driver], move || {
-            // A provider that changes on every read is never answered from the cache here.
-            let read = reads.fetch_add(1, Ordering::Relaxed);
-            let settings = locked(&settings);
-            let providers = settings.value.get("secretProviders");
-            let providers = providers.and_then(Value::as_object).into_iter().flatten();
-            let provider = |(id, provider): (&String, &Value)| {
-                let provider = SecretProviderSettings {
-                    kind: NodeSecrets::KIND.to_owned(),
-                    label: text(provider, "label").unwrap_or_default().to_owned(),
-                    config: json!({ "provider": id, "read": read }),
-                };
-                (id.clone(), provider)
-            };
-            providers.map(provider).collect::<HashMap<_, _>>()
-        })
+        let settings = Arc::clone(&self.settings);
+        node_secrets(
+            Arc::clone(&self.node),
+            self.closing.subscribe(),
+            move || locked(&settings).value["secretProviders"].clone(),
+        )
     }
 
     /// The service, once it has started.
@@ -438,6 +422,32 @@ async fn ask(
             answer.unwrap_or(Err(NodeCallError::TimedOut))
         }
     }
+}
+
+/// Node's own resolver, whose cache only Node knows when to drop. `providers` are the
+/// `secretProviders` of the settings, of which only the labels are read.
+pub(crate) fn node_secrets(
+    node: Arc<NodeCalls>,
+    closing: watch::Receiver<bool>,
+    providers: impl Fn() -> Value + Send + Sync + 'static,
+) -> SecretResolver {
+    let driver: Arc<dyn SecretProviderDriver> = Arc::new(NodeSecrets { node, closing });
+    let reads = AtomicU64::new(0);
+    server_secret_resolver::make(vec![driver], move || {
+        // A provider that changes on every read is never answered from the cache here.
+        let read = reads.fetch_add(1, Ordering::Relaxed);
+        let providers = providers();
+        let providers = providers.as_object().into_iter().flatten();
+        let provider = |(id, provider): (&String, &Value)| {
+            let provider = SecretProviderSettings {
+                kind: NodeSecrets::KIND.to_owned(),
+                label: text(provider, "label").unwrap_or_default().to_owned(),
+                config: json!({ "provider": id, "read": read }),
+            };
+            (id.clone(), provider)
+        };
+        providers.map(provider).collect::<HashMap<_, _>>()
+    })
 }
 
 /// Reads references through Node.

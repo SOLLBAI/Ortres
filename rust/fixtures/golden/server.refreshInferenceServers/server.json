@@ -1,0 +1,55 @@
+{
+  "port": 18772,
+  "key": "fake-model-key",
+  "routes": {
+    "GET /v1/models": {
+      "status": 200,
+      "body": "{\"object\":\"list\",\"data\":[{\"id\":\"qwen3-vl\",\"object\":\"model\",\"owned_by\":\"vllm\",\"max_model_len\":32768},{\"id\":\"qwen3\",\"object\":\"model\",\"owned_by\":\"vllm\",\"max_model_len\":16384}]}"
+    },
+    "GET /metrics": {
+      "status": 200,
+      "body": "# TYPE vllm:num_requests_running gauge\nvllm:num_requests_running{model_name=\"qwen3\"} 2.0\nvllm:num_requests_waiting{model_name=\"qwen3\"} 1.0\n"
+    },
+    "POST /v1/responses": { "status": 422, "body": "{}" },
+    "GET /llama/v1/models": {
+      "status": 200,
+      "body": "{\"object\":\"list\",\"data\":[{\"id\":\"gemma\",\"object\":\"model\",\"owned_by\":\"llamacpp\",\"meta\":{\"n_ctx_train\":131072}}]}"
+    },
+    "GET /html/v1/models": { "status": 200, "body": "<html></html>" },
+    "GET /broken/v1/models": { "status": 500, "body": "" },
+    "GET /moved/v1/models": { "status": 302, "location": "/v1/models", "body": "" }
+  },
+  "settings": {
+    "projectSettingsFolded": true,
+    "inferenceServers": {
+      "gpu": {
+        "displayName": "GPU box",
+        "baseUrl": "http://127.0.0.1:18772/v1/",
+        "apiKey": "fake-model-key",
+        "enabled": true,
+        "thinkingLevels": ["low", "high"]
+      },
+      "llama": { "baseUrl": "http://127.0.0.1:18772/llama/v1", "enabled": true },
+      "off": { "displayName": "Off", "baseUrl": "http://127.0.0.1:18772/v1", "enabled": false },
+      "locked": { "displayName": "Locked", "baseUrl": "http://127.0.0.1:18772/v1", "enabled": true },
+      "gone": { "displayName": "Gone", "baseUrl": "http://127.0.0.1:18773/v1", "enabled": true },
+      "html": { "displayName": "Html", "baseUrl": "http://127.0.0.1:18772/html/v1", "enabled": true },
+      "broken": {
+        "displayName": "Broken",
+        "baseUrl": "http://127.0.0.1:18772/broken/v1",
+        "enabled": true
+      },
+      "moved": {
+        "displayName": "Moved",
+        "baseUrl": "http://127.0.0.1:18772/moved/v1",
+        "apiKey": "fake-model-key",
+        "enabled": true
+      },
+      "login": {
+        "displayName": "Login",
+        "baseUrl": "http://user:fake-password@127.0.0.1:18772/v1",
+        "enabled": true
+      }
+    }
+  }
+}
