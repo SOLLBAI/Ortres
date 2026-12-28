@@ -42,6 +42,7 @@ import * as OrtresdTerminals from "./OrtresdTerminals.ts";
 import * as OrtresdThreadCleanup from "./OrtresdThreadCleanup.ts";
 import * as OrtresdThreadCredentials from "./OrtresdThreadCredentials.ts";
 import * as OrtresdProviderInstances from "./OrtresdProviderInstances.ts";
+import * as OrtresdThreadAgents from "./OrtresdThreadAgents.ts";
 import * as OrtresdThreadTitles from "./OrtresdThreadTitles.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
@@ -460,6 +461,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
               OrtresdStorageCleanup.layer,
               OrtresdThreadCleanup.layer,
               OrtresdThreadCredentials.layer,
+              OrtresdThreadAgents.layer,
               OrtresdThreadTitles.layer,
               OrtresdProviderInstances.layer,
             ),

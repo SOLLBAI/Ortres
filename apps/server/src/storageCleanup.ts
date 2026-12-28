@@ -57,6 +57,7 @@ import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import { checkpointRefForScopeOrdinal } from "./orchestration-v2/CheckpointService.ts";
 import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
+import { ThreadsOwner } from "./orchestration-v2/ThreadsOwner.ts";
 import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/UsageLimitRecoveryWorker.ts";
 import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
 import { forkParked } from "./serverActivation.ts";
@@ -2445,6 +2446,7 @@ const make = Effect.gen(function* () {
   });
   // These write this server's tables, so they run here also when ortresd sweeps.
   const cleanThreadRecords = Effect.fn("StorageCleanup.cleanThreadRecords")(function* () {
+    if ((yield* ThreadsOwner) === "ortresd") return;
     // The sweep retries this after a failed effect or a delete that happened before a restart.
     yield* cleanDeletedThreadHarnessState().pipe(
       Effect.catch((cause) =>

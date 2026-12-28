@@ -50,6 +50,7 @@ import * as OrtresdSourceControlDiscovery from "./OrtresdSourceControlDiscovery.
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
+import * as OrtresdThreadAgents from "./OrtresdThreadAgents.ts";
 import * as OrtresdThreadCleanup from "./OrtresdThreadCleanup.ts";
 import * as OrtresdThreadCredentials from "./OrtresdThreadCredentials.ts";
 import * as OrtresdThreadTitles from "./OrtresdThreadTitles.ts";
@@ -87,6 +88,8 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "orchestrationProviderRefresh",
   // It waits up to two minutes for the first probe.
   "orchestrationClaudeModels",
+  // It may first install the agent.
+  "orchestrationAgentResolve",
   // A user is reading what the page asks for; it ends when its operation closes.
   "acpManagementUrlAuth",
   // The provider has changed by then, and a probe may first install the agent.
@@ -153,6 +156,9 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   // They wait for ortresd or for an agent.
   "orchestrationPromptCommand",
   "orchestrationProviderRefresh",
+  "orchestrationAgentResolve",
+  // It waits for nothing, and what fills the slots can wait for an agent.
+  "orchestrationAgentEvents",
 ]);
 const RETRY_BASE = Duration.seconds(1);
 const RETRY_MAX = Duration.seconds(30);
@@ -403,6 +409,7 @@ export const layer = Layer.effectDiscard(
     OrtresdDatabaseStorage.makeHandlers,
     OrtresdOrchestration.makeHandlers,
     OrtresdOrchestrationHost.makeHandlers,
+    OrtresdThreadAgents.makeHandlers,
     OrtresdThreadCleanup.makeHandlers,
     OrtresdThreadCredentials.makeHandlers,
     OrtresdThreadTitles.makeHandlers,

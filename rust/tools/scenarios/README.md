@@ -44,6 +44,7 @@ traces; `--keep` keeps the temporary data directories.
 | `provider-sign-in`           | With a fake ACP agent: subscribe, start, complete (refused), respond, log out, then cancel a second start, and wait for Node to show each change of the account and for every agent to end. Asks also for an instance neither server has, which ortresd leaves to Node. |
 | `relay-and-sign-in`          | `cloud.getRelayClientStatus`, and `sourceControl.signInCancel` and `signOut` with nobody signed in. Nothing is installed or signed in.                                                                                                                                  |
 | `pull-request-refreshes`     | Follow the pull request refreshes, invalidate everything and wait for a new revision, then list the pull requests of a project without a remote. Asks no host.                                                                                                          |
+| `codex-turns`                | On a server of its own with a Codex instance: a message, a command that is approved, one that is refused, a stop in a running turn, and a message in the same native thread after the server restarts.                                                                  |
 
 ## Architecture
 
@@ -56,6 +57,9 @@ traces; `--keep` keeps the temporary data directories.
 - `flows.mjs` describes the user flows as deterministic operations. IDs are fixed per flow so
   both backends receive identical requests; thread streams are read event-driven with
   `orchestration.subscribeThread` rather than by polling.
+- `codex-flow.mjs` drives `fake-codex.mjs`, which stands in for `codex app-server`. Its server gets an
+  empty user home and has that program first on `PATH`, and the flow fails when Codex starts with any
+  other `CODEX_HOME`.
 - Volatile values (temporary paths, timestamps, PIDs, generated IDs) are masked by
   `createNormalizer`; everything else must match byte-for-byte at the JSON level. Each flow also
   asserts its own expected outcome, so a flow cannot pass by returning the same broken result on

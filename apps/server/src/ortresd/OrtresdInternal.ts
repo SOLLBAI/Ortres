@@ -44,9 +44,12 @@ import {
   LocalEngineUpdateInput,
   LocalEngineUpdateResult,
   MessageId,
+  OrchestrationV2CommandOutputError,
+  OrchestrationV2CommandOutputFrame,
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEventJson,
   OrchestrationV2Notification,
+  OrchestrationV2PromptSuggestion,
   OrchestrationV2ProviderSession,
   OrchestrationV2ProviderThread,
   OrchestrationV2RuntimeRequest,
@@ -113,6 +116,8 @@ import {
   VcsStatusResult,
   VcsStatusStreamEvent,
   VcsStatusSubscriptionInput,
+  NonNegativeInt,
+  TurnItemId,
 } from "@ortres/contracts";
 
 import { environmentRefreshes, readRepairedEnvironment } from "../os-jank.ts";
@@ -217,6 +222,43 @@ const AcpThreadSnapshot = Schema.Struct({
   providerPayload: Schema.optionalKey(Schema.Unknown),
 });
 
+/** What an ACP agent in ortresd tells this server. */
+export const OrchestrationAgentEvent = Schema.Union([
+  Schema.TaggedStruct("NativeEvent", {
+    event: Schema.Unknown,
+    threadId: Schema.NullOr(ThreadId),
+  }),
+  Schema.TaggedStruct("AvailableCommands", {
+    instanceId: ProviderInstanceId,
+    commands: Schema.Struct({
+      slashCommands: Schema.Array(ServerProviderSlashCommand),
+      skills: Schema.Array(ServerProviderSkill),
+    }),
+  }),
+  Schema.TaggedStruct("LiveConfiguration", {
+    instanceId: ProviderInstanceId,
+    configuration: Schema.Struct({
+      models: Schema.Array(AcpRegistryProbeModel),
+      currentModelId: Schema.NullOr(Schema.String),
+      configOptions: Schema.Array(ProviderOptionDescriptor),
+      modelOptionIds: Schema.optionalKey(Schema.Array(Schema.String)),
+      modelsFromModelSelect: Schema.optionalKey(Schema.Boolean),
+    }),
+  }),
+  Schema.TaggedStruct("UrlAuthAction", {
+    instanceId: ProviderInstanceId,
+    action: Schema.NullOr(AcpRegistryUrlAuthAction),
+  }),
+]);
+export type OrchestrationAgentEvent = typeof OrchestrationAgentEvent.Type;
+
+/** How to start an ACP agent, which this server's catalog knows. */
+export const OrchestrationAgentResolve = Schema.Struct({
+  settings: AcpRegistrySettings,
+  cwd: Schema.String,
+  environment: Schema.Record(Schema.String, Schema.String),
+});
+
 /** What ortresd needs of this server while it runs ACP agents. */
 export const AcpRegistryMessage = Schema.Union([
   Schema.TaggedStruct("Connected", {}),
@@ -245,33 +287,26 @@ export const AcpRegistryMessage = Schema.Union([
     delivery: Schema.optionalKey(Schema.Literals(["adapter_buffered", "message_text"])),
     messageId: Schema.optionalKey(MessageId),
   }),
-  Schema.TaggedStruct("NativeEvent", {
-    event: Schema.Unknown,
-    threadId: Schema.NullOr(ThreadId),
-  }),
-  Schema.TaggedStruct("AvailableCommands", {
-    instanceId: ProviderInstanceId,
-    commands: Schema.Struct({
-      slashCommands: Schema.Array(ServerProviderSlashCommand),
-      skills: Schema.Array(ServerProviderSkill),
-    }),
-  }),
-  Schema.TaggedStruct("LiveConfiguration", {
-    instanceId: ProviderInstanceId,
-    configuration: Schema.Struct({
-      models: Schema.Array(AcpRegistryProbeModel),
-      currentModelId: Schema.NullOr(Schema.String),
-      configOptions: Schema.Array(ProviderOptionDescriptor),
-      modelOptionIds: Schema.optionalKey(Schema.Array(Schema.String)),
-      modelsFromModelSelect: Schema.optionalKey(Schema.Boolean),
-    }),
-  }),
-  Schema.TaggedStruct("UrlAuthAction", {
-    instanceId: ProviderInstanceId,
-    action: Schema.NullOr(AcpRegistryUrlAuthAction),
-  }),
+  ...OrchestrationAgentEvent.members,
 ]);
 export type AcpRegistryMessage = typeof AcpRegistryMessage.Type;
+
+/** What ortresd must know of this server to run ACP agents. */
+const AcpAgentsHost = {
+  paths: Schema.Struct({
+    cwd: Schema.String,
+    baseDir: Schema.String,
+    stateDir: Schema.String,
+    providerStatusCacheDir: Schema.String,
+    attachmentsDir: Schema.String,
+  }),
+  selfInvocation: Schema.Struct({
+    command: Schema.String,
+    entrypoint: Schema.optionalKey(Schema.String),
+  }),
+  legacySubagentThreadIds: Schema.Array(Schema.String),
+  nativeEvents: Schema.Boolean,
+};
 
 const sessionCall = <const Name extends string, Success extends Schema.Top>(
   name: Name,
@@ -289,21 +324,7 @@ const sessionCall = <const Name extends string, Success extends Schema.Top>(
  */
 class OrtresdAcpRegistryRpcs extends RpcGroup.make(
   Rpc.make("internal.acpRegistry.connect", {
-    payload: {
-      paths: Schema.Struct({
-        cwd: Schema.String,
-        baseDir: Schema.String,
-        stateDir: Schema.String,
-        providerStatusCacheDir: Schema.String,
-        attachmentsDir: Schema.String,
-      }),
-      selfInvocation: Schema.Struct({
-        command: Schema.String,
-        entrypoint: Schema.optionalKey(Schema.String),
-      }),
-      legacySubagentThreadIds: Schema.Array(Schema.String),
-      nativeEvents: Schema.Boolean,
-    },
+    payload: AcpAgentsHost,
     success: AcpRegistryMessage,
     stream: true,
   }),
@@ -476,7 +497,39 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     ]),
   }),
   // Confirms the answer above: only then does ortresd write.
-  Rpc.make("internal.orchestration.begin", { success: Schema.Null }),
+  Rpc.make("internal.orchestration.begin", {
+    payload: {
+      agents: Schema.Struct(AcpAgentsHost),
+      worktreesDir: Schema.String,
+      homeDirectory: Schema.String,
+    },
+    success: Schema.Null,
+  }),
+  // Leaves each run its continuation and ends every agent.
+  Rpc.make("internal.orchestration.stop", { success: Schema.Null }),
+  // What this server asks of the threads ortresd runs. OrtresdThreads.ts knows each method's types.
+  Rpc.make("internal.orchestration.call", {
+    payload: { method: Schema.String, input: Schema.Unknown },
+    success: Schema.Unknown,
+    error: Schema.Json,
+  }),
+  // The last committed sequence, then again after each commit.
+  Rpc.make("internal.orchestration.committed", { success: NonNegativeInt, stream: true }),
+  Rpc.make("internal.orchestration.commandOutput", {
+    payload: { threadId: ThreadId, itemId: TurnItemId },
+    success: OrchestrationV2CommandOutputFrame,
+    error: OrchestrationV2CommandOutputError,
+    stream: true,
+  }),
+  Rpc.make("internal.orchestration.promptSuggestion", {
+    payload: { threadId: ThreadId },
+    success: OrchestrationV2PromptSuggestion,
+    stream: true,
+  }),
+  Rpc.make("internal.orchestration.acceptUrlAuthentication", {
+    payload: { instanceId: ProviderInstanceId, elicitationId: Schema.String },
+    success: Schema.Boolean,
+  }),
   // Before `begin` and after each change (node_instances.rs).
   Rpc.make("internal.orchestration.instances", {
     payload: {
