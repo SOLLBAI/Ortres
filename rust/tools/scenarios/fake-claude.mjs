@@ -255,10 +255,19 @@ const startTask = (toolUseId, type, description, fields = {}, onStop = () => {})
   return id;
 };
 
-const tellTasks = () =>
-  system("background_tasks_changed", {
-    tasks: [...tasks.values()].map(({ frame }) => frame),
-  });
+let announcedTasks = "[]";
+// Adapters only keep opaque background Bash in the roster; announcing subagent or workflow
+// tasks made both emit a no-op provider-thread update whose persistence raced run teardown.
+const tellTasks = () => {
+  const next = JSON.stringify(
+    [...tasks.values()]
+      .filter(({ frame }) => frame.task_type === "local_bash")
+      .map(({ frame }) => frame),
+  );
+  if (next === announcedTasks) return;
+  announcedTasks = next;
+  system("background_tasks_changed", { tasks: JSON.parse(next) });
+};
 
 const endTask = (id, status, summary, fields = {}) => {
   const task = tasks.get(id);
