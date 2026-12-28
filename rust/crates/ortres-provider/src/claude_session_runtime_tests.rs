@@ -77,6 +77,14 @@ impl ClaudeSessionHost for TestHost {
     ) -> Option<String> {
         None
     }
+
+    fn read_task_list(
+        &mut self,
+        _cwd: Option<&str>,
+        _native_thread_id: &str,
+    ) -> Option<ClaudeTaskList> {
+        None
+    }
 }
 
 fn runtime() -> ClaudeSessionRuntime<TestHost> {

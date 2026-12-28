@@ -5,7 +5,7 @@
 //!
 //! No registry opens it yet, so nothing uses it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::FutureExt as _;
@@ -44,6 +44,8 @@ use crate::provider_installation_gate::ProviderInstallationGate;
 mod callbacks;
 mod history;
 pub mod mcp;
+mod mcp_apps;
+mod mcp_sign_in;
 mod prompt;
 mod query;
 mod selection;
@@ -134,6 +136,9 @@ struct AdapterState {
     settings: ClaudeSettingsReader,
     /// Reloaded at each turn and steer, so downloaded manifest updates apply without a release.
     catalog: SharedCatalog,
+    /// `announcedMcpSignIns`: native session and server. Kept beyond a session, so a process
+    /// reopened after an idle release does not ask again.
+    announced_mcp_sign_ins: Mutex<HashSet<(String, String)>>,
 }
 
 async fn load_model_catalog(input: &ClaudeAdapterV2Input) -> Arc<ClaudeModelCatalog> {
@@ -229,6 +234,7 @@ impl ClaudeAdapterV2 {
                 input,
                 settings,
                 catalog,
+                announced_mcp_sign_ins: Mutex::default(),
             }),
         }
     }
@@ -409,3 +415,6 @@ mod adapter_tests;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod test_harness;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod tool_tests;

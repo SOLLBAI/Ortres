@@ -54,6 +54,10 @@ struct LiveState {
     selection_unknown: bool,
     opened_permission_mode: String,
     received_init: bool,
+    /// What the process's first `init` says it can do.
+    capabilities: HashSet<String>,
+    /// Whether an MCP server may still turn out to need a sign-in.
+    check_mcp_sign_ins: bool,
     /// The root messages the process emitted, which its transcript holds too.
     emitted_message_uuids: HashSet<String>,
     transcript: Option<PathBuf>,
@@ -93,6 +97,26 @@ impl LiveQuery {
 
     pub(super) fn serve_thread(&self, thread_id: &str) {
         lock(&self.state).last_thread_id = Some(thread_id.to_owned());
+    }
+
+    /// The app thread the process works for.
+    pub(super) fn served_thread(&self) -> String {
+        lock(&self.state)
+            .last_thread_id
+            .clone()
+            .unwrap_or_else(|| self.opened_for.clone())
+    }
+
+    pub(super) fn has_capability(&self, capability: &str) -> bool {
+        lock(&self.state).capabilities.contains(capability)
+    }
+
+    pub(super) fn checks_mcp_sign_ins(&self) -> bool {
+        lock(&self.state).check_mcp_sign_ins
+    }
+
+    pub(super) fn check_mcp_sign_ins(&self, check: bool) {
+        lock(&self.state).check_mcp_sign_ins = check;
     }
 
     pub(super) fn is_closed(&self) -> bool {
@@ -175,6 +199,12 @@ impl LiveQuery {
                 if let Some(mode) = message["permissionMode"].as_str() {
                     state.opened_permission_mode = mode.to_owned();
                 }
+                state.capabilities = message["capabilities"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|capability| capability.as_str().map(str::to_owned))
+                    .collect();
                 true
             }
             _ => false,
@@ -547,6 +577,8 @@ impl SessionInner {
                 selection_unknown: false,
                 opened_permission_mode: permission_mode.clone(),
                 received_init: false,
+                capabilities: HashSet::new(),
+                check_mcp_sign_ins: false,
                 emitted_message_uuids: HashSet::new(),
                 transcript: None,
                 last_thread_id: None,
@@ -631,6 +663,7 @@ impl SessionInner {
         self.with_runtime(|runtime| {
             if self.remove_live(live) {
                 runtime.query_exited(exit);
+                self.forget_mcp_sign_ins(live, runtime.take_mcp_sign_ins());
             }
         });
         live.mark_closed();
@@ -643,11 +676,25 @@ impl SessionInner {
                 if first_init && let Some(cwd) = &live.settings_cwd {
                     (self.state.input.hooks.on_session_init)(cwd.clone());
                 }
-                self.with_runtime(|runtime| {
-                    if self.is_live(live) {
-                        runtime.handle_message(&message);
+                self.look_up_mcp_sign_ins(live, &message).await;
+                self.capture_mcp_apps(live, &message).await;
+                let blocked = self.with_runtime(|runtime| {
+                    if !self.is_live(live) {
+                        return false;
                     }
+                    runtime.handle_message(&message);
+                    runtime.take_blocked_by_pane()
                 });
+                if blocked {
+                    // This loop has to read the process's end.
+                    let session = Arc::downgrade(self);
+                    let live = Arc::clone(live);
+                    self.spawn(async move {
+                        if let Some(session) = session.upgrade() {
+                            session.close_live(&live).await;
+                        }
+                    });
+                }
             }
             ClaudeInbound::ToolPermission(request) => {
                 self.answer_tool_permission(live, *request).await;

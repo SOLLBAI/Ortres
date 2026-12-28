@@ -81,6 +81,7 @@ pub struct Seen {
 struct FakeCli {
     seen: Arc<Mutex<Seen>>,
     answer: Answer,
+    close_delay: Duration,
     to_client: mpsc::UnboundedSender<Value>,
     stdout: mpsc::UnboundedReceiver<Value>,
 }
@@ -156,7 +157,7 @@ impl ClaudeQueryTransport for FakeCli {
     }
 
     fn close(self) -> CloseFuture {
-        Box::pin(async {})
+        Box::pin(tokio::time::sleep(self.close_delay))
     }
 }
 
@@ -211,6 +212,8 @@ pub struct Options {
     pub installation_gate: Option<Arc<ProviderInstallationGate>>,
     pub idle_compaction: Option<&'static str>,
     pub mcp_sessions: McpProviderSessions,
+    /// How long a closed process takes to end.
+    pub close_delay: Duration,
 }
 
 impl Default for Options {
@@ -224,6 +227,7 @@ impl Default for Options {
             installation_gate: None,
             idle_compaction: None,
             mcp_sessions: server_mcp_provider_sessions::layer(),
+            close_delay: Duration::ZERO,
         }
     }
 }
@@ -429,6 +433,25 @@ impl Harness {
         responded
     }
 
+    /// The updates of plans of one kind.
+    pub fn plans(&self, kind: &str) -> Vec<Value> {
+        let mut events = self.events_of("plan.updated");
+        events.retain(|event| event["plan"]["kind"] == kind);
+        events
+            .iter_mut()
+            .map(|event| event["plan"].take())
+            .collect()
+    }
+
+    /// The last update of the item a native id belongs to.
+    pub fn native_item(&self, native_id: &str) -> Value {
+        let events = self.events_of("turn_item.updated");
+        let found = events
+            .into_iter()
+            .rfind(|event| event["turnItem"]["nativeItemRef"]["nativeId"] == native_id);
+        found.unwrap()["turnItem"].take()
+    }
+
     /// The updates of the turn items of one type.
     pub fn items(&self, kind: &str) -> Vec<Value> {
         let mut events = self.events_of("turn_item.updated");
@@ -560,7 +583,11 @@ pub async fn open_session(
     (session, thread)
 }
 
-fn query_runner(seen: &Arc<Mutex<Seen>>, answer: Answer) -> ClaudeAgentSdkQueryRunner<FakeCli> {
+fn query_runner(
+    seen: &Arc<Mutex<Seen>>,
+    answer: Answer,
+    close_delay: Duration,
+) -> ClaudeAgentSdkQueryRunner<FakeCli> {
     let seen = Arc::clone(seen);
     ClaudeAgentSdkQueryRunner {
         spawn: Arc::new(move |_, _| {
@@ -569,6 +596,7 @@ fn query_runner(seen: &Arc<Mutex<Seen>>, answer: Answer) -> ClaudeAgentSdkQueryR
             let cli = FakeCli {
                 seen: Arc::clone(&seen),
                 answer: Arc::clone(&answer),
+                close_delay,
                 to_client,
                 stdout,
             };
@@ -623,7 +651,7 @@ fn adapter_input(
         attachments_dir,
         library_directory: None,
         query_runner: Arc::new(RecordingRunner {
-            runner: Arc::new(query_runner(seen, options.answer)),
+            runner: Arc::new(query_runner(seen, options.answer, options.close_delay)),
             seen: Arc::clone(seen),
         }),
         continuation_requests: ProviderContinuationRequests::new(),
@@ -658,6 +686,65 @@ fn adapter_input(
             1_790_000_000_000 + i64::try_from(started.elapsed().as_millis()).unwrap()
         }),
     }
+}
+
+/// A session whose first turn runs.
+pub async fn start_with(options: Options, text: &str) -> Harness {
+    let harness = Harness::with(options).await;
+    harness.start(harness.turn("card", 1, text)).await.unwrap();
+    harness
+}
+
+/// An assistant frame with one content block.
+pub fn block_frame(uuid: &str, block: Value) -> Value {
+    json!({
+        "type": "assistant",
+        "uuid": uuid,
+        "session_id": NATIVE_SESSION,
+        "parent_tool_use_id": null,
+        "message": {
+            "id": format!("msg_{uuid}"),
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [block],
+        },
+    })
+}
+
+pub fn tool_frame(id: &str, name: &str, input: Value) -> Value {
+    let block = json!({ "type": "tool_use", "id": id, "name": name, "input": input });
+    block_frame(&format!("call-{id}"), block)
+}
+
+/// A user frame with the results of tool calls.
+pub fn results_frame(uuid: &str, results: Value) -> Value {
+    json!({
+        "type": "user",
+        "uuid": uuid,
+        "session_id": NATIVE_SESSION,
+        "parent_tool_use_id": null,
+        "message": { "role": "user", "content": results },
+    })
+}
+
+pub fn tool_result_frame(id: &str, content: Value) -> Value {
+    results_frame(
+        &format!("result-{id}"),
+        json!([{ "type": "tool_result", "tool_use_id": id, "content": content }]),
+    )
+}
+
+/// The last update of each value, in the order they first appeared.
+pub fn latest(values: Vec<Value>) -> Vec<Value> {
+    let mut known: Vec<Value> = Vec::new();
+    for value in values {
+        match known.iter_mut().find(|other| other["id"] == value["id"]) {
+            Some(other) => *other = value,
+            None => known.push(value),
+        }
+    }
+    known
 }
 
 /// `makeResultFrame`.

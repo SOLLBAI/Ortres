@@ -117,12 +117,6 @@ fn has_no_answer_for_url_mode_or_a_form_asking_for_a_value() {
     }
 }
 
-async fn start_with(options: Options, text: &str) -> Harness {
-    let harness = Harness::with(options).await;
-    harness.start(harness.turn("card", 1, text)).await.unwrap();
-    harness
-}
-
 fn approval_only() -> Value {
     json!({
         "subtype": "elicitation",
