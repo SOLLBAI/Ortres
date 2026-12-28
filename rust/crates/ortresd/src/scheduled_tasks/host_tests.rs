@@ -53,11 +53,57 @@ fn with_fixed_ids(mut input: Value) -> Value {
     input
 }
 
+fn threads_in_node() -> FindLocalThreads {
+    Arc::new(|| None)
+}
+
+/// The threads of this process: it notes each launch, and answers once `gate` lets it.
+struct ThreadsHere {
+    launched: tokio::sync::mpsc::UnboundedSender<ThreadLaunchInput>,
+    gate: tokio::sync::Semaphore,
+}
+
+type Launched = tokio::sync::mpsc::UnboundedReceiver<ThreadLaunchInput>;
+
+fn threads_here(answers: usize) -> (Arc<ThreadsHere>, FindLocalThreads, Launched) {
+    let (launched, launches) = tokio::sync::mpsc::unbounded_channel();
+    let here = Arc::new(ThreadsHere {
+        launched,
+        gate: tokio::sync::Semaphore::new(answers),
+    });
+    let found = Arc::clone(&here);
+    let local = Arc::new(move || Some(Arc::clone(&found) as Arc<dyn LocalThreads>));
+    (here, local, launches)
+}
+
+impl LocalThreads for ThreadsHere {
+    fn launch(
+        self: Arc<Self>,
+        input: ThreadLaunchInput,
+    ) -> BoxFuture<'static, Result<String, String>> {
+        async move {
+            self.launched.send(input).expect("the test listens");
+            self.gate.acquire().await.expect("open").forget();
+            Ok("thread-1".to_owned())
+        }
+        .boxed()
+    }
+
+    fn send(
+        self: Arc<Self>,
+        input: ThreadManagementSendInput,
+    ) -> BoxFuture<'static, Result<(), SendFailure>> {
+        future::ready(Err(SendFailure::ThreadNotFound(input.thread_id))).boxed()
+    }
+}
+
 fn inputs(node: Arc<NodeCalls>) -> NodeInputs {
     let connection = rusqlite::Connection::open_in_memory().expect("database");
     NodeInputs {
         node,
         sql: SqlClient::new(connection),
+        local: threads_in_node(),
+        runtime: Handle::current(),
     }
 }
 
@@ -123,7 +169,7 @@ async fn leaves_a_newer_database_to_node() {
         hosted: OnceCell::const_new(),
     };
     let refused = host
-        .activate(&tables.owned, Arc::default(), &json!({}))
+        .activate(&tables.owned, Arc::default(), threads_in_node(), &json!({}))
         .await;
     assert_eq!(
         refused,
@@ -218,6 +264,17 @@ impl StandIn {
         }
     }
 
+    /// Answers the questions of the service until `event`. It may not dispatch meanwhile.
+    async fn answering_until<T>(&mut self, event: impl Future<Output = T>) -> T {
+        tokio::pin!(event);
+        loop {
+            tokio::select! {
+                done = &mut event => return done,
+                request = self.next() => assert_eq!(self.take(request), None),
+            }
+        }
+    }
+
     async fn dispatched(&mut self) -> Value {
         loop {
             let request = self.next().await;
@@ -265,9 +322,10 @@ async fn host_with_a_due_task(
     node: &mut StandIn,
     owned: &OwnedTables,
     database: &rusqlite::Connection,
+    local: FindLocalThreads,
 ) -> Host {
     let host = new_host();
-    host.activate(owned, Arc::clone(&node.calls), &json!({}))
+    host.activate(owned, Arc::clone(&node.calls), local, &json!({}))
         .await
         .expect("activated");
     node.both_ticks_waiting().await;
@@ -285,23 +343,19 @@ async fn host_with_a_due_task(
     .expect("a valid task");
     let hosted = host.get().expect("active");
     let upsert = hosted.run(async move |service| rpc::upsert(&service, input).await);
-    tokio::pin!(upsert);
-    loop {
-        tokio::select! {
-            done = &mut upsert => {
-                done.expect("ran").expect("stored");
-                break;
-            }
-            request = node.next() => assert_eq!(node.take(request), None),
-        }
-    }
+    let stored = node.answering_until(upsert).await;
+    stored.expect("ran").expect("stored");
+    make_due(database);
+    host
+}
+
+fn make_due(database: &rusqlite::Connection) {
     database
         .execute(
             "UPDATE scheduled_tasks SET next_run_at = '2020-01-01T00:00:00.000Z'",
             [],
         )
         .expect("due");
-    host
 }
 
 /// `(status, error, runs)` of the one task.
@@ -319,7 +373,7 @@ fn last_run(database: &rusqlite::Connection) -> (String, Option<String>, i64) {
 async fn a_due_task_is_launched_once_and_its_result_stored() {
     let (_folder, owned, database) = database();
     let mut node = StandIn::new();
-    let _host = host_with_a_due_task(&mut node, &owned, &database).await;
+    let _host = host_with_a_due_task(&mut node, &owned, &database, threads_in_node()).await;
 
     node.let_ticks_run();
     let launch = node.dispatched().await;
@@ -369,7 +423,7 @@ async fn does_nothing_and_hands_requests_back_before_it_is_activated() {
 async fn a_launch_node_never_answers_is_recorded_once_at_the_next_start() {
     let (_folder, owned, database) = database();
     let mut node = StandIn::new();
-    let _host = host_with_a_due_task(&mut node, &owned, &database).await;
+    let _host = host_with_a_due_task(&mut node, &owned, &database, threads_in_node()).await;
     node.let_ticks_run();
     let launch = node.dispatched().await;
     assert_eq!(launch["payload"]["op"], "scheduledTaskLaunch");
@@ -391,14 +445,14 @@ async fn a_launch_node_never_answers_is_recorded_once_at_the_next_start() {
             .expect("updated")
     };
     new_host()
-        .activate(&owned, Arc::default(), &json!({}))
+        .activate(&owned, Arc::default(), threads_in_node(), &json!({}))
         .await
         .expect("the next start");
     assert_eq!(last_run(&database), interrupted);
     let recorded_at = updated_at();
 
     new_host()
-        .activate(&owned, Arc::default(), &json!({}))
+        .activate(&owned, Arc::default(), threads_in_node(), &json!({}))
         .await
         .expect("the start after it");
     assert_eq!(last_run(&database), interrupted);
@@ -409,7 +463,7 @@ async fn a_launch_node_never_answers_is_recorded_once_at_the_next_start() {
 async fn a_launch_whose_answer_is_lost_is_asked_again_and_recorded_once() {
     let (_folder, owned, database) = database();
     let mut node = StandIn::new();
-    let _host = host_with_a_due_task(&mut node, &owned, &database).await;
+    let _host = host_with_a_due_task(&mut node, &owned, &database, threads_in_node()).await;
     node.let_ticks_run();
     let first = node.dispatched().await;
 
@@ -428,4 +482,84 @@ async fn a_launch_whose_answer_is_lost_is_asked_again_and_recorded_once() {
     }
     node.both_ticks_waiting().await;
     assert_eq!(last_run(&database), ("succeeded".to_owned(), None, 1));
+}
+
+/// Lets the ticks run until none of them can still be about to start something.
+async fn two_ticks(node: &mut StandIn) {
+    for _ in 0..2 {
+        node.both_ticks_waiting().await;
+        node.let_ticks_run();
+    }
+    node.both_ticks_waiting().await;
+}
+
+#[tokio::test]
+async fn threads_that_run_here_are_not_asked_of_node() {
+    let (_folder, owned, database) = database();
+    let mut node = StandIn::new();
+    let (_here, local, mut launches) = threads_here(1);
+    let _host = host_with_a_due_task(&mut node, &owned, &database, local).await;
+
+    // The stand-in fails the test when a tick asks Node for anything else.
+    two_ticks(&mut node).await;
+    let launch = with_fixed_ids(launch_payload(&launches.recv().await.expect("a launch")));
+    assert_eq!(launch, dispatch_fixture("launch"));
+    assert!(launches.try_recv().is_err());
+    assert_eq!(last_run(&database), ("succeeded".to_owned(), None, 1));
+}
+
+#[tokio::test]
+async fn a_send_to_a_thread_that_runs_here_keeps_why_it_was_refused() {
+    let (_here, local, _launches) = threads_here(0);
+    let inputs = NodeInputs {
+        local,
+        ..inputs(Arc::default())
+    };
+    assert_eq!(
+        inputs.send_to_thread(send(false)).await,
+        Err(SendFailure::ThreadNotFound("t".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn a_stop_waits_for_the_run_under_way_and_starts_no_other() {
+    let (_folder, owned, database) = database();
+    let mut node = StandIn::new();
+    let (here, local, mut launches) = threads_here(0);
+    let host = host_with_a_due_task(&mut node, &owned, &database, local).await;
+    node.let_ticks_run();
+    let launched = node.answering_until(launches.recv()).await;
+    launched.expect("a launch");
+
+    let mut stopping = Box::pin(host.stop());
+    assert!((&mut stopping).now_or_never().is_none());
+    here.gate.add_permits(1);
+    node.answering_until(stopping).await;
+    assert_eq!(last_run(&database), ("succeeded".to_owned(), None, 1));
+
+    make_due(&database);
+    two_ticks(&mut node).await;
+    assert!(launches.try_recv().is_err());
+
+    // The next start, on which Node runs the threads again, finds the task still due.
+    let mut node = StandIn::new();
+    let next = new_host();
+    next.activate(
+        &owned,
+        Arc::clone(&node.calls),
+        threads_in_node(),
+        &json!({}),
+    )
+    .await
+    .expect("the next start");
+    node.both_ticks_waiting().await;
+    node.let_ticks_run();
+    let launch = node.dispatched().await;
+    assert_eq!(launch["payload"]["op"], "scheduledTaskLaunch");
+    node.answer(
+        launch["id"].as_u64().expect("id"),
+        json!({ "ok": { "threadId": "thread-2" } }),
+    );
+    two_ticks(&mut node).await;
+    assert_eq!(last_run(&database), ("succeeded".to_owned(), None, 2));
 }

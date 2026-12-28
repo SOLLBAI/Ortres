@@ -362,6 +362,26 @@ pub fn layer() -> DocumentText {
     make()
 }
 
+/// It only finds the text that Node extracted: ortresd has no worker, and must not run itself as
+/// one.
+pub fn stored_only() -> DocumentText {
+    make_with(
+        String::new(),
+        true,
+        String::new(),
+        BTreeMap::new(),
+        Box::new(|_| {
+            Box::pin(async {
+                Err(RunError {
+                    code: Some(2),
+                    message: "ortresd extracts no text.".to_owned(),
+                })
+            })
+        }),
+        Box::new(system_now_ms),
+    )
+}
+
 /// A `DocumentText` whose worker returns the file as it is: under `cargo test` the real one would
 /// run the test binary.
 #[cfg(test)]

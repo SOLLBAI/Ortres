@@ -73,6 +73,20 @@ export function isStopped(home, threadIds) {
   });
 }
 
+/** What the worker has not done yet, of every thread. */
+export function unfinishedEffects(home) {
+  return withDatabase(home, (database) =>
+    database
+      .prepare(
+        `SELECT thread_id, effect_type, status, attempt_count, updated_at, last_error
+         FROM orchestration_v2_effect_outbox WHERE status IN ('pending', 'running')
+         ORDER BY created_at`,
+      )
+      .all()
+      .map((row) => JSON.stringify(row)),
+  );
+}
+
 /** Whether the worker has nothing left to do for the threads. */
 export function isQuiet(home, threadIds) {
   return withDatabase(home, (database) => {
@@ -201,7 +215,11 @@ export function histories(items) {
     kept.set(entity, history);
     const streams = payload?.streaming === true || payload?.status === "running";
     const mark = streams ? `${type} ${JSON.stringify(withoutStreamed(payload))}` : undefined;
-    if (streams && history.at(-1)?.mark === mark) history.pop();
+    if (streams) {
+      if (history.at(-1)?.mark === mark) history.pop();
+    } else if (type === "turn-item.updated") {
+      while (history.length > 0 && history.at(-1).mark !== undefined) history.pop();
+    }
     history.push({ mark, item: streams ? { ...item, payload: withoutStreamed(payload) } : item });
   }
   return [...kept.values()].flatMap((history) =>
@@ -219,6 +237,7 @@ const GENERATED =
 const COUNTERS = new Set([
   "sequence",
   "snapshotSequence",
+  "promptSequence",
   "stream_version",
   "result_sequence",
   "last_sequence",

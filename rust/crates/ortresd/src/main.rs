@@ -1097,17 +1097,19 @@ async fn serve(
             prepared.background.should_run_opportunistic_work(),
         )
     });
-    let of_threads = source_control.clone().zip(listen.git_command.clone());
-    orchestrator_runtime::run::set_services(of_threads.map(|(source_control, git)| {
-        orchestrator_runtime::run::ServerServices {
+    let of_threads = source_control.clone().zip(pull_requests.clone());
+    let of_threads = of_threads.zip(listen.git_command.clone());
+    orchestrator_runtime::run::set_services(of_threads.map(
+        |((source_control, pull_requests), git)| orchestrator_runtime::run::ServerServices {
             vcs: Arc::clone(&vcs),
             tables: Arc::clone(&prepared.tables),
             source_control,
+            pull_requests,
             git,
             agent_profiles: Arc::clone(&agent_profiles),
             ports: Arc::clone(ports),
-        }
-    }));
+        },
+    ));
     let marketplace = Arc::new(listen.marketplace.clone());
     let marketplace_profiles = Arc::clone(&agent_profiles);
     let marketplace_manager =

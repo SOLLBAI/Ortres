@@ -429,3 +429,72 @@ async fn a_failing_thread_does_not_stop_the_next() {
     worker.sweep().await.unwrap();
     assert_eq!(world.queries.lock().unwrap().len(), 2);
 }
+
+/// The worker on the real orchestrator and store.
+mod on_the_store {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::orchestrator::helpers::list;
+    use crate::orchestrator::world::{World, WorldOptions, create, message};
+    use crate::provider_session_manager::ProviderSessionClock as _;
+
+    struct Threads(Arc<OrchestratorV2>);
+
+    impl ThreadDispatch for Threads {
+        fn dispatch<'a>(
+            &'a self,
+            command: &'a Value,
+        ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, ThreadManagementFailure>> {
+            Box::pin(async move { Ok(self.0.dispatch(command).await?) })
+        }
+    }
+
+    async fn sweep_of_a_new_worker(world: &World) {
+        let clock = world.clock.clone();
+        let worker = UsageLimitRecoveryWorker::new(
+            Arc::new(world.sql.clone()),
+            Arc::new(Threads(world.orchestrator.clone())),
+            world.orchestrator.clone(),
+            world.settings.clone(),
+            Arc::new(move || clock.now()),
+        );
+        worker.sweep().await.unwrap();
+        world.settled().await;
+    }
+
+    async fn runs(world: &World) -> usize {
+        list(&world.projection("a").await, "runs").len()
+    }
+
+    #[tokio::test]
+    async fn a_limited_thread_goes_on_once_however_often_the_server_restarts() {
+        let world = World::with(WorldOptions {
+            settings: json!({ "autoResumeLimitedThreads": true, "snoozeLimitedThreads": false }),
+            ..WorldOptions::default()
+        });
+        let world = world.await;
+        world.dispatch(&create("a", json!({}))).await.unwrap();
+        world.dispatch(&message("a", "1", json!({}))).await.unwrap();
+        world.attached("a", 1, json!({})).await;
+        world.running("a", 1).await;
+        let reset_at = format_iso_millis(world.clock_millis() + HOUR_MS);
+        world.failed("a", 1, json!({ "resetAt": reset_at })).await;
+
+        for _ in 0..2 {
+            sweep_of_a_new_worker(&world).await;
+            let recovery = world.thread("a").await["limitRecovery"].take();
+            assert_eq!(recovery["resetAt"], reset_at);
+            assert_eq!(runs(&world).await, 1);
+        }
+        // The limit ends while no server runs.
+        world.advance(2 * HOUR_MS);
+        for _ in 0..2 {
+            sweep_of_a_new_worker(&world).await;
+            assert_eq!(runs(&world).await, 2);
+        }
+        let resumed = world.run("a", 2).await;
+        let limited = world.run("a", 1).await;
+        assert_eq!(resumed["usageLimitContinuationOfRunId"], limited["id"]);
+    }
+}
