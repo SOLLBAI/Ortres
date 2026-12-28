@@ -10,6 +10,7 @@ pub mod node_credentials;
 pub mod node_instances;
 pub mod node_launches;
 pub mod node_limit;
+pub mod node_project_writes;
 pub mod node_settings;
 pub mod node_threads;
 pub mod node_work;
