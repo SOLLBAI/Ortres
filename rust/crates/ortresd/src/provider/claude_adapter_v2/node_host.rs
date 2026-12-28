@@ -16,14 +16,13 @@ use ortres_provider::claude_model_catalog::{
 };
 use ortres_provider::claude_process::ProcessOwnership;
 use ortres_provider::claude_query_runner_layer::{
-    ClaudeHistory, ClaudeHistoryWorkerHost, ClaudeQueryRunnerLayerInput, TrackAgent,
-    layer_query_runner, subagent_messages,
+    ClaudeHistory, ClaudeHistoryWorkerHost, ClaudeQueryRunnerLayerInput, ProtocolLoggerFor,
+    TrackAgent, layer_query_runner, subagent_messages,
 };
 use ortres_provider::claude_query_runner_session::ClaudeAgentSdkQueryRunnerError;
 use ortres_provider::provider_core::server_driver::ProviderDriverCreateInput;
 use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
-use ortres_provider::provider_cursor::server_cursor_agent_sdk::cursor_agent_sdk_protocol_logger::EventNdjsonWriteFn;
 use ortres_provider::server_acp_session_runtime::spawn::{AcpProcessHost, AcpProcessWatch};
 use ortres_provider::server_mcp_provider_sessions::McpProviderSessions;
 use ortres_shared::shell::SpawnExecutableResolution;
@@ -41,7 +40,6 @@ use crate::orchestrator_runtime::node_instances::MakeAdapter;
 use crate::orchestrator_runtime::node_settings::NodeServerSettings;
 use crate::owned_tables::now_millis;
 use crate::preview::port_scanner::discovery::PortDiscovery;
-use crate::preview::port_scanner::rpc::PORT_DISCOVERY;
 use crate::provider::built_in_drivers::decode_claude_settings;
 use crate::provider::claude_code_model_routes::touches_model_settings;
 use crate::provider::claude_usage_limits::{
@@ -52,6 +50,7 @@ use crate::provider::drivers::claude_driver::{
     ClaudeAdapterV2Options, OnClaudeUsageLimits, ReadClaudeModelCatalog, TryRouteClaudeModelCatalog,
 };
 use crate::provider::drivers::claude_executable::is_existing_file;
+use crate::provider::event_ndjson_logger::EventNdjsonLogger;
 use crate::provider_installation_gate::NodeInstallationGate;
 
 const ORCHESTRATION_CLAUDE: &str = "orchestrationClaude";
@@ -75,7 +74,9 @@ pub struct NodeClaudeHost {
     pub base_dir: String,
     pub attachments_dir: String,
     /// `ProviderEventLoggers.native`, when Node logs native events.
-    pub native_events: Option<EventNdjsonWriteFn>,
+    pub native_events: Option<EventNdjsonLogger>,
+    /// Looks for the servers that agents start while one runs.
+    pub ports: Arc<PortDiscovery>,
 }
 
 pub fn make_node_claude_adapter(host: NodeClaudeHost) -> MakeAdapter {
@@ -92,7 +93,7 @@ fn driver_env(host: NodeClaudeHost) -> ClaudeAdapterV2DriverEnv {
         history: Arc::clone(&history),
         host_environment: host_environment.clone(),
         agent_scope: process.agent_scope,
-        protocol_logger_for: host.native_events.map(claude_protocol_logger),
+        protocol_logger_for: host.native_events.map(native_log),
         get_subagent_messages: subagent_messages(Arc::clone(&history), host_environment.clone()),
         log_warning: Arc::new(
             |message, annotations| tracing::warn!(annotations = %annotations, "{message}"),
@@ -100,7 +101,7 @@ fn driver_env(host: NodeClaudeHost) -> ClaudeAdapterV2DriverEnv {
         provider_processes: process
             .process_watch
             .map(|watch| Arc::new(WatchedProcesses(watch)) as Arc<dyn ProcessOwnership>),
-        track_agent: track_agent(),
+        track_agent: track_agent(host.ports),
     });
     let library = Path::new(&host.base_dir).join("library");
     let installation_gate = NodeInstallationGate(Arc::clone(&host.node));
@@ -144,10 +145,16 @@ impl ProcessOwnership for WatchedProcesses {
     }
 }
 
-/// The search for servers that agents start is made after the threads can begin.
-fn track_agent() -> TrackAgent {
-    Arc::new(|| {
-        let agent = SyncMutex::new(PORT_DISCOVERY.get().map(PortDiscovery::track_agent));
+fn native_log(logger: EventNdjsonLogger) -> ProtocolLoggerFor {
+    let write = logger.write;
+    claude_protocol_logger(Arc::new(move |event, thread_id| {
+        write(event, Some(thread_id)).map(Ok).boxed()
+    }))
+}
+
+fn track_agent(ports: Arc<PortDiscovery>) -> TrackAgent {
+    Arc::new(move || {
+        let agent = SyncMutex::new(Some(ports.track_agent()));
         Box::new(move || drop(agent.lock().unwrap_or_else(PoisonError::into_inner).take()))
     })
 }

@@ -212,8 +212,8 @@ impl Store {
         );
     }
 
-    fn candidates(&mut self, thread_id: Option<&str>) -> Vec<Value> {
-        get_settlement_candidates(&mut self.connection, thread_id).unwrap()
+    fn candidates(&self, thread_id: Option<&str>) -> Vec<Value> {
+        get_settlement_candidates(&self.connection, thread_id).unwrap()
     }
 
     fn pull_request_threads(&self, thread_id: Option<&str>, include_archived: bool) -> Vec<Value> {
@@ -355,7 +355,7 @@ fn sql_pending_approvals_wake_a_snoozed_question_even_with_older_creation_times(
 
 #[test]
 fn sql_discovers_settlement_work_with_the_same_activity_and_background_semantics_as_the_shell() {
-    let mut store = store();
+    let store = store();
     let idle = store.create_thread("idle", json!({}));
     let completed = store.create_thread("completed", json!({}));
     store.completed_run(&completed);
@@ -500,7 +500,7 @@ fn sql_discovers_settlement_work_with_the_same_activity_and_background_semantics
 
 #[test]
 fn sql_the_resuming_message_time_counts_mcp_sends_and_ignores_agent_notifications() {
-    let mut store = store();
+    let store = store();
     let thread_id = store.create_thread("agent-woken", json!({}));
     store.completed_run(&thread_id);
     let written = "2026-09-04T10:00:00.000Z";
@@ -623,7 +623,7 @@ fn sql_an_unsettled_only_shell_read_skips_settled_threads() {
 
 #[test]
 fn sql_a_subagent_thread_becomes_a_candidate_once_its_parent_is_done() {
-    let mut store = store();
+    let store = store();
     let parent = store.create_thread("subagent-parent", json!({}));
     let child = store.create_thread(
         "subagent-child",
@@ -665,7 +665,7 @@ fn sql_a_subagent_thread_becomes_a_candidate_once_its_parent_is_done() {
 // The TypeScript file has no case for this; only the SQL keeps such a thread out.
 #[test]
 fn sql_a_waiting_link_card_keeps_a_thread_out_until_the_user_writes_after_it() {
-    let mut store = store();
+    let store = store();
     let thread_id = store.create_thread("link-card", json!({}));
     let run = store.completed_run(&thread_id);
     let card_at = "2026-08-26T12:00:00.000Z";

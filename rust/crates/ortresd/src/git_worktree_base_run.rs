@@ -1,14 +1,15 @@
 #![allow(dead_code)]
 
-//! The reads of a worktree's base and the exact branch rename of `GitVcsDriverCore.ts`, and
+//! The reads of a worktree's base and the branch rename of `GitVcsDriverCore.ts`, and
 //! `currentBranch` of `GitWorkflowService.ts`.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use ortres_shared::js_text::js_trim;
 use serde_json::Value;
 
-use crate::git_command_error::{exit_error, plain_error, utf16_len};
+use crate::git_command_error::{context_error, exit_error, plain_error, utf16_len};
 use crate::git_execute::{GitFailure, GitResult, GitRun, execute_git};
 use crate::git_failure_detail::{fetch_failure_detail, is_ref_lock_failure};
 use crate::git_switch_ref::{parse_remote_names, parse_remote_ref_with_remote_names};
@@ -212,9 +213,19 @@ pub async fn fetch_worktree_base_commit(
     else {
         return Ok(None);
     };
+    fetch_base_commit_of(git, cwd, &remote_name, &branch_name).await
+}
+
+/// `fetchWorktreeBaseCommit` of a `remote` that the caller resolved.
+pub async fn fetch_base_commit_of(
+    git: &str,
+    cwd: &str,
+    remote_name: &str,
+    branch_name: &str,
+) -> Result<Option<RemoteTrackingCommit>, GitFailure> {
     let remote_ref_name = format!("{remote_name}/{branch_name}");
     // A missing remote branch can leave a stale tracking ref; never resolve it.
-    if !fetch_remote(git, cwd, &remote_name, &remote_ref_name).await? {
+    if !fetch_remote(git, cwd, remote_name, &remote_ref_name).await? {
         return Ok(None);
     }
     let commit = format!("refs/remotes/{remote_ref_name}^{{commit}}");
@@ -236,6 +247,50 @@ async fn branch_exists(git: &str, cwd: &str, branch: &str) -> Result<bool, GitFa
     let timeout = Some(Duration::from_secs(5));
     let result = probe(git, "GitVcsDriver.branchExists", cwd, &args, timeout).await?;
     Ok(result.exit_code == Some(0))
+}
+
+/// `resolveAvailableBranchName`. The caller holds the repository's shared-config lock.
+pub async fn available_branch_name(
+    git: &str,
+    cwd: &str,
+    requested: &str,
+) -> Result<String, GitFailure> {
+    let args = strings(&["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"]);
+    let mut run = GitRun::new("GitVcsDriver.resolveAvailableBranchName", cwd, args);
+    run.max_output = 16 * 1024 * 1024;
+    let listed = execute_git(git, &run).await?.stdout;
+    // Case variants too: loose refs can live on case-insensitive filesystems.
+    let branches: HashSet<String> = (listed.split('\n'))
+        .filter(|name| !name.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let parents = |name: &str| -> Vec<String> {
+        let ends = name.match_indices('/').map(|(end, _)| end);
+        ends.map(|end| name[..end].to_owned()).collect()
+    };
+    let mut blocked = branches.clone();
+    blocked.extend(branches.iter().flat_map(|branch| parents(branch)));
+    let under_a_branch =
+        (parents(requested).iter()).any(|name| branches.contains(&name.to_lowercase()));
+    let desired = if under_a_branch {
+        requested.replace('/', "-")
+    } else {
+        requested.to_owned()
+    };
+    let numbered = (1..=100).map(|suffix| format!("{desired}-{suffix}"));
+    let free = std::iter::once(desired.clone())
+        .chain(numbered)
+        .find(|name| !blocked.contains(&name.to_lowercase()));
+    free.ok_or_else(|| {
+        let args = strings(&["branch", "-m", "--", &desired]);
+        let detail = format!("Could not find an available branch name for '{desired}'.");
+        GitFailure::Error(context_error(
+            "GitVcsDriver.renameBranch",
+            cwd,
+            &args,
+            &detail,
+        ))
+    })
 }
 
 /// `renameBranch` with `exactName`. The caller holds the repository's shared-config lock.
@@ -293,6 +348,24 @@ mod tests {
             _folders: (cwd_folder, remote_folder),
             cwd,
             remote,
+        }
+    }
+
+    #[tokio::test]
+    async fn picks_a_name_that_no_branch_blocks() {
+        let Fixture { cwd, _folders, .. } = fixture();
+        for branch in ["Fix", "t3-fix/child", "topic", "topic-1"] {
+            git(&cwd, &["branch", branch]);
+        }
+        for (requested, free) in [
+            ("new", "new"),
+            ("fix", "fix-1"),
+            ("t3-fix", "t3-fix-1"),
+            ("fix/login", "fix-login"),
+            ("topic", "topic-2"),
+        ] {
+            let name = available_branch_name("git", &cwd, requested).await;
+            assert_eq!(name.unwrap(), free, "{requested}");
         }
     }
 

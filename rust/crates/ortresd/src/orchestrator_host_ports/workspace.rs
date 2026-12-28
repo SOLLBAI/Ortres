@@ -29,17 +29,27 @@ use ortres_store::project_store::get_project;
 use ortres_store::shell_snapshot::get_thread_shell_by_value;
 use serde_json::Value;
 
+use super::launch::{
+    ClonesHere, LaunchPorts, LaunchedCheckpoints, LaunchedProjects, LaunchedScripts,
+    ManagedFolders, NodeBranchNames, SetupTerminals,
+};
+use super::launch_git::LaunchedGit;
+use super::launch_task_folders::LaunchedTaskFolders;
 use crate::checkpoint_rollback::{RollbackGitWorkflow, WorkspaceLeases};
 use crate::checkpoint_service::{CheckpointService, CheckpointServiceDeps};
 use crate::orchestrator_runtime::host_ports::{Projects, SetupScripts, TurnStartLeases, Worktrees};
 use crate::owned_tables::{Caller, OwnedTables, now_iso};
-use crate::project::project_enrichment_service;
+use crate::project::managed_project_folders::{self, ManagedProjectFoldersDeps};
+use crate::project::node_projects::ServerGit;
+use crate::project::project_clone_host::PROJECT_CLONES;
+use crate::project::project_enrichment_service::{self, ProjectEnrichmentService};
 use crate::project::project_favicon_resolver::ProjectFaviconResolver;
 use crate::project::project_service::{
     self, ProjectService, ProjectServiceDeps, ServerSettingsService,
 };
 use crate::project::project_setup_script_runner::{
-    self, ProjectSetupScriptRunnerDeps, TerminalManager, TerminalSubscription,
+    self, ProjectSetupScriptRunner, ProjectSetupScriptRunnerDeps, TerminalManager,
+    TerminalSubscription,
 };
 use crate::project::run_finalization_projects::ProjectServices;
 use crate::project::t3_project_file_loader;
@@ -80,6 +90,7 @@ pub struct WorkspaceInputs {
 /// The fields of `HostPorts` of the same names, and what else is built over the same services.
 pub struct WorkspacePorts {
     pub projects: Arc<ProjectService>,
+    pub enrichment: Arc<ProjectEnrichmentService>,
     pub folders: WorkspaceFolders,
     pub session_projects: Arc<dyn ProviderSessionProjects>,
     pub turn_start_projects: Arc<dyn ProviderTurnStartProjects>,
@@ -95,13 +106,15 @@ pub struct WorkspacePorts {
     pub turn_start_worktrees: Arc<dyn ProviderTurnStartWorktrees>,
     pub worktree_restore: Arc<dyn ThreadWorktreeRestore>,
     pub setup_scripts: Arc<dyn ProviderTurnStartSetupScripts>,
+    pub setup_script_runner: Arc<ProjectSetupScriptRunner>,
     pub task_folders: Arc<dyn TaskFolders>,
+    pub launch: LaunchPorts,
 }
 
 /// The terminals of this process, which Node starts after the orchestrator is built.
 struct LiveTerminals;
 
-fn terminals() -> Result<Arc<TerminalHost>, TerminalError> {
+pub(super) fn terminals() -> Result<Arc<TerminalHost>, TerminalError> {
     (TERMINALS.host())
         .map_err(|_| TerminalError::Unavailable("The terminals have not started.".to_owned()))
 }
@@ -210,6 +223,7 @@ pub fn workspace_ports(inputs: WorkspaceInputs) -> WorkspacePorts {
     let clock = stores.clock;
     let now: Clock = Arc::new(move || clock.now());
 
+    let node = Arc::clone(vcs.node());
     let server_git = Arc::new(ServerGitWorkflow {
         vcs,
         registry: Arc::clone(&source_control.vcs),
@@ -264,14 +278,22 @@ pub fn workspace_ports(inputs: WorkspaceInputs) -> WorkspacePorts {
         is_windows: cfg!(windows),
     }));
 
+    let checkpoint_store = Arc::new(VcsCheckpointStore::new(
+        Arc::clone(&source_control.vcs),
+        &git,
+    ));
     let checkpoints = Arc::new(CheckpointService::new(CheckpointServiceDeps {
-        store: Arc::new(VcsCheckpointStore::new(
-            Arc::clone(&source_control.vcs),
-            &git,
-        )),
+        store: checkpoint_store.clone(),
         workspace_folders: folders.clone(),
         now: Arc::clone(&now),
     }));
+    let managed_folders = managed_project_folders::make(ManagedProjectFoldersDeps {
+        base_dir: base_dir.clone(),
+        git_workflow: server_git.clone(),
+        git: Arc::new(ServerGit(git.clone())),
+        projects: projects.clone(),
+        now: Arc::clone(&now),
+    });
     let capture = checkpoint_capture_service::layer(CaptureServices {
         sql: sql.clone(),
         events: stores.event_sink,
@@ -293,16 +315,29 @@ pub fn workspace_ports(inputs: WorkspaceInputs) -> WorkspacePorts {
         before_send: Arc::new(layer_thread_worktree_restore(Arc::clone(&missing))),
         missing,
     });
-    let setup_scripts = project_setup_script_runner::make(ProjectSetupScriptRunnerDeps {
-        projects: Arc::clone(&projects),
-        get_thread_shell: thread_shells(sql),
-        terminal_manager: Arc::new(LiveTerminals),
-        server_settings: Arc::clone(&settings),
-        uuid_v4: Arc::new(random_uuid_v4),
-        now,
-        sleep: Arc::new(|duration| Box::pin(tokio::time::sleep(duration))),
-    });
+    let setup_script_runner = Arc::new(project_setup_script_runner::make(
+        ProjectSetupScriptRunnerDeps {
+            projects: Arc::clone(&projects),
+            get_thread_shell: thread_shells(sql),
+            terminal_manager: Arc::new(LiveTerminals),
+            server_settings: Arc::clone(&settings),
+            uuid_v4: Arc::new(random_uuid_v4),
+            now,
+            sleep: Arc::new(|duration| Box::pin(tokio::time::sleep(duration))),
+        },
+    ));
     let project_reads = Arc::new(Projects(Arc::clone(&projects)));
+    let launch = LaunchPorts {
+        projects: Arc::new(LaunchedProjects(Arc::clone(&projects))),
+        clones: Arc::new(ClonesHere(&PROJECT_CLONES)),
+        terminals: Arc::new(SetupTerminals),
+        git: Arc::new(LaunchedGit::new(Arc::clone(&server_git))),
+        checkpoint_store: Arc::new(LaunchedCheckpoints(checkpoint_store)),
+        setup_scripts: Arc::new(LaunchedScripts(Arc::clone(&setup_script_runner))),
+        text_generation: Arc::new(NodeBranchNames(node)),
+        managed_folders: Arc::new(ManagedFolders(managed_folders)),
+        task_folders: Arc::new(LaunchedTaskFolders::new(Arc::clone(&task_folders))),
+    };
 
     WorkspacePorts {
         folders,
@@ -310,9 +345,10 @@ pub fn workspace_ports(inputs: WorkspaceInputs) -> WorkspacePorts {
         turn_start_projects: project_reads,
         finalization_projects: Arc::new(ProjectServices {
             projects: Arc::clone(&projects),
-            enrichment,
+            enrichment: Arc::clone(&enrichment),
         }),
         projects,
+        enrichment,
         baseline_checkpoints: checkpoints.clone(),
         checkpoint_capture: Arc::new(capture),
         rollback_checkpoints: checkpoints,
@@ -338,8 +374,10 @@ pub fn workspace_ports(inputs: WorkspaceInputs) -> WorkspacePorts {
         turn_start_leases: Arc::new(TurnStartLeases),
         turn_start_worktrees: worktrees.clone(),
         worktree_restore: worktrees,
-        setup_scripts: Arc::new(SetupScripts(Arc::new(setup_scripts))),
+        setup_scripts: Arc::new(SetupScripts(Arc::clone(&setup_script_runner))),
+        setup_script_runner,
         task_folders,
+        launch,
     }
 }
 

@@ -4,12 +4,12 @@ use std::sync::LazyLock;
 
 use icu_normalizer::DecomposingNormalizerBorrowed;
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::js_text::{is_js_space, js_trim};
 
 /// `BranchNamingMode` of `packages/contracts/src/settings.ts`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BranchNamingMode {
     Static,
@@ -18,7 +18,7 @@ pub enum BranchNamingMode {
 }
 
 /// `BranchNamingOptions` of `packages/contracts/src/settings.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct BranchNamingOptions {
     pub mode: BranchNamingMode,
     #[serde(default)]

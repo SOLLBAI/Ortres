@@ -32,6 +32,7 @@ use super::host_ports::{
 };
 use super::node_agents::{ThreadAgents, ThreadAgentsInput};
 use super::node_cleanup::NodeCleanup;
+use super::node_codex::{self, NodeCodexInput};
 use super::node_credentials::{NodeCredentials, routes_alike};
 use super::node_instances::{KnownInstances, NodeInstances};
 use super::node_settings::NodeServerSettings;
@@ -50,7 +51,8 @@ use crate::orchestrator_host_ports::reads::{
 use crate::orchestrator_host_ports::settings::NodeSettings;
 use crate::orchestrator_host_ports::workspace::{WorkspaceInputs, workspace_ports};
 use crate::owned_tables::{OwnedTables, now_millis};
-use crate::preview_agent_activity;
+use crate::preview::port_scanner::discovery::PortDiscovery;
+use crate::project::project_enrichment_service::ProjectEnrichmentService;
 use crate::provider::claude_adapter_v2::node_host::{NodeClaudeHost, make_node_claude_adapter};
 use crate::provider::model_manifest::{BUNDLED_MODEL_MANIFEST, provider_compatibility};
 use crate::provider_installation_gate::NodeInstallationGate;
@@ -70,6 +72,7 @@ pub struct ServerServices {
     pub source_control: Arc<SourceControlServices>,
     pub git: String,
     pub agent_profiles: Arc<AgentProfilesHost>,
+    pub ports: Arc<PortDiscovery>,
 }
 
 /// `None` inside when this server has no Git that ortresd can run.
@@ -108,6 +111,7 @@ struct Work {
 pub struct RunningThreads {
     pub runtime: OrchestrationRuntime,
     pub agents: Arc<ThreadAgents>,
+    pub project_enrichment: Arc<ProjectEnrichmentService>,
     /// Empty once the threads were stopped.
     work: Mutex<Option<Work>>,
     /// Held for the life of the process, as `runtime` can write that long. Its connection is not
@@ -168,12 +172,29 @@ async fn start(granted: Granted) -> Result<(), String> {
         server.agents.paths.base_dir.clone(),
     );
     let attachments_dir = server.agents.paths.attachments_dir.clone();
+    let provider_status_cache_dir = server.agents.paths.provider_status_cache_dir.clone();
+    let legacy_subagent_thread_ids = server.agents.legacy_subagent_thread_ids.clone();
+    let process = agent_process_host();
+    let host_environment = process.environment.clone();
     let agents = ThreadAgents::new(ThreadAgentsInput {
         node: Arc::clone(&node),
         host: server.agents,
         mcp_sessions: mcp_sessions.clone(),
         continuation_requests: continuation_requests.clone(),
-        process: agent_process_host(),
+        process,
+    });
+    let codex = node_codex::make_adapter(NodeCodexInput {
+        node: Arc::clone(&node),
+        instances: INSTANCES.clone(),
+        ports: Arc::clone(&services.ports),
+        native_events: agents.native_event_logger(),
+        mcp_sessions: mcp_sessions.clone(),
+        continuation_requests: continuation_requests.clone(),
+        legacy_subagent_thread_ids,
+        host_environment,
+        base_dir: base_dir.clone(),
+        attachments_dir: attachments_dir.clone(),
+        provider_status_cache_dir: provider_status_cache_dir.into(),
     });
     let claude = make_node_claude_adapter(NodeClaudeHost {
         node: Arc::clone(&node),
@@ -182,13 +203,15 @@ async fn start(granted: Granted) -> Result<(), String> {
         continuation_requests: continuation_requests.clone(),
         base_dir: base_dir.clone(),
         attachments_dir: attachments_dir.clone(),
-        native_events: agents.native_events(),
+        native_events: agents.native_event_logger(),
+        ports: Arc::clone(&services.ports),
     });
     let instances = NodeInstances::new(
         Arc::clone(&node),
         INSTANCES.clone(),
         HashMap::from([
             ("acpRegistry".to_owned(), agents.make_adapter()),
+            ("codex".to_owned(), codex),
             ("claudeAgent".to_owned(), claude),
         ]),
     );
@@ -203,6 +226,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         worktrees_dir: server.worktrees_dir,
         home_directory: server.home_directory,
     });
+    let project_enrichment = Arc::clone(&workspace.enrichment);
     let profiles = services.agent_profiles.service().await;
     let profiles = profiles.map_err(|error| format!("The agent profiles: {error}"))?;
     let credentials = Arc::new(NodeCredentials(Arc::clone(&node)));
@@ -297,6 +321,7 @@ async fn start(granted: Granted) -> Result<(), String> {
     let running = Arc::new(RunningThreads {
         runtime,
         agents,
+        project_enrichment,
         work: Mutex::new(Some(Work {
             workers,
             _continuations: continuations,

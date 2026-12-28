@@ -9,9 +9,11 @@ import * as Logger from "effect/Logger";
 import * as NetAddress from "effect/net/NetAddress";
 import * as TestClock from "effect/testing/TestClock";
 
+import { SidecarHost } from "./sidecar.ts";
 import {
   acceptsPrivateNetworkConnection,
   closeNonPrivateNetworkConnections,
+  localListener,
   loopbackUrlHostForAddress,
   resolveHeadlessConnectionString,
   resolveLocalOrigin,
@@ -25,6 +27,26 @@ const ipv4 = (address: string, internal = false): NodeOS.NetworkInterfaceInfo =>
   internal,
   cidr: `${address}/24`,
 });
+
+it.effect("names ortresd's listener instead of the internal one when this server started it", () =>
+  Effect.gen(function* () {
+    const internal = NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 41001);
+    const alone = yield* SidecarHost;
+    expect(yield* localListener(alone, internal)).toEqual({ urlHost: "127.0.0.1", port: 41001 });
+    for (const [host, urlHost] of [
+      [null, "127.0.0.1"],
+      ["0.0.0.0", "127.0.0.1"],
+      ["192.168.1.42", "192.168.1.42"],
+      ["::1", "[::1]"],
+    ] as const) {
+      const publicListener = Effect.succeed({ host, port: 3773 });
+      expect(yield* localListener({ ...alone, publicListener }, internal)).toEqual({
+        urlHost,
+        port: 3773,
+      });
+    }
+  }),
+);
 
 it("resolves wildcard hosts to a concrete external interface when one is available", () => {
   const connectionString = resolveHeadlessConnectionString("0.0.0.0", 3773, {

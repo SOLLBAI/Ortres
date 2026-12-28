@@ -84,7 +84,7 @@ fn failed(thread_id: &str, message: String, cause: Value) -> Value {
     })
 }
 
-fn store_defect(error: &OrchestrationEventStoreError) -> Value {
+pub(super) fn store_defect(error: &OrchestrationEventStoreError) -> Value {
     let fields = error.to_value();
     let mut defect = json!({ "name": fields["_tag"], "message": error.to_string() });
     if let Some(cause) = fields.get("cause") {

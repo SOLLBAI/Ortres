@@ -81,7 +81,7 @@ const unfit = Effect.gen(function* () {
       instance.enabled === undefined &&
       providerInstanceConfigEnabledFlag(instance.config) === undefined;
     if (undecided || resolveProviderInstanceEnabled(instance)) {
-      return `the provider ${id} is on, and ortresd cannot run its agent`;
+      return `the provider ${id} is on, and ortresd cannot run its agent yet`;
     }
   }
   // Imported first, so that the check below sees the providers of all threads.
@@ -96,7 +96,7 @@ const unfit = Effect.gen(function* () {
   const missing = used.find(({ instanceId }) => instanceId === null || !runnable.has(instanceId));
   return missing === undefined
     ? undefined
-    : `a thread uses the provider ${missing.instanceId ?? "(none)"}, which is off or which ortresd cannot run`;
+    : `a thread uses the provider ${missing.instanceId ?? "(none)"}, which is off or whose agent ortresd cannot run yet`;
 }).pipe(
   Effect.catch((cause) =>
     Effect.logWarning("Could not check whether ortresd can run the threads", { cause }).pipe(

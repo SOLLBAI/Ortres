@@ -607,6 +607,10 @@
       "types": "./src/mcpApp.ts",
       "import": "./src/mcpApp.ts"
     },
+    "./ortresdAttach": {
+      "types": "./src/ortresdAttach.ts",
+      "import": "./src/ortresdAttach.ts"
+    },
     "./atomicWrite": {
       "types": "./src/atomicWrite.ts",
       "import": "./src/atomicWrite.ts"

@@ -6,9 +6,10 @@
 //! An error is the `GitCommandError` or `GitManagerError` as JSON, with its `cause`.
 
 use futures::future::BoxFuture;
+use ortres_orchestration::thread_launch_service::CreateWorktreeProgress;
 use serde_json::Value;
 
-use crate::git_worktree_run::CreateWorktreeInput;
+use crate::git_worktree_run::{CreateWorktreeInput, CreationAttempt};
 
 /// What `resolveRemoteTrackingCommit` answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +38,16 @@ pub trait GitWorkflow: Send + Sync {
         &'a self,
         input: CreateWorktreeInput<'a>,
     ) -> BoxFuture<'a, Result<Value, Value>>;
+
+    /// [`Self::create_worktree`] that reports on its way. A Git of tests reports nothing.
+    fn create_worktree_reporting<'a>(
+        &'a self,
+        input: CreateWorktreeInput<'a>,
+        _progress: Option<&'a dyn CreateWorktreeProgress>,
+        _attempt: Option<&'a CreationAttempt>,
+    ) -> BoxFuture<'a, Result<Value, Value>> {
+        self.create_worktree(input)
+    }
 
     fn list_local_branch_names<'a>(
         &'a self,

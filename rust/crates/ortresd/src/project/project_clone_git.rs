@@ -14,7 +14,7 @@ use serde_json::Value;
 use tokio::sync::watch;
 
 use crate::git_command_error::{context_error, exit_error, timed_out_error};
-use crate::git_execute::DEFAULT_TIMEOUT;
+use crate::git_execute::{DEFAULT_TIMEOUT, emit_lines};
 use crate::project::project_clone_tracker::{
     CloneRepositoryRequest, CloneRepositoryResult, PreparedProjectClone,
     ProjectCloneProgressCallback, ProjectCloneRepository, ProjectCloneStartInput,
@@ -25,8 +25,6 @@ use crate::source_control::source_control_repository_service::{
 };
 
 const FORCE_KILL_AFTER: Duration = Duration::from_secs(1);
-/// A longer unterminated line is dropped, as Node drops it.
-const MAX_PENDING_LINE: usize = 64 * 1024;
 /// Enough of stderr to classify a failure by.
 const STDERR_TAIL: usize = 8 * 1024;
 const REPOSITORY_SELECTORS: [&str; 6] = [
@@ -152,31 +150,6 @@ pub(crate) fn environment(extra: Vec<(String, String)>) -> Vec<(String, String)>
     env
 }
 
-/// Hands `on_line` each line `pending` completes, split on `\r` or `\n` as progress needs.
-fn emit_lines(pending: &mut Vec<u8>, on_line: Option<&(dyn Fn(&str) + Send + Sync)>, end: bool) {
-    let mut start = 0;
-    for index in 0..pending.len() {
-        if pending[index] == b'\r' || pending[index] == b'\n' {
-            if let Some(on_line) = on_line
-                && index > start
-            {
-                on_line(&String::from_utf8_lossy(&pending[start..index]));
-            }
-            start = index + 1;
-        }
-    }
-    pending.drain(..start);
-    if end
-        && !pending.is_empty()
-        && let Some(on_line) = on_line
-    {
-        on_line(&String::from_utf8_lossy(pending));
-    }
-    if end || pending.len() > MAX_PENDING_LINE {
-        pending.clear();
-    }
-}
-
 async fn run(git: String, command: GitCommand, running: Arc<Running>) -> Result<(), Value> {
     let GitCommand {
         operation,
@@ -223,10 +196,14 @@ async fn run(git: String, command: GitCommand, running: Arc<Running>) -> Result<
             while let Some(chunk) = stderr.next().await {
                 tail.extend_from_slice(&chunk);
                 tail.drain(..tail.len().saturating_sub(STDERR_TAIL));
-                pending.extend_from_slice(&chunk);
-                emit_lines(&mut pending, on_stderr_line.as_deref(), false);
+                if let Some(on_line) = on_stderr_line.as_deref() {
+                    pending.extend_from_slice(&chunk);
+                    emit_lines(&mut pending, on_line, false);
+                }
             }
-            emit_lines(&mut pending, on_stderr_line.as_deref(), true);
+            if let Some(on_line) = on_stderr_line.as_deref() {
+                emit_lines(&mut pending, on_line, true);
+            }
             tail
         };
         let (_, tail) = tokio::join!(drain, read);
@@ -398,9 +375,9 @@ mod tests {
         let seen = Arc::clone(&lines);
         let on_line = move |line: &str| seen.lock().unwrap().push(line.to_owned());
         let mut pending = b"a 1%\ra 2%\r\nb\nc".to_vec();
-        emit_lines(&mut pending, Some(&on_line), false);
+        emit_lines(&mut pending, &on_line, false);
         assert_eq!(pending, b"c");
-        emit_lines(&mut pending, Some(&on_line), true);
+        emit_lines(&mut pending, &on_line, true);
         assert_eq!(*lines.lock().unwrap(), ["a 1%", "a 2%", "b", "c"]);
     }
 
