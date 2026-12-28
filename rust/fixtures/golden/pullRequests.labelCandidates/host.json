@@ -1,0 +1,87 @@
+[
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ViewerPermissions($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}}",
+      "operationName": "ViewerPermissions",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":false,\"autoMergeAllowed\":true,\"viewerPermission\":\"WRITE\",\"pullRequest\":{\"viewerCanUpdate\":true,\"viewerDidAuthor\":true,\"headRepository\":{\"viewerPermission\":\"WRITE\"}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query LabelCandidates($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){labels(first:100 orderBy:{field:NAME direction:ASC}){pageInfo{hasNextPage}nodes{name color description}}pullRequest(number:$number){labels(first:100){nodes{name}}}}}",
+      "operationName": "LabelCandidates",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"labels\":{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[{\"name\":\"bug\",\"color\":\"d73a4a\",\"description\":\"Something is broken\"},{\"name\":\"docs\",\"color\":\"0075ca\",\"description\":null},{\"name\":\"enhancement\",\"color\":\"a2eeef\",\"description\":\"New feature or request\"}]},\"pullRequest\":{\"labels\":{\"nodes\":[{\"name\":\"bug\"},{\"name\":\"docs\"}]}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ViewerPermissions($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}}",
+      "operationName": "ViewerPermissions",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 8
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":false,\"autoMergeAllowed\":true,\"viewerPermission\":\"WRITE\",\"pullRequest\":{\"viewerCanUpdate\":false,\"viewerDidAuthor\":false,\"headRepository\":null}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query LabelCandidates($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){labels(first:100 orderBy:{field:NAME direction:ASC}){pageInfo{hasNextPage}nodes{name color description}}pullRequest(number:$number){labels(first:100){nodes{name}}}}}",
+      "operationName": "LabelCandidates",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 8
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"labels\":{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[{\"name\":\"bug\",\"color\":\"d73a4a\",\"description\":\"Something is broken\"},{\"name\":\"docs\",\"color\":\"0075ca\",\"description\":null},{\"name\":\"enhancement\",\"color\":\"a2eeef\",\"description\":\"New feature or request\"}]},\"pullRequest\":{\"labels\":{\"nodes\":[]}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ViewerPermissions($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}}",
+      "operationName": "ViewerPermissions",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 9
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":false,\"autoMergeAllowed\":true,\"viewerPermission\":\"WRITE\",\"pullRequest\":null}},\"errors\":[{\"type\":\"NOT_FOUND\",\"path\":[\"repository\",\"pullRequest\"],\"message\":\"Could not resolve to a PullRequest with the number of 9.\"}]}"
+    }
+  }
+]

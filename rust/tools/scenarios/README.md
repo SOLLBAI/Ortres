@@ -38,6 +38,7 @@ traces; `--keep` keeps the temporary data directories.
 | `server-reads`               | `server.getHostResources`, `server.discoverSourceControl` and the first `subscribeResourceMonitor` item, then unsubscribe: both servers report the same field names and types and the same tools as available or missing. Readings and versions are not compared. |
 | `linked-environments`        | With two servers: list and unlink with nothing linked, refuse a link while the setting is off and to a closed port, then link the second server with a pairing code, list and unlink it.                                                                          |
 | `relay-and-sign-in`          | `cloud.getRelayClientStatus`, and `sourceControl.signInCancel` and `signOut` with nobody signed in. Nothing is installed or signed in.                                                                                                                            |
+| `pull-request-refreshes`     | Follow the pull request refreshes, invalidate everything and wait for a new revision, then list the pull requests of a project without a remote. Asks no host.                                                                                                    |
 
 ## Architecture
 

@@ -66,6 +66,24 @@ export interface ProviderInstance {
   readonly textGeneration: ProviderTextGeneration;
   readonly auth?: ProviderAuthController;
   readonly acpSessionManagement?: {
+    /** How to start the instance's agent for one operation that ortresd runs. */
+    readonly agent: (cwd: string) => Effect.Effect<
+      {
+        readonly spawn: {
+          readonly command: string;
+          readonly args: ReadonlyArray<string>;
+          readonly cwd?: string;
+          readonly env?: NodeJS.ProcessEnv;
+          readonly extendEnv?: boolean;
+          readonly shell?: false;
+        };
+        readonly authMethodId?: string;
+      },
+      AcpRegistryOperationError,
+      Scope.Scope
+    >;
+    /** ortresd changed one of the agent's providers, as `setProvider` would have. */
+    readonly providersChanged: Effect.Effect<void>;
     readonly listSessions: (input: {
       readonly cwd: string;
       readonly cursor?: string;

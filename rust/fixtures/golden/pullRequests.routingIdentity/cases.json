@@ -1,0 +1,23 @@
+[
+  {
+    "name": "a host with projects",
+    "method": "pullRequests.routingIdentity",
+    "payload": {
+      "host": "github.com"
+    }
+  },
+  {
+    "name": "spelled in capitals",
+    "method": "pullRequests.routingIdentity",
+    "payload": {
+      "host": "GitHub.com"
+    }
+  },
+  {
+    "name": "a host without projects",
+    "method": "pullRequests.routingIdentity",
+    "payload": {
+      "host": "git.example.com"
+    }
+  }
+]

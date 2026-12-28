@@ -1,0 +1,20 @@
+[
+  {
+    "name": "the account of a project",
+    "method": "pullRequests.routing",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7
+    }
+  },
+  {
+    "name": "of the other project",
+    "method": "pullRequests.routing",
+    "payload": {
+      "projectId": "p2",
+      "repository": "acme/api",
+      "number": 2
+    }
+  }
+]

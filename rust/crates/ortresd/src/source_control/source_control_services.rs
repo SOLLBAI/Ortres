@@ -105,7 +105,7 @@ pub fn settings_file(path: PathBuf, managed_policy: bool) -> ReadSettings {
 }
 
 pub struct SourceControlServices {
-    read_settings: ReadSettings,
+    pub read_settings: ReadSettings,
     pub host: Arc<dyn SourceControlHost>,
     pub providers: Arc<SourceControlProviderRegistry>,
     /// Every driver that has a `SourceControlDriver`: all but GitHub and GitCafe.

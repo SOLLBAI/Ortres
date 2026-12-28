@@ -1,0 +1,29 @@
+[
+  {
+    "name": "kinds of files",
+    "method": "pullRequests.changeBreakdown",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7
+    }
+  },
+  {
+    "name": "no files",
+    "method": "pullRequests.changeBreakdown",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 8
+    }
+  },
+  {
+    "name": "not found",
+    "method": "pullRequests.changeBreakdown",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 9
+    }
+  }
+]

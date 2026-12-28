@@ -1,0 +1,71 @@
+[
+  {
+    "name": "every change, with a body",
+    "payload": {
+      "actionId": "a1",
+      "cwd": "<root>/all",
+      "action": "commit",
+      "commitMessage": "Change everything there is to change in this repository, and say so at length\r\n\r\nFirst.\r\nSecond."
+    }
+  },
+  {
+    "name": "selected files, from a subfolder",
+    "payload": {
+      "actionId": "a2",
+      "cwd": "<root>/selected/sub",
+      "action": "commit",
+      "commitMessage": "Pick two",
+      "filePaths": ["[new].txt", "sub/b.txt"],
+      "featureBranch": false,
+      "threadId": "thread-1",
+      "projectId": "project-1"
+    }
+  },
+  {
+    "name": "selected files with a space in their path",
+    "payload": {
+      "actionId": "a7",
+      "cwd": "<root>/spaced",
+      "action": "commit",
+      "commitMessage": "Pick the new one",
+      "filePaths": ["my folder/new file.txt", "sub/b.txt"]
+    }
+  },
+  {
+    "name": "nothing to commit",
+    "payload": {
+      "actionId": "a3",
+      "cwd": "<root>/clean",
+      "action": "commit",
+      "commitMessage": "Nothing"
+    }
+  },
+  {
+    "name": "a hook that passes",
+    "payload": {
+      "actionId": "a4",
+      "cwd": "<root>/hooked",
+      "action": "commit",
+      "commitMessage": "Hooked"
+    }
+  },
+  {
+    "name": "a hook that refuses",
+    "payload": {
+      "actionId": "a5",
+      "cwd": "<root>/refused",
+      "action": "commit",
+      "commitMessage": "Refused"
+    }
+  },
+  {
+    "name": "a selected file that does not exist",
+    "payload": {
+      "actionId": "a6",
+      "cwd": "<root>/clean",
+      "action": "commit",
+      "commitMessage": "Missing",
+      "filePaths": ["missing.txt"]
+    }
+  }
+]
