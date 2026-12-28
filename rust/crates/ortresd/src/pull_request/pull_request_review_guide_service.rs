@@ -993,4 +993,4 @@ impl Inner {
 
 #[cfg(test)]
 #[path = "pull_request_review_guide_service_tests.rs"]
-mod tests;
+pub(super) mod tests;
