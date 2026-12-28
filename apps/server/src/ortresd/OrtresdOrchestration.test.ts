@@ -251,22 +251,29 @@ describe("ORTRES_RUST_ORCHESTRATOR", () => {
     }).pipe(Effect.scoped),
   );
 
-  const cursor = ProviderInstanceId.make("cursor");
-  const cursorKind = ProviderDriverKind.make("cursor");
+  const antigravity = ProviderInstanceId.make("antigravity");
+  const antigravityKind = ProviderDriverKind.make("antigravity");
   it.live.each([
     [
       "a provider it cannot run is on",
-      "provider cursor is on",
+      "provider antigravity is on",
       {
         settings: {
-          providerInstances: { ...replayInstance, [cursor]: { driver: cursorKind, enabled: true } },
+          providerInstances: {
+            ...replayInstance,
+            [antigravity]: { driver: antigravityKind, enabled: true },
+          },
         },
       },
     ],
     [
       "one would be turned on at startup",
-      "provider cursor is on",
-      { settings: { providerInstances: { ...replayInstance, [cursor]: { driver: cursorKind } } } },
+      "provider antigravity is on",
+      {
+        settings: {
+          providerInstances: { ...replayInstance, [antigravity]: { driver: antigravityKind } },
+        },
+      },
     ],
     [
       "a thread uses another provider",
