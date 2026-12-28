@@ -10,15 +10,17 @@ use serde_json::Value;
 use crate::composer_context_legacy::upgrade_legacy_context_message::sanitize_composer_context_label;
 use crate::js_text::js_trim;
 
+mod provider_text;
+
+pub use provider_text::project_composer_context_for_provider;
+
+const MAX_LINK_LABEL_LENGTH: usize = 512;
 const MAX_ID_SLUG: usize = 48;
 
 pub const ATTACHMENT_ONLY_BOOTSTRAP_PROMPT: &str = "[User attached one or more files without additional text. Respond using the conversation context and the attached files.]";
 
 static CONTEXT_LINK: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(
-        r"!?\[([^\[\]\n]{0,512})\]\(t3-context://v1/([a-z][a-z0-9-]{0,39})/([A-Za-z0-9_-]{1,128})\)",
-    )
-    .ok()
+    Regex::new(r"!?\[([^\[\]\n]{0,512})\]\(t3-context://v1/([^\s)]{1,200})\)").ok()
 });
 static ULTRATHINK: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"^(?i:Ultrathink):\s*").ok());
@@ -69,6 +71,18 @@ pub struct ContextReference {
     pub range: Range<usize>,
 }
 
+/// `parseComposerContextHref`, for what follows `t3-context://v1/`.
+fn parse_target(target: &str) -> Option<(&str, &str)> {
+    let (kind, id) = target.split_once('/')?;
+    let kind_letter = |ch: char| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-';
+    let id_letter = |ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-');
+    let kind_fits = kind.len() <= 40
+        && kind.starts_with(|ch: char| ch.is_ascii_lowercase())
+        && kind.chars().all(kind_letter);
+    let id_fits = (1..=128).contains(&id.len()) && id.chars().all(id_letter);
+    (kind_fits && id_fits).then_some((kind, id))
+}
+
 /// `collectComposerContextReferences`
 pub fn collect_composer_context_references(text: &str) -> Vec<ContextReference> {
     let Some(pattern) = CONTEXT_LINK
@@ -80,11 +94,16 @@ pub fn collect_composer_context_references(text: &str) -> Vec<ContextReference> 
     pattern
         .captures_iter(text)
         .filter_map(|found| {
-            let kind = found.get(2)?.as_str();
+            let label = found.get(1)?.as_str();
+            // The pattern counts characters, and JavaScript's counts UTF-16 units.
+            if label.encode_utf16().count() > MAX_LINK_LABEL_LENGTH {
+                return None;
+            }
+            let (kind, context_id) = parse_target(found.get(2)?.as_str())?;
             Some(ContextReference {
                 kind: kind.to_owned(),
-                context_id: found.get(3)?.as_str().to_owned(),
-                label: sanitize_composer_context_label(found.get(1)?.as_str(), kind),
+                context_id: context_id.to_owned(),
+                label: sanitize_composer_context_label(label, kind),
                 range: found.get(0)?.range(),
             })
         })

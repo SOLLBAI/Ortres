@@ -191,6 +191,13 @@ request, and the wakes that `pullRequestWatch.ts` writes, which a model reads. `
 cases of `pullRequestWatch.test.ts` with a recorder in between, and then made-up watches over reads
 that change at random from a fixed seed.
 
+## `composer_context`
+
+Not an RPC method: what `projectComposerContextForProvider` and `expandAssistantCitationsForProvider`
+make of a message, which a model reads. `record.mts` runs the cases of
+`composerContextReferences.test.ts` and `assistantCitations.test.ts` with a recorder in between, then
+made-up messages and records from a fixed seed, and citation links at the edges of what is read.
+
 ## `limit_recovery`
 
 Not an RPC method: what `getLimitRecoveryCandidates` and `getLimitRecoveryWakeAt` of Node's

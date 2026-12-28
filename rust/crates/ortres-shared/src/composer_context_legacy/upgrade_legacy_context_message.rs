@@ -8,6 +8,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
+use crate::js_text::{collapse_js_spaces, js_trim};
+
 use super::{
     LEGACY_MARKERS, PLACEHOLDER, ParsedEntry, REVIEW_TOKEN, element_record, inline_terminal_label,
     is_legacy_context_records, is_review_comment_context_record, parse_entries, preview_record,
@@ -23,9 +25,6 @@ const COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS: usize = 32_000;
 const COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS: usize = 8_000;
 const SHORT_STRING_MAX_CHARS: usize = 2_048;
 
-static LABEL_SEPARATORS: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"[\[\]\\\r\n]").ok());
-static WHITESPACE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\s+").ok());
 static PRECEDING_BOUNDARY: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?:\p{L}|\p{N}|\p{M}|[_@.-])$").ok());
 static FOLLOWING_BOUNDARY: LazyLock<Option<Regex>> =
@@ -50,17 +49,15 @@ fn trimmed_len(value: &str) -> usize {
 }
 
 pub(crate) fn sanitize_composer_context_label(label: &str, kind: &str) -> String {
-    let mut normalized = label.to_owned();
-    if let Some(pattern) = LABEL_SEPARATORS.as_ref() {
-        normalized = pattern.replace_all(&normalized, " ").into_owned();
-    }
-    if let Some(pattern) = WHITESPACE.as_ref() {
-        normalized = pattern.replace_all(&normalized, " ").into_owned();
-    }
-    let normalized = normalized.trim();
-    let cleaned: String = normalized
+    let separated = label.replace(['[', ']', '\\', '\r', '\n'], " ");
+    let collapsed = collapse_js_spaces(&separated);
+    let mut units = 0;
+    let cleaned: String = js_trim(&collapsed)
         .chars()
-        .take(COMPOSER_CONTEXT_LABEL_MAX_CHARS)
+        .take_while(|letter| {
+            units += letter.len_utf16();
+            units <= COMPOSER_CONTEXT_LABEL_MAX_CHARS
+        })
         .collect();
     if cleaned.is_empty() {
         kind.to_owned()

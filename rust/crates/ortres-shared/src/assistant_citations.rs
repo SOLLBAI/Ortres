@@ -10,7 +10,8 @@
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::js_text::{is_js_space, js_trim};
+use crate::codex_auth_handoff::decode_uri_component;
+use crate::js_text::{collapse_js_spaces, js_trim};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -33,7 +34,8 @@ fn citation_link_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         let pattern = format!(
-            r"\[Assistant quote\]\(({0}[^\s\)]+)\)",
+            // JavaScript's `\s` has U+FEFF and not U+0085.
+            r"\[Assistant quote\]\(({0}(?:[^\s\x{{feff}})]|\x{{85}})+)\)",
             regex::escape(CITATION_HREF_PREFIX)
         );
         Regex::new(&pattern).unwrap()
@@ -73,7 +75,7 @@ fn encode_path_part(value: &str) -> String {
 
 /// A `makeEntityId` id with `isMaxLength`: trimmed, then checked in UTF-16 units.
 fn entity_id(part: &str) -> Option<String> {
-    let decoded = urlencoding::decode(part).ok()?;
+    let decoded = decode_uri_component(part)?;
     let id = js_trim(&decoded);
     (!id.is_empty() && fits(id, ASSISTANT_CITATION_MAX_ID_LENGTH)).then(|| id.to_owned())
 }
@@ -133,9 +135,9 @@ pub fn parse_assistant_citation_href(href: &str) -> Option<AssistantCitation> {
         return None;
     }
     if !url.username().is_empty()
-        || url.password().is_some()
+        || url.password().is_some_and(|password| !password.is_empty())
         || url.port().is_some()
-        || url.fragment().is_some()
+        || url.fragment().is_some_and(|hash| !hash.is_empty())
     {
         return None;
     }
@@ -251,17 +253,7 @@ pub fn assistant_citation_label(citation: &AssistantCitation) -> String {
         .map(|c| js_trim(c))
         .filter(|s| !s.is_empty())
         .unwrap_or(&citation.text);
-    let mut preview = String::with_capacity(base.len());
-    let mut after_space = false;
-    for c in base.chars() {
-        let space = is_js_space(c);
-        if !space {
-            preview.push(c);
-        } else if !after_space {
-            preview.push(' ');
-        }
-        after_space = space;
-    }
+    let preview = collapse_js_spaces(base);
     if fits(&preview, 64) {
         return preview;
     }
