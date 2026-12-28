@@ -7,6 +7,7 @@
 //! A definition's body, its steps and the rest of its code come in as [`EngineDefinition`].
 
 mod calls;
+pub(crate) mod cluster_import;
 mod definition;
 mod journal;
 pub mod node_engine;
