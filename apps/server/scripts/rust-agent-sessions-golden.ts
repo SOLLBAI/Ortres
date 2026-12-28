@@ -74,7 +74,7 @@ const projects = cases.projects.map(
       updatedAt: "2026-01-01T00:00:00.000Z",
     }) as unknown as OrchestrationProjectShell,
 );
-const { providerInstances } = Schema.decodeUnknownSync(ServerSettingsSchema)({
+const { providerInstances } = Schema.decodeSync(ServerSettingsSchema)({
   providerInstances: cases.providerInstances,
 });
 const layer = AgentSessionScanner.layer.pipe(
