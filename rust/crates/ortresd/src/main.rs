@@ -115,6 +115,8 @@ mod cloud {
     pub mod published_archive;
     #[path = "relay_client_ledger.rs"]
     pub mod relay_client_ledger;
+    #[path = "relay_client_rpc.rs"]
+    pub mod relay_client_rpc;
     pub mod self_update;
     pub mod service_launcher_client;
     pub mod service_preflight;

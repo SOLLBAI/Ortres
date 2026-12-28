@@ -10,7 +10,11 @@ use tokio::sync::Notify;
 
 use super::*;
 use crate::forge::source_control_core::server_driver::SourceControlSignIn;
+use crate::forge::source_control_core::server_source_control_rate_limit;
 use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
+use crate::forge::source_control_github::server_driver as github;
+use crate::forge::source_control_github::server_git_hub_app_access::GitHubAppAccess;
+use crate::forge::source_control_github::server_git_hub_rest::{self, HttpClient, HttpResponse};
 use crate::project::project_clone_node::test_node::{FakeNode, died, start};
 use crate::server_source_control_provider::{
     ChangeRequest, CheckoutChangeRequestInput, CreateChangeRequestInput, CreateRepositoryInput,
@@ -20,6 +24,9 @@ use crate::server_source_control_provider::{
 };
 use crate::source_control::source_control_repository_service::{GitCommand, RepositoryGit};
 use crate::source_control::test_drivers;
+use crate::source_control::test_host::{ProbeHost, output};
+use futures::StreamExt as _;
+use ortres_shared::feature_flags::{FeatureFlagValues, FeatureFlags};
 
 fn git(cwd: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -143,11 +150,12 @@ impl RepositoryGit for StuckPush {
 
 fn accounts() -> SourceControlSignInService {
     let mut entry = test_drivers::entry("github");
+    let refused = || json!({ "_tag": "SourceControlSignInError" });
     entry.instance.sign_in = Some(SourceControlSignIn {
-        start: Arc::new(|_| Box::pin(std::future::pending())),
-        wait: Arc::new(|_| Box::pin(std::future::pending())),
-        cancel: Arc::new(|_| Box::pin(std::future::pending())),
-        sign_out: Arc::new(|_| Box::pin(std::future::pending())),
+        start: Arc::new(move |_| Box::pin(std::future::ready(Err(refused())))),
+        wait: Arc::new(move |_| Box::pin(std::future::ready(Err(refused())))),
+        cancel: Arc::new(move |_| Box::pin(std::future::ready(Err(refused())))),
+        sign_out: Arc::new(move |_| Box::pin(std::future::ready(Err(refused())))),
         access: Arc::new(|_, _| Box::pin(std::future::ready(Ok(json!("covered"))))),
         repositories: Some(Arc::new(|host| {
             Box::pin(std::future::ready(Err(json!({
@@ -233,6 +241,7 @@ fn fixture_with(node: FakeNode) -> Fixture {
     let rpc = SourceControlRpc {
         node: Arc::clone(&node.node),
         require_settings: Arc::new(|| Ok(())),
+        require_sign_in: Arc::new(|| Ok(())),
         repositories: SourceControlRepositoryService {
             cwd: text(folder.path()),
             home: text(folder.path()),
@@ -575,6 +584,7 @@ async fn hands_back_what_the_schema_would_reject() {
 async fn starts_nothing_while_only_node_can_answer_for_the_settings() {
     let mut fixture = fixture();
     fixture.rpc.require_settings = Arc::new(|| Err(hand_back()));
+    fixture.rpc.require_sign_in = Arc::new(|| Err(hand_back()));
     let work = text(&fixture.path("work"));
     let copy = text(&fixture.path("copy"));
     for (method, _) in METHODS {
@@ -667,4 +677,171 @@ fn every_method_names_a_scope_the_server_grants() {
             "{method}"
         );
     }
+}
+
+/// GitHub's app sign-in as `production` mounts it, over a settings file Node would write and a
+/// fake GitHub.
+async fn github_accounts(
+    client_id: Option<&str>,
+    node: Arc<NodeCalls>,
+    settings: Arc<Mutex<Value>>,
+) -> SourceControlSignInService {
+    let mut host = ProbeHost::versions(|_| None);
+    // `gh config get http_unix_socket` names no socket.
+    host.run = Arc::new(|_| Box::pin(std::future::ready(Ok(output(String::new())))));
+    host.settings = settings;
+    let http: HttpClient = Arc::new(|request| {
+        let body = match request.url.as_str() {
+            "https://github.com/login/device/code" => json!({
+                "device_code": "device-1",
+                "user_code": "ABCD-1234",
+                "verification_uri": "https://github.com/login/device",
+                "expires_in": 900,
+                "interval": 0,
+            }),
+            "https://github.com/login/oauth/access_token" => {
+                json!({ "access_token": "placeholder" })
+            }
+            "https://api.github.com/user" => json!({ "login": "octocat" }),
+            url => panic!("unexpected request: {url}"),
+        };
+        let response = HttpResponse {
+            status: 200,
+            headers: Default::default(),
+            body: futures::stream::iter([Ok(body.to_string().into_bytes())]).boxed(),
+        };
+        Box::pin(std::future::ready(Ok(response)))
+    });
+    let github = server_git_hub_rest::layer_over(
+        http,
+        node,
+        Arc::new(host),
+        Arc::new(server_source_control_rate_limit::make()),
+        FeatureFlags(FeatureFlagValues {
+            secret_providers: false,
+            tanstack_source: false,
+            github_app_client_id: client_id.map(str::to_owned),
+        }),
+        Default::default(),
+        "/".to_owned(),
+    )
+    .await;
+    let access = Arc::new(GitHubAppAccess::make(
+        github.rest,
+        Arc::clone(&github.app_sign_in),
+    ));
+    let mut entry = test_drivers::entry("github");
+    entry.instance.sign_in = Some(github::make_sign_in(github.app_sign_in, access));
+    let others = ["gitlab", "bitbucket"].map(test_drivers::entry);
+    let drivers: Vec<_> = std::iter::once(entry).chain(others).collect();
+    SourceControlSignInService::new(drivers.into())
+}
+
+/// What Node's answer to a case was: `{}` for a method without a result.
+fn node_exit(answer: Result<Value, Failure>) -> Value {
+    match answer {
+        Ok(Value::Null) => json!({}),
+        Ok(value) => json!({ "ok": value }),
+        Err(Failure::Fail(error)) => json!({ "err": { "_id": "Cause", "reasons": [
+            { "_tag": "Fail", "error": error }
+        ] } }),
+        Err(Failure::Die(defect)) => panic!("a defect: {defect}"),
+    }
+}
+
+#[tokio::test]
+async fn signs_in_and_out_like_node_in_the_recorded_cases() {
+    let node = start(|_, _| Exit::Success(Value::Null));
+    let settings = Arc::new(Mutex::new(json!({})));
+    let mut fixture = fixture();
+    let app_on = github_accounts(
+        Some("Iv-test-client"),
+        Arc::clone(&node.node),
+        Arc::clone(&settings),
+    )
+    .await;
+    let app_off = github_accounts(None, Arc::clone(&node.node), settings).await;
+    let recording = include_str!("../../../../fixtures/golden/sourceControl.signIn/node.ndjson");
+    let cases: Vec<Value> = recording
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("case"))
+        .collect();
+    assert_eq!(cases.len(), 14);
+    for case in cases {
+        let name = case["name"].as_str().expect("name");
+        fixture.rpc.accounts = if name.contains("app_off") {
+            app_off.clone()
+        } else {
+            app_on.clone()
+        };
+        let method = case["method"].as_str().expect("method");
+        let answer = fixture.call(method, case["payload"].clone()).await;
+        assert_eq!(node_exit(answer), case["exit"], "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_sign_in_is_saved_by_node_and_names_its_account() {
+    let settings = Arc::new(Mutex::new(json!({})));
+    let file = Arc::clone(&settings);
+    let node = start(move |tag, payload| {
+        assert_eq!(tag, "githubAppSaveSignIn");
+        let session = payload["session"].as_str();
+        *file.lock().unwrap() = session.map_or_else(
+            || json!({}),
+            |session| {
+                json!({ "sourceControlHosts": { "github": {
+                    "signIns": { "github.com": session }
+                } } })
+            },
+        );
+        Exit::Success(Value::Null)
+    });
+    let mut fixture = fixture();
+    fixture.rpc.accounts = github_accounts(
+        Some("Iv-test-client"),
+        Arc::clone(&node.node),
+        Arc::clone(&settings),
+    )
+    .await;
+    // Node would trim the host: the flow is the same one whichever way it is written.
+    let written = json!({ "provider": "github", "host": " GitHub.com " });
+    let plain = json!({ "provider": "github", "host": "github.com" });
+
+    let prompt = fixture
+        .call("sourceControl.signInStart", written)
+        .await
+        .expect("started");
+    assert_eq!(prompt["userCode"], "ABCD-1234");
+    assert!(prompt["expiresAt"].is_u64(), "{prompt}");
+    let signed_in = fixture
+        .call("sourceControl.signInWait", plain.clone())
+        .await
+        .expect("signed in");
+    assert_eq!(signed_in, json!({ "account": "octocat" }));
+    fixture
+        .call("sourceControl.signOut", plain)
+        .await
+        .expect("signed out");
+    assert_eq!(*settings.lock().unwrap(), json!({}));
+    assert_eq!(node.asked().len(), 2);
+}
+
+#[tokio::test]
+async fn sign_in_hands_back_only_what_node_refuses_to_decode() {
+    let mut fixture = fixture();
+    // Unreadable settings hand the other methods to Node, never half of a sign-in.
+    fixture.rpc.require_settings = Arc::new(|| Err(hand_back()));
+    for payload in [
+        json!({ "provider": "github", "host": " " }),
+        json!({ "provider": "GitHub", "host": "github.com" }),
+        json!({ "provider": "github" }),
+    ] {
+        let answer = fixture.call("sourceControl.signInWait", payload).await;
+        assert_eq!(answer, Err(hand_back()));
+    }
+    fixture.rpc.require_sign_in = Arc::new(|| Err(hand_back()));
+    let valid = json!({ "provider": "github", "host": "github.com" });
+    let answer = fixture.call("sourceControl.signOut", valid).await;
+    assert_eq!(answer, Err(hand_back()));
 }
