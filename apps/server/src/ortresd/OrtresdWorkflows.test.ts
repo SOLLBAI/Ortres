@@ -6,6 +6,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
@@ -65,12 +66,13 @@ const run = Effect.fn("run")(function* (
         Layer.provide(
           Layer.mergeAll(
             ortresd,
-            Layer.mock(WorkflowForge)({}),
+            Layer.mock(WorkflowForge)({} as never),
             Layer.mock(PeerMcpClient.PeerMcpClient)({}),
             Layer.mock(PeerLinks.PeerLinks)({}),
             Layer.mock(ServerEnvironment.ServerEnvironment)({
               getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-test")),
             }),
+            Layer.mock(SqlClient.SqlClient)({} as never),
             Layer.mock(ThreadManagement.ThreadManagementService)({}),
             Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
             Layer.mock(ProjectService.ProjectService)({}),
@@ -81,7 +83,8 @@ const run = Effect.fn("run")(function* (
         ),
         Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "ortres-workflows-" })),
         Layer.provideMerge(Layer.mergeAll(NodeCrypto.layer, NodeServices.layer)),
-      ) as Layer.Layer<Workflows.Workflows>,
+        Layer.orDie,
+      ),
     ),
   );
   return calls;
@@ -122,7 +125,7 @@ it.effect("fails as the workflow there did", () =>
         assert.instanceOf(missing, Workflows.WorkflowRunNotFoundError);
         const unknown = yield* Effect.flip(workflows.start("x", {}, { idempotencyKey: "k" }));
         assert.instanceOf(unknown, Workflows.WorkflowNotRegisteredError);
-      }),
+      }).pipe(Effect.orDie),
     (method) => ({
       error:
         method === "get"

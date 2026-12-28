@@ -84,7 +84,7 @@ const setup = Effect.fn("setup")(function* (definition: WorkflowDefinition) {
     Layer.mock(WorkflowAgents)({
       result: () => Effect.fail(new WorkflowAgentError({ reason: "The agent left." })),
     }),
-    Layer.mock(WorkflowForge)({}),
+    Layer.mock(WorkflowForge)({} as never),
   );
   bodies = yield* OrtresdWorkflowBodies.make().pipe(Effect.provide(layer));
   yield* bodies.register("one", definition);
