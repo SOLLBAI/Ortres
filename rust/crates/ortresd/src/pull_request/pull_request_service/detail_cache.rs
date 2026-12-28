@@ -294,7 +294,8 @@ impl PullRequestService {
         }
     }
 
-    /// `noteDetailReading`. Answers whether the reading is another than the last.
+    /// `noteDetailReading`. Answers whether the reading is another than the last. Whoever is told of
+    /// the details publishes the change in its state instead.
     fn note_detail_reading(&self, reference: &Value, next: &Value) -> bool {
         let scope = ref_scope(reference);
         let (changed, another) = {
@@ -319,10 +320,10 @@ impl PullRequestService {
             };
             (differs(&["state", "isDraft"]), differs(&["observedAt"]))
         };
-        if changed {
+        if changed && self.0.detail_readings.get().is_none() {
             self.publish_state_change(reference);
         }
-        another
+        changed || another
     }
 
     fn tell_of_detail(&self, reference: &Value, detail: &Value) {

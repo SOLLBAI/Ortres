@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import type { PullRequestInvalidateInput, ThreadPullRequestKey } from "@ortres/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -24,6 +25,8 @@ const setup = Effect.gen(function* () {
   const refused = yield* Queue.unbounded<Refreshed>();
   const invalidated: Array<readonly [PullRequestInvalidateInput, unknown]> = [];
   const changed: Array<ThreadPullRequestKey> = [];
+  const written: Array<unknown> = [];
+  const note = (...args: ReadonlyArray<unknown>) => Effect.sync(() => void written.push(args));
   const state = { down: false };
   const ortresd = {
     "internal.pullRequests.refreshed": (payload: Refreshed) =>
@@ -44,12 +47,24 @@ const setup = Effect.gen(function* () {
           subscribeLinkedThreadRefreshes: raised(linkedRevisions),
           invalidate: (input, options) =>
             Effect.sync(() => void invalidated.push([input, options])),
+          noteExternalWrite: note,
+          noteExternalAction: note,
           noteExternalStateChange: (key) => Effect.sync(() => void changed.push(key)),
         }),
       ),
     ),
   );
-  return { handlers, state, revisions, linkedRevisions, refreshed, refused, invalidated, changed };
+  return {
+    handlers,
+    state,
+    revisions,
+    linkedRevisions,
+    refreshed,
+    refused,
+    invalidated,
+    changed,
+    written,
+  };
 });
 
 it.effect("passes every revision on, whichever readers it is for", () =>
@@ -87,5 +102,31 @@ it.effect("forgets and syncs what ortresd says is old", () =>
     const key = { host: "github.com", repository: "acme/web", number: 7 };
     yield* handlers.pullRequestStateChanged(key);
     assert.deepStrictEqual(changed, [key]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("hands the writes and actions of ortresd to the service that holds the reads", () =>
+  Effect.gen(function* () {
+    const { handlers, written } = yield* setup;
+    const reference = {
+      projectId: "p1",
+      host: "github.com",
+      repository: "acme/web",
+      number: 7,
+    };
+    yield* handlers.pullRequestWritten({ ...reference, succeeded: true });
+    yield* handlers.pullRequestActed({ ...reference, succeeded: false, stack: true });
+    yield* handlers.pullRequestActed({
+      ...reference,
+      succeeded: true,
+      stack: false,
+      mergedAt: "2026-03-03T10:00:00Z",
+    });
+    assert.deepStrictEqual(written, [
+      [reference, true],
+      [reference, { succeeded: false, stack: true, mergedAt: undefined }],
+      [reference, { succeeded: true, stack: false, mergedAt: "2026-03-03T10:00:00Z" }],
+    ]);
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(handlers.pullRequestActed(reference))));
   }).pipe(Effect.scoped),
 );

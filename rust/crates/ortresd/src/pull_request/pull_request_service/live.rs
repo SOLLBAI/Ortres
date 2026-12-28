@@ -24,6 +24,7 @@ use super::effect_cache::lock;
 use super::filter_options_limit::{ResolveContext, SourceControlProviders};
 use super::github_api::GitHubApi;
 use super::live_listings::{self, Listed};
+use super::live_writes;
 use super::provider_api::PullRequestProviderApi;
 use super::pull_request_merge_event::{
     FilesViewedStore, ProjectShells, PullRequestService, PullRequestServiceDependencies, make,
@@ -51,14 +52,15 @@ use ortres_forge::server_git_hub_pull_request_api::{
 
 pub mod refreshes;
 
-use refreshes::{NodeSync, REFRESHES, Refreshes};
+use refreshes::{REFRESHES, Refreshes};
 
 /// The mounted methods, each with its scope. A method joins them with a line here and, where it
 /// asks GitHub something new, an arm in `github_api`.
-pub const METHODS: [(&str, &str); 21] = [
+pub const METHODS: [(&str, &str); 30] = [
     ("pullRequests.activity", "orchestration:read"),
     ("pullRequests.changeBreakdown", "orchestration:read"),
     ("pullRequests.checks", "orchestration:read"),
+    ("pullRequests.comment", "source-control:write"),
     ("pullRequests.detail", "orchestration:read"),
     ("pullRequests.diffFileContents", "orchestration:read"),
     ("pullRequests.filesViewed", "orchestration:read"),
@@ -68,21 +70,38 @@ pub const METHODS: [(&str, &str); 21] = [
     ("pullRequests.list", "orchestration:read"),
     ("pullRequests.listStats", "orchestration:read"),
     ("pullRequests.preview", "orchestration:read"),
+    ("pullRequests.replyToThread", "source-control:write"),
     ("pullRequests.reportState", "orchestration:read"),
+    ("pullRequests.requestReviewers", "source-control:write"),
     ("pullRequests.reviewerCandidates", "orchestration:read"),
     ("pullRequests.routing", "orchestration:read"),
     ("pullRequests.routingIdentity", "orchestration:read"),
+    ("pullRequests.runAction", "source-control:write"),
     ("pullRequests.setFilesViewed", "source-control:write"),
+    ("pullRequests.setLabels", "source-control:write"),
+    ("pullRequests.setReaction", "source-control:write"),
     ("pullRequests.setThreadResolution", "source-control:write"),
     ("pullRequests.stack", "orchestration:read"),
+    ("pullRequests.submitReview", "source-control:write"),
     ("pullRequests.summary", "orchestration:read"),
     ("pullRequests.threadComments", "orchestration:read"),
+    ("pullRequests.update", "source-control:write"),
+    ("pullRequests.updateComment", "source-control:write"),
 ];
 
 /// Those of [`METHODS`] that write to the host, which Node is told of.
-const WRITES: [&str; 2] = [
+const WRITES: [&str; 11] = [
+    "pullRequests.comment",
+    "pullRequests.replyToThread",
+    "pullRequests.requestReviewers",
+    "pullRequests.runAction",
     "pullRequests.setFilesViewed",
+    "pullRequests.setLabels",
+    "pullRequests.setReaction",
     "pullRequests.setThreadResolution",
+    "pullRequests.submitReview",
+    "pullRequests.update",
+    "pullRequests.updateComment",
 ];
 
 pub(super) const NODE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -318,7 +337,8 @@ impl PullRequestLive {
         let rpc = PullRequestRpc {
             pull_requests: pull_requests(&services, database_path)?,
             review_guides: None,
-            sync: Some(Arc::new(NodeSync(Arc::clone(&node)))),
+            // Node asks for it on the report of an action, once its own reads are gone.
+            sync: None,
         };
         Ok(Self::over(rpc, services, node))
     }
@@ -369,8 +389,10 @@ impl PullRequestLive {
         let live = Arc::clone(&self);
         // A client that goes away must not leave the write unreported.
         let written = tokio::spawn(async move {
+            let merges = live.rpc.pull_requests.0.merged_pull_requests.subscribe();
             let answer = live.rpc.call(&method, payload).await;
-            live.report_write(&method, reference, answer.is_ok()).await;
+            let report = live_writes::report(&method, &input, reference, answer.is_ok(), merges);
+            live_writes::tell(&live.node, live.refreshes, report).await;
             answer
         });
         written.await.unwrap_or_else(|error| {

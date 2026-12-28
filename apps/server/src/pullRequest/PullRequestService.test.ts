@@ -5719,3 +5719,95 @@ it.effect("tells another process which listings are old and notes the details it
     assert.deepStrictEqual(yield* service.readEpochs(ref), merged);
   }).pipe(Effect.scoped),
 );
+
+it.effect("does after an action of another process what follows one of its own", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [fakePullRequestProvider(SourceControlProviderKind.make("github"))],
+    });
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const other = { ...ref, number: 2 };
+    const merges = yield* Stream.toPull(yield* service.subscribeMerges);
+    const changes = yield* Stream.toPull(yield* service.subscribeStateChanges);
+    const refreshed = Stream.runHead(service.subscribeRefreshes).pipe(
+      Effect.map(Option.getOrThrow),
+    );
+    const before = yield* service.readEpochs(ref);
+    const otherBefore = yield* service.readEpochs(other);
+
+    // A refusal means readers hold stale state, but nothing changed for the threads linked to it.
+    yield* service.noteExternalAction(ref, { succeeded: false, stack: false });
+    const refused = yield* service.readEpochs(ref);
+    assert.isAbove(refused.reads, before.reads);
+    const refusedRefresh = yield* refreshed;
+
+    yield* service.noteExternalAction(ref, {
+      succeeded: true,
+      stack: false,
+      mergedAt: "2026-03-03T10:00:00Z",
+    });
+    assert.isAbove(yield* refreshed, refusedRefresh);
+    assert.isAbove((yield* service.readEpochs(ref)).reads, refused.reads);
+    assert.strictEqual((yield* service.readEpochs(other)).reads, otherBefore.reads);
+    assert.deepStrictEqual(yield* merges, [{ ...ref, mergedAt: "2026-03-03T10:00:00Z" }]);
+    // The refusal published none, so the first is this one's.
+    assert.deepStrictEqual(yield* changes, [
+      { host: "github.com", repository: "acme/web", number: 1 },
+    ]);
+
+    // An action on the stack may have moved every layer.
+    yield* service.noteExternalAction(ref, { succeeded: false, stack: true });
+    assert.isAbove((yield* service.readEpochs(other)).reads, otherBefore.reads);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("tells of one merge once when the merged details follow from another process", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [fakePullRequestProvider(SourceControlProviderKind.make("github"))],
+    });
+    const projectId = "p1" as ProjectId;
+    const ref = { projectId, host: "github.com", repository: "acme/web", number: 1 };
+    const last = { ...ref, number: 2 };
+    const mergedAt = "2026-07-02T00:00:00Z";
+    const reading = (observedAt: number, state: "open" | "merged") => ({
+      provider: SourceControlProviderKind.make("github"),
+      projectId,
+      repository: "acme/web",
+      number: 1,
+      title: "Merged",
+      url: "https://github.com/acme/web/pull/1",
+      state,
+      isDraft: false,
+      headBranch: "feature",
+      baseBranch: "main",
+      updatedAt: state === "merged" ? mergedAt : "2026-07-01T00:00:00Z",
+      ...(state === "merged" ? { mergedAt, closedAt: mergedAt } : {}),
+      observedAt,
+    });
+    yield* service.noteExternalDetail(ref, reading(1, "open"));
+    const merges = yield* service.subscribeMerges;
+    const changes = yield* service.subscribeStateChanges;
+
+    yield* service.noteExternalAction(ref, { succeeded: true, stack: false, mergedAt });
+    yield* service.noteExternalDetail(ref, reading(2, "merged"));
+    yield* service.noteExternalDetail(ref, reading(3, "merged"));
+    yield* service.noteExternalAction(last, { succeeded: true, stack: false, mergedAt });
+
+    const mergedNumbers = yield* merges.pipe(
+      Stream.map(({ number }) => number),
+      Stream.takeUntil((number) => number === 2),
+      Stream.runCollect,
+    );
+    assert.deepStrictEqual(Array.from(mergedNumbers), [1, 2]);
+    // The action's, then the first details that differ, as after an action of its own.
+    const changedNumbers = yield* changes.pipe(
+      Stream.map(({ number }) => number),
+      Stream.takeUntil((number) => number === 2),
+      Stream.runCollect,
+    );
+    assert.deepStrictEqual(Array.from(changedNumbers), [1, 1, 2]);
+  }).pipe(Effect.scoped),
+);

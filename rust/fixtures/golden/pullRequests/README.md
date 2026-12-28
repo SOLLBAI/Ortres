@@ -29,3 +29,12 @@ before the server refuses connections that leave the machine and the installed `
 
 Replayed by `pull_request_service::live::tests::refreshing`. The revisions of the streams are
 Node's to raise, so that test raises the recorded ones as Node would and compares what clients get.
+
+# The writes
+
+The nine methods that write (`comment`, `updateComment`, `update`, `submitReview`, `replyToThread`,
+`setReaction`, `requestReviewers`, `setLabels`, `runAction`) have folders of the same shape, written
+by `record-writes.mjs` on Windows, macOS or Linux: one server again, in that order, with
+`removeAgentCreditsOnMerge` on. `only-this-machine.mjs` keeps it off the network and away from an
+installed `gh`. `observedAt` is the time of the answer, so it is not compared. Replayed by
+`pull_request_service::live::tests::writes`, in the same way.

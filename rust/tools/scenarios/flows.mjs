@@ -584,4 +584,65 @@ export const flows = [
       record("terminal.close", { closed: true });
     },
   },
+  {
+    name: "pull-request-refreshes",
+    async run(context, record) {
+      const { client } = context;
+      const ids = makeIds();
+      // Without a remote there is no host to ask.
+      const workspace = makeGitRepository(NodePath.join(context.backend.tmp, "workspace-pulls"));
+      await createProject(client, ids, workspace, "Pull Request Project");
+
+      let newest = 0;
+      let wake = () => {};
+      const subscription = client.stream("pullRequests.subscribeRefreshes", {}, (revision) => {
+        newest = Math.max(newest, revision);
+        wake();
+      });
+      const revisionAbove = async (known) => {
+        const deadline = setTimeout(() => wake(true), 20_000);
+        while (newest <= known) {
+          const late = await new Promise((resolve) => {
+            wake = resolve;
+          });
+          if (late === true) throw new Error(`No refresh revision above ${known}`);
+        }
+        clearTimeout(deadline);
+        return newest;
+      };
+      const invalidate = async () =>
+        unwrapExit(
+          await client.request("pullRequests.invalidate", {}),
+          "pullRequests.invalidate",
+        ) ?? null;
+
+      // The first revision may be one that an earlier flow left behind.
+      record("pullRequests.invalidate", await invalidate());
+      const known = await revisionAbove(0);
+      await invalidate();
+      record("pullRequests.refreshed", { rose: (await revisionAbove(known)) > known });
+      subscription.interrupt();
+
+      const listed = unwrapExit(
+        await client.request("pullRequests.list", {
+          state: "open",
+          involvement: "all",
+          projectId: ids.projectId,
+        }),
+        "pullRequests.list",
+      );
+      // Versions count from the server's clock.
+      const { version } = listed.delta;
+      record("pullRequests.list", {
+        ...listed,
+        delta: { ...listed.delta, version: typeof version },
+        poll: {
+          ...listed.poll,
+          version: listed.poll.version === version,
+          etag: listed.poll.etag === `W/"${version}"`,
+        },
+      });
+      if (listed.entries.length !== 0) throw new Error("Expected no pull requests");
+    },
+  },
 ];

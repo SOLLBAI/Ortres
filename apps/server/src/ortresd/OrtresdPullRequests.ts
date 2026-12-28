@@ -32,6 +32,15 @@ const backoff = Schedule.exponential("1 second").pipe(
   ),
 );
 
+const decodeActed = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    ...PullRequestRef.fields,
+    succeeded: Schema.Boolean,
+    stack: Schema.Boolean,
+    mergedAt: Schema.optionalKey(Schema.String),
+  }),
+);
+
 /**
  * What ortresd asks for the pull request methods it answers. It holds reads of its own, which
  * the writes made here make old, and its writes make the reads held here old. Clients follow
@@ -87,5 +96,12 @@ export const makeHandlers = Effect.gen(function* () {
       ),
     pullRequestStateChanged: (payload: unknown) =>
       decodeKey(payload).pipe(Effect.flatMap(pullRequests.noteExternalStateChange), Effect.orDie),
+    pullRequestActed: (payload: unknown) =>
+      decodeActed(payload).pipe(
+        Effect.flatMap(({ succeeded, stack, mergedAt, ...reference }) =>
+          pullRequests.noteExternalAction(reference, { succeeded, stack, mergedAt }),
+        ),
+        Effect.orDie,
+      ),
   };
 });

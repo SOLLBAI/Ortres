@@ -20,6 +20,8 @@ use crate::source_control::test_host::{ProbeHost, output};
 mod golden;
 #[path = "live_refresh_tests.rs"]
 mod refreshing;
+#[path = "live_writes_tests.rs"]
+mod writes;
 
 const OLD: &str = "1111111111111111111111111111111111111111";
 const NEW: &str = "2222222222222222222222222222222222222222";
@@ -191,6 +193,16 @@ async fn server_over(
     git_hub: HttpClient,
     asked: Asked,
 ) -> Server {
+    server_with_settings(remote, node, git_hub, asked, json!({})).await
+}
+
+async fn server_with_settings(
+    remote: &str,
+    node: Option<Arc<NodeCalls>>,
+    git_hub: HttpClient,
+    asked: Asked,
+    settings: Value,
+) -> Server {
     let folder = tempfile::tempdir().unwrap();
     let workspace = folder.path().join("web");
     std::fs::create_dir(&workspace).unwrap();
@@ -225,6 +237,7 @@ async fn server_over(
     let node = node.unwrap_or_else(|| fake_node(Arc::clone(&epochs), Arc::clone(&told)));
 
     let mut services = Arc::into_inner(services(folder.path()).await).unwrap();
+    services.read_settings = Arc::new(move || Some(settings.clone()));
     let mut host = ProbeHost::versions(|_| None);
     host.run = Arc::new(|input| {
         let token = if input.args.first().is_some_and(|arg| arg == "auth") {

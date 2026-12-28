@@ -425,8 +425,10 @@ mod pull_request {
         pub mod filter_options_limit;
         pub mod github_api;
         pub mod github_reads;
+        pub mod github_writes;
         pub mod live;
         pub mod live_listings;
+        pub mod live_writes;
         pub mod preview_uncached;
         pub mod provider_api;
         pub mod pull_request_merge_event;
