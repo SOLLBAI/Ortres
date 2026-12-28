@@ -2,6 +2,7 @@
 //! runner and a CLI held in memory. Tests run on a paused clock, which only moves once every task
 //! waits, so [`Harness::settle`] is the point where all input was handled.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,7 +15,7 @@ use ortres_provider::claude_query_runner::{
 };
 use ortres_provider::claude_query_runner_layer::{
     ClaudeAgentSdkQueryOpenInput, ClaudeAgentSdkQueryRunner, ClaudeAgentSdkSessionForkInput,
-    ClaudeHistoryWorkerHost, ClaudeSessionForkResult,
+    ClaudeAgentSdkSubagentLookupInput, ClaudeHistoryWorkerHost, ClaudeSessionForkResult,
 };
 use ortres_provider::claude_query_runner_session::{
     ClaudeAgentSdkQueryRunnerError, ClaudeAgentSdkQuerySession,
@@ -22,19 +23,24 @@ use ortres_provider::claude_query_runner_session::{
 use ortres_provider::claude_session::{ClaudeExitReport, ClaudeTransport, TransportFuture};
 use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
 use ortres_provider::provider_adapter_input::{
-    ProviderAdapterV2InterruptInput, ProviderAdapterV2SteerInput, ProviderAdapterV2TurnInput,
+    PromptSuggestionsFlag, ProviderAdapterV2InterruptInput, ProviderAdapterV2OpenSessionInput,
+    ProviderAdapterV2SteerInput, ProviderAdapterV2TurnInput,
 };
 use ortres_provider::provider_core::server_id_allocator::derive;
 use ortres_provider::provider_core::server_provider_adapter::{
     ProviderAdapterV2, ProviderAdapterV2SessionRuntime,
 };
-use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
+use ortres_provider::provider_core::server_provider_continuation_requests::{
+    self, ProviderContinuationRequest,
+};
+use ortres_provider::provider_core::server_snapshot::ProviderUsageLimitsReport;
 use ortres_provider::provider_failure_text::{ProviderFailureInput, make_provider_failure};
 use ortres_provider::server_mcp_provider_sessions::{self, McpProviderSessions};
 use ortres_shared::agent_scope::AgentScope;
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
+use super::create::ClaudeAdapterV2DriverEnv;
 use super::{ClaudeAdapterV2, ClaudeAdapterV2Input, ClaudeQueryRunner, DRIVER, RunnerResult, lock};
 use crate::claude_model_options::bundled_claude_model_catalog;
 use crate::provider::claude_code_model_routes::{
@@ -43,21 +49,26 @@ use crate::provider::claude_code_model_routes::{
 use crate::provider::claude_usage_limits::make_claude_scoped_limit_names;
 use crate::provider::drivers::claude_driver::{ClaudeAdapterV2Options, ClaudeDriverSettings};
 use crate::provider_installation_gate::ProviderInstallationGate;
+use crate::text_generation::claude_text_generation::RouteClaudeModelCatalog;
 
 pub const THREAD: &str = "thread-claude-wake";
 pub const NATIVE_SESSION: &str = "native-thread-claude-wake";
 pub const CWD: &str = "/workspace";
+/// What the clock of a new harness shows.
+const STARTED_AT: i64 = 1_790_000_000_000;
 
 /// How the CLI answers a control request.
 pub enum Reply {
     Success(Value),
     Failure(&'static str),
-    /// The process prints this frame before it answers.
+    /// The process prints this frame, or each of an array, before it answers.
     After(Value),
     Never,
 }
 
 pub type Answer = Arc<dyn Fn(&Value) -> Reply + Send + Sync>;
+/// What the process prints as it reads a prompt.
+pub type OnPrompt = Arc<dyn Fn(&Value) -> Option<Value> + Send + Sync>;
 pub type Resolve = Arc<dyn Fn(&ResolveSettingsOptions) -> Result<Value, String> + Send + Sync>;
 
 #[derive(Default)]
@@ -79,13 +90,28 @@ pub struct Seen {
     pub fresh_session: Option<&'static str>,
     pub forks: Vec<ClaudeAgentSdkSessionForkInput>,
     pub fork_without_head: bool,
+    /// The launch call the CLI's storage has for each subagent.
+    pub launches: HashMap<String, String>,
+    /// The model each subagent's transcript names.
+    pub models: HashMap<String, String>,
+    pub lookups: Vec<ClaudeAgentSdkSubagentLookupInput>,
+    pub continuations: Vec<ProviderContinuationRequest>,
+    /// How many processes were closed.
+    pub closes: usize,
+    /// The answer to the prompt suggestions flag.
+    pub prompt_suggestions: bool,
+    pub usage_limits: Vec<ProviderUsageLimitsReport>,
     pub stderr: String,
+    /// The signal that ends the process, in place of exit code 1.
+    pub exit_signal: Option<&'static str>,
 }
 
 struct FakeCli {
     seen: Arc<Mutex<Seen>>,
     answer: Answer,
     close_delay: Duration,
+    read_delay: Duration,
+    on_prompt: OnPrompt,
     to_client: mpsc::UnboundedSender<Value>,
     stdout: mpsc::UnboundedReceiver<Value>,
 }
@@ -106,8 +132,13 @@ fn control_response(frame: &Value, reply: Reply) -> Option<Value> {
 impl ClaudeTransport for FakeCli {
     fn write_line<'a>(&'a mut self, line: &'a str) -> TransportFuture<'a, ()> {
         let frame: Value = serde_json::from_str(line).unwrap();
+        let mut taken = Duration::ZERO;
         let answered = match frame["type"].as_str() {
             Some("user") => {
+                taken = self.read_delay;
+                if let Some(printed) = (self.on_prompt)(&frame) {
+                    let _ = self.to_client.send(printed);
+                }
                 lock(&self.seen).offered.push(frame);
                 None
             }
@@ -121,8 +152,16 @@ impl ClaudeTransport for FakeCli {
             Some("control_request") => {
                 lock(&self.seen).requests.push(frame["request"].clone());
                 let reply = (self.answer)(&frame["request"]);
-                if let Reply::After(printed) = &reply {
-                    let _ = self.to_client.send(printed.clone());
+                match &reply {
+                    Reply::After(Value::Array(printed)) => {
+                        for frame in printed {
+                            let _ = self.to_client.send(frame.clone());
+                        }
+                    }
+                    Reply::After(printed) => {
+                        let _ = self.to_client.send(printed.clone());
+                    }
+                    _ => {}
                 }
                 control_response(&frame, reply)
             }
@@ -131,7 +170,12 @@ impl ClaudeTransport for FakeCli {
         if let Some(answered) = answered {
             let _ = self.to_client.send(answered);
         }
-        Box::pin(async { Ok(()) })
+        Box::pin(async move {
+            if !taken.is_zero() {
+                tokio::time::sleep(taken).await;
+            }
+            Ok(())
+        })
     }
 
     fn next_line(&mut self) -> TransportFuture<'_, Option<String>> {
@@ -144,14 +188,13 @@ impl ClaudeTransport for FakeCli {
     }
 
     fn exit_report(&mut self) -> TransportFuture<'_, ClaudeExitReport> {
-        let stderr_tail = lock(&self.seen).stderr.clone();
-        Box::pin(async {
-            Ok(ClaudeExitReport {
-                code: Some(1),
-                signal: None,
-                stderr_tail,
-            })
-        })
+        let seen = lock(&self.seen);
+        let report = ClaudeExitReport {
+            code: seen.exit_signal.is_none().then_some(1),
+            signal: seen.exit_signal.map(str::to_owned),
+            stderr_tail: seen.stderr.clone(),
+        };
+        Box::pin(std::future::ready(Ok(report)))
     }
 }
 
@@ -161,6 +204,7 @@ impl ClaudeQueryTransport for FakeCli {
     }
 
     fn close(self) -> CloseFuture {
+        lock(&self.seen).closes += 1;
         Box::pin(tokio::time::sleep(self.close_delay))
     }
 }
@@ -208,6 +252,24 @@ impl ClaudeQueryRunner for RecordingRunner {
         }))
         .boxed()
     }
+
+    fn subagent_launch_tool_use_id(
+        self: Arc<Self>,
+        input: ClaudeAgentSdkSubagentLookupInput,
+    ) -> BoxFuture<'static, RunnerResult<Option<String>>> {
+        let mut seen = lock(&self.seen);
+        let launch = seen.launches.get(&input.agent_id).cloned();
+        seen.lookups.push(input);
+        std::future::ready(Ok(launch)).boxed()
+    }
+
+    fn subagent_model(
+        self: Arc<Self>,
+        input: ClaudeAgentSdkSubagentLookupInput,
+    ) -> BoxFuture<'static, RunnerResult<Option<String>>> {
+        let model = lock(&self.seen).models.get(&input.agent_id).cloned();
+        std::future::ready(Ok(model)).boxed()
+    }
 }
 
 /// What a test changes of the adapter.
@@ -222,7 +284,14 @@ pub struct Options {
     pub mcp_sessions: McpProviderSessions,
     /// How long a closed process takes to end.
     pub close_delay: Duration,
+    /// How long a prompt's write lasts after the process has the prompt.
+    pub read_delay: Duration,
+    pub on_prompt: OnPrompt,
+    pub prompt_suggestions: bool,
     pub platform: &'static str,
+    /// The bundled catalog when absent.
+    pub model_catalog: Option<ClaudeModelCatalog>,
+    pub route_model_catalog: RouteClaudeModelCatalog,
 }
 
 impl Default for Options {
@@ -242,18 +311,24 @@ impl Default for Options {
             idle_compaction: None,
             mcp_sessions: server_mcp_provider_sessions::layer(),
             close_delay: Duration::ZERO,
+            read_delay: Duration::ZERO,
+            on_prompt: Arc::new(|_| None),
+            prompt_suggestions: false,
             platform: "linux",
+            model_catalog: None,
+            route_model_catalog: Arc::new(|catalog, _, _| std::future::ready(catalog).boxed()),
         }
     }
 }
 
 pub struct Harness {
     pub seen: Arc<Mutex<Seen>>,
-    pub adapter: ClaudeAdapterV2,
+    pub adapter: Arc<dyn ProviderAdapterV2>,
     pub session: Arc<dyn ProviderAdapterV2SessionRuntime>,
     pub thread: Value,
     pub attachments: tempfile::TempDir,
     pub home: tempfile::TempDir,
+    started: tokio::time::Instant,
 }
 
 pub fn model_selection() -> Value {
@@ -288,7 +363,10 @@ impl Harness {
     }
 
     pub async fn with(options: Options) -> Self {
-        let seen = Arc::new(Mutex::new(Seen::default()));
+        let seen = Arc::new(Mutex::new(Seen {
+            prompt_suggestions: options.prompt_suggestions,
+            ..Seen::default()
+        }));
         let attachments = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
         let adapter = ClaudeAdapterV2::make(adapter_input(
@@ -298,6 +376,17 @@ impl Harness {
             home.path().to_string_lossy().into_owned(),
         ))
         .await;
+        Self::over(seen, Arc::new(adapter), attachments, home).await
+    }
+
+    /// The first session of an adapter whose CLI is recorded in `seen`.
+    pub async fn over(
+        seen: Arc<Mutex<Seen>>,
+        adapter: Arc<dyn ProviderAdapterV2>,
+        attachments: tempfile::TempDir,
+        home: tempfile::TempDir,
+    ) -> Self {
+        let started = tokio::time::Instant::now();
         let (session, thread) = open_session(&adapter, &seen, "provider-session-1").await;
         Self {
             seen,
@@ -306,12 +395,22 @@ impl Harness {
             thread,
             attachments,
             home,
+            started,
         }
     }
 
     /// Waits until every task waits for input: the paused clock moves only then.
     pub async fn settle(&self) {
         tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+
+    /// What the adapter's clock shows.
+    pub fn now(&self) -> i64 {
+        STARTED_AT + i64::try_from(self.started.elapsed().as_millis()).unwrap()
+    }
+
+    pub async fn advance(&self, seconds: u64) {
+        tokio::time::sleep(Duration::from_secs(seconds)).await;
     }
 
     pub fn turn(&self, attempt: &str, ordinal: u64, text: &str) -> Value {
@@ -387,6 +486,55 @@ impl Harness {
     pub async fn offer(&self, frame: Value) {
         let _ = lock(&self.seen).stdout.last().unwrap().send(frame);
         self.settle().await;
+    }
+
+    /// Prints frames at once, so the adapter reads the later ones while it handles the first.
+    pub async fn offer_all(&self, frames: impl IntoIterator<Item = Value>) {
+        let stdout = lock(&self.seen).stdout.last().unwrap().clone();
+        for frame in frames {
+            let _ = stdout.send(frame);
+        }
+        self.settle().await;
+    }
+
+    /// Starts the turn that orchestration runs for a continuation request.
+    pub async fn continue_turn(&self, attempt: &str, ordinal: u64) {
+        let turn = with(
+            self.turn(attempt, ordinal, "Background task completed."),
+            json!({ "message": { "createdBy": "agent", "creationSource": "provider" } }),
+        );
+        self.start(turn).await.unwrap();
+        self.settle().await;
+    }
+
+    pub async fn user_turn(&self, attempt: &str, ordinal: u64, text: &str) {
+        self.start(self.turn(attempt, ordinal, text)).await.unwrap();
+        self.settle().await;
+    }
+
+    pub fn continuations(&self) -> Vec<ProviderContinuationRequest> {
+        lock(&self.seen).continuations.clone()
+    }
+
+    /// The background tasks the thread shows.
+    pub fn roster(&self) -> Vec<Value> {
+        self.latest_thread()["pendingBackgroundTasks"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub async fn has_background_work(&self) -> bool {
+        self.session.has_pending_background_work().unwrap().await
+    }
+
+    /// The text of the assistant's messages, as the events updated them.
+    pub fn assistant_texts(&self) -> Vec<Value> {
+        self.events_of("message.updated")
+            .into_iter()
+            .filter(|event| event["message"]["role"] == "assistant")
+            .map(|mut event| event["message"]["text"].take())
+            .collect()
     }
 
     /// The process calls one of the client's callbacks.
@@ -566,19 +714,21 @@ pub fn with(mut value: Value, changes: Value) -> Value {
 }
 
 pub async fn open_session(
-    adapter: &ClaudeAdapterV2,
+    adapter: &Arc<dyn ProviderAdapterV2>,
     seen: &Arc<Mutex<Seen>>,
     provider_session_id: &str,
 ) -> (Arc<dyn ProviderAdapterV2SessionRuntime>, Value) {
-    let session = adapter
-        .open_session(decode(json!({
-            "threadId": THREAD,
-            "providerSessionId": provider_session_id,
-            "modelSelection": model_selection(),
-            "runtimePolicy": runtime_policy(CWD),
-        })))
-        .await
-        .unwrap();
+    let mut input: ProviderAdapterV2OpenSessionInput = decode(json!({
+        "threadId": THREAD,
+        "providerSessionId": provider_session_id,
+        "modelSelection": model_selection(),
+        "runtimePolicy": runtime_policy(CWD),
+    }));
+    let flag = Arc::clone(seen);
+    input.prompt_suggestions = Some(PromptSuggestionsFlag(Arc::new(move || {
+        std::future::ready(lock(&flag).prompt_suggestions).boxed()
+    })));
+    let session = adapter.open_session(input).await.unwrap();
     let thread = session
         .ensure_thread(decode(json!({
             "threadId": THREAD,
@@ -598,12 +748,11 @@ pub async fn open_session(
     (session, thread)
 }
 
-fn query_runner(
-    seen: &Arc<Mutex<Seen>>,
-    answer: Answer,
-    close_delay: Duration,
-) -> ClaudeAgentSdkQueryRunner<FakeCli> {
+fn query_runner(seen: &Arc<Mutex<Seen>>, options: &Options) -> ClaudeAgentSdkQueryRunner<FakeCli> {
     let seen = Arc::clone(seen);
+    let answer = Arc::clone(&options.answer);
+    let on_prompt = Arc::clone(&options.on_prompt);
+    let (close_delay, read_delay) = (options.close_delay, options.read_delay);
     ClaudeAgentSdkQueryRunner {
         spawn: Arc::new(move |_, _| {
             let (to_client, stdout) = mpsc::unbounded_channel();
@@ -612,6 +761,8 @@ fn query_runner(
                 seen: Arc::clone(&seen),
                 answer: Arc::clone(&answer),
                 close_delay,
+                read_delay,
+                on_prompt: Arc::clone(&on_prompt),
                 to_client,
                 stdout,
             };
@@ -643,11 +794,24 @@ fn adapter_input(
     attachments_dir: String,
     home_directory: String,
 ) -> ClaudeAdapterV2Input {
-    let catalog: ClaudeModelCatalog = decode(bundled_claude_model_catalog());
+    let runner = Arc::new(query_runner(seen, &options));
+    let limits = Arc::clone(seen);
+    let catalog = options
+        .model_catalog
+        .unwrap_or_else(|| decode(bundled_claude_model_catalog()));
     let inits = Arc::clone(seen);
     let resolved = Arc::clone(seen);
     let resolve = options.resolve;
     let started = tokio::time::Instant::now();
+    let continuation_requests = server_provider_continuation_requests::layer();
+    let requested = continuation_requests.clone();
+    let continued = Arc::clone(seen);
+    tokio::spawn(async move {
+        loop {
+            let request = requested.take().await;
+            lock(&continued).continuations.push(request);
+        }
+    });
     let mut environment = options.environment;
     // Nothing here may read the machine's own Claude settings.
     if !environment
@@ -666,10 +830,10 @@ fn adapter_input(
         attachments_dir,
         library_directory: None,
         query_runner: Arc::new(RecordingRunner {
-            runner: Arc::new(query_runner(seen, options.answer, options.close_delay)),
+            runner,
             seen: Arc::clone(seen),
         }),
-        continuation_requests: ProviderContinuationRequests::new(),
+        continuation_requests,
         mcp_sessions: options.mcp_sessions,
         installation_gate: options.installation_gate,
         resolve_settings: Arc::new(move |asked| {
@@ -692,14 +856,42 @@ fn adapter_input(
         },
         hooks: ClaudeAdapterV2Options {
             scoped_limit_names: Arc::new(Mutex::new(make_claude_scoped_limit_names())),
-            on_usage_limits: Arc::new(|_| async {}.boxed()),
+            on_usage_limits: Arc::new(move |report| {
+                lock(&limits).usage_limits.push(report);
+                async {}.boxed()
+            }),
             on_session_init: Arc::new(move |cwd| lock(&inits).inits.push(cwd)),
             model_catalog: Arc::new(move || std::future::ready(catalog.clone()).boxed()),
-            route_model_catalog: Arc::new(|catalog, _, _| std::future::ready(catalog).boxed()),
+            route_model_catalog: options.route_model_catalog,
         },
-        clock: Arc::new(move || {
-            1_790_000_000_000 + i64::try_from(started.elapsed().as_millis()).unwrap()
-        }),
+        clock: Arc::new(move || STARTED_AT + i64::try_from(started.elapsed().as_millis()).unwrap()),
+    }
+}
+
+/// The services of an adapter that a driver makes; `options.settings` and what the driver hands
+/// over itself are not used.
+pub fn driver_env(
+    seen: &Arc<Mutex<Seen>>,
+    options: Options,
+    attachments_dir: String,
+    home_directory: String,
+) -> ClaudeAdapterV2DriverEnv {
+    let input = adapter_input(seen, options, attachments_dir, home_directory);
+    ClaudeAdapterV2DriverEnv {
+        query_runner: input.query_runner,
+        continuation_requests: input.continuation_requests,
+        mcp_sessions: input.mcp_sessions,
+        installation_gate: input.installation_gate,
+        resolve_settings: input.resolve_settings,
+        host_environment: input.host_environment,
+        home_directory: input.home_directory,
+        platform: input.platform,
+        attachments_dir: input.attachments_dir,
+        library_directory: input.library_directory,
+        resolve_executable: Arc::new(|_, _, _| None),
+        is_executable_file: Arc::new(Box::new(|_| false)),
+        get_settings: Arc::new(|| Ok(json!({}))),
+        clock: input.clock,
     }
 }
 

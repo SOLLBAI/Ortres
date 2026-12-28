@@ -60,6 +60,7 @@ pub type HttpClient =
 async fn send_with_reqwest(
     client: reqwest::Client,
     request: HttpRequest,
+    describe: fn(reqwest::Error) -> String,
 ) -> Result<HttpResponse, String> {
     let mut builder = client.request(request.method, &request.url);
     for (name, value) in &request.headers {
@@ -71,10 +72,7 @@ async fn send_with_reqwest(
     if let Some(body) = request.body {
         builder = builder.body(body);
     }
-    let response = builder
-        .send()
-        .await
-        .map_err(|error| error.without_url().to_string())?;
+    let response = builder.send().await.map_err(describe)?;
     let mut headers: HashMap<String, String> = HashMap::new();
     for (name, value) in response.headers() {
         // Header bytes read as Latin-1, and a repeated header is one comma-separated value.
@@ -104,7 +102,16 @@ async fn send_with_reqwest(
 /// Sends through `client`. Build it with `redirect::Policy::none()`, so that only
 /// `fetch_http_client` decides where a request goes next.
 pub fn reqwest_http(client: reqwest::Client) -> HttpClient {
-    Arc::new(move |request| Box::pin(send_with_reqwest(client.clone(), request)))
+    reqwest_http_describing(client, |error| error.without_url().to_string())
+}
+
+/// [`reqwest_http`] with its own text for a request that could not be sent, which must not name
+/// the URL or any header either.
+pub fn reqwest_http_describing(
+    client: reqwest::Client,
+    describe: fn(reqwest::Error) -> String,
+) -> HttpClient {
+    Arc::new(move |request| Box::pin(send_with_reqwest(client.clone(), request, describe)))
 }
 
 /// [`reqwest_http`] over a client of its own. When that client cannot be built every request

@@ -19,6 +19,7 @@ function parseArgs(argv) {
     flows: undefined,
     verbose: false,
     keep: false,
+    rustOrchestrator: false,
     out: undefined,
     startupTimeoutMs: 60_000,
   };
@@ -39,6 +40,8 @@ function parseArgs(argv) {
       options.startupTimeoutMs = Number(argv[++index]);
     } else if (arg === "--verbose") {
       options.verbose = true;
+    } else if (arg === "--rust-orchestrator") {
+      options.rustOrchestrator = true;
     } else if (arg === "--keep") {
       options.keep = true;
     } else if (arg === "--help" || arg === "-h") {
@@ -137,6 +140,7 @@ async function runBackend(backendName, options, flowList) {
       ortresdPath,
       verbose: options.verbose,
       keep: options.keep,
+      rustOrchestrator: options.rustOrchestrator,
       startupTimeoutMs: options.startupTimeoutMs,
       ...extra,
     });
@@ -181,6 +185,7 @@ async function main() {
         "  --ortresd <path>              Path to the ortresd binary",
         "  --flows a,b                   Run only the named flows",
         "  --out <file>                  Write the normalized results as JSON",
+        "  --rust-orchestrator           Let ortresd run the threads (ORTRES_RUST_ORCHESTRATOR)",
         "  --verbose                     Print server logs and stack traces",
         "  --keep                        Keep temporary data directories",
       ].join("\n"),

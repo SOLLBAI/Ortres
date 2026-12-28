@@ -3,7 +3,8 @@
 
 //! Ported from `apps/server/src/provider/claudeUsageLimits.ts`.
 
-use jiff::Timestamp;
+use ortres_provider::provider_core::server_usage_limits as core;
+use ortres_shared::date_parse::date_parse;
 use serde::Deserialize;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -44,6 +45,47 @@ pub struct ServerProviderUsageLimits {
     pub reset_credits: Option<ServerProviderResetCredits>,
     pub external_usage: Option<ServerProviderExternalUsage>,
     pub unavailable: Option<ServerProviderUnavailable>,
+}
+
+impl From<ServerProviderUsageLimits> for core::ServerProviderUsageLimits {
+    fn from(limits: ServerProviderUsageLimits) -> Self {
+        let window = |window: ServerProviderUsageWindow| core::ServerProviderUsageWindow {
+            id: window.id,
+            kind: window.kind,
+            label: window.label,
+            model_ids: window.model_ids,
+            provider_ids: window.provider_ids,
+            used_percent: window.used_percent,
+            resets_at: window.resets_at,
+            window_duration_mins: window.window_duration_mins,
+        };
+        Self {
+            checked_at: limits.checked_at,
+            windows: limits.windows.into_iter().map(window).collect(),
+            zero_spend_cap: limits.zero_spend_cap,
+            credential_fingerprint: None,
+            reset_credits: limits
+                .reset_credits
+                .map(|credits| core::ServerProviderResetCredits {
+                    available_count: credits.available_count,
+                    next_expires_at: credits.next_expires_at,
+                    next_credit_id: None,
+                    options: None,
+                }),
+            external_usage: limits
+                .external_usage
+                .map(|usage| core::ServerProviderExternalUsage {
+                    label: usage.label,
+                    url: usage.url,
+                }),
+            unavailable: limits
+                .unavailable
+                .map(|unavailable| core::ServerProviderUnavailable {
+                    reason: unavailable.reason,
+                    message: unavailable.message,
+                }),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -215,23 +257,12 @@ fn iso_from_epoch_seconds(value: Option<f64>) -> Option<String> {
         return None;
     }
     let millis = (v * 1000.0) as i64;
-    // Use jiff Timestamp from millisecond
-    let ts = Timestamp::from_millisecond(millis).ok()?;
-    Some(ts.to_string())
+    crate::iso::format(millis as f64)
 }
 
 fn iso_from_string(value: Option<&str>) -> Option<String> {
-    let s = value?;
-    if s.is_empty() {
-        return None;
-    }
-    if let Ok(ts) = s.parse::<Timestamp>() {
-        return Some(ts.to_string());
-    }
-    // Try parsing as zoned datetime string with offset
-    // jiff Timestamp can parse "2026-07-24T08:59:00+00:00" as well
-    // As fallback, try to parse via Timestamp
-    None
+    let millis = date_parse(value.filter(|value| !value.is_empty())?)?;
+    crate::iso::format(millis as f64)
 }
 
 fn make_window(
@@ -529,6 +560,16 @@ mod tests {
         assert_eq!(limits.windows.len(), 3);
         assert_eq!(limits.windows[0].id, "five_hour");
         assert_eq!(limits.windows[0].used_percent, 54.0);
+        let resets: Vec<_> = limits.windows.iter().map(|w| w.resets_at.clone()).collect();
+        assert_eq!(
+            resets,
+            [
+                "2026-07-18T14:39:00.000Z",
+                "2026-07-24T08:59:00.000Z",
+                "2026-07-24T08:59:00.000Z"
+            ]
+            .map(|at| Some(at.to_string()))
+        );
         assert_eq!(limits.windows[1].id, "seven_day");
         assert_eq!(limits.windows[2].id, "seven_day_fable");
         assert_eq!(limits.windows[2].used_percent, 73.0);

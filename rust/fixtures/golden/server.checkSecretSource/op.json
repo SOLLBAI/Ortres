@@ -1,0 +1,13 @@
+{
+  "settings": {
+    "secretProviders": {
+      "vault": { "kind": "one_password", "label": "Team vault", "config": { "account": "example" } },
+      "other": { "kind": "not_built_in", "label": "Other store", "config": {} }
+    }
+  },
+  "answers": {
+    "op://Work/Model/key": { "stdout": "made-up-value", "code": 0 },
+    "op://Work/Model/spaces": { "stdout": "  ", "code": 0 },
+    "op://Work/Model/locked": { "stdout": "", "code": 1 }
+  }
+}

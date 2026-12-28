@@ -1,3 +1,5 @@
+import * as NodeTls from "node:tls";
+
 import { assert, it } from "@effect/vitest";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -31,7 +33,11 @@ const SECRET = "sidecar-secret";
 const failingAttachment = "thread-1-00000000-0000-4000-8000-0000000000fa-pdf";
 const nativeAttachment = "thread-1-00000000-0000-4000-8000-0000000000dd-pdf";
 let completedAttempt: Deferred.Deferred<number> | undefined;
-let sentEnvironments: Queue.Queue<Readonly<Record<string, string>>> | undefined;
+type SentEnvironment = {
+  readonly variables: Readonly<Record<string, string>>;
+  readonly certificates: string;
+};
+let sentEnvironments: Queue.Queue<SentEnvironment> | undefined;
 
 const handlers = OrtresdInternal.OrtresdInternalRpcs.toLayer({
   ...OrtresdInternalTestkit.tableDeferrals,
@@ -48,10 +54,10 @@ const handlers = OrtresdInternal.OrtresdInternalRpcs.toLayer({
       ? Effect.succeed(null)
       : Deferred.succeed(completedAttempt, id).pipe(Effect.as(null)),
   "internal.ping": () => Effect.succeed("pong" as const),
-  "internal.host.environment": ({ variables }) =>
+  "internal.host.environment": (environment) =>
     sentEnvironments === undefined
       ? Effect.succeed(null)
-      : Queue.offer(sentEnvironments, variables).pipe(Effect.as(null)),
+      : Queue.offer(sentEnvironments, environment).pipe(Effect.as(null)),
   "internal.ticks": ({ count }) => Stream.range(0, count - 1),
   "internal.vcs.streamBranchStatus": () => Stream.make({ refName: "main", isRepo: true }),
   "internal.vcs.refreshBranchStatus": () => Effect.die({ _tag: "OrtresdDefer" }),
@@ -229,15 +235,33 @@ it.live("is refused without the sidecar secret", () =>
   }).pipe(Effect.scoped),
 );
 
-it.live("sends ortresd the repaired variables at start and after each refresh", () =>
+it.live("sends ortresd the repaired environment at start and after each refresh", () =>
   Effect.gen(function* () {
-    const sent = yield* Queue.unbounded<Readonly<Record<string, string>>>();
+    const sent = yield* Queue.unbounded<SentEnvironment>();
     sentEnvironments = sent;
     const env: NodeJS.ProcessEnv = { Path: "/first", JAVA_HOME: "/jdk", API_TOKEN: "secret" };
     yield* connect(yield* listen, SECRET).pipe(Effect.provideService(HostProcess.Environment, env));
-    assert.deepStrictEqual(yield* Queue.take(sent), { PATH: "/first", JAVA_HOME: "/jdk" });
+    assert.deepStrictEqual(yield* Queue.take(sent), {
+      variables: { PATH: "/first", JAVA_HOME: "/jdk" },
+      certificates: "",
+    });
+    const trusted = NodeTls.getCACertificates("default");
+    yield* Effect.addFinalizer(() => Effect.sync(() => NodeTls.setDefaultCACertificates(trusted)));
+    const fs = yield* FileSystem.FileSystem;
+    const file = yield* (yield* Path.Path).fromFileUrl(
+      new URL("../peer/fixtures/localhost-cert.pem", import.meta.url),
+    );
+    const extra = (yield* fs.readFileString(file)).trim();
+    NodeTls.setDefaultCACertificates([NodeTls.rootCertificates[0]!, extra]);
+    env.NODE_EXTRA_CA_CERTS = "/extra.pem";
     env.Path = "/second";
     yield* PubSub.publish(environmentRefreshes, undefined);
-    assert.deepStrictEqual(yield* Queue.take(sent), { PATH: "/second", JAVA_HOME: "/jdk" });
-  }).pipe(Effect.ensuring(Effect.sync(() => (sentEnvironments = undefined))), Effect.scoped),
+    const second = yield* Queue.take(sent);
+    assert.strictEqual(second.variables.PATH, "/second");
+    assert.strictEqual(second.certificates.trim(), extra);
+  }).pipe(
+    Effect.ensuring(Effect.sync(() => (sentEnvironments = undefined))),
+    Effect.scoped,
+    Effect.provide(NodeServices.layer),
+  ),
 );
