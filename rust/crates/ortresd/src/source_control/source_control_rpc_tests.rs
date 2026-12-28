@@ -150,11 +150,12 @@ impl RepositoryGit for StuckPush {
 
 fn accounts() -> SourceControlSignInService {
     let mut entry = test_drivers::entry("github");
+    let refused = || json!({ "_tag": "SourceControlSignInError" });
     entry.instance.sign_in = Some(SourceControlSignIn {
-        start: Arc::new(|_| Box::pin(std::future::pending())),
-        wait: Arc::new(|_| Box::pin(std::future::pending())),
-        cancel: Arc::new(|_| Box::pin(std::future::pending())),
-        sign_out: Arc::new(|_| Box::pin(std::future::pending())),
+        start: Arc::new(move |_| Box::pin(std::future::ready(Err(refused())))),
+        wait: Arc::new(move |_| Box::pin(std::future::ready(Err(refused())))),
+        cancel: Arc::new(move |_| Box::pin(std::future::ready(Err(refused())))),
+        sign_out: Arc::new(move |_| Box::pin(std::future::ready(Err(refused())))),
         access: Arc::new(|_, _| Box::pin(std::future::ready(Ok(json!("covered"))))),
         repositories: Some(Arc::new(|host| {
             Box::pin(std::future::ready(Err(json!({
@@ -583,6 +584,7 @@ async fn hands_back_what_the_schema_would_reject() {
 async fn starts_nothing_while_only_node_can_answer_for_the_settings() {
     let mut fixture = fixture();
     fixture.rpc.require_settings = Arc::new(|| Err(hand_back()));
+    fixture.rpc.require_sign_in = Arc::new(|| Err(hand_back()));
     let work = text(&fixture.path("work"));
     let copy = text(&fixture.path("copy"));
     for (method, _) in METHODS {
