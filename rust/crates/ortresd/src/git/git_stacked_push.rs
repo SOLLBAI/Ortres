@@ -400,13 +400,12 @@ impl StackedGit {
             return None;
         }
         // The local ref is stale when the branch was deleted or rewound elsewhere.
-        let fetched = self
-            .host
-            .fetch_remote_tracking_branch(&SourceControlGitRemoteBranch {
-                cwd: self.cwd.clone(),
-                remote_name: to.remote_name.clone(),
-                remote_branch: to.branch_name.clone(),
-            });
+        let branch = SourceControlGitRemoteBranch {
+            cwd: self.cwd.clone(),
+            remote_name: to.remote_name.clone(),
+            remote_branch: to.branch_name.clone(),
+        };
+        let fetched = self.host.fetch_remote_tracking_branch(&branch);
         let published = format!("{}/{}", to.remote_name, to.branch_name);
         if fetched.await.is_err() || !self.remote_ref_contains_head(&published).await {
             return None;
