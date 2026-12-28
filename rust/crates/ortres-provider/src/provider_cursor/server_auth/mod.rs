@@ -94,7 +94,8 @@ impl AbortSignal {
         self.aborted.load(Ordering::SeqCst)
     }
 
-    async fn wait(&self) {
+    /// Ends once `abort` was called.
+    pub async fn wait(&self) {
         if self.is_aborted() {
             return;
         }
@@ -237,6 +238,8 @@ struct Inner {
     configured_key: Option<String>,
     state: Mutex<InnerState>,
     gate: tokio::sync::Mutex<()>,
+    /// Told each time a change of the sign-in is over.
+    idle: tokio::sync::Notify,
     sessions: Mutex<Vec<Arc<AccessSession>>>,
 }
 
@@ -609,6 +612,47 @@ impl ProviderAuthController {
             != Operation::Idle
     }
 
+    /// Ends once no sign-in or sign-out runs.
+    pub async fn until_idle(&self) {
+        loop {
+            let told = self.inner.idle.notified();
+            tokio::pin!(told);
+            told.as_mut().enable();
+            let operation = self
+                .inner
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .operation;
+            if matches!(operation, Operation::Idle | Operation::Closed) {
+                return;
+            }
+            told.await;
+        }
+    }
+
+    /// The finalizer `makeCursorAuth` adds: ends the sign-in and the sessions it let in.
+    pub async fn close(&self) {
+        let flow = {
+            let mut state = self
+                .inner
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.operation = Operation::Closed;
+            state.active.take()
+        };
+        if let Some(flow) = flow {
+            flow.signal.abort();
+            if let Some(fiber) = flow.fiber {
+                fiber.abort();
+                let _ = fiber.await;
+            }
+        }
+        self.inner.close_all_sessions().await;
+        self.inner.idle.notify_waiters();
+    }
+
     pub async fn start(
         &self,
         owner: &str,
@@ -775,6 +819,7 @@ impl ProviderAuthController {
             state.operation = Operation::Idle;
             state.snapshot.state.clone()
         };
+        inner.idle.notify_waiters();
         Ok(cancelled_state)
     }
 
@@ -869,6 +914,7 @@ impl ProviderAuthController {
         state.snapshot = snapshot.clone();
         state.sender.send_replace(snapshot);
         drop(state);
+        inner.idle.notify_waiters();
         match result {
             Ok(()) => Ok(snapshot_state),
             Err(error) => Err(error),
@@ -984,6 +1030,7 @@ async fn run_login(
                 state.active = None;
                 state.operation = Operation::Idle;
             }
+            inner.idle.notify_waiters();
             let _ = inner.publish(
                 &owner,
                 StatePatch {
@@ -1178,6 +1225,7 @@ async fn run_login_inner(
         state.active = None;
         state.operation = Operation::Idle;
     }
+    inner.idle.notify_waiters();
     inner.publish(
         owner,
         StatePatch {
@@ -1226,6 +1274,7 @@ pub fn make_cursor_auth(options: CursorAuthOptions) -> CursorAuth {
             sender,
         }),
         gate: tokio::sync::Mutex::new(()),
+        idle: tokio::sync::Notify::new(),
         sessions: Mutex::new(Vec::new()),
     });
     let controller = ProviderAuthController {
