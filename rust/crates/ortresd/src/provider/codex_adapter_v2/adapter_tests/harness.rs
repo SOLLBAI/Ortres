@@ -14,9 +14,15 @@ use ortres_provider::codex_app_server::errors::CodexAppServerError;
 use ortres_provider::codex_app_server::stdio::make_child_stdio;
 use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
 use ortres_provider::provider_adapter_input::{
-    ProviderAdapterV2EnsureThreadInput, ProviderAdapterV2OpenSessionInput,
-    ProviderAdapterV2RuntimePolicy, ProviderAdapterV2RuntimeRequestResponseInput,
-    ProviderAdapterV2TurnInput, ProviderApprovalDecision, ProviderInteractionMode, RuntimeMode,
+    PromptSuggestionsFlag, ProviderAdapterV2EnsureThreadInput, ProviderAdapterV2InterruptInput,
+    ProviderAdapterV2OpenSessionInput, ProviderAdapterV2RuntimePolicy,
+    ProviderAdapterV2RuntimeRequestResponseInput, ProviderAdapterV2TurnInput,
+    ProviderApprovalDecision, ProviderInteractionMode, RuntimeMode,
+};
+use ortres_provider::provider_core::server_id_allocator::{IdAllocatorV2, derive};
+use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2UnloadThreadInput;
+use ortres_provider::provider_core::server_provider_continuation_requests::{
+    self, ProviderContinuationRequest, ProviderContinuationRequests,
 };
 use ortres_provider::provider_options::ModelSelection;
 use ortres_provider::server_mcp_provider_sessions::{self, McpProviderSessions};
@@ -26,6 +32,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStrea
 use tokio::sync::{Notify, watch};
 
 use super::super::{CodexAdapterV2, CodexAdapterV2Options, CodexSession};
+use crate::preview::port_scanner::discovery::{AgentCommandStopWatcher, Registration};
 use crate::provider::codex_app_server_client_factory::{
     CodexAppServerClientFactory, CodexAppServerOpenInput, CodexAppServerSession,
     CodexAppServerSettings,
@@ -96,6 +103,21 @@ pub fn with_turn_policy(mut entry: Entry, approval_policy: &str, sandbox: &str) 
         frame["params"]["sandboxPolicy"] = json!({ "type": sandbox });
     }
     entry
+}
+
+/// The same entry under another label, for a gate to tell it apart.
+pub fn labelled(label: &str, entry: Entry) -> Entry {
+    match entry {
+        Entry::Emit { frame, .. } => emit(label, frame),
+        other => other,
+    }
+}
+
+/// A request of the client and its answer: the whole frame but the id.
+pub fn exchange(id: u64, method: &str, params: Value, answer: Value) -> [Entry; 2] {
+    let mut frame = answer;
+    frame["id"] = json!(id);
+    [expect(id, method, params), emit(method, frame)]
 }
 
 /// `withReplayRequestId`.
@@ -270,7 +292,7 @@ pub fn with_config_reads(entries: &[Entry]) -> Vec<Entry> {
             json!({ "config": {}, "origins": {} }),
         );
         let mut exchanges = Vec::new();
-        let is_thread_request = matches!(method, "thread/start" | "thread/resume");
+        let is_thread_request = matches!(method, "thread/start" | "thread/resume" | "thread/fork");
         let unarchived = previous
             .as_ref()
             .is_some_and(|(method, _)| method == "thread/unarchive");
@@ -316,7 +338,7 @@ fn normalize(frame: &Value) -> Value {
         "config/read" => {
             params.remove("cwd");
         }
-        "thread/start" | "thread/resume" => {
+        "thread/start" | "thread/resume" | "thread/fork" => {
             params.remove("cwd");
             params.remove("model");
             if let Some(config) = params.get_mut("config").and_then(Value::as_object_mut) {
@@ -354,6 +376,7 @@ pub struct Seen {
     /// Every frame the client sent.
     pub outbound: Mutex<Vec<Value>>,
     pub failure: Mutex<Option<String>>,
+    received: Notify,
     pub opened: AtomicUsize,
 }
 
@@ -368,23 +391,75 @@ impl Seen {
     }
 }
 
+/// What Codex answers when the client asks for the model of a child thread. The script leaves these
+/// questions out, as `withCodexReplayChildMetadata` does.
+pub type ChildMetadata = Arc<dyn Fn(&str) -> BoxFuture<'static, Value> + Send + Sync>;
+
+/// The threads that the script's items make known as children.
+fn child_threads(entries: &[Entry]) -> HashSet<String> {
+    let mut children = HashSet::new();
+    for entry in entries {
+        let Entry::Emit { frame, .. } = entry else {
+            continue;
+        };
+        let item = &frame["params"]["item"];
+        let ids = if item["type"] == "subAgentActivity" {
+            vec![&item["agentThreadId"]]
+        } else {
+            item["receiverThreadIds"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .collect()
+        };
+        children.extend(ids.into_iter().filter_map(Value::as_str).map(str::to_owned));
+    }
+    children
+}
+
+fn asks_child_metadata(frame: &Value, children: &HashSet<String>) -> bool {
+    let params = &frame["params"];
+    let asks = (frame["method"] == "thread/read" && params["includeTurns"] == false)
+        || (frame["method"] == "thread/resume" && params["excludeTurns"] == true);
+    asks && params["threadId"]
+        .as_str()
+        .is_some_and(|id| children.contains(id))
+}
+
+/// Plays `entries`. The ids of the client's requests need not be the script's; what counts is the
+/// order.
 async fn follow_script(
     entries: Vec<Entry>,
     gate: Option<Gate>,
+    child_metadata: ChildMetadata,
     seen: Arc<Seen>,
-    mut stdout: DuplexStream,
+    stdout: DuplexStream,
     stdin: DuplexStream,
 ) {
+    let children = child_threads(&entries);
+    let stdout = Arc::new(tokio::sync::Mutex::new(stdout));
+    let mut client_ids: HashMap<u64, Value> = HashMap::new();
     let mut entries = VecDeque::from(entries);
     let mut lines = BufReader::new(stdin).lines();
     loop {
         match entries.pop_front() {
-            Some(Entry::Emit { label, frame }) => {
+            Some(Entry::Emit { label, mut frame }) => {
                 if let Some(gate) = &gate {
                     gate(label).await;
                 }
+                if frame["method"].is_null()
+                    && let Some(id) = frame["id"].as_u64().and_then(|id| client_ids.get(&id))
+                {
+                    frame["id"] = id.clone();
+                }
                 let line = format!("{frame}\n");
-                if stdout.write_all(line.as_bytes()).await.is_err() {
+                if stdout
+                    .lock()
+                    .await
+                    .write_all(line.as_bytes())
+                    .await
+                    .is_err()
+                {
                     return;
                 }
             }
@@ -395,9 +470,33 @@ async fn follow_script(
                     return;
                 };
                 let actual: Value = serde_json::from_str(&line).unwrap();
+                if asks_child_metadata(&actual, &children) {
+                    let thread_id = actual["params"]["threadId"].as_str().unwrap();
+                    let metadata = child_metadata(thread_id);
+                    let stdout = Arc::clone(&stdout);
+                    tokio::spawn(async move {
+                        let frame = json!({ "id": actual["id"], "result": metadata.await });
+                        let line = format!("{frame}\n");
+                        let _ = stdout.lock().await.write_all(line.as_bytes()).await;
+                    });
+                    if let Some(next) = next {
+                        entries.push_front(next);
+                    }
+                    continue;
+                }
                 lock(&seen.outbound).push(actual.clone());
+                seen.received.notify_waiters();
                 let expected = match next {
-                    Some(Entry::Expect(expected)) => normalize(&expected),
+                    Some(Entry::Expect(expected)) => {
+                        let mut expected = normalize(&expected);
+                        if !expected["method"].is_null()
+                            && let Some(id) = expected["id"].as_u64()
+                        {
+                            client_ids.insert(id, actual["id"].clone());
+                            expected["id"] = actual["id"].clone();
+                        }
+                        expected
+                    }
                     _ => Value::Null,
                 };
                 if normalize(&actual) != expected {
@@ -412,6 +511,7 @@ async fn follow_script(
 struct ScriptedFactory {
     script: Mutex<Option<(Vec<Entry>, Option<Gate>)>>,
     termination_error: Option<CodexAppServerError>,
+    child_metadata: ChildMetadata,
     seen: Arc<Seen>,
 }
 
@@ -438,6 +538,7 @@ impl CodexAppServerClientFactory for ScriptedFactory {
         tokio::spawn(follow_script(
             entries,
             gate,
+            Arc::clone(&self.child_metadata),
             Arc::clone(&self.seen),
             peer_stdout,
             peer_stdin,
@@ -452,8 +553,12 @@ pub struct Setup {
     pub entries: Vec<Entry>,
     pub gate: Option<Gate>,
     pub termination_error: Option<CodexAppServerError>,
+    pub child_metadata: ChildMetadata,
+    pub continuations: ProviderContinuationRequests,
+    pub command_stops: Arc<Mutex<Vec<AgentCommandStopWatcher>>>,
     pub mcp_sessions: McpProviderSessions,
     pub base_dir: TempDir,
+    pub prompt_suggestions: Option<PromptSuggestionsFlag>,
     pub change_options: Option<Box<dyn FnOnce(&mut CodexAdapterV2Options) + Send>>,
 }
 
@@ -464,8 +569,15 @@ impl Setup {
             entries,
             gate: None,
             termination_error: None,
+            child_metadata: Arc::new(|thread_id| {
+                let metadata = json!({ "thread": { "id": thread_id }, "model": null });
+                ready(metadata).boxed()
+            }),
+            continuations: server_provider_continuation_requests::layer(),
+            command_stops: Arc::default(),
             mcp_sessions: server_mcp_provider_sessions::make(),
             base_dir: tempfile::tempdir().unwrap(),
+            prompt_suggestions: None,
             change_options: None,
         }
     }
@@ -497,16 +609,27 @@ impl Setup {
             client_factory: Arc::new(ScriptedFactory {
                 script: Mutex::new(Some(script)),
                 termination_error: self.termination_error.take(),
+                child_metadata: Arc::clone(&self.child_metadata),
                 seen: Arc::clone(&seen),
             }),
             gateway: None,
             linked_to_inference_server: false,
+            on_usage_limits: None,
             models: None,
             resolve_runtime: None,
             compatibility: None,
             mcp_sessions: self.mcp_sessions.clone(),
             attachments_dir: format!("{base_dir}/attachments"),
             base_dir,
+            id_allocator: IdAllocatorV2::default(),
+            continuation_requests: Some(self.continuations.clone()),
+            watch_command_stops: Some(Arc::new({
+                let watchers = Arc::clone(&self.command_stops);
+                move |watcher| {
+                    lock(&watchers).push(watcher);
+                    Registration::new(|| {})
+                }
+            })),
         };
         if let Some(change) = self.change_options.take() {
             change(&mut options);
@@ -520,7 +643,7 @@ impl Setup {
             provider_session_id: format!("provider-session-{}", self.scenario),
             model_selection: model_selection(),
             runtime_policy: runtime_policy(),
-            prompt_suggestions: None,
+            prompt_suggestions: self.prompt_suggestions.clone(),
             resume_from_session: None,
             initial_native_thread_id: None,
             initial_provider_item_identity_version: None,
@@ -548,8 +671,20 @@ impl Setup {
                 }
             }
         });
+        tokio::spawn({
+            let continuations = self.continuations.clone();
+            let collected = Arc::clone(&collected);
+            async move {
+                loop {
+                    let request = continuations.take().await;
+                    lock(&collected.continuations).push(request);
+                    collected.changed.notify_waiters();
+                }
+            }
+        });
         Ok(Harness {
             thread_id: self.thread_id(),
+            command_stops: self.command_stops,
             session,
             seen,
             collected,
@@ -570,6 +705,7 @@ impl Setup {
 pub struct Collected {
     pub events: Mutex<Vec<Value>>,
     pub failure: Mutex<Option<ProviderAdapterV2Error>>,
+    pub continuations: Mutex<Vec<ProviderContinuationRequest>>,
     changed: Notify,
 }
 
@@ -579,6 +715,7 @@ pub struct Harness {
     pub seen: Arc<Seen>,
     pub collected: Arc<Collected>,
     pub provider_thread: Value,
+    pub command_stops: Arc<Mutex<Vec<AgentCommandStopWatcher>>>,
     _base_dir: TempDir,
 }
 
@@ -631,6 +768,73 @@ impl Harness {
         self.until(|collected| lock(&collected.failure).is_some())
             .await;
         lock(&self.collected.failure).clone().unwrap()
+    }
+
+    pub async fn until_events(&self, reached: impl Fn(&[Value]) -> bool) {
+        self.until(|collected| reached(&lock(&collected.events)))
+            .await;
+    }
+
+    /// Waits until the client has made this many `method` requests.
+    pub async fn until_sent(&self, method: &str, count: usize) {
+        let wait = async {
+            loop {
+                let mut received = std::pin::pin!(self.seen.received.notified());
+                received.as_mut().enable();
+                if self.seen.params_of(method).len() >= count {
+                    return;
+                }
+                received.await;
+            }
+        };
+        let sent = tokio::time::timeout(Duration::from_secs(60), wait).await;
+        assert!(
+            sent.is_ok(),
+            "never sent {method}: {:?}",
+            lock(&self.seen.failure)
+        );
+    }
+
+    pub async fn await_continuations(&self, count: usize) {
+        self.until(|collected| lock(&collected.continuations).len() >= count)
+            .await;
+    }
+
+    /// The details of the wakes so far.
+    pub fn wakes(&self) -> Vec<String> {
+        let continuations = lock(&self.collected.continuations);
+        continuations
+            .iter()
+            .map(|request| request.detail.clone().unwrap())
+            .collect()
+    }
+
+    pub fn subagents(&self) -> Vec<Value> {
+        subagents(&self.events())
+    }
+
+    pub async fn interrupt(&self, native_turn_id: &str) -> Result<(), ProviderAdapterV2Error> {
+        self.session
+            .interrupt_turn(self.stop_of(native_turn_id))
+            .await
+    }
+
+    pub fn stop_of(&self, native_turn_id: &str) -> ProviderAdapterV2InterruptInput {
+        ProviderAdapterV2InterruptInput {
+            provider_thread: self.provider_thread.clone(),
+            provider_turn_id: derive::provider_turn("codex", native_turn_id),
+            request_runtime_restart: None,
+        }
+    }
+
+    pub async fn unload(&self) {
+        self.session
+            .unload_thread(ProviderAdapterV2UnloadThreadInput {
+                provider_thread: self.provider_thread.clone(),
+                archive: None,
+            })
+            .await
+            .unwrap();
     }
 
     pub fn terminals(&self) -> Vec<Value> {
@@ -707,6 +911,32 @@ pub fn response(
     }
 }
 
+/// A gate that waits this long before each entry with a label, as `afterMs` does.
+pub fn delayed(delays: &'static [(&'static str, u64)]) -> Gate {
+    Arc::new(move |entry| {
+        let delay = delays.iter().find(|(label, _)| *label == entry);
+        let delay = delay.map_or(0, |(_, ms)| *ms);
+        async move {
+            if delay > 0 {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+            }
+        }
+        .boxed()
+    })
+}
+
+/// A gate that is both `first` and `second`.
+pub fn both(first: Gate, second: Gate) -> Gate {
+    Arc::new(move |entry| {
+        let (first, second) = (first(entry.clone()), second(entry));
+        async move {
+            first.await;
+            second.await;
+        }
+        .boxed()
+    })
+}
+
 /// A gate that holds back the entries with `label` until the test opens it.
 pub fn held(label: &'static str) -> (watch::Sender<bool>, Gate) {
     let (open, opened) = watch::channel(false);
@@ -736,6 +966,24 @@ pub fn turn_items(events: &[Value], item_type: &str) -> Vec<Value> {
         .into_iter()
         .map(|event| event["turnItem"].clone())
         .filter(|item| item["type"] == item_type)
+        .collect()
+}
+
+/// The subagents as each update showed them.
+pub fn subagents(events: &[Value]) -> Vec<Value> {
+    of_type(events, "subagent.updated")
+        .into_iter()
+        .map(|event| event["subagent"].clone())
+        .collect()
+}
+
+/// The statuses a native item's turn items went through.
+pub fn item_statuses(events: &[Value], native_item_id: &str) -> Vec<Value> {
+    of_type(events, "turn_item.updated")
+        .into_iter()
+        .map(|event| event["turnItem"].clone())
+        .filter(|item| item["nativeItemRef"]["nativeId"] == native_item_id)
+        .map(|item| item["status"].clone())
         .collect()
 }
 

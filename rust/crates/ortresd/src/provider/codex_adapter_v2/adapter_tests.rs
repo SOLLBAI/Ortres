@@ -4,10 +4,18 @@
 //! are loops here.
 
 mod approval_tests;
+mod background_tests;
+mod create_tests;
+mod failure_tests;
+mod goal_tests;
 mod harness;
+mod history_tests;
 mod item_tests;
 mod mcp_tests;
 mod params_tests;
 mod session_tests;
+mod steer_tests;
+mod stop_tests;
+mod subagent_tests;
 mod thread_tests;
 mod turn_tests;

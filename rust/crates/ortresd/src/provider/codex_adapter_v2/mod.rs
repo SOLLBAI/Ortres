@@ -1,18 +1,17 @@
 #![allow(dead_code, clippy::result_large_err, clippy::type_complexity)]
-//! Port of `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`, parts 1 and 2: the
-//! app-server session, starting and resuming threads, starting and ending turns, everything a root
-//! turn shows, and what Codex asks the user.
+//! Port of `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`: the app-server session,
+//! its threads and turns, the agents and commands Codex starts by itself, and what it asks the user.
 //!
-//! Nothing uses this adapter yet, and it does not implement `ProviderAdapterV2`: that trait needs
-//! subagents, steering, interrupts, snapshots, rollback and forks, which are not ported.
+//! Nothing uses this adapter yet.
 
+pub mod create;
 mod params;
 mod session;
 mod state;
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ortres_provider::claude_result_failure::iso_from_epoch_ms;
 use ortres_provider::codex_app_server::errors::CodexAppServerError;
@@ -21,9 +20,11 @@ use ortres_provider::provider_adapter_input::ProviderAdapterV2OpenSessionInput;
 use ortres_provider::provider_core::selection_transition::{
     ProviderSelectionTransitionPlan, turn_scoped_selection_transition,
 };
+use ortres_provider::provider_core::server_id_allocator::IdAllocatorV2;
 use ortres_provider::provider_core::server_provider_auth_flow::{
     ProviderAuthScope, ProviderSetupError,
 };
+use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
 use ortres_provider::server_mcp_provider_sessions::McpProviderSessions;
 use serde_json::{Value, json};
 
@@ -31,8 +32,11 @@ use super::codex_app_server_client_factory::{
     CodexAppServerClientFactory, CodexAppServerOpenInput, CodexAppServerSettings,
 };
 use super::codex_gateway::CodexGatewaySource;
+use super::codex_usage_limits::codex_time_zone;
+use super::drivers::codex_driver::OnUsageLimits;
 use super::drivers::codex_managed_provider::ResolveManagedRuntime;
 use super::provider_compatibility::CompatibilityAdvisory;
+use crate::preview::port_scanner::discovery::{AgentCommandStopWatcher, Registration};
 use crate::text_generation::codex_text_generation::CodexModelsSource;
 
 use params::codex_capabilities;
@@ -72,6 +76,13 @@ enum CodexFailure {
     Retired,
     /// An answer that lacks what the TypeScript decodes from it.
     InvalidResponse(&'static str),
+    /// `TimeoutError`.
+    TimedOut(Duration),
+    /// `CodexGoalObjectiveTooLongError`.
+    ObjectiveTooLong {
+        length: usize,
+        limit: usize,
+    },
     /// A runtime policy Codex's schema refuses.
     InvalidPolicy(&'static str),
 }
@@ -110,8 +121,18 @@ impl CodexFailure {
                 "message": "Codex app-server was retired and accepts no new work.",
             }),
             Self::InvalidResponse(method) => {
-                json!({ "message": format!("Codex answered {method} without a thread or turn.") })
+                json!({ "message": format!("Codex answered {method} with something unexpected.") })
             }
+            Self::TimedOut(limit) => json!({
+                "_tag": "TimeoutError",
+                "message": format!("Codex did not answer within {} seconds.", limit.as_secs()),
+            }),
+            Self::ObjectiveTooLong { length, limit } => json!({
+                "_tag": "CodexGoalObjectiveTooLongError",
+                "length": length,
+                "limit": limit,
+                "message": format!("The goal objective is {length} characters; Codex supports at most {limit}. Shorten it and send /goal again. The current goal was not changed."),
+            }),
             Self::InvalidPolicy(policy) => json!({
                 "_tag": "SchemaError",
                 "message": format!("Codex does not accept this {policy}."),
@@ -164,6 +185,9 @@ fn open_session_error(provider_session_id: &str, cause: Box<Value>) -> ProviderA
     }
 }
 
+/// `PortDiscovery.watchAgentCommandStops`.
+pub type WatchCommandStops = Arc<dyn Fn(AgentCommandStopWatcher) -> Registration + Send + Sync>;
+
 /// `CodexAdapterV2Options`.
 pub struct CodexAdapterV2Options {
     pub instance_id: String,
@@ -173,6 +197,7 @@ pub struct CodexAdapterV2Options {
     /// Routes a linked inference server through the gateway; absent means unmanaged.
     pub gateway: Option<CodexGatewaySource>,
     pub linked_to_inference_server: bool,
+    pub on_usage_limits: Option<OnUsageLimits>,
     /// The provider's published models, read per turn for catalog defaults.
     pub models: Option<CodexModelsSource>,
     pub resolve_runtime: Option<ResolveManagedRuntime>,
@@ -182,12 +207,19 @@ pub struct CodexAdapterV2Options {
     pub base_dir: String,
     /// `serverConfig.attachmentsDir`.
     pub attachments_dir: String,
+    pub id_allocator: IdAllocatorV2,
+    /// Takes the wakes of idle threads whose commands or children finished.
+    pub continuation_requests: Option<ProviderContinuationRequests>,
+    /// `watchCommandStops`.
+    pub watch_command_stops: Option<WatchCommandStops>,
 }
 
 /// `makeCodexAdapterV2`.
+#[derive(Clone)]
 pub struct CodexAdapterV2 {
     options: Arc<CodexAdapterV2Options>,
     capabilities: Value,
+    delete_native_thread: Option<create::DeleteNativeThread>,
 }
 
 impl CodexAdapterV2 {
@@ -195,19 +227,8 @@ impl CodexAdapterV2 {
         Self {
             capabilities: codex_capabilities(options.linked_to_inference_server),
             options: Arc::new(options),
+            delete_native_thread: None,
         }
-    }
-
-    /// The only way this adapter may reach a driver or the registry. It refuses while `/goal` is not
-    /// ported, because a `/goal` message would go to Codex as ordinary text.
-    pub fn for_registration(_: CodexAdapterV2Options) -> Result<Self, ProviderAdapterV2Error> {
-        Err(ProviderAdapterV2Error::Protocol {
-            driver: CODEX_PROVIDER.to_owned(),
-            detail: "This Codex adapter can't run yet: it does not handle /goal.".to_owned(),
-            reason: None,
-            payload: None,
-            cause: None,
-        })
     }
 
     /// `getCapabilities`.
@@ -269,6 +290,7 @@ impl CodexAdapterV2 {
                 runtime.environment,
             ),
         };
+        let time_zone = codex_time_zone(environment.get("TZ").map(String::as_str));
         let opened = options
             .client_factory
             .open(CodexAppServerOpenInput {
@@ -292,6 +314,7 @@ impl CodexAdapterV2 {
             Arc::clone(options),
             app_server,
             scope,
+            time_zone,
             &self.capabilities,
             &input,
         );

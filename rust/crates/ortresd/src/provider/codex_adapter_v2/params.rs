@@ -692,6 +692,8 @@ pub(super) fn provider_thread_from_codex_thread(
     }))
 }
 
+pub const CODEX_PROMPT_SUGGESTION_PROMPT: &str = "Predict the next message the user will send in this conversation. Reply with only that message, written as the user would type it, in under 20 words. Do not use tools. If there is no clear next step, reply with nothing.";
+
 /// `providerThread.nativeThreadRef?.nativeId`.
 pub(super) fn native_thread_id_of(provider_thread: &Value) -> Option<&str> {
     provider_thread["nativeThreadRef"]["nativeId"].as_str()
