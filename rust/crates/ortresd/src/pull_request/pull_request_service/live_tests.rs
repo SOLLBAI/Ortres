@@ -18,6 +18,8 @@ use crate::source_control::test_host::{ProbeHost, output};
 
 #[path = "live_golden_tests.rs"]
 mod golden;
+#[path = "live_refresh_tests.rs"]
+mod refreshing;
 
 const OLD: &str = "1111111111111111111111111111111111111111";
 const NEW: &str = "2222222222222222222222222222222222222222";

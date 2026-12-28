@@ -31,11 +31,13 @@ import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 import * as OrtresdInstallation from "./OrtresdInstallation.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
+import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -418,7 +420,10 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
           Layer.mergeAll(
             layerHandlerServices({}),
             registry,
-            Layer.mock(PullRequestService.PullRequestService)({}),
+            Layer.mock(PullRequestService.PullRequestService)({
+              subscribeRefreshes: Stream.never,
+              subscribeLinkedThreadRefreshes: Stream.never,
+            }),
             Layer.mock(TaskFolders.TaskFolders)({}),
             Layer.mock(WorkspaceEntries.WorkspaceEntries)({}),
             Layer.mock(ServerSettings.ServerSettingsService)({}),
@@ -433,11 +438,15 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             OrtresdWorkflowCheck.layer,
             OrtresdLocalEngines.layer,
             OrtresdPortDiscovery.layer,
+            OrtresdPreviews.layer,
             OrtresdDevices.layer,
             OrtresdDispatch.layer,
             OrtresdTerminals.layer,
             OrtresdStorageCleanup.layer,
             Layer.succeed(SourceControlBuiltInDrivers.SourceControlDrivers, []),
+            Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+              resolveLink: () => undefined,
+            }),
             Layer.succeed(OrtresdInternal.OrtresdInternal, fake.client),
           ),
         ),

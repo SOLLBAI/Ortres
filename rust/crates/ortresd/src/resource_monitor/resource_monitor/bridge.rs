@@ -79,6 +79,8 @@ pub struct FedDesktop {
     state: Mutex<(Option<DesktopHostSnapshot>, DesktopHostChannelHealth)>,
     changes: broadcast::Sender<DesktopHostSnapshot>,
     health_changes: broadcast::Sender<DesktopHostChannelHealth>,
+    /// Whether somebody streams the monitor, which `run` tells Node: it alone can ask the desktop.
+    demand: watch::Sender<bool>,
 }
 
 impl FedDesktop {
@@ -87,6 +89,7 @@ impl FedDesktop {
             state: Mutex::new((None, health)),
             changes: broadcast::Sender::new(8),
             health_changes: broadcast::Sender::new(4),
+            demand: watch::Sender::new(false),
         }
     }
 
@@ -132,11 +135,11 @@ impl DesktopReceiver for FedDesktop {
         lock(&self.state).1.clone()
     }
 
-    // Node asks the desktop itself while it streams.
     fn set_diagnostics_demand(
         &self,
-        _enabled: bool,
+        enabled: bool,
     ) -> BoxFuture<'_, Result<(), DesktopHostControlError>> {
+        self.demand.send_replace(enabled);
         async { Ok(()) }.boxed()
     }
 }
@@ -163,6 +166,8 @@ pub struct Resources {
     /// The time the history windows end at.
     pub(super) now: fn() -> i64,
     slot: Arc<Mutex<Slot>>,
+    /// Told of every monitor that starts.
+    started: Arc<watch::Sender<()>>,
     start: StartSampler,
 }
 
@@ -240,11 +245,35 @@ fn desktop_health(value: &Value) -> DesktopHostChannelHealth {
     }
 }
 
+/// The latest snapshot and every change until the monitor stops.
+fn snapshots_of(running: Arc<Running>) -> ChunkStream {
+    stream::once(async move {
+        let mut stopped = running.stopped.subscribe();
+        let subscription = running.monitor.subscribe().await;
+        let retention = subscription.retention;
+        let changes = sliding_stream(subscription.changes).map(move |snapshot| {
+            let _held = &retention;
+            snapshot
+        });
+        stream::iter([subscription.latest])
+            .chain(changes)
+            .map(|snapshot| Ok(vec![snapshot_json(&snapshot)]))
+            .take_until(async move {
+                // An error means the monitor is gone, which ends the stream too.
+                let _ = stopped.wait_for(|stopped| *stopped).await;
+            })
+            .boxed()
+    })
+    .flatten()
+    .boxed()
+}
+
 impl Resources {
     pub fn new(start: StartSampler) -> Self {
         Self {
             now: now_ms,
             slot: Arc::default(),
+            started: Arc::new(watch::Sender::new(())),
             start,
         }
     }
@@ -258,7 +287,7 @@ impl Resources {
             .ok_or_else(|| unavailable("The resource monitor is not running"))
     }
 
-    async fn start(&self, payload: &Value) -> Result<Claim, Failure> {
+    async fn start(&self, payload: &Value) -> Result<(Claim, watch::Receiver<bool>), Failure> {
         let root_pid = payload["rootPid"]
             .as_u64()
             .and_then(|pid| u32::try_from(pid).ok())
@@ -280,6 +309,7 @@ impl Resources {
         };
         let sampler = (self.start)(root_pid, binary_path);
         let desktop = Arc::new(FedDesktop::new(desktop_health(&payload["desktopHealth"])));
+        let demand = desktop.demand.subscribe();
         let attribution = Arc::new(crate::resource_attribution::make());
         let monitor = Arc::new(
             make_for_server(
@@ -300,24 +330,35 @@ impl Resources {
             desktop,
             stopped: watch::Sender::new(false),
         }));
-        Ok(claim)
+        self.started.send_replace(());
+        Ok((claim, demand))
     }
 
     pub(super) fn run(&self, payload: Value) -> ChunkStream {
         enum State {
             Start(Resources, Value),
-            Hold(Claim),
+            Hold(Claim, watch::Receiver<bool>),
         }
         stream::unfold(State::Start(self.clone(), payload), |state| async move {
             match state {
                 State::Start(resources, payload) => Some(match resources.start(&payload).await {
-                    Ok(claim) => (Ok(vec![json!({ "ready": true })]), State::Hold(claim)),
+                    Ok((claim, demand)) => (
+                        Ok(vec![json!({ "ready": true })]),
+                        State::Hold(claim, demand),
+                    ),
                     // A refused `run` holds nothing, so dropping it ends no monitor.
                     Err(failure) => (Err(failure), State::Start(resources, Value::Null)),
                 }),
-                State::Hold(claim) => {
-                    let _held = claim;
-                    std::future::pending().await
+                State::Hold(claim, mut demand) => {
+                    if demand.changed().await.is_err() {
+                        // The monitor holds the sender, and the claim holds the monitor.
+                        std::future::pending::<()>().await;
+                    }
+                    let demanded = *demand.borrow_and_update();
+                    Some((
+                        Ok(vec![json!({ "diagnosticsDemand": demanded })]),
+                        State::Hold(claim, demand),
+                    ))
                 }
             }
         })
@@ -325,27 +366,31 @@ impl Resources {
     }
 
     pub(super) fn subscribe(&self) -> ChunkStream {
-        let running = self.require();
-        stream::once(async move {
+        match self.require() {
+            Ok(running) => snapshots_of(running),
+            Err(failure) => stream::iter([Err(failure)]).boxed(),
+        }
+    }
+
+    /// `subscribeResourceMonitor`. It outlives a monitor that stops, as when Node's socket drops,
+    /// and goes on with the next one. Without any to begin with, Node answers.
+    pub(super) fn client_stream(&self) -> ChunkStream {
+        let Some(running) = self.running() else {
+            return stream::iter([Err(crate::methods::hand_back())]).boxed();
+        };
+        let state = (self.clone(), self.started.subscribe(), Some(running));
+        stream::unfold(state, |(resources, mut started, running)| async move {
             let running = match running {
-                Ok(running) => running,
-                Err(failure) => return stream::iter([Err(failure)]).boxed(),
+                Some(running) => running,
+                None => loop {
+                    started.borrow_and_update();
+                    if let Some(running) = resources.running() {
+                        break running;
+                    }
+                    started.changed().await.ok()?;
+                },
             };
-            let mut stopped = running.stopped.subscribe();
-            let subscription = running.monitor.subscribe().await;
-            let retention = subscription.retention;
-            let changes = sliding_stream(subscription.changes).map(move |snapshot| {
-                let _held = &retention;
-                snapshot
-            });
-            stream::iter([subscription.latest])
-                .chain(changes)
-                .map(|snapshot| Ok(vec![snapshot_json(&snapshot)]))
-                .take_until(async move {
-                    // An error means the monitor is gone, which ends the stream too.
-                    let _ = stopped.wait_for(|stopped| *stopped).await;
-                })
-                .boxed()
+            Some((snapshots_of(running), (resources, started, None)))
         })
         .flatten()
         .boxed()

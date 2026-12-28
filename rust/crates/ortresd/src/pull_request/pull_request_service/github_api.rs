@@ -188,6 +188,18 @@ async fn answer(
                 "truncated": viewed.truncated,
             }))
         }
+        M::SetFilesViewed => {
+            let files: Vec<(String, bool)> = input["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|file| (owned(file, "path"), file["viewed"] == true))
+                .collect();
+            provider
+                .set_files_viewed(&context, &at, number, &files)
+                .await
+                .map(|()| Value::Null)
+        }
         M::SetThreadResolution => provider
             .set_thread_resolution(
                 &context,

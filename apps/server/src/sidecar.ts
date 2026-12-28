@@ -1,3 +1,4 @@
+import type { ServerSelfUpdateCapability } from "@ortres/contracts";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -24,6 +25,8 @@ export const SidecarConfig = Config.all({
  * `managedPolicy` says an administrator's policy applies, whose settings
  * defaults and locks ortresd does not read.
  * The marketplace catalog is code, so ortresd takes it from here rather than keep a copy.
+ * `cwd` is where this server runs its tools. Without a `serverSelfUpdate` nothing can update this
+ * server, which ortresd then tells a client that asks.
  */
 export const sidecarListenLine = (listen: {
   readonly host: string | null;
@@ -41,6 +44,8 @@ export const sidecarListenLine = (listen: {
   readonly managedPolicy: boolean;
   readonly marketplaceLibraryDir: string;
   readonly marketplaceCatalog: ReadonlyArray<unknown> | null;
+  readonly cwd: string;
+  readonly serverSelfUpdate: ServerSelfUpdateCapability | null;
 }): string => `ORTRES_SIDECAR_LISTEN ${JSON.stringify(listen)}`;
 
 /** Marks a request forwarded by ortresd; clients cannot know its value. */

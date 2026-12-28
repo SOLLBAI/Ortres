@@ -1,0 +1,453 @@
+[
+  {
+    "name": "list.empty",
+    "method": "preview.list",
+    "payload": {
+      "threadId": "thread-1"
+    }
+  },
+  {
+    "name": "open.blank",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "thread-1"
+    }
+  },
+  {
+    "name": "open.url",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "thread-1",
+      "url": "localhost:5173",
+      "profileId": "work",
+      "runtime": "desktop",
+      "colorScheme": "dark",
+      "zoomFactor": 1.25,
+      "reveal": true,
+      "viewport": {
+        "_tag": "freeform",
+        "width": 1024,
+        "height": 768
+      }
+    }
+  },
+  {
+    "name": "open.search",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "thread-1",
+      "url": "example.com/a?b=c#d",
+      "zoomFactor": 1,
+      "viewport": {
+        "_tag": "preset",
+        "width": 390,
+        "height": 844,
+        "presetId": "iphone-12-pro"
+      },
+      "reveal": false
+    }
+  },
+  {
+    "name": "open.unsupportedProtocol",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "thread-1",
+      "url": "ftp://example.com/x"
+    }
+  },
+  {
+    "name": "open.parse",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "thread-1",
+      "url": "http://exa mple.com:99999/"
+    }
+  },
+  {
+    "name": "open.otherThread",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "thread-2",
+      "url": "https://example.com"
+    }
+  },
+  {
+    "name": "list.three",
+    "method": "preview.list",
+    "payload": {
+      "threadId": "thread-1"
+    }
+  },
+  {
+    "name": "reportStatus.loading",
+    "method": "preview.reportStatus",
+    "payload": {
+      "threadId": "thread-1",
+      "tabId": "tab_1",
+      "navStatus": {
+        "_tag": "Loading",
+        "url": "http://localhost:3000/",
+        "title": ""
+      },
+      "canGoBack": false,
+      "canGoForward": false
+    }
+  },
+  {
+    "name": "reportStatus.success",
+    "method": "preview.reportStatus",
+    "payload": {
+      "threadId": "thread-1",
+      "tabId": "tab_1",
+      "navStatus": {
+        "_tag": "Success",
+        "url": "http://localhost:3000/",
+        "title": "Dev é 😀"
+      },
+      "canGoBack": true,
+      "canGoForward": false
+    }
+  },
+  {
+    "name": "reportStatus.failed",
+    "method": "preview.reportStatus",
+    "payload": {
+      "threadId": "thread-1",
+      "tabId": "tab_2",
+      "navStatus": {
+        "_tag": "LoadFailed",
+        "url": "http://localhost:5173/",
+        "title": "",
+        "code": -102,
+        "description": "ERR_CONNECTION_REFUSED"
+      },
+      "canGoBack": false,
+      "canGoForward": true
+    }
+  },
+  {
+    "name": "reportStatus.download",
+    "method": "preview.reportStatus",
+    "payload": {
+      "threadId": "thread-1",
+      "tabId": "tab_2",
+      "navStatus": {
+        "_tag": "LoadFailed",
+        "url": "http://localhost:5173/f.zip",
+        "title": "",
+        "code": -3,
+        "description": "Download",
+        "download": {
+          "id": "d1",
+          "fileName": "f.zip"
+        }
+      },
+      "canGoBack": false,
+      "canGoForward": true
+    }
+  },
+  {
+    "name": "reportStatus.idle",
+    "method": "preview.reportStatus",
+    "payload": {
+      "threadId": "thread-1",
+      "tabId": "tab_3",
+      "navStatus": {
+        "_tag": "Idle"
+      },
+      "canGoBack": false,
+      "canGoForward": false
+    }
+  },
+  {
+    "name": "reportStatus.unknownTab",
+    "method": "preview.reportStatus",
+    "payload": {
+      "threadId": "thread-1",
+      "tabId": "tab_missing",
+      "navStatus": {
+        "_tag": "Idle"
+      },
+      "canGoBack": false,
+      "canGoForward": false
+    }
+  },
+  {
+    "name": "resize.fill",
+    "method": "preview.resize",
+    "payload": {
+      "threadId": "thread-1",
+      "tabId": "tab_2",
+      "viewport": {
+        "_tag": "fill"
+      }
+    }
+  },
+  {
+    "name": "resize.preset",
+    "method": "preview.resize",
+    "payload": {
+      "threadId": "thread-1",
+      "tabId": "tab_1",
+      "viewport": {
+        "_tag": "preset",
+        "width": 1920,
+        "height": 1080,
+        "presetId": "desktop-1920x1080"
+      }
+    }
+  },
+  {
+    "name": "resize.unknownTab",
+    "method": "preview.resize",
+    "payload": {
+      "threadId": "thread-2",
+      "tabId": "tab_1",
+      "viewport": {
+        "_tag": "fill"
+      }
+    }
+  },
+  {
+    "name": "adjust.appearance",
+    "method": "preview.adjust",
+    "payload": {
+      "threadId": "thread-1",
+      "tabId": "tab_1",
+      "colorScheme": "light",
+      "zoomFactor": 0.33
+    }
+  },
+  {
+    "name": "adjust.clear",
+    "method": "preview.adjust",
+    "payload": {
+      "threadId": "thread-1",
+      "tabId": "tab_1",
+      "hardReload": true,
+      "clear": "cache"
+    }
+  },
+  {
+    "name": "adjust.noReload",
+    "method": "preview.adjust",
+    "payload": {
+      "threadId": "thread-1",
+      "tabId": "tab_1",
+      "hardReload": false
+    }
+  },
+  {
+    "name": "adjust.unknownTab",
+    "method": "preview.adjust",
+    "payload": {
+      "threadId": "thread-1",
+      "tabId": "nope",
+      "clear": "cookies"
+    }
+  },
+  {
+    "name": "list.changed",
+    "method": "preview.list",
+    "payload": {
+      "threadId": "thread-1"
+    }
+  },
+  {
+    "name": "close.one",
+    "method": "preview.close",
+    "payload": {
+      "threadId": "thread-1",
+      "tabId": "tab_1"
+    }
+  },
+  {
+    "name": "close.unknownTab",
+    "method": "preview.close",
+    "payload": {
+      "threadId": "thread-1",
+      "tabId": "tab_1"
+    }
+  },
+  {
+    "name": "close.thread",
+    "method": "preview.close",
+    "payload": {
+      "threadId": "thread-1"
+    }
+  },
+  {
+    "name": "list.closed",
+    "method": "preview.list",
+    "payload": {
+      "threadId": "thread-1"
+    }
+  },
+  {
+    "name": "list.otherThread",
+    "method": "preview.list",
+    "payload": {
+      "threadId": "thread-2"
+    }
+  },
+  {
+    "name": "open.url.exa mple",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "exa mple"
+    }
+  },
+  {
+    "name": "open.url.http://",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "http://"
+    }
+  },
+  {
+    "name": "open.url.localhost:99999",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "localhost:99999"
+    }
+  },
+  {
+    "name": "open.url.[::1]:3000",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "[::1]:3000"
+    }
+  },
+  {
+    "name": "open.url.//x.test/a",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "//x.test/a"
+    }
+  },
+  {
+    "name": "open.url.mailto:a@b.test",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "mailto:a@b.test"
+    }
+  },
+  {
+    "name": "open.url.HTTP://EXAMPLE.com:80/A b",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "HTTP://EXAMPLE.com:80/A b"
+    }
+  },
+  {
+    "name": "open.url.bücher.test",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "bücher.test"
+    }
+  },
+  {
+    "name": "open.url.file:///c:/x",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "file:///c:/x"
+    }
+  },
+  {
+    "name": "open.url.user:pw@host.test",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "user:pw@host.test"
+    }
+  },
+  {
+    "name": "open.url.localhost:5173/a path?q=é",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "localhost:5173/a path?q=é"
+    }
+  },
+  {
+    "name": "open.url.x",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "x"
+    }
+  },
+  {
+    "name": "open.url.?a",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "?a"
+    }
+  },
+  {
+    "name": "open.url.http:example.com",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "http:example.com"
+    }
+  },
+  {
+    "name": "open.url.about:blank",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "about:blank"
+    }
+  },
+  {
+    "name": "open.url.app.localhost",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "app.localhost"
+    }
+  },
+  {
+    "name": "open.url.10.0.0.1",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "10.0.0.1"
+    }
+  },
+  {
+    "name": "open.url.https://[::1",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "https://[::1"
+    }
+  },
+  {
+    "name": "open.url.javascript:alert(1)",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "javascript:alert(1)"
+    }
+  },
+  {
+    "name": "open.url.example.com:8080",
+    "method": "preview.open",
+    "payload": {
+      "threadId": "urls",
+      "url": "example.com:8080"
+    }
+  }
+]

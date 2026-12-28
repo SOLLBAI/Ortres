@@ -4,6 +4,7 @@ use crate::agent_assets::rpc::{
     INSTALL_AGENT_SKILL, LIST_AGENT_ASSETS, REMOVE_AGENT_MCP_SERVER, REMOVE_AGENT_SKILL,
     SET_AGENT_MCP_SERVER_ENABLED, UPDATE_AGENT_SKILL,
 };
+use crate::cloud::relay_client_rpc;
 use crate::git_prepare_pull_request_inputs::NodePullRequestInputs;
 use crate::git_prepare_pull_request_thread::{
     PreparePullRequestServices, PreparePullRequestThreadInput, prepare_pull_request_thread,
@@ -14,6 +15,7 @@ use crate::layout_command_approval_writes::{ApproveLayoutCommandsInput, approve_
 use crate::list_entries;
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::preview::port_scanner::rpc as preview_ports;
+use crate::preview::sessions_rpc as preview_sessions;
 use crate::project::node_projects;
 use crate::provider::harness_discovery::rpc::{self as harness_discovery, DISCOVER_HARNESSES};
 use crate::provider::provider_auth_rpc::read_instance;
@@ -21,6 +23,7 @@ use crate::provider::provider_installation_rpc;
 use crate::provider_install;
 use crate::proxy::AppState;
 use crate::pull_request::pull_request_service::live::{self as pull_request_live, PullRequestLive};
+use crate::pull_request::pull_request_service::pull_request_rpc::STREAMS as PULL_REQUEST_STREAMS;
 use crate::scheduled_tasks::host::{Hosted, SCHEDULED_TASKS};
 use crate::scheduled_tasks::scheduled_task_service::rpc as scheduled;
 use crate::server_discover_inference_servers::{self as discovery, DISCOVER_INFERENCE_SERVERS};
@@ -202,6 +205,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         .is_some(),
                     Some(PROVIDER_CHATGPT_RECONNECT_PROFILE) => payload
                         .is_some_and(crate::provider_chatgpt_reconnect_profile::is_valid_input),
+                    Some(relay_client_rpc::STATUS | relay_client_rpc::INSTALL) => {
+                        payload.is_some_and(relay_client_rpc::is_valid_input)
+                    }
                     Some(LIST_TEXT_GENERATOR_MODELS) => payload
                         .is_some_and(crate::server_list_text_generator_models::is_valid_input),
                     Some(UNINSTALL_ACP_BINARY) => {
@@ -407,6 +413,8 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     ) => payload.is_some_and(|payload| {
                         crate::inference::local_engine_manager::rpc::is_valid_input(tag, payload)
                     }),
+                    Some(tag) if preview_sessions::handles(tag) => payload
+                        .is_some_and(|payload| preview_sessions::is_valid_input(tag, payload)),
                     Some(preview_ports::STOP_LOCAL_SERVER) => {
                         payload.is_some_and(preview_ports::is_valid_stop)
                     }
@@ -421,6 +429,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                                 tag, payload,
                             )
                         })
+                    }
+                    Some(tag) if crate::server_methods::handles(tag) => {
+                        payload.is_some_and(|payload| crate::server_methods::is_local(tag, payload))
                     }
                     Some(
                         tag @ ("agentProfiles.create"
@@ -753,7 +764,9 @@ fn is_device_service_method(tag: &str) -> bool {
 
 /// Methods whose handler may hand its request back to Node.
 pub fn may_hand_back(tag: &str) -> bool {
-    if crate::resource_monitor::resource_monitor::methods::handles(tag) {
+    if crate::resource_monitor::resource_monitor::methods::handles(tag)
+        || crate::server_methods::handles(tag)
+    {
         return true;
     }
     if crate::marketplace::manager::rpc::UNARY.contains(&tag)
@@ -766,12 +779,15 @@ pub fn may_hand_back(tag: &str) -> bool {
         || is_pull_request_method(tag)
         || is_project_clone_method(tag)
         || is_device_service_method(tag)
+        || preview_sessions::handles(tag)
     {
         return true;
     }
     matches!(
         tag,
-        READ_FILE
+        relay_client_rpc::STATUS
+            | relay_client_rpc::INSTALL
+            | READ_FILE
             | LIST_ENTRIES
             | crate::device_eas_account::DEVICE_EAS_ACCOUNT
             | crate::device_simlock_identity::DEVICE_SIMLOCK_IDENTITY
@@ -1299,6 +1315,14 @@ pub fn router(
     let router = with_project_clones(router, &scopes, state.project_clones.as_ref());
     let router = with_devices(router, &scopes, state);
     let router = with_chat_gpt_handoff(router, &scopes);
+    // `settings.json` is in the state directory, which is in the base directory.
+    let base_dir = state
+        .settings
+        .path
+        .ancestors()
+        .nth(2)
+        .map(std::path::Path::to_path_buf);
+    let router = relay_client_rpc::routes(router, &scopes, base_dir, state.settings.managed_policy);
     let router =
         crate::shell_open_in_editor::route(router, &scopes, crate::shell_open_in_editor::launcher);
     let router = crate::terminal_rpc::client_routes(
@@ -1307,6 +1331,7 @@ pub fn router(
         &scopes,
         state.vcs.node(),
     );
+    let router = preview_sessions::client_routes(router, &scopes);
     with_environment_tools(router, &scopes, state)
         .stream(SUBSCRIBE_SERVER_LIFECYCLE, move |_, _| {
             if let Err(failure) = require_scope(&lifecycle_scopes, "orchestration:read") {
@@ -2294,6 +2319,7 @@ fn with_pull_request_lookup(
 fn is_pull_request_method(tag: &str) -> bool {
     pull_request_live::METHODS
         .iter()
+        .chain(&PULL_REQUEST_STREAMS)
         .any(|(method, _)| *method == tag)
 }
 
@@ -2309,6 +2335,13 @@ pub(crate) fn with_pull_requests(
         router = router.unary(tag, move |payload, _| match require_scope(&scopes, scope) {
             Ok(()) => pull_request_answer(live.clone(), tag, payload),
             Err(failure) => std::future::ready(Err(failure)).boxed(),
+        });
+    }
+    for (tag, scope) in PULL_REQUEST_STREAMS {
+        let scopes = scopes.clone();
+        router = router.stream(tag, move |_, _| match require_scope(&scopes, scope) {
+            Ok(()) => pull_request_live::refreshes::REFRESHES.subscribe(tag),
+            Err(failure) => stream::once(async { Err(failure) }).boxed(),
         });
     }
     router
@@ -2903,6 +2936,12 @@ fn with_environment_tools(
         router,
         Arc::new(move |scope| require_scope(&resource_scopes, scope)),
     );
+    let server_scopes = scopes.clone();
+    router = crate::server_methods::routes(
+        router,
+        Arc::new(move |scope| require_scope(&server_scopes, scope)),
+        &state.server_methods,
+    );
     let uninstall_scopes = scopes.clone();
     let (registry, vcs) = (state.acp_registry.clone(), state.vcs.clone());
     router = router.unary(UNINSTALL_ACP_BINARY, move |payload, _| {
@@ -3390,7 +3429,7 @@ mod tests {
     }
 
     #[test]
-    fn takes_only_local_server_requests_the_contract_takes() {
+    fn takes_only_preview_requests_the_contract_takes() {
         let session = Session::new(Arc::new(Router::new()), Vec::new());
         let request = |tag: &str, payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
         for (tag, valid, refused) in [
@@ -3404,6 +3443,12 @@ mod tests {
                 json!({ "configuredUrls": ["http://localhost:3000/"] }),
                 json!({ "configuredUrls": [""] }),
             ),
+            (
+                "preview.list",
+                json!({ "threadId": "thread-1" }),
+                json!({ "threadId": " thread-1" }),
+            ),
+            ("subscribePreviewEvents", json!({}), json!([])),
         ] {
             assert!(is_local(&request(tag, valid), &session), "{tag}");
             assert!(!is_local(&request(tag, refused), &session), "{tag}");

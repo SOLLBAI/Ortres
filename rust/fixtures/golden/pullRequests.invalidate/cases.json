@@ -1,0 +1,61 @@
+[
+  {
+    "name": "everything",
+    "method": "pullRequests.invalidate",
+    "payload": {}
+  },
+  {
+    "name": "reference",
+    "method": "pullRequests.invalidate",
+    "payload": {
+      "reference": {
+        "projectId": "p1",
+        "repository": "acme/web",
+        "number": 7
+      }
+    }
+  },
+  {
+    "name": "hostedReference",
+    "method": "pullRequests.invalidate",
+    "payload": {
+      "reference": {
+        "projectId": "p1",
+        "repository": "acme/web",
+        "number": 7,
+        "host": "github.com"
+      },
+      "filesViewedOnly": false
+    }
+  },
+  {
+    "name": "filesViewedOfOne",
+    "method": "pullRequests.invalidate",
+    "payload": {
+      "reference": {
+        "projectId": "p1",
+        "repository": "acme/web",
+        "number": 7
+      },
+      "filesViewedOnly": true
+    }
+  },
+  {
+    "name": "filesViewedOfAll",
+    "method": "pullRequests.invalidate",
+    "payload": {
+      "filesViewedOnly": true
+    }
+  },
+  {
+    "name": "unknownProject",
+    "method": "pullRequests.invalidate",
+    "payload": {
+      "reference": {
+        "projectId": "gone",
+        "repository": "acme/web",
+        "number": 7
+      }
+    }
+  }
+]

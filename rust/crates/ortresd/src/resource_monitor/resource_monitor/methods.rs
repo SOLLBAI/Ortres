@@ -1,11 +1,13 @@
 //! `server.getProcessDiagnostics`, `server.getProcessResourceHistory`,
-//! `server.getResourceMonitorHistory`, `server.retryResourceMonitor` and `server.signalProcess`.
+//! `server.getResourceMonitorHistory`, `server.retryResourceMonitor`, `server.signalProcess` and
+//! `subscribeResourceMonitor`.
 //! Answered while Node has the monitor running here; otherwise, and for any input Node's schema
 //! might read differently, Node answers.
 
 use std::sync::Arc;
 
 use futures::future::FutureExt as _;
+use futures::stream::{self, StreamExt as _};
 use ortres_protocol::{Failure, Router};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -19,6 +21,7 @@ const PROCESS_HISTORY: &str = "server.getProcessResourceHistory";
 const MONITOR_HISTORY: &str = "server.getResourceMonitorHistory";
 const RETRY: &str = "server.retryResourceMonitor";
 const SIGNAL: &str = "server.signalProcess";
+const SUBSCRIBE: &str = "subscribeResourceMonitor";
 const METHODS: [&str; 5] = [
     PROCESS_DIAGNOSTICS,
     PROCESS_HISTORY,
@@ -31,7 +34,7 @@ const METHODS: [&str; 5] = [
 const MAX_INTEGER: u64 = (1 << 53) - 1;
 
 pub fn handles(tag: &str) -> bool {
-    METHODS.contains(&tag)
+    tag == SUBSCRIBE || METHODS.contains(&tag)
 }
 
 fn integer(value: Option<&Value>, minimum: u64) -> bool {
@@ -45,7 +48,7 @@ fn is_valid_input(tag: &str, payload: &Value) -> bool {
         return false;
     };
     match tag {
-        PROCESS_DIAGNOSTICS | RETRY => fields.is_empty(),
+        PROCESS_DIAGNOSTICS | RETRY | SUBSCRIBE => fields.is_empty(),
         PROCESS_HISTORY | MONITOR_HISTORY => {
             fields.len() == 2
                 && integer(fields.get("windowMs"), 0)
@@ -121,6 +124,11 @@ fn scope(tag: &str) -> &'static str {
 }
 
 fn routes_of(resources: &Resources, router: Router, require_scope: RequireScope) -> Router {
+    let (streamed, allowed) = (resources.clone(), require_scope.clone());
+    let router = router.stream(SUBSCRIBE, move |_, _| match allowed(scope(SUBSCRIBE)) {
+        Ok(()) => streamed.client_stream(),
+        Err(failure) => stream::iter([Err(failure)]).boxed(),
+    });
     METHODS.into_iter().fold(router, |router, tag| {
         let (resources, require_scope) = (resources.clone(), require_scope.clone());
         router.unary(tag, move |payload, _| {
@@ -134,7 +142,7 @@ fn routes_of(resources: &Resources, router: Router, require_scope: RequireScope)
     })
 }
 
-/// Adds the five methods.
+/// Adds the five methods and the stream.
 pub fn routes(router: Router, require_scope: RequireScope) -> Router {
     routes_of(&RESOURCES, router, require_scope)
 }

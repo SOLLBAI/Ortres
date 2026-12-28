@@ -28,10 +28,16 @@ const AttributionDelta = Schema.Struct({
 });
 
 export class OrtresdResourceRpcs extends RpcGroup.make(
-  /** The sampler lives while this stream is open. */
+  /**
+   * The sampler lives while this stream is open. After `ready` it says when somebody streams the
+   * monitor, since only this server can ask the desktop for samples.
+   */
   Rpc.make("internal.resources.run", {
     payload: { rootPid: NonNegativeInt, binaryPath: Schema.String, desktopHealth: DesktopHealth },
-    success: Schema.Struct({ ready: Schema.Literal(true) }),
+    success: Schema.Union([
+      Schema.Struct({ ready: Schema.Literal(true) }),
+      Schema.Struct({ diagnosticsDemand: Schema.Boolean }),
+    ]),
     stream: true,
   }),
   Rpc.make("internal.resources.subscribe", { success: ResourceMonitorSnapshot, stream: true }),

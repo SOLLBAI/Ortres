@@ -344,6 +344,8 @@ export class PullRequestService extends Context.Service<
       input: PullRequestRef,
       succeeded: boolean,
     ) => Effect.Effect<void, PullRequestError>;
+    /** A state another process saw change, for `subscribeStateChanges`. */
+    readonly noteExternalStateChange: (key: ThreadPullRequestKey) => Effect.Effect<void>;
   }
 >()("ortres/pullRequest/PullRequestService") {}
 
@@ -4365,6 +4367,11 @@ export const make = Effect.gen(function* () {
   return PullRequestService.of({
     readEpochs,
     noteExternalWrite,
+    noteExternalStateChange: Effect.fn("PullRequestService.noteExternalStateChange")(
+      function* (key) {
+        yield* PubSub.publish(stateChanges, key);
+      },
+    ),
     withSharedProjectReads,
     routing,
     routingIdentity,
