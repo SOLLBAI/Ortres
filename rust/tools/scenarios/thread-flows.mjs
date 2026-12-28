@@ -6,7 +6,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { getProjection, launchThread } from "./flows.mjs";
+import { getProjection, launchThread, waitForRun } from "./flows.mjs";
 import { makeGitRepository, sleep, TERMINAL_RUN_STATUSES, unwrapExit } from "./harness.mjs";
 import {
   entityOf,
@@ -80,10 +80,9 @@ class OpenThread {
   #subscription;
   #client;
 
-  constructor(flow, id, options = {}) {
+  constructor(flow, id) {
     this.flow = flow;
     this.id = id;
-    this.options = options;
   }
 
   /** Also after a restart, when the client hears a snapshot first and then what is new. */
@@ -92,11 +91,9 @@ class OpenThread {
     this.#client = client;
     this.items = [];
     this.ended = undefined;
-    const input = { threadId: this.id };
-    if (this.options.afterSequence !== undefined) input.afterSequence = this.options.afterSequence;
     this.#subscription = client.stream(
       "orchestration.subscribeThread",
-      input,
+      { threadId: this.id },
       (item) => {
         this.items.push(item);
         if (item.kind === "snapshot") {
@@ -299,10 +296,21 @@ class Flow {
     return this.openThread(name);
   }
 
-  async openThread(name, options) {
-    const thread = await new OpenThread(this, this.id(name), options).open();
+  async openThread(name) {
+    const thread = await new OpenThread(this, this.id(name)).open();
     this.threads.push(thread);
     return thread;
+  }
+
+  /** Waits until nothing in the thread is still writing. */
+  async quietThread(threadId) {
+    const deadline = Date.now() + WAIT_MS;
+    let calm = 0;
+    while (calm < 2) {
+      if (Date.now() > deadline) throw new Error(`${this.name}: the effects never end`);
+      calm = isQuiet(this.home, [threadId]) ? calm + 1 : 0;
+      await sleep(100);
+    }
   }
 
   async #settled(what, isSettled) {
@@ -716,8 +724,9 @@ export const threadFlows = [
     const cancel = (threadId) => client.request("worktreeSetup.cancel", { threadId });
 
     const launched = await launch("root");
-    // Replay from the start so events committed while the launch settles stay in the stream.
-    const root = await flow.openThread("root", { afterSequence: 0 });
+    await waitForRun(client, flow.id("root"), 1);
+    await flow.quietThread(flow.id("root"));
+    const root = await flow.openThread("root");
     await root.over("root-first");
     const repeated = await launch("root");
     record("a launch, twice", [launched.resumed, repeated.resumed]);
