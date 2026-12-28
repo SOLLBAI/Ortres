@@ -107,6 +107,22 @@ export interface ProviderInstance {
     };
     readonly apiKey: Effect.Effect<string, ProviderSetupError>;
   };
+  /** What the Antigravity sessions that ortresd runs share with this instance's status checks. */
+  readonly antigravitySessions?: {
+    /** The default chat model of the driver's model catalog. */
+    readonly defaultChatModel: Effect.Effect<string | undefined>;
+    /** A session started with these setup results, in `cwd`. */
+    readonly started: (started: unknown, cwd: string) => Effect.Effect<void>;
+    /** The agent reported these model or mode options. */
+    readonly configOptionsUpdated: (configOptions: ReadonlyArray<unknown>) => Effect.Effect<void>;
+    /** The agent reported these commands, in `cwd`. */
+    readonly availableCommandsUpdated: (
+      commands: ReadonlyArray<unknown>,
+      cwd: string,
+    ) => Effect.Effect<void>;
+    /** The agent asked to sign in again. */
+    readonly authRequired: Effect.Effect<void>;
+  };
   /** What the driver made it from, for ortresd to run its sessions. It can hold secrets. */
   readonly launch?: Pick<
     ProviderDriverCreateInput<unknown>,

@@ -171,6 +171,29 @@ const decodeCommand = Schema.decodeUnknownEffect(
 const decodeWorker = Schema.decodeUnknownEffect(
   Schema.Struct({ worker: Schema.Literals(["cursor", "muse"]) }),
 );
+const decodeAntigravity = Schema.decodeUnknownEffect(
+  Schema.Union([
+    Schema.Struct({ op: Schema.Literal("defaultModel"), instanceId: ProviderInstanceId }),
+    Schema.Struct({
+      op: Schema.Literal("started"),
+      instanceId: ProviderInstanceId,
+      cwd: Schema.String,
+      started: Schema.Unknown,
+    }),
+    Schema.Struct({
+      op: Schema.Literal("configOptions"),
+      instanceId: ProviderInstanceId,
+      configOptions: Schema.Array(Schema.Unknown),
+    }),
+    Schema.Struct({
+      op: Schema.Literal("availableCommands"),
+      instanceId: ProviderInstanceId,
+      cwd: Schema.String,
+      commands: Schema.Array(Schema.Unknown),
+    }),
+    Schema.Struct({ op: Schema.Literal("authRequired"), instanceId: ProviderInstanceId }),
+  ]),
+);
 
 /** What ortresd asks before it starts a session or a turn. */
 export const makeHandlers = Effect.gen(function* () {
@@ -209,6 +232,29 @@ export const makeHandlers = Effect.gen(function* () {
         Effect.map((apiKey) => ({ apiKey })),
         Effect.catch((failure) => Effect.succeed({ refused: failure.detail })),
       );
+    }),
+    orchestrationAntigravity: Effect.fn("OrtresdProviderInstances.antigravity")(function* (
+      payload: unknown,
+    ) {
+      const request = yield* decodeAntigravity(payload).pipe(Effect.orDie);
+      const { antigravitySessions } = yield* instanceOf(payload);
+      if (antigravitySessions === undefined) return yield* Effect.die("Not an Antigravity instance");
+      switch (request.op) {
+        case "defaultModel":
+          return { defaultChatModel: yield* antigravitySessions.defaultChatModel };
+        case "started":
+          yield* antigravitySessions.started(request.started, request.cwd);
+          return null;
+        case "configOptions":
+          yield* antigravitySessions.configOptionsUpdated(request.configOptions);
+          return null;
+        case "availableCommands":
+          yield* antigravitySessions.availableCommandsUpdated(request.commands, request.cwd);
+          return null;
+        case "authRequired":
+          yield* antigravitySessions.authRequired;
+          return null;
+      }
     }),
     orchestrationSdkWorker: Effect.fn("OrtresdProviderInstances.sdkWorker")(function* (
       payload: unknown,

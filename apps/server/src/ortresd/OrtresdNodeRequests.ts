@@ -157,6 +157,7 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "peerLinksEnabled",
   "peerLinkProbeFailure",
   // Opening and closing a session waits for them, and they wait for nothing of ortresd's.
+  "orchestrationAntigravity",
   "orchestrationClaude",
   "orchestrationClaudeModels",
   "orchestrationCodex",

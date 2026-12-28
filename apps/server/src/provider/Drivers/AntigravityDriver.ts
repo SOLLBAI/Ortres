@@ -56,6 +56,7 @@ import {
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
 import type * as AcpSessionRuntime from "@ortres/provider-acp/server/AcpSessionRuntime";
+import type * as EffectAcpSchema from "effect-acp/compat";
 import type { ServerProviderDraft } from "@ortres/provider-core/server/snapshotProbe";
 import {
   removeAntigravitySessionFiles,
@@ -743,6 +744,23 @@ export const AntigravityDriver: ProviderDriver<
       textGeneration,
       auth: authFlow.controller,
       refreshModels,
+      antigravitySessions: {
+        defaultChatModel: currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel)),
+        started: (started, cwd) =>
+          provider
+            .onSessionStarted(started as AcpSessionRuntime.AcpSessionRuntimeStartResult, cwd)
+            .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
+        configOptionsUpdated: (configOptions) =>
+          provider.onConfigOptionsUpdated(
+            configOptions as ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+          ),
+        availableCommandsUpdated: (commands, cwd) =>
+          provider.onAvailableCommands(
+            commands as ReadonlyArray<EffectAcpSchema.AvailableCommand>,
+            cwd,
+          ),
+        authRequired: provider.onAuthRequired,
+      },
     } satisfies ProviderInstance;
   }),
 };

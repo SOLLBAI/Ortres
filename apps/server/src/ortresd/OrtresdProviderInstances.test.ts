@@ -73,8 +73,29 @@ const setup = Effect.gen(function* () {
       },
     } as unknown as ProviderInstance;
   };
+  const antigravityLog: Array<string> = [];
   let instances = [
-    instance(replay, "acpRegistry"),
+    {
+      ...instance(replay, "acpRegistry"),
+      antigravitySessions: {
+        defaultChatModel: Effect.succeed("gemini-3-pro"),
+        started: (_started: unknown, cwd: string) =>
+          Effect.sync(() => {
+            antigravityLog.push(`started:${cwd}`);
+          }),
+        configOptionsUpdated: (configOptions: ReadonlyArray<unknown>) =>
+          Effect.sync(() => {
+            antigravityLog.push(`config:${configOptions.length}`);
+          }),
+        availableCommandsUpdated: (commands: ReadonlyArray<unknown>, cwd: string) =>
+          Effect.sync(() => {
+            antigravityLog.push(`commands:${cwd}:${commands.length}`);
+          }),
+        authRequired: Effect.sync(() => {
+          antigravityLog.push("auth");
+        }),
+      },
+    },
     instance(codex, "codex"),
     {
       ...instance(cursor, "cursor"),
@@ -136,6 +157,7 @@ const setup = Effect.gen(function* () {
   return {
     services,
     sent,
+    antigravityLog,
     changeStatus: PubSub.publish(
       statusChanges,
       snapshotOf(replay, ProviderDriverKind.make("acpRegistry")),
@@ -235,6 +257,61 @@ describe("OrtresdProviderInstances", () => {
 
       const refreshed = yield* handlers.orchestrationProviderRefresh({ instanceId: replay });
       assert.strictEqual((refreshed as { version: string }).version, "2.0.0");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("forwards Antigravity session hooks to the instance", () =>
+    Effect.gen(function* () {
+      const { services, antigravityLog, startSignIn } = yield* setup;
+      const handlers = yield* OrtresdProviderInstances.makeHandlers.pipe(
+        Effect.provide(services),
+        Effect.provide(Path.layer),
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "defaultModel" }),
+        { defaultChatModel: "gemini-3-pro" },
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({
+          instanceId: replay,
+          op: "started",
+          cwd: "/work",
+          started: { sessionId: "session-1" },
+        }),
+        null,
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({
+          instanceId: replay,
+          op: "configOptions",
+          configOptions: [{ id: "model" }],
+        }),
+        null,
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({
+          instanceId: replay,
+          op: "availableCommands",
+          cwd: "/work",
+          commands: [{ name: "goal" }, { name: "compact" }],
+        }),
+        null,
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "authRequired" }),
+        null,
+      );
+      assert.deepStrictEqual(antigravityLog, [
+        "started:/work",
+        "config:1",
+        "commands:/work:2",
+        "auth",
+      ]);
+      yield* startSignIn;
+      const gone = yield* Effect.exit(
+        handlers.orchestrationAntigravity({ instanceId: "removed", op: "authRequired" }),
+      );
+      assert.isTrue(Exit.isFailure(gone));
     }).pipe(Effect.scoped),
   );
 
