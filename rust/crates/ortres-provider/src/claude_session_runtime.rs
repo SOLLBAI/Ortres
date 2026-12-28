@@ -416,6 +416,9 @@ struct TurnContext {
     /// `compactionFailure`: set while the latest compaction status reports a failure, with
     /// Claude's error text when it sent one.
     compaction_failure: Option<Option<String>>,
+    /// `nativeSessionTitle`: what a `session_title_changed` frame reported; a `/rename` result
+    /// applies it to the thread.
+    native_session_title: Option<String>,
     /// Whether the turn's prompt is `/compact` (`isCompactionCommandMessage`).
     compact_prompt: bool,
     /// `nativeWakeStarted`: a continuation turn saw a root frame of its wake.
@@ -861,6 +864,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             ignored_task_ids: HashSet::new(),
             compaction: None,
             compaction_failure: None,
+            native_session_title: None,
             compact_prompt: compaction::is_compaction_command_message(input.get("message")),
             native_wake_started: false,
             app_context_offered: None,
@@ -1218,6 +1222,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         if self.apply_subagent_frame_start(context, message, replayed) {
             return false;
         }
+        self.apply_native_rename(context, native_thread_id, message);
         self.start_tool_calls(context, message);
         self.settle_tool_results(context, message);
         if self.apply_subagent_assistant_output(context, message) {

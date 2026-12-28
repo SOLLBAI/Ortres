@@ -6,10 +6,12 @@
 use serde_json::Value;
 
 use super::{
-    AttachmentBudget, ClaudePromptReservation, ClaudeSessionHost, ClaudeSessionRuntime,
-    ClaudeSessionRuntimeError, native_thread_id_of, protocol, required_str,
+    AttachmentBudget, CLAUDE_PROVIDER, ClaudePromptReservation, ClaudeSessionHost,
+    ClaudeSessionRuntime, ClaudeSessionRuntimeError, TurnContext, native_thread_id_of, protocol,
+    required_str, str_field,
 };
-use crate::claude_message_text::ProviderGoal;
+use crate::adapter_event::{AppThreadCreated, ProviderAdapterV2Event};
+use crate::claude_message_text::{ProviderGoal, normalize_claude_session_title};
 use crate::claude_turn_usage::RuntimeTurnState;
 
 /// App context entries by key, in the order they were offered.
@@ -99,6 +101,46 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     pub fn set_applied_session_title(&mut self, native_thread_id: &str, title: &str) {
         self.applied_titles
             .insert(native_thread_id.to_owned(), title.to_owned());
+    }
+
+    /// A native `/rename` retitles the thread.
+    pub(super) fn apply_native_rename(
+        &mut self,
+        context: &mut TurnContext,
+        native_thread_id: &str,
+        message: &Value,
+    ) {
+        let message_type = str_field(message, "type");
+        let subtype = str_field(message, "subtype");
+        if message_type == Some("system")
+            && subtype == Some("session_title_changed")
+            && let Some(title) = str_field(message, "title")
+        {
+            context.native_session_title = normalize_claude_session_title(Some(title));
+        }
+        if message_type != Some("result")
+            || subtype != Some("success")
+            || message.get("is_error") == Some(&Value::Bool(true))
+            || str_field(message, "local_command") != Some("rename")
+        {
+            return;
+        }
+        let Some(title) = context.native_session_title.take() else {
+            return;
+        };
+        // The native session already has this title; the next turn must not send it back.
+        self.set_applied_session_title(native_thread_id, &title);
+        if str_field(&context.app_thread, "title") == Some(title.as_str()) {
+            return;
+        }
+        let mut app_thread = context.app_thread.clone();
+        app_thread["title"] = Value::String(title);
+        self.events
+            .push(ProviderAdapterV2Event::AppThreadCreated(AppThreadCreated {
+                driver: CLAUDE_PROVIDER.to_owned(),
+                app_thread,
+                create_only: None,
+            }));
     }
 
     /// The outcome of `applySessionTitle`'s rename: a rename that failed forgets the applied

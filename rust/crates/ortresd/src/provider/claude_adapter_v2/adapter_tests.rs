@@ -2204,3 +2204,204 @@ async fn pins_tool_search_on_when_the_settings_choose_auto() {
         "true"
     );
 }
+
+// 5177 "drops false bypass switches from --settings before they reach the SDK"
+#[tokio::test(start_paused = true)]
+async fn drops_false_bypass_switches_from_the_settings_argument() {
+    let cwd = tempfile::tempdir().unwrap();
+    let open = |settings: Value| {
+        let arguments = format!("--settings '{settings}'");
+        let cwd = cwd.path().to_owned();
+        async move {
+            let (harness, started) = start_with(&arguments, &cwd).await;
+            started.unwrap();
+            harness.options()
+        }
+    };
+    let unrestricted = open(json!({
+        "disableAutoMode": false,
+        "permissions": {
+            "disableBypassPermissionsMode": false, "disableAutoMode": false, "allow": [],
+        },
+        "env": { "KEPT": "1" },
+    }))
+    .await;
+    assert_eq!(unrestricted["permissionMode"], "bypassPermissions");
+    let settings = &unrestricted["settings"];
+    assert_eq!(settings.get("disableAutoMode"), None);
+    assert_eq!(settings["permissions"], json!({ "allow": [] }));
+    assert_eq!(settings["env"]["KEPT"], "1");
+    let disabled = json!({
+        "disableBypassPermissionsMode": "disable", "disableAutoMode": "disable",
+    });
+    let restricted = open(json!({ "disableAutoMode": false, "permissions": disabled })).await;
+    assert_eq!(restricted["permissionMode"], "default");
+    let settings = &restricted["settings"];
+    assert_eq!(settings.get("disableAutoMode"), None);
+    assert_eq!(settings["permissions"], disabled);
+}
+
+// 8998 "streams Claude assistant text deltas before the completed snapshot"
+#[tokio::test(start_paused = true)]
+async fn streams_text_deltas_before_the_completed_snapshot() {
+    let harness = Harness::new().await;
+    harness
+        .start(harness.turn("stream", 1, "Write two paragraphs"))
+        .await
+        .unwrap();
+    let delta = |text: &str| {
+        json!({
+            "type": "content_block_delta", "index": 0,
+            "delta": { "type": "text_delta", "text": text },
+        })
+    };
+    for event in [
+        json!({ "type": "message_start", "message": { "id": "text-message" } }),
+        json!({
+            "type": "content_block_start", "index": 0,
+            "content_block": { "type": "text", "text": "" },
+        }),
+        delta("First paragraph.\n\n"),
+        delta("Second paragraph."),
+        json!({ "type": "content_block_stop", "index": 0 }),
+    ] {
+        harness
+            .offer(json!({
+                "type": "stream_event",
+                "event": event,
+                "parent_tool_use_id": null,
+                "session_id": NATIVE_SESSION,
+                "uuid": "stream-frame",
+            }))
+            .await;
+    }
+    let whole = "First paragraph.\n\nSecond paragraph.";
+    let snapshot = with(
+        assistant_frame("text-snapshot", whole),
+        json!({ "message": { "id": "text-message" } }),
+    );
+    harness.offer(snapshot).await;
+    harness.offer(result_frame("text-result", "")).await;
+    assert_eq!(harness.terminals().len(), 1);
+    // The stream's own item carries the reply; the block's snapshot does not repeat it.
+    let replies = latest_items(&harness, &["assistant_message"]);
+    assert_eq!(replies.len(), 1);
+    assert_eq!(
+        replies[0]["nativeItemRef"]["nativeId"],
+        "text-message:text:0"
+    );
+    assert_eq!(replies[0]["text"], whole);
+    assert_eq!(replies[0]["status"], "completed");
+}
+
+// 11542 "reports an empty context when /clear resets the conversation"
+#[tokio::test(start_paused = true)]
+async fn reports_an_empty_context_after_a_clear() {
+    let harness = Harness::new().await;
+    harness
+        .start(harness.turn("before", 1, "Continue."))
+        .await
+        .unwrap();
+    let usage =
+        json!({ "message": { "usage": { "input_tokens": 166_000, "output_tokens": 100 } } });
+    harness
+        .offer(with(assistant_frame("before-clear", ""), usage))
+        .await;
+    harness.finish("before-result").await;
+    harness
+        .start(harness.turn("clear", 2, "/clear"))
+        .await
+        .unwrap();
+    harness
+        .offer(json!({
+            "type": "conversation_reset",
+            "trigger": "clear",
+            "new_conversation_id": "cleared",
+            "uuid": "reset",
+            "session_id": NATIVE_SESSION,
+        }))
+        .await;
+    harness
+        .offer(system_frame("init", "clear-init", json!({})))
+        .await;
+    harness
+        .offer(with(
+            result_frame("clear-result", ""),
+            json!({ "num_turns": 0, "usage": { "input_tokens": 0, "output_tokens": 0 } }),
+        ))
+        .await;
+    assert_eq!(harness.terminals()[1]["status"], "completed");
+    let mut reports = harness.events_of("provider_turn.updated");
+    reports.retain(|event| event["providerTurn"]["tokenUsage"].is_object());
+    let first = &reports.first().unwrap()["providerTurn"];
+    let latest = &reports.last().unwrap()["providerTurn"];
+    assert_eq!(latest["runAttemptId"], "clear");
+    assert_eq!(latest["tokenUsage"]["usedTokens"], 0);
+    assert_eq!(
+        latest["tokenUsage"]["maxTokens"],
+        first["tokenUsage"]["maxTokens"]
+    );
+}
+
+// 11983 "shows a hook-dropped Claude prompt once and skips info-level lines"
+#[tokio::test(start_paused = true)]
+async fn shows_a_hook_dropped_prompt_once() {
+    let harness = Harness::new().await;
+    harness
+        .start(harness.turn("dropped", 1, "Deploy to production"))
+        .await
+        .unwrap();
+    let notice = "Prompt dropped by a hook: Deploys are frozen until Monday.";
+    harness
+        .offer(system_frame(
+            "informational",
+            "started-line",
+            json!({ "content": "Started in the background: agent-1", "level": "info" }),
+        ))
+        .await;
+    harness
+        .offer(system_frame(
+            "informational",
+            "dropped-line",
+            json!({ "content": notice, "level": "warning", "prevent_continuation": true }),
+        ))
+        .await;
+    harness
+        .offer(with(
+            result_frame("dropped-result", notice),
+            json!({ "num_turns": 0, "terminal_reason": null }),
+        ))
+        .await;
+    assert_eq!(harness.terminals()[0]["status"], "completed");
+    let notices = latest_items(&harness, &["system_notice"]);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0]["message"], notice);
+    assert_eq!(notices[0]["status"], "completed");
+    assert_eq!(notices[0]["nativeItemRef"]["nativeId"], "dropped-line");
+    assert_eq!(latest_items(&harness, &["assistant_message"]).len(), 0);
+}
+
+// 17217 "fails a prompt Claude completes without starting a turn for it"
+#[tokio::test(start_paused = true)]
+async fn fails_a_prompt_claude_completes_without_a_turn() {
+    let harness = Harness::new().await;
+    harness
+        .start(harness.turn("duplicate", 1, "Bump this PR to the latest main."))
+        .await
+        .unwrap();
+    harness.settle().await;
+    harness
+        .offer(json!({
+            "type": "command_lifecycle",
+            "command_uuid": harness.offered()[0]["uuid"],
+            "state": "completed",
+            "uuid": "lifecycle",
+            "session_id": NATIVE_SESSION,
+        }))
+        .await;
+    let terminal = harness.terminals()[0].clone();
+    assert_eq!(terminal["status"], "failed");
+    assert_eq!(terminal["threadDisposition"], "reusable");
+    let message = terminal["failure"]["message"].as_str().unwrap();
+    assert!(message.contains("never started a turn"), "{message}");
+}

@@ -167,7 +167,7 @@ impl ClaudeQueryRunner for RecordingRunner {
 
     fn open(
         self: Arc<Self>,
-        input: ClaudeAgentSdkQueryOpenInput,
+        mut input: ClaudeAgentSdkQueryOpenInput,
     ) -> BoxFuture<'static, RunnerResult<ClaudeAgentSdkQuerySession>> {
         {
             let mut seen = lock(&self.seen);
@@ -177,6 +177,8 @@ impl ClaudeQueryRunner for RecordingRunner {
             }
             seen.options.push(input.options.clone());
         }
+        // The history worker that a continued turn reads is not installed here.
+        input.resume = false;
         ClaudeQueryRunner::open(Arc::clone(&self.runner), input)
     }
 

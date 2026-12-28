@@ -102,7 +102,10 @@ fn a_document_past_the_page_budget_stays_a_path() {
         1
     );
     assert_eq!(spent.reserved.pages, 60);
-    assert_eq!(documents(&steer(&[first.clone()], &root, &mut spent)), 0);
+    assert_eq!(
+        documents(&steer(std::slice::from_ref(&first), &root, &mut spent)),
+        0
+    );
 
     let mut pasted = first.clone();
     pasted["source"] = json!({ "_tag": "pasted-text" });
