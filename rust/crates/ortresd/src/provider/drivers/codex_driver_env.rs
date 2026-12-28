@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::type_complexity)]
 //! The services of the Codex driver for when ortresd owns the provider instances. Until then
 //! [`crate::provider::codex_adapter_v2::node_host`] makes the adapter alone.
 
