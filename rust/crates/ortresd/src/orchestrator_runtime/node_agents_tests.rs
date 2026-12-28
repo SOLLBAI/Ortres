@@ -82,29 +82,36 @@ impl Fixture {
     }
 
     /// Answers Node's requests: `resolved` for a lookup, and everything told goes to the result
-    /// until an event of the kind `until` came.
-    async fn node_until(&self, resolved: Value, until: &str) -> Vec<Value> {
+    /// until an event of the kind `until` came. It listens from the call on, not from the first
+    /// poll: a request sent before that finds no Node.
+    fn node_until<'a>(
+        &'a self,
+        resolved: Value,
+        until: &'a str,
+    ) -> impl Future<Output = Vec<Value>> + 'a {
         let mut requests = self.node.subscribe();
-        let mut told = Vec::new();
-        loop {
-            for request in requests.next().await.unwrap().unwrap() {
-                let id = request["id"].as_u64().unwrap();
-                if request["tag"] == json!(RESOLVE) {
-                    let asked = &request["payload"];
-                    assert_eq!(asked["settings"]["commandPath"], "/opt/ortres-test/agent");
-                    assert_eq!(asked["environment"]["FROM_NODE"], "yes");
-                    self.node.answer(id, Exit::Success(resolved.clone()));
-                    if until == RESOLVE {
-                        return told;
-                    }
-                } else {
-                    assert_eq!(request["tag"], json!(EVENTS));
-                    let events = request["payload"]["events"].as_array().unwrap().clone();
-                    self.node.answer(id, Exit::Success(Value::Null));
-                    let done = events.iter().any(|event| event["_tag"] == until);
-                    told.extend(events);
-                    if done {
-                        return told;
+        async move {
+            let mut told = Vec::new();
+            loop {
+                for request in requests.next().await.unwrap().unwrap() {
+                    let id = request["id"].as_u64().unwrap();
+                    if request["tag"] == json!(RESOLVE) {
+                        let asked = &request["payload"];
+                        assert_eq!(asked["settings"]["commandPath"], "/opt/ortres-test/agent");
+                        assert_eq!(asked["environment"]["FROM_NODE"], "yes");
+                        self.node.answer(id, Exit::Success(resolved.clone()));
+                        if until == RESOLVE {
+                            return told;
+                        }
+                    } else {
+                        assert_eq!(request["tag"], json!(EVENTS));
+                        let events = request["payload"]["events"].as_array().unwrap().clone();
+                        self.node.answer(id, Exit::Success(Value::Null));
+                        let done = events.iter().any(|event| event["_tag"] == until);
+                        told.extend(events);
+                        if done {
+                            return told;
+                        }
                     }
                 }
             }

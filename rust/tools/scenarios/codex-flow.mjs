@@ -8,6 +8,7 @@ import {
   makeIds,
   summarizeProjection,
   waitForPendingRequest,
+  waitForRun,
   waitForThread,
 } from "./flows.mjs";
 import { makeGitRepository, sleep, TERMINAL_RUN_STATUSES, unwrapExit } from "./harness.mjs";
@@ -81,6 +82,24 @@ export function dispatch(client, command) {
   return client
     .request("orchestration.dispatchCommand", command)
     .then((exit) => unwrapExit(exit, `orchestration.dispatchCommand(${command.type})`));
+}
+
+/** Follows the setup card of a new worktree to its end. */
+function waitForSetup(client, threadId, timeoutMs = 60_000) {
+  return new Promise((resolve, reject) => {
+    const finish = (settle, value) => {
+      clearTimeout(timer);
+      subscription.interrupt();
+      settle(value);
+    };
+    const timer = setTimeout(
+      () => finish(reject, new Error(`The worktree of ${threadId} was not set up in time`)),
+      timeoutMs,
+    );
+    const subscription = client.stream("subscribeWorktreeSetup", { threadId }, (setup) => {
+      if (setup !== null && setup.phase !== "running") finish(resolve, setup);
+    });
+  });
 }
 
 export const codexFlow = {
@@ -230,6 +249,38 @@ export const codexFlow = {
         started: log.filter((entry) => entry.method === "thread/start").length,
         interrupts: log.filter((entry) => entry.method === "turn/interrupt").length,
         resumed: log.some((entry) => entry.method === "thread/resume"),
+      });
+
+      const worktreeLaunch = {
+        commandId: nextId(),
+        threadId: nextId(),
+        projectId: ids.projectId,
+        title: "Worktree thread",
+        modelSelection: MODEL,
+        workspaceStrategy: { type: "worktree", baseRef: "main", branch: "scenario/worktree" },
+        initialMessage: { messageId: nextId(), text: "Say hello", attachments: [] },
+      };
+      const launched = await launchThread(server.client, worktreeLaunch);
+      const setup = await waitForSetup(server.client, launched.threadId);
+      const run = await waitForRun(server.client, launched.threadId, 1);
+      const repeated = await launchThread(server.client, worktreeLaunch);
+      const { thread } = await getProjection(server.client, launched.threadId);
+      if (!NodeFS.existsSync(NodePath.join(thread.worktreePath ?? "", ".git"))) {
+        throw new Error(`The thread has no worktree: ${thread.worktreePath}`);
+      }
+      const cancel = await server.client.request("worktreeSetup.cancel", {
+        threadId: launched.threadId,
+      });
+      record("codex.worktree", {
+        phase: setup.phase,
+        baseRef: setup.baseRef,
+        error: setup.error,
+        stages: setup.stages.map(({ id, status }) => ({ id, status })),
+        branch: thread.branch,
+        run: run.status,
+        resumed: [launched.resumed, repeated.resumed],
+        runs: repeated.projection.runs.length,
+        cancel: unwrapExit(cancel, "worktreeSetup.cancel"),
       });
       codex.check();
     } finally {

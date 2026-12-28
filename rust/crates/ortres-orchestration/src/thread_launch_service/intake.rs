@@ -32,17 +32,8 @@ fn initial_message(message: &Value) -> Option<ThreadLaunchInitialMessage> {
 
 /// `None` for what is no `ThreadLaunchInput`. A mode that it does not know must not become one that
 /// allows more.
-fn launch_input(input: &Value) -> Option<ThreadLaunchInput> {
-    use RuntimeMode::{ApprovalRequired, Auto, AutoAcceptEdits, FullAccess};
+pub(super) fn launch_input(input: &Value) -> Option<ThreadLaunchInput> {
     let is_set = |key: &str| input.get(key).and_then(Value::as_bool) == Some(true);
-    let runtime_mode = text(input, "runtimeMode")?;
-    let mut runtime_modes = [ApprovalRequired, AutoAcceptEdits, Auto, FullAccess].into_iter();
-    let interaction_mode = text(input, "interactionMode")?;
-    let mut interaction_modes = [
-        ProviderInteractionMode::Plan,
-        ProviderInteractionMode::Default,
-    ]
-    .into_iter();
     let strategy = input.get("workspaceStrategy")?;
     Some(ThreadLaunchInput {
         command_id: owned(input, "commandId")?,
@@ -53,8 +44,8 @@ fn launch_input(input: &Value) -> Option<ThreadLaunchInput> {
         generate_title: is_set("generateTitle"),
         title_renamed: is_set("titleRenamed"),
         model_selection: field(input, "modelSelection")?,
-        runtime_mode: runtime_modes.find(|mode| mode.as_str() == runtime_mode)?,
-        interaction_mode: interaction_modes.find(|mode| mode.as_str() == interaction_mode)?,
+        runtime_mode: RuntimeMode::parse(text(input, "runtimeMode")?)?,
+        interaction_mode: ProviderInteractionMode::parse(text(input, "interactionMode")?)?,
         workspace_strategy: ThreadLaunchWorkspaceStrategy::deserialize(strategy).ok()?,
         agent_profile_id: owned(input, "agentProfileId"),
         initial_message: match field(input, "initialMessage") {

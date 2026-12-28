@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! What a thread launch asks of this server (`ThreadLaunchService.ts`), over the services that
 //! [`super::workspace`] builds. Its Git is in `launch_git.rs`, its task folders in
 //! `launch_task_folders.rs`.

@@ -254,6 +254,7 @@ const threadsDeferrals = {
   "internal.orchestration.committed": () => Stream.die(deferral),
   "internal.orchestration.commandOutput": () => Stream.die(deferral),
   "internal.orchestration.promptSuggestion": () => Stream.die(deferral),
+  "internal.orchestration.worktreeSetup": () => Stream.die(deferral),
   "internal.orchestration.acceptUrlAuthentication": () => Effect.die(deferral),
 };
 

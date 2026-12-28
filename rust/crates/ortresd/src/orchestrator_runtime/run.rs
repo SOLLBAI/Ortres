@@ -35,6 +35,7 @@ use super::node_cleanup::NodeCleanup;
 use super::node_codex::{self, NodeCodexInput};
 use super::node_credentials::{NodeCredentials, routes_alike};
 use super::node_instances::{KnownInstances, NodeInstances};
+use super::node_launches::NodeLaunches;
 use super::node_settings::NodeServerSettings;
 use super::node_work::{NodeCaches, NodeTitles};
 use super::runtime_sources::{ModelServers, PolicySources, Teams};
@@ -112,6 +113,7 @@ pub struct RunningThreads {
     pub runtime: OrchestrationRuntime,
     pub agents: Arc<ThreadAgents>,
     pub project_enrichment: Arc<ProjectEnrichmentService>,
+    pub launches: NodeLaunches,
     /// Empty once the threads were stopped.
     work: Mutex<Option<Work>>,
     /// Held for the life of the process, as `runtime` can write that long. Its connection is not
@@ -140,6 +142,7 @@ pub async fn stop() {
     }) = work.take()
     {
         drop(continuations);
+        threads.launches.stop().await;
         threads.runtime.stop(workers).await;
     }
 }
@@ -231,6 +234,8 @@ async fn start(granted: Granted) -> Result<(), String> {
     let profiles = profiles.map_err(|error| format!("The agent profiles: {error}"))?;
     let credentials = Arc::new(NodeCredentials(Arc::clone(&node)));
     let auth = Arc::new(instances.clone());
+    let (launch_ports, launch_providers) = (workspace.launch, instances.clone());
+    let launch_node = Arc::clone(&node);
 
     let ports = HostPorts {
         provider_adapters: from_provider_instance_registry(
@@ -316,12 +321,14 @@ async fn start(granted: Granted) -> Result<(), String> {
             "Some threads could not be recovered; their last runs may show as running"
         );
     }
+    let launches = NodeLaunches::new(&runtime, launch_ports, launch_providers, launch_node);
     let threads = runtime.threads.management();
     let continuations = ProviderContinuationService::new(continuation_requests, threads, clock);
     let running = Arc::new(RunningThreads {
         runtime,
         agents,
         project_enrichment,
+        launches,
         work: Mutex::new(Some(Work {
             workers,
             _continuations: continuations,

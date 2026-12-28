@@ -41,6 +41,9 @@ enum Field {
     ForkSourcePoint,
     PlanRef,
     NoAttachments,
+    WorkspaceStrategy,
+    /// `initialMessage` of a launch.
+    FirstMessage,
     /// `Schema.Record(Schema.String, Schema.Unknown)`.
     Record,
 }
@@ -80,10 +83,55 @@ const RUN: Known = required("runId", Field::Name);
 const REQUEST: Known = required("requestId", Field::Name);
 const ORDER_KEY: Known = required("orderKey", Field::Name);
 const CREATED_BY: Known = required("createdBy", Field::OneOf(&["user", "agent", "system"]));
-const CREATION_SOURCE: Known = required(
-    "creationSource",
-    Field::OneOf(&["web", "mobile", "mcp", "provider", "server"]),
-);
+const CREATION_SOURCES: Field = Field::OneOf(&["web", "mobile", "mcp", "provider", "server"]);
+const CREATION_SOURCE: Known = required("creationSource", CREATION_SOURCES);
+
+/// The fields of a thread launch besides `commandId`. Node answers one that names an agent profile.
+const LAUNCH: &[Known] = &[
+    optional("creationSource", CREATION_SOURCES),
+    optional("threadId", Field::Name),
+    optional("reuseExistingThread", Field::Flag),
+    required("projectId", Field::Name),
+    required("title", Field::Name),
+    optional("generateTitle", Field::Flag),
+    required("modelSelection", Field::ModelSelection),
+    required("runtimeMode", RUNTIME_MODES),
+    required("interactionMode", INTERACTION_MODES),
+    required("workspaceStrategy", Field::WorkspaceStrategy),
+    optional("initialMessage", Field::FirstMessage),
+];
+const FIRST_MESSAGE: &[Known] = &[
+    optional("messageId", Field::Name),
+    required("text", Field::Text),
+    required("attachments", Field::NoAttachments),
+];
+
+/// The fields of a workspace strategy besides `type`. Node answers one that names repositories.
+fn is_workspace_strategy(strategy: &Value) -> bool {
+    let known: &[Known] = match strategy["type"].as_str() {
+        Some("root") => const { &[optional("branch", Field::Name)] },
+        Some("existing_worktree") => {
+            const {
+                &[
+                    required("worktreePath", Field::Name),
+                    optional("branch", Field::Name),
+                ]
+            }
+        }
+        Some("worktree") => {
+            const {
+                &[
+                    required("baseRef", Field::Name),
+                    optional("branch", Field::Name),
+                    optional("startFromOrigin", Field::Flag),
+                ]
+            }
+        }
+        _ => return false,
+    };
+    let strategy = strategy.as_object();
+    strategy.is_some_and(|strategy| has_known_fields(strategy, known))
+}
 
 /// The fields of a command besides `type` and `commandId`.
 fn known_fields(command_type: &str) -> Option<&'static [Known]> {
@@ -404,6 +452,11 @@ impl Field {
                 ],
             ),
             Self::PlanRef => is_struct(value, &[("threadId", is_name), ("planId", is_name)]),
+            Self::WorkspaceStrategy => is_workspace_strategy(value),
+            Self::FirstMessage => {
+                let message = value.as_object();
+                message.is_some_and(|message| has_known_fields(message, FIRST_MESSAGE))
+            }
             Self::NoAttachments => value.as_array().is_some_and(Vec::is_empty),
             Self::Record => value.is_object(),
         }
@@ -436,6 +489,12 @@ pub fn is_client_command(command: &Value) -> bool {
             && has_sign_out_text(command))
 }
 
+/// Whether [`super::launch_for_client`] takes this payload of `orchestration.launchThread`.
+pub fn is_client_launch(launch: &Value) -> bool {
+    let fields = launch.as_object();
+    fields.is_some_and(|fields| has_known_fields(fields, LAUNCH)) && is_name(&launch["commandId"])
+}
+
 fn has_sign_out_text(command: &Value) -> bool {
     is_provider_sign_out_prompt(&MessageInput {
         text: command["text"].as_str().unwrap_or_default().to_owned(),
@@ -450,6 +509,12 @@ pub fn sends_provider_sign_out_prompt(command: &Value) -> bool {
         command["type"].as_str(),
         Some("message.dispatch" | "queued-run.edit")
     ) && has_sign_out_text(command)
+}
+
+/// [`sends_provider_sign_out_prompt`] of a launch that [`is_client_launch`] takes.
+pub fn launches_with_sign_out_prompt(launch: &Value) -> bool {
+    let message = launch.get("initialMessage");
+    message.is_some_and(has_sign_out_text)
 }
 
 /// `Schema.Defect` of a `cause` that is one of the orchestrator's errors.
@@ -589,6 +654,66 @@ mod tests {
         ] {
             assert!(is_client_command(&command), "{command}");
         }
+    }
+
+    fn launch(fields: Value) -> Value {
+        let mut launch = json!({
+            "commandId": "launch",
+            "projectId": "p",
+            "title": "New thread",
+            "modelSelection": { "instanceId": "codex", "model": "gpt-5.4" },
+            "runtimeMode": "full-access",
+            "interactionMode": "default",
+            "workspaceStrategy": { "type": "root" },
+        });
+        for (key, value) in fields.as_object().unwrap() {
+            launch[key] = value.clone();
+        }
+        launch
+    }
+
+    #[test]
+    fn takes_a_launch_that_needs_nothing_of_node() {
+        let message = json!({ "messageId": "m", "text": "Hi", "attachments": [] });
+        for fields in [
+            json!({}),
+            json!({ "threadId": "t", "reuseExistingThread": true, "creationSource": "mobile" }),
+            json!({ "initialMessage": message, "generateTitle": true }),
+            json!({ "workspaceStrategy": { "type": "root", "branch": "main" } }),
+            json!({ "workspaceStrategy": {
+                "type": "worktree", "baseRef": "main", "startFromOrigin": true,
+            } }),
+            json!({ "workspaceStrategy": { "type": "existing_worktree", "worktreePath": "/w" } }),
+        ] {
+            assert!(is_client_launch(&launch(fields.clone())), "{fields}");
+        }
+        let file = json!([{ "type": "file", "id": "pending-1", "name": "a.txt",
+            "mimeType": "text/plain", "sizeBytes": 1 }]);
+        for fields in [
+            json!({ "agentProfileId": "reviewer" }),
+            json!({ "initialMessage": { "text": "Hi", "attachments": file } }),
+            json!({ "initialMessage": { "text": "Hi", "attachments": [], "context": {} } }),
+            json!({ "workspaceStrategy": { "type": "root", "branch": " main" } }),
+            json!({ "workspaceStrategy": { "type": "worktree" } }),
+            json!({ "workspaceStrategy": {
+                "type": "worktree", "baseRef": "main", "repositories": [{ "path": "a" }],
+            } }),
+            json!({ "workspaceStrategy": { "type": "elsewhere" } }),
+            json!({ "runtimeMode": "anything" }),
+            json!({ "threadId": null }),
+            json!({ "createdBy": "agent" }),
+        ] {
+            assert!(!is_client_launch(&launch(fields.clone())), "{fields}");
+        }
+    }
+
+    #[test]
+    fn knows_a_launch_that_signs_out() {
+        let prompt =
+            |text: &str| launch(json!({ "initialMessage": { "text": text, "attachments": [] } }));
+        assert!(launches_with_sign_out_prompt(&prompt("/logout")));
+        assert!(!launches_with_sign_out_prompt(&prompt("Hi")));
+        assert!(!launches_with_sign_out_prompt(&launch(json!({}))));
     }
 
     #[test]
