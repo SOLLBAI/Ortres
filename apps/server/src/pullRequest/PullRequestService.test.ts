@@ -3897,6 +3897,16 @@ it.effect("notifies linked threads when detail changes draft status in either di
   }),
 );
 
+it.effect("passes on a state change another process saw", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({ projects: [], providers: [] });
+    const changes = yield* service.subscribeStateChanges;
+    const key = { host: "github.com", repository: "acme/web", number: 7 };
+    yield* service.noteExternalStateChange(key);
+    assert.deepStrictEqual(yield* Stream.runHead(changes), Option.some(key));
+  }),
+);
+
 it.effect("deduplicates routed PR reports without dropping draft changes", () =>
   Effect.gen(function* () {
     const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
