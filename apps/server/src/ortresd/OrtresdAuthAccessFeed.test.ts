@@ -30,6 +30,8 @@ it.effect("tells the connected sessions first, then each change as clients are s
         streamChanges: Stream.make({ type: "connectDevicesChanged" as const }),
       }),
       Layer.mock(SessionStore.SessionStore)({
+        cookieName: "test",
+        legacyCookieName: undefined,
         streamChanges: Stream.make({
           type: "clientUpserted" as const,
           clientSession: session("one", true),

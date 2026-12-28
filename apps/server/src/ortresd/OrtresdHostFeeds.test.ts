@@ -43,7 +43,7 @@ it.effect("tells ortresd of the changes it follows, once for each id, until it s
       }),
       Settings.layerTest(),
       Layer.mock(PairingGrantStore.PairingGrantStore)({}),
-      Layer.mock(SessionStore.SessionStore)({}),
+      Layer.mock(SessionStore.SessionStore)({ cookieName: "test", legacyCookieName: undefined }),
     );
     yield* Effect.gen(function* () {
       const handlers = yield* OrtresdHostFeeds.makeHandlers;
