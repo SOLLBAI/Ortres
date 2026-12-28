@@ -520,7 +520,7 @@ static CLAUDE_SETTINGS: LazyLock<Schema> = LazyLock::new(|| {
     ])
 });
 
-fn decode_claude_settings(config: &Value) -> Result<ClaudeDriverSettings, String> {
+pub(crate) fn decode_claude_settings(config: &Value) -> Result<ClaudeDriverSettings, String> {
     let mut settings: ClaudeDriverSettings = decode_contract(&CLAUDE_SETTINGS, config)?;
     if settings.binary_path.is_empty() {
         settings.binary_path = ClaudeDriverSettings::default().binary_path;
