@@ -270,6 +270,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(tag) if crate::peer::rpc::handles(tag) => payload
                         .is_some_and(|payload| crate::peer::rpc::is_valid_input(tag, payload)),
                     Some(SERVER_PROBE) => payload.is_some_and(crate::server_probe::is_valid_input),
+                    Some(crate::server_get_config::SERVER_GET_CONFIG) => {
+                        payload.is_some_and(Value::is_object)
+                    }
                     Some(SUBSCRIBE_SERVER_LIFECYCLE) => payload.is_some_and(Value::is_object),
                     Some(crate::auth::access_stream::SUBSCRIBE_AUTH_ACCESS) => {
                         payload.is_some_and(Value::is_object)
@@ -813,6 +816,7 @@ fn is_device_service_method(tag: &str) -> bool {
 /// Methods whose handler may hand its request back to Node.
 pub fn may_hand_back(tag: &str) -> bool {
     if tag == crate::auth::access_stream::SUBSCRIBE_AUTH_ACCESS
+        || tag == crate::server_get_config::SERVER_GET_CONFIG
         || crate::resource_monitor::resource_monitor::methods::handles(tag)
         || crate::acp_registry_management::handles(tag)
         || crate::provider_sign_in::handles(tag)
@@ -1401,6 +1405,14 @@ pub fn router(
     );
     let router = preview_sessions::client_routes(router, &scopes);
     let router = client_methods::routes(router, &scopes);
+    let caller = Arc::new(crate::server_get_config::Caller {
+        node: Arc::clone(state.vcs.node()),
+        settings: Arc::clone(&state.settings),
+        settings_client,
+        folders: Arc::clone(&state.project_folders),
+        sources: Box::new(project_sources(state)),
+    });
+    let router = crate::server_get_config::routes(router, &scopes, caller);
     with_environment_tools(router, &scopes, state)
         .stream(SUBSCRIBE_SERVER_LIFECYCLE, move |_, _| {
             if let Err(failure) = require_scope(&lifecycle_scopes, "orchestration:read") {

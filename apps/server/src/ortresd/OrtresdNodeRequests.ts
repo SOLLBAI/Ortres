@@ -48,6 +48,7 @@ import * as OrtresdProviderInstances from "./OrtresdProviderInstances.ts";
 import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
 import * as OrtresdReviewGuides from "./OrtresdReviewGuides.ts";
 import * as OrtresdSecrets from "./OrtresdSecrets.ts";
+import * as OrtresdServerConfig from "./OrtresdServerConfig.ts";
 import * as OrtresdSourceControlDiscovery from "./OrtresdSourceControlDiscovery.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
@@ -433,6 +434,7 @@ export const layer = Layer.effectDiscard(
     OrtresdTriage.makeHandlers,
     OrtresdPeerLinks.makeHandlers,
     OrtresdSourceControlDiscovery.makeHandlers,
+    OrtresdServerConfig.makeHandlers,
   ]).pipe(
     Effect.flatMap((groups) =>
       Effect.forkScoped(serve(Object.assign({}, ...groups) as NodeRequestHandlers)),

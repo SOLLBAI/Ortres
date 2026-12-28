@@ -163,6 +163,7 @@ import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
 import * as OrtresdDatabaseStorage from "./ortresd/OrtresdDatabaseStorage.ts";
 import * as OrtresdDevices from "./ortresd/OrtresdDevices.ts";
 import * as OrtresdDispatch from "./ortresd/OrtresdDispatch.ts";
+import * as OrtresdServerConfig from "./ortresd/OrtresdServerConfig.ts";
 import * as OrtresdClaudeInstances from "./ortresd/OrtresdClaudeInstances.ts";
 import * as OrtresdCodexInstances from "./ortresd/OrtresdCodexInstances.ts";
 import * as OrtresdInstallation from "./ortresd/OrtresdInstallation.ts";
@@ -461,6 +462,7 @@ const layerHttpServer = Layer.unwrap(
           desktopManaged: config.mode === "desktop",
           launcherManaged: (yield* ServiceLauncherClient.resolveServiceLauncherMode()).managed,
         }),
+        serverFacts: yield* OrtresdServerConfig.serverFacts,
       });
     }
     if (mtlsResolved !== undefined) {
