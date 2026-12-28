@@ -6,6 +6,7 @@ use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 
 use futures::FutureExt as _;
+use futures::future::BoxFuture;
 use ortres_db::Database;
 use ortres_orchestration::provider_adapter_registry::from_provider_instance_registry;
 use ortres_orchestration::provider_commit_batch::{self, BoxError};
@@ -18,6 +19,8 @@ use ortres_orchestration::runtime_layer::{
     HostPorts, OrchestrationRuntime, RunningWorkers, RuntimeStores, layer,
 };
 use ortres_orchestration::sql_client::SqlClient;
+use ortres_orchestration::thread_launch_service::ThreadLaunchInput;
+use ortres_orchestration::thread_management_service::ThreadManagementSendInput;
 use ortres_provider::provider_core::server_compatibility::CompatibilityAdvisory;
 use ortres_provider::provider_core::server_provider_continuation_requests;
 use ortres_provider::server_mcp_provider_sessions::make as make_mcp_sessions;
@@ -59,6 +62,8 @@ use crate::project::project_enrichment_service::ProjectEnrichmentService;
 use crate::provider::model_manifest::{BUNDLED_MODEL_MANIFEST, provider_compatibility};
 use crate::pull_request::pull_request_service::live::PullRequestLive;
 use crate::resource_monitor::host_resources::{self, HostResourcesInput};
+use crate::scheduled_tasks::host::{LocalThreads, SCHEDULED_TASKS};
+use crate::scheduled_tasks::scheduled_task_service::{SendFailure, send_failure};
 use crate::source_control::source_control_services::SourceControlServices;
 use crate::source_control::thread_pull_requests;
 use crate::vcs_branch::VcsState;
@@ -157,12 +162,45 @@ pub fn running() -> Result<Arc<RunningThreads>, String> {
     running.ok_or_else(|| "ortresd does not run the threads".to_owned())
 }
 
+/// For the scheduled tasks. Until `begin` they ask Node, which waits for it.
+pub fn local_threads() -> Option<Arc<dyn LocalThreads>> {
+    Some(Arc::clone(RUNNING.get()?) as _)
+}
+
+impl LocalThreads for RunningThreads {
+    fn launch(
+        self: Arc<Self>,
+        input: ThreadLaunchInput,
+    ) -> BoxFuture<'static, Result<String, String>> {
+        async move {
+            let launched = self.launches.launches.launch(input).await;
+            launched
+                .map(|launched| launched.thread_id)
+                .map_err(|error| error.to_string())
+        }
+        .boxed()
+    }
+
+    fn send(
+        self: Arc<Self>,
+        input: ThreadManagementSendInput,
+    ) -> BoxFuture<'static, Result<(), SendFailure>> {
+        async move {
+            let threads = self.runtime.threads.management();
+            let sent = threads.send_to_thread(&input).await;
+            sent.map(|_| ()).map_err(send_failure)
+        }
+        .boxed()
+    }
+}
+
 /// Leaves each live run its continuation and ends every agent. It runs once: Node asks for it
 /// while it still answers, and `main.rs` on every way out of ortresd.
 pub async fn stop() {
     let Some(threads) = RUNNING.get() else {
         return;
     };
+    SCHEDULED_TASKS.stop().await;
     // Held until the end, so that a second caller waits for the first.
     let mut work = threads.work.lock().await;
     if let Some(Work {

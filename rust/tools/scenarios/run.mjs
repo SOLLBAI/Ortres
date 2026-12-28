@@ -14,9 +14,10 @@ import {
   startBackend,
 } from "./harness.mjs";
 import { liveFlows } from "./live-flows.mjs";
+import { scheduledFlow } from "./scheduled-flow.mjs";
 import { threadFlows } from "./thread-flows.mjs";
 
-const flows = [...sharedFlows, codexFlow, ...liveFlows, ...threadFlows];
+const flows = [...sharedFlows, codexFlow, ...liveFlows, scheduledFlow, ...threadFlows];
 const scriptDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const repoRoot = NodePath.resolve(scriptDir, "../../..");
 
