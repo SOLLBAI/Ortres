@@ -243,7 +243,8 @@ async fn reads_over_another_hosts_project_go_back_to_node_unasked() {
         ("routing", elsewhere),
         ("routingIdentity", json!({ "host": "gitlab.com" })),
     ] {
-        let call = Arc::clone(&server.live).call(&format!("pullRequests.{method}"), payload);
+        let method = format!("pullRequests.{method}");
+        let call = Arc::clone(&server.live).call(&method, payload);
         assert_eq!(within(call).await, Err(hand_back()), "{method}");
     }
     assert_eq!(lock(&replay).asked.len(), 0);
@@ -265,10 +266,8 @@ async fn without_node_no_read_asks_the_host() {
     .await;
     for method in READS {
         let cases: Vec<Value> = serde_json::from_str(&fixture(method, "cases.json")).unwrap();
-        let call = Arc::clone(&server.live).call(
-            &format!("pullRequests.{method}"),
-            cases[0]["payload"].clone(),
-        );
+        let name = format!("pullRequests.{method}");
+        let call = Arc::clone(&server.live).call(&name, cases[0]["payload"].clone());
         assert_eq!(within(call).await, Err(hand_back()), "{method}");
     }
     assert_eq!(lock(&replay).asked.len(), 0);

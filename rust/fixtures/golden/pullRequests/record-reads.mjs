@@ -1,7 +1,6 @@
-// Records Node's answers to `cases.json` of the read methods below, from one throwaway server over
-// `github-reads.mjs`. Unlike `record.mjs` it runs on every system: no program that the server starts
-// under this Node may reach another machine (`only-this-machine.mjs`), and the fake `gh` names a
-// named pipe on Windows. Run from the repository root:
+// Records Node's answers to the `cases.json` of the methods below, from one throwaway server over
+// `github-reads.mjs`. `only-this-machine.mjs` keeps it off the network, on every system.
+// Run from the repository root:
 // node rust/fixtures/golden/pullRequests/record-reads.mjs [root of the checkout to record]
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -10,7 +9,7 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
-import * as NodeUrl from "node:url";
+import * as NodeURL from "node:url";
 
 import { graphQl, rest } from "./github-reads.mjs";
 
@@ -31,6 +30,7 @@ const METHODS = [
   "list",
   "listStats",
 ];
+// oxlint-disable-next-line t3code/no-global-process-runtime -- A standalone script has no Effect runtime.
 const windows = process.platform === "win32";
 const golden = NodePath.resolve(import.meta.dirname, "..");
 const repository = NodePath.resolve(process.argv[2] ?? NodePath.resolve(golden, "../../.."));
@@ -108,7 +108,7 @@ esac
     `export PATH='${folders.bin}':"$PATH"\n`,
   );
 }
-const guard = NodeUrl.pathToFileURL(NodePath.join(import.meta.dirname, "only-this-machine.mjs"));
+const guard = NodeURL.pathToFileURL(NodePath.join(import.meta.dirname, "only-this-machine.mjs"));
 const git = windows ? [NodePath.join(process.env.ProgramFiles, "Git", "cmd")] : [];
 const system = windows
   ? [
@@ -134,6 +134,7 @@ const env = {
   GH_CONFIG_DIR: folders.home,
   GIT_CONFIG_GLOBAL: NodePath.join(folders.home, ".gitconfig"),
   NODE_OPTIONS: `--import=${guard.href}`,
+  RECORDING_BIN: folders.bin,
   PATH: [folders.bin, NodePath.dirname(process.execPath), ...git, ...system].join(
     NodePath.delimiter,
   ),
