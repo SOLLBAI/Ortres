@@ -145,7 +145,7 @@ fn operation_error(
 /// `Schema.Defect` of what an import stopped at.
 fn session_defect(error: &(dyn Error + 'static)) -> Value {
     if let Some(ThreadLaunchFailure::Launch(launch)) = error.downcast_ref::<ThreadLaunchFailure>() {
-        let cause = cause_defect(launch.cause.as_ref());
+        let cause = cause_defect(&*launch.cause);
         return caused_by("ThreadLaunchError", &launch.to_string(), cause);
     }
     if let Some(ThreadLaunchFailure::Management(refused)) = error.downcast_ref() {
@@ -175,7 +175,7 @@ fn session_defect(error: &(dyn Error + 'static)) -> Value {
 }
 
 fn import_failed(message: &str, cause: &WriteCause) -> AcpRegistryOperationError {
-    let cause = session_defect(cause.as_ref());
+    let cause = session_defect(&**cause);
     operation_error("session_import_failed", message, Some(cause))
 }
 
@@ -221,7 +221,7 @@ impl AcpRegistrySessions {
             operation_error(
                 "project_not_found",
                 format!("Project {project_id} is unavailable."),
-                Some(session_defect(cause.as_ref())),
+                Some(session_defect(&*cause)),
             )
         })?;
         found.ok_or_else(|| {
