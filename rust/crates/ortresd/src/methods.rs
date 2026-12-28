@@ -3298,12 +3298,17 @@ pub(crate) fn require_scope(scopes: &[String], scope: &str) -> Result<(), Failur
     if scopes.iter().any(|granted| granted == scope) {
         return Ok(());
     }
-    Err(Failure::Fail(json!({
+    Err(missing_scope(scope))
+}
+
+/// `rpcAuthorizationError`.
+pub(crate) fn missing_scope(scope: &str) -> Failure {
+    Failure::Fail(json!({
         "_tag": "EnvironmentAuthorizationError",
         "message": format!("The authenticated token is missing required scope: {scope}."),
         "requiredScope": legacy_parent(scope),
         "requiredPermission": scope,
-    })))
+    }))
 }
 
 /// `ProviderSetupError` in packages/contracts/src/providerSetup.ts.
