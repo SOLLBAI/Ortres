@@ -180,7 +180,7 @@ impl ReviewGuideGit for RecordingGit {
     }
 }
 
-struct SqliteReviewGuides(Mutex<Connection>);
+pub struct SqliteReviewGuides(pub Mutex<Connection>);
 
 impl ReviewGuideStore for SqliteReviewGuides {
     fn get(&self, key: &ThreadPullRequestKey) -> BoxFuture<'_, Stored<Option<Value>>> {

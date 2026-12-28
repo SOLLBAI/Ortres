@@ -178,7 +178,7 @@ impl PullRequests {
     }
 
     /// Node verifies `expectedAccountId` before each of these.
-    async fn from_node(&self, read: &str, input: &Value) -> Read<Value> {
+    async fn ask_node(&self, read: &str, input: &Value) -> Read<Value> {
         let payload = json!({ "read": read, "reference": input });
         match self.0.node.call(PULL_REQUEST, payload, NODE_TIMEOUT).await {
             Ok(answer) => outcome(answer),
@@ -202,7 +202,7 @@ impl ReviewGuidePullRequests for PullRequests {
         async move {
             match self.held(input).await {
                 Some(_) => Box::pin(self.0.rpc.pull_requests.detail(input)).await,
-                None => self.from_node("detail", input).await,
+                None => self.ask_node("detail", input).await,
             }
         }
         .boxed()
@@ -212,7 +212,7 @@ impl ReviewGuidePullRequests for PullRequests {
         async move {
             match self.held(input).await {
                 Some(_) => Box::pin(self.0.rpc.pull_requests.activity(input)).await,
-                None => self.from_node("activity", input).await,
+                None => self.ask_node("activity", input).await,
             }
         }
         .boxed()
@@ -223,7 +223,7 @@ impl ReviewGuidePullRequests for PullRequests {
             let service = &self.0.rpc.pull_requests;
             match self.held(input).await {
                 Some(_) => Box::pin(service.stack(input, StackOptions::default())).await,
-                None => self.from_node("stack", input).await,
+                None => self.ask_node("stack", input).await,
             }
         }
         .boxed()
@@ -236,7 +236,7 @@ impl ReviewGuidePullRequests for PullRequests {
                 Box::pin(self.0.rpc.pull_requests.invalidate(input, false)).await;
             } else {
                 // Its failure is told by the read that follows.
-                let _ = self.from_node("invalidate", reference).await;
+                let _ = self.ask_node("invalidate", reference).await;
             }
         }
         .boxed()
@@ -383,7 +383,7 @@ impl ReviewGuides {
             Box::pin(live.rpc.pull_requests.with_routing_credential(input, work)).await
         } else {
             let verified = match input.get("expectedAccountId") {
-                Some(_) => self.pull_requests.from_node("account", input).await,
+                Some(_) => self.pull_requests.ask_node("account", input).await,
                 None => Ok(Value::Null),
             };
             match verified {

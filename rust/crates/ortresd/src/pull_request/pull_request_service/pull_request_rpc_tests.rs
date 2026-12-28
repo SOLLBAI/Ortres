@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
+use ortres_shared::server_settings::ModelSelection;
 use pretty_assertions::assert_eq;
 use rusqlite::Connection;
 
@@ -18,7 +19,8 @@ use super::*;
 use crate::forge::source_control_core::server_source_control_rate_limit::is_interactive;
 use crate::pull_request::pull_request_provider_registry::PullRequestProviderRegistry;
 use crate::pull_request::pull_request_review_guide_service::{
-    self as guides, GitDriver, PullRequestReviewGuideDependencies, SqliteReviewGuides,
+    self as guides, GitDriver, PullRequestReviewGuideDependencies, ReviewGuidePlan,
+    tests::SqliteReviewGuides,
 };
 
 #[derive(Clone)]
@@ -61,8 +63,17 @@ fn server_over(pull_requests: PullRequestService) -> Server {
         guides: Arc::new(SqliteReviewGuides(Mutex::new(connection))),
         projects: Arc::clone(&dependencies.projects),
         definitions: Arc::clone(&dependencies.definitions),
-        get_settings: Arc::clone(&dependencies.get_settings),
-        get_providers: Arc::new(|| Box::pin(std::future::ready(Vec::new()))),
+        get_plan: Arc::new(|_| {
+            Box::pin(std::future::ready(Ok(ReviewGuidePlan {
+                enabled: false,
+                instructions: String::new(),
+                model_selection: ModelSelection {
+                    instance_id: "codex".to_owned(),
+                    model: "gpt-6-luna".to_owned(),
+                    options: None,
+                },
+            })))
+        }),
         generate_review_guide: Arc::new(|_| panic!("no guide may be written")),
         git: Arc::new(GitDriver("git".to_owned())),
         worktrees_dir: String::new(),

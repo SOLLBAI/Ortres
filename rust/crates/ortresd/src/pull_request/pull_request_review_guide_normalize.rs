@@ -4,7 +4,6 @@
 use serde_json::{Map, Value};
 
 pub const MAX_EXCERPT_LINES: i64 = 25;
-pub const HUNK_HEADER: &str = r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineRange {
