@@ -1,17 +1,16 @@
 //! `git.runStackedAction`: `GitManager.runStackedAction` under `GitWorkflowService`'s checkout
-//! lease, for a commit whose message the user wrote, a push and a pull request.
+//! lease: the feature branch, the commit, the push and the pull request.
 //!
-//! Node keeps a commit message a model writes and a feature branch, which stage files before
-//! anything is decided. It also keeps a commit in a repository where something is staged or a
-//! merge, cherry-pick or revert is under way, and a remote it alone can name a host for. That is
-//! decided before the first event, while nothing is written, so no step ever runs twice.
+//! Node keeps a remote it alone can name a host for, and a server whose settings or secrets this
+//! one cannot read: both need Node's own discovery or key store. That is decided before the first
+//! event, while nothing is written, so no step ever runs twice.
 //!
-//! Node still writes the text of a pull request, links it to its thread and refreshes what it
-//! keeps of the pull requests (`OrtresdStackedActions.ts`, `OrtresdDispatch.ts`).
+//! Node's model still writes the texts, and Node links a pull request to its thread and refreshes
+//! what it keeps of the pull requests (`OrtresdStackedActions.ts`, `OrtresdDispatch.ts`).
 
 use std::collections::HashMap;
 use std::io::{Read as _, Seek as _, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -21,26 +20,34 @@ use ortres_fs::read_file::is_plain_root;
 use ortres_protocol::{Failure, Router};
 use ortres_provider::acp_content::{utf16_len, utf16_prefix};
 use ortres_provider::node_child_process::{ChildCommand, chunks, spawn_child};
+use ortres_shared::branch_names::{resolve_auto_feature_branch_name, sanitize_feature_branch_name};
 use ortres_shared::js_text::{js_trim, js_trim_end};
 use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt as _;
 use tokio::sync::mpsc;
 
 use crate::forge::source_control_core::server_source_control_rate_limit::interactively;
 use crate::git_command_error::{
     context_error, exit_error, message_of, output_exceeded_error, timed_out_error,
 };
-use crate::git_execute::{GitFailure, GitResult, GitRun, execute_git};
+use crate::git_commit_staging::{CommitGit, MAX_OUTPUT, Pathspecs, strings};
+use crate::git_execute::{GitFailure, GitRun, execute_git};
 use crate::git_resolve_pull_request::provider_failure;
 use crate::git_stacked_pull_request::{Asker, HeadOf, OpenedPullRequest, PullRequests};
 use crate::git_stacked_push::{Details, Pushed, StackedGit};
+use crate::git_switch_ref_run::create_and_switch_ref_locked;
 use crate::methods::{HandBack, hand_back_because, is_untrimmed, require_scope};
 use crate::project::project_clone_git::environment;
 use crate::server_source_control_provider::SourceControlProviderError;
-use crate::source_control::server_source_control_host::git::{HostGit, under_checkout};
+use crate::source_control::server_source_control_host::git::{
+    HostGit, LEASE_LOST, LOCK_REFUSED, checkout_still_held, under_checkout,
+};
 use crate::source_control::source_control_services::SourceControlServices;
 use crate::vcs_branch::VcsState;
 use crate::vcs_status::owner::INVALIDATE_STATUS;
-use crate::vcs_write::{WriteLease, WriteLock, refresh_status_after, share_branch_base};
+use crate::vcs_write::{
+    LeasedConfigLock, WriteLease, WriteLock, refresh_status_after, share_branch_base,
+};
 use crate::workspace::workspace_lease::outlive;
 
 pub const GIT_RUN_STACKED_ACTION: &str = "git.runStackedAction";
@@ -48,12 +55,16 @@ pub const GIT_RUN_STACKED_ACTION: &str = "git.runStackedAction";
 /// Links the pull request to its thread and refreshes the pushed ones (`OrtresdDispatch.ts`).
 const FINISHED: &str = "stackedActionFinished";
 const INVALIDATE_TIMEOUT: Duration = Duration::from_secs(10);
+const CREATE_REF: &str = "GitVcsDriver.createRef";
 const COMMIT_OPERATION: &str = "GitVcsDriver.commit.commit";
 /// `COMMIT_TIMEOUT_MS`.
 const COMMIT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const FORCE_KILL_AFTER: Duration = Duration::from_secs(1);
-/// `REVIEW_METADATA_MAX_OUTPUT_BYTES`.
-const MAX_OUTPUT: usize = 16 * 1024 * 1024;
+/// `OrtresdStackedActions.ts`.
+const COMMIT_TEXT: &str = "stackedActionCommitText";
+/// `limitContext` of the summary and of the patch, in UTF-16 units.
+const MAX_SUMMARY: usize = 8_000;
+const MAX_PATCH: usize = 50_000;
 const MAX_MESSAGE_LENGTH: usize = 10_000;
 /// `MAX_PROGRESS_TEXT_LENGTH`.
 const MAX_PROGRESS_LENGTH: usize = 500;
@@ -112,15 +123,33 @@ impl Kind {
     }
 }
 
-/// A `GitRunStackedActionInput` this server runs itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Message {
+    subject: String,
+    body: String,
+}
+
+impl Message {
+    /// `parseCustomCommitMessage`.
+    fn read(text: &str) -> Self {
+        let text = text.replace("\r\n", "\n");
+        let (subject, body) = text.split_once('\n').unwrap_or((&text, ""));
+        Self {
+            subject: js_trim(subject).to_owned(),
+            body: js_trim(body).to_owned(),
+        }
+    }
+}
+
+/// A `GitRunStackedActionInput`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ActionInput {
     action_id: String,
     cwd: String,
     kind: Kind,
-    /// Empty for an action that commits nothing.
-    subject: String,
-    body: String,
+    /// What the user wrote; else a model writes it.
+    message: Option<Message>,
+    feature_branch: bool,
     file_paths: Vec<String>,
     thread_id: Option<String>,
     project_id: Option<String>,
@@ -133,17 +162,17 @@ impl ActionInput {
             (!text.is_empty() && is_untrimmed(text) && !text.contains('\0')).then_some(text)
         };
         let optional = |key: &str| payload.get(key).is_none() || text(key).is_some();
-        if !(payload.get("featureBranch")).is_none_or(|value| *value == Value::Bool(false))
-            || !optional("threadId")
-            || !optional("projectId")
-            || !optional("commitMessage")
-        {
+        let feature_branch = match payload.get("featureBranch") {
+            None => false,
+            Some(value) => value.as_bool()?,
+        };
+        if !optional("threadId") || !optional("projectId") || !optional("commitMessage") {
             return None;
         }
         let kind = Kind::read(payload.get("action")?.as_str()?)?;
         let cwd = text("cwd").filter(|cwd| is_plain_root(cwd))?;
         let message = text("commitMessage").unwrap_or_default();
-        if utf16_len(message) > MAX_MESSAGE_LENGTH || (kind.commits() && message.is_empty()) {
+        if utf16_len(message) > MAX_MESSAGE_LENGTH {
             return None;
         }
         let file_paths = match payload.get("filePaths") {
@@ -158,14 +187,12 @@ impl ActionInput {
                     .collect::<Option<_>>()?
             }
         };
-        let message = message.replace("\r\n", "\n");
-        let (subject, body) = message.split_once('\n').unwrap_or((&message, ""));
         Some(Self {
             action_id: text("actionId")?.to_owned(),
             cwd: cwd.to_owned(),
             kind,
-            subject: js_trim(subject).to_owned(),
-            body: js_trim(body).to_owned(),
+            message: (!message.is_empty()).then(|| Message::read(message)),
+            feature_branch,
             file_paths,
             thread_id: text("threadId").map(str::to_owned),
             project_id: text("projectId").map(str::to_owned),
@@ -177,61 +204,19 @@ impl ActionInput {
         self.kind.opens() && self.thread_id.is_some()
     }
 
-    /// Whether Node would run the plain steps of `commit` here: nothing is staged, and nothing is
-    /// under way that a commit of selected files would lose.
-    async fn is_plain_commit(&self, git: &str) -> bool {
-        self.read_plain_commit(git).await == Some(true)
+    fn asker(&self) -> Asker<'_> {
+        Asker {
+            thread_id: self.thread_id.as_deref(),
+            project_id: self.project_id.as_deref(),
+        }
     }
 
-    async fn read_plain_commit(&self, git: &str) -> Option<bool> {
-        let layout = [
-            "rev-parse",
-            "--is-inside-work-tree",
-            "--git-path",
-            "MERGE_HEAD",
-            "--git-path",
-            "CHERRY_PICK_HEAD",
-            "--git-path",
-            "REVERT_HEAD",
-            "--git-path",
-            "sequencer",
-        ];
-        let layout = self.look(git, &layout).await?;
-        let mut lines = layout.stdout.lines();
-        if layout.exit_code != Some(0) || lines.next() != Some("true") {
-            return None;
-        }
-        let paths: Vec<&str> = lines.collect();
-        if paths.len() != 4 {
-            return None;
-        }
-        for path in paths {
-            if Path::new(&self.cwd).join(path).try_exists().ok()? {
-                return Some(false);
-            }
-        }
-        if !self.file_paths.is_empty() {
-            // Reftable keeps these as refs, with no file.
-            for head in ["CHERRY_PICK_HEAD", "REVERT_HEAD"] {
-                let found = self
-                    .look(git, &["rev-parse", "--verify", "--quiet", head])
-                    .await?;
-                if found.exit_code == Some(0) {
-                    return Some(false);
-                }
-            }
-            if !supports_pathspec_from_file(&self.look(git, &["version"]).await?.stdout) {
-                return Some(false);
-            }
-        }
-        let staged = [&DIFF_CACHED[..], &["--quiet"]].concat();
-        Some(self.look(git, &staged).await?.exit_code == Some(0))
-    }
-
-    async fn look(&self, git: &str, args: &[&str]) -> Option<GitResult> {
-        let mut run = GitRun::new("GitVcsDriver.commit", &self.cwd, strings(args));
+    async fn is_in_work_tree(&self, git: &str) -> bool {
+        let args = strings(&["rev-parse", "--is-inside-work-tree"]);
+        let mut run = GitRun::new("GitVcsDriver.commit", &self.cwd, args);
         run.allow_non_zero_exit = true;
-        execute_git(git, &run).await.ok()
+        let found = execute_git(git, &run).await;
+        found.is_ok_and(|found| found.exit_code == Some(0) && js_trim(&found.stdout) == "true")
     }
 }
 
@@ -291,7 +276,7 @@ async fn run(
         return;
     };
     let planned = async {
-        if input.kind.commits() && !input.is_plain_commit(&git).await {
+        if input.kind.commits() && !input.is_in_work_tree(&git).await {
             return Err(hand_back_because(HandBack::Unsupported));
         }
         if input.kind == Kind::Commit {
@@ -315,6 +300,7 @@ async fn run(
     let is_commit = published.is_none();
     let mut action = Action {
         git,
+        vcs: Arc::clone(vcs),
         progress: Progress {
             events: events.clone(),
             action_id: input.action_id.clone(),
@@ -420,21 +406,12 @@ async fn needs_push(git: &StackedGit, details: &Details) -> bool {
     matches!(destination, Ok(Some(to)) if to.via_push_remote)
 }
 
-fn strings(args: &[&str]) -> Vec<String> {
-    args.iter().map(|arg| (*arg).to_owned()).collect()
-}
-
-/// `gitSupportsPathspecFromFile`.
-fn supports_pathspec_from_file(version: &str) -> bool {
-    let Some(version) = version.strip_prefix("git version ") else {
-        return false;
-    };
-    let mut parts = version.split(|c: char| !c.is_ascii_digit());
-    let mut number = || parts.next()?.parse::<u32>().ok();
-    match (number(), number()) {
-        (Some(major), Some(minor)) => (major, minor) >= (2, 25),
-        _ => false,
+/// `limitContext`.
+fn limited(text: &str, max: usize) -> String {
+    if utf16_len(text) <= max {
+        return text.to_owned();
     }
+    format!("{}\n\n[truncated]", utf16_prefix(text, max))
 }
 
 /// `truncateText`.
@@ -499,7 +476,7 @@ impl From<SourceControlProviderError> for StepError {
     }
 }
 
-enum Stop {
+pub enum Stop {
     /// The caller left. Nobody hears of it.
     Cancelled,
     Failed(StepError),
@@ -542,6 +519,13 @@ impl Progress {
         self.emit(json!({ "kind": "phase_started", "phase": phase, "label": label }));
     }
 
+    pub fn still_wanted(&self) -> Result<(), Stop> {
+        if self.events.is_closed() {
+            return Err(Stop::Cancelled);
+        }
+        Ok(())
+    }
+
     /// Runs `work` until the caller leaves.
     async fn or_cancelled<T, E>(&self, work: impl Future<Output = Result<T, E>>) -> Result<T, Stop>
     where
@@ -558,14 +542,31 @@ impl Progress {
 /// `GitRunStackedActionResult` before its toast.
 #[derive(Default)]
 struct Outcome {
+    /// The feature branch that was made for the commit.
+    branch: Option<String>,
     commit: Option<Committed>,
     push: Option<Pushed>,
     pull_request: Option<OpenedPullRequest>,
 }
 
 /// The new commit; `None` where there was nothing to commit.
-struct Committed {
-    sha: Option<String>,
+struct Committed(Option<NewCommit>);
+
+struct NewCommit {
+    sha: String,
+    subject: String,
+}
+
+impl Outcome {
+    fn new_commit(&self) -> Option<&NewCommit> {
+        self.commit.as_ref()?.0.as_ref()
+    }
+}
+
+/// `CommitAndBranchSuggestion`.
+struct Suggestion {
+    message: Message,
+    branch: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -585,6 +586,7 @@ impl Pipe {
 
 struct Action {
     git: String,
+    vcs: Arc<VcsState>,
     input: ActionInput,
     progress: Progress,
     /// The phase that a failure is reported in.
@@ -605,10 +607,15 @@ impl Action {
     /// Runs the steps and answers with the result it told of.
     async fn run(&mut self, published: Option<Published>) -> Result<Value, Stop> {
         let kind = self.input.kind;
+        if self.input.feature_branch && !kind.commits() {
+            let detail = "Feature-branch checkout is only supported for commit actions.";
+            return Err(self.refused(detail));
+        }
         let needs_push = published
             .as_ref()
             .is_some_and(|published| published.needs_push);
         let phases: Vec<&str> = [
+            self.input.feature_branch.then_some("branch"),
             kind.commits().then_some("commit"),
             needs_push.then_some("push"),
             kind.opens().then_some("pr"),
@@ -618,7 +625,9 @@ impl Action {
         .collect();
         self.progress
             .emit(json!({ "kind": "action_started", "phases": phases }));
-        if let Some(published) = &published {
+        if let Some(published) = &published
+            && !self.input.feature_branch
+        {
             if needs_push && published.details.branch.is_none() {
                 return Err(self.refused("Cannot push from detached HEAD."));
             }
@@ -635,10 +644,22 @@ impl Action {
         }
         let mut outcome = Outcome::default();
         if kind.commits() {
+            let mut branch = match &published {
+                Some(published) => published.details.branch.clone(),
+                None => self.current_branch().await?,
+            };
+            let mut suggestion = None;
+            if self.input.feature_branch {
+                self.phase = Some("branch");
+                self.progress.phase("branch", "Preparing feature branch...");
+                let (name, suggested) = self.start_branch(branch.as_deref()).await?;
+                suggestion = Some(suggested);
+                branch = Some(name.clone());
+                outcome.branch = Some(name);
+            }
             self.phase = Some("commit");
-            self.progress.phase("commit", "Committing...");
-            let sha = self.commit().await?;
-            outcome.commit = Some(Committed { sha });
+            let commit = self.commit_step(branch.as_deref(), suggestion).await?;
+            outcome.commit = Some(Committed(commit));
         }
         let toast = match &published {
             None => self.toast_of_commit(&outcome),
@@ -647,18 +668,22 @@ impl Action {
         let skipped = json!({ "status": "skipped_not_requested" });
         let commit = match &outcome.commit {
             None => skipped.clone(),
-            Some(Committed { sha: None }) => json!({ "status": "skipped_no_changes" }),
-            Some(Committed { sha: Some(sha) }) => json!({
+            Some(Committed(None)) => json!({ "status": "skipped_no_changes" }),
+            Some(Committed(Some(commit))) => json!({
                 "status": "created",
-                "commitSha": sha,
-                "subject": self.input.subject,
+                "commitSha": commit.sha,
+                "subject": commit.subject,
             }),
+        };
+        let branch = match &outcome.branch {
+            None => skipped.clone(),
+            Some(name) => json!({ "status": "created", "name": name }),
         };
         let push = outcome.push.as_ref().map(Pushed::encode);
         let pull_request = outcome.pull_request.as_ref().map(OpenedPullRequest::encode);
         let result = json!({
             "action": kind.name(),
-            "branch": skipped,
+            "branch": branch,
             "commit": commit,
             "push": push.unwrap_or_else(|| skipped.clone()),
             "pr": pull_request.unwrap_or_else(|| skipped.clone()),
@@ -669,6 +694,146 @@ impl Action {
         Ok(result)
     }
 
+    fn commit_git(&self) -> CommitGit<'_> {
+        CommitGit {
+            git: &self.git,
+            cwd: &self.input.cwd,
+            file_paths: &self.input.file_paths,
+            progress: &self.progress,
+        }
+    }
+
+    /// `None`: a detached HEAD.
+    async fn current_branch(&self) -> Result<Option<String>, Stop> {
+        let git = self.commit_git();
+        let mut run = git.command(
+            "GitVcsDriver.statusDetails.branch",
+            &["branch", "--show-current"],
+        );
+        run.allow_non_zero_exit = true;
+        let shown = git.run(run).await?;
+        let branch = js_trim(&shown.stdout);
+        Ok((!branch.is_empty()).then(|| branch.to_owned()))
+    }
+
+    /// `resolveCommitAndBranchSuggestion`; `None` where there is nothing to commit.
+    async fn suggest(
+        &self,
+        branch: Option<&str>,
+        with_branch: bool,
+    ) -> Result<Option<Suggestion>, Stop> {
+        let context = self
+            .commit_git()
+            .prepare(self.input.message.is_none())
+            .await?;
+        let Some(context) = context else {
+            return Ok(None);
+        };
+        if let Some(message) = &self.input.message {
+            return Ok(Some(Suggestion {
+                message: message.clone(),
+                branch: None,
+            }));
+        }
+        let request = json!({
+            "cwd": self.input.cwd,
+            "branch": branch,
+            "includeBranch": with_branch,
+            "stagedSummary": limited(&context.summary, MAX_SUMMARY),
+            "stagedPatch": limited(&context.patch, MAX_PATCH),
+        });
+        let asker = self.input.asker();
+        let written = asker.ask(self.vcs.node(), COMMIT_TEXT, request);
+        let written = self.progress.or_cancelled(written).await?;
+        let written = written.unwrap_or_default();
+        let (Some(subject), Some(body)) = (written["subject"].as_str(), written["body"].as_str())
+        else {
+            return Err(self.refused("The server did not write the commit message."));
+        };
+        // The model takes minutes, in which the checkout may have gone to somebody else.
+        if !checkout_still_held().await {
+            return Err(self.refused(LEASE_LOST));
+        }
+        Ok(Some(Suggestion {
+            message: Message {
+                subject: subject.to_owned(),
+                body: body.to_owned(),
+            },
+            branch: written["branch"].as_str().map(str::to_owned),
+        }))
+    }
+
+    /// `runFeatureBranchStep`: makes the branch and switches to it, with the changes in place.
+    async fn start_branch(&self, current: Option<&str>) -> Result<(String, Suggestion), Stop> {
+        let cwd = self.input.cwd.as_str();
+        let Some(suggestion) = self.suggest(current, true).await? else {
+            return Err(Stop::Failed(StepError::manager(
+                "runFeatureBranchStep",
+                cwd,
+                "Cannot create a feature branch because there are no changes to commit.",
+            )));
+        };
+        let listed = [
+            "branch",
+            "--list",
+            "--no-column",
+            "--format=%(refname:lstrip=2)",
+        ];
+        let git = self.commit_git();
+        let listed = git.command("GitVcsDriver.listLocalBranchNames", &listed);
+        let listed = git.run(listed).await?.stdout;
+        let existing: Vec<String> = (listed.split('\n'))
+            .map(|name| js_trim(name).to_owned())
+            .filter(|name| !name.is_empty())
+            .collect();
+        let preferred = suggestion.branch.clone();
+        let preferred =
+            preferred.unwrap_or_else(|| sanitize_feature_branch_name(&suggestion.message.subject));
+        let name = resolve_auto_feature_branch_name(&existing, &preferred);
+        self.progress.still_wanted()?;
+        // Not cut off when the caller leaves: a checkout killed midway is a half-written tree.
+        let config = LeasedConfigLock {
+            node: self.vcs.node(),
+            cwd,
+        };
+        let made = create_and_switch_ref_locked(&self.git, cwd, &name, None, &config).await;
+        self.vcs.status_caches().forget_refs(cwd);
+        made.map_err(|failure| match failure {
+            GitFailure::Error(error) => Stop::from(error),
+            GitFailure::HandBack => Stop::from(context_error(CREATE_REF, cwd, &[], LOCK_REFUSED)),
+        })?;
+        Ok((name, suggestion))
+    }
+
+    /// `runCommitStep`.
+    async fn commit_step(
+        &mut self,
+        branch: Option<&str>,
+        suggested: Option<Suggestion>,
+    ) -> Result<Option<NewCommit>, Stop> {
+        // Changes were looked for before a model wrote or a branch was made.
+        let is_unverified = suggested.is_none() && self.input.message.is_some();
+        let message = match (suggested, self.input.message.clone()) {
+            (Some(suggested), _) => Some(suggested.message),
+            (None, Some(message)) => Some(message),
+            (None, None) => {
+                self.progress
+                    .phase("commit", "Generating commit message...");
+                let suggested = self.suggest(branch, false).await?;
+                suggested.map(|suggested| suggested.message)
+            }
+        };
+        let Some(message) = message else {
+            return Ok(None);
+        };
+        self.progress.phase("commit", "Committing...");
+        let sha = self.commit(&message, is_unverified).await?;
+        Ok(sha.map(|sha| NewCommit {
+            sha,
+            subject: message.subject,
+        }))
+    }
+
     /// The push and the pull request, and the toast that tells of them.
     async fn publish(
         &mut self,
@@ -677,7 +842,8 @@ impl Action {
     ) -> Result<Value, Stop> {
         let pull_requests = &published.pull_requests;
         let git = &pull_requests.git;
-        let branch = published.details.branch.as_deref();
+        let branch = outcome.branch.clone();
+        let branch = branch.as_deref().or(published.details.branch.as_deref());
         if published.needs_push {
             self.phase = Some("push");
             self.progress.phase("push", "Pushing...");
@@ -694,10 +860,7 @@ impl Action {
             let pushed_to = outcome.push.as_ref().and_then(|pushed| {
                 (pushed.push_remote.as_deref()).zip(pushed.upstream_branch.as_deref())
             });
-            let asker = Asker {
-                thread_id: self.input.thread_id.as_deref(),
-                project_id: self.input.project_id.as_deref(),
-            };
+            let asker = self.input.asker();
             let opened = pull_requests.open(branch, pushed_to, &asker, &self.progress);
             outcome.pull_request = Some(self.progress.or_cancelled(opened).await?);
         }
@@ -725,24 +888,11 @@ impl Action {
         }
     }
 
-    /// The description names the commit's subject even when the title tells of the push.
-    fn with_subject(&self, title: String, committed: bool) -> Value {
-        let mut toast = json!({ "title": title });
-        if committed {
-            toast["description"] = json!(truncated(&self.input.subject));
-        }
-        toast
-    }
-
     fn toast_of_commit(&self, outcome: &Outcome) -> Value {
-        let sha = outcome
-            .commit
-            .as_ref()
-            .and_then(|commit| commit.sha.as_deref());
-        let Some(sha) = sha else {
+        let Some(commit) = outcome.new_commit() else {
             return json!({ "title": "Done", "cta": { "kind": "none" } });
         };
-        let mut toast = self.with_subject(format!("Committed {}", utf16_prefix(sha, 7)), true);
+        let mut toast = committed_toast(commit);
         toast["cta"] = json!({
             "kind": "run_action",
             "label": "Push",
@@ -754,10 +904,7 @@ impl Action {
     /// `buildCompletionToast` of an action that published.
     async fn toast(&self, pull_requests: &PullRequests, outcome: &Outcome) -> Value {
         let terms = pull_requests.terms().await;
-        let sha = outcome
-            .commit
-            .as_ref()
-            .and_then(|commit| commit.sha.as_deref());
+        let commit = outcome.new_commit();
         let pushed = outcome.push.as_ref().filter(|pushed| pushed.is_pushed());
         let mut toast = if let Some(opened) = &outcome.pull_request {
             let verb = if opened.created { "Created" } else { "Opened" };
@@ -769,12 +916,17 @@ impl Action {
             }
             toast
         } else if let Some(pushed) = pushed {
-            let commit = sha.map(|sha| format!(" {}", utf16_prefix(sha, 7)));
+            let sha = commit.map(|commit| format!(" {}", utf16_prefix(&commit.sha, 7)));
             let to = pushed.upstream_branch.as_ref().unwrap_or(&pushed.branch);
-            let title = format!("Pushed{} to {to}", commit.unwrap_or_default());
-            self.with_subject(title, sha.is_some())
-        } else if let Some(sha) = sha {
-            self.with_subject(format!("Committed {}", utf16_prefix(sha, 7)), true)
+            let mut toast =
+                json!({ "title": format!("Pushed{} to {to}", sha.unwrap_or_default()) });
+            // The commit's subject, though the title tells of the push.
+            if let Some(commit) = commit {
+                toast["description"] = json!(truncated(&commit.subject));
+            }
+            toast
+        } else if let Some(commit) = commit {
+            committed_toast(commit)
         } else {
             json!({ "title": "Done" })
         };
@@ -816,49 +968,59 @@ impl Action {
         toast
     }
 
-    async fn step(
-        &self,
-        operation: &str,
-        args: &[&str],
-        stdin: Option<String>,
-        allow_non_zero_exit: bool,
-    ) -> Result<GitResult, Stop> {
-        if self.progress.events.is_closed() {
-            return Err(Stop::Cancelled);
-        }
-        let mut run = GitRun::new(operation, &self.input.cwd, strings(args));
-        run.stdin = stdin;
-        run.max_output = MAX_OUTPUT;
-        run.allow_non_zero_exit = allow_non_zero_exit;
-        execute_git(&self.git, &run).await.map_err(|error| {
-            Stop::from(match error {
-                GitFailure::Error(error) => error,
-                GitFailure::HandBack => spawn_failed(operation, &self.input.cwd, &run.args),
-            })
-        })
-    }
-
     /// The driver's `commit`, staging included. `None`: there was nothing to commit.
-    async fn commit(&mut self) -> Result<Option<String>, Stop> {
-        if self.input.file_paths.is_empty() {
-            let operation = "GitVcsDriver.commit.addAll";
-            self.step(operation, &["add", "-A"], None, false).await?;
-        } else {
-            let operation = "GitVcsDriver.commit.reset";
-            self.step(operation, &["reset", "--quiet"], None, false)
-                .await?;
-            // Status paths are repository-relative, while cwd can be a subdirectory.
-            let pathspecs = (self.input.file_paths.iter())
-                .map(|path| format!(":(top,literal){path}\0"))
-                .collect();
-            let args = ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"];
-            let operation = "GitVcsDriver.commit.addSelected";
-            self.step(operation, &args, Some(pathspecs), false).await?;
+    async fn commit(
+        &mut self,
+        message: &Message,
+        is_unverified: bool,
+    ) -> Result<Option<String>, Stop> {
+        let git = self.commit_git();
+        let quiet = [&DIFF_CACHED[..], &["--quiet"]].concat();
+        if is_unverified {
+            let mut index = git.command("GitVcsDriver.commit.indexChanges", &quiet);
+            index.allow_non_zero_exit = true;
+            let matches_head = git.run(index).await?.exit_code == Some(0);
+            // Staging an empty result would overwrite what is already staged.
+            if !matches_head && git.prepare(false).await?.is_none() {
+                return Ok(None);
+            }
         }
-        if !self.has_staged_changes().await? {
+        let only_selected = git.stage(None).await?;
+        const STAGED: &str = "GitVcsDriver.commit.stagedChanges";
+        let has_changes = if only_selected {
+            // Conflicts kept in the index always show, so only the selected paths count.
+            let args = [&DIFF_CACHED[..], &["--no-renames", "--name-only", "-z"]].concat();
+            let mut staged = git.command(STAGED, &args);
+            staged.max_output = MAX_OUTPUT;
+            let staged = git.run(staged).await?.stdout;
+            (staged.split('\0'))
+                .any(|file| !file.is_empty() && git.file_paths.iter().any(|path| path == file))
+        } else {
+            let mut staged = git.command(STAGED, &quiet);
+            staged.allow_non_zero_exit = true;
+            git.run(staged).await?.exit_code != Some(0)
+        };
+        if !has_changes && !git.is_merging("GitVcsDriver.commit.mergeHead").await? {
             return Ok(None);
         }
-        self.run_commit().await?;
+        let only = match only_selected {
+            true => Some(git.pathspecs().await?),
+            false => None,
+        };
+        self.run_commit(message, only.as_ref()).await?;
+        let git = self.commit_git();
+        if let Some(only) = only {
+            // --only runs hooks on an index of its own, so a hook's `git add` never reaches the
+            // real one.
+            let args = ["reset", "--quiet", "HEAD"];
+            let mut reset = git.command("GitVcsDriver.commit.syncSelectedIndex", &args);
+            reset.args.extend(only.args);
+            reset.stdin = only.stdin;
+            git.run(reset).await?;
+        }
+        let args = ["rev-parse", "HEAD"];
+        let head = git.command("GitVcsDriver.commit.revParseHead", &args);
+        let head = js_trim(&git.run(head).await?.stdout).to_owned();
         if let Some(hook) = self.hook.take() {
             self.progress.emit(json!({
                 "kind": "hook_finished",
@@ -867,32 +1029,25 @@ impl Action {
                 "durationMs": null,
             }));
         }
-        let operation = "GitVcsDriver.commit.revParseHead";
-        let args = ["rev-parse", "HEAD"];
-        let head = self.step(operation, &args, None, false).await?;
-        Ok(Some(js_trim(&head.stdout).to_owned()))
-    }
-
-    /// Of selected files, only those named count: a folder among them commits nothing.
-    async fn has_staged_changes(&self) -> Result<bool, Stop> {
-        let operation = "GitVcsDriver.commit.stagedChanges";
-        if self.input.file_paths.is_empty() {
-            let args = [&DIFF_CACHED[..], &["--quiet"]].concat();
-            let staged = self.step(operation, &args, None, true).await?;
-            return Ok(staged.exit_code != Some(0));
-        }
-        let args = [&DIFF_CACHED[..], &["--no-renames", "--name-only", "-z"]].concat();
-        let staged = self.step(operation, &args, None, false).await?;
-        Ok((staged.stdout.split('\0'))
-            .any(|file| self.input.file_paths.iter().any(|path| path == file)))
+        Ok(Some(head))
     }
 
     /// `git commit`, telling what it and its hooks print and when a hook starts and ends.
-    async fn run_commit(&mut self) -> Result<(), Stop> {
+    async fn run_commit(
+        &mut self,
+        message: &Message,
+        only: Option<&Pathspecs>,
+    ) -> Result<(), Stop> {
+        self.progress.still_wanted()?;
         let cwd = self.input.cwd.clone();
-        let mut args = strings(&["commit", "-m", &self.input.subject]);
-        if !self.input.body.is_empty() {
-            args.extend(["-m".to_owned(), self.input.body.clone()]);
+        let mut args = strings(&["commit", "-m", &message.subject]);
+        let body = js_trim(&message.body);
+        if !body.is_empty() {
+            args.extend(strings(&["-m", body]));
+        }
+        if let Some(only) = only {
+            args.push("--only".to_owned());
+            args.extend(only.args.iter().cloned());
         }
         let failed =
             |detail: &str| Stop::from(context_error(COMMIT_OPERATION, &cwd, &args, detail));
@@ -918,6 +1073,14 @@ impl Action {
         })
         .map_err(|_| failed("Failed to spawn Git process."))?;
         let scope = child.scope;
+        if let Some(paths) = only.and_then(|only| only.stdin.clone())
+            && let Some(mut stdin) = scope.take_stdin()
+        {
+            // What Git says about an input it did not read is the better answer.
+            tokio::spawn(async move {
+                let _ = stdin.write_all(paths.as_bytes()).await;
+            });
+        }
         let exit = scope.exit_code().fuse();
         let deadline = tokio::time::sleep(COMMIT_TIMEOUT);
         tokio::pin!(exit, deadline);
@@ -1031,6 +1194,13 @@ async fn open_url(pull_requests: &PullRequests, details: &Details) -> Option<Str
     let head = pull_requests.head_context(&head).await.ok()?;
     let found = pull_requests.find_open(&head).await.ok()??;
     Some(found.url)
+}
+
+fn committed_toast(commit: &NewCommit) -> Value {
+    json!({
+        "title": format!("Committed {}", utf16_prefix(&commit.sha, 7)),
+        "description": truncated(&commit.subject),
+    })
 }
 
 fn spawn_failed(operation: &str, cwd: &str, args: &[String]) -> Value {

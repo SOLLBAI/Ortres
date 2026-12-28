@@ -1,12 +1,13 @@
-// Records `node.ndjson`: node record.mjs <checkout with packages> <empty folder> <port>.
-// The server gets the folder as its home and base directory, and only a fake `glab`, `ssh` and
-// `codex` beside Git and Node. The fake `codex` writes the text of every pull request.
+// Records `node.ndjson` of the cases beside it, or of those in the folder [cases]:
+// node record.mjs <checkout with packages> <empty folder> <port> [cases].
+// The empty folder is the server's home and base directory. `glab`, `ssh` and `codex` are fakes,
+// the last writing every text; a `state.sh` beside the cases tells what each of them left.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-const [checkout, folder, port] = process.argv.slice(2);
-const here = import.meta.dirname;
+const [checkout, folder, port, named = "."] = process.argv.slice(2);
+const here = NodePath.resolve(import.meta.dirname, named);
 const isWindows = NodePath.sep === "\\";
 const root = NodePath.resolve(folder).replaceAll("\\", "/");
 const server = NodePath.join(checkout, "apps/server");
@@ -20,8 +21,20 @@ NodeFS.writeFileSync(
 if (process.argv.includes("--version")) console.log("codex-cli 0.200.0");
 else if (process.argv.includes("mcp")) console.log("[]");
 else if (at < 0) process.exit(1);
-else process.stdin.resume().on("end", () =>
-  require("node:fs").writeFileSync(process.argv[at + 1], JSON.stringify({ title: "Add the change", body: "What it does." })));
+else {
+  let prompt = "";
+  process.stdin.setEncoding("utf8").on("data", (text) => { prompt += text; }).on("end", () => {
+    const fs = require("node:fs");
+    fs.appendFileSync(${JSON.stringify(`${root}/prompts.ndjson`)}, JSON.stringify(prompt) + "\\n");
+    if (prompt.includes("broken.txt")) {
+      console.error("the model is down");
+      process.exit(1);
+    }
+    fs.writeFileSync(process.argv[at + 1], JSON.stringify({
+      title: "Add the change", subject: "Write the change.", body: "What it does.", branch: "Feature/New Thing",
+    }));
+  });
+}
 `,
 );
 if (isWindows) {
@@ -132,8 +145,16 @@ try {
   if (chosen.exit._tag !== "Success") throw new Error(JSON.stringify(chosen.exit));
   const cases = NodeFS.readFileSync(NodePath.join(here, "cases.json"), "utf8");
   const lines = [];
-  for (const { name, method, payload } of JSON.parse(cases.replaceAll("<root>", root)))
-    lines.push(JSON.stringify({ name, ...(await call(method, payload)) }));
+  const state = `${here.replaceAll("\\", "/")}/state.sh`;
+  for (const { name, method, payload } of JSON.parse(cases.replaceAll("<root>", root))) {
+    const answer = await call(method, payload);
+    const left = NodeFS.existsSync(state)
+      ? { left: run("sh", [state, payload.cwd], { env: environment }) }
+      : {};
+    lines.push(JSON.stringify({ name, ...answer, ...left }));
+  }
+  if (NodeFS.existsSync(state))
+    NodeFS.copyFileSync(`${root}/prompts.ndjson`, NodePath.join(here, "prompts.ndjson"));
   socket.close();
   NodeFS.writeFileSync(
     NodePath.join(here, "node.ndjson"),

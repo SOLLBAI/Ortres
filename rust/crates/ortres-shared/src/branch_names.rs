@@ -133,6 +133,52 @@ pub fn sanitize_branch_fragment(raw: &str) -> String {
     }
 }
 
+/// `sanitizeFeatureBranchName`.
+pub fn sanitize_feature_branch_name(raw: &str) -> String {
+    let fragment = sanitize_branch_fragment(raw);
+    if fragment.contains('/') {
+        fragment
+    } else {
+        format!("feature/{fragment}")
+    }
+}
+
+/// `resolveAutoFeatureBranchName`: the preferred name, numbered where a branch is in its way.
+pub fn resolve_auto_feature_branch_name(existing: &[String], preferred: &str) -> String {
+    let preferred = js_trim(preferred);
+    let base = sanitize_feature_branch_name(if preferred.is_empty() {
+        "feature/update"
+    } else {
+        preferred
+    });
+    let existing: Vec<String> = existing.iter().map(|name| name.to_lowercase()).collect();
+    let parts: Vec<&str> = base.split('/').collect();
+    let mut resolved = String::new();
+    for (index, part) in parts.iter().enumerate() {
+        let base = if resolved.is_empty() {
+            (*part).to_owned()
+        } else {
+            format!("{resolved}/{part}")
+        };
+        let is_last = index + 1 == parts.len();
+        let is_taken = |candidate: &str| {
+            existing.iter().any(|name| {
+                name == candidate
+                    || (is_last
+                        && (name.strip_prefix(candidate)).is_some_and(|rest| rest.starts_with('/')))
+            })
+        };
+        let mut candidate = base.clone();
+        let mut suffix = 2;
+        while is_taken(&candidate) {
+            candidate = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+        resolved = candidate;
+    }
+    resolved
+}
+
 /// `buildTemporaryWorktreeBranchName`, from random hex digits.
 pub fn build_temporary_worktree_branch_name(random_hex: &str) -> String {
     let token = random_hex.to_lowercase();
@@ -221,6 +267,28 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+
+    #[test]
+    fn numbers_a_feature_branch_whose_name_is_taken() {
+        for (preferred, existing, resolved) in [
+            (
+                "fix/refine-toolbar",
+                &["FIX/refine-toolbar", "fix/refine-toolbar-2"][..],
+                "fix/refine-toolbar-3",
+            ),
+            ("fix/name", &["fix"], "fix-2/name"),
+            ("fix/name", &["fix/name/child"], "fix/name-2"),
+            ("fix/name", &["fixes", "fix/name-extra/child"], "fix/name"),
+            ("Fix the Thing!", &[], "feature/fix-the-thing"),
+            ("  ", &["feature/update"], "feature/update-2"),
+        ] {
+            let existing: Vec<String> = existing.iter().map(|name| (*name).to_owned()).collect();
+            assert_eq!(
+                resolve_auto_feature_branch_name(&existing, preferred),
+                resolved
+            );
+        }
+    }
 
     #[test]
     fn tells_a_temporary_worktree_branch_from_one_someone_named() {

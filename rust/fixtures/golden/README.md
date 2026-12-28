@@ -153,6 +153,11 @@ after Git printed, so the replay compares hook starts and ends apart from the ot
 the empty folder, where fake `glab` and `ssh` stand for the host and a fake `codex` writes the text of
 every merge request. The cases run in order: some repeat an action that failed halfway.
 
+`messages/` holds what a model writes, feature branches, and commits where something is staged or a
+merge, cherry-pick or revert is under way. The same script records it with `../messages` as a fourth
+argument. `left` is what `state.sh` prints of the repository after the case, and `prompts.ndjson` is
+what the model was asked.
+
 ## `provider.auth`
 
 Node's answers to `provider.auth.*` and `server.logoutAcpRegistry` over the fake agent `agent.cjs`, each

@@ -498,9 +498,9 @@ pub async fn init(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Result<Val
 }
 
 /// Node's shared-config lock for `createWorktree`'s config writes, one lease per write.
-struct LeasedConfigLock<'a> {
-    node: &'a Arc<NodeCalls>,
-    cwd: &'a str,
+pub struct LeasedConfigLock<'a> {
+    pub node: &'a Arc<NodeCalls>,
+    pub cwd: &'a str,
 }
 
 impl ConfigLock for LeasedConfigLock<'_> {

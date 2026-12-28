@@ -217,6 +217,19 @@ export class GitManager extends Context.Service<
       readonly baseRef: string;
       readonly headBranch: string;
     }) => Effect.Effect<{ readonly title: string; readonly body: string }, GitManagerServiceError>;
+    /** The commit message `runStackedAction` has a model write, for ortresd's stacked action. */
+    readonly writeCommitMessage: (input: {
+      readonly cwd: string;
+      readonly threadId?: ThreadId | undefined;
+      readonly projectId?: ProjectId | undefined;
+      readonly branch: string | null;
+      readonly includeBranch: boolean;
+      readonly stagedSummary: string;
+      readonly stagedPatch: string;
+    }) => Effect.Effect<
+      { readonly subject: string; readonly body: string; readonly branch?: string | undefined },
+      GitManagerServiceError
+    >;
     /** Pushes the checkout's branch when needed, then opens its PR or returns the one already open. */
     readonly createPullRequest: (input: {
       readonly cwd: string;
@@ -2560,6 +2573,30 @@ export const make = Effect.gen(function* () {
       );
   });
 
+  const generateCommitText = Effect.fn("generateCommitText")(function* (
+    settings: SourceControlTextGenerationSettings,
+    input: {
+      readonly cwd: string;
+      readonly branch: string | null;
+      readonly includeBranch: boolean;
+      readonly stagedSummary: string;
+      readonly stagedPatch: string;
+    },
+  ) {
+    const policy = yield* resolveStylePolicy(input.cwd, settings);
+    const generated = yield* textGeneration.generateCommitMessage({
+      cwd: input.cwd,
+      branch: input.branch,
+      stagedSummary: input.stagedSummary,
+      stagedPatch: input.stagedPatch,
+      ...(input.includeBranch ? { includeBranch: true } : {}),
+      ...(policy ? { policy } : {}),
+      modelSelection: settings.modelSelection,
+      projectId: settings.projectId,
+    });
+    return sanitizeCommitMessage(generated, policy?.kind === "conventional_commits");
+  });
+
   const resolveCommitAndBranchSuggestion = Effect.fn("resolveCommitAndBranchSuggestion")(
     function* (input: {
       cwd: string;
@@ -2588,24 +2625,13 @@ export const make = Effect.gen(function* () {
         };
       }
 
-      const policy = yield* resolveStylePolicy(input.cwd, input.settings);
-
-      const generated = yield* textGeneration
-        .generateCommitMessage({
-          cwd: input.cwd,
-          branch: input.branch,
-          stagedSummary: limitContext(context.stagedSummary, 8_000),
-          stagedPatch: limitContext(context.stagedPatch, 50_000),
-          ...(input.includeBranch ? { includeBranch: true } : {}),
-          ...(policy ? { policy } : {}),
-          modelSelection: input.settings.modelSelection,
-          projectId: input.settings.projectId,
-        })
-        .pipe(
-          Effect.map((result) =>
-            sanitizeCommitMessage(result, policy?.kind === "conventional_commits"),
-          ),
-        );
+      const generated = yield* generateCommitText(input.settings, {
+        cwd: input.cwd,
+        branch: input.branch,
+        includeBranch: input.includeBranch === true,
+        stagedSummary: limitContext(context.stagedSummary, 8_000),
+        stagedPatch: limitContext(context.stagedPatch, 50_000),
+      });
 
       return {
         subject: generated.subject,
@@ -4167,6 +4193,12 @@ export const make = Effect.gen(function* () {
     asUserAction,
   );
 
+  const writeCommitMessage: GitManager["Service"]["writeCommitMessage"] = Effect.fn(
+    "writeCommitMessage",
+  )(function* (input) {
+    return yield* generateCommitText(yield* textGenerationSettingsFor(input), input);
+  }, asUserAction);
+
   const runStackedAction: GitManager["Service"]["runStackedAction"] = Effect.fn("runStackedAction")(
     function* (input, options) {
       const progress = yield* createProgressEmitter(input, options);
@@ -4367,6 +4399,7 @@ export const make = Effect.gen(function* () {
     invalidateRemoteStatus,
     invalidateStatus,
     writePullRequest,
+    writeCommitMessage,
     resolvePullRequest,
     preparePullRequestThread,
     runStackedAction,

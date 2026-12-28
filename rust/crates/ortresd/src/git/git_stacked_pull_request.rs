@@ -17,6 +17,7 @@ use crate::git_stacked_push::{Details, StackedGit};
 use crate::git_switch_ref::{parse_remote_names, parse_remote_ref_with_remote_names};
 use crate::git_worktree_run::resolve_branch_base;
 use crate::list_refs::{default_branch_from_head_ref, trim_ascii};
+use crate::node_calls::NodeCalls;
 use crate::server_source_control_provider::{
     ChangeRequest, CreateChangeRequestInput, GetDefaultBranchInput, HeadBranchProbeInput,
     HeadBranchProbeResult, ListChangeRequestsInput, SourceControlProvider,
@@ -179,6 +180,33 @@ impl OpenedPullRequest {
 pub struct Asker<'a> {
     pub thread_id: Option<&'a str>,
     pub project_id: Option<&'a str>,
+}
+
+impl Asker<'_> {
+    /// Has Node's model write a text (`OrtresdStackedActions.ts`). `None`: Node did not answer.
+    pub async fn ask(
+        &self,
+        node: &NodeCalls,
+        tag: &str,
+        mut request: Value,
+    ) -> Result<Option<Value>, StepError> {
+        if let Some(thread_id) = self.thread_id {
+            request["threadId"] = json!(thread_id);
+        }
+        if let Some(project_id) = self.project_id {
+            request["projectId"] = json!(project_id);
+        }
+        let answer = node.call(tag, request, TEXT_TIMEOUT).await;
+        let mut answer = answer.unwrap_or_default();
+        if let Some(message) = answer["message"].as_str() {
+            let message = message.to_owned();
+            return Err(StepError {
+                error: answer["error"].take(),
+                message,
+            });
+        }
+        Ok(answer.get_mut("value").map(Value::take))
+    }
 }
 
 pub struct PullRequests {
@@ -618,36 +646,20 @@ impl PullRequests {
         head: &HeadContext,
         asker: &Asker<'_>,
     ) -> Result<(String, String), StepError> {
-        let mut request = json!({
+        let request = json!({
             "cwd": self.cwd(),
             "baseBranch": base.branch,
             "baseRef": base.reference,
             "headBranch": head.head_branch,
         });
-        if let Some(thread_id) = asker.thread_id {
-            request["threadId"] = json!(thread_id);
+        let missing = "The server did not write the title and the body.";
+        let missing = StepError::manager(OPERATION, self.cwd(), missing);
+        let written = asker.ask(self.git.vcs.node(), PULL_REQUEST_TEXT, request);
+        let written = written.await?.unwrap_or_default();
+        match (written["title"].as_str(), written["body"].as_str()) {
+            (Some(title), Some(body)) => Ok((title.to_owned(), body.to_owned())),
+            _ => Err(missing),
         }
-        if let Some(project_id) = asker.project_id {
-            request["projectId"] = json!(project_id);
-        }
-        let node = self.git.vcs.node();
-        let answer = node.call(PULL_REQUEST_TEXT, request, TEXT_TIMEOUT).await;
-        let mut answer = answer.unwrap_or_default();
-        if let (Some(title), Some(body)) = (
-            answer["value"]["title"].as_str(),
-            answer["value"]["body"].as_str(),
-        ) {
-            return Ok((title.to_owned(), body.to_owned()));
-        }
-        if let Some(message) = answer["message"].as_str() {
-            let message = message.to_owned();
-            return Err(StepError {
-                error: answer["error"].take(),
-                message,
-            });
-        }
-        let detail = "The server did not write the title and the body.";
-        Err(StepError::manager(OPERATION, self.cwd(), detail))
     }
 }
 

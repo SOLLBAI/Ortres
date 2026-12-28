@@ -86,6 +86,7 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "orchestrationTitle",
   "orchestrationBranchName",
   "stackedActionPullRequestText",
+  "stackedActionCommitText",
   // It stops the agents that ortresd runs, which can take longer.
   "orchestrationPromptCommand",
   // A probe may first install the agent.
@@ -147,6 +148,7 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "orchestrationTitle",
   "orchestrationBranchName",
   "stackedActionPullRequestText",
+  "stackedActionCommitText",
   // A link request waits for these, and they wait for no other request of ortresd's.
   "peerLinksEnabled",
   "peerLinkProbeFailure",

@@ -115,6 +115,9 @@ on_gitlab written
 branch written ten
 echo more > repos/written/b.txt
 
+on_gitlab featured
+echo more > repos/featured/a.txt
+
 cat > bin/glab <<SH
 #!/bin/sh
 root='$root'
@@ -137,6 +140,7 @@ case "\$1 \$2" in
       exit 1
     fi
     { echo "\$branch \$target \$title"; cat; echo; } >> "\$root/created"
+    mkdir -p "\$(dirname "\$root/mrs/\$branch")"
     printf '{"iid":12,"title":"%s","web_url":"https://gitlab.com/o/r/-/merge_requests/12","source_branch":"%s","target_branch":"%s","state":"opened","source_project_id":1,"target_project_id":1}' \
       "\$title" "\$branch" "\$target" > "\$root/mrs/\$branch.json"
     echo '{}' ;;

@@ -174,6 +174,8 @@ mod git_ref_run;
 mod git_resolve_pull_request;
 #[path = "git/git_run_stacked_action.rs"]
 mod git_run_stacked_action;
+#[path = "git/git_commit_staging.rs"]
+mod git_commit_staging;
 #[path = "git/git_stacked_pull_request.rs"]
 mod git_stacked_pull_request;
 #[path = "git/git_stacked_push.rs"]
