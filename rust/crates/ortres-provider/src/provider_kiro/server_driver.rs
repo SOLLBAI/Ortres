@@ -17,6 +17,7 @@ use crate::kiro_cli::kiro_default_model_id;
 use crate::provider_acp::server_adapter::acp_driver_services::AcpDriverServices;
 use crate::provider_core::server_driver::{
     ProviderDriver, ProviderDriverCreateInput, ProviderDriverMetadata, ProviderInstance,
+    boxed_adapter,
 };
 use crate::provider_core::server_driver_snapshot::{
     DriverIdentity, DriverSnapshot, DriverSnapshotInput, DriverSnapshotServices,
@@ -118,7 +119,7 @@ pub async fn create_kiro_provider_instance(
         invalidate_caches: None,
         after_update: None,
         consume_reset_credit: None,
-        orchestration_adapter: Box::new(orchestration_adapter),
+        orchestration_adapter: boxed_adapter(orchestration_adapter),
         text_generation: Box::new(unsupported_text_generation(
             "Kiro does not provide application text generation.",
         )),
@@ -155,7 +156,6 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
-    use crate::provider_acp::server_adapter::make_acp_adapter_v2::AcpAdapterV2;
     use crate::provider_core::server_driver_snapshot_test_support::{
         acp_services, create_input, joined, recorded, recording_spawner, snapshot_services,
     };
@@ -194,7 +194,8 @@ mod tests {
         assert_eq!(refreshed["installed"], true);
         assert_eq!(refreshed["version"], "2.32.0");
         assert_eq!(refreshed["instanceId"], "kiro-home");
-        assert!(instance.orchestration_adapter.is::<AcpAdapterV2>());
+        let adapter = instance.provider_adapter().unwrap();
+        assert_eq!(adapter.driver(), instance.driver_kind);
         assert!(instance.snapshot_for_cwd.is_none());
     }
 

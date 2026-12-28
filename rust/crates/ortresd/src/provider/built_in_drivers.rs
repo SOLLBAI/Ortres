@@ -21,6 +21,7 @@ use ortres_provider::provider_core::server_driver as core;
 use ortres_provider::provider_core::server_driver_snapshot::DriverSnapshot;
 use ortres_provider::provider_core::server_errors as core_errors;
 use ortres_provider::provider_core::server_managed_provider::MadeManagedServerProvider;
+use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
 use ortres_provider::provider_core::server_snapshot::{
     ManagedServerProvider as _, ServerSettingsError,
 };
@@ -220,6 +221,15 @@ pub struct BuiltInDriverMembers {
     pub consume_reset_credit: Option<ConsumeResetCredit>,
     /// `snapshot.refreshUsage`; `None` where the provider has none.
     pub refresh_usage: RefreshUsage,
+}
+
+impl BuiltInDriverMembers {
+    /// `None` when the driver put something else in `orchestration_adapter`.
+    pub fn provider_adapter(&self) -> Option<Arc<dyn ProviderAdapterV2>> {
+        self.orchestration_adapter
+            .downcast_ref::<Arc<dyn ProviderAdapterV2>>()
+            .cloned()
+    }
 }
 
 /// What a driver made for one instance.

@@ -3,7 +3,6 @@ use std::sync::{Mutex, PoisonError};
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::provider_acp::server_adapter::make_acp_adapter_v2::AcpAdapterV2;
 use crate::provider_core::server_driver_snapshot_test_support::{
     acp_services, create_input, recorded, recording_spawner, snapshot_services,
 };
@@ -264,7 +263,8 @@ async fn keeps_the_machine_snapshot_for_every_folder_while_disabled() {
     let instance = (driver.create)(input).await.unwrap();
     assert_eq!(instance.snapshot["status"], "disabled");
     assert_eq!(instance.snapshot["displayName"], "Grok");
-    assert!(instance.orchestration_adapter.is::<AcpAdapterV2>());
+    let adapter = instance.provider_adapter().unwrap();
+    assert_eq!(adapter.driver(), instance.driver_kind);
     let workspace = (instance.snapshot_for_cwd.unwrap())("/work").await.unwrap();
     assert_eq!(workspace, instance.snapshot);
 }

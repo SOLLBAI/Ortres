@@ -9,7 +9,7 @@ use futures::StreamExt;
 use pretty_assertions::assert_eq;
 use tokio::sync::watch;
 
-use super::super::server_adapter::cursor_projection_target::{CursorAdapterV2, CursorProviderHost};
+use super::super::server_adapter::cursor_projection_target::CursorProviderHost;
 use super::super::server_auth::{ProviderAuthController, SdkLoginResult};
 use super::super::server_text_generation::{TextGenerationAgents, TextGenerationStore};
 use super::*;
@@ -20,7 +20,7 @@ use crate::provider_core::server_driver_snapshot_test_support::{
     create_input, recording_spawner, snapshot_services,
 };
 use crate::provider_core::server_provider_adapter::{
-    ProviderAdapterV2, ProviderAdapterV2EventStream, ProviderAdapterV2SessionRuntime,
+    ProviderAdapterV2EventStream, ProviderAdapterV2SessionRuntime,
 };
 use crate::provider_core::server_provider_continuation_requests;
 use crate::provider_core::server_provider_host::{ProviderCredentials, ProviderCredentialsBinding};
@@ -273,10 +273,7 @@ async fn open_session(
     selection: &Value,
     cwd: &str,
 ) -> Arc<dyn ProviderAdapterV2SessionRuntime> {
-    let adapter = instance
-        .orchestration_adapter
-        .downcast_ref::<CursorAdapterV2>()
-        .unwrap();
+    let adapter = instance.provider_adapter().unwrap();
     let session = adapter.open_session(ProviderAdapterV2OpenSessionInput {
         thread_id: thread_id.to_owned(),
         provider_session_id: format!("{thread_id}-session"),

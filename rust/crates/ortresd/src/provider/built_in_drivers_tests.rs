@@ -8,7 +8,6 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::channel::mpsc;
-use ortres_provider::provider_acp::server_adapter::make_acp_adapter_v2::AcpAdapterV2;
 use ortres_provider::provider_acp_registry::server_acp_registry_support::AcpRegistryError;
 use ortres_provider::provider_acp_registry::server_acp_registry_support::paths::AcpRegistryInspection;
 use ortres_provider::provider_acp_registry::server_acp_registry_support::with_cline_thinking::ResolvedAcpRegistryAgent;
@@ -256,7 +255,8 @@ async fn hands_on_the_members_the_registry_does_not_read() {
         members.continuation_identity.continuation_key,
         "noname:instance:lab"
     );
-    assert!(members.orchestration_adapter.is::<AcpAdapterV2>());
+    let adapter = members.provider_adapter().unwrap();
+    assert_eq!((adapter.driver(), adapter.instance_id()), ("noname", "lab"));
     assert!(members.consume_reset_credit.is_none());
     assert!(matches!((members.refresh_usage)().await, Some(Ok(()))));
 }

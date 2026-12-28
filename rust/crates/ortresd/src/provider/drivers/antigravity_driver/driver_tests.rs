@@ -21,7 +21,7 @@ use ortres_provider::provider_acp::server_adapter::acp_session::{
 };
 use ortres_provider::provider_acp::server_adapter::acp_session_runtime_options::AcpSessionRuntimeLayer;
 use ortres_provider::provider_acp::server_adapter::make_acp_adapter_v2::{
-    AcpAdapterV2, AcpAdapterV2Services,
+    AcpAdapterV2Services,
 };
 use ortres_provider::provider_acp::server_adapter::node_status::AcpDeferred;
 use ortres_provider::provider_acp::server_client_terminals::AcpClientTerminalsServices;
@@ -895,9 +895,8 @@ impl Harness {
         &self.fixture.agents
     }
 
-    fn adapter(&self) -> &AcpAdapterV2 {
-        let adapter = &self.made.instance.orchestration_adapter;
-        adapter.downcast_ref::<AcpAdapterV2>().unwrap()
+    fn adapter(&self) -> Arc<dyn ProviderAdapterV2> {
+        self.made.instance.provider_adapter().unwrap()
     }
 
     /// `openSession` and `ensureThread`.

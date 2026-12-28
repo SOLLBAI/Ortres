@@ -16,6 +16,7 @@ use super::settings::NoNameSettings;
 use crate::provider_acp::server_adapter::acp_driver_services::AcpDriverServices;
 use crate::provider_core::server_driver::{
     ProviderDriver, ProviderDriverCreateInput, ProviderDriverMetadata, ProviderInstance,
+    boxed_adapter,
 };
 use crate::provider_core::server_driver_snapshot::{
     DriverIdentity, DriverSnapshot, DriverSnapshotInput, DriverSnapshotServices,
@@ -94,7 +95,7 @@ pub async fn create_no_name_provider_instance(
         invalidate_caches: None,
         after_update: None,
         consume_reset_credit: None,
-        orchestration_adapter: Box::new(orchestration_adapter),
+        orchestration_adapter: boxed_adapter(orchestration_adapter),
         text_generation: Box::new(unsupported_text_generation(
             "NoName does not provide application text generation.",
         )),
@@ -130,7 +131,6 @@ mod tests {
 
     use super::super::status_test_support::{FakeNoName, probe_services};
     use super::*;
-    use crate::provider_acp::server_adapter::make_acp_adapter_v2::AcpAdapterV2;
     use crate::provider_core::server_driver_snapshot_test_support::{
         acp_services, create_input, recording_spawner, snapshot_services,
     };
@@ -165,7 +165,8 @@ mod tests {
         );
         let urls = urls.lock().unwrap().clone();
         assert!(!urls.is_empty() && urls.iter().all(|url| url == "http://10.0.0.5:9000"));
-        assert!(instance.orchestration_adapter.is::<AcpAdapterV2>());
+        let adapter = instance.provider_adapter().unwrap();
+        assert_eq!(adapter.driver(), instance.driver_kind);
     }
 
     #[tokio::test]

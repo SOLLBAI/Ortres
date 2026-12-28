@@ -24,7 +24,7 @@ use ortres_provider::provider_acp_registry::server_probe::acp_registry_probe_res
 use ortres_provider::provider_adapter_input::RuntimeMode;
 use ortres_provider::provider_core::server_driver::{
     ProviderDriver, ProviderDriverCreateInput, ProviderDriverMetadata, ProviderInstance,
-    default_provider_continuation_identity,
+    boxed_adapter, default_provider_continuation_identity,
 };
 use ortres_provider::provider_core::server_errors::ProviderDriverError;
 use ortres_provider::provider_core::server_instance_identity::{
@@ -1307,7 +1307,7 @@ pub async fn create_antigravity_provider_instance(
         invalidate_caches: None,
         after_update: None,
         consume_reset_credit: None,
-        orchestration_adapter: Box::new(orchestration_adapter),
+        orchestration_adapter: boxed_adapter(orchestration_adapter),
         text_generation: Box::new(text_generation),
         auth: Some(Box::new(auth.clone())),
         acp_session_management: None,

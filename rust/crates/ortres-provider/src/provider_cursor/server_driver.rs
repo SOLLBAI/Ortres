@@ -41,6 +41,7 @@ use crate::cursor_models::{CursorSdkModel, cursor_rate_model};
 use crate::provider_acp::server_adapter::acp_driver_services::provider_instance_variables;
 use crate::provider_core::server_driver::{
     ProviderDriver, ProviderDriverCreateInput, ProviderDriverMetadata, ProviderInstance,
+    boxed_adapter,
 };
 use crate::provider_core::server_driver_snapshot::{
     DriverIdentity, DriverSnapshot, DriverSnapshotInput, DriverSnapshotServices,
@@ -563,7 +564,7 @@ pub async fn create_cursor_provider_instance(
         invalidate_caches: None,
         after_update: None,
         consume_reset_credit: None,
-        orchestration_adapter: Box::new(orchestration_adapter),
+        orchestration_adapter: boxed_adapter(orchestration_adapter),
         text_generation: Box::new(text_generation),
         auth: Some(Box::new(auth.controller)),
         acp_session_management: None,
