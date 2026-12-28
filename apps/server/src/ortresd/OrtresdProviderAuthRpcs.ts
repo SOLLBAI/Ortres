@@ -29,6 +29,8 @@ export const ProviderAuthAsk = Schema.Union([
   /** The turns of `AcpRegistryRuntimeCoordinator`. */
   Schema.TaggedStruct("Foreground", Ask),
   Schema.TaggedStruct("Probe", Ask),
+  /** `Cursor.auth.login`: the address is answered first, then what it gave. */
+  Schema.TaggedStruct("CursorLogin", { ...Ask, apiKeyName: Schema.String }),
   Schema.TaggedStruct("Release", Ask),
 ]);
 export type ProviderAuthAsk = typeof ProviderAuthAsk.Type;
@@ -71,6 +73,19 @@ export class OrtresdProviderAuthRpcs extends RpcGroup.make(
       secretsDirectory: Schema.String,
       environmentId: Schema.String,
       defaultReturnUrl: Schema.String,
+    },
+    success: ProviderAuthAsk,
+    stream: true,
+  }),
+  /** The same for Cursor, whose saved sign-in ortresd alone writes meanwhile. */
+  Rpc.make("internal.providerAuth.registerCursor", {
+    payload: {
+      ...Registration,
+      instanceId: ProviderInstanceId,
+      displayName: Schema.String,
+      enabled: Schema.Boolean,
+      apiKeyConfigured: Schema.Boolean,
+      secretsDirectory: Schema.String,
     },
     success: ProviderAuthAsk,
     stream: true,

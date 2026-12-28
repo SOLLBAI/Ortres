@@ -62,7 +62,7 @@ type AskError = ProviderSetupError | AcpRegistrySupport.AcpRegistryError;
 
 /** What ortresd asks for a sign-in that runs an agent. */
 export interface AgentAsks {
-  readonly onChanged: (authenticated: boolean) => Effect.Effect<void>;
+  readonly onChanged: (authenticated: boolean) => Effect.Effect<void, AskError>;
   readonly inspect: Effect.Effect<unknown, AskError>;
   readonly resolve: Effect.Effect<unknown, AskError, Scope.Scope>;
   readonly foreground: (turn: Effect.Effect<never>) => Effect.Effect<void, AskError>;
@@ -111,13 +111,17 @@ export const keep = Effect.fn("OrtresdProviderAuthKeeper.keep")(function* <Auth,
     readonly instanceId: ProviderInstanceId;
     readonly credentialBinding: Binding;
     readonly register: (registrationId: string) => Stream.Stream<ProviderAuthAsk, E>;
-    readonly agents?: AgentAsks;
+    readonly agents?: Partial<AgentAsks>;
+    readonly cursorLogin?: (
+      apiKeyName: string,
+      answer: (value: unknown) => Effect.Effect<void>,
+    ) => Effect.Effect<void, AskError>;
     readonly inProcess: Effect.Effect<Auth, never, R>;
     readonly controllerOf: (auth: Auth) => ProviderAuthController;
   },
 ) {
   const { instanceId, credentialBinding, controllerOf } = options;
-  const agentAsks = options.agents ?? noAgents;
+  const agentAsks = { ...noAgents, ...options.agents };
   /** Who keeps the sign-in; nobody yet while ortresd is asked to. */
   const keeper = yield* SubscriptionRef.make<Link | InProcess<Auth> | undefined>(undefined);
   const lock = yield* Semaphore.make(1);
@@ -228,6 +232,12 @@ export const keep = Effect.fn("OrtresdProviderAuthKeeper.keep")(function* <Auth,
             agentAsks
               .probe(held(ask.id, true))
               .pipe(Effect.andThen(answer(ask.id, false)), Effect.asVoid),
+          );
+        case "CursorLogin":
+          return run(
+            ask,
+            false,
+            options.cursorLogin?.(ask.apiKeyName, (value) => answer(ask.id, value)) ?? noAgent,
           );
         case "Release":
           return Effect.gen(function* () {

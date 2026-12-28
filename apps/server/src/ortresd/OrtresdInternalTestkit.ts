@@ -138,6 +138,7 @@ export const tableDeferrals = {
   "internal.inference.admit": () => Stream.die(deferral),
   "internal.providerAuth.register": () => Stream.die(deferral),
   "internal.providerAuth.registerChatGpt": () => Stream.die(deferral),
+  "internal.providerAuth.registerCursor": () => Stream.die(deferral),
   "internal.providerAuth.chatGptProfile": () => Effect.die(deferral),
   "internal.providerAuth.chatGptAccess": () => Effect.die(deferral),
   "internal.providerAuth.answer": () => Effect.die(deferral),
