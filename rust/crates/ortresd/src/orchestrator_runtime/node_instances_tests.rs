@@ -149,6 +149,7 @@ struct Fixture {
     node: Arc<NodeCalls>,
     agents: Arc<Agents>,
     made_with: Arc<Mutex<Vec<Value>>>,
+    known: KnownInstances,
     instances: NodeInstances,
     registry: Arc<dyn ProviderAdapterRegistryV2>,
 }
@@ -166,14 +167,16 @@ fn fixture() -> Fixture {
             ready(Ok(agent)).boxed()
         }
     });
+    let known = KnownInstances::default();
     let makers = HashMap::from([("acpRegistry".to_owned(), make)]);
-    let instances = NodeInstances::new(Arc::clone(&node), makers);
+    let instances = NodeInstances::new(Arc::clone(&node), known.clone(), makers);
     let registry =
         from_provider_instance_registry(Arc::new(instances.clone()), Arc::new(|_, _| None));
     Fixture {
         node,
         agents,
         made_with,
+        known,
         instances,
         registry,
     }
@@ -182,7 +185,7 @@ fn fixture() -> Fixture {
 impl Fixture {
     fn send(&self, revision: u64, instances: &[Value]) {
         let sent = json!({ "revision": revision, "instances": instances, "unavailable": [] });
-        self.instances.receive(sent).unwrap();
+        self.known.receive(sent).unwrap();
     }
 
     async fn open(&self, instance_id: &str) -> Result<(), ProviderAdapterV2Error> {
