@@ -358,13 +358,22 @@ fn run_changes(gate: &Gate, payload: &Value) -> BoxStream<'static, Value> {
 
 /// The `internal.workflows.*` requests of Node.
 pub fn routes(router: Router, tables: &Arc<OwnedTables>, node: &Arc<NodeCalls>) -> Router {
+    routes_for(router, tables, node, &WORKFLOWS)
+}
+
+fn routes_for(
+    router: Router,
+    tables: &Arc<OwnedTables>,
+    node: &Arc<NodeCalls>,
+    host: &'static Host,
+) -> Router {
     let (tables, node) = (Arc::clone(tables), Arc::clone(node));
     let mut router = router.unary(&format!("{PREFIX}activate"), move |payload, _| {
         let (tables, node) = (Arc::clone(&tables), Arc::clone(&node));
         let activating: BoxFuture<'static, Result<Value, Failure>> = async move {
             let activation = Activation::read(&payload)
                 .ok_or_else(|| died("Invalid payload for internal.workflows.activate"))?;
-            let activated = WORKFLOWS.activate(&tables, node, activation).await;
+            let activated = host.activate(&tables, node, activation).await;
             activated.map(|()| Value::Null)
         }
         .boxed();
@@ -376,28 +385,251 @@ pub fn routes(router: Router, tables: &Arc<OwnedTables>, node: &Arc<NodeCalls>) 
         ("run", run_changes),
     ];
     for (method, pick) in streams {
-        router = router.stream(
-            &format!("{PREFIX}{method}"),
-            move |payload, _| match WORKFLOWS.get() {
+        router = router.stream(&format!("{PREFIX}{method}"), move |payload, _| {
+            match host.get() {
                 Some(hosted) => pick(&hosted.gate, &payload)
                     .map(|value| Ok(vec![value]))
                     .boxed(),
                 None => stream::once(future::ready(Err(not_active()))).boxed(),
-            },
-        );
+            }
+        });
     }
     METHODS.iter().fold(router, |router, method| {
         router.unary(&format!("{PREFIX}{method}"), move |payload, _| {
             async move {
                 // The first turn already asks for code to run, before anyone else may ask.
                 let hosted = if matches!(*method, "changed" | "journal" | "store" | "jobDone") {
-                    WORKFLOWS.hosted.get().cloned()
+                    host.hosted.get().cloned()
                 } else {
-                    WORKFLOWS.get()
+                    host.get()
                 };
                 answer(hosted.ok_or_else(not_active)?, method, payload).await
             }
             .boxed()
         })
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod tests {
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use futures::StreamExt;
+    use ortres_protocol::{Exit, FromServer, Session};
+    use pretty_assertions::assert_eq;
+    use tokio::sync::OnceCell;
+
+    use super::*;
+    use crate::owned_tables::testing::{HEAD, tables_expecting};
+
+    const PREFIX: &str = "internal.workflows.";
+
+    struct FakeNode {
+        calls: Arc<NodeCalls>,
+        seen: Arc<Mutex<Vec<(String, Value)>>>,
+    }
+
+    fn fake_node(answer: impl Fn(&str, &Value) -> Option<Value> + Send + 'static) -> FakeNode {
+        let calls = Arc::new(NodeCalls::default());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut requests = calls.subscribe();
+        let (node, log) = (Arc::downgrade(&calls), seen.clone());
+        tokio::spawn(async move {
+            while let Some(Ok(batch)) = requests.next().await {
+                let Some(node) = node.upgrade() else { return };
+                for request in batch {
+                    let tag = request["tag"].as_str().unwrap().to_owned();
+                    let payload = request["payload"].clone();
+                    let answer = answer(&tag, &payload);
+                    log.lock().unwrap().push((tag, payload));
+                    let exit = answer.map_or_else(|| Exit::die("refused"), Exit::Success);
+                    node.answer(request["id"].as_u64().unwrap(), exit);
+                }
+            }
+        });
+        FakeNode { calls, seen }
+    }
+
+    fn host_routes(
+        tables: &Arc<OwnedTables>,
+        node: &Arc<NodeCalls>,
+    ) -> (Arc<Router>, &'static Host) {
+        let host = Box::leak(Box::new(Host {
+            hosted: OnceCell::const_new(),
+        }));
+        let router = Arc::new(routes_for(Router::new(), tables, node, host));
+        (router, host)
+    }
+
+    async fn call(router: &Arc<Router>, method: &str, payload: Value) -> Value {
+        let mut session = Session::new(Arc::clone(router), Vec::new());
+        session.handle_value(&json!({
+            "_tag": "Request",
+            "id": "1",
+            "tag": format!("{PREFIX}{method}"),
+            "payload": payload,
+            "headers": [],
+        }));
+        session.next().await.encode()["exit"].clone()
+    }
+
+    async fn stream_first(router: &Arc<Router>, method: &str, payload: Value) -> Value {
+        let mut session = Session::new(Arc::clone(router), Vec::new());
+        session.handle_value(&json!({
+            "_tag": "Request",
+            "id": "1",
+            "tag": format!("{PREFIX}{method}"),
+            "payload": payload,
+            "headers": [],
+        }));
+        let message = tokio::time::timeout(Duration::from_secs(5), session.next())
+            .await
+            .expect("stream value in time");
+        match message {
+            FromServer::Chunk { values, .. } => values[0].clone(),
+            other => panic!("not a chunk: {:?}", other.encode()),
+        }
+    }
+
+    fn success(exit: &Value) -> &Value {
+        assert_eq!(exit["_tag"], "Success", "{exit}");
+        &exit["value"]
+    }
+
+    fn refused(exit: &Value) -> &Value {
+        assert_ne!(exit["_tag"], "Success", "{exit}");
+        exit
+    }
+
+    #[tokio::test]
+    async fn internal_routes_guard_and_answer_against_a_fake_node() {
+        let tables = tables_expecting(HEAD);
+        let target = tempfile::tempdir().unwrap();
+        let node = fake_node(|tag, payload| match tag {
+            "workflowBuild" => Some(json!({})),
+            "workflowLoad" => Some(json!({ "definitions": [] })),
+            "workflowCall" => Some(json!({ "value": {
+                "arg": payload["args"].clone(),
+                "method": payload["method"],
+            } })),
+            "workflowClose" => Some(json!({})),
+            _ => None,
+        });
+        let (router, host) = host_routes(&tables.owned, &node.calls);
+
+        // Nothing answers before activation, and a malformed activation is refused.
+        let inactive = call(&router, "definitions", json!({})).await;
+        refused(&inactive);
+        let inactive_stream = stream_exit(&router, "watch", json!({})).await;
+        refused(&inactive_stream);
+        let bad_activation = call(&router, "activate", json!({ "target": target.path() })).await;
+        refused(&bad_activation);
+        let invalid = call(&router, "turn", json!({})).await;
+        refused(&invalid);
+
+        let activated = call(
+            &router,
+            "activate",
+            json!({
+                "target": target.path(),
+                "enabled": false,
+                "threadsOwner": "node",
+            }),
+        )
+        .await;
+        assert_eq!(success(&activated), &Value::Null);
+        assert!(host.get().is_some());
+
+        // Turning on builds Node's engine; the fake Node answers workflowBuild.
+        let turned = call(&router, "turn", json!({ "enabled": true })).await;
+        assert_eq!(success(&turned), &Value::Null);
+        let definitions = call(&router, "definitions", json!({})).await;
+        success(&definitions);
+
+        let called = call(
+            &router,
+            "call",
+            json!({ "method": "get", "args": { "runId": "run-1" } }),
+        )
+        .await;
+        assert_eq!(
+            success(&called),
+            &json!({ "value": {
+                "arg": { "runId": "run-1" },
+                "method": "get",
+            } })
+        );
+
+        let saved = call(
+            &router,
+            "saveDefinition",
+            json!({
+                "name": "greet.ts",
+                "source": "T3.workflow('greet', {}, () => Effect.succeed('hi'));",
+            }),
+        )
+        .await;
+        success(&saved);
+        assert!(target.path().join("greet.ts").exists());
+        let removed = call(&router, "deleteDefinition", json!({ "name": "greet.ts" })).await;
+        success(&removed);
+        assert!(!target.path().join("greet.ts").exists());
+
+        let journal = call(
+            &router,
+            "journal",
+            json!({ "pass": "unknown-pass", "method": "activity", "args": { "name": "a" } }),
+        )
+        .await;
+        assert_eq!(success(&journal), &json!({ "suspended": true }));
+        let store = call(
+            &router,
+            "store",
+            json!({ "method": "runStarted", "args": {} }),
+        )
+        .await;
+        refused(&store);
+        let done = call(&router, "jobDone", json!({ "id": "job-1", "answer": {} })).await;
+        assert_eq!(success(&done), &Value::Null);
+        let changed = call(&router, "changed", json!({ "runIds": ["run-1"] })).await;
+        assert_eq!(success(&changed), &Value::Null);
+
+        // Streams now open with their first value.
+        let watched = stream_first(&router, "watch", json!({})).await;
+        assert!(watched.is_object(), "{watched}");
+        let counts = stream_first(&router, "counts", json!({})).await;
+        assert!(counts.is_object(), "{counts}");
+
+        // Only the methods the fake Node knows; the build call was logged.
+        let seen = node.seen.lock().unwrap().clone();
+        assert!(
+            seen.iter().any(|(tag, _)| tag == "workflowBuild"),
+            "{seen:?}"
+        );
+        assert!(seen.iter().any(|(tag, payload)| {
+            tag == "workflowCall"
+                && payload["method"] == "get"
+                && payload["args"]["runId"] == "run-1"
+        }));
+    }
+
+    async fn stream_exit(router: &Arc<Router>, method: &str, payload: Value) -> Value {
+        let mut session = Session::new(Arc::clone(router), Vec::new());
+        session.handle_value(&json!({
+            "_tag": "Request",
+            "id": "1",
+            "tag": format!("{PREFIX}{method}"),
+            "payload": payload,
+            "headers": [],
+        }));
+        match tokio::time::timeout(Duration::from_secs(5), session.next())
+            .await
+            .expect("stream exit in time")
+        {
+            FromServer::Exit { exit, .. } => exit.encode(),
+            other => panic!("not an exit: {:?}", other.encode()),
+        }
+    }
 }
