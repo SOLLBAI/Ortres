@@ -62,6 +62,96 @@ async fn closing_the_service_ends_a_preparation_and_takes_its_worktree_back() {
 }
 
 #[tokio::test]
+async fn a_launch_that_comes_after_the_close_stores_nothing_and_its_retry_runs_once() {
+    let harness = Harness::new().await;
+    harness.world.ends(harness.launches.close()).await;
+    let refused = harness.launch(worktree_launch(None)).await;
+    let ThreadLaunchFailure::Launch(refused) = refused.unwrap_err() else {
+        panic!("expected ThreadLaunchError");
+    };
+    assert_eq!(refused.cause.to_string(), "The launch was interrupted.");
+    let listed = harness.threads.list_project_threads(Some(PROJECT), false);
+    assert!(listed.await.unwrap().is_empty());
+
+    let harness = harness.restarted(Options::default());
+    let launched = harness.launch(worktree_launch(None)).await.unwrap();
+    assert!(!launched.resumed);
+    harness.settled().await;
+    harness.run(THREAD).await;
+}
+
+#[tokio::test]
+async fn a_launch_that_the_close_ended_is_replayed_and_goes_on_when_it_is_retried() {
+    let harness = launched_into_setup(FakeGit::default(), None).await;
+    harness.world.ends(harness.launches.close()).await;
+    let ended = harness.run(THREAD).await;
+    assert_eq!(ended["status"], json!("failed"));
+
+    let harness = harness.restarted(Options::default());
+    let replayed = harness.launch(worktree_launch(None)).await.unwrap();
+    assert!(replayed.resumed);
+    harness.settled().await;
+    // `run` fails when there is a second one.
+    assert_eq!(harness.run(THREAD).await, ended);
+    assert!(harness.calls.setups.lock().unwrap().is_empty());
+
+    let retry = harness.preparation("command:retry", THREAD, &ended);
+    let retried = harness.launches.retry_preparation(retry);
+    harness.world.ends(retried).await.unwrap();
+    harness.settled().await;
+    let run = harness.run(THREAD).await;
+    assert_eq!(run["id"], ended["id"]);
+    assert!(
+        !["failed", "preparing"].contains(&text(&run, "status").unwrap()),
+        "{run}"
+    );
+    assert_eq!(harness.calls.setups.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_launch_whose_caller_went_away_goes_on_and_is_not_repeated() {
+    let (claiming, allow) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let harness = Harness::with(Options {
+        dispatch: Some(Box::new({
+            let (claiming, allow) = (Arc::clone(&claiming), Arc::clone(&allow));
+            move |command, threads| {
+                let (claiming, allow) = (Arc::clone(&claiming), Arc::clone(&allow));
+                Box::pin(async move {
+                    if command["type"] == "thread.create" {
+                        claiming.notify_one();
+                        allow.notified().await;
+                    }
+                    threads.dispatch(&command).await
+                })
+            }
+        })),
+        ..Options::default()
+    })
+    .await;
+    {
+        let mut launch = Box::pin(harness.launches.launch(worktree_launch(None)));
+        let claimed = async {
+            tokio::select! {
+                _ = &mut launch => panic!("the launch did not wait"),
+                () = claiming.notified() => {}
+            }
+        };
+        harness.world.ends(claimed).await;
+    }
+    allow.notify_one();
+    harness.settled().await;
+    let first = harness.run(THREAD).await;
+    assert_eq!(harness.calls.setups.lock().unwrap().len(), 1);
+
+    allow.notify_one();
+    let retried = harness.launch(worktree_launch(None)).await.unwrap();
+    assert!(retried.resumed);
+    harness.settled().await;
+    assert_eq!(harness.run(THREAD).await["id"], first["id"]);
+    assert_eq!(harness.calls.setups.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn a_cancel_during_the_rename_deletes_the_branch_under_its_new_name() {
     let (renaming, allow_rename) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let git = FakeGit {

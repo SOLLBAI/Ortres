@@ -1,8 +1,8 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "node:crypto";
-import { test } from "node:test";
+import * as NodeTest from "node:test";
 
-import { entityOf, evenOut, histories, withDefaults } from "./thread-tables.mjs";
+import { entityOf, evenOut, evenSessionStops, histories, withDefaults } from "./thread-tables.mjs";
 
 const id = () => NodeCrypto.randomUUID();
 const event = (type, payload) => ({ type, payload });
@@ -39,40 +39,65 @@ const reference = () => leftBy({ time: "2026-01-01T00:00:00.000Z" });
 const other = (change) => leftBy({ time: "2027-02-02T10:20:30Z", swap: true, change });
 const differs = (change) => NodeAssert.notDeepEqual(other(change), reference());
 
-test("two runs that did the same are equal", () => {
+NodeTest.test("two runs that did the same are equal", () => {
   NodeAssert.deepEqual(other(), reference());
 });
 
-test("the pieces of a streamed text and the order of independent events do not count", () => {
-  const change = ({ rows, events: [running, first, , done, completed] }) => ({
-    rows,
-    events: [first, running, completed, done],
-  });
-  NodeAssert.deepEqual(other(change), reference());
-});
+NodeTest.test(
+  "the pieces of a streamed text and the order of independent events do not count",
+  () => {
+    const change = ({ rows, events: [running, first, , done, completed] }) => ({
+      rows,
+      events: [first, running, completed, done],
+    });
+    NodeAssert.deepEqual(other(change), reference());
+  },
+);
 
-test("a row that names the wrong record differs", () => {
+NodeTest.test(
+  "which command of a stopping server ends a session does not count, what else it did does",
+  () => {
+    const left = (session, more = []) =>
+      evenSessionStops([
+        ...[["provider-session.updated", session], ...more].map(([type, of]) => {
+          const command = `command:runtime-reconcile:shutdown:${of}:now`;
+          const value = { type, command_id: command, correlation_id: command };
+          return { kind: "orchestration_events", value };
+        }),
+        ...[...new Set(["a", ...more.map(([, of]) => of)])].map((of) => ({
+          kind: "orchestration_command_receipts",
+          value: { command_id: `command:runtime-reconcile:shutdown:${of}:now` },
+        })),
+      ]);
+    const run = [["run.updated", "a"]];
+    NodeAssert.deepEqual(left("a", run), left("sessions", run));
+    NodeAssert.equal(left("a", run).length, 3);
+    NodeAssert.equal(left("a").length, 1);
+  },
+);
+
+NodeTest.test("a row that names the wrong record differs", () => {
   differs(({ rows: [a, b, run, last], events }) => ({
     rows: [a, b, run, { ...last, value: { ...last.value, on: run.value.on } }],
     events,
   }));
 });
 
-test("a row that is missing or stored twice differs", () => {
+NodeTest.test("a row that is missing or stored twice differs", () => {
   differs(({ rows, events }) => ({ rows: rows.slice(1), events }));
   differs(({ rows, events }) => ({ rows: [...rows, rows[2]], events }));
 });
 
-test("events of one record in another order, or one of them lost, differ", () => {
+NodeTest.test("events of one record in another order, or one of them lost, differ", () => {
   differs(({ rows, events }) => ({ rows, events: events.toReversed() }));
   differs(({ rows, events }) => ({ rows, events: events.slice(1) }));
 });
 
-test("an event that is stored twice differs, though only a time changed", () => {
+NodeTest.test("an event that is stored twice differs, though only a time changed", () => {
   differs(({ rows, events }) => ({ rows, events: [...events, events.at(-1)] }));
 });
 
-test("the defaults of the contract count as stored, other values do not", () => {
+NodeTest.test("the defaults of the contract count as stored, other values do not", () => {
   const type = "provider-thread.updated";
   const stored = {
     pendingBackgroundTasks: [],
@@ -85,7 +110,7 @@ test("the defaults of the contract count as stored, other values do not", () => 
   NodeAssert.deepEqual(withDefaults("run.updated", { id: "a" }), { id: "a" });
 });
 
-test("another final text differs", () => {
+NodeTest.test("another final text differs", () => {
   differs(({ rows, events: [a, b, c, done, e] }) => ({
     rows,
     events: [a, b, c, event(done.type, { ...done.payload, text: "Hello" }), e],

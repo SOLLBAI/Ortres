@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! The Git of a thread launch (`GitWorkflowService`), over the server's own.
 
 use std::sync::{Arc, OnceLock};
