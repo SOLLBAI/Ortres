@@ -225,6 +225,33 @@ pub trait WorkflowInstance: Send + Sync {
     /// `DurableClock.sleep` with `inMemoryThreshold: 0`. When it wakes is stored the first time, so
     /// a restart does not start the sleep over.
     fn clock_sleep(&self, name: &str, duration: Duration) -> BoxFuture<'static, ()>;
+
+    // A body in another process decides itself when nothing in it can go on, so it is told that
+    // something has not come, and then says that it stopped.
+
+    /// [`Self::activity`], and nothing once it failed.
+    fn activity_result(
+        &self,
+        name: &str,
+        execute: BoxFuture<'static, Result<Value, Cause>>,
+    ) -> BoxFuture<'static, Option<Value>> {
+        self.activity(name, execute).map(Some).boxed()
+    }
+
+    /// [`Self::deferred_await`]'s value, if it has come.
+    fn deferred_result(&self, deferred: &str) -> BoxFuture<'static, Option<Value>> {
+        self.deferred_await(deferred).map(Some).boxed()
+    }
+
+    /// Whether [`Self::clock_sleep`] is over.
+    fn clock_result(&self, name: &str, duration: Duration) -> BoxFuture<'static, bool> {
+        self.clock_sleep(name, duration).map(|()| true).boxed()
+    }
+
+    /// Ends the pass until there is something new.
+    fn suspend(&self) -> BoxFuture<'static, ()> {
+        std::future::pending().boxed()
+    }
 }
 
 /// What the primitives need from the run they are called in.

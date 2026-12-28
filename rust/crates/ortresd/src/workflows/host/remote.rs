@@ -11,7 +11,7 @@ use ortres_forge::node_calls::NodeCalls;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::bodies::Bodies;
+use super::bodies::{Bodies, ask_until};
 use crate::workflows::step_services::InStep;
 use crate::workflows::triggers::{OpenedTrigger, ScheduleTrigger};
 use crate::workflows::workflow::Cause;
@@ -217,8 +217,8 @@ impl WorkflowDefinitionsLoader<RemoteDefinition> for RemoteLoader {
                 stack: stack.to_owned(),
             };
             let payload = json!({ "module": module, "load": load });
-            let mut answer = (node.call("workflowLoad", payload, LOAD).await)
-                .map_err(|_| failed("The server did not answer while it loaded the file.", ""))?;
+            let mut answer = (ask_until(&node, "workflowLoad", payload, LOAD).await)
+                .ok_or_else(|| failed("The server did not answer while it loaded the file.", ""))?;
             if let Some(error) = answer.get("error") {
                 let text = |key: &str| error[key].as_str().unwrap_or_default();
                 return Err(failed(text("cause"), text("stack")));

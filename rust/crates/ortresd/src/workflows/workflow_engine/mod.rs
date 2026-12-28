@@ -42,7 +42,7 @@ use crate::workflows::workflow::{Cause, text};
 use crate::workflows::workflow_agents::WorkflowAgents;
 use crate::workflows::workflow_forge::{WorkflowForge, unavailable};
 use crate::workflows::workflow_runtime::{Definition, Engine, RunningEngine};
-use crate::workflows::workflow_store::{self, RunRow, WorkflowStore};
+use crate::workflows::workflow_store::{self, RunRow};
 use crate::workflows::workflows::{
     RunParent, StartOptions, StartResult, WorkflowError, WorkflowHookBusyError, WorkflowInputError,
     WorkflowNotRegisteredError, WorkflowRunNotFoundError, WorkflowsService,

@@ -66,7 +66,8 @@ pub fn routes(mut router: Router, scopes: &Arc<Vec<String>>) -> Router {
             let scopes = Arc::clone(&scopes);
             async move {
                 require_scope(&scopes, scope)?;
-                let answered = hosted()?.run(async move |gate| match tag {
+                let hosted = hosted()?;
+                let answered = hosted.run(async move |gate| match tag {
                     "workflows.answer" => workflows_answer::answer(&payload, &gate).await,
                     "workflows.cancel" => workflows_cancel::answer(&payload, &gate).await,
                     "workflows.deleteDefinition" => {

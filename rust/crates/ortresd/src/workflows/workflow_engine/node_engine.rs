@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::reader::Reader;
 use super::{Registered, lock};
 use crate::pull_request::pull_request_service::pull_request_merge_event::Sleep;
+use crate::workflows::host::bodies::ask_until;
 use crate::workflows::host::remote::RemoteDefinition;
 use crate::workflows::host::wire;
 use crate::workflows::step_services::{KeyValues, layer_key_values};
@@ -26,6 +27,7 @@ use crate::workflows::workflows::{
 
 /// A cancel waits for steps under way, and nobody but the user gives up on it.
 const CALL: Duration = Duration::from_secs(60 * 60);
+const BUILD: Duration = Duration::from_secs(5 * 60);
 const UNCONFIRMED: &str = "The server did not confirm the change to the workflow run. Look at the run before trying again.";
 
 /// Where Node tells of the runs it changed.
@@ -78,8 +80,9 @@ impl Engine<RemoteDefinition> for NodeEngine {
         let reader = Arc::new(Reader::new(registered, store, Arc::clone(&self.sleep)));
         let node = Arc::clone(&self.node);
         async move {
-            let built = node.call("workflowBuild", json!({ "definitions": ids }), CALL);
-            let built = built.await.map_err(|error| format!("{error:?}"))?;
+            let payload = json!({ "definitions": ids });
+            let built = ask_until(&node, "workflowBuild", payload, BUILD).await;
+            let built = built.ok_or("The server did not answer.")?;
             if let Some(error) = built["error"].as_str() {
                 return Err(error.to_owned());
             }

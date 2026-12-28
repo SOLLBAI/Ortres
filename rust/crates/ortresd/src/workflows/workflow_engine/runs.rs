@@ -3,7 +3,7 @@
 //!
 //! A run has one driver at most. A run with something failed does nothing more until it is resumed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -30,7 +30,11 @@ type Ending = Option<Result<Value, ()>>;
 struct Memory {
     entries: Entries,
     running: HashMap<String, watch::Receiver<Ending>>,
-    clocks: std::collections::HashSet<String>,
+    clocks: HashSet<String>,
+    /// What the body of the pass under way was told has not come, by its kind and name. The pass
+    /// starts over once it does: a step beside the wait may take hours.
+    awaited: HashSet<(&'static str, String)>,
+    pass: Option<Arc<Notify>>,
 }
 
 impl Memory {
@@ -41,6 +45,14 @@ impl Memory {
     fn put(&mut self, kind: &str, name: &str, value: Value) {
         let at = (kind.to_owned(), name.to_owned());
         self.entries.entry(at).or_insert(value);
+    }
+
+    fn came(&self, kind: &'static str, name: &str) {
+        if let Some(pass) = &self.pass
+            && self.awaited.contains(&(kind, name.to_owned()))
+        {
+            pass.notify_one();
+        }
     }
 
     fn failure(&self) -> Option<String> {
@@ -174,6 +186,11 @@ async fn pass(core: &Arc<Core>, run_id: &str) -> bool {
         return false;
     };
     let suspended = Arc::new(Notify::new());
+    {
+        let mut memory = lock(&memory);
+        memory.awaited.clear();
+        memory.pass = Some(Arc::clone(&suspended));
+    }
     let instance = Arc::new(Instance {
         core: Arc::clone(core),
         tag: tag.to_owned(),
@@ -296,6 +313,7 @@ pub(super) async fn succeed(core: &Arc<Core>, token: &str, value: Value) -> rusq
     };
     let memory = memory_of(core, &run_id).await?;
     keep(core, &memory, &run_id, DEFERRED, &deferred, value).await?;
+    lock(&memory).came(DEFERRED, &deferred);
     kick(core, &run_id);
     Ok(())
 }
@@ -351,69 +369,9 @@ async fn run_activity(
     kick(&core, &run_id);
 }
 
-impl WorkflowInstance for Instance {
-    fn activity(
-        &self,
-        name: &str,
-        execute: BoxFuture<'static, Result<Value, Cause>>,
-    ) -> BoxFuture<'static, Value> {
-        let mut ended = {
-            let mut memory = lock(&self.memory);
-            if let Some(stored) = memory.get(ACTIVITY, name) {
-                return std::future::ready(stored.clone()).boxed();
-            }
-            if memory.get(FAILED, name).is_some() {
-                return suspend(&self.suspended);
-            }
-            match memory.running.get(name) {
-                Some(ended) => ended.clone(),
-                None => {
-                    let (ending, ended) = watch::channel(None);
-                    memory.running.insert(name.to_owned(), ended.clone());
-                    // In a closed scope it never starts, and whoever waits is being ended too.
-                    self.core.activities.fork(run_activity(
-                        Arc::clone(&self.core),
-                        Arc::clone(&self.memory),
-                        self.run_id.clone(),
-                        name.to_owned(),
-                        execute,
-                        ending,
-                    ));
-                    ended
-                }
-            }
-        };
-        let suspended = Arc::clone(&self.suspended);
-        async move {
-            // Copied out: the channel's guard must not be held across the suspension.
-            let done = (ended.wait_for(Option::is_some).await)
-                .ok()
-                .and_then(|done| done.clone());
-            match done {
-                Some(Ok(value)) => value,
-                _ => suspend(&suspended).await,
-            }
-        }
-        .boxed()
-    }
-
-    fn deferred_token(&self, deferred: &str) -> String {
-        token_of(&self.tag, &self.run_id, deferred)
-    }
-
-    fn deferred_await(&self, deferred: &str) -> BoxFuture<'static, Value> {
-        match lock(&self.memory).get(DEFERRED, deferred) {
-            Some(value) => std::future::ready(value.clone()).boxed(),
-            None => suspend(&self.suspended),
-        }
-    }
-
-    fn deferred_succeed(&self, token: &str, value: Value) -> BoxFuture<'static, Result<(), Cause>> {
-        let (core, token) = (Arc::clone(&self.core), token.to_owned());
-        async move { Ok(succeed(&core, &token, value).await?) }.boxed()
-    }
-
-    fn clock_sleep(&self, name: &str, duration: Duration) -> BoxFuture<'static, ()> {
+impl Instance {
+    /// Keeps when the clock wakes the run and times it. Whether that is past.
+    fn arm(&self, name: &str, duration: Duration) -> bool {
         let now = (self.core.clock)();
         let length = i64::try_from(duration.as_millis()).unwrap_or(i64::MAX);
         let (wakes, unarmed) = {
@@ -425,8 +383,9 @@ impl WorkflowInstance for Instance {
         };
         // Written and timed apart from the body, which may be dropped before either is done.
         let (core, run_id, name) = (Arc::clone(&self.core), self.run_id.clone(), name.to_owned());
+        let memory = Arc::clone(&self.memory);
         let write = {
-            let (core, run_id) = (Arc::clone(&core), run_id.clone());
+            let (core, run_id, name) = (Arc::clone(&core), run_id.clone(), name.clone());
             async move {
                 let kept = core
                     .journal
@@ -450,10 +409,105 @@ impl WorkflowInstance for Instance {
                     }
                     (core.sleep)(Duration::from_millis(left).min(CLOCK_LOOK_AGAIN)).await;
                 }
+                lock(&memory).came(CLOCK, &name);
                 kick(&core, &run_id);
             });
         }
-        if now >= wakes {
+        now >= wakes
+    }
+}
+
+impl WorkflowInstance for Instance {
+    fn activity(
+        &self,
+        name: &str,
+        execute: BoxFuture<'static, Result<Value, Cause>>,
+    ) -> BoxFuture<'static, Value> {
+        let suspended = Arc::clone(&self.suspended);
+        let result = self.activity_result(name, execute);
+        async move {
+            match result.await {
+                Some(value) => value,
+                None => suspend(&suspended).await,
+            }
+        }
+        .boxed()
+    }
+
+    fn activity_result(
+        &self,
+        name: &str,
+        execute: BoxFuture<'static, Result<Value, Cause>>,
+    ) -> BoxFuture<'static, Option<Value>> {
+        let mut ended = {
+            let mut memory = lock(&self.memory);
+            if let Some(stored) = memory.get(ACTIVITY, name) {
+                return std::future::ready(Some(stored.clone())).boxed();
+            }
+            if memory.get(FAILED, name).is_some() {
+                return std::future::ready(None).boxed();
+            }
+            match memory.running.get(name) {
+                Some(ended) => ended.clone(),
+                None => {
+                    let (ending, ended) = watch::channel(None);
+                    memory.running.insert(name.to_owned(), ended.clone());
+                    // In a closed scope it never starts, and whoever waits is being ended too.
+                    self.core.activities.fork(run_activity(
+                        Arc::clone(&self.core),
+                        Arc::clone(&self.memory),
+                        self.run_id.clone(),
+                        name.to_owned(),
+                        execute,
+                        ending,
+                    ));
+                    ended
+                }
+            }
+        };
+        async move {
+            let done = ended.wait_for(Option::is_some).await.ok()?;
+            done.clone()?.ok()
+        }
+        .boxed()
+    }
+
+    fn deferred_result(&self, deferred: &str) -> BoxFuture<'static, Option<Value>> {
+        let mut memory = lock(&self.memory);
+        let value = memory.get(DEFERRED, deferred).cloned();
+        if value.is_none() {
+            memory.awaited.insert((DEFERRED, deferred.to_owned()));
+        }
+        std::future::ready(value).boxed()
+    }
+
+    fn clock_result(&self, name: &str, duration: Duration) -> BoxFuture<'static, bool> {
+        lock(&self.memory).awaited.insert((CLOCK, name.to_owned()));
+        std::future::ready(self.arm(name, duration)).boxed()
+    }
+
+    fn suspend(&self) -> BoxFuture<'static, ()> {
+        suspend(&self.suspended)
+    }
+
+    fn deferred_token(&self, deferred: &str) -> String {
+        token_of(&self.tag, &self.run_id, deferred)
+    }
+
+    fn deferred_await(&self, deferred: &str) -> BoxFuture<'static, Value> {
+        match lock(&self.memory).get(DEFERRED, deferred) {
+            Some(value) => std::future::ready(value.clone()).boxed(),
+            None => suspend(&self.suspended),
+        }
+    }
+
+    fn deferred_succeed(&self, token: &str, value: Value) -> BoxFuture<'static, Result<(), Cause>> {
+        let (core, token) = (Arc::clone(&self.core), token.to_owned());
+        async move { Ok(succeed(&core, &token, value).await?) }.boxed()
+    }
+
+    fn clock_sleep(&self, name: &str, duration: Duration) -> BoxFuture<'static, ()> {
+        if self.arm(name, duration) {
             return std::future::ready(()).boxed();
         }
         suspend(&self.suspended)

@@ -77,8 +77,10 @@ async fn store(
         }
         "runEnded" => {
             let (status, detail) = (string("status")?, string("detail"));
-            let ended = store.run_ended(&run_id, &status, detail.as_deref(), &value());
-            Some(ended.await.map(|ended| json!(ended)))
+            let ended = store
+                .run_ended(&run_id, &status, detail.as_deref(), &value())
+                .await;
+            Some(ended.map(|ended| json!(ended)))
         }
         "runTitle" => done(store.run_title(&run_id, &string("title")?).await),
         "runTags" => {
@@ -86,25 +88,33 @@ async fn store(
             done(store.run_tags(&run_id, &tags).await)
         }
         "stepStarted" => {
-            let started = store.step_started(&run_id, &name()?, &string("kind")?);
-            Some(started.await.map(|attempts| json!(attempts)))
+            let started = store
+                .step_started(&run_id, &name()?, &string("kind")?)
+                .await;
+            Some(started.map(|attempts| json!(attempts)))
         }
         "stepEnded" => {
             let (status, detail) = (string("status")?, string("detail"));
-            let ended = store.step_ended(&run_id, &name()?, &status, detail.as_deref());
-            done(ended.await)
+            let ended = store
+                .step_ended(&run_id, &name()?, &status, detail.as_deref())
+                .await;
+            done(ended)
         }
         "stepResult" => {
             let said = string("said");
-            let kept = store.step_result(&run_id, &name()?, &value(), said.as_deref());
-            done(kept.await)
+            let kept = store
+                .step_result(&run_id, &name()?, &value(), said.as_deref())
+                .await;
+            done(kept)
         }
         "stepDetail" => done((store.step_detail(&run_id, &name()?, &string("detail")?)).await),
         "stepThread" => {
             let (thread, turn) = (string("threadId")?, string("turnId")?);
             let environment = string("environment");
-            let kept = store.step_thread(&run_id, &name()?, &thread, environment.as_deref(), &turn);
-            done(kept.await)
+            let kept = store
+                .step_thread(&run_id, &name()?, &thread, environment.as_deref(), &turn)
+                .await;
+            done(kept)
         }
         "waitOpened" => {
             let wait = WaitOpened {
@@ -148,8 +158,10 @@ async fn store(
         "mailDelete" => done(store.mail_delete(&string("signalId")?).await),
         "mailDeliver" => {
             let woke = args.get("woke")?;
-            let delivered = store.mail_deliver(&string("signalId")?, &run_id, &name()?, woke);
-            Some(delivered.await.map(|outcome| {
+            let delivered = store
+                .mail_deliver(&string("signalId")?, &run_id, &name()?, woke)
+                .await;
+            Some(delivered.map(|outcome| {
                 json!(match outcome {
                     MailDeliverOutcome::Delivered => "delivered",
                     MailDeliverOutcome::Gone => "gone",

@@ -1,6 +1,7 @@
 //! Workflow code runs in Node; its runs are this process's. One pass over a body is a job there,
 //! which asks here for everything a run keeps: the journal by the pass, the rest by the engine.
-//! A pass that stops here to wait answers what its body still asks with `suspended`.
+//! Node says when nothing in a body can go on. What a pass that is over still asks is answered
+//! with `suspended`.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -29,6 +30,25 @@ const UNANSWERED: &str = "The server did not answer.";
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Asks for something that may be asked twice, again while Node cannot be reached.
+pub async fn ask_until(
+    node: &NodeCalls,
+    tag: &str,
+    payload: Value,
+    limit: Duration,
+) -> Option<Value> {
+    let asking = async {
+        loop {
+            match node.call(tag, payload.clone(), limit).await {
+                Ok(answer) => return answer,
+                Err(error) => tracing::debug!(?error, tag, "Asking Node again"),
+            }
+            tokio::time::sleep(ASK_AGAIN).await;
+        }
+    };
+    tokio::time::timeout(limit, asking).await.ok()
 }
 
 /// `{value}`, or `{error}` with its reason.
@@ -109,8 +129,8 @@ impl Bodies {
     }
 
     pub async fn ask(&self, tag: &str, payload: Value) -> Result<Value, String> {
-        let answer = self.node.call(tag, payload, ANSWER).await;
-        answered(answer.map_err(|_| UNANSWERED.to_owned())?)
+        let answer = ask_until(&self.node, tag, payload, ANSWER).await;
+        answered(answer.ok_or_else(|| UNANSWERED.to_owned())?)
     }
 
     /// Gives Node work without a time limit. Node takes an id once, so an unanswered request is
@@ -124,10 +144,17 @@ impl Bodies {
             id: id.clone(),
         };
         let request = json!({ "id": id, "kind": kind, "payload": payload });
-        while (self.node.call("workflowJob", request.clone(), ANSWER).await).is_err() {
-            tokio::time::sleep(ASK_AGAIN).await;
+        let give = async {
+            while (self.node.call("workflowJob", request.clone(), ANSWER).await).is_err() {
+                tokio::time::sleep(ASK_AGAIN).await;
+            }
+            std::future::pending::<()>().await;
+        };
+        tokio::select! {
+            biased;
+            answer = answer => answer.map_err(|_| UNANSWERED.to_owned()),
+            () = give => Err(UNANSWERED.to_owned()),
         }
-        answer.await.map_err(|_| UNANSWERED.to_owned())
     }
 
     pub async fn job(self: &Arc<Self>, kind: &str, payload: Value) -> Result<Value, String> {
@@ -155,7 +182,7 @@ impl Bodies {
                 let id = uuid::Uuid::new_v4().to_string();
                 let pass = Pass {
                     run_id: run_id.clone(),
-                    instance,
+                    instance: Arc::clone(&instance),
                     services,
                     ended: ends,
                 };
@@ -173,8 +200,8 @@ impl Bodies {
                 });
                 let ended = bodies.work("body", body).await.map_err(Cause::die)?;
                 if ended["suspended"] == true {
-                    // Only this side suspends a pass, and then it is dropped here.
-                    return std::future::pending().await;
+                    // The engine drops this pass, so it goes no further.
+                    instance.suspend().await;
                 }
                 let ended = answered(ended).map_err(Cause::die)?;
                 serde_json::from_value::<Outcome>(ended)
@@ -196,7 +223,7 @@ impl Bodies {
             return Some(suspended);
         };
         let mut ended = pass.ended.clone();
-        let kept: BoxFuture<'static, Value> = match method {
+        let kept: BoxFuture<'static, Option<Value>> = match method {
             "activity" => {
                 let name = text(args, "name")?;
                 let (bodies, run_id) = (Arc::clone(self), pass.run_id.clone());
@@ -213,14 +240,14 @@ impl Bodies {
                     };
                     done.map_err(Cause::die)
                 };
-                pass.instance.activity(&name, execute.boxed())
+                pass.instance.activity_result(&name, execute.boxed())
             }
-            "deferred" => pass.instance.deferred_await(&text(args, "name")?),
+            "deferred" => pass.instance.deferred_result(&text(args, "name")?),
             "clock" => {
                 let ms = args["ms"].as_f64()?;
                 let length = Duration::try_from_secs_f64(ms / 1000.0).unwrap_or(Duration::MAX);
-                let slept = pass.instance.clock_sleep(&text(args, "name")?, length);
-                slept.map(|()| Value::Null).boxed()
+                let slept = pass.instance.clock_result(&text(args, "name")?, length);
+                slept.map(|slept| slept.then_some(Value::Null)).boxed()
             }
             "succeed" => {
                 let value = args.get("value")?.clone();
@@ -234,8 +261,8 @@ impl Bodies {
         };
         Some(tokio::select! {
             biased;
-            value = kept => json!({ "value": value }),
-            _ = ended.wait_for(|ended| *ended) => suspended,
+            value = kept => value.map_or(suspended, |value| json!({ "value": value })),
+            _ = ended.wait_for(|ended| *ended) => json!({ "suspended": true }),
         })
     }
 }
