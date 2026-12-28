@@ -512,7 +512,7 @@ where
     Value::Object(root)
 }
 
-fn dedupe_snapshot_bodies(projection: &Value) -> Value {
+pub(crate) fn dedupe_snapshot_bodies(projection: &Value) -> Value {
     let source = SnapshotBodySource::new(projection);
     map_local_turn_items(projection, |item| dedupe_turn_item_bodies(item, &source))
 }

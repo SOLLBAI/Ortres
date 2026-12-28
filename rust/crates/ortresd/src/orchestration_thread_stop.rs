@@ -1,8 +1,5 @@
-#![allow(dead_code)]
-
 //! `orchestration.stopWorkflow` and `orchestration.forceStopThread` of `apps/server/src/ws.ts`.
-//! Both write orchestration events, so they can be answered here only once Node stops writing
-//! them.
+//! Both write orchestration events, so ortresd answers them only while it runs the threads.
 
 use futures::future::{BoxFuture, FutureExt};
 use ortres_orchestration::thread_management_service::{

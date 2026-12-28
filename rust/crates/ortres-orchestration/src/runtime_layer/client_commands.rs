@@ -1,0 +1,671 @@
+//! `orchestration.dispatchCommand` of `apps/server/src/ws.ts`, for the commands a client's payload
+//! shows whole. [`is_client_command`] is false for every other one, and Node answers those:
+//! - a command that needs what only Node has: files (attachments, a composer context, a guest's
+//!   message), a workspace to prepare, an agent profile, `prepared-run.*`;
+//! - a type that no client sends often, or a field this version does not know;
+//! - text that Node's schema would trim or refuse.
+
+use ortres_shared::js_text::js_trim;
+use ortres_store::payload_scalars::{format_iso_millis, iso_millis};
+use serde_json::{Map, Value, json};
+
+use super::OrchestrationRuntime;
+use crate::command_policy::{MessageInput, is_provider_sign_out_prompt};
+use crate::orchestrator::{OrchestratorError, user_facing_orchestrator_error_message};
+use crate::thread_management_service::errors::encoded;
+use crate::thread_management_service::{
+    ThreadManagementFailure, ThreadManagementProvenance, with_creation_provenance,
+};
+use crate::user_facing_errors::user_facing_dispatch_error_message;
+
+const MAX_SEARCH_QUERY: usize = 200;
+const MAX_SLUG: usize = 64;
+const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+
+/// The part of a contract schema that takes a value as it is, without a change by its decoder.
+#[derive(Clone, Copy)]
+enum Field {
+    /// `TrimmedNonEmptyString`, which ids, titles, branches and paths are.
+    Name,
+    Text,
+    SearchQuery,
+    Flag,
+    /// `Schema.DateTimeUtc`, in the form it is encoded in.
+    Time,
+    OneOf(&'static [&'static str]),
+    OrNull(&'static Field),
+    ModelSelection,
+    DispatchMode,
+    ForkSourcePoint,
+    PlanRef,
+    NoAttachments,
+    /// `Schema.Record(Schema.String, Schema.Unknown)`.
+    Record,
+}
+
+struct Known {
+    name: &'static str,
+    required: bool,
+    field: Field,
+}
+
+const fn required(name: &'static str, field: Field) -> Known {
+    Known {
+        name,
+        required: true,
+        field,
+    }
+}
+
+const fn optional(name: &'static str, field: Field) -> Known {
+    Known {
+        name,
+        required: false,
+        field,
+    }
+}
+
+const RUNTIME_MODES: Field = Field::OneOf(&[
+    "approval-required",
+    "auto-accept-edits",
+    "auto",
+    "full-access",
+]);
+const INTERACTION_MODES: Field = Field::OneOf(&["default", "plan"]);
+const NAME_OR_NULL: Field = Field::OrNull(&Field::Name);
+const THREAD: Known = required("threadId", Field::Name);
+const RUN: Known = required("runId", Field::Name);
+const REQUEST: Known = required("requestId", Field::Name);
+const ORDER_KEY: Known = required("orderKey", Field::Name);
+const CREATED_BY: Known = required("createdBy", Field::OneOf(&["user", "agent", "system"]));
+const CREATION_SOURCE: Known = required(
+    "creationSource",
+    Field::OneOf(&["web", "mobile", "mcp", "provider", "server"]),
+);
+
+/// The fields of a command besides `type` and `commandId`.
+fn known_fields(command_type: &str) -> Option<&'static [Known]> {
+    Some(match command_type {
+        "thread.stop" => {
+            const {
+                &[
+                    THREAD,
+                    optional("reason", Field::Text),
+                    optional("stopDelegatedTasks", Field::Flag),
+                ]
+            }
+        }
+        "thread.create" => {
+            const {
+                &[
+                    THREAD,
+                    CREATED_BY,
+                    CREATION_SOURCE,
+                    required("projectId", Field::Name),
+                    required("title", Field::Name),
+                    optional("titleRenamed", Field::Flag),
+                    required("modelSelection", Field::ModelSelection),
+                    required("runtimeMode", RUNTIME_MODES),
+                    required("interactionMode", INTERACTION_MODES),
+                    required("branch", NAME_OR_NULL),
+                    required("worktreePath", NAME_OR_NULL),
+                ]
+            }
+        }
+        "thread.archive" | "thread.unarchive" | "thread.unpin" | "thread.mark-unread"
+        | "queue.resume" => const { &[THREAD] },
+        "thread.delete" => {
+            const {
+                &[
+                    THREAD,
+                    optional("onlyIfUnused", Field::Flag),
+                    optional("deleteProviderHistory", Field::Flag),
+                ]
+            }
+        }
+        "thread.settle" => {
+            const {
+                &[
+                    THREAD,
+                    optional("expectedLatestRunId", Field::Name),
+                    optional("settledAt", Field::Time),
+                ]
+            }
+        }
+        "thread.unsettle" => {
+            const {
+                &[
+                    THREAD,
+                    required("reason", Field::OneOf(&["user"])),
+                    optional("restoreUnsettledAt", Field::OrNull(&Field::Text)),
+                ]
+            }
+        }
+        "thread.snooze" => const { &[THREAD, required("snoozedUntil", Field::Text)] },
+        "thread.unsnooze" => const { &[THREAD, required("reason", Field::OneOf(&["user"]))] },
+        "thread.auto-settle.set" => const { &[THREAD, required("enabled", Field::Flag)] },
+        "thread.pin" => const { &[THREAD, optional("orderKey", Field::Name)] },
+        "thread.pin.reorder" | "thread.active.reorder" => const { &[THREAD, ORDER_KEY] },
+        "thread.visit" => {
+            const {
+                &[
+                    THREAD,
+                    required("visitedAt", Field::Text),
+                    optional("opened", Field::Flag),
+                    optional("searchQuery", Field::SearchQuery),
+                ]
+            }
+        }
+        "thread.metadata.update" => {
+            const {
+                &[
+                    THREAD,
+                    optional("title", Field::Name),
+                    optional("regenerateTitle", Field::Flag),
+                    optional("branch", NAME_OR_NULL),
+                    optional("worktreePath", NAME_OR_NULL),
+                    optional("expectedWorktreePath", NAME_OR_NULL),
+                    optional("expectedBranch", NAME_OR_NULL),
+                    optional("expectedEmpty", Field::Flag),
+                ]
+            }
+        }
+        "thread.runtime-mode.set" => const { &[THREAD, required("runtimeMode", RUNTIME_MODES)] },
+        "thread.interaction-mode.set" => {
+            const { &[THREAD, required("interactionMode", INTERACTION_MODES)] }
+        }
+        "thread.model-selection.set" | "provider.switch" => {
+            const { &[THREAD, required("modelSelection", Field::ModelSelection)] }
+        }
+        "provider-session.detach" => {
+            const {
+                &[
+                    THREAD,
+                    required("providerSessionId", Field::Name),
+                    optional("reason", Field::Text),
+                ]
+            }
+        }
+        "message.dispatch" => {
+            const {
+                &[
+                    THREAD,
+                    CREATED_BY,
+                    CREATION_SOURCE,
+                    required("messageId", Field::Name),
+                    required("text", Field::Text),
+                    required("attachments", Field::NoAttachments),
+                    required("dispatchMode", Field::DispatchMode),
+                    optional("titleSeed", Field::Name),
+                    optional("modelSelection", Field::ModelSelection),
+                    optional("sourcePlanRef", Field::PlanRef),
+                    optional("freshContext", Field::Flag),
+                    optional("manualContinuationOfRunId", Field::Name),
+                    optional(
+                        "deliveryIntent",
+                        Field::OneOf(&["auto", "steer", "restart"]),
+                    ),
+                ]
+            }
+        }
+        "subagent.stop" => const { &[THREAD, RUN, required("subagentId", Field::Name)] },
+        "run.interrupt" => {
+            const {
+                &[
+                    THREAD,
+                    RUN,
+                    optional("reason", Field::Text),
+                    optional("holdQueue", Field::Flag),
+                ]
+            }
+        }
+        "queued-message.promote-to-steer" => {
+            const {
+                &[
+                    THREAD,
+                    required("queuedRunId", Field::Name),
+                    required("targetRunId", Field::Name),
+                ]
+            }
+        }
+        "queued-run.start" | "queued-run.cancel" => const { &[THREAD, RUN] },
+        "queued-run.reorder" => const { &[THREAD, RUN, required("beforeRunId", NAME_OR_NULL)] },
+        "queued-run.edit" => {
+            const {
+                &[
+                    THREAD,
+                    RUN,
+                    required("text", Field::Text),
+                    optional("modelSelection", Field::ModelSelection),
+                    optional("attachments", Field::NoAttachments),
+                ]
+            }
+        }
+        "runtime-request.respond" => {
+            const {
+                &[
+                    THREAD,
+                    REQUEST,
+                    optional(
+                        "decision",
+                        Field::OneOf(&[
+                            "accept",
+                            "acceptForSession",
+                            "acceptAlways",
+                            "decline",
+                            "cancel",
+                        ]),
+                    ),
+                    optional("feedback", Field::Text),
+                    optional("answers", Field::Record),
+                ]
+            }
+        }
+        "thread.user-input.dismiss" => const { &[THREAD, REQUEST] },
+        "checkpoint.rollback" => {
+            const {
+                &[
+                    THREAD,
+                    optional("restoreFiles", Field::Flag),
+                    required("scopeId", Field::Name),
+                    required("checkpointId", Field::Name),
+                ]
+            }
+        }
+        "thread.fork" => {
+            const {
+                &[
+                    CREATED_BY,
+                    CREATION_SOURCE,
+                    required("sourceThreadId", Field::Name),
+                    required("targetThreadId", Field::Name),
+                    required("sourcePoint", Field::ForkSourcePoint),
+                    optional("title", Field::Name),
+                    optional("sideChat", Field::Flag),
+                    optional("createdAt", Field::Time),
+                ]
+            }
+        }
+        _ => return None,
+    })
+}
+
+pub(super) fn is_name(value: &Value) -> bool {
+    let text = value.as_str();
+    text.is_some_and(|text| !text.is_empty() && js_trim(text) == text)
+}
+
+/// A slug, as provider instance ids are.
+fn is_instance_id(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        text.len() <= MAX_SLUG
+            && text.starts_with(|first: char| first.is_ascii_alphabetic())
+            && text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+    })
+}
+
+/// Whether `value` has exactly these fields.
+fn is_struct(value: &Value, fields: &[(&str, fn(&Value) -> bool)]) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.len() == fields.len()
+            && fields
+                .iter()
+                .all(|(name, holds)| object.get(*name).is_some_and(holds))
+    })
+}
+
+fn is_option(value: &Value) -> bool {
+    is_struct(
+        value,
+        &[
+            ("id", is_name),
+            ("value", |value| value.is_boolean() || is_name(value)),
+        ],
+    )
+}
+
+fn is_model_selection(value: &Value) -> bool {
+    let Some(selection) = value.as_object() else {
+        return false;
+    };
+    selection.iter().all(|(key, value)| match key.as_str() {
+        "instanceId" => is_instance_id(value),
+        "model" => is_name(value),
+        "options" => value
+            .as_array()
+            .is_some_and(|options| options.iter().all(is_option)),
+        _ => false,
+    }) && selection.contains_key("instanceId")
+        && selection.contains_key("model")
+}
+
+/// `{ type }`, with the one id that some types carry.
+fn is_tagged(value: &Value, types: &[(&str, Option<&str>)]) -> bool {
+    types.iter().any(|(name, id)| {
+        value["type"] == *name
+            && match id {
+                None => is_struct(value, &[("type", Value::is_string)]),
+                Some(id) => is_struct(value, &[("type", Value::is_string), (id, is_name)]),
+            }
+    })
+}
+
+impl Field {
+    fn takes(&self, value: &Value) -> bool {
+        match self {
+            Self::Name => is_name(value),
+            Self::Text => value.is_string(),
+            Self::SearchQuery => value
+                .as_str()
+                .is_some_and(|text| text.encode_utf16().count() <= MAX_SEARCH_QUERY),
+            Self::Flag => value.is_boolean(),
+            Self::Time => value.as_str().is_some_and(|text| {
+                iso_millis(text).map(format_iso_millis).as_deref() == Some(text)
+            }),
+            Self::OneOf(texts) => value.as_str().is_some_and(|text| texts.contains(&text)),
+            Self::OrNull(field) => value.is_null() || field.takes(value),
+            Self::ModelSelection => is_model_selection(value),
+            Self::DispatchMode => is_tagged(
+                value,
+                &[
+                    ("start_immediately", None),
+                    ("queue_after_active", None),
+                    ("steer_active", Some("targetRunId")),
+                    ("restart_active", Some("targetRunId")),
+                ],
+            ),
+            Self::ForkSourcePoint => is_tagged(
+                value,
+                &[
+                    ("latest_stable", None),
+                    ("run", Some("runId")),
+                    ("checkpoint", Some("checkpointId")),
+                ],
+            ),
+            Self::PlanRef => is_struct(value, &[("threadId", is_name), ("planId", is_name)]),
+            Self::NoAttachments => value.as_array().is_some_and(Vec::is_empty),
+            Self::Record => value.is_object(),
+        }
+    }
+}
+
+fn has_known_fields(command: &Map<String, Value>, known: &[Known]) -> bool {
+    let present = |known: &Known| match command.get(known.name) {
+        Some(value) => known.field.takes(value),
+        None => !known.required,
+    };
+    let is_known = |name: &String| {
+        matches!(name.as_str(), "type" | "commandId")
+            || known.iter().any(|known| known.name == name)
+    };
+    known.iter().all(present) && command.keys().all(is_known)
+}
+
+/// Whether [`OrchestrationRuntime::dispatch_client_command`] takes this payload.
+pub fn is_client_command(command: &Value) -> bool {
+    let Some(fields) = command.as_object() else {
+        return false;
+    };
+    let known = command["type"].as_str().and_then(known_fields);
+    known.is_some_and(|known| has_known_fields(fields, known))
+        && is_name(&command["commandId"])
+        // Which files such an edit keeps decides whether it signs out.
+        && !(command["type"] == "queued-run.edit"
+            && command.get("attachments").is_none()
+            && has_sign_out_text(command))
+}
+
+fn has_sign_out_text(command: &Value) -> bool {
+    is_provider_sign_out_prompt(&MessageInput {
+        text: command["text"].as_str().unwrap_or_default().to_owned(),
+        attachments: Vec::new(),
+    })
+}
+
+/// `sendsProviderSignOutPrompt` of `RpcAuthorization.ts`, for a command that
+/// [`is_client_command`] takes.
+pub fn sends_provider_sign_out_prompt(command: &Value) -> bool {
+    matches!(
+        command["type"].as_str(),
+        Some("message.dispatch" | "queued-run.edit")
+    ) && has_sign_out_text(command)
+}
+
+/// `Schema.Defect` of a `cause` that is one of the orchestrator's errors.
+pub(super) fn orchestrator_defect(error: &OrchestratorError) -> Value {
+    encoded(
+        json!({ "name": error.tag(), "message": error.to_string() }),
+        error.cause(),
+    )
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ClientCommandError {
+    /// `OrchestrationV2DispatchCommandError`, encoded.
+    Refused(Value),
+    /// What the effect died of.
+    Defect(String),
+}
+
+fn refused(command: &Value, failure: &ThreadManagementFailure) -> ClientCommandError {
+    let (cause, detail) = match failure {
+        _ if failure.is_defect() => return ClientCommandError::Defect(failure.to_string()),
+        ThreadManagementFailure::Defect(error) => {
+            return ClientCommandError::Defect(error.to_string());
+        }
+        ThreadManagementFailure::Orchestrator(error) => (
+            orchestrator_defect(error),
+            user_facing_orchestrator_error_message(error),
+        ),
+        ThreadManagementFailure::Management(error) => {
+            let cause = encoded(
+                json!({ "name": error.tag(), "message": error.to_string() }),
+                error.cause(),
+            );
+            let detail = user_facing_dispatch_error_message(&cause);
+            (cause, detail)
+        }
+    };
+    let message = detail.as_deref();
+    let message = message.unwrap_or("Failed to dispatch orchestration V2 command");
+    let mut error = json!({
+        "_tag": "OrchestrationV2DispatchCommandError",
+        "commandId": command["commandId"],
+        "commandType": command["type"],
+        "message": message,
+    });
+    if let Some(detail) = &detail {
+        error["detail"] = json!(detail);
+    }
+    error["cause"] = cause;
+    ClientCommandError::Refused(error)
+}
+
+impl OrchestrationRuntime {
+    /// Dispatches a command that [`is_client_command`] takes, and answers `{ sequence }`. The
+    /// caller checks the scopes, and lets it end once it has begun.
+    pub async fn dispatch_client_command(
+        &self,
+        command: Value,
+    ) -> Result<Value, ClientCommandError> {
+        let source = command["creationSource"].as_str().unwrap_or("web");
+        let provenance = ThreadManagementProvenance {
+            created_by: "user".to_owned(),
+            creation_source: source.to_owned(),
+        };
+        let command = with_creation_provenance(command, &provenance);
+        match self.threads.dispatch(&command).await {
+            Ok(result) => Ok(json!({ "sequence": result.sequence })),
+            Err(failure) => Err(refused(&command, &failure)),
+        }
+    }
+}
+
+/// `NonNegativeInt`.
+pub(super) fn is_sequence(value: &Value) -> bool {
+    value.as_u64().is_some_and(|it| it <= MAX_SAFE_INTEGER)
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::orchestrator::world::commands::{create, message, on};
+
+    #[test]
+    fn takes_what_the_clients_send() {
+        for command in [
+            create("a", json!({})),
+            create("a", json!({ "branch": "main", "worktreePath": "/work" })),
+            message("a", "1", json!({ "deliveryIntent": "auto" })),
+            message(
+                "a",
+                "1",
+                json!({ "modelSelection": {
+                    "instanceId": "codex",
+                    "model": "gpt-5.4",
+                    "options": [{ "id": "effort", "value": "high" }, { "id": "fast", "value": true }],
+                } }),
+            ),
+            message(
+                "a",
+                "1",
+                json!({ "dispatchMode": { "type": "steer_active", "targetRunId": "run" } }),
+            ),
+            on("a", "thread.archive", json!({})),
+            on(
+                "a",
+                "thread.settle",
+                json!({ "settledAt": "2026-05-01T00:00:00.000Z" }),
+            ),
+            on(
+                "a",
+                "thread.metadata.update",
+                json!({ "title": "New", "branch": null }),
+            ),
+            on(
+                "a",
+                "run.interrupt",
+                json!({ "runId": "run", "holdQueue": true }),
+            ),
+            on(
+                "a",
+                "runtime-request.respond",
+                json!({ "requestId": "request", "decision": "accept" }),
+            ),
+            on(
+                "a",
+                "queued-run.edit",
+                json!({ "runId": "run", "text": "/logout", "attachments": [] }),
+            ),
+        ] {
+            assert!(is_client_command(&command), "{command}");
+        }
+    }
+
+    #[test]
+    fn leaves_to_node_what_only_node_can_do() {
+        let file = json!([{ "type": "file", "id": "pending-1", "name": "a.txt",
+            "mimeType": "text/plain", "sizeBytes": 1 }]);
+        for command in [
+            message("a", "1", json!({ "attachments": file })),
+            message(
+                "a",
+                "1",
+                json!({ "context": { "version": 1, "records": [] } }),
+            ),
+            message("a", "1", json!({ "guestMessageId": "guest" })),
+            message(
+                "a",
+                "1",
+                json!({ "dispatchMode": { "type": "defer_start", "workspaceStrategy": { "type": "root" } } }),
+            ),
+            create("a", json!({ "agentProfileId": "reviewer" })),
+            on(
+                "a",
+                "thread.metadata.update",
+                json!({ "agentProfileId": "reviewer" }),
+            ),
+            on("a", "prepared-run.retry", json!({ "runId": "run" })),
+            on(
+                "a",
+                "runtime-request.respond",
+                json!({ "requestId": "request", "attachmentsByQuestionId": {} }),
+            ),
+            // Its files decide whether it signs out.
+            on(
+                "a",
+                "queued-run.edit",
+                json!({ "runId": "run", "text": " /Logout " }),
+            ),
+        ] {
+            assert!(!is_client_command(&command), "{command}");
+        }
+    }
+
+    #[test]
+    fn leaves_to_node_what_its_schema_refuses_or_changes() {
+        for command in [
+            json!(null),
+            json!({ "type": "thread.archive" }),
+            json!({ "type": "thread.archive", "commandId": "c" }),
+            on(" a", "thread.archive", json!({})),
+            on("", "thread.archive", json!({})),
+            on("a", "thread.archive", json!({ "extra": 1 })),
+            on("a", "thread.settle", json!({ "settledAt": "2026-05-01" })),
+            on("a", "thread.settle", json!({ "settledAt": null })),
+            on("a", "thread.unsnooze", json!({ "reason": "activity" })),
+            on(
+                "a",
+                "thread.runtime-mode.set",
+                json!({ "runtimeMode": "root" }),
+            ),
+            message(
+                "a",
+                "1",
+                json!({ "modelSelection": { "provider": "codex", "model": "m" } }),
+            ),
+            message(
+                "a",
+                "1",
+                json!({ "dispatchMode": { "type": "queue_after_active", "x": 1 } }),
+            ),
+        ] {
+            assert!(!is_client_command(&command), "{command}");
+        }
+    }
+
+    /// `OrchestrationV2InternalCommand` and the fields that only the server sets.
+    #[test]
+    fn never_takes_what_only_the_server_may_send() {
+        for command in [
+            on("a", "run.output.submit", json!({ "runId": "run" })),
+            on("a", "thread.guest-share.open", json!({})),
+            on("a", "thread.guest-message.submit", json!({})),
+            on("a", "link_request.record", json!({})),
+            create("a", json!({ "linkOrigin": {} })),
+            create("a", json!({ "initialMessage": {} })),
+            message("a", "1", json!({ "notification": {} })),
+        ] {
+            assert!(!is_client_command(&command), "{command}");
+        }
+    }
+
+    #[test]
+    fn knows_a_sign_out_prompt() {
+        let text = |text: &str| message("a", "1", json!({ "text": text }));
+        let edit = json!({ "runId": "run", "text": "/logout", "attachments": [] });
+        let commands = [
+            text(" /LOGOUT\n"),
+            on("a", "queued-run.edit", edit),
+            text("/logout now"),
+            on("a", "thread.stop", json!({ "reason": "/logout" })),
+        ];
+        let signs_out = commands.iter().map(sends_provider_sign_out_prompt);
+        assert_eq!(signs_out.collect::<Vec<_>>(), [true, true, false, false]);
+    }
+}
