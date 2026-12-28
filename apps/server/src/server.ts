@@ -1114,9 +1114,7 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
 ).pipe(
   Layer.provide(
-    OrtresdReviewGuides.layerReviewGuideService.pipe(
-      Layer.provide(PullRequestReviewGuides.layer),
-    ),
+    OrtresdReviewGuides.layerReviewGuideService.pipe(Layer.provide(PullRequestReviewGuides.layer)),
   ),
   // delegate_task to a linked environment, from /mcp and the follower above.
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),

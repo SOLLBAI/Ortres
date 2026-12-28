@@ -422,6 +422,14 @@ impl ReviewGuidesHost {
         }
     }
 
+    /// Waits until no run is left.
+    #[cfg(test)]
+    pub async fn finished(&self) {
+        if let Some(Some(guides)) = self.settled.get() {
+            guides.service.settle().await;
+        }
+    }
+
     async fn for_client(&self, method: &str, payload: Value) -> Result<Value, Failure> {
         let guides = self.settled.get().cloned().flatten();
         let guides = guides.ok_or_else(hand_back)?;

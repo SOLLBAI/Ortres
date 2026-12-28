@@ -1022,7 +1022,11 @@ async fn serve(
         .inspect_err(|error| eprintln!("Pull request methods stay with the Node server: {error}"))
         .ok()
     });
-    review_guides::REVIEW_GUIDES.settle(make_review_guides(listen, prepared, pull_requests.as_ref()));
+    review_guides::REVIEW_GUIDES.settle(make_review_guides(
+        listen,
+        prepared,
+        pull_requests.as_ref(),
+    ));
     let agent_profiles = Arc::new(
         agent_profiles::agent_profile_service::rpc::AgentProfilesHost::new(
             std::path::Path::new(&listen.state_dir),

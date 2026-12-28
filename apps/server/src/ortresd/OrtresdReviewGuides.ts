@@ -103,7 +103,13 @@ const makeCollaboratorHandlers = Effect.gen(function* () {
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const textGeneration = yield* TextGeneration.TextGeneration;
 
-  const read = ({ read, reference }: Effect.Success<ReturnType<typeof decodeRead>>) => {
+  const read = ({
+    read,
+    reference,
+  }: Effect.Success<ReturnType<typeof decodeRead>>): Effect.Effect<
+    unknown,
+    PullRequestService.PullRequestError
+  > => {
     switch (read) {
       case "account":
         return Effect.succeed(null);
@@ -125,24 +131,23 @@ const makeCollaboratorHandlers = Effect.gen(function* () {
   };
 
   return {
-    reviewGuidePlan: (payload) =>
-      Effect.gen(function* () {
-        const { projectId } = yield* decodeProject(payload);
-        const [settings, providers] = yield* Effect.all(
-          [serverSettings.getSettings, providerRegistry.getProviders],
-          { concurrency: "unbounded" },
-        );
-        const projectSettings = resolveProjectSettings(settings, projectId).settings;
-        return {
-          enabled: settings.reviewGuidesEnabled,
-          instructions: projectSettings.reviewGuideInstructions,
-          modelSelection: ServerSettings.resolveReviewGuideModelSelection(
-            projectSettings,
-            providers,
-            projectId,
-          ),
-        };
-      }).pipe(Effect.orDie),
+    reviewGuidePlan: Effect.fn("OrtresdReviewGuides.plan")(function* (payload: unknown) {
+      const { projectId } = yield* decodeProject(payload);
+      const [settings, providers] = yield* Effect.all(
+        [serverSettings.getSettings, providerRegistry.getProviders],
+        { concurrency: "unbounded" },
+      );
+      const projectSettings = resolveProjectSettings(settings, projectId).settings;
+      return {
+        enabled: settings.reviewGuidesEnabled,
+        instructions: projectSettings.reviewGuideInstructions,
+        modelSelection: ServerSettings.resolveReviewGuideModelSelection(
+          projectSettings,
+          providers,
+          projectId,
+        ),
+      };
+    }, Effect.orDie),
     reviewGuidePullRequest: (payload) =>
       decodeRead(payload).pipe(
         Effect.orDie,
@@ -204,8 +209,9 @@ export const layerProxy = Layer.effect(
           duration: ANSWER_TIMEOUT,
           orElse: () => Effect.fail(unanswered(new Error("ortresd did not answer in time"))),
         }),
-        Effect.catchCause((cause) =>
-          OrtresdInternal.isDeferral(cause) ? local : Effect.failCause(cause),
+        Effect.catchCauseIf(
+          (cause) => OrtresdInternal.isDeferral(cause),
+          () => local,
         ),
       );
     };

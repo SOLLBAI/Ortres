@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Port of `apps/server/src/pullRequest/PullRequestReviewGuideService.ts`.
 //!
 //! Errors are wire JSON, as in `PullRequestService`. The model that writes the guide is the
@@ -460,7 +458,7 @@ impl PullRequestReviewGuideService {
     }
 
     /// Waits until no run is left.
-    async fn settle(&self) {
+    pub async fn settle(&self) {
         let mut active = self.0.active.subscribe();
         // The sender lives in `self`, so the wait cannot fail.
         let _ = active.wait_for(|active| *active == 0).await;

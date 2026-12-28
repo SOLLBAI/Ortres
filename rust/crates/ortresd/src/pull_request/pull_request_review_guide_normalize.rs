@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Port of `apps/server/src/pullRequest/pullRequestReviewGuideNormalize.ts`: parse a review
 //! guide's changed hunks and normalize the guide's excerpts, files, notes and questions.
 
