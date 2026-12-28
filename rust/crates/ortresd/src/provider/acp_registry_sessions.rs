@@ -3,39 +3,55 @@
 
 //! Port of `apps/server/src/provider/AcpRegistrySessions.ts`.
 
+use std::error::Error;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use ortres_orchestration::event_sink::write_effect::WriteCause;
 use ortres_orchestration::orchestrator::OrchestratorV2;
+use ortres_orchestration::provider_adapter_registry::ProviderAdapterRegistryV2Error;
 use ortres_orchestration::sql_client::SqlClient;
-use ortres_orchestration::thread_message_intake::{ThreadLaunchFailure, ThreadLaunches};
-use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordinator::AcpRegistryRuntimeCoordinator;
-use ortres_provider::provider_acp_registry::server_driver::AcpRegistrySessionManagementService;
+use ortres_orchestration::thread_launch_service::ThreadLaunchFailure;
+use ortres_protocol::message::error_defect;
 use ortres_provider::provider_acp_registry::server_probe::acp_registry_probe_result::AcpRegistryOperationError;
 use ortres_provider::provider_core::server_id_allocator::derive;
 use rusqlite::OptionalExtension as _;
 use serde_json::{Map, Value, json};
 
-use super::built_in_drivers::BuiltInDriverMembers;
-use super::provider_instance_registry::{ProviderInstance, ProviderInstanceRegistry};
-use crate::project::agent_session_importer::AgentSessionImporter;
+use crate::mcp_apps::mcp_app_rpc::cause_defect;
+use crate::nested_defect::{caused_by, defect, sql_defect};
+use crate::project::agent_session_importer::NativeHistoryImporter;
 use crate::project::agent_session_importer::inputs::ImportProjects;
-use crate::project::agent_session_importer::native_history::is_native_history_pending;
+use crate::project::agent_session_importer::native_history::{
+    NativeHistoryError, is_native_history_pending,
+};
 
 /// `importedThreadId`.
 pub fn imported_thread_id(driver: &str, instance_id: &str, session_id: &str) -> String {
     derive::thread_from_provider_thread(driver, Some(instance_id), session_id)
 }
 
-/// `instance.acpSessionManagement` of a built-in driver's instance.
-pub fn acp_session_management(
-    instance: &ProviderInstance,
-) -> Option<&AcpRegistrySessionManagementService> {
-    let members = instance
-        .driver_members
-        .downcast_ref::<BuiltInDriverMembers>();
-    members.and_then(|members| members.acp_session_management.as_ref())
+/// What an import reads of a provider instance.
+#[derive(Debug, Clone)]
+pub struct SessionInstance {
+    pub driver_kind: String,
+    /// Whether `instance.acpSessionManagement` is there.
+    pub has_session_management: bool,
+    /// `snapshot.getSnapshot`, as JSON.
+    pub snapshot: Value,
+}
+
+/// `ProviderInstanceRegistry` and `ProviderRegistry`.
+pub trait SessionInstances: Send + Sync {
+    fn get_instance(&self, instance_id: &str) -> Option<SessionInstance>;
+
+    /// `getProviders`, each provider as JSON.
+    fn get_providers(&self) -> Vec<Value>;
+}
+
+/// `ThreadLaunchService`.
+pub trait SessionLaunches: Send + Sync {
+    fn launch<'a>(&'a self, input: &'a Value) -> BoxFuture<'a, Result<(), WriteCause>>;
 }
 
 /// `ThreadManagementService`.
@@ -69,7 +85,7 @@ pub trait SessionHistory: Send + Sync {
     ) -> BoxFuture<'a, Result<(), WriteCause>>;
 }
 
-impl SessionHistory for AgentSessionImporter {
+impl SessionHistory for NativeHistoryImporter {
     fn import_native_history<'a>(
         &'a self,
         thread_id: &'a str,
@@ -77,26 +93,11 @@ impl SessionHistory for AgentSessionImporter {
     ) -> BoxFuture<'a, Result<(), WriteCause>> {
         Box::pin(async move {
             let copied =
-                AgentSessionImporter::import_native_history(self, thread_id, workspace_root).await;
+                NativeHistoryImporter::import_native_history(self, thread_id, workspace_root).await;
             copied.map(|_| ()).map_err(Into::into)
         })
     }
 }
-
-/// `ServerRuntimeStartup`.
-pub trait StartupCommands: Send + Sync {
-    /// `enqueueCommand`: runs `command` once the server takes commands.
-    fn enqueue_command<'a>(
-        &'a self,
-        command: BoxFuture<'a, Result<(), WriteCause>>,
-    ) -> BoxFuture<'a, Result<(), WriteCause>>;
-}
-
-/// `ProviderRegistry.getProviders`, each provider as JSON.
-pub type GetProviders = Arc<dyn Fn() -> BoxFuture<'static, Vec<Value>> + Send + Sync>;
-
-/// Whether `instance.acpSessionManagement` is there; see [`acp_session_management`].
-pub type HasSessionManagement = Arc<dyn Fn(&ProviderInstance) -> bool + Send + Sync>;
 
 /// `AcpRegistryImportSessionInput`, decoded. `title` and `updated_at` are `None` when absent and
 /// `Some(None)` when `null`.
@@ -116,16 +117,13 @@ pub struct AcpRegistryImportSessionResult {
     pub imported: bool,
 }
 
-/// What `make` takes from its context. `AcpRegistrySessions` is its methods.
+/// What `make` takes from its context. `AcpRegistrySessions` is its methods. Node also waits for the
+/// server's start before a launch; ortresd takes no import before it runs the threads.
 pub struct AcpRegistrySessions {
     pub projects: Arc<dyn ImportProjects>,
-    pub provider_instances: Arc<dyn ProviderInstanceRegistry>,
-    pub has_session_management: HasSessionManagement,
-    pub get_providers: GetProviders,
-    pub coordinator: AcpRegistryRuntimeCoordinator,
+    pub instances: Arc<dyn SessionInstances>,
     pub thread_management: Arc<dyn SessionThreads>,
-    pub thread_launch: Arc<dyn ThreadLaunches>,
-    pub startup: Arc<dyn StartupCommands>,
+    pub thread_launch: Arc<dyn SessionLaunches>,
     pub agent_session_importer: Arc<dyn SessionHistory>,
     pub sql: SqlClient,
 }
@@ -133,26 +131,52 @@ pub struct AcpRegistrySessions {
 fn operation_error(
     reason: &str,
     message: impl Into<String>,
-    cause: Option<String>,
+    cause: Option<Value>,
 ) -> AcpRegistryOperationError {
     AcpRegistryOperationError {
         reason: reason.to_owned(),
         message: message.into(),
         auth_methods: None,
         auth_action: None,
-        cause: cause.map(Value::String),
+        cause,
+    }
+}
+
+/// `Schema.Defect` of what an import stopped at.
+fn session_defect(error: &(dyn Error + 'static)) -> Value {
+    if let Some(ThreadLaunchFailure::Launch(launch)) = error.downcast_ref::<ThreadLaunchFailure>() {
+        let cause = cause_defect(&*launch.cause);
+        return caused_by("ThreadLaunchError", &launch.to_string(), cause);
+    }
+    if let Some(ThreadLaunchFailure::Management(refused)) = error.downcast_ref() {
+        return cause_defect(refused);
+    }
+    match error.downcast_ref::<NativeHistoryError>() {
+        Some(NativeHistoryError::Threads(error)) => cause_defect(error),
+        Some(NativeHistoryError::Write(error)) => {
+            let (name, message) = ("EventSinkWriteError", error.message());
+            match &error.cause {
+                Some(cause) => caused_by(name, &message, defect(cause)),
+                None => error_defect(name, &message),
+            }
+        }
+        Some(NativeHistoryError::Registry(error)) => match &**error {
+            ProviderAdapterRegistryV2Error::Metadata { cause, .. } => {
+                caused_by(error.tag(), "", cause_defect(cause))
+            }
+            _ => error_defect(error.tag(), &error.to_string()),
+        },
+        Some(NativeHistoryError::Adapter(error)) => cause_defect(&**error),
+        Some(NativeHistoryError::Timeout) => {
+            error_defect("TimeoutError", &NativeHistoryError::Timeout.to_string())
+        }
+        None => cause_defect(error),
     }
 }
 
 fn import_failed(message: &str, cause: &WriteCause) -> AcpRegistryOperationError {
-    operation_error("session_import_failed", message, Some(cause.to_string()))
-}
-
-fn launch_cause(failure: ThreadLaunchFailure) -> WriteCause {
-    match failure {
-        ThreadLaunchFailure::Launch { cause, .. }
-        | ThreadLaunchFailure::ProviderInstanceDisabled(cause) => cause,
-    }
+    let cause = session_defect(&**cause);
+    operation_error("session_import_failed", message, Some(cause))
 }
 
 impl AcpRegistrySessions {
@@ -186,7 +210,7 @@ impl AcpRegistrySessions {
             operation_error(
                 "session_import_failed",
                 "Could not inspect ACP session ownership.",
-                Some(cause.to_string()),
+                Some(sql_defect(&cause)),
             )
         })
     }
@@ -197,7 +221,7 @@ impl AcpRegistrySessions {
             operation_error(
                 "project_not_found",
                 format!("Project {project_id} is unavailable."),
-                Some(cause.to_string()),
+                Some(session_defect(&*cause)),
             )
         })?;
         found.ok_or_else(|| {
@@ -209,19 +233,19 @@ impl AcpRegistrySessions {
         })
     }
 
-    /// `sessionManager`: the instance, whose manager is [`acp_session_management`].
+    /// `sessionManager`: the instance, once it has one.
     pub fn session_manager(
         &self,
         instance_id: &str,
-    ) -> Result<ProviderInstance, AcpRegistryOperationError> {
-        let Some(instance) = self.provider_instances.get_instance(instance_id) else {
+    ) -> Result<SessionInstance, AcpRegistryOperationError> {
+        let Some(instance) = self.instances.get_instance(instance_id) else {
             return Err(operation_error(
                 "instance_not_found",
                 format!("Provider instance {instance_id} was not found."),
                 None,
             ));
         };
-        if !(self.has_session_management)(&instance) {
+        if !instance.has_session_management {
             return Err(operation_error(
                 "session_list_unsupported",
                 format!("Provider instance {instance_id} does not expose ACP session management."),
@@ -229,18 +253,6 @@ impl AcpRegistrySessions {
             ));
         }
         Ok(instance)
-    }
-
-    /// Binds a native ACP session to an Ortres thread and copies its history in. Importing a
-    /// session whose thread still lacks its history repairs that thread instead.
-    pub async fn import_session(
-        self: &Arc<Self>,
-        input: AcpRegistryImportSessionInput,
-    ) -> Result<AcpRegistryImportSessionResult, AcpRegistryOperationError> {
-        let sessions = Arc::clone(self);
-        self.coordinator
-            .with_session_mutation(move || async move { sessions.import_locked(input).await })
-            .await
     }
 
     async fn thread_shell(
@@ -252,8 +264,8 @@ impl AcpRegistrySessions {
         shell.map_err(|cause| import_failed(message, &cause))
     }
 
-    async fn default_model(&self, instance_id: &str) -> String {
-        let providers = (self.get_providers)().await;
+    fn default_model(&self, instance_id: &str) -> String {
+        let providers = self.instances.get_providers();
         let models = providers
             .iter()
             .find(|candidate| candidate["instanceId"] == instance_id)
@@ -265,15 +277,17 @@ impl AcpRegistrySessions {
         model.unwrap_or("default").to_owned()
     }
 
-    async fn import_locked(
+    /// Binds a native ACP session to an Ortres thread and copies its history in. Importing a
+    /// session whose thread still lacks its history repairs that thread instead. The caller holds
+    /// the coordinator's session mutation permit, so that no deletion comes between.
+    pub async fn import_session(
         &self,
         input: AcpRegistryImportSessionInput,
     ) -> Result<AcpRegistryImportSessionResult, AcpRegistryOperationError> {
         let project = self.project(&input.project_id).await?;
         let workspace_root = project["workspaceRoot"].as_str().unwrap_or_default();
         let instance = self.session_manager(&input.instance_id)?;
-        let provider_snapshot = (instance.snapshot.get_snapshot)().await;
-        let native_sessions = &provider_snapshot["nativeSessions"];
+        let native_sessions = &instance.snapshot["nativeSessions"];
         if native_sessions["canLoad"] != true && native_sessions["canResume"] != true {
             return Err(operation_error(
                 "session_resume_unsupported",
@@ -315,7 +329,7 @@ impl AcpRegistrySessions {
             });
         }
 
-        let model = self.default_model(&input.instance_id).await;
+        let model = self.default_model(&input.instance_id);
         let mut metadata = Map::new();
         metadata.insert("itemIdentityVersion".to_owned(), json!(2));
         if let Some(title) = &input.title {
@@ -344,13 +358,7 @@ impl AcpRegistrySessions {
             "createdBy": "user",
             "creationSource": "web",
         });
-        let launched = self
-            .startup
-            .enqueue_command(Box::pin(async {
-                let launched = self.thread_launch.launch(&launch).await;
-                launched.map(|_| ()).map_err(launch_cause)
-            }))
-            .await;
+        let launched = self.thread_launch.launch(&launch).await;
         if let Err(failure) = launched {
             let raced_import = self
                 .thread_shell(
@@ -391,4 +399,4 @@ impl AcpRegistrySessions {
 
 #[cfg(test)]
 #[path = "acp_registry_sessions_tests.rs"]
-mod tests;
+pub(crate) mod tests;

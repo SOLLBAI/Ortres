@@ -131,7 +131,10 @@ const layerLegacyV1ThreadImporterProvided = layerByOwner(
   OrtresdThreads.layerLegacyV1ThreadImporter.pipe(Layer.provide(layerOrtresdLinkDependencies)),
 );
 
-export const layerProjectService = ProjectService.layer.pipe(
+export const layerProjectService = layerByOwner(
+  ProjectService.layer,
+  OrtresdThreads.layerProjectService.pipe(Layer.provide(layerOrtresdLinkDependencies)),
+).pipe(
   Layer.provide(
     Layer.mergeAll(
       ProjectStore.layer,

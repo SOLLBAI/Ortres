@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use ortres_orchestration::orchestrator::{OrchestratorError, OrchestratorV2DispatchResult};
+use ortres_orchestration::thread_management_service::ThreadManagementFailure;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 use tokio::sync::Notify;
@@ -156,7 +157,7 @@ impl ThreadManagement for Thread {
     fn dispatch<'a>(
         &'a self,
         command: &'a Value,
-    ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, OrchestratorError>> {
+    ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, ThreadManagementFailure>> {
         async move {
             let fails =
                 self.failed_records
@@ -164,7 +165,7 @@ impl ThreadManagement for Thread {
                         left.checked_sub(1)
                     });
             if fails.is_ok() {
-                return Err(unavailable());
+                return Err(unavailable().into());
             }
             locked(&self.dispatched).push(command.clone());
             let mut card = locked(&self.card);

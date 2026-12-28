@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use futures::FutureExt as _;
 use ortres_db::Database;
-use ortres_orchestration::provider_adapter_registry::from_provider_instance_registry;
+use ortres_orchestration::provider_adapter_registry::{
+    ProviderAdapterRegistryV2, from_provider_instance_registry,
+};
 use ortres_orchestration::provider_commit_batch;
 use ortres_orchestration::provider_continuation_service::ProviderContinuationService;
 use ortres_orchestration::provider_session_manager::{
@@ -21,7 +23,6 @@ use ortres_orchestration::sql_client::SqlClient;
 use ortres_provider::provider_core::server_compatibility::CompatibilityAdvisory;
 use ortres_provider::provider_core::server_provider_continuation_requests;
 use ortres_provider::server_mcp_provider_sessions::make as make_mcp_sessions;
-use ortres_shared::agent_scope::AgentScope;
 use ortres_shared::composer_context_references::project_composer_context_for_provider;
 use ortres_shared::host_process;
 use serde::Deserialize;
@@ -54,7 +55,9 @@ use crate::orchestrator_host_ports::workspace::{WorkspaceInputs, workspace_ports
 use crate::owned_tables::{OwnedTables, now_millis};
 use crate::preview::port_scanner::discovery::PortDiscovery;
 use crate::preview_agent_activity;
+use crate::process::agent_scope;
 use crate::project::project_enrichment_service::ProjectEnrichmentService;
+use crate::project::project_service::ProjectService;
 use crate::provider::claude_adapter_v2::node_host::{NodeClaudeHost, make_node_claude_adapter};
 use crate::provider::model_manifest::{BUNDLED_MODEL_MANIFEST, provider_compatibility};
 use crate::provider_installation_gate::NodeInstallationGate;
@@ -115,6 +118,8 @@ pub struct RunningThreads {
     pub agents: Arc<ThreadAgents>,
     pub project_enrichment: Arc<ProjectEnrichmentService>,
     pub launches: NodeLaunches,
+    pub projects: Arc<ProjectService>,
+    pub provider_adapters: Arc<dyn ProviderAdapterRegistryV2>,
     /// Empty once the threads were stopped.
     work: Mutex<Option<Work>>,
     /// Held for the life of the process, as `runtime` can write that long. Its connection is not
@@ -178,8 +183,11 @@ async fn start(granted: Granted) -> Result<(), String> {
     let attachments_dir = server.agents.paths.attachments_dir.clone();
     let provider_status_cache_dir = server.agents.paths.provider_status_cache_dir.clone();
     let legacy_subagent_thread_ids = server.agents.legacy_subagent_thread_ids.clone();
-    let process = agent_process_host();
+    let agent_scope = agent_scope::layer(&server.agents.paths.state_dir);
+    let mut process = agent_process_host();
+    process.agent_scope = Arc::clone(&agent_scope);
     let host_environment = process.environment.clone();
+    let claude_process = process.clone();
     let agents = ThreadAgents::new(ThreadAgentsInput {
         node: Arc::clone(&node),
         host: server.agents,
@@ -191,6 +199,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         node: Arc::clone(&node),
         instances: INSTANCES.clone(),
         ports: Arc::clone(&services.ports),
+        agent_scope: Arc::clone(&agent_scope),
         native_events: agents.native_event_logger(),
         mcp_sessions: mcp_sessions.clone(),
         continuation_requests: continuation_requests.clone(),
@@ -202,7 +211,7 @@ async fn start(granted: Granted) -> Result<(), String> {
     });
     let claude = make_node_claude_adapter(NodeClaudeHost {
         node: Arc::clone(&node),
-        process: agent_process_host(),
+        process: claude_process,
         mcp_sessions: mcp_sessions.clone(),
         continuation_requests: continuation_requests.clone(),
         base_dir: base_dir.clone(),
@@ -273,7 +282,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         mcp_provider_sessions: mcp_sessions,
         active_mcp_threads: credentials,
         mcp_app_model_context: Arc::new(AppModelContext(sql.clone())),
-        agent_scope: Arc::new(AgentScope),
+        agent_scope,
         agent_profiles: Arc::new(AgentProfiles(profiles)),
         preview_agent_activity: Arc::new(AgentTurns(preview_agent_activity::layer())),
         host_resources: Arc::new(Memory(Arc::new(host_resources::make(HostResourcesInput {
@@ -313,6 +322,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         cwd,
         worker_id: format!("orchestration-v2:ortresd:{}", std::process::id()),
     };
+    let provider_adapters = Arc::clone(&ports.provider_adapters);
     let runtime = layer(stores, ports).await;
     let runtime = runtime.map_err(|error| format!("The orchestrator did not start: {error}"))?;
     let (workers, recovered) = runtime.start().await.map_err(|error| error.to_string())?;
@@ -330,6 +340,8 @@ async fn start(granted: Granted) -> Result<(), String> {
         agents,
         project_enrichment,
         launches,
+        projects: workspace.projects,
+        provider_adapters,
         work: Mutex::new(Some(Work {
             workers,
             _continuations: continuations,

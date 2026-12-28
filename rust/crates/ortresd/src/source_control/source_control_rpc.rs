@@ -524,6 +524,11 @@ pub async fn production(
         let (identities, vcs) = (Arc::clone(&identities), Arc::clone(&vcs));
         Box::pin(async move {
             identities.resolve(&cwd, true).await;
+            // The folder was empty when its project was created: "no repository" and no icon.
+            if let Ok(threads) = crate::orchestrator_runtime::run::running() {
+                threads.project_enrichment.invalidate([cwd.as_str()]);
+                threads.project_enrichment.request(&cwd);
+            }
             vcs.status_caches().forget_refs(&cwd);
             // Forked, as `refreshGitStatus` is in ws.ts.
             tokio::spawn(async move {

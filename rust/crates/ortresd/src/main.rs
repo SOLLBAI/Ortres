@@ -174,6 +174,10 @@ mod git_ref_run;
 mod git_resolve_pull_request;
 #[path = "git/git_run_stacked_action.rs"]
 mod git_run_stacked_action;
+#[path = "git/git_stacked_pull_request.rs"]
+mod git_stacked_pull_request;
+#[path = "git/git_stacked_push.rs"]
+mod git_stacked_push;
 mod git_switch_ref;
 mod git_switch_ref_run;
 #[path = "git/git_workflow_service.rs"]
@@ -272,6 +276,8 @@ mod spawn_worker;
 mod project {
     pub mod agent_session_import_rpc;
     pub mod agent_session_importer;
+    pub mod agent_session_routes;
+    pub mod agent_session_scanner;
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
     pub mod managed_project_folders;

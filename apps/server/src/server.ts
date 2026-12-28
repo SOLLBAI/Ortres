@@ -944,7 +944,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   // Gives ortresd the project work around its clones and publishes.
   OrtresdProjectClones.layerRegister,
   // Gives ortresd the commands it has this server dispatch.
-  OrtresdDispatch.layerRegister,
+  OrtresdDispatch.layerRegister.pipe(Layer.provide(layerPullRequestService)),
   // Gives ortresd the credentials of the threads it runs.
   OrtresdThreadCredentials.layerRegister,
   // Gives ortresd the catalog that starts the ACP agents of its threads.

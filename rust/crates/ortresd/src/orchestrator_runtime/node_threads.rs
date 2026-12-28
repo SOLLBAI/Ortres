@@ -6,13 +6,8 @@ use std::sync::Arc;
 use futures::stream::{self, BoxStream};
 use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _};
 use ortres_orchestration::command_output_hub::CommandOutputTarget;
-use ortres_orchestration::command_receipt_store::{
-    CommandReceiptV2, CommandReceiptV2Status, ProjectCommandReceiptV2,
-};
-use ortres_orchestration::effect_outbox::PendingOrchestrationEffectV2;
 use ortres_orchestration::event_sink::EventSinkWriteError;
 use ortres_orchestration::event_sink::write_effect::{
-    CommitCommandInput, CommitProjectCommandInput, CommitRejectedProjectCommandInput,
     NativeThreadRef, UnlessNativeThreadOwned, WriteWithEffectsInput,
 };
 use ortres_orchestration::event_store::OrchestrationEventStore as _;
@@ -33,6 +28,7 @@ use serde_json::{Value, json};
 
 use super::node_launches::is_launch_method;
 use super::node_limit::limited;
+use super::node_project_writes::{self, is_project_method};
 use super::run::{self, RunningThreads};
 
 const CALL: &str = "internal.orchestration.call";
@@ -80,37 +76,6 @@ struct Write {
     guard_pending_user_input_cancellations: bool,
     command_id: Option<String>,
     events: Vec<Value>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CommitCommand {
-    command_id: String,
-    thread_id: String,
-    command_type: String,
-    accepted_at: String,
-    events: Vec<Value>,
-    effects: Vec<PendingOrchestrationEffectV2>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CommitProjectCommand {
-    command_id: String,
-    project_id: String,
-    command_type: String,
-    accepted_at: String,
-    event: Value,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RejectProjectCommand {
-    command_id: String,
-    project_id: String,
-    command_type: String,
-    rejected_at: String,
-    error: String,
 }
 
 #[derive(Deserialize)]
@@ -196,37 +161,6 @@ fn write_failed(error: EventSinkWriteError) -> Failure {
     Failure::Fail(fields)
 }
 
-fn status(status: CommandReceiptV2Status) -> &'static str {
-    match status {
-        CommandReceiptV2Status::Accepted => "accepted",
-        CommandReceiptV2Status::Rejected => "rejected",
-    }
-}
-
-fn receipt(receipt: CommandReceiptV2) -> Value {
-    json!({
-        "commandId": receipt.command_id,
-        "threadId": receipt.thread_id,
-        "commandType": receipt.command_type,
-        "acceptedAt": receipt.accepted_at,
-        "resultSequence": receipt.result_sequence,
-        "status": status(receipt.status),
-        "error": receipt.error,
-    })
-}
-
-fn project_receipt(receipt: ProjectCommandReceiptV2) -> Value {
-    json!({
-        "commandId": receipt.command_id,
-        "projectId": receipt.project_id,
-        "commandType": receipt.command_type,
-        "acceptedAt": receipt.accepted_at,
-        "resultSequence": receipt.result_sequence,
-        "status": status(receipt.status),
-        "error": receipt.error,
-    })
-}
-
 pub(super) fn dispatched(result: OrchestratorV2DispatchResult) -> Value {
     json!({
         "sequence": result.sequence,
@@ -235,7 +169,7 @@ pub(super) fn dispatched(result: OrchestratorV2DispatchResult) -> Value {
     })
 }
 
-/// The writes that Node's importers and project service still plan themselves.
+/// The writes that Node's importers still plan themselves.
 async fn write(runtime: &OrchestrationRuntime, method: &str, input: Value) -> Answer {
     let sink = &runtime.stores.event_sink;
     let threads = &runtime.stores.thread_commands;
@@ -254,54 +188,6 @@ async fn write(runtime: &OrchestrationRuntime, method: &str, input: Value) -> An
             });
             let stored = threads.with_lock(thread_id, written).await;
             Ok(json!(stored.map_err(write_failed)?))
-        }
-        "commitCommand" => {
-            let input: CommitCommand = read(method, input)?;
-            let thread_id = input.thread_id.clone();
-            let committed = sink.commit_command(CommitCommandInput {
-                command_id: input.command_id,
-                thread_id: input.thread_id,
-                command_type: input.command_type,
-                accepted_at: input.accepted_at,
-                events: input.events,
-                effects: input.effects,
-                ..CommitCommandInput::default()
-            });
-            let committed = threads.with_lock(thread_id, committed).await;
-            let committed = committed.map_err(write_failed)?;
-            Ok(json!({
-                "receipt": receipt(committed.receipt),
-                "storedEvents": committed.stored_events,
-                "committed": committed.committed,
-                "cancelledEffectCount": committed.cancelled_effect_count,
-            }))
-        }
-        "commitProjectCommand" => {
-            let input: CommitProjectCommand = read(method, input)?;
-            let committed = sink.commit_project_command(CommitProjectCommandInput {
-                command_id: input.command_id,
-                project_id: input.project_id,
-                command_type: input.command_type,
-                accepted_at: input.accepted_at,
-                event: input.event,
-            });
-            let committed = committed.await.map_err(write_failed)?;
-            Ok(json!({
-                "receipt": project_receipt(committed.receipt),
-                "committed": committed.committed,
-            }))
-        }
-        "commitRejectedProjectCommand" => {
-            let input: RejectProjectCommand = read(method, input)?;
-            let rejected =
-                sink.commit_rejected_project_command(CommitRejectedProjectCommandInput {
-                    command_id: input.command_id,
-                    project_id: input.project_id,
-                    command_type: input.command_type,
-                    rejected_at: input.rejected_at,
-                    error: input.error,
-                });
-            Ok(project_receipt(rejected.await.map_err(write_failed)?))
         }
         _ => Err(invalid(method)),
     }
@@ -423,6 +309,10 @@ async fn call(threads: &RunningThreads, method: &str, input: Value) -> Answer {
         _ if is_launch_method(method) => {
             let launches = &threads.launches;
             launches.call(&threads.runtime, method, input).await
+        }
+        _ if is_project_method(method) => {
+            let events = &threads.runtime.stores.event_sink.events;
+            node_project_writes::call(&threads.projects, events, method, input).await
         }
         _ => orchestrate(&threads.runtime, method, input).await,
     }
