@@ -126,15 +126,20 @@ export function entityOf(type, payload, threadId) {
  * What the contract fills in when it reads a payload without them. ortresd stores them, and Node
  * leaves them out.
  */
-const PROVIDER_THREAD_DEFAULTS = {
-  pendingBackgroundTasks: [],
-  contextUsage: null,
-  nativeMetadata: null,
-  goal: null,
+const SESSION_DEFAULTS = { extensionStatuses: [] };
+const DEFAULTS = {
+  "provider-session.attached": SESSION_DEFAULTS,
+  "provider-session.updated": SESSION_DEFAULTS,
+  "provider-thread.updated": {
+    pendingBackgroundTasks: [],
+    contextUsage: null,
+    nativeMetadata: null,
+    goal: null,
+  },
 };
 
 export function withDefaults(type, payload) {
-  return type === "provider-thread.updated" ? { ...PROVIDER_THREAD_DEFAULTS, ...payload } : payload;
+  return type in DEFAULTS ? { ...DEFAULTS[type], ...payload } : payload;
 }
 
 /** What grows while a record is streamed. */
