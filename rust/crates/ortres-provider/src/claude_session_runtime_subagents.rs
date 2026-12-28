@@ -78,7 +78,7 @@ pub(super) struct ActiveSubagent {
 }
 
 impl ActiveSubagent {
-    fn status(&self) -> &str {
+    pub(super) fn status(&self) -> &str {
         self.task
             .get("status")
             .and_then(Value::as_str)

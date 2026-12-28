@@ -9,9 +9,10 @@
 //! way.
 //!
 //! Not ported yet: wake reports and the background-work notification they make, the background
-//! roster and opaque background tasks, Monitor event wakes, retiring an offered wake that never
-//! started (`clearIfCurrent`/`onRunEndedWithoutStarting`), and the deadline after which a
-//! continuation whose wake never opened completes.
+//! roster and opaque background tasks, Monitor event wakes, and retiring an offered wake that never
+//! started (`clearIfCurrent`/`onRunEndedWithoutStarting`). The caller owns the deadline after
+//! which a continuation whose wake never opened completes
+//! ([`ClaudeSessionRuntime::complete_unopened_wake`]).
 
 use std::collections::{HashMap, HashSet};
 
@@ -71,6 +72,25 @@ impl SessionWakes {
         })
     }
 
+    /// Whether the native thread's wake buffer holds the task's outcome.
+    pub(super) fn holds_task_outcome(&self, native_thread_id: &str, task_id: &str) -> bool {
+        self.messages(native_thread_id)
+            .iter()
+            .any(|entry| is_task_frame(entry, "task_notification", task_id))
+    }
+
+    /// Whether any wake buffer holds a frame of a turn.
+    pub(super) fn holds_turn_output(&self) -> bool {
+        self.buffers.values().any(|buffer| {
+            buffer.messages.iter().any(|entry| {
+                matches!(
+                    str_field(entry, "type"),
+                    Some("user" | "assistant" | "result")
+                )
+            })
+        })
+    }
+
     fn messages(&self, native_thread_id: &str) -> &[Value] {
         self.buffers
             .get(native_thread_id)
@@ -94,6 +114,28 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     /// to orchestration, which starts it with a provider-created message.
     pub fn take_continuation_requests(&mut self) -> Vec<ClaudeContinuationRequest> {
         std::mem::take(&mut self.wakes.requests)
+    }
+
+    /// `clearWakeStateForNativeThread`.
+    pub fn clear_wake_state(&mut self, native_thread_id: &str) {
+        self.wakes.buffers.remove(native_thread_id);
+        self.wakes.latches.remove(native_thread_id);
+        self.wakes.absorbed.remove(native_thread_id);
+    }
+
+    /// `holdsBufferedWake` for all the native thread's buffered frames.
+    // TODO(#967): wake reports of subagents.
+    pub fn holds_buffered_wake(&self, native_thread_id: &str) -> bool {
+        let messages = self.wakes.messages(native_thread_id);
+        // A lifecycle result ends no turn, and closes the root frames before it.
+        let after_lifecycle = messages
+            .iter()
+            .rposition(is_claude_empty_task_notification_success)
+            .map_or(0, |index| index + 1);
+        messages[after_lifecycle..]
+            .iter()
+            .any(is_claude_root_turn_frame)
+            || messages.iter().any(is_ending_result)
     }
 
     /// `lastTurnRouteByNativeThread`, recorded when a turn starts.
@@ -323,6 +365,5 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             let completed_at = self.now();
             self.finalize_active_turn(RuntimeTurnState::Completed, completed_at, None, None);
         }
-        // TODO(#967): a wake that never opens completes after `CLAUDE_WAKE_TURN_START_DEADLINE`.
     }
 }

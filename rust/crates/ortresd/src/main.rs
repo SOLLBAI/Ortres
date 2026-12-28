@@ -363,6 +363,7 @@ mod provider {
     pub mod antigravity_installation;
     pub mod antigravity_provider;
     pub mod built_in_drivers;
+    pub mod claude_adapter_v2;
     pub mod claude_code_model_routes;
     pub mod claude_provider;
     pub mod codex_app_server_client_factory;
