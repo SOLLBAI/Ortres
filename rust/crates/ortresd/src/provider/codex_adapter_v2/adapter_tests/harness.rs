@@ -15,15 +15,15 @@ use ortres_provider::codex_app_server::stdio::make_child_stdio;
 use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
 use ortres_provider::provider_adapter_input::{
     ProviderAdapterV2EnsureThreadInput, ProviderAdapterV2OpenSessionInput,
-    ProviderAdapterV2RuntimePolicy, ProviderAdapterV2TurnInput, ProviderInteractionMode,
-    RuntimeMode,
+    ProviderAdapterV2RuntimePolicy, ProviderAdapterV2RuntimeRequestResponseInput,
+    ProviderAdapterV2TurnInput, ProviderApprovalDecision, ProviderInteractionMode, RuntimeMode,
 };
 use ortres_provider::provider_options::ModelSelection;
 use ortres_provider::server_mcp_provider_sessions::{self, McpProviderSessions};
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 
 use super::super::{CodexAdapterV2, CodexAdapterV2Options, CodexSession};
 use crate::provider::codex_app_server_client_factory::{
@@ -74,6 +74,28 @@ pub fn refuse(id: u64, method: &str, code: i64, message: &str) -> Entry {
 
 pub fn notify(method: &str, params: Value) -> Entry {
     emit(method, json!({ "method": method, "params": params }))
+}
+
+/// A request that Codex makes of its client. Its id has nothing to do with the client's own ids.
+pub fn ask(id: u64, method: &str, params: Value) -> Entry {
+    emit(
+        method,
+        json!({ "id": id, "method": method, "params": params }),
+    )
+}
+
+/// The client's answer to an [`ask`].
+pub fn reply(id: u64, result: Value) -> Entry {
+    Entry::Expect(json!({ "id": id, "result": result }))
+}
+
+/// Changes the policies that `turn/start` must carry.
+pub fn with_turn_policy(mut entry: Entry, approval_policy: &str, sandbox: &str) -> Entry {
+    if let Entry::Expect(frame) = &mut entry {
+        frame["params"]["approvalPolicy"] = json!(approval_policy);
+        frame["params"]["sandboxPolicy"] = json!({ "type": sandbox });
+    }
+    entry
 }
 
 /// `withReplayRequestId`.
@@ -219,7 +241,11 @@ pub fn with_config_reads(entries: &[Entry]) -> Vec<Entry> {
                 continue;
             }
         };
-        let Some(id) = frame["id"].as_u64() else {
+        let of_server_request = match entry {
+            Entry::Expect(frame) => frame["method"].is_null(),
+            _ => !frame["method"].is_null(),
+        };
+        let Some(id) = frame["id"].as_u64().filter(|_| !of_server_request) else {
             result.push(entry.clone());
             continue;
         };
@@ -454,6 +480,11 @@ impl Setup {
     }
 
     pub fn adapter(&mut self) -> (CodexAdapterV2, Arc<Seen>) {
+        let (options, seen) = self.options();
+        (CodexAdapterV2::new(options), seen)
+    }
+
+    pub fn options(&mut self) -> (CodexAdapterV2Options, Arc<Seen>) {
         let seen = Arc::new(Seen::default());
         let script = (with_config_reads(&self.entries), self.gate.take());
         let base_dir = self.base_dir.path().to_string_lossy().into_owned();
@@ -478,7 +509,7 @@ impl Setup {
         if let Some(change) = self.change_options.take() {
             change(&mut options);
         }
-        (CodexAdapterV2::new(options), seen)
+        (options, seen)
     }
 
     pub fn open_input(&self) -> ProviderAdapterV2OpenSessionInput {
@@ -609,6 +640,48 @@ impl Harness {
             .await;
     }
 
+    pub fn attachments_dir(&self) -> String {
+        format!("{}/attachments", self._base_dir.path().to_string_lossy())
+    }
+
+    pub async fn run_turn(&self, attempt_id: &str, text: &str) {
+        self.session
+            .start_turn(self.turn(attempt_id, text))
+            .await
+            .unwrap();
+    }
+
+    /// The `index`th request made of the user, once it is there.
+    pub async fn request(&self, index: usize) -> Value {
+        let requests = |events: &[Value]| of_type(events, "runtime_request.updated");
+        self.until(|collected| requests(&lock(&collected.events)).len() > index)
+            .await;
+        requests(&self.events())[index]["runtimeRequest"].clone()
+    }
+
+    pub async fn decide(&self, request: &Value, decision: ProviderApprovalDecision) {
+        self.session
+            .respond_to_runtime_request(response(request, Some(decision), None))
+            .await
+            .unwrap();
+    }
+
+    /// The approval item that shows `request`.
+    pub fn approval_item(&self, request: &Value) -> Value {
+        turn_items(&self.events(), "approval_request")
+            .into_iter()
+            .find(|item| item["requestId"] == request["id"])
+            .unwrap()
+    }
+
+    pub fn terminal_statuses(&self) -> Vec<Value> {
+        let terminals = self.terminals();
+        terminals
+            .iter()
+            .map(|event| event["status"].clone())
+            .collect()
+    }
+
     /// `makeCodexTestTurnInput`.
     pub fn turn(&self, attempt_id: &str, text: &str) -> ProviderAdapterV2TurnInput {
         turn_input(&self.thread_id, &self.provider_thread, attempt_id, text)
@@ -617,6 +690,34 @@ impl Harness {
     pub fn session_id(&self) -> String {
         self.session.provider_session_id().to_owned()
     }
+}
+
+pub fn response(
+    request: &Value,
+    decision: Option<ProviderApprovalDecision>,
+    answers: Option<Value>,
+) -> ProviderAdapterV2RuntimeRequestResponseInput {
+    ProviderAdapterV2RuntimeRequestResponseInput {
+        request_id: request["id"].as_str().unwrap().to_owned(),
+        decision,
+        feedback: None,
+        answers,
+    }
+}
+
+/// A gate that holds back the entries with `label` until the test opens it.
+pub fn held(label: &'static str) -> (watch::Sender<bool>, Gate) {
+    let (open, opened) = watch::channel(false);
+    let gate: Gate = Arc::new(move |entry| {
+        let mut opened = opened.clone();
+        async move {
+            if entry == label {
+                let _ = opened.wait_for(|opened| *opened).await;
+            }
+        }
+        .boxed()
+    });
+    (open, gate)
 }
 
 pub fn of_type(events: &[Value], event_type: &str) -> Vec<Value> {
