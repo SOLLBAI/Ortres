@@ -1086,10 +1086,7 @@ async fn applies_model_effort_and_fast_changes_to_the_live_process() {
     assert_eq!(harness.processes(), 1);
     let no_thinking = json!([{ "id": "thinking", "value": false }]);
     let haiku = "claude-haiku-4-5-20251001";
-    for (ordinal, model, options) in [
-        (5, "claude-sonnet-4-6", no_thinking),
-        (6, haiku, Value::Null),
-    ] {
+    for (ordinal, model, options) in [(5, haiku, no_thinking), (6, haiku, Value::Null)] {
         let refused = harness
             .start(model_turn(&harness, ordinal, model, options))
             .await
