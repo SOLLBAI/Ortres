@@ -161,6 +161,26 @@ async function waitForRuntime(home, timeoutMs) {
   throw new Error(`Timed out waiting for ${file}${lastError ? `: ${lastError}` : ""}`);
 }
 
+/** The next server on this home needs the lock an ortresd holds until its process is gone. */
+async function waitForOrtresdExit(home) {
+  const { DatabaseSync } = await import("node:sqlite");
+  const started = Date.now();
+  for (;;) {
+    const db = new DatabaseSync(NodePath.join(home, "userdata", "ortresd-owner.sqlite"));
+    try {
+      db.exec("BEGIN EXCLUSIVE");
+      return;
+    } catch (error) {
+      if (Date.now() - started > 15_000) {
+        throw new Error("The ortresd of a stopped t3 still runs", { cause: error });
+      }
+    } finally {
+      db.close();
+    }
+    await sleep(100);
+  }
+}
+
 async function issueToken(repoRoot, home, env, timeoutMs) {
   const started = Date.now();
   let last = "";
@@ -292,6 +312,15 @@ export function createRpcClient(wsUrl) {
   return { ws, ready: open, request, stream, close: () => ws.close() };
 }
 
+/** The server runs, but Node kept the threads. */
+export class NoTakeover extends Error {
+  constructor(logs) {
+    super(`ortresd did not take over the threads\n${logs}`);
+    this.reason = /ORTRES_RUST_ORCHESTRATOR has no effect[^\n"]*/.exec(logs)?.[0];
+  }
+}
+
+/** `options.tmp` is the folder of an earlier server, for a restart with what that one stored. */
 export async function startBackend(options) {
   const { backend, repoRoot, ortresdPath } = options;
   const timeoutMs = options.startupTimeoutMs ?? 60_000;
@@ -300,31 +329,35 @@ export async function startBackend(options) {
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), `ortres-scenarios-${backend}-`));
   const home = NodePath.join(tmp, "home");
   const prepared = options.prepare?.(tmp);
-  writeSettings(home, prepared?.settings ?? replaySettings(repoRoot));
+  if (prepared?.settings !== undefined || !NodeFS.existsSync(NodePath.join(home, "userdata"))) {
+    writeSettings(home, prepared?.settings ?? replaySettings(repoRoot));
+  }
   // A server that was stopped by force leaves its address behind.
   NodeFS.rmSync(NodePath.join(home, "userdata", "server-runtime.json"), { force: true });
   const port = await reservePort();
   const env = sanitizedEnv({ ...offlineEnv(tmp), ...prepared?.env });
+  if (backend !== "node" && options.rustOrchestrator) env.ORTRES_RUST_ORCHESTRATOR = "1";
   const flags = ["--base-dir", home, "--port", String(port), "--host", "127.0.0.1", "--no-browser"];
+  if (backend !== "node" && (ortresdPath === undefined || !NodeFS.existsSync(ortresdPath))) {
+    throw new Error(`ortresd binary not found at ${ortresdPath}`);
+  }
   let child;
-  if (backend === "node") {
+  if (backend === "node" || backend === "t3") {
     child = NodeChildProcess.spawn(process.execPath, ["apps/server/src/bin.ts", ...flags], {
       cwd: repoRoot,
-      env,
+      env:
+        backend === "t3" ? { ...env, ORTRES_ORTRESD: "1", ORTRES_ORTRESD_PATH: ortresdPath } : env,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       detached: NodePath.sep !== "\\",
     });
   } else if (backend === "ortresd") {
-    if (ortresdPath === undefined || !NodeFS.existsSync(ortresdPath)) {
-      throw new Error(`ortresd binary not found at ${ortresdPath}`);
-    }
     child = NodeChildProcess.spawn(
       ortresdPath,
       ["--node", process.execPath, "--node-entry", "apps/server/src/bin.ts", ...flags],
       {
         cwd: repoRoot,
-        env: options.rustOrchestrator ? { ...env, ORTRES_RUST_ORCHESTRATOR: "1" } : env,
+        env,
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
         detached: NodePath.sep !== "\\",
@@ -358,11 +391,21 @@ export async function startBackend(options) {
     ]);
     // Node keeps the threads when ortresd cannot run them, and every flow would pass all the same.
     const taken = NodePath.join(home, "userdata", "orchestration-backups", "current.json");
-    if (backend === "ortresd" && options.rustOrchestrator && !NodeFS.existsSync(taken)) {
-      throw new Error(`ortresd did not take over the threads\n${logs}`);
+    if (backend !== "node" && options.rustOrchestrator && !NodeFS.existsSync(taken)) {
+      throw new NoTakeover(logs);
+    }
+    if (backend === "t3") {
+      if (new URL(runtime.origin).port !== String(port)) {
+        throw new Error(
+          `t3 published ${runtime.origin} instead of ortresd's port ${port}\n${logs}`,
+        );
+      }
+      if (logs.includes("Running without Ortres's Rust server")) {
+        throw new Error(`t3 runs without ortresd\n${logs}`);
+      }
     }
     const origin = backend === "ortresd" ? `http://127.0.0.1:${port}` : runtime.origin;
-    const token = await issueToken(repoRoot, home, env, timeoutMs);
+    const token = options.token ?? (await issueToken(repoRoot, home, env, timeoutMs));
     const started = Date.now();
     let ticket;
     let lastError = "";
@@ -401,12 +444,15 @@ export async function startBackend(options) {
       tmp,
       home,
       port,
+      token,
       client,
       logs: () => logs,
       async stop({ keep = options.keep } = {}) {
         client.close();
         killTree(child);
-        await Promise.race([exited, sleep(5000)]);
+        const ended = await Promise.race([exited, sleep(keep ? 15_000 : 5000)]);
+        if (keep && ended === undefined) throw new Error(`${backend} did not stop\n${logs}`);
+        if (backend === "t3") await waitForOrtresdExit(home);
         if (!keep) {
           try {
             NodeFS.rmSync(tmp, { recursive: true, force: true });
@@ -425,8 +471,8 @@ export async function startBackend(options) {
   }
 }
 
-export function createNormalizer(replacements) {
-  const interned = new Map();
+/** Puts names in the place of paths that differ from run to run. */
+export function createPathMask(replacements) {
   const replacementsSorted = [...replacements]
     .filter(([, value]) => typeof value === "string" && value.length > 0)
     .flatMap(([name, value]) => [
@@ -435,6 +481,18 @@ export function createNormalizer(replacements) {
       [JSON.stringify(value).slice(1, -1), `<${name}>`],
     ])
     .sort((a, b) => b[0].length - a[0].length);
+  return (value) => {
+    let text = value;
+    for (const [from, to] of replacementsSorted) {
+      if (from.length > 0) text = text.split(from).join(to);
+    }
+    return text;
+  };
+}
+
+export function createNormalizer(replacements) {
+  const interned = new Map();
+  const maskPaths = createPathMask(replacements);
 
   const intern = (prefix, value) => {
     if (!interned.has(value)) interned.set(value, `<${prefix}:${interned.size + 1}>`);
@@ -442,10 +500,7 @@ export function createNormalizer(replacements) {
   };
 
   const normalizeString = (value) => {
-    let text = value;
-    for (const [from, to] of replacementsSorted) {
-      if (from.length > 0) text = text.split(from).join(to);
-    }
+    let text = maskPaths(value);
     text = text.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, "<TIME>");
     text = text.replace(
       /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,

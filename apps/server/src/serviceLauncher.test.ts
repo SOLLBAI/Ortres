@@ -32,6 +32,7 @@ import {
   serviceLauncherIsServing,
   serviceLauncherLockPath,
   stateDirOwned,
+  waitForOrtresdExit,
   writeServiceState,
 } from "./serviceLauncher.ts";
 import {
@@ -40,6 +41,8 @@ import {
   isExactServiceVersion,
   decodeServiceUnit,
   disabledServiceTask,
+  ORCHESTRATION_LOCK_FILE,
+  ORTRESD_LOCK_FILE,
   SERVICE_ENV_FILE,
   SERVICE_LAUNCHER_PROTOCOL,
   SERVICE_RESTART_PENDING_FILE,
@@ -1642,6 +1645,106 @@ if (context.update?.status === "pending") {
           restored.close();
         }
       }),
+  );
+
+  it.effect("waits for the ortresd of a stopped server, and gives up in the end", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-wait-" });
+      const databasePath = path.join(root, "state.sqlite");
+      yield* Effect.promise(() => waitForOrtresdExit(databasePath));
+      assert.deepEqual(yield* fs.readDirectory(root), []);
+
+      const held = [ORTRESD_LOCK_FILE, ORCHESTRATION_LOCK_FILE].map((file) => {
+        const lock = new NodeSqlite.DatabaseSync(path.join(root, file));
+        lock.exec("BEGIN EXCLUSIVE;");
+        return lock;
+      });
+      // An ortresd that runs the threads holds both, one of the desktop app only the second.
+      for (const lock of held) {
+        yield* Effect.promise(() =>
+          expect(waitForOrtresdExit(databasePath, 1)).rejects.toThrow("still uses the database"),
+        );
+        lock.close();
+      }
+      yield* Effect.promise(() => waitForOrtresdExit(databasePath));
+    }),
+  );
+
+  it.effect("starts no trial while the ortresd of the stopped server still runs", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-ortresd-" });
+      const statePath = path.join(root, "runtime", "service-state.json");
+      const databasePath = path.join(root, "userdata", "state.sqlite");
+      const lockPath = path.join(root, "userdata", ORTRESD_LOCK_FILE);
+      const observationPath = path.join(root, "observation.txt");
+      yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
+      new NodeSqlite.DatabaseSync(databasePath).close();
+      const childSource = `
+import { writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+const paths = ${JSON.stringify({ databasePath, lockPath, observationPath })};
+const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
+if (context.update?.status === "pending") {
+  let observation = "free";
+  try {
+    new DatabaseSync(paths.lockPath, { timeout: 0 }).exec("BEGIN EXCLUSIVE;");
+  } catch {
+    observation = "held";
+  }
+  writeFileSync(paths.observationPath, observation);
+  process.exit(1);
+} else if (context.update === undefined) {
+  process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: paths.databasePath });
+  setInterval(() => {}, 1_000);
+} else {
+  process.exit(0);
+}
+`;
+      for (const version of ["1.0.0", "1.1.0"]) {
+        const versionDir = path.join(root, "runtime", "versions", version);
+        yield* writeFakeRuntime(fs, path, versionDir, childSource);
+      }
+      yield* Effect.promise(() =>
+        writeServiceState(statePath, {
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.0.0",
+        }),
+      );
+
+      using ortresd = new NodeSqlite.DatabaseSync(lockPath);
+      ortresd.exec("BEGIN EXCLUSIVE;");
+      const spawnedBefore = spawnedChildren.length;
+      let spawnedWhileHeld = 0;
+      spawnHook.current = (child) => {
+        if (spawnedChildren.length !== spawnedBefore + 1) return;
+        child.once("exit", () => {
+          // As long as an ortresd that still ends its agents.
+          // @effect-diagnostics-next-line globalTimers:off - the launcher waits in real time.
+          setTimeout(() => {
+            spawnedWhileHeld = spawnedChildren.length - spawnedBefore;
+            ortresd.close();
+          }, 500);
+        });
+      };
+      const launcher = new Launcher(root, yield* Effect.promise(() => readServiceState(statePath)));
+      yield* Effect.promise(() =>
+        launcher
+          .run()
+          .catch(() => undefined)
+          .finally(() => {
+            spawnHook.current = undefined;
+          }),
+      );
+
+      assert.equal(spawnedWhileHeld, 1);
+      assert.equal(yield* fs.readFileString(observationPath), "free");
+      const state = yield* Effect.promise(() => readServiceState(statePath));
+      assert.equal(state.update?.status, "rolled-back");
+    }),
   );
 
   const requestRejectedUpdate = (backupSpaceProbe: Partial<BackupSpaceProbe>) =>

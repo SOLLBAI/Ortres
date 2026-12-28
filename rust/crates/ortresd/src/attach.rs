@@ -14,16 +14,24 @@
 //! 3. ortresd binds the public port and prints a [`READY_LINE`] line.
 //! 4. ortresd serves until its stdin closes, then exits 0.
 //!
+//! `--lock <file>` after `--attach` makes ortresd hold that file's lock for as long as its process
+//! exists. A parent that can end before ortresd does (`t3 serve`, SIGKILLed by its launcher) uses it
+//! to keep the next pair away from the database until this one is gone.
+//!
 //! Failures the parent falls back from (by running Node alone) exit with the
 //! codes on [`Error::exit_code`]; any other failure exits 1.
 
 use crate::sidecar::Listen;
 use serde_json::json;
 use std::fmt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tokio::io::{AsyncBufRead, Lines};
 
-/// The first argument that selects attach mode; it takes no other argument.
+/// The first argument that selects attach mode.
 pub const FLAG: &str = "--attach";
+/// The only argument attach mode takes, with the file to lock.
+const LOCK_FLAG: &str = "--lock";
 const HEADER_LINE: &str = "ORTRESD_ATTACH ";
 /// Printed once the public listeners are bound: `ORTRESD_READY {"port":p}`.
 pub const READY_LINE: &str = "ORTRESD_READY ";
@@ -31,8 +39,10 @@ pub const READY_LINE: &str = "ORTRESD_READY ";
 pub const EXIT_USAGE: i32 = 64;
 pub const EXIT_MTLS: i32 = 65;
 pub const EXIT_BIND: i32 = 66;
+pub const EXIT_LOCKED: i32 = 67;
 
-/// Git short SHA a release build may set at compile time; plain builds leave it unset.
+/// What a release build adds to tell its ortresd from others of the same crate version: the
+/// release and a hash of the sources. Plain builds leave it unset.
 const GIT_SHA_ENV: Option<&str> = option_env!("ORTRESD_GIT_SHA");
 
 /// This binary's version on the attach line: the crate version, plus
@@ -86,8 +96,10 @@ pub fn ready_line(port: u16) -> String {
 
 #[derive(Debug)]
 pub enum Error {
-    /// `--attach` came with other arguments.
+    /// `--attach` came with arguments it does not take.
     Usage,
+    /// Another ortresd still holds the lock file, or it cannot be opened.
+    Locked(rusqlite::Error),
     /// Node serves local mTLS, which ortresd cannot front yet.
     Mtls,
     /// The public port could not be bound; the message names the address.
@@ -101,6 +113,7 @@ impl Error {
     pub fn exit_code(&self) -> i32 {
         match self {
             Self::Usage => EXIT_USAGE,
+            Self::Locked(_) => EXIT_LOCKED,
             Self::Mtls => EXIT_MTLS,
             Self::Bind(_) => EXIT_BIND,
             Self::NoListen | Self::Io(_) => 1,
@@ -111,7 +124,8 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Usage => write!(f, "usage: ortresd {FLAG} (no other arguments)"),
+            Self::Usage => write!(f, "usage: ortresd {FLAG} [{LOCK_FLAG} <file>]"),
+            Self::Locked(error) => write!(f, "could not take the lock of this server: {error}"),
             Self::Mtls => write!(
                 f,
                 "ortresd cannot serve local mTLS yet; run the Node server directly"
@@ -130,6 +144,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
+            Self::Locked(error) => Some(error),
             _ => None,
         }
     }
@@ -137,15 +152,38 @@ impl std::error::Error for Error {
 
 /// Whether the arguments select attach mode: `None` for the default mode,
 /// which keeps every argument as it is today.
-pub fn requested(args: &[String]) -> Option<Result<(), Error>> {
+pub fn requested(args: &[String]) -> Option<Result<Options, Error>> {
     match args {
-        [first, rest @ ..] if first == FLAG => Some(if rest.is_empty() {
-            Ok(())
-        } else {
-            Err(Error::Usage)
+        [first, rest @ ..] if first == FLAG => Some(match rest {
+            [] => Ok(Options { lock: None }),
+            [flag, file] if flag == LOCK_FLAG && !file.is_empty() => Ok(Options {
+                lock: Some(PathBuf::from(file)),
+            }),
+            _ => Err(Error::Usage),
         }),
         _ => None,
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Options {
+    pub lock: Option<PathBuf>,
+}
+
+/// An exclusive transaction on a file that never holds data, as `server_ownership` does it: the OS
+/// drops it with the process, however that ends.
+pub struct HeldLock {
+    _db: rusqlite::Connection,
+}
+
+pub fn hold_lock(file: &Path) -> Result<HeldLock, Error> {
+    let db = rusqlite::Connection::open(file).map_err(Error::Locked)?;
+    // The parent waited for the lock already; it may still be closing its own probe.
+    db.busy_timeout(Duration::from_millis(500))
+        .map_err(Error::Locked)?;
+    db.execute_batch("BEGIN EXCLUSIVE;")
+        .map_err(Error::Locked)?;
+    Ok(HeldLock { _db: db })
 }
 
 /// Reads lines until Node's listen line, skipping the rest of its output.
@@ -231,13 +269,36 @@ mod tests {
     }
 
     #[test]
-    fn attach_mode_is_only_the_first_argument_alone() {
+    fn attach_mode_is_only_the_first_argument() {
         let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert!(requested(&args(&[])).is_none());
         assert!(requested(&args(&["--node", "n", "--attach"])).is_none());
-        assert!(matches!(requested(&args(&["--attach"])), Some(Ok(()))));
-        let usage = requested(&args(&["--attach", "--node", "n"]));
-        assert!(matches!(&usage, Some(Err(error)) if error.exit_code() == 64));
+        let lock = |list: &[&str]| requested(&args(list)).and_then(Result::ok).map(|o| o.lock);
+        assert_eq!(lock(&["--attach"]), Some(None));
+        assert_eq!(
+            lock(&["--attach", "--lock", "/h/u/ortresd.lock"]),
+            Some(Some(PathBuf::from("/h/u/ortresd.lock")))
+        );
+        for wrong in [
+            &["--attach", "--node", "n"][..],
+            &["--attach", "--lock"],
+            &["--attach", "--lock", ""],
+            &["--attach", "--lock", "f", "more"],
+        ] {
+            let usage = requested(&args(wrong));
+            assert!(matches!(&usage, Some(Err(error)) if error.exit_code() == 64));
+        }
+    }
+
+    #[test]
+    fn a_second_ortresd_does_not_get_the_lock_of_the_first() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("ortresd.lock");
+        let first = hold_lock(&file)?;
+        assert_eq!(hold_lock(&file).err().map(|e| e.exit_code()), Some(67));
+        drop(first);
+        hold_lock(&file)?;
+        Ok(())
     }
 
     #[tokio::test]

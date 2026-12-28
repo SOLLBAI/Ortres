@@ -1,5 +1,4 @@
 import {
-  ProviderDriverKind,
   providerInstanceConfigEnabledFlag,
   resolveProviderInstanceEnabled,
   ServerSettings,
@@ -21,6 +20,7 @@ import { BUILD_MIGRATION_HEAD } from "../persistence/databaseMigrationHead.ts";
 import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import * as Settings from "../serverSettings.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
+import { isRunnable } from "./OrtresdProviderInstances.ts";
 
 /** Runs the threads in ortresd. Off unless the variable is set. */
 const enabled = Config.Boolean("ORTRES_RUST_ORCHESTRATOR").pipe(
@@ -58,8 +58,6 @@ const keepThreadsHere = (reason: string) =>
     `ORTRES_RUST_ORCHESTRATOR has no effect, so this server runs the threads: ${reason}`,
   ).pipe(Effect.andThen(forgetCurrentBackup), Effect.as("node" as const));
 
-const ACP_REGISTRY = ProviderDriverKind.make("acpRegistry");
-
 /**
  * Why ortresd cannot run every thread of this server, or undefined. Asked before it takes the
  * tables: afterwards such a thread could only fail at its next message.
@@ -73,7 +71,7 @@ const unfit = Effect.gen(function* () {
   const settings = yield* service.getSettings;
   const runnable = new Set<string>();
   for (const [id, instance] of Object.entries(deriveProviderInstanceConfigMap(settings))) {
-    if (instance.driver === ACP_REGISTRY) {
+    if (isRunnable(instance.driver)) {
       if (resolveProviderInstanceEnabled(instance)) runnable.add(id);
       continue;
     }
@@ -83,7 +81,7 @@ const unfit = Effect.gen(function* () {
       instance.enabled === undefined &&
       providerInstanceConfigEnabledFlag(instance.config) === undefined;
     if (undecided || resolveProviderInstanceEnabled(instance)) {
-      return `the provider ${id} is on, and ortresd can only run ACP Registry agents`;
+      return `the provider ${id} is on, and ortresd cannot run its agent yet`;
     }
   }
   // Imported first, so that the check below sees the providers of all threads.
@@ -98,7 +96,7 @@ const unfit = Effect.gen(function* () {
   const missing = used.find(({ instanceId }) => instanceId === null || !runnable.has(instanceId));
   return missing === undefined
     ? undefined
-    : `a thread uses the provider ${missing.instanceId ?? "(none)"}, which is off or is no ACP Registry agent`;
+    : `a thread uses the provider ${missing.instanceId ?? "(none)"}, which is off or whose agent ortresd cannot run yet`;
 }).pipe(
   Effect.catch((cause) =>
     Effect.logWarning("Could not check whether ortresd can run the threads", { cause }).pipe(

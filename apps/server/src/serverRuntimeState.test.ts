@@ -22,6 +22,7 @@ import { renderBootServicePlist, renderBootServiceUnit } from "./cloud/bootServi
 import { ServiceLauncherHostProcess } from "./cloud/serviceLauncherClient.ts";
 import { SERVICE_LAUNCHER_CONTEXT_ENV } from "./cloud/serviceProtocol.ts";
 import * as ProcessRunner from "./processRunner.ts";
+import { ORCHESTRATION_LOCK_FILE, ORTRESD_LOCK_FILE } from "./cloud/serviceProtocol.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as ServerRuntimeState from "./serverRuntimeState.ts";
 
@@ -205,7 +206,7 @@ describe("server ownership", () => {
         const path = yield* Path.Path;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-threads-" });
         const statePath = path.join(root, "server-runtime.json");
-        const lockPath = path.join(root, "orchestration-owner.sqlite");
+        const lockPath = path.join(root, ORCHESTRATION_LOCK_FILE);
         yield* Effect.scoped(ServerOwnership.acquireServerOwnership(statePath));
         assert.isFalse(yield* fs.exists(lockPath));
 
@@ -229,6 +230,26 @@ describe("server ownership", () => {
         yield* TestClock.adjust("1 second");
         yield* Fiber.join(waiting);
       }).pipe(Effect.provide(layerOwnership)),
+  );
+
+  it.effect("waits for the ortresd that t3 started only where no server runs", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-ortresd-" });
+      const statePath = path.join(root, "server-runtime.json");
+      using ortresd = new NodeSqlite.DatabaseSync(path.join(root, ORTRESD_LOCK_FILE));
+      ortresd.exec("BEGIN EXCLUSIVE;");
+      // A server's own ortresd holds the lock while the server starts.
+      yield* Effect.scoped(ServerOwnership.acquireServerOwnership(statePath));
+
+      const refused = yield* Effect.scoped(ServerOwnership.holdServerOwnershipLock(statePath)).pipe(
+        Effect.flip,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("20 seconds");
+      assert.equal((yield* Fiber.join(refused))._tag, "ServerAlreadyRunningError");
+    }).pipe(Effect.provide(layerOwnership)),
   );
 
   describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("lock file checks", () => {

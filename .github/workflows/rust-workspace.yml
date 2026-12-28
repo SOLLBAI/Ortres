@@ -141,16 +141,25 @@ jobs:
       - name: Scenario suite (Node vs ortresd)
         if: ${{ matrix.scenarios }}
         run: >-
+          node --test rust/tools/scenarios/thread-tables.test.mjs &&
           node rust/tools/scenarios/run.mjs --backend both
           --ortresd rust/target/release/ortresd
           --out "${{ runner.temp }}/scenario-results.json"
+
+      # The way `t3 serve` and the background service run, which start ortresd themselves.
+      - name: Scenario suite (t3 starting ortresd)
+        if: ${{ matrix.scenarios }}
+        run: >-
+          node rust/tools/scenarios/run.mjs --backend t3
+          --ortresd rust/target/release/ortresd
+          --out "${{ runner.temp }}/scenario-results-t3.json"
 
       - name: Upload scenario results
         if: ${{ matrix.scenarios && failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scenario-results-${{ runner.os }}
-          path: ${{ runner.temp }}/scenario-results.json
+          path: ${{ runner.temp }}/scenario-results*.json
           if-no-files-found: ignore
           retention-days: 7
 

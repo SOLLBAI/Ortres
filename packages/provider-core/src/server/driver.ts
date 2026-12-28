@@ -9,6 +9,7 @@ import type {
   ProviderDriverKind,
   ResolvedProviderInstanceEnvironment,
   ProviderInstanceId,
+  ProviderSetupError,
   ServerProvider,
   ServerProviderWorkspaceSnapshot,
 } from "@ortres/contracts";
@@ -65,6 +66,22 @@ export interface ProviderInstance {
   readonly orchestrationAdapter: ProviderAdapter.ProviderAdapterV2["Service"];
   readonly textGeneration: ProviderTextGeneration;
   readonly auth?: ProviderAuthController;
+  /**
+   * What a session of an instance whose sign-in Ortres manages starts with, for sessions that
+   * ortresd runs. It leases the runtime for as long as the scope lives.
+   */
+  readonly managedRuntime?: Effect.Effect<
+    {
+      readonly binaryPath: string;
+      readonly homePath: string;
+      readonly launchArgs: string;
+      readonly environment: NodeJS.ProcessEnv;
+      /** Changes with the signed-in account. */
+      readonly revision: string;
+    },
+    ProviderSetupError,
+    Scope.Scope
+  >;
   /** What the driver made it from, for ortresd to run its sessions. It can hold secrets. */
   readonly launch?: Pick<
     ProviderDriverCreateInput<unknown>,

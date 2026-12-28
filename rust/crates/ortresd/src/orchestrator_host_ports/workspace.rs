@@ -42,7 +42,7 @@ use crate::owned_tables::{Caller, OwnedTables, now_iso};
 use crate::project::managed_project_folders::{self, ManagedProjectFoldersDeps};
 use crate::project::node_projects::ServerGit;
 use crate::project::project_clone_host::PROJECT_CLONES;
-use crate::project::project_enrichment_service;
+use crate::project::project_enrichment_service::{self, ProjectEnrichmentService};
 use crate::project::project_favicon_resolver::ProjectFaviconResolver;
 use crate::project::project_service::{
     self, ProjectService, ProjectServiceDeps, ServerSettingsService,
@@ -90,6 +90,7 @@ pub struct WorkspaceInputs {
 /// The fields of `HostPorts` of the same names, and what else is built over the same services.
 pub struct WorkspacePorts {
     pub projects: Arc<ProjectService>,
+    pub enrichment: Arc<ProjectEnrichmentService>,
     pub folders: WorkspaceFolders,
     pub session_projects: Arc<dyn ProviderSessionProjects>,
     pub turn_start_projects: Arc<dyn ProviderTurnStartProjects>,
@@ -344,9 +345,10 @@ pub fn workspace_ports(inputs: WorkspaceInputs) -> WorkspacePorts {
         turn_start_projects: project_reads,
         finalization_projects: Arc::new(ProjectServices {
             projects: Arc::clone(&projects),
-            enrichment,
+            enrichment: Arc::clone(&enrichment),
         }),
         projects,
+        enrichment,
         baseline_checkpoints: checkpoints.clone(),
         checkpoint_capture: Arc::new(capture),
         rollback_checkpoints: checkpoints,

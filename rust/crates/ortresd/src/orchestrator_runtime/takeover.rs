@@ -21,7 +21,7 @@ use ortres_db::{OpenError, WritableDatabase};
 use rusqlite::{Connection, ErrorCode};
 use serde::{Deserialize, Serialize};
 
-/// `ORCHESTRATION_LOCK_FILE` in serverOwnership.ts. Holds no data and is never deleted.
+/// `ORCHESTRATION_LOCK_FILE` in serviceProtocol.ts. Holds no data and is never deleted.
 const LOCK_FILE: &str = "orchestration-owner.sqlite";
 /// `ORCHESTRATION_BACKUP_FOLDER` in OrtresdOrchestration.ts.
 const BACKUP_FOLDER: &str = "orchestration-backups";

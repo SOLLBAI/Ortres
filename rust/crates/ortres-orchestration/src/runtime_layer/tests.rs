@@ -25,6 +25,7 @@ use crate::projection_replay;
 use crate::provider_session_manager::RuntimeClock;
 
 mod client;
+mod client_shell;
 mod deletion;
 mod host;
 mod legacy;
