@@ -108,8 +108,9 @@ pub struct RunningThreads {
     pub agents: Arc<ThreadAgents>,
     /// Empty once the threads were stopped.
     work: Mutex<Option<Work>>,
-    /// Held for the life of the process, as `runtime` can write that long.
-    _ownership: Ownership,
+    /// Held for the life of the process, as `runtime` can write that long. Its connection is not
+    /// `Sync`; nobody locks it.
+    _ownership: std::sync::Mutex<Ownership>,
 }
 
 static RUNNING: OnceLock<Arc<RunningThreads>> = OnceLock::new();
@@ -286,7 +287,7 @@ async fn start(granted: Granted) -> Result<(), String> {
             workers,
             _continuations: continuations,
         })),
-        _ownership: granted.ownership,
+        _ownership: std::sync::Mutex::new(granted.ownership),
     });
     if RUNNING.set(running).is_err() {
         return Err("ortresd already runs the threads".to_owned());
