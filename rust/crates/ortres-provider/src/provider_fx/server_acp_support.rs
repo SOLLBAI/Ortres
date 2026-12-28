@@ -670,6 +670,7 @@ mod tests {
         for confined in [
             json!({ "approvalPolicy": "on-request" }),
             json!({ "sandboxPolicy": { "type": "readOnly" } }),
+            json!({ "sandboxPolicy": null }),
         ] {
             let mut value = json!({ "runtimeMode": "full-access", "interactionMode": "default", "cwd": "/work" });
             if let Some(object) = confined.as_object() {

@@ -82,7 +82,11 @@ pub struct ProviderAdapterV2RuntimePolicy {
         deserialize_with = "deserialize_present"
     )]
     pub approval_policy: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present"
+    )]
     pub sandbox_policy: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_runtime_mode: Option<RuntimeMode>,
@@ -349,6 +353,22 @@ mod tests {
         );
         let decoded: ProviderAdapterV2RuntimePolicy = serde_json::from_value(encoded).unwrap();
         assert_eq!(decoded, policy);
+    }
+
+    #[test]
+    fn runtime_policy_keeps_null_policies_apart_from_absent_ones() {
+        let encoded = json!({
+            "runtimeMode": "full-access",
+            "interactionMode": "default",
+            "cwd": null,
+            "approvalPolicy": null,
+            "sandboxPolicy": null,
+        });
+        let policy: ProviderAdapterV2RuntimePolicy =
+            serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(policy.approval_policy, Some(Value::Null));
+        assert_eq!(policy.sandbox_policy, Some(Value::Null));
+        assert_eq!(serde_json::to_value(&policy).unwrap(), encoded);
     }
 
     #[test]

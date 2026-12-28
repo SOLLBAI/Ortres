@@ -197,7 +197,12 @@ impl<T> SlidingQueue<T> {
 struct PendingRequest {
     deferred: oneshot::Sender<Result<Option<Value>, CodexAppServerError>>,
     method: String,
+    on_result: Option<OnResult>,
 }
+
+/// Runs on the result of a request before the next frame is read. The caller only wakes later, when
+/// notifications that came after the result may already be handled.
+pub type OnResult = Box<dyn FnOnce(&Value) + Send>;
 
 /// A request id as a map key; JavaScript keeps `1` and `"1"` apart.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -335,6 +340,16 @@ impl CodexAppServerPatchedProtocol {
         method: &str,
         payload: Option<&Value>,
     ) -> Result<Option<Value>, CodexAppServerError> {
+        self.request_then(method, payload, None).await
+    }
+
+    /// [`Self::request`], with something to do on its result.
+    pub async fn request_then(
+        &self,
+        method: &str,
+        payload: Option<&Value>,
+        on_result: Option<OnResult>,
+    ) -> Result<Option<Value>, CodexAppServerError> {
         let (deferred, response) = oneshot::channel();
         let request_id = {
             let mut state = lock(&self.shared.state);
@@ -345,6 +360,7 @@ impl CodexAppServerPatchedProtocol {
                 PendingRequest {
                     deferred,
                     method: method.to_owned(),
+                    on_result,
                 },
             );
             request_id
@@ -516,6 +532,9 @@ impl Shared {
         let Some(request) = lock(&self.state).pending.remove(&request_id) else {
             return;
         };
+        if let (None, Some(result), Some(on_result)) = (&error, &result, request.on_result) {
+            on_result(result);
+        }
         let _ = request.deferred.send(match error {
             Some(error) => Err(CodexAppServerRequestError::from_protocol_error(
                 error,

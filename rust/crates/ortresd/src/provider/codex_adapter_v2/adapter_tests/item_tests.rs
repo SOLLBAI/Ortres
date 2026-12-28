@@ -7,8 +7,8 @@ use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 
 use super::harness::{
-    Entry, Gate, Setup, assistant_texts, emit, held, lock, notify, of_type, preamble, replay_turn,
-    turn_completed, turn_items,
+    Entry, Gate, Setup, assistant_texts, emit, exchange, held, lock, notify, of_type, preamble,
+    replay_turn, turn_completed, turn_items,
 };
 
 const THREAD: &str = "item-thread";
@@ -188,7 +188,7 @@ async fn keeps_an_asynchronous_alert_distinguishable_from_the_final_answer() {
     assert_eq!(delivery("msg_final"), None);
 }
 
-// CodexAdapterV2.test.ts:4912. The Stop rows need interrupts.
+// CodexAdapterV2.test.ts:4912. `stop_tests` has the Stop rows.
 #[tokio::test]
 async fn settles_unfinished_items_without_changing_completed_ones() {
     let ms = |ms: i64| json!(iso_from_epoch_ms(ms));
@@ -369,7 +369,7 @@ async fn projects_generated_images() {
     }
 }
 
-// CodexAdapterV2.test.ts:7018. The stop row needs interrupts.
+// CodexAdapterV2.test.ts:7018. `stop_tests` has the stop row.
 #[tokio::test]
 async fn retains_generating_images_after_settlement_until_they_complete() {
     let image = |id: &str, phase: &str| {
@@ -581,6 +581,12 @@ async fn settles_leftover_tools_but_not_persistent_ones_when_a_turn_completes() 
 /// its native thread.
 #[tokio::test]
 async fn follows_a_background_command_until_its_thread_closes() {
+    let [asked, live] = exchange(
+        4,
+        "thread/backgroundTerminals/list",
+        json!({ "threadId": THREAD }),
+        json!({ "result": { "data": [{ "processId": "1" }], "nextCursor": null } }),
+    );
     let command = |status: &str| {
         json!({
             "type": "commandExecution", "id": "server", "command": "serve", "status": status,
@@ -589,6 +595,8 @@ async fn follows_a_background_command_until_its_thread_closes() {
     let entries = script([
         item_event("started", command("inProgress")),
         turn_completed(THREAD, TURN, "completed"),
+        asked,
+        live,
         notify(
             "item/commandExecution/outputDelta",
             json!({ "threadId": THREAD, "turnId": TURN, "itemId": "server", "delta": "ready\n" }),

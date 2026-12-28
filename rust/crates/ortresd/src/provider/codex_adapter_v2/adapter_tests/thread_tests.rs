@@ -22,7 +22,7 @@ use super::harness::{
 /// 1782622450 seconds.
 const RESUMED_AT: &str = "2026-06-28T04:54:10.000Z";
 
-fn mcp_session(setup: &Setup) -> McpProviderSessionConfig {
+pub fn mcp_session(setup: &Setup) -> McpProviderSessionConfig {
     McpProviderSessionConfig {
         environment_id: "environment-codex-mcp".to_owned(),
         thread_id: setup.thread_id(),
@@ -81,7 +81,7 @@ fn resume_input(
     }
 }
 
-async fn resume(harness: &Harness) -> Result<Value, ProviderAdapterV2Error> {
+pub async fn resume(harness: &Harness) -> Result<Value, ProviderAdapterV2Error> {
     let input = resume_input(harness.provider_thread.clone(), None);
     harness.session.resume_thread(input).await
 }

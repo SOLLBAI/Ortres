@@ -13,7 +13,8 @@ use serde_json::{Map, Value, json};
 use tokio::sync::{oneshot, watch};
 
 use super::super::{CODEX_PROVIDER, now_iso};
-use super::{ActiveTurn, ItemFrame, State, text_of};
+use super::turns::{ItemFrame, TurnContext};
+use super::{State, text_of};
 
 /// The request kinds the user allowed for the session.
 pub type Allowance = Arc<Mutex<HashSet<&'static str>>>;
@@ -57,12 +58,12 @@ pub struct McpSignIn {
 /// A question's Ortres id and its Codex id, for each question.
 pub type NativeQuestionIds = Vec<(String, String)>;
 
-impl ActiveTurn {
+impl TurnContext {
     fn provider_session_id(&self) -> Result<&str, String> {
         text_of(&self.input.provider_thread, "providerSessionId").ok_or_else(|| {
             format!(
                 "Provider thread {} is missing a provider session id.",
-                text_of(&self.input.provider_thread, "id").unwrap_or_default()
+                self.provider_thread_id()
             )
         })
     }
@@ -78,7 +79,7 @@ impl ActiveTurn {
     ) -> ProviderAdapterV2Event {
         ProviderAdapterV2Event::RuntimeRequestUpdated(RuntimeRequestUpdated {
             driver: CODEX_PROVIDER.to_owned(),
-            thread_id: Some(self.input.thread_id.clone()),
+            thread_id: Some(self.thread_id.clone()),
             runtime_request: json!({
                 "id": request_id,
                 "nodeId": node_id,
@@ -114,6 +115,10 @@ impl State {
         }
     }
 
+    pub fn forget_session_approvals(&mut self, native_thread_id: &str) {
+        self.session_approvals.remove(native_thread_id);
+    }
+
     /// `sessionAllowance`. An answer goes to the set its request was made with, so a mode change
     /// makes late answers count for nothing.
     pub fn session_allowance(&mut self, native_thread_id: &str, native_turn_id: &str) -> Allowance {
@@ -142,11 +147,13 @@ impl State {
         &mut self,
         approval: &Approval<'_>,
     ) -> Result<(String, oneshot::Receiver<ProviderApprovalDecision>), String> {
-        let turn = self
+        let asking = self
             .turns
             .active
-            .get_mut(approval.native_turn_id)
+            .get(approval.native_turn_id)
             .ok_or_else(|| format!("Codex turn {} has ended.", approval.native_turn_id))?;
+        // A child's approval shows on the root turn the user looks at.
+        let (turn, child_node_id) = self.approval_owner(&asking.context);
         let created_at = now_iso();
         let native_item_id = approval.native_item_id;
         let position_key = format!("{native_item_id}:approval:{}", approval.native_request_id);
@@ -172,10 +179,9 @@ impl State {
             completed_at: None,
             updated_at: &created_at,
         });
-        node["parentNodeId"] = json!(derive::node_from_provider_item(
-            CODEX_PROVIDER,
-            native_item_id
-        ));
+        node["parentNodeId"] = json!(child_node_id.unwrap_or_else(|| {
+            derive::node_from_provider_item(CODEX_PROVIDER, native_item_id)
+        }));
         node["runtimeRequestId"] = json!(request_id);
         turn_item["type"] = json!("approval_request");
         turn_item["requestId"] = json!(request_id);
@@ -229,6 +235,7 @@ impl State {
         let turn = self
             .turns
             .get_mut(native_turn_id)
+            .map(|turn| Arc::clone(&turn.context))
             .ok_or_else(|| format!("Codex turn {native_turn_id} has ended."))?;
         let created_at = now_iso();
         let provider_session_id = turn.provider_session_id()?;
