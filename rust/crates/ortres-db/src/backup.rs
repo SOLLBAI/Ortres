@@ -43,10 +43,12 @@ pub fn back_up(
     if finished.try_exists()? {
         return Err(BackupError::Exists(finished));
     }
+    // Before the folder, which must not appear when there is nothing to copy.
+    let database = Database::open(source, expected_head)?;
     fs::create_dir_all(folder)?;
     let unfinished = folder.join(UNFINISHED);
     remove_unfinished(&unfinished)?;
-    let copied = copy(source, expected_head, &unfinished)
+    let copied = copy(&database, source, &unfinished)
         .and_then(|()| Ok(fs::rename(&unfinished, &finished)?))
         .and_then(|()| Ok(sync_folder(folder)?));
     if let Err(error) = copied {
@@ -57,8 +59,7 @@ pub fn back_up(
     Ok(finished)
 }
 
-fn copy(source: &Path, expected_head: i64, to: &Path) -> Result<(), BackupError> {
-    let database = Database::open(source, expected_head)?;
+fn copy(database: &Database, source: &Path, to: &Path) -> Result<(), BackupError> {
     fs::File::create_new(to)?;
     fs::set_permissions(to, fs::metadata(source)?.permissions())?;
     let mut target = Connection::open_with_flags(
