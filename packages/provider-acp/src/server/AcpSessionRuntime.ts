@@ -3189,7 +3189,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             errorMessage: "ACP agent does not advertise logout support",
           }),
       ),
-      Effect.andThen(runLoggedRequest("logout", {}, acp.agent.logout({}))),
+      // Its name depends on the protocol version that `initialize` settles.
+      Effect.andThen(() => runLoggedRequest("logout", {}, acp.agent.logout({}))),
     ),
     prompt: (payload, promptOptions?) =>
       promptSerializationSemaphore
