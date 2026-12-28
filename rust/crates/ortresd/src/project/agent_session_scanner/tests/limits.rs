@@ -995,14 +995,24 @@ async fn passes_budget_a_home_frees_while_rescanning_to_the_homes_still_short() 
             fs::write(&path, claude_session_line(cwd)).unwrap();
             let written = File::options().write(true).open(&path).unwrap();
             written
-                .set_modified(
-                    UNIX_EPOCH + Duration::from_millis(u64::try_from(mtime_ms).unwrap()),
-                )
+                .set_modified(UNIX_EPOCH + Duration::from_millis(u64::try_from(mtime_ms).unwrap()))
                 .unwrap();
         }
     };
-    write_sessions(&medium_home, "projects/-medium", 8_000, &older_workspace, 60_000);
-    write_sessions(&large_home, "projects/-bulk", 11_000, &older_workspace, 60_000);
+    write_sessions(
+        &medium_home,
+        "projects/-medium",
+        8_000,
+        &older_workspace,
+        60_000,
+    );
+    write_sessions(
+        &large_home,
+        "projects/-bulk",
+        11_000,
+        &older_workspace,
+        60_000,
+    );
     write_sessions(&large_home, "projects/-last", 1, &last_workspace, 0);
     let old_seconds = newest_ms - 3_600_000;
     set_folder_mtime(&host, "home/claude-large/projects/-last", old_seconds);
