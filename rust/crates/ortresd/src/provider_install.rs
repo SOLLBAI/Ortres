@@ -281,12 +281,11 @@ impl ProviderInstalls {
         let antigravity_runtime = Arc::clone(&antigravity);
         let antigravity: Managed = Arc::new(antigravity);
         watch_changes(Arc::clone(&self.node), ANTIGRAVITY, &antigravity);
-        self.installs
-            .send_replace(Some(Installs {
-                codex,
-                antigravity,
-                antigravity_runtime,
-            }));
+        self.installs.send_replace(Some(Installs {
+            codex,
+            antigravity,
+            antigravity_runtime,
+        }));
     }
 
     /// Waits while they are taken over, which Node must let happen first.
