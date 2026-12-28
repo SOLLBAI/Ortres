@@ -478,6 +478,7 @@ pub(crate) mod tests {
 
     use futures::FutureExt;
     use ortres_orchestration::orchestrator::{OrchestratorError, OrchestratorV2DispatchResult};
+    use ortres_orchestration::thread_management_service::ThreadManagementFailure;
     use ortres_provider::provider_adapter_input::{
         ProviderAdapterV2EnsureThreadInput, ProviderAdapterV2InterruptInput,
         ProviderAdapterV2RuntimeRequestResponseInput, ProviderAdapterV2SteerInput,
@@ -647,7 +648,7 @@ pub(crate) mod tests {
         fn dispatch<'a>(
             &'a self,
             _: &'a Value,
-        ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, OrchestratorError>> {
+        ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, ThreadManagementFailure>> {
             panic!("unused dispatch")
         }
     }

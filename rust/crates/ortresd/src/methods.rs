@@ -14,7 +14,7 @@ use crate::inference::inference_host::rpc as inference_host;
 use crate::inference::latest_for_thread;
 use crate::layout_command_approval_writes::{ApproveLayoutCommandsInput, approve_layout_commands};
 use crate::list_entries;
-use crate::orchestrator_runtime::client_methods;
+use crate::orchestrator_runtime::{card_methods, client_methods};
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::preview::port_scanner::rpc as preview_ports;
 use crate::preview::sessions_rpc as preview_sessions;
@@ -537,6 +537,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(tag) if client_methods::is_client_method(tag) => {
                         payload.is_some_and(|payload| client_methods::is_here(tag, payload))
                     }
+                    Some(tag) if card_methods::handles(tag) => {
+                        payload.is_some_and(|payload| card_methods::is_here(tag, payload))
+                    }
                     Some(tag) if crate::terminal_rpc::is_client_method(tag) => {
                         crate::terminal_rpc::TERMINALS.are_here()
                             && payload.is_some_and(|payload| {
@@ -813,6 +816,7 @@ pub fn may_hand_back(tag: &str) -> bool {
         || crate::acp_registry_management::handles(tag)
         || crate::provider_sign_in::handles(tag)
         || crate::server_methods::handles(tag)
+        || card_methods::may_hand_back(tag)
     {
         return true;
     }
@@ -1397,6 +1401,7 @@ pub fn router(
     );
     let router = preview_sessions::client_routes(router, &scopes);
     let router = client_methods::routes(router, &scopes);
+    let router = card_methods::routes(router, &scopes, &state.files.server.secrets_dir);
     with_environment_tools(router, &scopes, state)
         .stream(SUBSCRIBE_SERVER_LIFECYCLE, move |_, _| {
             if let Err(failure) = require_scope(&lifecycle_scopes, "orchestration:read") {

@@ -23,8 +23,9 @@ use ortres_orchestration::thread_launch_service::ThreadLaunchInput;
 use ortres_orchestration::thread_management_service::ThreadManagementSendInput;
 use ortres_provider::provider_core::server_compatibility::CompatibilityAdvisory;
 use ortres_provider::provider_core::server_provider_continuation_requests;
-use ortres_provider::server_mcp_provider_sessions::make as make_mcp_sessions;
-use ortres_shared::agent_scope::AgentScope;
+use ortres_provider::server_mcp_provider_sessions::{
+    McpProviderSessions, make as make_mcp_sessions,
+};
 use ortres_shared::composer_context_references::project_composer_context_for_provider;
 use ortres_shared::host_process;
 use serde::Deserialize;
@@ -58,6 +59,7 @@ use crate::orchestrator_host_ports::settings::NodeSettings;
 use crate::orchestrator_host_ports::workspace::{WorkspaceInputs, workspace_ports};
 use crate::owned_tables::{OwnedTables, now_millis};
 use crate::preview::port_scanner::discovery::PortDiscovery;
+use crate::process::agent_scope;
 use crate::project::project_enrichment_service::ProjectEnrichmentService;
 use crate::provider::model_manifest::{BUNDLED_MODEL_MANIFEST, provider_compatibility};
 use crate::pull_request::pull_request_service::live::PullRequestLive;
@@ -125,6 +127,7 @@ pub struct RunningThreads {
     pub project_enrichment: Arc<ProjectEnrichmentService>,
     pub launches: NodeLaunches,
     reactor_inputs: ReactorInputs,
+    pub mcp_sessions: McpProviderSessions,
     /// Empty once the threads were stopped.
     work: Mutex<Option<Work>>,
     /// Held for the life of the process, as `runtime` can write that long. Its connection is not
@@ -247,7 +250,9 @@ async fn start(granted: Granted) -> Result<(), String> {
     let attachments_dir = server.agents.paths.attachments_dir.clone();
     let provider_status_cache_dir = server.agents.paths.provider_status_cache_dir.clone();
     let legacy_subagent_thread_ids = server.agents.legacy_subagent_thread_ids.clone();
-    let process = agent_process_host();
+    let agent_scope = agent_scope::layer(&server.agents.paths.state_dir);
+    let mut process = agent_process_host();
+    process.agent_scope = Arc::clone(&agent_scope);
     let host_environment = process.environment.clone();
     let agents = ThreadAgents::new(ThreadAgentsInput {
         node: Arc::clone(&node),
@@ -260,6 +265,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         node: Arc::clone(&node),
         instances: INSTANCES.clone(),
         ports: Arc::clone(&services.ports),
+        agent_scope: Arc::clone(&agent_scope),
         native_events: agents.native_event_logger(),
         mcp_sessions: mcp_sessions.clone(),
         continuation_requests: continuation_requests.clone(),
@@ -336,10 +342,10 @@ async fn start(granted: Granted) -> Result<(), String> {
         }),
         output_schemas: Arc::new(JsonOutputSchemas),
         mcp_session_registry: credentials.clone(),
-        mcp_provider_sessions: mcp_sessions,
+        mcp_provider_sessions: mcp_sessions.clone(),
         active_mcp_threads: credentials,
         mcp_app_model_context: Arc::new(AppModelContext(sql.clone())),
-        agent_scope: Arc::new(AgentScope),
+        agent_scope,
         agent_profiles: Arc::new(AgentProfiles(profiles)),
         preview_agent_activity: Arc::new(AgentTurns(preview_agent_activity::layer())),
         host_resources: Arc::new(Memory(Arc::new(host_resources::make(HostResourcesInput {
@@ -397,6 +403,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         project_enrichment,
         launches,
         reactor_inputs,
+        mcp_sessions,
         work: Mutex::new(Some(Work {
             reactors: None,
             workers,

@@ -55,6 +55,7 @@ traces; `--keep` keeps the temporary data directories.
 | `codex-suggestions`          | On such a server with prompt suggestions on: follow what Codex suggests after three turns, of which one suggestion is not for the user.                                                                                                                                 |
 | `scheduled-tasks`            | A task that falls due while the server is down runs once: at the next start, on Node without ortresd, and back again. Then a run by hand, a webhook sent twice, a paused one, and the end of a task with its thread.                                                    |
 | `thread-branch-sync`         | Switch the branch of a worktree twice and wait until both of its threads name the new one, each time once.                                                                                                                                                              |
+| `mcp-tools`                  | Show a page and a message of an ACP agent that reports its `/mcp` calls without their results, also after a restart. Show an MCP app of a Codex turn, answer what it asks for, sign a server in, and refuse both once the session ended.                                |
 | `thread-queue`               | Queue two messages behind a running turn, edit one, answer the question, and see all three run in order.                                                                                                                                                                |
 | `thread-steer`               | Steer a turn that waits for an answer, then answer the question of the new one.                                                                                                                                                                                         |
 | `thread-stop`                | Stop a turn that waits for an answer, resume the queue and send another message.                                                                                                                                                                                        |
@@ -63,6 +64,8 @@ traces; `--keep` keeps the temporary data directories.
 | `thread-fork`                | Fork a thread and go on in both.                                                                                                                                                                                                                                        |
 | `thread-archive`             | Settle, archive and unarchive a thread, then send a message in it.                                                                                                                                                                                                      |
 | `thread-delete`              | Delete a thread, then a project with a thread whose turn still runs.                                                                                                                                                                                                    |
+| `thread-methods`             | Read the output of a command, ask for a suggested prompt, force stop a turn and go on in its thread, and see what each method refuses: a wrong run, command, workflow or thread.                                                                                        |
+| `thread-launch`              | Launch a thread twice with one command id, then launch one in a new worktree and cancel its setup.                                                                                                                                                                      |
 | `thread-restart`             | Restart the server in the middle of a turn with a message in the queue, find every other thread unchanged, then resume the queue.                                                                                                                                       |
 | `thread-owners`              | The same restart, but to a Node server without ortresd, and then back. An archived thread stays archived and usable, and of a deleted one no text comes back.                                                                                                           |
 
@@ -118,6 +121,8 @@ The scenario makes the lock that old instead of waiting.
 - `codex-flow.mjs` drives `fake-codex.mjs`, which stands in for `codex app-server`. Its server gets an
   empty user home and has that program first on `PATH`, and the flow fails when Codex starts with any
   other `CODEX_HOME`.
+- `mcp-flow.mjs` drives `fake-acp.mjs`, which calls the tools of the server's `/mcp` itself, and the same
+  `fake-codex.mjs`.
 - `thread-flows.mjs` drives the threads and `thread-tables.mjs` reads and evens out what they leave.
   The two restart flows come last, since they also check the threads of the flows before them.
 - Volatile values (temporary paths, timestamps, PIDs, generated IDs) are masked by

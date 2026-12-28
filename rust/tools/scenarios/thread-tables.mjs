@@ -210,6 +210,8 @@ export function histories(items) {
 }
 
 const TIME = /\d{4}-\d{2}-\d{2}T\d{2}(:|%(?:25)*3A)\d{2}\1\d{2}(?:\.\d+)?Z/g;
+/** The same in milliseconds, at the end of an id such as `server:force-stop:<run>:<time>`. */
+const MILLISECONDS = /(?<=:|%(?:25)*3A)1\d{12}(?!\d)/g;
 /** Generated ids, and the hashes of commits, which hold the time. */
 const GENERATED =
   /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])/gi;
@@ -224,7 +226,9 @@ const COUNTERS = new Set([
 ]);
 
 function mask(value, maskPaths, key) {
-  if (typeof value === "string") return maskPaths(value).replace(TIME, "<TIME>");
+  if (typeof value === "string") {
+    return maskPaths(value).replace(TIME, "<TIME>").replace(MILLISECONDS, "<TIME>");
+  }
   if (typeof value === "number") return COUNTERS.has(key) ? "<N>" : value;
   if (Array.isArray(value)) return value.map((child) => mask(child, maskPaths));
   if (value === null || typeof value !== "object") return value;

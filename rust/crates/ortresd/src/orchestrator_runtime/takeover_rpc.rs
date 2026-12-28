@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use super::takeover::{Ownership, Prepared, prepare};
-use super::{node_threads, run};
+use super::{node_mcp_sessions, node_threads, run};
 use crate::owned_tables::now_millis;
 
 const TAKE_OVER: &str = "internal.orchestration.takeOver";
@@ -140,7 +140,7 @@ impl Takeover {
 }
 
 pub fn routes(router: Router) -> Router {
-    node_threads::routes(routes_of(router, &TAKEOVER))
+    node_mcp_sessions::routes(node_threads::routes(routes_of(router, &TAKEOVER)))
 }
 
 fn routes_of(router: Router, takeover: &Arc<Takeover>) -> Router {
