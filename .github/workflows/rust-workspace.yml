@@ -39,9 +39,12 @@ jobs:
             part: workspace
             lint: true
             packages: --workspace --exclude ortresd --exclude ortres-types
+          # The feature lets the ortresd that the tests build sign in at a fake OpenAI, for the last
+          # step of this part. It does not compile in a release build.
           - os: ubuntu-24.04
             part: ortresd
-            packages: -p ortresd
+            packages: -p ortresd --features fake-openai
+            chatgpt: true
           - os: ubuntu-24.04
             part: release
             scenarios: true
@@ -117,6 +120,17 @@ jobs:
           TEMP: ${{ runner.temp }}
         run: cargo test --locked --no-fail-fast ${{ matrix.packages }}
 
+      # The release part saves the package store of the same install.
+      - name: Setup Vite+ for the ChatGPT scenario
+        if: ${{ matrix.chatgpt }}
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+
+      - name: ChatGPT sign-in (Node and ortresd on one home)
+        if: ${{ matrix.chatgpt }}
+        run: node rust/tools/scenarios/chatgpt.mjs --ortresd rust/target/debug/ortresd
+
       # main builds with the settings we ship. A pull request leaves link-time optimization out, which
       # alone takes five minutes: a fault that only shows with it is found on main.
       - name: Build ortresd (release)
@@ -131,6 +145,25 @@ jobs:
           else
             cargo build --locked --release -p ortresd
           fi
+
+      # The build above has compiled the dependencies with these settings, so this one stops at the
+      # compile_error of the feature within seconds, and leaves the binary alone.
+      - name: Refuse the fake OpenAI in a release build
+        if: ${{ matrix.scenarios }}
+        working-directory: rust
+        env:
+          QUICK: ${{ github.event_name == 'pull_request' && '1' || '' }}
+        run: |
+          build=(cargo build --locked --release -p ortresd --features fake-openai)
+          if [ -n "$QUICK" ]; then
+            build+=(--config 'profile.release.lto="off"' --config 'profile.release.codegen-units=16')
+          fi
+          if "${build[@]}" 2> "$RUNNER_TEMP/refused.txt"; then
+            echo "A release build accepted the feature fake-openai" >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/refused.txt"
+          grep -q "fake-openai sends the tokens of users to another server" "$RUNNER_TEMP/refused.txt"
 
       - name: Setup Vite+
         if: ${{ matrix.scenarios }}
@@ -153,6 +186,14 @@ jobs:
           node rust/tools/scenarios/run.mjs --backend t3
           --ortresd rust/target/release/ortresd
           --out "${{ runner.temp }}/scenario-results-t3.json"
+
+      # The desktop app runs the server and ortresd as a pair of its own children.
+      - name: Scenario suite (started as the desktop app does)
+        if: ${{ matrix.scenarios }}
+        run: >-
+          node rust/tools/scenarios/run.mjs --backend desktop
+          --ortresd rust/target/release/ortresd
+          --out "${{ runner.temp }}/scenario-results-desktop.json"
 
       - name: Upload scenario results
         if: ${{ matrix.scenarios && failure() }}
