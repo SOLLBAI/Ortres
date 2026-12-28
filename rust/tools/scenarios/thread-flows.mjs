@@ -95,6 +95,7 @@ class OpenThread {
       "orchestration.subscribeThread",
       { threadId: this.id },
       (item) => {
+        if (item.kind === "event" && item.sequence <= this.sequence) return;
         this.items.push(item);
         if (item.kind === "snapshot") {
           this.sequence = item.snapshotSequence;
