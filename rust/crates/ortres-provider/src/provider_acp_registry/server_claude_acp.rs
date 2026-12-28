@@ -107,7 +107,7 @@ pub fn extract_claude_subagent_update(
         model: input.model.map(str::to_owned),
         status,
         result: None,
-        suppress_normal_tool: false,
+        suppress_normal_tool: true,
     })
 }
 
@@ -258,7 +258,7 @@ mod tests {
                 model: Some("m".to_owned()),
                 status: AcpSubagentUpdateStatus::Completed,
                 result: None,
-                suppress_normal_tool: false,
+                suppress_normal_tool: true,
             })
         );
     }
