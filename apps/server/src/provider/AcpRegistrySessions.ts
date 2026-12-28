@@ -64,6 +64,26 @@ export class AcpRegistrySessions extends Context.Service<
   }
 >()("ortres/provider/AcpRegistrySessions") {}
 
+export const makeSessionManager = (
+  providerInstances: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
+): AcpRegistrySessions["Service"]["sessionManager"] =>
+  Effect.fn("AcpRegistrySessions.sessionManager")(function* (instanceId) {
+    const instance = yield* providerInstances.getInstance(instanceId);
+    if (instance === undefined) {
+      return yield* new AcpRegistryOperationError({
+        reason: "instance_not_found",
+        message: `Provider instance ${instanceId} was not found.`,
+      });
+    }
+    if (instance.acpSessionManagement === undefined) {
+      return yield* new AcpRegistryOperationError({
+        reason: "session_list_unsupported",
+        message: `Provider instance ${instanceId} does not expose ACP session management.`,
+      });
+    }
+    return { instance, manager: instance.acpSessionManagement };
+  });
+
 const make = Effect.gen(function* () {
   const projectService = yield* ProjectService.ProjectService;
   const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
@@ -125,24 +145,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const sessionManager = Effect.fn("AcpRegistrySessions.sessionManager")(function* (
-    instanceId: ProviderInstanceId,
-  ) {
-    const instance = yield* providerInstances.getInstance(instanceId);
-    if (instance === undefined) {
-      return yield* new AcpRegistryOperationError({
-        reason: "instance_not_found",
-        message: `Provider instance ${instanceId} was not found.`,
-      });
-    }
-    if (instance.acpSessionManagement === undefined) {
-      return yield* new AcpRegistryOperationError({
-        reason: "session_list_unsupported",
-        message: `Provider instance ${instanceId} does not expose ACP session management.`,
-      });
-    }
-    return { instance, manager: instance.acpSessionManagement };
-  });
+  const sessionManager = makeSessionManager(providerInstances);
 
   const importSession = Effect.fn("AcpRegistrySessions.importSession")(function* (
     input: AcpRegistryImportSessionInput,

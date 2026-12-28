@@ -293,7 +293,7 @@ impl AcpRegistryCatalog {
         let agent_root = self.tools_dir.join(&agent_id);
         let node = node.clone();
         tokio::spawn(async move {
-            let lease = UninstallLease::acquire(&node, &agent_id)
+            let lease = NodeLease::acquire(&node, &UNINSTALL_TAGS, json!({ "agentId": agent_id }))
                 .await
                 .ok_or_else(|| hand_back_because(HandBack::Lease))?;
             let held = lease.held.clone();
@@ -386,32 +386,48 @@ fn write_cache(cache_file: &Path, text: &str) -> io::Result<()> {
     written
 }
 
-/// Node's settings lock and the agent's install permit, held until `release`.
-struct UninstallLease {
+/// The requests a lease of Node's is taken, kept and given back with.
+pub(crate) struct LeaseTags {
+    pub acquire: &'static str,
+    pub renew: &'static str,
+    pub release: &'static str,
+}
+
+/// Node's settings lock and the agent's install permit.
+const UNINSTALL_TAGS: LeaseTags = LeaseTags {
+    acquire: UNINSTALL_LEASE,
+    renew: UNINSTALL_LEASE_RENEW,
+    release: UNINSTALL_LEASE_RELEASE,
+};
+
+/// Locks of Node's, held until `release`.
+pub(crate) struct NodeLease {
     node: Arc<NodeCalls>,
+    tags: &'static LeaseTags,
     id: String,
-    held: Arc<Held>,
+    pub(crate) held: Arc<Held>,
     renewer: tokio::task::JoinHandle<()>,
 }
 
-impl UninstallLease {
-    /// `None` when Node did not give it, because the agent is in use, was just prepared or is
-    /// still being installed. Nothing is held then.
-    async fn acquire(node: &Arc<NodeCalls>, agent_id: &str) -> Option<Self> {
+impl NodeLease {
+    /// `None` when Node did not give it, for an uninstall because the agent is in use, was just
+    /// prepared or is still being installed. Nothing is held then. `payload` gets the lease's id.
+    pub(crate) async fn acquire(
+        node: &Arc<NodeCalls>,
+        tags: &'static LeaseTags,
+        mut payload: Value,
+    ) -> Option<Self> {
         let id = uuid::Uuid::new_v4().to_string();
         let held = Arc::new(Held::default());
+        payload["leaseId"] = json!(id);
         let given = node
-            .call(
-                UNINSTALL_LEASE,
-                json!({ "leaseId": id, "agentId": agent_id }),
-                ACQUIRE_TIMEOUT,
-            )
+            .call(tags.acquire, payload, ACQUIRE_TIMEOUT)
             .await
             .is_ok();
         // The wait may have used up the lease's time, so it counts from a renewal.
-        if !given || !renew(node, &id, &held).await {
+        if !given || !renew(node, tags, &id, &held).await {
             // Cancels an acquisition still running in Node, or a lease it took late.
-            give_back(node, &id).await;
+            give_back(node, tags, &id).await;
             return None;
         }
         let renewer = tokio::spawn({
@@ -419,7 +435,7 @@ impl UninstallLease {
             async move {
                 loop {
                     tokio::time::sleep(RENEW_EVERY).await;
-                    if !renew(&node, &id, &held).await {
+                    if !renew(&node, tags, &id, &held).await {
                         return;
                     }
                 }
@@ -427,43 +443,39 @@ impl UninstallLease {
         });
         Some(Self {
             node: node.clone(),
+            tags,
             id,
             held,
             renewer,
         })
     }
 
-    async fn release(self) {
+    pub(crate) async fn release(self) {
         self.renewer.abort();
-        give_back(&self.node, &self.id).await;
+        give_back(&self.node, self.tags, &self.id).await;
     }
 }
 
 /// Any answer but `true` ends the lease here, even when Node may still hold it.
-async fn renew(node: &NodeCalls, id: &str, held: &Held) -> bool {
+async fn renew(node: &NodeCalls, tags: &LeaseTags, id: &str, held: &Held) -> bool {
     let sent_at = SystemTime::now();
     let answer = node
-        .call(
-            UNINSTALL_LEASE_RENEW,
-            json!({ "leaseId": id }),
-            CALL_TIMEOUT,
-        )
+        .call(tags.renew, json!({ "leaseId": id }), CALL_TIMEOUT)
         .await;
     let renewed = answer == Ok(Value::Bool(true));
     held.set(renewed.then_some(sent_at));
     renewed
 }
 
-async fn give_back(node: &NodeCalls, id: &str) {
+async fn give_back(node: &NodeCalls, tags: &LeaseTags, id: &str) {
     let released = node
-        .call(
-            UNINSTALL_LEASE_RELEASE,
-            json!({ "leaseId": id }),
-            CALL_TIMEOUT,
-        )
+        .call(tags.release, json!({ "leaseId": id }), CALL_TIMEOUT)
         .await;
     if released.is_err() {
-        eprintln!("ortresd: Node did not take back an ACP uninstall lease; it lapses on its own");
+        eprintln!(
+            "ortresd: Node did not take back {}; it lapses on its own",
+            tags.acquire
+        );
     }
 }
 

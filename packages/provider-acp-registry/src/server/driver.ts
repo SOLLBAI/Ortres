@@ -1183,6 +1183,10 @@ export const AcpRegistryDriver: ProviderDriver<
       ),
     };
 
+    const providersChanged = liveSnapshotSemaphore
+      .withPermit(invalidateEnrichmentCache)
+      .pipe(Effect.asVoid);
+
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -1209,6 +1213,17 @@ export const AcpRegistryDriver: ProviderDriver<
         environment: processEnvironment,
       }),
       acpSessionManagement: {
+        agent: (cwd) =>
+          catalog.resolve(effectiveConfig, cwd, processEnvironment).pipe(
+            Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError),
+            Effect.map(({ spawn }) => ({
+              spawn,
+              ...(effectiveConfig.authMethodId
+                ? { authMethodId: effectiveConfig.authMethodId }
+                : {}),
+            })),
+          ),
+        providersChanged,
         listSessions: ({ cwd, cursor }) =>
           provideAcpManagementServices(
             listAcpRegistrySessions({
@@ -1250,7 +1265,7 @@ export const AcpRegistryDriver: ProviderDriver<
               baseUrl,
               ...(headers === undefined ? {} : { headers }),
             }),
-          ).pipe(Effect.tap(() => liveSnapshotSemaphore.withPermit(invalidateEnrichmentCache))),
+          ).pipe(Effect.tap(() => providersChanged)),
         disableProvider: ({ cwd, providerId }) =>
           provideAcpManagementServices(
             disableAcpRegistryProvider({
@@ -1260,7 +1275,7 @@ export const AcpRegistryDriver: ProviderDriver<
               environment: processEnvironment,
               providerId,
             }),
-          ).pipe(Effect.tap(() => liveSnapshotSemaphore.withPermit(invalidateEnrichmentCache))),
+          ).pipe(Effect.tap(() => providersChanged)),
         logout: (cwd) => {
           const logout = logoutAcpRegistry({
             instanceId,

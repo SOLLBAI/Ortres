@@ -191,6 +191,10 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(PREPARE_ACP_AGENT) => {
                         payload.is_some_and(crate::acp_registry_catalog::is_valid_prepare)
                     }
+                    Some(tag) if crate::acp_registry_management::handles(tag) => payload
+                        .is_some_and(|payload| {
+                            crate::acp_registry_management::is_valid_input(tag, payload)
+                        }),
                     Some(REPORT_CLIENT_ACTIVITY) => payload.is_some(),
                     Some(
                         provider_install::START
@@ -758,6 +762,7 @@ fn is_device_service_method(tag: &str) -> bool {
 /// Methods whose handler may hand its request back to Node.
 pub fn may_hand_back(tag: &str) -> bool {
     if crate::resource_monitor::resource_monitor::methods::handles(tag)
+        || crate::acp_registry_management::handles(tag)
         || crate::server_methods::handles(tag)
     {
         return true;
@@ -2794,6 +2799,7 @@ fn with_environment_tools(
     router = thread_search_routes(router, scopes, state);
     router = project_folder_routes(router, scopes, state);
     router = guest_share_routes(router, scopes, state);
+    router = crate::acp_registry_management::routes(router, scopes, &state.db, state.vcs.node());
     let registry_scopes = scopes.clone();
     let (registry, vcs) = (state.acp_registry.clone(), state.vcs.clone());
     router = router.unary(SEARCH_ACP_REGISTRY, move |payload, _| {
