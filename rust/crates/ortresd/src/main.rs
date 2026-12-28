@@ -788,7 +788,10 @@ async fn close_agents() {
             async {
                 // The threads settle before their agents are taken away.
                 orchestrator_runtime::run::stop().await;
-                acp_registry_host::close_all().await;
+                tokio::join!(
+                    acp_registry_host::close_all(),
+                    orchestrator_runtime::node_cursor::close_all()
+                );
             },
             provider_sign_in::close_all(),
             project::project_clone_host::PROJECT_CLONES.close(),

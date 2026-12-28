@@ -98,6 +98,15 @@ export interface ProviderInstance {
     /** A session started in `cwd`, so its workspace may have changed. */
     readonly started: (cwd: string) => Effect.Effect<void>;
   };
+  /** What the Cursor sessions that ortresd runs need of this instance. */
+  readonly cursorSessions?: {
+    /** The models of the last status check that listed any, for Ortres and as the SDK has them. */
+    readonly catalog: () => {
+      readonly models: ReadonlyArray<unknown>;
+      readonly sdkModels: ReadonlyArray<unknown>;
+    };
+    readonly apiKey: Effect.Effect<string, ProviderSetupError>;
+  };
   /** What the driver made it from, for ortresd to run its sessions. It can hold secrets. */
   readonly launch?: Pick<
     ProviderDriverCreateInput<unknown>,

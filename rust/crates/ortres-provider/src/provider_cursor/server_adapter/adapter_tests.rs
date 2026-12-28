@@ -22,8 +22,8 @@ use tokio::sync::watch;
 
 use super::super::cursor_mcp_servers;
 use super::super::cursor_projection_target::{
-    CursorAdapterServices, CursorAdapterV2Options, CursorProviderHost, T3OrchestrationPromptInput,
-    id_allocator, make_cursor_adapter_v2, spread,
+    CursorAdapterServices, CursorAdapterV2Options, CursorProviderHost, id_allocator,
+    make_cursor_adapter_v2, spread, t3_orchestration_prompt,
 };
 use super::CursorSessionRuntime;
 use crate::provider_adapter_error::ProviderAdapterV2Error;
@@ -52,9 +52,6 @@ use crate::provider_cursor::server_cursor_agent_sdk::{
 use crate::provider_cursor::server_workspace_mcp_servers::cursor_workspace_mcp_servers_for_home;
 use crate::provider_failure_text::{ProviderFailureInput, make_provider_failure};
 use crate::provider_options::ModelSelection;
-use crate::runtime_instructions::{
-    t3_code_device_tool_instructions, t3_code_orchestration_instructions,
-};
 use crate::server_mcp_provider_sessions::{self, McpProviderSessions};
 use crate::server_mcp_session::McpProviderSessionConfig;
 
@@ -292,36 +289,6 @@ fn scripted_with_usage(
             Ok(Arc::new(session))
         }),
     }
-}
-
-/// `t3OrchestrationPrompt` (`orchestrationInstructions.ts`) over the ported instruction texts.
-fn t3_orchestration_prompt(input: &T3OrchestrationPromptInput<'_>) -> String {
-    if !input.has_t3_mcp {
-        return input.prompt.to_owned();
-    }
-    let orchestration = t3_code_orchestration_instructions();
-    let device = t3_code_device_tool_instructions();
-    let mut parts = Vec::new();
-    if !input.orchestration_delivered {
-        parts.push(orchestration);
-        if input.has_device_tools {
-            parts.push(device);
-        }
-    } else if input.has_device_tools && !input.device_instructions_delivered {
-        parts.push(device);
-    }
-    if !input.provider_instructions_delivered {
-        parts.push(input.provider_instructions.to_owned());
-    }
-    if parts.is_empty() {
-        return input.prompt.to_owned();
-    }
-    let instructions: Vec<&str> = parts.iter().map(|part| part.trim()).collect();
-    format!(
-        "<t3_code_orchestration_instructions>{}</t3_code_orchestration_instructions>\n\n<user_request>\n{}\n</user_request>",
-        instructions.join("\n\n"),
-        input.prompt
-    )
 }
 
 fn selection(model: &str) -> ModelSelection {

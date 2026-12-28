@@ -10,6 +10,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -23,6 +24,7 @@ import * as OrtresdProviderInstances from "./OrtresdProviderInstances.ts";
 const replay = ProviderInstanceId.make("replay");
 const codex = ProviderInstanceId.make("codex");
 const cursor = ProviderInstanceId.make("cursor");
+const noname = ProviderInstanceId.make("noname");
 
 interface Sent {
   readonly revision: number;
@@ -74,7 +76,24 @@ const setup = Effect.gen(function* () {
   let instances = [
     instance(replay, "acpRegistry"),
     instance(codex, "codex"),
-    instance(cursor, "cursor"),
+    {
+      ...instance(cursor, "cursor"),
+      cursorSessions: {
+        catalog: () => ({ models: [{ slug: "auto" }], sdkModels: [{ id: "auto" }] }),
+        apiKey: Effect.suspend(() =>
+          changing
+            ? Effect.fail(
+                new ProviderSetupError({
+                  instanceId: cursor,
+                  operation: "credentials",
+                  detail: "Sign in with Cursor.",
+                }),
+              )
+            : Effect.succeed("scenario-key"),
+        ),
+      },
+    },
+    instance(noname, "noname"),
   ];
   // Unlike the instance's own snapshot, it keeps the models of the last start.
   let shown: ReadonlyArray<ServerProvider> = [
@@ -148,11 +167,16 @@ describe("OrtresdProviderInstances", () => {
         [
           { instanceId: "replay", driver: "acpRegistry", config: { a: 1 } },
           { instanceId: "codex", driver: "codex", config: { a: 1 } },
-          { instanceId: "cursor", driver: "cursor", config: undefined },
+          { instanceId: "cursor", driver: "cursor", config: { a: 1 } },
+          { instanceId: "noname", driver: "noname", config: undefined },
         ],
       );
       // ortresd gets no secret that it has no use for.
-      assert.notInclude(JSON.stringify(first.instances[2]), "launch-value");
+      assert.notInclude(JSON.stringify(first.instances[3]), "launch-value");
+      assert.deepStrictEqual(first.instances[2]!.cursorCatalog, {
+        models: [{ slug: "auto" }],
+        sdkModels: [{ id: "auto" }],
+      });
       assert.deepStrictEqual(
         first.providers.map(({ models }) => models.map(({ slug }) => slug)),
         [["multi-turn"]],
@@ -162,10 +186,10 @@ describe("OrtresdProviderInstances", () => {
       assert.isAbove(second.revision, first.revision);
       yield* remove(codex);
       let latest = yield* Queue.take(sent);
-      while (latest.instances.length > 2) latest = yield* Queue.take(sent);
+      while (latest.instances.length > 3) latest = yield* Queue.take(sent);
       assert.deepStrictEqual(
         latest.instances.map(({ instanceId }) => instanceId),
-        ["replay", "cursor"],
+        ["replay", "cursor", "noname"],
       );
       yield* Effect.yieldNow;
       yield* changeStatus;
@@ -180,10 +204,18 @@ describe("OrtresdProviderInstances", () => {
   it.effect("answers what ortresd asks before a session and a turn", () =>
     Effect.gen(function* () {
       const { services, startSignIn } = yield* setup;
-      const handlers = yield* OrtresdProviderInstances.makeHandlers.pipe(Effect.provide(services));
+      const handlers = yield* OrtresdProviderInstances.makeHandlers.pipe(
+        Effect.provide(services),
+        Effect.provide(Path.layer),
+      );
       const signIn = handlers.orchestrationSignInChanging({ instanceId: replay });
       assert.deepStrictEqual(yield* signIn, { changing: false, stops: 3 });
+      const key = handlers.orchestrationCursorKey({ instanceId: cursor });
+      assert.deepStrictEqual(yield* key, { apiKey: "scenario-key" });
       yield* startSignIn;
+      assert.deepStrictEqual(yield* key, { refused: "Sign in with Cursor." });
+      const worker = yield* handlers.orchestrationSdkWorker({ worker: "cursor" });
+      assert.strictEqual(worker.args.at(-1), "__cursor-sdk-worker");
       assert.deepStrictEqual(yield* signIn, { changing: true, stops: 3 });
       const gone = yield* Effect.exit(
         handlers.orchestrationSignInChanging({ instanceId: "removed" }),

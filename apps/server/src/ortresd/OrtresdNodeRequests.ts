@@ -161,6 +161,8 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "orchestrationClaudeModels",
   "orchestrationCodex",
   "orchestrationCredentials",
+  "orchestrationCursorKey",
+  "orchestrationSdkWorker",
   "orchestrationSettings",
   "orchestrationSignInChanging",
   // They wait for ortresd or for an agent.

@@ -8,11 +8,13 @@ import type { ProviderInstance } from "@ortres/provider-core/server/driver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { sdkWorkerLaunch } from "../provider/ProviderOrchestrationAdapterInfrastructure.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { wireJson } from "./OrtresdAcpSessions.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
@@ -33,6 +35,7 @@ const RUNNABLE_DRIVERS: ReadonlySet<DriverKind> = new Set([
   ProviderDriverKind.make("fx"),
   ProviderDriverKind.make("pi"),
   ProviderDriverKind.make("omp"),
+  ProviderDriverKind.make("cursor"),
 ]);
 
 export const isRunnable = (driver: DriverKind) => RUNNABLE_DRIVERS.has(driver);
@@ -86,7 +89,7 @@ export const layerRegister = Layer.effectDiscard(
 const encodeProvider = Schema.encodeEffect(ServerProvider);
 
 const wireInstance = Effect.fnUntraced(function* (instance: ProviderInstance) {
-  const { auth, launch } = instance;
+  const { auth, cursorSessions, launch } = instance;
   return wireJson({
     instanceId: instance.instanceId,
     driver: instance.driverKind,
@@ -95,6 +98,7 @@ const wireInstance = Effect.fnUntraced(function* (instance: ProviderInstance) {
     enabled: instance.enabled,
     continuationKey: instance.continuationIdentity.continuationKey,
     credentialBinding: auth?.credentialBinding,
+    cursorCatalog: cursorSessions?.catalog(),
     snapshot: yield* instance.snapshot.getSnapshot.pipe(Effect.flatMap(encodeProvider)),
     ...(isRunnable(instance.driverKind) ? launch : {}),
   });
@@ -164,10 +168,14 @@ const decodeCommand = Schema.decodeUnknownEffect(
     sentByPerson: Schema.Boolean,
   }),
 );
+const decodeWorker = Schema.decodeUnknownEffect(
+  Schema.Struct({ worker: Schema.Literals(["cursor", "muse"]) }),
+);
 
 /** What ortresd asks before it starts a session or a turn. */
 export const makeHandlers = Effect.gen(function* () {
   const registered = yield* OrtresdProviderInstances;
+  const path = yield* Path.Path;
   const instanceOf = Effect.fnUntraced(function* (payload: unknown) {
     const { instanceId } = yield* decodeInstance(payload).pipe(Effect.orDie);
     const { instances } = yield* registered.providers;
@@ -192,6 +200,24 @@ export const makeHandlers = Effect.gen(function* () {
         Effect.map(wireJson),
         Effect.orDie,
       ),
+    orchestrationCursorKey: Effect.fn("OrtresdProviderInstances.cursorKey")(function* (
+      payload: unknown,
+    ) {
+      const { cursorSessions } = yield* instanceOf(payload);
+      if (cursorSessions === undefined) return yield* Effect.die("Not a Cursor instance");
+      return yield* cursorSessions.apiKey.pipe(
+        Effect.map((apiKey) => ({ apiKey })),
+        Effect.catch((failure) => Effect.succeed({ refused: failure.detail })),
+      );
+    }),
+    orchestrationSdkWorker: Effect.fn("OrtresdProviderInstances.sdkWorker")(function* (
+      payload: unknown,
+    ) {
+      const { worker } = yield* decodeWorker(payload).pipe(Effect.orDie);
+      return yield* sdkWorkerLaunch(`__${worker}-sdk-worker`).pipe(
+        Effect.provideService(Path.Path, path),
+      );
+    }),
     orchestrationPromptCommand: Effect.fn("OrtresdProviderInstances.promptCommand")(function* (
       payload: unknown,
     ) {

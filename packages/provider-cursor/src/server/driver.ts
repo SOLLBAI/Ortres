@@ -323,6 +323,10 @@ export const CursorDriver: ProviderDriver<
             ]).pipe(Effect.map(([machineSnapshot, skills]) => ({ ...machineSnapshot, skills }))),
       orchestrationAdapter,
       textGeneration,
+      cursorSessions: {
+        catalog: () => ({ models: catalogModels, sdkModels: catalogSdkModels }),
+        apiKey: auth.requireApiKey,
+      },
     } satisfies ProviderInstance;
   }),
 };

@@ -1,8 +1,8 @@
-//! OpenCode, Kiro, Grok, fx, Pi and OMP for the threads ortresd runs. Node keeps their instances,
+//! OpenCode, Kiro, Grok, fx, Pi, OMP and Cursor for the threads ortresd runs. Node keeps their instances,
 //! statuses and text generation, so only their sessions start here (`OrtresdProviderInstances.ts`).
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use futures::FutureExt as _;
 use futures::future::{BoxFuture, ready};
@@ -49,6 +49,7 @@ use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_sp
 use serde_json::Value;
 use tokio::sync::{Mutex, OnceCell};
 
+use super::node_cursor::{CursorRunner, make_cursor, make_runner};
 use super::node_instances::{KnownInstances, MakeAdapter};
 use crate::acp_registry_host::kilo_serve_host::{KiloProcess, close_at_exit, open_code_logger};
 use crate::acp_registry_host::open_code_host;
@@ -73,10 +74,11 @@ pub struct NodeDriversInput {
     pub id_allocator: Arc<IdAllocatorV2>,
 }
 
-pub fn make_adapters(input: NodeDriversInput) -> [(String, MakeAdapter); 6] {
+pub fn make_adapters(input: NodeDriversInput) -> [(String, MakeAdapter); 7] {
     let shared = Arc::new(Shared {
         input,
         runtime: OnceCell::new(),
+        cursor: OnceLock::new(),
     });
     let driver = |kind: &str, make: fn(Arc<Shared>, Input) -> Made| {
         let shared = Arc::clone(&shared);
@@ -100,12 +102,17 @@ pub fn make_adapters(input: NodeDriversInput) -> [(String, MakeAdapter); 6] {
         driver("omp", |shared, input| {
             ready(make_pi(&shared, input, &OMP_FLAVOR, decode_omp_settings)).boxed()
         }),
+        driver("cursor", |shared, input| {
+            let runner = shared.cursor.get_or_init(|| make_runner(&shared.input));
+            ready(Ok(make_cursor(&shared.input, Arc::clone(runner), input))).boxed()
+        }),
     ]
 }
 
 struct Shared {
     input: NodeDriversInput,
     runtime: OnceCell<Arc<OpenCodeRuntime>>,
+    cursor: OnceLock<CursorRunner>,
 }
 
 impl Shared {

@@ -1,4 +1,5 @@
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 
 import { dispatch } from "./codex-flow.mjs";
@@ -13,7 +14,7 @@ import {
 } from "./flows.mjs";
 import { makeGitRepository, sleep, TERMINAL_RUN_STATUSES } from "./harness.mjs";
 
-const ENDPOINT_VARIABLES = /^(KIRO|GROK|XAI|OPENCODE|FX|PI|OMP|AI_GATEWAY)_/i;
+const ENDPOINT_VARIABLES = /^(KIRO|GROK|XAI|OPENCODE|FX|PI|OMP|AI_GATEWAY|CURSOR)_/i;
 
 function writeProgram(folder, name, script, args) {
   NodeFS.mkdirSync(folder, { recursive: true });
@@ -33,7 +34,7 @@ function writeProgram(folder, name, script, args) {
  * Keeps the machine's own agent out: the user's home is an empty folder, no variable of the agent
  * is passed on, and the scenario program is the first of its name on PATH.
  */
-function isolate(tmp, repoRoot, { program: name, script, kind }) {
+function isolate(tmp, repoRoot, { program: name, script, kind, variables }) {
   const root = NodePath.join(tmp, "agent");
   const userHome = NodePath.join(tmp, "user");
   // Without it PowerShell keeps its cache in the working directory.
@@ -54,6 +55,7 @@ function isolate(tmp, repoRoot, { program: name, script, kind }) {
       HOME: userHome,
       USERPROFILE: userHome,
       [pathKey]: `${NodePath.dirname(program)}${NodePath.delimiter}${process.env[pathKey] ?? ""}`,
+      ...variables?.(root, repoRoot),
     },
     log: () =>
       NodeFS.readFileSync(file, "utf8")
@@ -63,11 +65,46 @@ function isolate(tmp, repoRoot, { program: name, script, kind }) {
   };
 }
 
+/** Cursor's public API, as far as a status check reads it. */
+async function serveCursorApi() {
+  const answers = {
+    "/v1/me": { apiKeyName: "scenario", createdAt: "2026-01-01T00:00:00.000Z" },
+    "/v1/models": { items: [{ id: "scenario-cursor", displayName: "Scenario Cursor" }] },
+  };
+  const server = NodeHttp.createServer(({ url, headers }, response) => {
+    const allowed = headers.authorization === "Bearer scenario-key";
+    const answer = allowed ? answers[url] : { error: { message: "Wrong key" } };
+    response.writeHead(allowed ? (answer === undefined ? 404 : 200) : 401, {
+      "content-type": "application/json",
+    });
+    response.end(JSON.stringify(answer ?? {}));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    env: { CURSOR_BACKEND_URL: `http://127.0.0.1:${server.address().port}` },
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
 /**
  * The same conversation with every agent: a message, a command that is approved, one that is
- * refused, a question where the agent has one, a stop, and a message after a restart.
+ * refused, a question where the agent has one, a stop, and a message after a restart. An agent
+ * without `decisions` asks for no approval, so its commands run at once.
  */
-function turnsFlow({ name, driver, model, agent, question, decisions, turnCalls }) {
+function turnsFlow({
+  name,
+  driver,
+  model,
+  agent,
+  question,
+  decisions,
+  turnCalls,
+  instance = ({ program }) => ({ config: { binaryPath: program } }),
+  serve,
+}) {
   const instanceId = `scenario-${name}`;
   const MODEL = { instanceId, model };
   return {
@@ -76,13 +113,14 @@ function turnsFlow({ name, driver, model, agent, question, decisions, turnCalls 
     async run({ startPeer, repoRoot }, record) {
       const ids = makeIds();
       let fake;
+      const api = await serve?.();
       const start = (tmp) =>
         startPeer({
           tmp,
           prepare(folder) {
             fake ??= isolate(folder, repoRoot, agent);
             return {
-              env: fake.env,
+              env: { ...fake.env, ...api?.env },
               settings: {
                 projectSettingsFolded: true,
                 defaultModelSelection: MODEL,
@@ -91,7 +129,7 @@ function turnsFlow({ name, driver, model, agent, question, decisions, turnCalls 
                     driver,
                     displayName: "Scenario agent",
                     enabled: true,
-                    config: { binaryPath: fake.program },
+                    ...instance(fake),
                   },
                 },
               },
@@ -172,12 +210,14 @@ function turnsFlow({ name, driver, model, agent, question, decisions, turnCalls 
         await ended("completed");
 
         await send("Please run the command");
-        record(`${name}.approval.accepted`, await decide("accept"));
+        if (decisions) record(`${name}.approval.accepted`, await decide("accept"));
         await ended("completed");
 
-        await send("Please run the command again");
-        record(`${name}.approval.refused`, await decide("decline"));
-        await ended("completed");
+        if (decisions) {
+          await send("Please run the command again");
+          record(`${name}.approval.refused`, await decide("decline"));
+          await ended("completed");
+        }
 
         if (question) {
           await send("Please ask me");
@@ -254,7 +294,7 @@ function turnsFlow({ name, driver, model, agent, question, decisions, turnCalls 
           throw new Error(`The thread was not continued after the restart: ${last}`);
         }
         const answers = log.flatMap(({ decision }) => (decision === undefined ? [] : [decision]));
-        if (JSON.stringify(answers) !== JSON.stringify(decisions)) {
+        if (JSON.stringify(answers) !== JSON.stringify(decisions ?? [])) {
           throw new Error(`The agent heard ${JSON.stringify(answers)}`);
         }
         const { session } = turns[0];
@@ -268,6 +308,7 @@ function turnsFlow({ name, driver, model, agent, question, decisions, turnCalls 
         );
       } finally {
         await server.stop();
+        api?.close();
       }
     },
   };
@@ -327,4 +368,27 @@ export const providerFlows = [
   }),
   pi("pi"),
   pi("omp"),
+  turnsFlow({
+    name: "cursor-turns",
+    driver: "cursor",
+    model: "scenario-cursor",
+    // Cursor has no program: its SDK is a module, which the servers and the worker load.
+    agent: {
+      program: "cursor-agent",
+      script: "fake-cursor.cjs",
+      kind: "cursor",
+      variables: (root, repoRoot) => ({
+        SCENARIO_CURSOR_ROOT: root,
+        NODE_OPTIONS: `--require "${NodePath.join(repoRoot, "rust/tools/scenarios/fake-cursor.cjs").replaceAll("\\", "/")}"`,
+      }),
+    },
+    question: false,
+    turnCalls: ["send"],
+    instance: () => ({
+      // Not Cursor's own endpoint, so that nothing asks for the account's limits.
+      config: { apiEndpoint: "http://127.0.0.1:9" },
+      environment: [{ name: "CURSOR_API_KEY", value: "scenario-key", sensitive: false }],
+    }),
+    serve: serveCursorApi,
+  }),
 ];
