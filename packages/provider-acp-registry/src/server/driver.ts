@@ -1172,13 +1172,11 @@ export const AcpRegistryDriver: ProviderDriver<
             Effect.asVoid,
           ),
     };
-    const controller = yield* (
-      authHost?.make(authOptions) ??
-      AcpRegistryAuth.makeAcpRegistryAuth({
-        ...authOptions,
-        ...(signInElsewhere === undefined ? {} : { signInElsewhere }),
-      })
-    ).pipe(
+    const inProcess = AcpRegistryAuth.makeAcpRegistryAuth({
+      ...authOptions,
+      ...(signInElsewhere === undefined ? {} : { signInElsewhere }),
+    });
+    const controller = yield* (authHost?.make(authOptions, inProcess) ?? inProcess).pipe(
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(SecureRandom.SecureRandom, random),

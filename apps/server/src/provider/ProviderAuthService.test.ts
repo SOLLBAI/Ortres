@@ -919,7 +919,7 @@ it.effect.each(["start", "logout"] as const)(
       });
       harness.replaceAuth({
         ...harness.auth,
-        runsElsewhere: true,
+        runsElsewhere: Effect.succeed(true),
         start: () => admitted,
         logout: () => admitted,
       });

@@ -1,10 +1,12 @@
 // A fake ACP agent that signs in: node agent.cjs <profile> <state folder> [login]. Whether it is
-// signed in is a file in the folder, and each request it reads goes to requests.ndjson there.
+// signed in is a file in the folder, and each request it reads goes to requests.ndjson there. Every
+// process of it adds its id to pids.
 const fs = require("node:fs");
 const path = require("node:path");
 
 const [profile, folder, command] = process.argv.slice(2);
 const signedIn = path.join(folder, "signed-in");
+fs.appendFileSync(path.join(folder, "pids"), `${process.pid}\n`);
 
 if (command === "login") {
   process.stdout.write("Code: ");

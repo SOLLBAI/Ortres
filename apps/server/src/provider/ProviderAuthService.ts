@@ -221,7 +221,7 @@ export const makeProviderAuthService = Effect.gen(function* () {
   ) {
     const auth = yield* getController(instanceId, operation);
     // It asks to be admitted itself, which needs the permit.
-    if (auth.runsElsewhere) return yield* change(auth);
+    if (auth.runsElsewhere && (yield* auth.runsElsewhere)) return yield* change(auth);
     return yield* credentialChanges.withPermit(
       Effect.gen(function* () {
         const auth = yield* getController(instanceId, operation);

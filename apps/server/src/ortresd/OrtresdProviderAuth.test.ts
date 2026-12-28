@@ -5,6 +5,7 @@ import { AcpRegistryAuthHost } from "@ortres/provider-acp-registry/server";
 import * as AcpRegistryRuntimeCoordinator from "@ortres/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@ortres/provider-acp-registry/server/AcpRegistrySupport";
 import { AcpRegistrySettings } from "@ortres/provider-acp-registry/settings";
+import type { ProviderAuthController } from "@ortres/provider-core/server/auth";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
@@ -18,6 +19,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
@@ -50,7 +52,9 @@ interface Registration {
 }
 
 /** ortresd's internal socket, whose side of a sign-in the test plays. */
-const fakeOrtresd = Effect.gen(function* () {
+type Register = () => Stream.Stream<ProviderAuthAsk>;
+
+const fakeOrtresd = Effect.fnUntraced(function* (register?: Register) {
   const registrations = yield* Queue.unbounded<Registration>();
   const answers = yield* Queue.unbounded<Record<string, unknown>>();
   const calls: Array<readonly [string, unknown]> = [];
@@ -65,6 +69,7 @@ const fakeOrtresd = Effect.gen(function* () {
     ...OrtresdInternalTestkit.tableDeferrals,
     ...OrtresdInternalTestkit.vcsDeferrals,
     "internal.providerAuth.register": (payload) =>
+      register?.() ??
       Stream.unwrap(
         Effect.gen(function* () {
           const asks = yield* Queue.unbounded<ProviderAuthAsk, Cause.Done>();
@@ -116,8 +121,8 @@ const fakeOrtresd = Effect.gen(function* () {
   };
 });
 
-const setup = Effect.gen(function* () {
-  const ortresd = yield* fakeOrtresd;
+const setup = Effect.fnUntraced(function* (register?: Register) {
+  const ortresd = yield* fakeOrtresd(register);
   const events: Array<string> = [];
   const log = (event: string) => Effect.sync(() => void events.push(event));
   const services = yield* Layer.build(
@@ -136,13 +141,24 @@ const setup = Effect.gen(function* () {
     stopSessions: () => log("sessions stopped"),
   });
   const auth = yield* Context.get(services, AcpRegistryAuthHost)
-    .make({
-      instanceId,
-      settings,
-      cwd: "/work",
-      environment: { KEY: "value", ORTRES_SIDECAR_SECRET: SECRET, UNSET: undefined },
-      onChanged: (authenticated) => log(`changed ${authenticated}`),
-    })
+    .make(
+      {
+        instanceId,
+        settings,
+        cwd: "/work",
+        environment: { KEY: "value", ORTRES_SIDECAR_SECRET: SECRET, UNSET: undefined },
+        onChanged: (authenticated) => log(`changed ${authenticated}`),
+      },
+      Effect.succeed({
+        start: (_owner, stopSessions = Effect.void) =>
+          stopSessions.pipe(Effect.andThen(log("in process: start")), Effect.as(state)),
+        complete: () => Effect.succeed(state),
+        cancel: () => Effect.succeed(state),
+        logout: (stopSessions) =>
+          stopSessions.pipe(Effect.andThen(log("in process: logout")), Effect.as(state)),
+        subscribe: () => Stream.make({ ...state, message: "in process" }),
+      } satisfies ProviderAuthController),
+    )
     .pipe(
       Effect.provide(services),
       Effect.provide(
@@ -179,6 +195,7 @@ const setup = Effect.gen(function* () {
       withAccess: auth.withAccess!,
       isChangingCredentials: auth.isChangingCredentials!,
       invalidate: auth.invalidate!,
+      runsElsewhere: auth.runsElsewhere!,
     },
     coordinator,
     refuse: (detail: string) => {
@@ -189,7 +206,7 @@ const setup = Effect.gen(function* () {
 
 it.live("keeps sessions out from the start of a change to its end", () =>
   Effect.gen(function* () {
-    const { ortresd, events, auth } = yield* setup;
+    const { ortresd, events, auth } = yield* setup();
     const { payload, ask } = yield* ortresd.registered;
     assert.deepStrictEqual(payload.environment, { KEY: "value" });
     const running = yield* Deferred.make<void>();
@@ -242,7 +259,7 @@ it.live("keeps sessions out from the start of a change to its end", () =>
 
 it.live("says why it did not do what it was asked", () =>
   Effect.gen(function* () {
-    const { ortresd, auth, refuse } = yield* setup;
+    const { ortresd, auth, refuse } = yield* setup();
     const { ask } = yield* ortresd.registered;
     refuse("Another account changes.");
     yield* ask({ _tag: "Begin", id: 1, operation: "logout" });
@@ -261,7 +278,7 @@ it.live("says why it did not do what it was asked", () =>
 
 it.live("takes a probe's turn back for a session that starts", () =>
   Effect.gen(function* () {
-    const { ortresd, coordinator } = yield* setup;
+    const { ortresd, coordinator } = yield* setup();
     const { ask } = yield* ortresd.registered;
     yield* ask({ _tag: "Probe", id: 1 });
     assert.deepStrictEqual(yield* ortresd.answer, { id: 1, value: true });
@@ -278,7 +295,7 @@ it.live("takes a probe's turn back for a session that starts", () =>
 
 it.live("passes a client's requests on with its session", () =>
   Effect.gen(function* () {
-    const { ortresd, auth } = yield* setup;
+    const { ortresd, auth } = yield* setup();
     const { payload } = yield* ortresd.registered;
     yield* auth.start("session-1", Effect.die("ortresd asks for this"), "browser");
     yield* auth.logout(Effect.die("ortresd asks for this"));
@@ -299,23 +316,63 @@ it.live("passes a client's requests on with its session", () =>
   }).pipe(Effect.scoped),
 );
 
-it.live("lets sessions in when ortresd is gone, and registers again", () =>
+it.live("signs in within this server once ortresd is gone", () =>
   Effect.gen(function* () {
-    const { ortresd, auth } = yield* setup;
-    const first = yield* ortresd.registered;
+    const { ortresd, auth, events } = yield* setup();
+    const { payload, ask, end } = yield* ortresd.registered;
     const seen = yield* Queue.unbounded<string | null>();
     yield* auth.subscribe("session-1").pipe(
       Stream.runForEach(({ message }) => Queue.offer(seen, message)),
       Effect.forkScoped,
     );
-    assert.strictEqual(yield* Queue.take(seen), first.payload.registrationId);
-    yield* first.ask({ _tag: "Begin", id: 1, operation: "start" });
+    assert.strictEqual(yield* Queue.take(seen), payload.registrationId);
+    const running = yield* Deferred.make<void>();
+    const session = yield* auth
+      .withAccess(Deferred.succeed(running, undefined).pipe(Effect.andThen(Effect.never)))
+      .pipe(Effect.exit, Effect.forkScoped);
+    yield* Deferred.await(running);
+    yield* ask({ _tag: "Begin", id: 1, operation: "start" });
     yield* ortresd.answer;
-    yield* first.end;
-    const second = yield* ortresd.registered;
-    assert.notStrictEqual(second.payload.registrationId, first.payload.registrationId);
+    assert.isTrue(yield* auth.runsElsewhere);
+
+    yield* end;
+    assert.strictEqual(yield* Queue.take(seen), "in process");
+    assert.isFalse(yield* auth.runsElsewhere);
     assert.isFalse(yield* auth.isChangingCredentials);
-    assert.strictEqual(yield* Queue.take(seen), second.payload.registrationId);
+    yield* auth.withAccess(Effect.void);
+
+    // The session that ran before ortresd was gone stops as well.
+    yield* auth.start(
+      "session-1",
+      Effect.sync(() => void events.push("asked to stop")),
+    );
+    yield* Fiber.join(session);
+    yield* auth.logout(Effect.void);
+    assert.deepStrictEqual(events.slice(-3), [
+      "asked to stop",
+      "in process: start",
+      "in process: logout",
+    ]);
+    assert.deepStrictEqual(ortresd.calls, []);
+  }).pipe(Effect.scoped),
+);
+
+it.live("signs in within this server when ortresd cannot keep the sign-in", () =>
+  Effect.gen(function* () {
+    const { auth, events } = yield* setup(() => Stream.die("Unknown request tag"));
+    yield* auth.start("session-1", Effect.void);
+    assert.strictEqual(events.at(-1), "in process: start");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("waits a short while for an ortresd that does not answer, and never for sessions", () =>
+  Effect.gen(function* () {
+    const { auth, events } = yield* setup(() => Stream.never);
+    yield* auth.withAccess(Effect.void);
+    const started = yield* auth.start("session-1", Effect.void).pipe(Effect.forkScoped);
+    yield* TestClock.adjust("10 seconds");
+    yield* Fiber.join(started);
+    assert.strictEqual(events.at(-1), "in process: start");
   }).pipe(Effect.scoped),
 );
 

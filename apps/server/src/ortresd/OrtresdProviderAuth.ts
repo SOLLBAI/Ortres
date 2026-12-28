@@ -1,4 +1,8 @@
-import { ProviderSetupError, type ProviderInstanceId } from "@ortres/contracts";
+import {
+  ProviderSetupError,
+  type ProviderAuthState,
+  type ProviderInstanceId,
+} from "@ortres/contracts";
 import {
   AcpRegistryAuthHost,
   acpRegistryAgentKey,
@@ -50,12 +54,17 @@ export class OrtresdProviderAuth extends Context.Service<
   { readonly attach: (owner: SessionOwner) => Effect.Effect<void> }
 >()("ortres/ortresd/OrtresdProviderAuth") {}
 
-const LINK_TIMEOUT = "10 seconds";
-const RETRY_DELAY = "1 second";
+const REGISTER_TIMEOUT = "10 seconds";
 
 interface Link {
+  readonly _tag: "Ortresd";
   readonly registrationId: string;
   readonly lost: Deferred.Deferred<never, OrtresdLostError>;
+}
+
+interface InProcess {
+  readonly _tag: "InProcess";
+  readonly auth: ProviderAuthController;
 }
 
 class OrtresdLostError extends Schema.TaggedError<OrtresdLostError>()(
@@ -82,7 +91,7 @@ const make = Effect.gen(function* () {
   const owner = yield* Deferred.make<SessionOwner>();
 
   const makeAuth: AcpRegistryAuthHost["Service"]["make"] = Effect.fn("OrtresdProviderAuth.make")(
-    function* (options) {
+    function* (options, inProcess) {
       const { instanceId, settings, cwd } = options;
       const environment = wireEnvironment(options.environment);
       const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
@@ -91,7 +100,8 @@ const make = Effect.gen(function* () {
       );
       const agentKey = acpRegistryAgentKey(options);
       const credentialBinding = acpRegistryCredentialBinding(agentKey);
-      const links = yield* SubscriptionRef.make<Link | undefined>(undefined);
+      /** Who keeps the sign-in; nobody yet while ortresd is asked to. */
+      const keeper = yield* SubscriptionRef.make<Link | InProcess | undefined>(undefined);
       const lock = yield* Semaphore.make(1);
       /** The `Begin` that keeps sessions out. */
       let closedBy: number | undefined;
@@ -102,6 +112,7 @@ const make = Effect.gen(function* () {
         const scope = yield* Effect.scope;
         const registrationId = yield* random.uuidV4().pipe(Effect.orDie);
         const link: Link = {
+          _tag: "Ortresd",
           registrationId,
           lost: yield* Deferred.make<never, OrtresdLostError>(),
         };
@@ -112,11 +123,12 @@ const make = Effect.gen(function* () {
         /** What the catalog made for agents that may run, such as their temp folders. */
         let agents: Scope.Closeable | undefined;
         yield* Effect.addFinalizer(() =>
-          SubscriptionRef.set(links, undefined).pipe(
+          SubscriptionRef.set(keeper, undefined).pipe(
             Effect.andThen(Deferred.fail(link.lost, new OrtresdLostError())),
           ),
         );
 
+        const registered = yield* Deferred.make<void>();
         const answer = (id: number, value: unknown) =>
           client["internal.providerAuth.answer"]({
             registrationId,
@@ -154,7 +166,9 @@ const make = Effect.gen(function* () {
         const handle = (ask: ProviderAuthAsk): Effect.Effect<void> => {
           switch (ask._tag) {
             case "Registered":
-              return SubscriptionRef.set(links, link);
+              return SubscriptionRef.set(keeper, link).pipe(
+                Effect.andThen(Deferred.succeed(registered, undefined)),
+              );
             case "Begin":
               return run(
                 ask,
@@ -242,76 +256,109 @@ const make = Effect.gen(function* () {
           settings,
           cwd,
           environment,
-        }).pipe(Stream.runForEach(handle));
+        }).pipe(
+          Stream.runForEach(handle),
+          Effect.raceFirst(
+            Deferred.await(registered).pipe(
+              Effect.timeoutOrElse({
+                duration: REGISTER_TIMEOUT,
+                orElse: () => Effect.fail(new OrtresdLostError()),
+              }),
+              Effect.andThen(Effect.never),
+            ),
+          ),
+        );
       });
 
+      // One attempt: the user must be able to sign in without ortresd, and two keepers that take
+      // turns could each hold a sign-in.
       yield* Effect.scoped(serve).pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.void,
         ),
         // The cause is not logged: one of a payload that does not fit quotes it.
-        Effect.andThen(Effect.logWarning("ortresd's sign-in of a provider ended", { instanceId })),
-        Effect.andThen(Effect.sleep(RETRY_DELAY)),
-        Effect.forever,
+        Effect.andThen(
+          Effect.logWarning("ortresd does not keep the sign-in of a provider", { instanceId }),
+        ),
+        Effect.andThen(inProcess),
+        Effect.flatMap((auth) => SubscriptionRef.set(keeper, { _tag: "InProcess", auth })),
         Effect.forkScoped,
       );
 
-      const linked = SubscriptionRef.changes(links).pipe(
-        Stream.filter((link) => link !== undefined),
-        Stream.runHead,
-        Effect.timeoutOption(LINK_TIMEOUT),
-        Effect.map(Option.flatten),
-      );
-      const call = <A, E>(
-        operation: string,
-        send: Effect.Effect<A, E>,
-      ): Effect.Effect<A, ProviderSetupError> =>
-        linked.pipe(
-          Effect.flatMap(
-            Option.match({
-              onNone: () => Effect.fail(new OrtresdLostError()),
-              onSome: ({ lost }) => Effect.raceFirst(send, Deferred.await(lost)),
-            }),
-          ),
-          Effect.catchCause((cause) => {
-            if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt;
-            const error = Cause.squash(cause);
-            return Effect.fail(
-              isSetupError(error)
-                ? error
-                : new ProviderSetupError({
-                    instanceId,
-                    operation,
-                    detail: "Could not reach the provider's sign-in. Try again.",
-                  }),
-            );
-          }),
+      const settled = Effect.gen(function* () {
+        const first = yield* SubscriptionRef.changes(keeper).pipe(
+          Stream.filter((current) => current !== undefined),
+          Stream.runHead,
         );
-      /** For the link there is now: the next one starts afresh. */
+        // The stream has no end.
+        return Option.isSome(first) ? first.value : yield* Effect.never;
+      });
+      const controllerInProcess = Effect.map(SubscriptionRef.get(keeper), (current) =>
+        current?._tag === "InProcess" ? current.auth : undefined,
+      );
+      const call = <E>(
+        operation: string,
+        send: Effect.Effect<ProviderAuthState, E>,
+        here: (
+          auth: ProviderAuthController,
+        ) => Effect.Effect<ProviderAuthState, ProviderSetupError>,
+      ): Effect.Effect<ProviderAuthState, ProviderSetupError> =>
+        Effect.flatMap(settled, (current) =>
+          current._tag === "InProcess"
+            ? here(current.auth)
+            : send.pipe(
+                Effect.raceFirst(Deferred.await(current.lost)),
+                Effect.catchCause((cause) => {
+                  if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt;
+                  const error = Cause.squash(cause);
+                  return Effect.fail(
+                    isSetupError(error)
+                      ? error
+                      : new ProviderSetupError({
+                          instanceId,
+                          operation,
+                          detail: "Could not reach the provider's sign-in. Try again.",
+                        }),
+                  );
+                }),
+              ),
+        );
+      /** Nothing while nobody keeps the sign-in: the next keeper starts afresh. */
       const tell = Effect.fn("OrtresdProviderAuth.tell")(
         function* (method: "invalidate" | "refreshMethods") {
-          const link = yield* SubscriptionRef.get(links);
-          if (link === undefined) return;
-          const { registrationId } = link;
+          const current = yield* SubscriptionRef.get(keeper);
+          if (current === undefined) return;
+          if (current._tag === "InProcess") return yield* current.auth[method] ?? Effect.void;
+          const { registrationId } = current;
           yield* client[`internal.providerAuth.${method}`]({ registrationId }).pipe(
-            Effect.raceFirst(Deferred.await(link.lost)),
+            Effect.raceFirst(Deferred.await(current.lost)),
           );
         },
         Effect.catchCause((cause) =>
           Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.void,
         ),
       );
+      /** Also those admitted before this process kept the sign-in. */
+      const stopAll = (stopSessions: Effect.Effect<void, ProviderSetupError> = Effect.void) =>
+        stopSessions.pipe(Effect.ensuring(access.stopOwnedSessions));
 
       return {
         credentialBinding,
-        runsElsewhere: true,
-        isChangingCredentials: Effect.sync(isChanging),
-        withAccess: access.withAccess,
+        runsElsewhere: Effect.map(settled, ({ _tag }) => _tag === "Ortresd"),
+        isChangingCredentials: Effect.flatMap(controllerInProcess, (auth) =>
+          isChanging()
+            ? Effect.succeed(true)
+            : (auth?.isChangingCredentials ?? Effect.succeed(false)),
+        ),
+        withAccess: (task) =>
+          access.withAccess(
+            Effect.flatMap(controllerInProcess, (auth) => auth?.withAccess?.(task) ?? task),
+          ),
         invalidate: lock
           .withPermit(Effect.suspend(() => (isChanging() ? Effect.void : access.stopOwnedSessions)))
           .pipe(Effect.andThen(tell("invalidate"))),
         refreshMethods: tell("refreshMethods"),
-        start: (ownerSessionId, _stopSessions, methodId, returnUrl, callbackMode) =>
+        start: (ownerSessionId, stopSessions, methodId, returnUrl, callbackMode) =>
           call(
             "start",
             client["internal.providerAuth.start"]({
@@ -323,16 +370,23 @@ const make = Effect.gen(function* () {
                 ...(callbackMode === undefined ? {} : { callbackMode }),
               },
             }),
+            (auth) =>
+              auth.start(ownerSessionId, stopAll(stopSessions), methodId, returnUrl, callbackMode),
           ),
         respond: (ownerSessionId, input) =>
-          call("respond", client["internal.providerAuth.respond"]({ ownerSessionId, input })),
-        complete: (ownerSessionId, { flowId, callbackUrl }) =>
+          call(
+            "respond",
+            client["internal.providerAuth.respond"]({ ownerSessionId, input }),
+            (auth) => auth.respond!(ownerSessionId, input),
+          ),
+        complete: (ownerSessionId, request) =>
           call(
             "complete",
             client["internal.providerAuth.complete"]({
               ownerSessionId,
-              input: { instanceId, flowId, callbackUrl },
+              input: { instanceId, flowId: request.flowId, callbackUrl: request.callbackUrl },
             }),
+            (auth) => auth.complete(ownerSessionId, request),
           ),
         cancel: (ownerSessionId, flowId) =>
           call(
@@ -341,22 +395,25 @@ const make = Effect.gen(function* () {
               ownerSessionId,
               input: { instanceId, flowId },
             }),
+            (auth) => auth.cancel(ownerSessionId, flowId),
           ),
-        logout: () =>
+        logout: (stopSessions) =>
           call(
             "logout",
             client["internal.providerAuth.logout"]({ ownerSessionId: "", input: { instanceId } }),
+            (auth) => auth.logout(stopAll(stopSessions)),
           ),
         subscribe: (ownerSessionId) =>
-          SubscriptionRef.changes(links).pipe(
-            Stream.switchMap((link) =>
-              link === undefined
-                ? Stream.empty
-                : client["internal.providerAuth.subscribe"]({
-                    registrationId: link.registrationId,
-                    ownerSessionId,
-                  }).pipe(Stream.catchCause(() => Stream.empty)),
-            ),
+          SubscriptionRef.changes(keeper).pipe(
+            Stream.switchMap((current) => {
+              if (current === undefined) return Stream.empty;
+              if (current._tag === "InProcess") return current.auth.subscribe(ownerSessionId);
+              const { registrationId } = current;
+              return client["internal.providerAuth.subscribe"]({
+                registrationId,
+                ownerSessionId,
+              }).pipe(Stream.catchCause(() => Stream.empty));
+            }),
           ),
       } satisfies ProviderAuthController;
     },
