@@ -3,7 +3,11 @@
  * claims, so one coordinator holds each login's idempotency key. This server, which runs the
  * instances, names the claim and refreshes the limits afterwards, also for a request it answers.
  */
-import { ProviderConsumeResetCreditOutcome, ProviderInstanceId } from "@ortres/contracts";
+import {
+  ProviderConsumeResetCreditOutcome,
+  ProviderInstanceId,
+  ProviderDriverKind,
+} from "@ortres/contracts";
 import type { ProviderInstance, ResetCreditClaim } from "@ortres/provider-core/server/driver";
 import { ProviderDriverError } from "@ortres/provider-core/server/errors";
 import * as Cause from "effect/Cause";
@@ -48,7 +52,7 @@ export const claimThroughOrtresd =
           .find((error) => error._tag === "ProviderSetupError");
         return Effect.fail(
           new ProviderDriverError({
-            driver: claim.driver,
+            driver: ProviderDriverKind.make(claim.driver),
             instanceId,
             detail: refused?.detail ?? UNANSWERED,
           }),
