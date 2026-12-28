@@ -993,6 +993,7 @@ mod tests {
         }
     }
 
+    // AcpAdapterV2.test.ts:4846, the default
     #[tokio::test]
     async fn builds_the_smallest_runtime_input() {
         let test =
@@ -1042,6 +1043,7 @@ mod tests {
         }
     }
 
+    // AcpAdapterV2.test.ts:4846, the explicit logger
     #[tokio::test]
     async fn builds_the_fullest_runtime_input() {
         let test = TestSession::open_with(

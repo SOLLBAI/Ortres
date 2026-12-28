@@ -4,7 +4,6 @@
 //! Port of `apps/server/src/provider/Drivers/ClaudeDriver.ts`. Its `usage` reader is
 //! `claudeUsage.ts`: the format and the directories are `usage_transcript`'s.
 
-use std::any::Any;
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
@@ -40,6 +39,7 @@ use ortres_provider::provider_core::server_managed_provider::{
     ManagedServerProviderInput, RefreshOnInterval, make_managed_server_provider,
 };
 use ortres_provider::provider_core::server_model_catalog::{ProviderCatalog, catalog_server_model};
+use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
 use ortres_provider::provider_core::server_snapshot::{
     ManagedServerProvider as _, ProviderUsageLimitsReport, ServerProvider,
 };
@@ -220,7 +220,7 @@ pub type CreateClaudeAdapterV2 = Arc<
     dyn Fn(
             ProviderDriverCreateInput<ClaudeDriverSettings>,
             ClaudeAdapterV2Options,
-        ) -> BoxFuture<'static, Result<Box<dyn Any + Send + Sync>, String>>
+        ) -> BoxFuture<'static, Result<Arc<dyn ProviderAdapterV2>, String>>
         + Send
         + Sync,
 >;
@@ -878,7 +878,7 @@ pub async fn create_claude_provider_instance(
         after_update: None,
         consume_reset_credit: Some(Box::new(consume_reset_credit)),
         orchestration_adapter,
-        text_generation: Box::new(text_generation),
+        text_generation: Arc::new(text_generation),
         auth: None,
         acp_session_management: None,
     };
