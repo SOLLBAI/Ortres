@@ -258,7 +258,11 @@ pub fn merge_processes(input: MergeProcessesInput) -> MergeProcessesResult {
                 ppid: process.ppid,
                 child_pids,
                 depth: depths.get(&process.pid).copied().unwrap_or(0),
-                name: process.name.clone(),
+                // The OS calls every renderer the same; the desktop names what each one draws.
+                name: electron_metric
+                    .filter(|m| m.r#type == "Tab")
+                    .and_then(|m| m.name.clone())
+                    .unwrap_or_else(|| process.name.clone()),
                 command: process.command.clone(),
                 status: process.status.clone(),
                 category: category.clone(),
@@ -983,5 +987,26 @@ mod tests {
         assert_eq!(reused.io_read_bytes_per_second, 0.0);
         assert_eq!(second.groups.backend.process_starts, 3);
         assert_eq!(second.groups.backend.process_exits, 1);
+    }
+
+    #[test]
+    fn a_renderer_takes_the_name_the_desktop_gives_it() {
+        let base = base();
+        let mut tab = electron_metric(200, 2_000, "Tab");
+        tab.name = Some("preview-tab".to_string());
+        let result = merge(
+            native_snapshot(
+                base,
+                vec![
+                    process_sample(100, 1, 1_000),
+                    process_sample(200, 100, 2_000),
+                ],
+            ),
+            Some(desktop_snapshot(base, vec![tab])),
+            None,
+            None,
+        );
+        let renderer = result.processes.iter().find(|p| p.identity.pid == 200);
+        assert_eq!(renderer.map(|p| p.name.as_str()), Some("preview-tab"));
     }
 }

@@ -11001,6 +11001,8 @@
   "7c1d2050b1191c1b": "Muestreo bajo demanda",
   "d2b0987f8c907e13": "Muestreo cada {ms} ms",
   "4a3d538e12caed70": "{count, plural, one {Muestreo cada {seconds} segundo} other {Muestreo cada {seconds} segundos}}",
+  "a4eecfb90698f641": "Ventana de la aplicación",
+  "752e9c14ca501f25": "Pestaña del navegador",
   "32c787e014d8f2ec": "Hijo del backend",
   "ca84041dbbfb9e45": "Proceso principal de Electron",
   "0693ca29c961e19b": "Renderizador",
