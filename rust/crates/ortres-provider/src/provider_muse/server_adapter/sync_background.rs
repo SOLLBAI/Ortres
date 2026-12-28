@@ -729,12 +729,13 @@ impl MuseSession {
             return;
         };
         entry.shown = true;
+        self.events.node(entry.node.clone());
+        self.events.turn_item(entry.item.clone());
+        // A response can commit as soon as the actionable request is published.
         self.events.runtime_request(
             str_field(&entry.node, "threadId").unwrap_or_default(),
             entry.request.clone(),
         );
-        self.events.node(entry.node.clone());
-        self.events.turn_item(entry.item.clone());
         self.update_session(state, "waiting", None);
     }
 
