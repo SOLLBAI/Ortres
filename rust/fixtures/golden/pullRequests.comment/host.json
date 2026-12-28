@@ -1,0 +1,119 @@
+[
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ViewerPermissions($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}}",
+      "operationName": "ViewerPermissions",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":true,\"autoMergeAllowed\":true,\"viewerPermission\":\"WRITE\",\"pullRequest\":{\"viewerCanUpdate\":true,\"viewerDidAuthor\":false,\"headRepository\":{\"viewerPermission\":\"WRITE\"}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestNodeId($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){pullRequest(number:$number){id}}}",
+      "operationName": "PullRequestNodeId",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"pullRequest\":{\"id\":\"PR_7\"}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "mutation AddComment($subjectId:ID!$body:String!){addComment(input:{subjectId:$subjectId body:$body}){clientMutationId}}",
+      "operationName": "AddComment",
+      "variables": {
+        "subjectId": "PR_7",
+        "body": "Looks **good**.\n"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"addComment\":{\"clientMutationId\":null}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ViewerPermissions($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}}",
+      "operationName": "ViewerPermissions",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 8
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":true,\"autoMergeAllowed\":true,\"viewerPermission\":\"READ\",\"pullRequest\":{\"viewerCanUpdate\":false,\"viewerDidAuthor\":false,\"headRepository\":{\"viewerPermission\":\"READ\"}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestNodeId($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){pullRequest(number:$number){id}}}",
+      "operationName": "PullRequestNodeId",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 8
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"pullRequest\":{\"id\":\"PR_8\"}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "mutation AddComment($subjectId:ID!$body:String!){addComment(input:{subjectId:$subjectId body:$body}){clientMutationId}}",
+      "operationName": "AddComment",
+      "variables": {
+        "subjectId": "PR_8",
+        "body": "Hi"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"addComment\":{\"clientMutationId\":null}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ViewerPermissions($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}}",
+      "operationName": "ViewerPermissions",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 9
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":null,\"errors\":[{\"message\":\"Could not resolve to a PullRequest with the number of 9.\",\"type\":\"NOT_FOUND\"}]}"
+    }
+  }
+]

@@ -1,0 +1,43 @@
+[
+  {
+    "name": "adds",
+    "method": "pullRequests.setLabels",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "labels": [
+        "bug",
+        "needs review"
+      ],
+      "applied": true
+    }
+  },
+  {
+    "name": "takesOff",
+    "method": "pullRequests.setLabels",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "labels": [
+        "bug",
+        "needs review"
+      ],
+      "applied": false
+    }
+  },
+  {
+    "name": "refusedByHost",
+    "method": "pullRequests.setLabels",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 12,
+      "labels": [
+        "bug"
+      ],
+      "applied": true
+    }
+  }
+]

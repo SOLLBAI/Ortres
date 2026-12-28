@@ -1,0 +1,215 @@
+[
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ViewerPermissions($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}}",
+      "operationName": "ViewerPermissions",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":true,\"autoMergeAllowed\":true,\"viewerPermission\":\"WRITE\",\"pullRequest\":{\"viewerCanUpdate\":true,\"viewerDidAuthor\":false,\"headRepository\":{\"viewerPermission\":\"WRITE\"}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "repos/acme/web/pulls/7/reviews",
+    "body": {
+      "event": "APPROVE",
+      "body": "",
+      "comments": []
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"id\":1}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ViewerPermissions($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}}",
+      "operationName": "ViewerPermissions",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":true,\"autoMergeAllowed\":true,\"viewerPermission\":\"WRITE\",\"pullRequest\":{\"viewerCanUpdate\":true,\"viewerDidAuthor\":false,\"headRepository\":{\"viewerPermission\":\"WRITE\"}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestCore($owner:String!$name:String!$number:Int!$headRef:String!$required:Boolean!$requestedReviewers:Int!$mergeQueue:Boolean!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){number title url body state isDraft mergeable mergeStateStatus reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}mergeQueueRemovals:timelineItems(last:1 itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$mergeQueue){nodes{__typename...on RemovedFromMergeQueueEvent{id createdAt reason}}}viewerCanUpdate viewerDidAuthor viewerCanUpdateBranch baseRef{compare(headRef:$headRef){behindBy}}reviewRequests(first:$requestedReviewers){nodes{requestedReviewer{__typename...on User{login name}...on Bot{login}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename...CheckContext}pageInfo{hasNextPage endCursor}}}}}}}}}fragment CheckContext on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description isRequired(pullRequestNumber:$number)@include(if:$required)}...on CheckRun{name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:$number)@include(if:$required)checkSuite{workflowRun{event runNumber workflow{id name}}}}}",
+      "operationName": "PullRequestCore",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7,
+        "headRef": "refs/pull/7/head",
+        "required": true,
+        "requestedReviewers": 100,
+        "mergeQueue": true
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":true,\"autoMergeAllowed\":true,\"viewerPermission\":\"WRITE\",\"pullRequest\":{\"number\":7,\"title\":\"Change 7\",\"url\":\"https://github.com/acme/web/pull/7\",\"headRefName\":\"feature-7\",\"baseRefName\":\"main\",\"state\":\"OPEN\",\"isDraft\":false,\"updatedAt\":\"2026-03-02T10:00:00Z\",\"mergedAt\":null,\"closedAt\":null,\"headRefOid\":\"2222222222222222222222222222222222222222\",\"author\":{\"__typename\":\"User\",\"id\":\"U_mona\",\"login\":\"mona\",\"name\":null,\"avatarUrl\":\"https://avatars.example/mona\"},\"autoMergeRequest\":null,\"body\":\"Text\",\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\",\"reviewDecision\":null,\"additions\":1,\"deletions\":1,\"changedFiles\":1,\"createdAt\":\"2026-03-01T10:00:00Z\",\"mergeCommit\":null,\"mergedBy\":null,\"isCrossRepository\":false,\"maintainerCanModify\":false,\"headRepositoryOwner\":{\"__typename\":\"Organization\",\"login\":\"acme\"},\"headRepository\":{\"nameWithOwner\":\"acme/web\",\"viewerPermission\":\"WRITE\"},\"headRef\":{\"id\":\"REF_7\"},\"mergeQueueRemovals\":{\"nodes\":[]},\"viewerCanUpdate\":true,\"viewerDidAuthor\":false,\"viewerCanUpdateBranch\":false,\"baseRef\":{\"compare\":{\"behindBy\":0}},\"reviewRequests\":{\"nodes\":[]},\"labels\":{\"nodes\":[]},\"commits\":{\"nodes\":[{\"commit\":{\"statusCheckRollup\":null}}]}}}}}"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "repos/acme/web/actions/runs?head_sha=2222222222222222222222222222222222222222&per_page=100",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "body": "{\"workflow_runs\":[]}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "repos/acme/web/pulls/7/reviews",
+    "body": {
+      "commit_id": "2222222222222222222222222222222222222222",
+      "event": "REQUEST_CHANGES",
+      "body": "See below",
+      "comments": [
+        {
+          "path": "src/a.ts",
+          "line": 1,
+          "side": "RIGHT",
+          "body": "Why two?"
+        },
+        {
+          "path": "src/a.ts",
+          "start_line": 1,
+          "start_side": "RIGHT",
+          "line": 2,
+          "side": "LEFT",
+          "body": "Both lines."
+        }
+      ]
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"id\":1}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ViewerPermissions($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}}",
+      "operationName": "ViewerPermissions",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":true,\"autoMergeAllowed\":true,\"viewerPermission\":\"WRITE\",\"pullRequest\":{\"viewerCanUpdate\":true,\"viewerDidAuthor\":false,\"headRepository\":{\"viewerPermission\":\"WRITE\"}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestCore($owner:String!$name:String!$number:Int!$headRef:String!$required:Boolean!$requestedReviewers:Int!$mergeQueue:Boolean!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){number title url body state isDraft mergeable mergeStateStatus reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}mergeQueueRemovals:timelineItems(last:1 itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$mergeQueue){nodes{__typename...on RemovedFromMergeQueueEvent{id createdAt reason}}}viewerCanUpdate viewerDidAuthor viewerCanUpdateBranch baseRef{compare(headRef:$headRef){behindBy}}reviewRequests(first:$requestedReviewers){nodes{requestedReviewer{__typename...on User{login name}...on Bot{login}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename...CheckContext}pageInfo{hasNextPage endCursor}}}}}}}}}fragment CheckContext on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description isRequired(pullRequestNumber:$number)@include(if:$required)}...on CheckRun{name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:$number)@include(if:$required)checkSuite{workflowRun{event runNumber workflow{id name}}}}}",
+      "operationName": "PullRequestCore",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7,
+        "headRef": "refs/pull/7/head",
+        "required": true,
+        "requestedReviewers": 100,
+        "mergeQueue": true
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":true,\"autoMergeAllowed\":true,\"viewerPermission\":\"WRITE\",\"pullRequest\":{\"number\":7,\"title\":\"Change 7\",\"url\":\"https://github.com/acme/web/pull/7\",\"headRefName\":\"feature-7\",\"baseRefName\":\"main\",\"state\":\"OPEN\",\"isDraft\":false,\"updatedAt\":\"2026-03-02T10:00:00Z\",\"mergedAt\":null,\"closedAt\":null,\"headRefOid\":\"2222222222222222222222222222222222222222\",\"author\":{\"__typename\":\"User\",\"id\":\"U_mona\",\"login\":\"mona\",\"name\":null,\"avatarUrl\":\"https://avatars.example/mona\"},\"autoMergeRequest\":null,\"body\":\"Text\",\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\",\"reviewDecision\":null,\"additions\":1,\"deletions\":1,\"changedFiles\":1,\"createdAt\":\"2026-03-01T10:00:00Z\",\"mergeCommit\":null,\"mergedBy\":null,\"isCrossRepository\":false,\"maintainerCanModify\":false,\"headRepositoryOwner\":{\"__typename\":\"Organization\",\"login\":\"acme\"},\"headRepository\":{\"nameWithOwner\":\"acme/web\",\"viewerPermission\":\"WRITE\"},\"headRef\":{\"id\":\"REF_7\"},\"mergeQueueRemovals\":{\"nodes\":[]},\"viewerCanUpdate\":true,\"viewerDidAuthor\":false,\"viewerCanUpdateBranch\":false,\"baseRef\":{\"compare\":{\"behindBy\":0}},\"reviewRequests\":{\"nodes\":[]},\"labels\":{\"nodes\":[]},\"commits\":{\"nodes\":[{\"commit\":{\"statusCheckRollup\":null}}]}}}}}"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "repos/acme/web/actions/runs?head_sha=2222222222222222222222222222222222222222&per_page=100",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "body": "{\"workflow_runs\":[]}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ViewerPermissions($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}}",
+      "operationName": "ViewerPermissions",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 8
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":true,\"autoMergeAllowed\":true,\"viewerPermission\":\"READ\",\"pullRequest\":{\"viewerCanUpdate\":false,\"viewerDidAuthor\":false,\"headRepository\":{\"viewerPermission\":\"READ\"}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "repos/acme/web/pulls/8/reviews",
+    "body": {
+      "event": "APPROVE",
+      "body": "",
+      "comments": []
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"id\":1}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ViewerPermissions($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}}",
+      "operationName": "ViewerPermissions",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 12
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":true,\"autoMergeAllowed\":true,\"viewerPermission\":\"WRITE\",\"pullRequest\":{\"viewerCanUpdate\":true,\"viewerDidAuthor\":false,\"headRepository\":{\"viewerPermission\":\"WRITE\"}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "repos/acme/web/pulls/12/reviews",
+    "body": {
+      "event": "APPROVE",
+      "body": "",
+      "comments": []
+    },
+    "answer": {
+      "status": 422,
+      "body": "{\"message\":\"Unprocessable Entity\",\"errors\":[\"Can not approve your own pull request\"]}"
+    }
+  }
+]
