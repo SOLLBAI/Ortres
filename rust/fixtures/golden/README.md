@@ -95,3 +95,11 @@ a fork, checkouts of it, and a fake `glab` and `ssh` in `bin/` that answer from 
 folder with `<root>`, the server's base folder with `<base>` and the hash that ends a worktree's
 folder name with `<hash>`. `git_prepare_pull_request_golden_tests.rs` runs the same script and
 replays the cases.
+
+## `server.acpRegistryManagement`
+
+The cases of listing, setting and disabling the providers of an ACP agent, and of listing, importing
+and deleting its sessions. `node record.mjs <checkout with packages> <empty folder> <port>` starts a
+server on that folder, with the folder as its home, and runs `agent.cjs` as every agent. Import stays
+with Node: `imported.sql` holds the rows it wrote, which `acp_registry_management_tests.rs` adds where
+the import stood in the sequence.

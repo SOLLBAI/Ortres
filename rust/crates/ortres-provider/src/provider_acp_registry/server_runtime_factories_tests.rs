@@ -473,8 +473,8 @@ async fn a_probe_reports_that_a_sign_in_is_needed_and_does_not_sign_in() {
     assert_eq!(error.reason, "authentication_failed");
     assert_eq!(error.auth_methods.unwrap()[0].id, "mock-login");
     let cause = error.cause.unwrap();
-    assert_eq!(cause["_tag"], "AcpRequestError");
-    assert_eq!(cause["code"], -32000);
+    assert_eq!(cause["name"], "AcpRequestError");
+    assert_eq!(cause["cause"]["code"], -32000);
     assert_eq!(agent.requests("authenticate"), Vec::<Value>::new());
 }
 
