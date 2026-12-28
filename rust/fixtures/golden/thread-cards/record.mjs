@@ -231,7 +231,9 @@ const record = ({ name, method, payload, world }) =>
       );
     } else run = handlers[method](input).pipe(Effect.provide(appWorld(world, seen)));
     const exit = yield* Effect.exit(run);
-    const encoded = yield* Schema.encodeUnknownEffect(Schema.toCodecJson(Rpc.exitSchema(rpc)))(exit);
+    const encoded = yield* Schema.encodeUnknownEffect(Schema.toCodecJson(Rpc.exitSchema(rpc)))(
+      exit,
+    );
     // Whether anything stays stored, and what the thread is told.
     return JSON.stringify({ name, method, exit: encoded, seen, stored: secretsOf(stored) });
   }).pipe(Effect.provide(TestClock.layer()), Effect.scoped);

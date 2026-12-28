@@ -197,9 +197,17 @@ answer("a reference of an unknown provider", reference("other", "fake://github/t
 answer("each field", values, withCard({ fields }));
 answer("declined with fields", { type: "decline" }, withCard({ fields }));
 answer("a field too few", { type: "save", values: { email: "ada" } }, withCard({ fields }));
-answer("a field of another name", { type: "save", values: { email: "a", pin: "1" } }, withCard({ fields }));
+answer(
+  "a field of another name",
+  { type: "save", values: { email: "a", pin: "1" } },
+  withCard({ fields }),
+);
 answer("one secret for two fields", save, withCard({ fields }));
-answer("a reference for two fields", reference("vault", "fake://github/token"), withCard({ fields }));
+answer(
+  "a reference for two fields",
+  reference("vault", "fake://github/token"),
+  withCard({ fields }),
+);
 answer("fields for one secret", values);
 answer("no such card", save, { ...secrets, card: null });
 answer("another kind of item", save, withCard({ type: "dynamic_tool" }));
@@ -207,7 +215,14 @@ answer("a card without a run", save, withCard({ runId: null }));
 answer("a card without a node", save, withCard({ nodeId: null }));
 answer("answered already", save, withCard({ secretStatus: "saved" }));
 answer("no such run", save, { ...secrets, runs: [] });
-for (const status of ["completed", "failed", "cancelled", "interrupted", "rolled_back", "waiting"]) {
+for (const status of [
+  "completed",
+  "failed",
+  "cancelled",
+  "interrupted",
+  "rolled_back",
+  "waiting",
+]) {
   answer(`a run that is ${status}`, save, { ...secrets, runs: [{ id: "run-1", status }] });
 }
 answer("a thread that cannot be read", save, { ...secrets, readFails: true });

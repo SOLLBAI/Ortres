@@ -11,6 +11,6 @@ keeps. No server, agent, model or real sign-in takes part, and every secret is m
 Record again from the repository root:
 
 ```sh
-node rust/fixtures/golden/thread-cards/make-cases.mjs
+node rust/fixtures/golden/thread-cards/make-cases.mjs && vp fmt rust/fixtures/golden/thread-cards
 node rust/fixtures/golden/thread-cards/record.mjs
 ```

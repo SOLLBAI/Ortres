@@ -43,6 +43,16 @@ test("two runs that did the same are equal", () => {
   NodeAssert.deepEqual(other(), reference());
 });
 
+test("a time in an id does not count, the rest of the id does", () => {
+  const stopped = (run, time) => {
+    const command = `server:force-stop:run:thread:${run}:ordinal:1:${time}`;
+    const value = { command, event: `event:command:${encodeURIComponent(command)}:end` };
+    return evenOut([{ kind: "receipts", value }], (text) => text);
+  };
+  NodeAssert.deepEqual(stopped("a", 1_767_225_600_000), stopped("a", 1_798_457_355_707));
+  NodeAssert.notDeepEqual(stopped("a", 1_767_225_600_000), stopped("b", 1_767_225_600_000));
+});
+
 test("the pieces of a streamed text and the order of independent events do not count", () => {
   const change = ({ rows, events: [running, first, , done, completed] }) => ({
     rows,
