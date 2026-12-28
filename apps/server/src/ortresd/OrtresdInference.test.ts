@@ -10,6 +10,7 @@ import {
   ServerSettingsError,
   ThreadId,
 } from "@ortres/contracts";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -208,11 +209,9 @@ it.effect("follows the snapshots again after the stream broke", () =>
 );
 
 const makeAdmission = (handlers: Handlers) =>
-  InferenceAdmission.InferenceAdmission.pipe(
-    Effect.provide(
-      OrtresdInference.layerAdmissionProxy.pipe(Layer.provide(layerOrtresd(handlers))),
-    ),
-  );
+  Layer.build(
+    OrtresdInference.layerAdmissionProxy.pipe(Layer.provide(layerOrtresd(handlers))),
+  ).pipe(Effect.map(Context.get(InferenceAdmission.InferenceAdmission)));
 
 it.effect("holds a slot of ortresd's queue until its scope closes", () =>
   Effect.gen(function* () {
@@ -270,18 +269,16 @@ it.effect("checks images in ortresd, and finds nothing out when it does not answ
   Effect.gen(function* () {
     const found = { outcome: "supported", detail: "It named the colours." } as const;
     let isUp = true;
-    const checks = yield* InferenceImageChecks.InferenceImageChecks.pipe(
-      Effect.provide(
-        OrtresdInference.layerImageChecksProxy.pipe(
-          Layer.provide(
-            layerOrtresd({
-              "internal.inference.checkImages": () =>
-                Effect.suspend(() => (isUp ? Effect.succeed(found) : Effect.die("gone"))),
-            }),
-          ),
+    const checks = yield* Layer.build(
+      OrtresdInference.layerImageChecksProxy.pipe(
+        Layer.provide(
+          layerOrtresd({
+            "internal.inference.checkImages": () =>
+              Effect.suspend(() => (isUp ? Effect.succeed(found) : Effect.die("gone"))),
+          }),
         ),
       ),
-    );
+    ).pipe(Effect.map(Context.get(InferenceImageChecks.InferenceImageChecks)));
     const input = { serverId: gpu, model: "qwen3" };
     assert.deepStrictEqual(yield* checks.check(input), found);
     isUp = false;

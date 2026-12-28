@@ -174,7 +174,7 @@ export const layerAdmissionProxy = Layer.effect(
               ? Effect.interrupt
               : Effect.logWarning("ortresd ended an inference slot", { cause }),
           ),
-          Effect.andThen(refuse("timed_out", NO_SLOT)),
+          Effect.ensuring(refuse("timed_out", NO_SLOT)),
           Effect.forkScoped,
         );
         yield* Deferred.await(granted);

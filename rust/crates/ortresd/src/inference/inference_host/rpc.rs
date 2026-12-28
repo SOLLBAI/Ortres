@@ -76,7 +76,8 @@ fn host() -> Result<Arc<InferenceHost>, Failure> {
 
 /// Answers a client. Nothing goes back to Node, which would ask here again.
 pub async fn answer_here(tag: &str, payload: &Value) -> Result<Value, Failure> {
-    answer(&host()?, tag, payload).await
+    let host = host()?;
+    answer(&host, tag, payload).await
 }
 
 pub(super) async fn answer(
@@ -182,7 +183,10 @@ pub fn routes(router: Router) -> Router {
     ];
     let router = unary.into_iter().fold(router, |router, tag| {
         router.unary(tag, move |payload, _| {
-            Box::pin(async move { answer_internal(&host()?, tag, &payload).await })
+            Box::pin(async move {
+                let host = host()?;
+                answer_internal(&host, tag, &payload).await
+            })
         })
     });
     router
