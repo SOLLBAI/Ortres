@@ -14,6 +14,7 @@ use std::sync::Arc;
 use futures::future::BoxFuture;
 use ortres_fs::read_file::node_realpath;
 use ortres_orchestration::sql_client::SqlClient;
+use ortres_orchestration::thread_launch_service::CreateWorktreeProgress;
 use ortres_shared::js_text::js_trim;
 use ortres_shared::project_settings::{has_project_settings_overrides, resolve_project_settings};
 use ortres_store::project_store::find_active_project_by_workspace_root;
@@ -25,7 +26,8 @@ use crate::git_execute::{GitFailure, GitRun, execute_git};
 use crate::git_switch_ref::{parse_remote_names, parse_remote_ref_with_remote_names};
 use crate::git_workflow_service::{GitWorkflow, RemoteTrackingCommit};
 use crate::git_worktree_run::{
-    ConfigLock, CreateWorktreeInput, CreateWorktreeOptions, create_worktree_locked, under_lock,
+    ConfigLock, CreateWorktreeInput, CreateWorktreeOptions, CreationAttempt, abandon_worktree,
+    create_worktree_locked, under_lock,
 };
 use crate::list_refs::trim_ascii;
 use crate::node_calls::NodeCalls;
@@ -184,6 +186,87 @@ impl ServerGitWorkflow {
         }
     }
 
+    /// `resolveWorktreeBaseRemote`: the remote and the branch on it.
+    pub async fn resolve_worktree_base_remote(
+        &self,
+        cwd: &str,
+        ref_name: &str,
+    ) -> Result<Option<(String, String)>, Value> {
+        const OPERATION: &str = "GitWorkflowService.resolveWorktreeBaseRemote";
+        self.ensure_git_command(OPERATION, cwd).await?;
+        let remote = git_worktree_base_run::resolve_worktree_base_remote(&self.git, cwd, ref_name);
+        (remote.await).map_err(|cause| failed(cause, OPERATION, "git for-each-ref", cwd))
+    }
+
+    /// `fetchWorktreeBaseCommit` with a `remote`.
+    pub async fn fetch_base_commit_of(
+        &self,
+        cwd: &str,
+        remote_name: &str,
+        branch_name: &str,
+    ) -> Result<Option<RemoteTrackingCommit>, Value> {
+        const OPERATION: &str = "GitWorkflowService.fetchWorktreeBaseCommit";
+        self.ensure_git_command(OPERATION, cwd).await?;
+        let work =
+            git_worktree_base_run::fetch_base_commit_of(&self.git, cwd, remote_name, branch_name);
+        let fetched = self.write(cwd, WriteLock::Repository, work).await;
+        fetched.map_err(|cause| failed(cause, OPERATION, "git fetch", cwd))
+    }
+
+    /// Whether any ref ends in `ref_name`.
+    pub async fn has_ref_named(&self, cwd: &str, ref_name: &str) -> Result<bool, Value> {
+        const OPERATION: &str = "GitWorkflowService.hasRefNamed";
+        // Pattern characters would widen the ref match.
+        if ref_name.contains(['*', '?', '[', '\\']) {
+            return Ok(false);
+        }
+        self.ensure_git_command(OPERATION, cwd).await?;
+        let pattern = format!("refs/**/{ref_name}");
+        let args = ["for-each-ref", "--count=1", "--format=%(refname)", &pattern];
+        let run = GitRun::new(OPERATION, cwd, args.map(str::to_owned).to_vec());
+        let found = execute_git(&self.git, &run).await;
+        let found = found.map_err(|cause| failed(cause, OPERATION, "git for-each-ref", cwd))?;
+        Ok(!js_trim(&found.stdout).is_empty())
+    }
+
+    /// `renameBranch` without `exactName`: answers the free name that the branch now has. It is
+    /// picked under the lock that serializes the renames, as launches often want the same one.
+    pub async fn rename_branch_freely(
+        &self,
+        cwd: &str,
+        old_branch: &str,
+        new_branch: &str,
+    ) -> Result<String, Value> {
+        const OPERATION: &str = "GitWorkflowService.renameBranch";
+        if old_branch == new_branch {
+            return Ok(new_branch.to_owned());
+        }
+        self.ensure_git_command(OPERATION, cwd).await?;
+        let git = &self.git;
+        let work = async {
+            let name = git_worktree_base_run::available_branch_name(git, cwd, new_branch).await?;
+            git_worktree_base_run::rename_branch_exactly(git, cwd, old_branch, &name).await?;
+            Ok(name)
+        };
+        let renamed = self.write(cwd, WriteLock::SharedConfig, work).await;
+        renamed.map_err(|cause| failed(cause, OPERATION, "git branch", cwd))
+    }
+
+    /// Cleans up after a dropped [`GitWorkflow::create_worktree_reporting`] that claimed nothing.
+    pub async fn abandon_worktree(&self, cwd: &str, branch: &str, attempt: &CreationAttempt) {
+        let node = self.vcs.node();
+        let config = NodeLock {
+            node,
+            cwd,
+            lock: WriteLock::SharedConfig,
+        };
+        let work = async {
+            ended_on_drop(abandon_worktree(&self.git, cwd, branch, attempt, &config)).await;
+            Ok(())
+        };
+        let _ = self.write(cwd, WriteLock::Repository, work).await;
+    }
+
     /// `projectSubmodules` of `GitManager.ts`.
     pub async fn project_submodules(&self, cwd: &str) -> Option<String> {
         self.creation_settings(cwd).await.submodules
@@ -241,6 +324,15 @@ impl GitWorkflow for ServerGitWorkflow {
         &'a self,
         input: CreateWorktreeInput<'a>,
     ) -> BoxFuture<'a, Result<Value, Value>> {
+        self.create_worktree_reporting(input, None, None)
+    }
+
+    fn create_worktree_reporting<'a>(
+        &'a self,
+        input: CreateWorktreeInput<'a>,
+        progress: Option<&'a dyn CreateWorktreeProgress>,
+        attempt: Option<&'a CreationAttempt>,
+    ) -> BoxFuture<'a, Result<Value, Value>> {
         const OPERATION: &str = "GitWorkflowService.createWorktree";
         Box::pin(async move {
             let cwd = input.cwd;
@@ -253,6 +345,8 @@ impl GitWorkflow for ServerGitWorkflow {
                 submodules: settings.submodules.as_deref(),
                 fast_checkout: false,
                 on_checked_out: None,
+                progress,
+                attempt,
             };
             let node = self.vcs.node();
             let config = NodeLock {

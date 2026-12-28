@@ -1136,7 +1136,12 @@ pub fn reject_commands_during_clone(
         _ => return Ok(()),
     };
     let clone = project_id.as_str().and_then(|id| tracker.get(id));
-    match clone.map(|clone| clone.phase) {
+    refuse_unfinished_clone(clone.map(|clone| clone.phase))
+}
+
+/// What [`reject_commands_during_clone`] says of a project whose clone is in `phase`.
+pub fn refuse_unfinished_clone(phase: Option<ProjectClonePhase>) -> Result<(), &'static str> {
+    match phase {
         None | Some(ProjectClonePhase::Done) => Ok(()),
         Some(ProjectClonePhase::Running) => Err("The repository is still being cloned."),
         Some(ProjectClonePhase::Failed | ProjectClonePhase::Cancelled) => {

@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::stream::{self, StreamExt, TryStreamExt};
 use ortres_orchestration::project_commands::ProjectTrackedFolder;
+use ortres_orchestration::thread_launch_service::CreateWorktreeProgress;
 use ortres_shared::branch_names::{
     flatten_temporary_worktree_branch_name, is_temporary_worktree_branch,
 };
@@ -197,6 +198,7 @@ impl TaskFolderService {
             base_branch: Some(base.clone()),
             start_from_origin,
             project_commands,
+            project_progress: None,
             on_claimed: None,
             on_repository: None,
         });
@@ -365,14 +367,17 @@ impl Creation {
         cwd: &str,
         start: &BranchStart,
         path: &str,
+        progress: Option<&dyn CreateWorktreeProgress>,
     ) -> Result<(), Value> {
-        let created = self.service.deps.git.create_worktree(CreateWorktreeInput {
+        let input = CreateWorktreeInput {
             cwd,
             ref_name: &start.ref_name,
             new_ref_name: Some(&self.branch),
             base_ref_name: Some(&start.base_ref_name),
             path: Some(path),
-        });
+        };
+        let git = &self.service.deps.git;
+        let created = git.create_worktree_reporting(input, progress, None);
         let created = created.await;
         self.record_branch(cwd, created.as_ref().err());
         created.map(|_| ())
@@ -384,7 +389,12 @@ impl Creation {
         if plan.project_is_repository {
             make_directory(&dirname(project_path)).map_err(failed)?;
             let start = &self.input.project_start;
-            let project = self.check_out_branch(&plan.project_root, start, project_path);
+            let project = self.check_out_branch(
+                &plan.project_root,
+                start,
+                project_path,
+                self.input.project_progress.as_deref(),
+            );
             project.await.map_err(failed)?;
         } else {
             let (source, target) = (plan.project_root.clone(), project_path.clone());
@@ -475,7 +485,7 @@ impl Creation {
         let start = service
             .repository_start(&repository.path, input.start_from_origin, base_branch)
             .await?;
-        self.check_out_branch(&repository.path, &start, &worktree_path)
+        self.check_out_branch(&repository.path, &start, &worktree_path, None)
             .await?;
         let created = TaskFolderRepository {
             repository_path: repository.path.clone(),

@@ -276,6 +276,7 @@ impl World {
             base_branch: base_branch.map(str::to_owned),
             start_from_origin: false,
             project_commands: ProjectCommands::Permitted.into(),
+            project_progress: None,
             on_claimed: None,
             on_repository: None,
         };

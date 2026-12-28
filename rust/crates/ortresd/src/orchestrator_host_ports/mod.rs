@@ -3,6 +3,11 @@
 
 pub mod background;
 pub mod host_events;
+pub mod launch;
+mod launch_git;
+mod launch_task_folders;
+#[cfg(test)]
+mod launch_testkit;
 pub mod reactors;
 pub mod reads;
 pub mod settings;

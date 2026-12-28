@@ -1,4 +1,4 @@
-import { ChatAttachment, ModelSelection, ProjectId } from "@ortres/contracts";
+import { BranchNamingMode, ChatAttachment, ModelSelection, ProjectId } from "@ortres/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -60,6 +60,21 @@ const decodeTitle = Schema.decodeUnknownEffect(
     instructions: Schema.optionalKey(Schema.String),
   }),
 );
+/** `BranchNameGenerationInput`. */
+const decodeBranchName = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    naming: Schema.Struct({
+      mode: BranchNamingMode,
+      prefix: Schema.String,
+      instructions: Schema.String,
+    }),
+    cwd: Schema.String,
+    message: Schema.String,
+    attachments: Schema.Array(ChatAttachment),
+    modelSelection: ModelSelection,
+    projectId: ProjectId,
+  }),
+);
 const decodeProject = Schema.decodeUnknownEffect(Schema.Struct({ projectId: ProjectId }));
 
 /** What a turn that ortresd ran still has this server do. */
@@ -76,6 +91,16 @@ export const makeHandlers = Effect.gen(function* () {
         Effect.map(({ title, needsRefinement }) => ({
           value: { title, needsRefinement: needsRefinement ?? null },
         })),
+        Effect.catch((failure) => Effect.succeed({ error: { detail: failure.detail } })),
+      );
+    }),
+    orchestrationBranchName: Effect.fn("OrtresdThreadTitles.orchestrationBranchName")(function* (
+      payload: unknown,
+    ) {
+      const input = yield* decodeBranchName(payload).pipe(Effect.orDie);
+      const generation = yield* titles.generation;
+      return yield* generation.generateBranchName(input).pipe(
+        Effect.map(({ branch }) => ({ value: { branch } })),
         Effect.catch((failure) => Effect.succeed({ error: { detail: failure.detail } })),
       );
     }),

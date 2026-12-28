@@ -79,6 +79,7 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   // The model has its own limit, of many minutes.
   "reviewGuideWrite",
   "orchestrationTitle",
+  "orchestrationBranchName",
   // It stops the agents that ortresd runs, which can take longer.
   "orchestrationPromptCommand",
   // A probe may first install the agent.
@@ -131,6 +132,7 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   // It would hold its slot while a model writes.
   "reviewGuideWrite",
   "orchestrationTitle",
+  "orchestrationBranchName",
   // A link request waits for these, and they wait for no other request of ortresd's.
   "peerLinksEnabled",
   "peerLinkProbeFailure",
