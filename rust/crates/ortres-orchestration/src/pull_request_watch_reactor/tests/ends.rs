@@ -306,6 +306,9 @@ async fn a_merge_while_no_reactor_ran_wakes_once() {
     for _ in 0..2 {
         sweep_after(&world, &reactor(&world, &host), 10).await;
         let told = summaries(&world).await;
-        assert_eq!(told[before.len()..], ["#15: merged, stopped watching"]);
+        assert_eq!(
+            told[before.len()..].to_vec(),
+            ["#15: merged, stopped watching"]
+        );
     }
 }

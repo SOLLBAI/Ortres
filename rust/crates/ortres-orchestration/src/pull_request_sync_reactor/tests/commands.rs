@@ -339,5 +339,5 @@ async fn a_merge_while_no_reactor_ran_is_stored_once() {
         threads = harness.world.threads.lock().unwrap().clone();
     }
     assert_eq!(stored[1], [(json!(7), json!("merged"))]);
-    assert_eq!(stored[2], []);
+    assert!(stored[2].is_empty());
 }
