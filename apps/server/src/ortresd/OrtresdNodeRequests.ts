@@ -40,6 +40,7 @@ import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
 import * as OrtresdReviewGuides from "./OrtresdReviewGuides.ts";
+import * as OrtresdSecrets from "./OrtresdSecrets.ts";
 import * as OrtresdSourceControlDiscovery from "./OrtresdSourceControlDiscovery.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
@@ -114,6 +115,8 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "scheduledTaskWebhookOrigin",
   // A probe waits for it, and what holds the slots can wait for a probe.
   "inferenceSettings",
+  // It rebuilds provider instances, whose installs and probes can wait for a slot.
+  "applySecret",
   // It would hold its slot while a model writes.
   "reviewGuideWrite",
   // A link request waits for these, and they wait for no other request of ortresd's.
@@ -356,6 +359,7 @@ export const layer = Layer.effectDiscard(
     OrtresdWorkspaceEntries.makeHandlers,
     OrtresdLocalEngines.makeHandlers,
     OrtresdInference.makeHandlers,
+    OrtresdSecrets.makeHandlers,
     OrtresdPortDiscovery.makeHandlers,
     OrtresdPreviews.makeHandlers,
     OrtresdDevices.makeHandlers,

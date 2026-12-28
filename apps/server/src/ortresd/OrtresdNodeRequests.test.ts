@@ -34,6 +34,7 @@ import * as OrtresdInstallation from "./OrtresdInstallation.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
+import * as OrtresdSecrets from "./OrtresdSecrets.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
@@ -436,6 +437,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
               Layer.provideMerge(NodeServices.layer),
             ),
             OrtresdAcpManagement.layer,
+            OrtresdSecrets.layer,
             OrtresdAcpRegistry.layer,
             OrtresdInstallation.layer,
             OrtresdCheckoutGuard.layer,

@@ -119,6 +119,7 @@ import { OrtresdDatabaseStorageRpcs } from "./OrtresdDatabaseStorageRpcs.ts";
 import { OrtresdDevicesRpcs } from "./OrtresdDevicesRpcs.ts";
 import { OrtresdInferenceRpcs } from "./OrtresdInferenceRpcs.ts";
 import { OrtresdPeerLinksRpcs } from "./OrtresdPeerLinksRpcs.ts";
+import { OrtresdSecretsRpcs } from "./OrtresdSecretsRpcs.ts";
 import { OrtresdPreviewsRpcs } from "./OrtresdPreviewsRpcs.ts";
 import { OrtresdProjectClonesRpcs } from "./OrtresdProjectClonesRpcs.ts";
 import { OrtresdProviderInstallRpcs } from "./OrtresdProviderInstallRpcs.ts";
@@ -798,6 +799,7 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
   OrtresdResourceRpcs,
   OrtresdDevicesRpcs,
   OrtresdInferenceRpcs,
+  OrtresdSecretsRpcs,
   OrtresdPeerLinksRpcs,
   OrtresdPreviewsRpcs,
   OrtresdProjectClonesRpcs,
@@ -916,6 +918,21 @@ export const layerFromConfig = Layer.unwrap(
     }),
   ),
 );
+
+/** `there` when ortresd started this server; `here` otherwise. */
+export const whenOrtresd = <A, E, R, E2, R2>(
+  there: Layer.Layer<A, E, R>,
+  here: Layer.Layer<A, E2, R2>,
+) =>
+  Layer.unwrap(
+    Effect.map(
+      OrtresdInternalConfig,
+      Option.match({
+        onNone: (): Layer.Layer<A, E | E2, R | R2> => here,
+        onSome: (): Layer.Layer<A, E | E2, R | R2> => there,
+      }),
+    ),
+  );
 
 export class OrtresdThreadCreatePlanner extends Context.Service<
   OrtresdThreadCreatePlanner,

@@ -926,6 +926,37 @@ export const flows = [
     },
   },
   {
+    name: "check-secret",
+    async run({ client, backend }, record) {
+      const call = async (method, payload) =>
+        unwrapExit(await client.request(method, payload), method);
+      const vault = {
+        kind: "one_password",
+        label: "Scenario vault",
+        config: { account: "scenario" },
+      };
+      await call("server.updateSettings", { patch: { secretProviders: { scenario: vault } } });
+      // Not a 1Password reference, so no `op` of this machine is run.
+      const source = { provider: "scenario", reference: "no-reference" };
+      const checked = await call("server.checkSecretSource", { source });
+      record("server.checkSecretSource", checked);
+      if (checked._tag !== "Failed" || !checked.detail.includes("Scenario vault")) {
+        throw new Error("Expected a failed check that names the provider");
+      }
+      await call("server.updateSettings", { patch: { secretProviders: { scenario: null } } });
+      if (backend.backend === "ortresd") {
+        const log = NodePath.join(backend.home, "userdata", "logs", "ortresd-rpc.ndjson");
+        const answered = NodeFS.readFileSync(log, "utf8")
+          .split("\n")
+          .filter((line) => line.includes('"m":"server.checkSecretSource"'))
+          .map((line) => JSON.parse(line).o);
+        if (answered.join() !== "answered") {
+          throw new Error(`ortresd left the secret check to Node: ${answered.join(", ")}`);
+        }
+      }
+    },
+  },
+  {
     name: "relay-and-sign-in",
     async run({ client }, record) {
       const ok = async (tag, payload) => unwrapExit(await client.request(tag, payload), tag);

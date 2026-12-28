@@ -28,6 +28,7 @@ use crate::pull_request::pull_request_service::live::{self as pull_request_live,
 use crate::pull_request::pull_request_service::pull_request_rpc::STREAMS as PULL_REQUEST_STREAMS;
 use crate::scheduled_tasks::host::{Hosted, SCHEDULED_TASKS};
 use crate::scheduled_tasks::scheduled_task_service::rpc as scheduled;
+use crate::secrets::secret_host;
 use crate::server_discover_inference_servers::{self as discovery, DISCOVER_INFERENCE_SERVERS};
 use crate::source_control::server_source_control_host::git::HostGit;
 use crate::source_control::source_control_rpc::{self, SourceControlRpc, SourceControlState};
@@ -439,6 +440,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(tag @ (inference_host::REFRESH | inference_host::CHECK_IMAGES)) => {
                         payload.is_some_and(|payload| inference_host::is_valid_input(tag, payload))
                     }
+                    Some(secret_host::CHECK) => payload.is_some_and(secret_host::is_valid_check),
                     Some(tag) if preview_sessions::handles(tag) => payload
                         .is_some_and(|payload| preview_sessions::is_valid_input(tag, payload)),
                     Some(preview_ports::STOP_LOCAL_SERVER) => {
@@ -821,6 +823,7 @@ pub fn may_hand_back(tag: &str) -> bool {
         tag,
         relay_client_rpc::STATUS
             | relay_client_rpc::INSTALL
+            | secret_host::CHECK
             | READ_FILE
             | LIST_ENTRIES
             | crate::device_eas_account::DEVICE_EAS_ACCOUNT
@@ -3074,6 +3077,15 @@ fn with_environment_tools(
             .boxed()
         });
     }
+    let secret_scopes = scopes.clone();
+    router = router.unary(secret_host::CHECK, move |payload, _| {
+        let scopes = secret_scopes.clone();
+        async move {
+            require_scope(&scopes, secret_host::CHECK_SCOPE)?;
+            secret_host::check_here(&payload).await
+        }
+        .boxed()
+    });
     let marketplace = state.marketplace_manager.clone();
     for tag in crate::marketplace::manager::rpc::UNARY {
         let (scopes, marketplace) = (scopes.clone(), marketplace.clone());
@@ -3560,6 +3572,32 @@ mod tests {
         }
         let logs = json!({ "kind": "ollama", "limit": -1 });
         assert!(!is_local(&request("localEngines.getLogs", logs), &session));
+    }
+
+    #[test]
+    fn checks_every_secret_reference_node_would() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let takes = |source: Value| {
+            let payload = json!({ "source": source });
+            let request = json!({ "_tag": "Request", "id": "1", "tag": secret_host::CHECK, "payload": payload, "headers": [] });
+            is_local(&request, &session)
+        };
+        assert!(takes(
+            json!({ "provider": "vault", "reference": "op://a/b/c" })
+        ));
+        // Any text: the provider decides what is a reference.
+        assert!(takes(
+            json!({ "provider": " vault ", "reference": "anything" })
+        ));
+        assert!(!takes(json!({ "provider": "vault" })));
+        assert!(!takes(json!({ "provider": "vault", "reference": " " })));
+        assert!(!takes(json!({ "provider": "va ult", "reference": "a" })));
+        assert!(!takes(json!({ "provider": "vault", "reference": "a\nb" })));
+        assert!(may_hand_back(secret_host::CHECK));
+        assert_eq!(
+            crate::rpc_scopes::required_scope(secret_host::CHECK),
+            Some(secret_host::CHECK_SCOPE)
+        );
     }
 
     #[test]

@@ -15,6 +15,7 @@ use crate::project::project_clone_host;
 use crate::proxy::status;
 use crate::pull_request::pull_request_service::live::guides as review_guides;
 use crate::pull_request::pull_request_service::live::refreshes as pull_request_refreshes;
+use crate::secrets::secret_host;
 use crate::server_lifecycle_events::ServerLifecycleEvents;
 use crate::task_input::{Source, TaskWrite};
 use crate::task_service;
@@ -373,6 +374,7 @@ fn router(
     });
     let router = router.stream(devices::INTERNAL_STREAM, |_, _| devices::internal_stream());
     let router = inference::routes(router);
+    let router = secret_host::routes(router);
     let router = crate::preview::port_scanner::rpc::routes(router);
     let router = crate::preview::sessions_rpc::node_routes(router);
     let router = crate::provider_install::internal_routes(router);
