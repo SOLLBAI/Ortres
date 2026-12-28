@@ -50,8 +50,8 @@ const makeHost = () => {
         ),
       applyUsageLimits: (instanceId, report) =>
         Effect.sync(() => void seen.reports.push([instanceId, report])),
-      gateway: () =>
-        Effect.succeed({ managed: false as const, reason: "The server is down.", local: true }),
+      gateway: (_instanceId, protocol) =>
+        Effect.succeed({ managed: false as const, reason: `No ${protocol}.`, local: true }),
     }),
   );
   return { seen, register };
@@ -123,9 +123,10 @@ it.effect("answers for the version, the gateway and the usage limits", () =>
       assert.deepStrictEqual(yield* ask({ op: "compatibility", version: "1.0.0" }), {
         advisory: null,
       });
-      assert.deepStrictEqual(yield* ask({ op: "gateway", providerInstanceId }), {
-        resolution: { managed: false, reason: "The server is down.", local: true },
-      });
+      assert.deepStrictEqual(
+        yield* ask({ op: "gateway", providerInstanceId, protocol: "chat-completions" }),
+        { resolution: { managed: false, reason: "No chat-completions.", local: true } },
+      );
       const report = {
         checkedAt: "2026-04-10T00:05:00.000Z",
         complete: true,

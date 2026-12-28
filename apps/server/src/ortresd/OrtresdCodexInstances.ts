@@ -1,4 +1,5 @@
 import {
+  InferenceApiProtocol,
   ProviderInstanceId,
   ProviderSetupError,
   ProviderUsageLimitsUpdate,
@@ -33,6 +34,7 @@ interface CodexInstancesHost {
   ) => Effect.Effect<void>;
   readonly gateway: (
     instanceId: ProviderInstanceId,
+    protocol: InferenceApiProtocol,
   ) => Effect.Effect<InferenceGateway.ManagedServerResolution | undefined>;
 }
 
@@ -92,7 +94,7 @@ export const layerRegister = Layer.effectDiscard(
           instances.getInstance(instanceId),
           (instance) => instance?.snapshot.applyUsageLimits(report) ?? Effect.void,
         ),
-      gateway: (instanceId) => gateway.resolve(instanceId, "responses"),
+      gateway: gateway.resolve,
     });
   }),
 );
@@ -117,7 +119,11 @@ const decodeRequest = Schema.decodeUnknownEffect(
         complete: Schema.optionalKey(Schema.Boolean),
       }),
     }),
-    Schema.Struct({ op: Schema.Literal("gateway"), providerInstanceId: ProviderInstanceId }),
+    Schema.Struct({
+      op: Schema.Literal("gateway"),
+      providerInstanceId: ProviderInstanceId,
+      protocol: InferenceApiProtocol,
+    }),
   ]),
 );
 
@@ -194,7 +200,8 @@ export const makeHandlers = Effect.gen(function* () {
         }
         case "gateway": {
           const host = yield* registry.host;
-          return { resolution: (yield* host.gateway(request.providerInstanceId)) ?? null };
+          const resolution = yield* host.gateway(request.providerInstanceId, request.protocol);
+          return { resolution: resolution ?? null };
         }
       }
     }),

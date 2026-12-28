@@ -191,7 +191,7 @@ async fn never_falls_back_to_the_cloud_login_when_the_link_is_local_or_unknown()
     let (down, _) = node(
         |_| json!({ "resolution": { "managed": false, "reason": "The server is down.", "local": true } }),
     );
-    let unknown = "Could not check the inference server of this Codex instance. Try again.";
+    let unknown = "Could not check the inference server of this provider. Try again.";
     for (node, reason) in [(down, "The server is down."), (away(), unknown)] {
         let (make, launches) = make_adapter(node);
         let error = open(&make, input(json!({}), Vec::new())).await;

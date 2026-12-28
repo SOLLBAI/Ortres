@@ -54,6 +54,12 @@ let made = 0;
 const newId = (prefix) =>
   `${prefix}_${Date.now().toString(16).padStart(12, "0")}${String(made++).padStart(6, "0")}${NodeCrypto.randomBytes(4).toString("hex")}`;
 const NO_TOKENS = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
+const spent = ({ turns }) => ({
+  input: 1787 + turns,
+  output: 21,
+  reasoning: 5,
+  cache: { read: 100, write: 0 },
+});
 
 const streams = new Set();
 const send = (event) => {
@@ -131,8 +137,12 @@ function version1() {
   };
   const answer = (turn, text) => {
     say(turn, closing(text, turn.session));
+    const tokens = spent(turn.session);
+    const reason = "stop";
+    part(turn, { id: newId("prt"), type: "step-finish", reason, tokens, cost: 0 });
     assistant(turn, {
-      finish: "stop",
+      finish: reason,
+      tokens,
       time: { ...turn.info.time, completed: Date.now() },
     });
     idle(turn);
@@ -427,7 +437,7 @@ function version2() {
       finish,
       rawFinish,
       cost: 0,
-      tokens: NO_TOKENS,
+      tokens: spent(turn.session),
       files: [],
     });
   const streamed = (turn) =>

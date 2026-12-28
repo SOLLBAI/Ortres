@@ -237,6 +237,8 @@ async fn start(granted: Granted) -> Result<(), String> {
         ("claudeAgent".to_owned(), claude),
     ]);
     adapters.extend(node_drivers::make_adapters(NodeDriversInput {
+        node: Arc::clone(&node),
+        ports: Arc::clone(&services.ports),
         acp: agents.driver_services().clone(),
         process: KiloProcess::live(&process_host()),
         instances: INSTANCES.clone(),

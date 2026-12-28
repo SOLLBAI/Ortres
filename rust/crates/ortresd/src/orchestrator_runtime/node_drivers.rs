@@ -1,12 +1,11 @@
-//! OpenCode, Kiro and Grok for the threads ortresd runs. Node keeps their instances, statuses and
-//! text generation, so only their sessions start here (`OrtresdProviderInstances.ts`).
+//! OpenCode, Kiro, Grok, fx, Pi and OMP for the threads ortresd runs. Node keeps their instances,
+//! statuses and text generation, so only their sessions start here (`OrtresdProviderInstances.ts`).
 
 use std::collections::HashMap;
-use std::future::Future;
 use std::sync::Arc;
 
 use futures::FutureExt as _;
-use futures::future::ready;
+use futures::future::{BoxFuture, ready};
 use ortres_provider::kiro_cli::kiro_default_model_id;
 use ortres_provider::provider_acp::server_adapter::acp_driver_services::AcpDriverServices;
 use ortres_provider::provider_core::server_adapter_driver::decode_config;
@@ -15,10 +14,15 @@ use ortres_provider::provider_core::server_driver::ProviderDriverCreateInput;
 use ortres_provider::provider_core::server_id_allocator::IdAllocatorV2;
 use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
+use ortres_provider::provider_core::server_snapshot_probe::ProbeCommands;
+use ortres_provider::provider_fx::server_adapter::create_fx_adapter_v2;
+use ortres_provider::provider_fx::server_status::read_fx_default_choice;
+use ortres_provider::provider_fx::settings::FxSettings;
 use ortres_provider::provider_grok::server_adapter::make_grok_acp_adapter_flavor::create_grok_adapter_v2;
 use ortres_provider::provider_grok::settings::GrokSettings;
 use ortres_provider::provider_kiro::server_adapter::apply_kiro_agent::create_kiro_adapter_v2;
 use ortres_provider::provider_kiro::settings::KiroSettings;
+use ortres_provider::provider_omp::server::{OMP_FLAVOR, decode_omp_settings};
 use ortres_provider::provider_opencode::server_adapter::active_open_code_turn::OPENCODE_FLAVOR;
 use ortres_provider::provider_opencode::server_adapter::input_provider_session_id::OpenCodeAdapterV2DriverServices;
 use ortres_provider::provider_opencode::server_adapter::task_session_id::OpenCodeProviderHost;
@@ -34,19 +38,31 @@ use ortres_provider::provider_opencode::server_v2_open_code2_client::{
 use ortres_provider::provider_opencode::server_version_probe::{
     HttpGetFn, ProbedOpenCode, classify_open_code_cli_version, is_kilo_command_path,
 };
+use ortres_provider::provider_pi::server_adapter::rpiv_decoded::{
+    PiAdapterV2DriverEnv, create_pi_adapter_v2,
+};
+use ortres_provider::provider_pi::server_adapter::{PiAdapterServices, PiProviderHost, PiTimeouts};
+use ortres_provider::provider_pi::server_flavor::{PI_FLAVOR, PiFlavor};
+use ortres_provider::provider_pi::settings::PiSettings;
 use ortres_provider::server_status::{CommandResult, SpawnAndCollectFn};
+use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_spawn_command};
 use serde_json::Value;
 use tokio::sync::{Mutex, OnceCell};
 
 use super::node_instances::{KnownInstances, MakeAdapter};
 use crate::acp_registry_host::kilo_serve_host::{KiloProcess, close_at_exit, open_code_logger};
 use crate::acp_registry_host::open_code_host;
+use crate::node_calls::NodeCalls;
+use crate::preview::port_scanner::discovery::PortDiscovery;
 use crate::provider::built_in_drivers::open_code_settings_from_decoded;
+use crate::provider::codex_adapter_v2::node_host::node_gateway_access;
 
 /// `MAX_PROBE_OUTPUT_BYTES` of `snapshotProbe.ts`.
 const MAX_COMMAND_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 
 pub struct NodeDriversInput {
+    pub node: Arc<NodeCalls>,
+    pub ports: Arc<PortDiscovery>,
     /// The services of the ACP Registry's agents, which run in this process too.
     pub acp: AcpDriverServices,
     pub process: KiloProcess,
@@ -57,25 +73,33 @@ pub struct NodeDriversInput {
     pub id_allocator: Arc<IdAllocatorV2>,
 }
 
-pub fn make_adapters(input: NodeDriversInput) -> [(String, MakeAdapter); 3] {
+pub fn make_adapters(input: NodeDriversInput) -> [(String, MakeAdapter); 6] {
     let shared = Arc::new(Shared {
         input,
         runtime: OnceCell::new(),
     });
-    let (kiro, grok) = (Arc::clone(&shared), Arc::clone(&shared));
+    let driver = |kind: &str, make: fn(Arc<Shared>, Input) -> Made| {
+        let shared = Arc::clone(&shared);
+        let make = kept(move |input| make(Arc::clone(&shared), input));
+        (kind.to_owned(), make)
+    };
     [
-        (
-            "opencode".to_owned(),
-            kept(move |input| open_code(Arc::clone(&shared), input)),
-        ),
-        (
-            "kiro".to_owned(),
-            kept(move |input| make_kiro(Arc::clone(&kiro), input)),
-        ),
-        (
-            "grok".to_owned(),
-            kept(move |input| make_grok(Arc::clone(&grok), input)),
-        ),
+        driver("opencode", |shared, input| open_code(shared, input).boxed()),
+        driver("kiro", |shared, input| make_kiro(shared, input).boxed()),
+        driver("grok", |shared, input| make_grok(shared, input).boxed()),
+        driver("fx", |shared, input| make_fx(shared, input).boxed()),
+        driver("pi", |shared, input| {
+            ready(make_pi(
+                &shared,
+                input,
+                &PI_FLAVOR,
+                decode_config::<PiSettings>,
+            ))
+            .boxed()
+        }),
+        driver("omp", |shared, input| {
+            ready(make_pi(&shared, input, &OMP_FLAVOR, decode_omp_settings)).boxed()
+        }),
     ]
 }
 
@@ -97,12 +121,10 @@ impl Shared {
 
 type Input = ProviderDriverCreateInput<Value>;
 type Adapter = Arc<dyn ProviderAdapterV2>;
+type Made = BoxFuture<'static, Result<Adapter, String>>;
 
 /// Keeps each adapter for as long as its input is the same.
-fn kept<Making>(make: impl Fn(Input) -> Making + Send + Sync + 'static) -> MakeAdapter
-where
-    Making: Future<Output = Result<Adapter, String>> + Send + 'static,
-{
+fn kept(make: impl Fn(Input) -> Made + Send + Sync + 'static) -> MakeAdapter {
     let make = Arc::new(make);
     let kept = Arc::<Mutex<HashMap<String, (Input, Adapter)>>>::default();
     Arc::new(move |input| {
@@ -173,6 +195,81 @@ async fn make_grok(shared: Arc<Shared>, input: Input) -> Result<Adapter, String>
     ))
 }
 
+async fn make_fx(shared: Arc<Shared>, input: Input) -> Result<Adapter, String> {
+    let services = &shared.input.acp;
+    let mut input = with_config::<FxSettings>(input, decode_config)?;
+    input.config.binary_path =
+        ortres_paths::expand_home_path(&input.config.binary_path, &services.home);
+    let commands = ProbeCommands {
+        spawn_and_collect: commands(shared.runtime().await),
+        sleep: Arc::new(|duration| tokio::time::sleep(duration).boxed()),
+    };
+    let settings = input.config.clone();
+    let environment = Arc::new(services.merge_environment(&input.environment));
+    // "Default" is what fx itself would start on in the thread's folder.
+    let default_choice = Arc::new(move |cwd: String| {
+        let (commands, settings) = (commands.clone(), settings.clone());
+        let environment = Arc::clone(&environment);
+        async move { read_fx_default_choice(&commands, &settings, &environment, &cwd).await }
+            .boxed()
+    });
+    Ok(Arc::new(
+        create_fx_adapter_v2(&input, default_choice, services).await,
+    ))
+}
+
+fn make_pi(
+    shared: &Shared,
+    input: Input,
+    flavor: &PiFlavor,
+    decode: impl FnOnce(&Value) -> Result<PiSettings, String>,
+) -> Result<Adapter, String> {
+    let NodeDriversInput {
+        node,
+        ports,
+        acp,
+        process,
+        continuation_requests,
+        ..
+    } = &shared.input;
+    let input = with_config(input, decode)?;
+    let host = open_code_host(&acp.adapter.paths);
+    let ports = Arc::clone(ports);
+    let env = PiAdapterV2DriverEnv {
+        adapter: PiAdapterServices {
+            resolve_spawn: Arc::new(|command, args, environment| {
+                let options = SpawnCommandOptions {
+                    env: Some(environment),
+                    extend_env: None,
+                    bypass_npm_shim: None,
+                };
+                Ok(resolve_spawn_command(&command, &args, &options))
+            }),
+            agent_scope: Arc::clone(&process.agent_scope),
+            host: PiProviderHost {
+                cwd: host.cwd,
+                provider_status_cache_dir: acp.adapter.paths.provider_status_cache_dir.clone(),
+                resolve_attachment_path: host.resolve_attachment_path,
+                resolve_extracted_text_path: host.resolve_extracted_text_path,
+                track_agent: Some(Arc::new(move || {
+                    let agent = ports.track_agent();
+                    Box::new(move || drop(agent))
+                })),
+            },
+            mcp_sessions: acp.adapter.mcp_sessions.clone(),
+            log_warning: Arc::new(|message, annotations| {
+                tracing::warn!(%annotations, "{message}");
+            }),
+            timeouts: PiTimeouts::default(),
+        },
+        continuation_requests: continuation_requests.clone(),
+        gateway_access: Some(node_gateway_access(node)),
+        host_environment: process.environment.clone(),
+        home: process.home_directory.clone(),
+    };
+    Ok(create_pi_adapter_v2(flavor, &input, &env))
+}
+
 /// `spawnAndCollect` over `resolveSpawnCommand`, as OpenCode's own commands run.
 fn commands(runtime: Arc<OpenCodeRuntime>) -> SpawnAndCollectFn {
     Arc::new(move |binary_path, args, environment, cwd| {
@@ -220,6 +317,7 @@ async fn open_code(shared: Arc<Shared>, input: Input) -> Result<Adapter, String>
         continuation_requests,
         compatibility,
         id_allocator,
+        ..
     } = &shared.input;
     let (instances, id) = (instances.clone(), input.instance_id.clone());
     let is_kilo = is_kilo_command_path(&input.config.binary_path);

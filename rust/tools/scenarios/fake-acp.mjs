@@ -1,4 +1,4 @@
-// Stands in for `kiro-cli` and `grok` in their ACP mode. It answers from this file alone, in the
+// Stands in for `kiro-cli`, `grok` and `fx` in their ACP mode. It answers from this file alone, in the
 // shapes of the transcripts recorded for the replay tests, and what a turn does follows from the
 // words of the message: "run" asks for approval, "ask" puts a question (Grok), "wait" stays open
 // until it is stopped.
@@ -71,6 +71,13 @@ const kiro = {
     info({ turnStart: true, kind: "turn_start", messageId: `${turn.id}-turn-start` });
   },
   ended(turn, stopReason) {
+    const usagePercentage = 9.5;
+    update(turn.session, {
+      sessionUpdate: "session_info_update",
+      _meta: {
+        kiro: { contextUsage: { usagePercentage }, kind: "context_usage", usagePercentage },
+      },
+    });
     update(turn.session, {
       sessionUpdate: "session_info_update",
       _meta: {
@@ -127,16 +134,92 @@ const grok = {
     const { sessionId } = turn.session;
     const promptId = turn.promptId;
     if (promptId === undefined) return {};
+    const used = {
+      inputTokens: 1887 + turn.session.turns,
+      outputTokens: 34,
+      totalTokens: 1921 + turn.session.turns,
+      cachedReadTokens: 100,
+      cacheCreationTokens: 0,
+      reasoningTokens: 31,
+    };
     notify("_x.ai/session_notification", {
       sessionId,
-      update: { sessionUpdate: "turn_completed", prompt_id: promptId, stop_reason: stopReason },
+      update: {
+        sessionUpdate: "turn_completed",
+        prompt_id: promptId,
+        stop_reason: stopReason,
+        usage: used,
+      },
     });
     notify("_x.ai/session/prompt_complete", { sessionId, promptId, stopReason, agentResult: null });
-    return { _meta: { sessionId, requestId: promptId, promptId } };
+    return {
+      _meta: {
+        sessionId,
+        requestId: promptId,
+        promptId,
+        ...used,
+        modelId: GROK_MODELS.currentModelId,
+        usage: used,
+      },
+    };
   },
 };
 
-const agent = { kiro, grok }[kind];
+const select = (id, name, category, currentValue, values) => ({
+  id,
+  name,
+  category,
+  type: "select",
+  currentValue,
+  options: values.map((value) => ({ value, name: value })),
+});
+const FX_OPTIONS = [
+  select("provider", "Provider", "model", "gateway", ["gateway", "codex"]),
+  select("model", "Model", "model", "scenario-fx", ["scenario-fx", "scenario-other"]),
+  select("mode", "Session Mode", "mode", "ask", ["code", "ask"]),
+  select("effort", "Reasoning Effort", "thought_level", "low", ["low", "medium", "high"]),
+];
+
+const fx = {
+  version: "fx 0.0.13",
+  serves: () => args[0] === "acp",
+  commands: {
+    "status --json": '{"auth":"scenario","model":"scenario-fx","model_source":"gateway"}',
+    "models --json": '{"ids":["scenario-fx","scenario-other"]}',
+  },
+  sessionId: () => NodeCrypto.randomUUID(),
+  initialize: () => ({
+    protocolVersion: 1,
+    agentCapabilities: {
+      loadSession: true,
+      promptCapabilities: { image: true, audio: false, embeddedContext: true },
+      mcpCapabilities: { http: true, sse: true, acp: true },
+      sessionCapabilities: { list: {}, resume: {}, close: {}, systemPrompt: {} },
+      _meta: { fx: { steering: true } },
+    },
+    agentInfo: { name: "fx", title: "fx", version: "0.0.13" },
+    authMethods: [],
+  }),
+  opened: (session) => ({ configOptions: configured(FX_OPTIONS, session) }),
+  tool: { name: "bash", _meta: { fx: { toolCall: { internal: false } } } },
+  options: [
+    { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
+    { optionId: "allow_always", name: "Allow for this session", kind: "allow_always" },
+    { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+  ],
+  began() {},
+  ended(turn, stopReason) {
+    if (stopReason === "cancelled") return { usage: {} };
+    const inputTokens = 1887 + turn.session.turns;
+    update(turn.session, { sessionUpdate: "usage_update", used: inputTokens + 9, size: 200_000 });
+    return { usage: { inputTokens, outputTokens: 9, reasoningTokens: 0 } };
+  },
+};
+
+const configured = (options, { config = {} }) =>
+  options.map((option) => ({ ...option, currentValue: config[option.id] ?? option.currentValue }));
+
+const agent = { kiro, grok, fx }[kind];
 
 if (args.includes("--version")) reply(agent.version);
 const command = agent.commands[args.join(" ")];
@@ -199,6 +282,7 @@ const askToRun = (turn) => {
     title: COMMAND,
     kind: "execute",
     rawInput: { command: COMMAND },
+    ...agent.tool,
   };
   update(turn.session, { sessionUpdate: "tool_call", ...tool, status: "pending" });
   request(
@@ -277,18 +361,22 @@ const requests = {
   "session/new": ({ cwd }) => {
     const session = { sessionId: agent.sessionId(), cwd, turns: 0 };
     save(session);
-    return { sessionId: session.sessionId, ...agent.opened() };
+    return { sessionId: session.sessionId, ...agent.opened(session) };
   },
   "session/load": ({ sessionId }) => {
-    load(sessionId);
-    return agent.opened();
+    return agent.opened(load(sessionId));
   },
   "session/resume": ({ sessionId }) => {
-    load(sessionId);
-    return agent.opened();
+    return agent.opened(load(sessionId));
   },
   "session/close": () => ({}),
-  "session/set_config_option": () => ({ configOptions: [] }),
+  "session/set_config_option": ({ sessionId, configId, value }) => {
+    if (kind !== "fx") return { configOptions: [] };
+    const session = load(sessionId);
+    session.config = { ...session.config, [configId]: value };
+    save(session);
+    return agent.opened(session);
+  },
   "session/set_model": () => ({}),
   "_kiro/config/template": () => ({ configOptions: [] }),
 };

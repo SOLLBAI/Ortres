@@ -13,7 +13,7 @@ import {
 } from "./flows.mjs";
 import { makeGitRepository, sleep, TERMINAL_RUN_STATUSES } from "./harness.mjs";
 
-const ENDPOINT_VARIABLES = /^(KIRO|GROK|XAI|OPENCODE)_/i;
+const ENDPOINT_VARIABLES = /^(KIRO|GROK|XAI|OPENCODE|FX|PI|OMP|AI_GATEWAY)_/i;
 
 function writeProgram(folder, name, script, args) {
   NodeFS.mkdirSync(folder, { recursive: true });
@@ -215,6 +215,15 @@ function turnsFlow({ name, driver, model, agent, question, decisions, turnCalls 
         const projection = await getProjection(server.client, threadId);
         record(`${name}.afterRestart`, summarizeProjection(projection));
         record(
+          `${name}.usage`,
+          projection.providerTurns.map(({ ordinal, status, tokenUsage, turnTokenUsage }) => ({
+            ordinal,
+            status,
+            tokenUsage: tokenUsage && { ...tokenUsage, updatedAt: undefined },
+            turnTokenUsage,
+          })),
+        );
+        record(
           `${name}.items`,
           projection.turnItems
             .filter((item) => ["command_execution", "user_input_request"].includes(item.type))
@@ -275,6 +284,17 @@ const openCode = (name, version, turnCall) =>
     turnCalls: [turnCall],
   });
 
+const pi = (kind) =>
+  turnsFlow({
+    name: `${kind}-turns`,
+    driver: kind,
+    model: "scenario/scenario",
+    agent: { program: kind, script: "fake-pi.mjs", kind },
+    question: true,
+    decisions: ["accept", "decline"],
+    turnCalls: ["prompt"],
+  });
+
 export const providerFlows = [
   openCode("opencode-turns", "1", "POST /session/:session/prompt_async"),
   openCode("opencode2-turns", "2", "POST /api/session/:session/prompt"),
@@ -296,4 +316,15 @@ export const providerFlows = [
     decisions: ["allow_once", "reject_once"],
     turnCalls: ["session/prompt"],
   }),
+  turnsFlow({
+    name: "fx-turns",
+    driver: "fx",
+    model: "gateway:scenario-fx",
+    agent: { program: "fx", script: "fake-acp.mjs", kind: "fx" },
+    question: false,
+    decisions: ["allow_once", "reject_once"],
+    turnCalls: ["session/prompt"],
+  }),
+  pi("pi"),
+  pi("omp"),
 ];

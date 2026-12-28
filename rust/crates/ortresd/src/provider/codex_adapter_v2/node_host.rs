@@ -13,8 +13,8 @@ use ortres_provider::provider_acp::server_adapter::acp_driver_services::provider
 use ortres_provider::provider_core::server_adapter_driver::decode_config;
 use ortres_provider::provider_core::server_driver::ProviderDriverCreateInput;
 use ortres_provider::provider_core::server_inference_gateway::{
-    InferenceApiProtocol, ManagedInferenceModel, ManagedInferenceServer, ManagedServerCredential,
-    ManagedServerResolution,
+    self, InferenceApiProtocol, ManagedInferenceModel, ManagedInferenceServer,
+    ManagedServerCredential, ManagedServerResolution,
 };
 use ortres_provider::provider_core::server_instance_environment::merge_provider_instance_environment;
 use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
@@ -356,12 +356,45 @@ impl From<Server> for ManagedInferenceServer {
     }
 }
 
+/// The model server Node linked to an instance, for the drivers whose threads take their credential
+/// from their MCP session. No other credential comes from Node.
+pub fn node_gateway_access(
+    node: &Arc<NodeCalls>,
+) -> server_inference_gateway::InferenceGatewayAccess {
+    let gateway = Arc::new(NodeGateway(Arc::clone(node)));
+    let (resolving, managed) = (Arc::clone(&gateway), gateway);
+    server_inference_gateway::InferenceGatewayAccess {
+        resolve: Arc::new(move |instance_id, protocol| {
+            let (gateway, instance_id) = (Arc::clone(&resolving), instance_id.to_owned());
+            async move { gateway.resolve(&instance_id, protocol).await }.boxed()
+        }),
+        managed_server: Arc::new(move |instance_id, protocol| {
+            let (gateway, instance_id) = (Arc::clone(&managed), instance_id.to_owned());
+            async move { gateway.managed_server(&instance_id, protocol).await }.boxed()
+        }),
+        background_credential: Arc::new(|_, _| ready(None).boxed()),
+        instance_credential: Arc::new(|_, _| ready(None).boxed()),
+        attribute_sessions: Arc::new(|_, _| {
+            let nothing = || ready(()).boxed();
+            ready(server_inference_gateway::CredentialLease::new(nothing)).boxed()
+        }),
+    }
+}
+
 struct NodeGateway(Arc<NodeCalls>);
 
 impl NodeGateway {
     /// `None` when Node did not answer.
-    async fn ask(&self, instance_id: &str) -> Option<Option<ManagedServerResolution>> {
-        let payload = json!({ "op": "gateway", "providerInstanceId": instance_id });
+    async fn ask(
+        &self,
+        instance_id: &str,
+        protocol: InferenceApiProtocol,
+    ) -> Option<Option<ManagedServerResolution>> {
+        let payload = json!({
+            "op": "gateway",
+            "providerInstanceId": instance_id,
+            "protocol": protocol.as_str(),
+        });
         let answer = self.0.call(ORCHESTRATION_CODEX, payload, CALL_TIMEOUT);
         let resolution = answer.await.ok()?.get("resolution")?.clone();
         let Some(resolution) = serde_json::from_value::<Option<Resolution>>(resolution).ok()?
@@ -387,14 +420,13 @@ impl InferenceGatewayAccess for NodeGateway {
     fn resolve<'a>(
         &'a self,
         instance_id: &'a str,
-        _protocol: InferenceApiProtocol,
+        protocol: InferenceApiProtocol,
     ) -> BoxFuture<'a, Option<ManagedServerResolution>> {
         async move {
-            self.ask(instance_id).await.unwrap_or_else(|| {
+            self.ask(instance_id, protocol).await.unwrap_or_else(|| {
                 Some(ManagedServerResolution::Unmanaged {
-                    reason:
-                        "Could not check the inference server of this Codex instance. Try again."
-                            .to_owned(),
+                    reason: "Could not check the inference server of this provider. Try again."
+                        .to_owned(),
                     local: Some(true),
                 })
             })
@@ -405,10 +437,10 @@ impl InferenceGatewayAccess for NodeGateway {
     fn managed_server<'a>(
         &'a self,
         instance_id: &'a str,
-        _protocol: InferenceApiProtocol,
+        protocol: InferenceApiProtocol,
     ) -> BoxFuture<'a, Option<ManagedInferenceServer>> {
         async move {
-            match self.ask(instance_id).await? {
+            match self.ask(instance_id, protocol).await? {
                 Some(ManagedServerResolution::Managed { server }) => Some(server),
                 _ => None,
             }
