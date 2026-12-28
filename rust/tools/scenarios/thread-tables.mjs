@@ -110,7 +110,7 @@ export function readRows(home, owners) {
       const events = rows.map(({ event_type: type, payload_json: payload, ...row }) => ({
         entity: entityOf(type, payload, row.stream_id),
         type,
-        payload,
+        payload: withDefaults(type, payload),
         ...row,
       }));
       return histories(events).map((value) => ({ kind, value }));
@@ -120,6 +120,21 @@ export function readRows(home, owners) {
 
 export function entityOf(type, payload, threadId) {
   return `${type.split(".")[0]}:${payload?.id ?? payload?.threadId ?? threadId}`;
+}
+
+/**
+ * What the contract fills in when it reads a payload without them. ortresd stores them, and Node
+ * leaves them out.
+ */
+const PROVIDER_THREAD_DEFAULTS = {
+  pendingBackgroundTasks: [],
+  contextUsage: null,
+  nativeMetadata: null,
+  goal: null,
+};
+
+export function withDefaults(type, payload) {
+  return type === "provider-thread.updated" ? { ...PROVIDER_THREAD_DEFAULTS, ...payload } : payload;
 }
 
 /** What grows while a record is streamed. */
@@ -144,9 +159,9 @@ export function histories(items) {
     if (payload?.waitingForCapacity === true) continue;
     const history = kept.get(entity) ?? [];
     kept.set(entity, history);
-    const mark = `${type} ${JSON.stringify(withoutStreamed(payload))}`;
-    if (history.at(-1)?.mark === mark) history.pop();
     const streams = payload?.streaming === true || payload?.status === "running";
+    const mark = streams ? `${type} ${JSON.stringify(withoutStreamed(payload))}` : undefined;
+    if (streams && history.at(-1)?.mark === mark) history.pop();
     history.push({ mark, item: streams ? { ...item, payload: withoutStreamed(payload) } : item });
   }
   return [...kept.values()].flatMap((history) =>

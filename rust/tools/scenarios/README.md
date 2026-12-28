@@ -66,7 +66,7 @@ and then the runner prints `SKIPPED, not tested` with the reason: that is not a 
 not take the threads over.
 
 These flows compare what subscribers and `getThreadProjection` tell a client, and the rows of the
-orchestration tables. `thread-tables.mjs` evens out times, counters, generated ids, the order of
+orchestration tables. `thread-tables.mjs` evens out times, counters, generated ids, defaults of the contract that Node does not store, the order of
 records that do not depend on each other, and how a streamed text was cut. The order of the events of
 one record, and which record a row names, still count; `node --test
 rust/tools/scenarios/thread-tables.test.mjs` proves both.

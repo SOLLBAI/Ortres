@@ -2,7 +2,7 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "node:crypto";
 import { test } from "node:test";
 
-import { entityOf, evenOut, histories } from "./thread-tables.mjs";
+import { entityOf, evenOut, histories, withDefaults } from "./thread-tables.mjs";
 
 const id = () => NodeCrypto.randomUUID();
 const event = (type, payload) => ({ type, payload });
@@ -66,6 +66,23 @@ test("a row that is missing or stored twice differs", () => {
 test("events of one record in another order, or one of them lost, differ", () => {
   differs(({ rows, events }) => ({ rows, events: events.toReversed() }));
   differs(({ rows, events }) => ({ rows, events: events.slice(1) }));
+});
+
+test("an event that is stored twice differs, though only a time changed", () => {
+  differs(({ rows, events }) => ({ rows, events: [...events, events.at(-1)] }));
+});
+
+test("the defaults of the contract count as stored, other values do not", () => {
+  const type = "provider-thread.updated";
+  const stored = {
+    pendingBackgroundTasks: [],
+    contextUsage: null,
+    nativeMetadata: null,
+    goal: null,
+  };
+  NodeAssert.deepEqual(withDefaults(type, { id: "a" }), { ...stored, id: "a" });
+  NodeAssert.deepEqual(withDefaults(type, { goal: "b" }), { ...stored, goal: "b" });
+  NodeAssert.deepEqual(withDefaults("run.updated", { id: "a" }), { id: "a" });
 });
 
 test("another final text differs", () => {
