@@ -421,6 +421,8 @@ mod tests {
     use pretty_assertions::assert_eq;
     use tokio::sync::OnceCell;
 
+    use ortres_store::migrations::run_migration_module;
+
     use super::*;
     use crate::owned_tables::testing::{HEAD, tables_expecting};
 
@@ -506,6 +508,12 @@ mod tests {
     #[tokio::test]
     async fn internal_routes_guard_and_answer_against_a_fake_node() {
         let tables = tables_expecting(HEAD);
+        {
+            let database = tables.node();
+            for migration in [133, 136, 137, 138] {
+                run_migration_module(migration, &database).unwrap();
+            }
+        }
         let target = tempfile::tempdir().unwrap();
         let node = fake_node(|tag, payload| match tag {
             "workflowBuild" => Some(json!({})),
