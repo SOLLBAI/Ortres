@@ -378,7 +378,7 @@ async fn row_only(rig: &Rig, key: &str) -> String {
     let row = workflow_store::RunStarted {
         run_id: run_id.clone(),
         workflow: "w".to_owned(),
-        version: 1,
+        version: 1.0,
         engine_tag: "w@1".to_owned(),
         idempotency_key: key.to_owned(),
         input: json!({}),
@@ -641,7 +641,7 @@ async fn a_run_of_another_engine_is_paused_and_never_executed() {
     let row = workflow_store::RunStarted {
         run_id: run_id.clone(),
         workflow: "w".to_owned(),
-        version: 1,
+        version: 1.0,
         engine_tag: "w@1".to_owned(),
         idempotency_key: "k".to_owned(),
         input: json!({}),

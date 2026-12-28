@@ -18,6 +18,7 @@ use super::run_references::{
     self, PullRequestRef, PullRequestSeen, ReferenceInput, StepReferences, issue_reference,
     note_reference, pull_request_reference,
 };
+use super::triggers::OpenedTrigger;
 use super::workflow_agents::is_project_path;
 use crate::forge::source_control_core::shared_definition::http_url::SourceControlDefinitionRegistry;
 use crate::issue::issue_service::host_accounts::{
@@ -322,11 +323,21 @@ struct Services {
     hosts: ThreadPullRequests,
 }
 
+/// The forge of a server elsewhere. It answers with what the call touched.
+pub trait RemoteForge: Send + Sync {
+    fn call(
+        &self,
+        method: &'static str,
+        input: Value,
+    ) -> futures::future::BoxFuture<'static, Result<(Value, Vec<ReferenceInput>), String>>;
+}
+
 /// `WorkflowForge`. What a step does through it is kept against the step it was given to with
 /// [`Self::with_step_references`]; outside a step nothing is kept.
 #[derive(Clone)]
 pub struct WorkflowForge {
     services: Option<Arc<Services>>,
+    remote: Option<Arc<dyn RemoteForge>>,
     step_references: Option<StepReferences>,
 }
 
@@ -334,6 +345,16 @@ pub struct WorkflowForge {
 pub fn unavailable() -> WorkflowForge {
     WorkflowForge {
         services: None,
+        remote: None,
+        step_references: None,
+    }
+}
+
+/// Serves only what the engine asks by itself: a step's own code runs beside `remote`.
+pub fn remote(remote: Arc<dyn RemoteForge>) -> WorkflowForge {
+    WorkflowForge {
+        services: None,
+        remote: Some(remote),
         step_references: None,
     }
 }
@@ -352,6 +373,7 @@ pub fn layer(
             definitions: source_control_definitions()?,
             hosts: thread_pull_requests()?,
         })),
+        remote: None,
         step_references: None,
     })
 }
@@ -486,6 +508,7 @@ impl WorkflowForge {
     pub fn with_step_references(&self, references: StepReferences) -> Self {
         Self {
             services: self.services.clone(),
+            remote: self.remote.clone(),
             step_references: Some(references),
         }
     }
@@ -524,6 +547,55 @@ impl WorkflowForge {
     ) {
         let reference = pull_request_reference_of(&services.hosts, r#ref, Some(seen));
         self.note(reference).await;
+    }
+
+    /// What was opened in a project, open or closed since, for a trigger's look.
+    pub async fn opened(&self, trigger: &OpenedTrigger, limit: u32) -> Answer<Vec<Value>> {
+        let issues = trigger.kind == "issues";
+        if let Some(remote) = &self.remote {
+            let mut input = json!({ "project": trigger.project, "state": "all", "limit": limit });
+            if let Some(query) = &trigger.query {
+                input["query"] = json!(query);
+            }
+            if issues {
+                input["sort"] = json!("created");
+                if let Some(labels) = &trigger.labels {
+                    input["labels"] = json!(labels);
+                }
+            }
+            let method = if issues {
+                "issuesList"
+            } else {
+                "pullRequestsList"
+            };
+            let listed = remote.call(method, input).await;
+            let (listed, _) = listed.map_err(|reason| WorkflowForgeError { reason })?;
+            return Ok(listed.as_array().cloned().unwrap_or_default());
+        }
+        if !issues {
+            let query = PullRequestQuery {
+                project: trigger.project.clone(),
+                state: Some("all".to_owned()),
+                limit: Some(limit),
+                query: trigger.query.clone(),
+            };
+            return self.pull_requests_list(&query).await;
+        }
+        let query = IssueQuery {
+            project: trigger.project.clone(),
+            // Closed ones too: an item can open and close between two looks.
+            state: Some(IssueListState::All),
+            sort: Some(IssueListSort::Created),
+            limit: Some(limit),
+            labels: trigger.labels.clone(),
+            query: trigger.query.clone(),
+            assignee: None,
+        };
+        let listed = self.issues_list(&query).await?;
+        let listed: Result<Vec<Value>, _> = listed.iter().map(serde_json::to_value).collect();
+        listed.map_err(|error| WorkflowForgeError {
+            reason: error.to_string(),
+        })
     }
 
     /// `issues.list`.
@@ -689,6 +761,14 @@ impl WorkflowForge {
 
     /// `pullRequests.read`: a `PullRequestDetail`.
     pub async fn pull_requests_read(&self, pull_request: &PullRequestAddress) -> Answer<Value> {
+        if let Some(remote) = &self.remote {
+            let read = remote.call("pullRequestsRead", json!(pull_request)).await;
+            let (detail, touched) = read.map_err(|reason| WorkflowForgeError { reason })?;
+            for reference in touched {
+                self.note(reference).await;
+            }
+            return Ok(detail);
+        }
         let services = self.for_pull_requests()?;
         let r#ref = services.pull_request_ref(pull_request).await?;
         // Fresh, not a held copy: checks that passed before a push must not end a wait after it.

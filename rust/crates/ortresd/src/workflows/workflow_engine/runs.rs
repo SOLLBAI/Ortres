@@ -16,6 +16,7 @@ use tokio::task::AbortHandle;
 
 use super::Core;
 use super::journal::{ACTIVITY, CLOCK, DEFERRED, DONE, Entries, FAILED, RUN};
+use crate::payload_signer::{base64url_decode, base64url_encode};
 use crate::workflows::workflow::ask_kinds::{EnginePayload, engine_tag};
 use crate::workflows::workflow::{Cause, WorkflowInstance, text};
 
@@ -278,14 +279,18 @@ pub(super) async fn clear(core: &Core, run_id: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// `wakeOf`'s token names the workflow, the run and the deferred.
+/// `DurableDeferred.TokenParsed`: the workflow, the run and the deferred.
 fn token_of(tag: &str, run_id: &str, deferred: &str) -> String {
-    json!([tag, run_id, deferred]).to_string()
+    base64url_encode(json!([tag, run_id, deferred]).to_string().as_bytes())
+}
+
+fn parsed(token: &str) -> Option<(String, String, String)> {
+    serde_json::from_slice(&base64url_decode(token)?).ok()
 }
 
 /// `DurableDeferred.succeed` by its token. The first value stays.
 pub(super) async fn succeed(core: &Arc<Core>, token: &str, value: Value) -> rusqlite::Result<()> {
-    let Ok((_, run_id, deferred)) = serde_json::from_str::<(String, String, String)>(token) else {
+    let Some((_, run_id, deferred)) = parsed(token) else {
         tracing::warn!("A wait of a workflow run is not one of this engine's");
         return Ok(());
     };

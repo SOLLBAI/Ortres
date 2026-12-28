@@ -156,6 +156,7 @@ fn routes_of(router: Router, takeover: &Arc<Takeover>) -> Router {
         })
         .unary(STOP, |_, _| {
             async {
+                crate::workflows::host::WORKFLOWS.close().await;
                 run::stop().await;
                 Ok(Value::Null)
             }

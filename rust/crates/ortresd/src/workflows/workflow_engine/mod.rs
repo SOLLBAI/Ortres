@@ -9,6 +9,8 @@
 mod calls;
 mod definition;
 mod journal;
+pub mod node_engine;
+mod reader;
 mod runs;
 mod scope;
 mod service;
@@ -24,6 +26,7 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 use jiff::tz::TimeZone;
 use ortres_orchestration::orchestrator::OutputSchemas;
+use ortres_orchestration::run_output::rejection_text;
 use ortres_orchestration::sql_client::{Clock, SqlClient};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -48,6 +51,7 @@ use crate::workflows::workflows::{
 pub use definition::{EngineDefinition, EngineTrigger};
 
 use journal::Journal;
+use reader::Reader;
 use scope::Scope;
 
 /// What a run made by the Node server is paused with: its journal cannot be read here.
@@ -57,6 +61,18 @@ const DOWN: &str = "The workflow engine is not up.";
 
 /// `ServerSettingsService.getSettings`'s `workflowSkippedRunsKept`; nothing when it cannot be read.
 pub type SkippedRunsKept = Arc<dyn Fn() -> BoxFuture<'static, Option<i64>> + Send + Sync>;
+
+/// `checkOutput` for the values that wake a wait. The error is what a person is told.
+pub trait WaitSchemas: Send + Sync {
+    fn check(&self, schema: Value, json: String) -> BoxFuture<'static, Result<(), String>>;
+}
+
+impl<T: OutputSchemas> WaitSchemas for T {
+    fn check(&self, schema: Value, json: String) -> BoxFuture<'static, Result<(), String>> {
+        let checked = self.check_output(&schema, &json).map(drop);
+        std::future::ready(checked.map_err(|rejection| rejection_text(&rejection))).boxed()
+    }
+}
 
 /// What the layer is provided with.
 #[derive(Clone)]
@@ -71,7 +87,7 @@ pub struct EngineOptions {
     pub forge: Option<WorkflowForge>,
     pub agents: Arc<dyn WorkflowAgents>,
     /// `checkOutput`.
-    pub schemas: Arc<dyn OutputSchemas>,
+    pub schemas: Arc<dyn WaitSchemas>,
     pub skipped_runs_kept: Option<SkippedRunsKept>,
 }
 
@@ -175,7 +191,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// One definition as the engine keeps it.
 struct Registered {
     name: String,
-    version: i64,
+    version: f64,
     definition: Arc<dyn EngineDefinition>,
 }
 
@@ -189,26 +205,20 @@ struct Hook {
 }
 
 struct Core {
-    registered: Vec<Registered>,
-    /// The newest of each name, in the order the names were registered.
-    latest: Vec<usize>,
+    reader: Arc<Reader>,
     handlers: HashMap<String, RunHandler>,
-    by_tag: HashMap<String, usize>,
-    store: WorkflowStore,
     key_values: KeyValues,
     link: EngineLink,
     journal: Journal,
     runs: runs::Runs,
-    scope: Scope,
     /// Activities apart: closing lets them end and keep their results.
     activities: Scope,
     forge: WorkflowForge,
     hosts: ThreadPullRequests,
     agents: Arc<dyn WorkflowAgents>,
-    schemas: Arc<dyn OutputSchemas>,
+    schemas: Arc<dyn WaitSchemas>,
     skipped_runs_kept: Option<SkippedRunsKept>,
     clock: Clock,
-    sleep: Sleep,
     zone: TimeZone,
     hooks: Vec<Hook>,
     hook_starts: Mutex<HashMap<String, Vec<i64>>>,
@@ -226,6 +236,14 @@ struct Core {
     no_checks_since: Mutex<HashMap<String, i64>>,
 }
 
+impl std::ops::Deref for Core {
+    type Target = Reader;
+
+    fn deref(&self) -> &Reader {
+        &self.reader
+    }
+}
+
 /// `Workflows.executionId`: the first 16 bytes of a SHA-256, in hex.
 fn execution_id(tag: &str, key: &str) -> String {
     let original = format!("{}:{tag}:{key}", tag.encode_utf16().count());
@@ -240,19 +258,6 @@ impl Core {
         (self.latest.iter().copied()).find(|&at| self.registered[at].name == name)
     }
 
-    fn definition_of(&self, tag: &str) -> Option<&Registered> {
-        self.by_tag.get(tag).map(|&at| &self.registered[at])
-    }
-
-    async fn require_run(&self, run_id: &str) -> Done<RunRow> {
-        self.store.run(run_id).await?.ok_or_else(|| {
-            WorkflowRunNotFoundError {
-                run_id: run_id.to_owned(),
-            }
-            .into()
-        })
-    }
-
     async fn start(
         self: &Arc<Self>,
         name: &str,
@@ -262,9 +267,8 @@ impl Core {
         // A parent written against one version of a child must not get another one's payload.
         let found = match options.version {
             None => self.latest(name),
-            Some(version) => {
-                (self.registered.iter()).position(|one| one.name == name && one.version == version)
-            }
+            Some(version) => (self.registered.iter())
+                .position(|one| one.name == name && one.version == version as f64),
         };
         let Some(found) = found.map(|at| &self.registered[at]) else {
             return Err(WorkflowNotRegisteredError {
@@ -314,15 +318,7 @@ impl Core {
         {
             return self.other(name, &holder, parent).await;
         }
-        runs::execute(
-            self,
-            &found.name,
-            found.version as f64,
-            &run_id,
-            key,
-            &input,
-        )
-        .await?;
+        runs::execute(self, &found.name, found.version, &run_id, key, &input).await?;
         if let Some(parent) = parent {
             // The key named a run that someone else started: it would never tell this parent.
             let row = self.store.run(&run_id).await?;
@@ -353,7 +349,7 @@ impl Core {
             runs::execute(
                 self,
                 &its.name,
-                its.version as f64,
+                its.version,
                 &earlier.run_id,
                 &earlier.idempotency_key,
                 &input,
@@ -436,17 +432,8 @@ async fn make(options: EngineOptions, registered: Vec<Registered>) -> Done<Arc<C
     let store = workflow_store::make(sql.clone(), Arc::clone(&clock), hub);
     let key_values = layer_key_values(sql, Arc::clone(&clock));
     let link = layer_engine_link();
-    let mut latest: Vec<usize> = Vec::new();
-    for (at, one) in registered.iter().enumerate() {
-        match latest
-            .iter_mut()
-            .find(|kept| registered[**kept].name == one.name)
-        {
-            Some(kept) if registered[*kept].version < one.version => *kept = at,
-            Some(_) => {}
-            None => latest.push(at),
-        }
-    }
+    let reader = Arc::new(Reader::new(registered, store.clone(), Arc::clone(&sleep)));
+    let (registered, latest) = (&reader.registered, &reader.latest);
     let services = DefinitionServices {
         store: store.clone(),
         key_values: key_values.clone(),
@@ -456,11 +443,9 @@ async fn make(options: EngineOptions, registered: Vec<Registered>) -> Done<Arc<C
         sleep: Arc::clone(&sleep),
     };
     let mut handlers = HashMap::new();
-    let mut by_tag = HashMap::new();
-    for (at, one) in registered.iter().enumerate() {
+    for one in registered {
         let tag = engine_tag(&one.name, one.version);
-        handlers.insert(tag.clone(), one.definition.layer(services.clone()));
-        by_tag.insert(tag, at);
+        handlers.insert(tag, one.definition.layer(services.clone()));
     }
     // A schedule taken out and put back is new again: its first run is one interval away.
     let kept: Vec<String> = latest
@@ -475,7 +460,7 @@ async fn make(options: EngineOptions, registered: Vec<Registered>) -> Done<Arc<C
         .collect();
     store.triggers_keep(&kept).await?;
     let mut hooks = Vec::new();
-    for &at in &latest {
+    for &at in latest {
         let one = &registered[at];
         for trigger in one.definition.triggers() {
             let EngineTrigger::Webhook { name } = trigger else {
@@ -500,16 +485,12 @@ async fn make(options: EngineOptions, registered: Vec<Registered>) -> Done<Arc<C
         unstarted = journal.unstarted().await?;
     }
     let core = Arc::new(Core {
-        registered,
-        latest,
+        reader: Arc::clone(&reader),
         handlers,
-        by_tag,
-        store,
         key_values,
         link,
         journal,
         runs: runs::Runs::default(),
-        scope: Scope::default(),
         activities: Scope::default(),
         forge: forge.unwrap_or_else(unavailable),
         hosts: thread_pull_requests().map_err(|error| Fault::Broke(error.to_string()))?,
@@ -517,7 +498,6 @@ async fn make(options: EngineOptions, registered: Vec<Registered>) -> Done<Arc<C
         schemas,
         skipped_runs_kept,
         clock,
-        sleep,
         zone,
         hooks,
         hook_starts: Mutex::default(),

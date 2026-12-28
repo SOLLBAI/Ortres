@@ -185,7 +185,7 @@ impl Bench {
         let started = RunStarted {
             run_id: RUN.to_owned(),
             workflow: "fix".to_owned(),
-            version: 1,
+            version: 1.0,
             engine_tag: "fix@1".to_owned(),
             idempotency_key: "k".to_owned(),
             input: json!({}),

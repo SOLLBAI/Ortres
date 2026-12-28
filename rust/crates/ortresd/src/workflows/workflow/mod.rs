@@ -27,6 +27,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::host::wire::error_value;
 use super::options::check_options;
 use super::step_services::{InFlight, InStep};
 use super::workflow_forge::WorkflowForgeError;
@@ -98,7 +99,9 @@ impl From<rusqlite::Error> for Cause {
 
 impl From<WorkflowError> for Cause {
     fn from(error: WorkflowError) -> Self {
-        Self::Fail(json!({ "_tag": error.tag(), "message": error.message() }))
+        let mut value = error_value(&error);
+        value["message"] = json!(error.message());
+        Self::Fail(value)
     }
 }
 

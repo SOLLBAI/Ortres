@@ -389,6 +389,7 @@ fn router(
     let router = pull_request_refreshes::routes(router, &pull_request_refreshes::REFRESHES);
     let router = review_guides::node_routes(router, &review_guides::REVIEW_GUIDES);
     let router = crate::scheduled_tasks::host::routes(router, &tables, vcs.node());
+    let router = crate::workflows::host::routes(router, &tables, vcs.node());
     let router = crate::database_storage_host::routes(router, &tables, vcs.node());
     let router = crate::peer::rpc::internal_routes(router, &tables, vcs.node());
     let router = crate::orchestrator_runtime::takeover_rpc::routes(router);

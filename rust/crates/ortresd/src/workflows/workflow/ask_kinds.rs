@@ -399,7 +399,7 @@ where
         let started = RunStarted {
             run_id: run.run_id.clone(),
             workflow: definition.name.clone(),
-            version: definition.version,
+            version: definition.version as f64,
             engine_tag: engine_tag(&definition.name, definition.version),
             idempotency_key: payload.idempotency_key,
             input: payload.input.clone(),
