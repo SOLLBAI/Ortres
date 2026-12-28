@@ -57,13 +57,13 @@
 //! - the usage-limit notice of a blocked `rate_limit_event`.
 //!
 //! Not ported yet (each is a `TODO(#967)` where it would run): wake reports, retiring an offered
-//! wake and the wake-start deadline, background-task rosters and monitors, workflow members, the
-//! task tools' todo list (`TaskCreate`, `TaskUpdate`, `TaskList`), MCP apps and sign-ins, and the
+//! wake and the wake-start deadline, background-task rosters and monitors, workflow members, and the
 //! rewritten-version failure hint.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
 
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::adapter_event::{
@@ -72,12 +72,17 @@ use crate::adapter_event::{
     ProviderThreadUpdated, ProviderTurnUpdated, SettledTurnStatus, ThreadDisposition,
     TurnItemUpdated, TurnTerminal, TurnTerminalFailed, TurnTerminalSettled,
 };
+use crate::antigravity_edit_patch::{
+    StructuredPatchHunk, format_patch_between, structured_patch_hunks,
+};
 use crate::claude_message_text::{
     GoalChange, ProviderGoal, assistant_text_from_sdk_message, claude_writes_updates_as_thinking,
     is_claude_goal_acknowledgement, next_claude_goal, normalize_claude_result_text,
     normalize_claude_session_title, result_text_from_sdk_message,
 };
-use crate::claude_plan_steps::claude_todo_steps;
+use crate::claude_plan_steps::{
+    ClaudeTaskList, claude_focus_requested_pane_plugin, claude_todo_steps,
+};
 use crate::claude_query_options::{
     ClaudeRuntimeQueryPolicy, permission_mode_for_claude_runtime_policy,
 };
@@ -92,7 +97,7 @@ use crate::claude_subagent_text::claude_command_output_text;
 use crate::claude_tool_input::{
     ClaudeNativeToolInput, ClaudeToolClassification, ClaudeToolItemType,
     classify_claude_native_tool, command_input_from_claude_tool, file_name_from_claude_tool,
-    first_string_input_field, json_stringify_for_tool,
+    first_string_input_field,
 };
 use crate::claude_tool_result::{
     ClaudeNativeToolOutput, claude_native_tool_output_text, claude_native_tool_output_value,
@@ -161,6 +166,13 @@ pub trait ClaudeSessionHost {
         task_id: &str,
         completed: bool,
     ) -> Option<String>;
+    /// `readClaudeTaskList`: the task list Claude Code persists for the native session, if it can
+    /// be read.
+    fn read_task_list(
+        &mut self,
+        cwd: Option<&str>,
+        native_thread_id: &str,
+    ) -> Option<ClaudeTaskList>;
 }
 
 /// The parts of the turn's `ClaudeRuntimeQueryPolicy` the session reads
@@ -500,10 +512,19 @@ pub struct ClaudeSessionRuntime<H: ClaudeSessionHost> {
     requested_turns: HashSet<String>,
     /// `pendingRuntimeRequests`, oldest first.
     pending_requests: Vec<requests::PendingRuntimeRequest>,
+    /// `mcpElicitationSessionGrants`.
+    elicitation_grants: HashSet<String>,
     /// `latestPlanByKind`, keyed `<threadId>:<kind>`.
     latest_plan_by_kind: HashMap<String, Value>,
     /// `heldProposedPlansByToolUseId`.
     held_proposed_plans: HashMap<String, String>,
+    /// `taskListsByNativeThread`; `None` for a store that could not be read.
+    task_lists: HashMap<String, Option<ClaudeTaskList>>,
+    /// The apps of finished MCP tool calls whose result is still to be handled.
+    mcp_apps: HashMap<String, Value>,
+    /// MCP servers whose sign-in the next result announces.
+    mcp_sign_ins: Vec<String>,
+    blocked_by_pane: bool,
     /// `announcedBypassDowngrades`: app threads already told, oldest first (at most 1000).
     announced_bypass_downgrades: VecDeque<String>,
     next_query_id: u64,
@@ -551,8 +572,13 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             connecting_turn: None,
             requested_turns: HashSet::new(),
             pending_requests: Vec::new(),
+            elicitation_grants: HashSet::new(),
             latest_plan_by_kind: HashMap::new(),
             held_proposed_plans: HashMap::new(),
+            task_lists: HashMap::new(),
+            mcp_apps: HashMap::new(),
+            mcp_sign_ins: Vec::new(),
+            blocked_by_pane: false,
             announced_bypass_downgrades: VecDeque::new(),
             next_query_id: 0,
             query_echo_modes: HashMap::new(),
@@ -967,6 +993,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         if self.holds_frames_for_echo() {
             self.release_held_root_frames();
         }
+        self.withdraw_requests();
+        self.mcp_apps.clear();
         let Some(query) = self.query.take() else {
             return;
         };
@@ -1044,15 +1072,14 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         };
         let message_type = str_field(message, "type");
         let subtype = str_field(message, "subtype");
-        if message_type == Some("system") && subtype == Some("init") {
-            // TODO(#967): MCP sign-in announcements.
-            if let Some(session_id) = str_field(message, "session_id")
-                && !session_id.is_empty()
-                && session_id != query.native_thread_id
-            {
-                self.cleared_native_sessions
-                    .insert(query.native_thread_id.clone(), session_id.to_owned());
-            }
+        if message_type == Some("system")
+            && subtype == Some("init")
+            && let Some(session_id) = str_field(message, "session_id")
+            && !session_id.is_empty()
+            && session_id != query.native_thread_id
+        {
+            self.cleared_native_sessions
+                .insert(query.native_thread_id.clone(), session_id.to_owned());
         }
         if message_type == Some("system")
             && matches!(subtype, Some("init" | "status"))
@@ -1136,6 +1163,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             self.handle_rate_limit_event(message);
             return;
         }
+        if self.active.is_some()
+            && let Some(plugin) = claude_focus_requested_pane_plugin(message)
+        {
+            self.fail_focused_pane(&plugin);
+            return;
+        }
         let (mut context, active) = match self.active.take() {
             Some(context) => (context, true),
             None => match self.take_settled_turn_for_subagent_frame(&native_thread_id, message) {
@@ -1174,7 +1207,6 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         if active {
             self.track_request_lifecycle(context, message);
         }
-        // TODO(#967): mod pane focus (`claudeFocusRequestedPanePlugin`).
         self.track_goal(native_thread_id, context, message);
 
         if message_type == "stream_event" && parent_tool_use_id_from_sdk_message(message).is_none()
@@ -1891,7 +1923,16 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             let Some(call) = self.find_tool_call(context, &tool_use_id) else {
                 continue;
             };
-            // TODO(#967): MCP app capture, and `withoutForgedMcpApp` for `mcp__` tools.
+            let shown = match self.mcp_apps.remove(&tool_use_id) {
+                Some(value) => ClaudeNativeToolOutput::StructuredToolUseResult {
+                    value,
+                    fallback_value: None,
+                },
+                None if call.tool_name.starts_with("mcp__") => {
+                    mcp::without_forged_mcp_app(&entry.output)
+                }
+                None => entry.output.clone(),
+            };
             let completed_at = self.now();
             let non_execution = claude_tool_non_execution_kind(message, &tool_use_id);
             let stopped = non_execution.as_deref() == Some("user-rejected")
@@ -1910,7 +1951,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             let (node, item) = build_tool_call_artifacts(
                 context,
                 &call,
-                &entry.output,
+                &shown,
                 status,
                 completed_at,
                 non_execution.as_deref(),
@@ -1926,7 +1967,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     .tool_calls
                     .retain(|known| known.native_item_id != tool_use_id);
             }
-            // TODO(#967): task tools update the turn's task list.
+            if non_execution.is_none() && !is_claude_tool_result_error(&entry.tool_result) {
+                self.apply_task_tool(context, &call, &entry.output);
+            }
         }
     }
 
@@ -2211,7 +2254,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let Some(mut context) = self.active.take() else {
             return;
         };
-        // TODO(#967): MCP sign-in announcements.
+        self.emit_mcp_sign_ins(&mut context);
         if reports_new_context_window {
             let usage = context
                 .stream_usage
@@ -2963,28 +3006,65 @@ fn claude_provider_turn_token_usage(
     Value::Object(object)
 }
 
-/// Whether `decodeClaudeFileEditResult` accepts `value`: `{ type?: string, filePath: string,
-/// content?: string, structuredPatch: [{ oldStart, oldLines, newStart, newLines: number,
-/// lines: string[] }] }`.
-fn is_claude_file_edit_result(value: &Value) -> bool {
-    let optional_string = |key: &str| value.get(key).is_none_or(Value::is_string);
-    let hunk = |hunk: &Value| {
-        ["oldStart", "oldLines", "newStart", "newLines"]
-            .iter()
-            .all(|key| hunk.get(*key).is_some_and(Value::is_number))
-            && hunk
-                .get("lines")
-                .and_then(Value::as_array)
-                .is_some_and(|lines| lines.iter().all(Value::is_string))
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaudeFileEditResult {
+    #[serde(default)]
+    r#type: Option<String>,
+    file_path: String,
+    #[serde(default)]
+    content: Option<String>,
+    structured_patch: Vec<ClaudeFileEditHunk>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaudeFileEditHunk {
+    old_start: i64,
+    old_lines: i64,
+    new_start: i64,
+    new_lines: i64,
+    lines: Vec<String>,
+}
+
+/// `claudeFileChangeText`: a file edit result as a patch, and any other output as it is.
+fn claude_file_change_text(output: &ClaudeNativeToolOutput) -> String {
+    let edit = match output {
+        ClaudeNativeToolOutput::StructuredToolUseResult { value, .. } => {
+            ClaudeFileEditResult::deserialize(value).ok()
+        }
+        _ => None,
     };
-    value.is_object()
-        && optional_string("type")
-        && optional_string("content")
-        && value.get("filePath").is_some_and(Value::is_string)
-        && value
-            .get("structuredPatch")
-            .and_then(Value::as_array)
-            .is_some_and(|hunks| hunks.iter().all(hunk))
+    let Some(edit) = edit else {
+        return claude_native_tool_output_text(output);
+    };
+    let created = edit
+        .content
+        .filter(|_| edit.structured_patch.is_empty() && edit.r#type.as_deref() == Some("create"));
+    let (old_path, hunks) = match created {
+        Some(content) => (
+            "/dev/null",
+            structured_patch_hunks("", &content, 4, None).unwrap_or_default(),
+        ),
+        None => (
+            edit.file_path.as_str(),
+            edit.structured_patch
+                .into_iter()
+                .map(|hunk| StructuredPatchHunk {
+                    old_start: hunk.old_start,
+                    old_lines: hunk.old_lines,
+                    new_start: hunk.new_start,
+                    new_lines: hunk.new_lines,
+                    lines: hunk.lines,
+                })
+                .collect(),
+        ),
+    };
+    if hunks.is_empty() {
+        String::new()
+    } else {
+        format_patch_between(old_path, &edit.file_path, &hunks)
+    }
 }
 
 /// `isWorkspaceImagePreviewPath` (`packages/shared/src/mediaPreview.ts`).
@@ -3130,18 +3210,7 @@ fn build_tool_call_artifacts(
             }
         }
         ClaudeToolItemType::FileChange => {
-            // `claudeFileChangeText`: an output that is not a file edit result is shown as is.
-            // TODO(#967): a file edit result renders as a diff (jsdiff is not ported); until
-            // then the item carries the tool's raw input.
-            let output_text = match output {
-                ClaudeNativeToolOutput::None => String::new(),
-                ClaudeNativeToolOutput::StructuredToolUseResult { value, .. }
-                    if is_claude_file_edit_result(value) =>
-                {
-                    json_stringify_for_tool(&native_input)
-                }
-                other => claude_native_tool_output_text(other),
-            };
+            let output_text = claude_file_change_text(output);
             item.insert("type".to_owned(), json!("file_change"));
             item.insert(
                 "fileName".to_owned(),
@@ -3204,10 +3273,14 @@ fn build_tool_call_artifacts(
     (node, Value::Object(item))
 }
 
+#[path = "claude_session_runtime_callbacks.rs"]
+mod callbacks;
 #[path = "claude_session_runtime_compaction.rs"]
 mod compaction;
 #[path = "claude_session_runtime_echo.rs"]
 mod echo;
+#[path = "claude_session_runtime_mcp.rs"]
+mod mcp;
 #[path = "claude_session_runtime_plans.rs"]
 mod plans;
 #[path = "claude_session_runtime_requests.rs"]
@@ -3227,7 +3300,8 @@ mod wake;
 #[path = "claude_session_runtime_watch.rs"]
 mod watch;
 pub use compaction::is_compaction_command_message;
-pub use requests::{ClaudePermissionAnswer, ClaudeToolPermissionOutcome};
+pub use mcp::ClaudeMcpToolResult;
+pub use requests::{ClaudeRequestAnswer, ClaudeToolPermissionOutcome};
 pub use session::ClaudeAppContext;
 pub use steers::ClaudeSteerStart;
 pub use wake::ClaudeContinuationRequest;

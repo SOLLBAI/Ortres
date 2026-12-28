@@ -192,12 +192,6 @@ fn error_graph(error: &(dyn Error + 'static)) -> Value {
             $(when!($class, |found| link(found, found.cause.clone()));)+
         };
     }
-    /// The classes whose `cause` is a text.
-    macro_rules! with_text_cause {
-        ($($class:ty),+) => {
-            $(when!($class, |found| link(found, text(&found.cause)));)+
-        };
-    }
     with_cause!(
         EventSinkWriteError,
         EventSinkStreamError,
@@ -210,8 +204,15 @@ fn error_graph(error: &(dyn Error + 'static)) -> Value {
         OrchestrationV2CommandOutputError,
         AttachmentClaimError
     );
-    with_text_cause!(CheckpointCaptureExecutionError, ContextHandoffPrepareError);
 
+    when!(ContextHandoffPrepareError, |found| link(
+        found,
+        text(&found.cause)
+    ));
+    when!(CheckpointCaptureExecutionError, |found| link(
+        found,
+        Some(found.cause.0.clone())
+    ));
     when!(OrchestratorError, |found| link(
         found,
         found.cause().map(|cause| error_graph(cause.as_ref()))

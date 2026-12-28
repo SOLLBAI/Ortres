@@ -6,7 +6,8 @@
 //!
 //! `canUseTool` is not a callback here: the CLI's permission requests are items of
 //! [`ClaudeAgentSdkQuerySession::messages`], answered with
-//! [`ClaudeAgentSdkQuerySession::answer_permission`].
+//! [`ClaudeAgentSdkQuerySession::answer_permission`]. So are its calls of `onElicitation`,
+//! `onUserDialog` and the hooks, answered with [`ClaudeAgentSdkQuerySession::answer_callback`].
 
 use std::collections::HashMap;
 use std::pin::pin;
@@ -178,6 +179,11 @@ enum Command {
         result: Value,
         done: oneshot::Sender<Result<bool, ClaudeSessionError>>,
     },
+    AnswerCallback {
+        request_id: String,
+        returned: Result<Value, String>,
+        done: oneshot::Sender<Result<bool, ClaudeSessionError>>,
+    },
     Close(oneshot::Sender<()>),
 }
 
@@ -194,7 +200,7 @@ impl Command {
                 }
                 let _ = done.send(Ok(()));
             }
-            Self::AnswerPermission { done, .. } => {
+            Self::AnswerPermission { done, .. } | Self::AnswerCallback { done, .. } => {
                 let _ = done.send(Ok(false));
             }
             Self::Request { .. } | Self::Close(_) => {}
@@ -364,6 +370,13 @@ impl<T: ClaudeQueryTransport + 'static> Driver<T> {
             } => {
                 let _ = done.send(self.session.answer_permission(&request, result).await);
             }
+            Command::AnswerCallback {
+                request_id,
+                returned,
+                done,
+            } => {
+                let _ = done.send(self.session.answer_callback(&request_id, returned).await);
+            }
             Command::Close(_) => {}
         }
     }
@@ -528,6 +541,21 @@ impl ClaudeAgentSdkQuerySession {
         self.send("canUseTool", |done| Command::AnswerPermission {
             request: Box::new(request),
             result,
+            done,
+        })
+        .await
+    }
+
+    /// What another callback returned, or the error it threw; `false` when the CLI no longer
+    /// waits for it.
+    pub async fn answer_callback(
+        &self,
+        request_id: &str,
+        returned: Result<Value, String>,
+    ) -> RunnerResult<bool> {
+        self.send("answerCallback", |done| Command::AnswerCallback {
+            request_id: request_id.to_owned(),
+            returned,
             done,
         })
         .await

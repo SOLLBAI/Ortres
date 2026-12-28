@@ -30,7 +30,7 @@ use crate::claude_process::{
     ClaudeDescendantPoll, ClaudeProcess, ClaudeProcessError, ClaudeSpawnOptions, ProcessOwnership,
 };
 use crate::claude_query_options::{js_object, launch_arg_parse_options};
-use crate::claude_session::{ClaudeSession, ClaudeSessionError, ClaudeTransport};
+use crate::claude_session::{ClaudeCallbacks, ClaudeSession, ClaudeSessionError, ClaudeTransport};
 use ortres_shared::cli_args::parse_cli_args_str;
 use ortres_shared::js_text::{is_js_space, js_trim};
 
@@ -538,6 +538,7 @@ pub struct ClaudeQueryLaunch {
     pub mcp_servers: Option<Map<String, Value>>,
     /// The CLI runs in an agent scope (TS `unit !== undefined`).
     pub agent_scope: bool,
+    pub callbacks: ClaudeCallbacks,
 }
 
 /// The CLI's launch for `input`.
@@ -603,10 +604,16 @@ pub fn claude_query_launch(
     let parsed: ClaudeQueryOptions = serde_json::from_value(Value::Object(options))
         .map_err(|error| ClaudeQueryOpenError::Options(error.to_string()))?;
     let launch = build_claude_launch(&parsed)?;
+    let callbacks = ClaudeCallbacks {
+        elicitation: parsed.on_elicitation,
+        user_dialog: parsed.on_user_dialog,
+        hooks: !launch.hook_callbacks.is_empty(),
+    };
     Ok(ClaudeQueryLaunch {
         launch,
         mcp_servers,
         agent_scope: unit,
+        callbacks,
     })
 }
 
@@ -752,6 +759,7 @@ where
         launch,
         mcp_servers,
         agent_scope: unit,
+        callbacks,
     } = claude_query_launch(input)?;
     let transport = spawn(ClaudeSpawnOptions {
         command: launch.command.clone(),
@@ -763,6 +771,7 @@ where
     .await
     .map_err(ClaudeQueryOpenError::Spawn)?;
     let mut session = ClaudeSession::new(transport);
+    session.install_callbacks(callbacks);
     let Some(servers) = mcp_servers else {
         match session.begin_initialize(launch.initialize_fields).await {
             // Only an exited CLI refuses the write, and its message stream tells why it exited.
