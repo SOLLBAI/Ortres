@@ -613,8 +613,9 @@ export function createNormalizer(replacements) {
     if (Array.isArray(value)) return value.map((item) => walk(item));
     if (value !== null && typeof value === "object") {
       const result = {};
-      for (const [childKey, childValue] of Object.entries(value)) {
-        result[childKey] = walk(childValue, childKey);
+      // Node and ortresd may order the keys differently, which must not change the numbers.
+      for (const childKey of Object.keys(value).sort()) {
+        result[childKey] = walk(value[childKey], childKey);
       }
       return result;
     }
