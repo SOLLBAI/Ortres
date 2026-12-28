@@ -1,0 +1,3 @@
+{"name":"status.byHand","method":"server.getDatabaseStorage","payload":{},"exit":{"ok":{"chunks":[{"databaseBytes":1253376,"reclaimableBytes":0,"incrementalVacuumEnabled":true,"compactCommand":"t3 doctor \"--base-dir\" \"<base>\"","canReclaim":false}]}}}
+{"name":"status.desktop","method":"server.getDatabaseStorage","payload":{},"exit":{"ok":{"chunks":[{"databaseBytes":1253376,"reclaimableBytes":0,"incrementalVacuumEnabled":true,"compactCommand":"t3 doctor \"--base-dir\" \"<base>\"","canReclaim":true}]}}}
+{"name":"status.noAutomaticShrinking","method":"server.getDatabaseStorage","payload":{},"exit":{"ok":{"chunks":[{"databaseBytes":1249280,"reclaimableBytes":0,"incrementalVacuumEnabled":false,"compactCommand":"t3 doctor \"--base-dir\" \"<base>\"","canReclaim":true}]}}}

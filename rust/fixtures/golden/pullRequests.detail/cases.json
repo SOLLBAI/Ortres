@@ -1,0 +1,70 @@
+[
+  {
+    "name": "a busy pull request",
+    "method": "pullRequests.detail",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7
+    }
+  },
+  {
+    "name": "merged, its author gone",
+    "method": "pullRequests.detail",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 8
+    }
+  },
+  {
+    "name": "a draft from a fork",
+    "method": "pullRequests.detail",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 10
+    }
+  },
+  {
+    "name": "not found",
+    "method": "pullRequests.detail",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 9
+    }
+  },
+  {
+    "name": "held, read strictly",
+    "method": "pullRequests.detail",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "allowStale": false
+    }
+  },
+  {
+    "name": "as the expected account",
+    "method": "pullRequests.detail",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "host": "github.com",
+      "expectedAccountId": "1"
+    }
+  },
+  {
+    "name": "as another account",
+    "method": "pullRequests.detail",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "host": "github.com",
+      "expectedAccountId": "2"
+    }
+  }
+]

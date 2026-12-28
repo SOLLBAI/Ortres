@@ -16,6 +16,7 @@ import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import { GitManager } from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as Keybindings from "../keybindings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { VcsAutomaticFetchInterval } from "../vcs/VcsAutomaticFetchInterval.ts";
@@ -24,6 +25,7 @@ import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as OrtresdAcpManagement from "./OrtresdAcpManagement.ts";
 import * as OrtresdAcpRegistry from "./OrtresdAcpRegistry.ts";
 import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
+import * as OrtresdDatabaseStorage from "./OrtresdDatabaseStorage.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
 import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 import * as OrtresdGitHubAppTokens from "./OrtresdGitHubAppTokens.ts";
@@ -39,6 +41,7 @@ import * as OrtresdSourceControlDiscovery from "./OrtresdSourceControlDiscovery.
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
+import * as OrtresdTriage from "./OrtresdTriage.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
 import * as OrtresdWorkspaceEntries from "./OrtresdWorkspaceEntries.ts";
@@ -211,12 +214,15 @@ export const makeHandlers = Effect.gen(function* () {
   const autoPullPolicy = yield* VcsAutoPullPolicy;
   const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
   const agentProfiles = yield* AgentProfiles.AgentProfileService;
+  const keybindings = yield* Keybindings.Keybindings;
   const path = yield* Path.Path;
   const writeLeases = yield* OrtresdWriteLeases.make({
     withFileLock: (files, effect) =>
       files === "library"
         ? libraryWritePermit.withPermits(1)(effect)
-        : agentProfiles.withFolderLock(effect),
+        : files === "agentProfiles"
+          ? agentProfiles.withFolderLock(effect)
+          : keybindings.withExternalWrite(effect),
     resolveRepository: (cwd) => registry.resolve({ cwd }).pipe(Effect.orDie, Effect.asVoid),
     withSharedConfigLock: (cwd, effect) => driver.withSharedConfigLock(cwd, effect),
     withCheckoutLease: (cwd, effect) => workflow.withCheckoutLease(cwd, effect).pipe(Effect.orDie),
@@ -343,6 +349,8 @@ export const layer = Layer.effectDiscard(
     OrtresdTerminals.makeHandlers,
     OrtresdStorageCleanup.makeHandlers,
     OrtresdScheduledTasks.makeHandlers,
+    OrtresdDatabaseStorage.makeHandlers,
+    OrtresdTriage.makeHandlers,
     OrtresdPeerLinks.makeHandlers,
     OrtresdSourceControlDiscovery.makeHandlers,
   ]).pipe(

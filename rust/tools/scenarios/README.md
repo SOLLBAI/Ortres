@@ -3,7 +3,8 @@
 Replays real user flows over the same WebSocket RPC API against both servers and compares the
 results. The Node server is `apps/server/src/bin.ts`; `ortresd` runs it as a sidecar the same way
 the shipped binary does. Each backend gets a fresh data directory, a fresh git workspace, and the
-free `Replay (dev)` ACP agent, so the suite needs no model or network access.
+free `Replay (dev)` ACP agent, so the suite needs no model or network access. The servers get empty
+`gh`, `glab` and `az` configurations and a dead proxy for everything but loopback.
 
 ## Run
 
@@ -27,13 +28,17 @@ traces; `--keep` keeps the temporary data directories.
 
 ## Flows
 
-| Flow                         | What it drives                                                                                                                                                                                                                                           |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `open-project-dispatch-turn` | Create a project, list and read its files, launch a thread with a replay model, wait for the turn, dispatch a second message, and compare both thread projections.                                                                                       |
-| `approval-and-diff`          | Launch an approval-mode thread, wait for the pending runtime request, edit a workspace file, accept the request, then compare `getTurnDiff` and `getFullThreadDiff`.                                                                                     |
-| `switch-branch`              | `vcs.createRef` with `switchRef`, `vcs.switchRef` back to `main`, and `vcs.listRefs`, checking the repository's `HEAD` after each write.                                                                                                                 |
-| `terminal-command`           | Open a PTY in the first flow's thread, observe its snapshot, write a command that builds the marker from separate pieces so the PTY echo cannot satisfy the check, wait for the output, and close it. Runs on ortresd only: Node alone has no terminals. |
-| `preview-tabs`               | Follow the preview events while a desktop tab is opened, resized, zoomed, reported on and closed, and list the tabs through both servers.                                                                                                                |
+| Flow                         | What it drives                                                                                                                                                                                                                                                    |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open-project-dispatch-turn` | Create a project, list and read its files, launch a thread with a replay model, wait for the turn, dispatch a second message, and compare both thread projections.                                                                                                |
+| `approval-and-diff`          | Launch an approval-mode thread, wait for the pending runtime request, edit a workspace file, accept the request, then compare `getTurnDiff` and `getFullThreadDiff`.                                                                                              |
+| `switch-branch`              | `vcs.createRef` with `switchRef`, `vcs.switchRef` back to `main`, and `vcs.listRefs`, checking the repository's `HEAD` after each write.                                                                                                                          |
+| `terminal-command`           | Open a PTY in the first flow's thread, observe its snapshot, write a command that builds the marker from separate pieces so the PTY echo cannot satisfy the check, wait for the output, and close it. Runs on ortresd only: Node alone has no terminals.          |
+| `preview-tabs`               | Follow the preview events while a desktop tab is opened, resized, zoomed, reported on and closed, and list the tabs through both servers.                                                                                                                         |
+| `server-reads`               | `server.getHostResources`, `server.discoverSourceControl` and the first `subscribeResourceMonitor` item, then unsubscribe: both servers report the same field names and types and the same tools as available or missing. Readings and versions are not compared. |
+| `linked-environments`        | With two servers: list and unlink with nothing linked, refuse a link while the setting is off and to a closed port, then link the second server with a pairing code, list and unlink it.                                                                          |
+| `relay-and-sign-in`          | `cloud.getRelayClientStatus`, and `sourceControl.signInCancel` and `signOut` with nobody signed in. Nothing is installed or signed in.                                                                                                                            |
+| `pull-request-refreshes`     | Follow the pull request refreshes, invalidate everything and wait for a new revision, then list the pull requests of a project without a remote. Asks no host.                                                                                                    |
 
 ## Architecture
 

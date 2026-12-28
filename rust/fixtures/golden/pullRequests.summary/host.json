@@ -1,0 +1,56 @@
+[
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestSummary($_0_owner:String!$_0_name:String!$_0_number:Int!$_0_stacks:Boolean!){_0_repository:repository(owner:$_0_owner name:$_0_name){pullRequest(number:$_0_number){number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName author{__typename login avatarUrl...on User{name}}latestReviews(first:20){nodes{state isMinimized author{__typename login}}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}stack@include(if:$_0_stacks){number size baseRefName}stackEntry@include(if:$_0_stacks){position}}}}",
+      "operationName": "PullRequestSummary",
+      "variables": {
+        "_0_owner": "acme",
+        "_0_name": "web",
+        "_0_number": 12,
+        "_0_stacks": true
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"_0_repository\":{\"pullRequest\":{\"number\":12,\"title\":\"Change 12\",\"url\":\"https://github.com/acme/web/pull/12\",\"state\":\"OPEN\",\"isDraft\":false,\"mergeable\":\"MERGEABLE\",\"reviewDecision\":null,\"additions\":3,\"deletions\":1,\"changedFiles\":1,\"updatedAt\":\"2026-07-13T08:00:00Z\",\"mergedAt\":null,\"closedAt\":null,\"headRefName\":\"feature-12\",\"baseRefName\":\"main\",\"author\":{\"__typename\":\"User\",\"login\":\"ada\",\"avatarUrl\":\"https://avatars.example.test/ada\",\"name\":\"Ada\"},\"latestReviews\":{\"nodes\":[]},\"commits\":{\"nodes\":[{\"commit\":{\"statusCheckRollup\":{\"state\":\"SUCCESS\"}}}]},\"stack\":null,\"stackEntry\":null}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestSummary($_0_owner:String!$_0_name:String!$_0_number:Int!$_0_stacks:Boolean!){_0_repository:repository(owner:$_0_owner name:$_0_name){pullRequest(number:$_0_number){number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName author{__typename login avatarUrl...on User{name}}latestReviews(first:20){nodes{state isMinimized author{__typename login}}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}stack@include(if:$_0_stacks){number size baseRefName}stackEntry@include(if:$_0_stacks){position}}}}",
+      "operationName": "PullRequestSummary",
+      "variables": {
+        "_0_owner": "acme",
+        "_0_name": "web",
+        "_0_number": 9,
+        "_0_stacks": true
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"_0_repository\":{\"pullRequest\":null}},\"errors\":[{\"type\":\"NOT_FOUND\",\"path\":[\"_0_repository\",\"pullRequest\"],\"message\":\"Could not resolve to a PullRequest with the number of 9.\"}]}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestSummary($_0_owner:String!$_0_name:String!$_0_number:Int!$_0_stacks:Boolean!){_0_repository:repository(owner:$_0_owner name:$_0_name){pullRequest(number:$_0_number){number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName author{__typename login avatarUrl...on User{name}}latestReviews(first:20){nodes{state isMinimized author{__typename login}}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}stack@include(if:$_0_stacks){number size baseRefName}stackEntry@include(if:$_0_stacks){position}}}}",
+      "operationName": "PullRequestSummary",
+      "variables": {
+        "_0_owner": "acme",
+        "_0_name": "api",
+        "_0_number": 3,
+        "_0_stacks": true
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"_0_repository\":{\"pullRequest\":{\"number\":3,\"title\":\"Closed\",\"url\":\"https://github.com/acme/api/pull/3\",\"state\":\"CLOSED\",\"isDraft\":false,\"mergeable\":\"MERGEABLE\",\"reviewDecision\":null,\"additions\":3,\"deletions\":1,\"changedFiles\":1,\"updatedAt\":\"2026-07-04T08:00:00Z\",\"mergedAt\":null,\"closedAt\":\"2026-07-05T08:00:00Z\",\"headRefName\":\"feature-3\",\"baseRefName\":\"main\",\"author\":{\"__typename\":\"User\",\"login\":\"ada\",\"avatarUrl\":\"https://avatars.example.test/ada\",\"name\":\"Ada\"},\"latestReviews\":{\"nodes\":[]},\"commits\":{\"nodes\":[{\"commit\":{\"statusCheckRollup\":null}}]},\"stack\":null,\"stackEntry\":null}}}}"
+    }
+  }
+]

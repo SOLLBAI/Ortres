@@ -43,7 +43,8 @@ export const ServerRestart = Context.Reference<Effect.Effect<void> | null>(
 
 const formatGiB = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 
-const make = Effect.gen(function* () {
+/** @public */
+export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
   const config = yield* ServerConfig.ServerConfig;

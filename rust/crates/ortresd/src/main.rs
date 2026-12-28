@@ -42,6 +42,7 @@ mod peer {
     pub mod peer_thread_relay;
     pub mod rpc;
 }
+mod server_prepare_triage;
 mod server_probe;
 mod server_runtime_startup;
 mod server_runtime_state;
@@ -144,6 +145,7 @@ mod codex_chat_gpt_session_lock;
 mod codex_mcp_elicitation;
 mod codex_model_options;
 mod compile_cache;
+mod database_storage_host;
 mod db;
 mod desktop_update {
     pub mod desktop_app_update;
@@ -169,6 +171,8 @@ mod git_pull_run;
 mod git_ref_run;
 #[path = "git/git_resolve_pull_request.rs"]
 mod git_resolve_pull_request;
+#[path = "git/git_run_stacked_action.rs"]
+mod git_run_stacked_action;
 mod git_switch_ref;
 mod git_switch_ref_run;
 #[path = "git/git_workflow_service.rs"]
@@ -430,7 +434,11 @@ mod pull_request {
         pub mod effect_cache;
         pub mod filter_options_limit;
         pub mod github_api;
+        pub mod github_reads;
+        pub mod github_writes;
         pub mod live;
+        pub mod live_listings;
+        pub mod live_writes;
         pub mod preview_uncached;
         pub mod provider_api;
         pub mod pull_request_merge_event;
@@ -484,6 +492,7 @@ mod server_get_storage_cleanup_report;
 mod server_get_thread_inference_stop;
 #[path = "git/server_git_workflow.rs"]
 mod server_git_workflow;
+mod server_keybindings;
 mod server_lifecycle_events;
 mod server_list_text_generator_models;
 mod server_methods;
