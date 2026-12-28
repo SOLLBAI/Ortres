@@ -125,7 +125,7 @@ jobs:
         shell: bash
         run: |
           status=0
-          for backend in both t3; do
+          for backend in both t3 desktop; do
             node rust/tools/scenarios/run.mjs --backend "$backend" --ortresd rust/target/debug/ortresd || status=1
           done
           exit "$status"

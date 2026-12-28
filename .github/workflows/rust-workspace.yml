@@ -153,6 +153,14 @@ jobs:
           --ortresd rust/target/release/ortresd
           --out "${{ runner.temp }}/scenario-results-t3.json"
 
+      # The desktop app runs the server and ortresd as a pair of its own children.
+      - name: Scenario suite (started as the desktop app does)
+        if: ${{ matrix.scenarios }}
+        run: >-
+          node rust/tools/scenarios/run.mjs --backend desktop
+          --ortresd rust/target/release/ortresd
+          --out "${{ runner.temp }}/scenario-results-desktop.json"
+
       - name: Upload scenario results
         if: ${{ matrix.scenarios && failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
