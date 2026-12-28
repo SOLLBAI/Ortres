@@ -1,0 +1,73 @@
+[
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestNodeId($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){pullRequest(number:$number){id}}}",
+      "operationName": "PullRequestNodeId",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"pullRequest\":{\"id\":\"PR_7\"}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "mutation SetFileViewed($_0_pullRequestId:ID!$_0_path:String!$_0_viewed:Boolean!$_1_pullRequestId:ID!$_1_path:String!$_1_viewed:Boolean!){_0_markFileAsViewed:markFileAsViewed(input:{pullRequestId:$_0_pullRequestId path:$_0_path})@include(if:$_0_viewed){clientMutationId}_0_unmarkFileAsViewed:unmarkFileAsViewed(input:{pullRequestId:$_0_pullRequestId path:$_0_path})@skip(if:$_0_viewed){clientMutationId}_1_markFileAsViewed:markFileAsViewed(input:{pullRequestId:$_1_pullRequestId path:$_1_path})@include(if:$_1_viewed){clientMutationId}_1_unmarkFileAsViewed:unmarkFileAsViewed(input:{pullRequestId:$_1_pullRequestId path:$_1_path})@skip(if:$_1_viewed){clientMutationId}}",
+      "operationName": "SetFileViewed",
+      "variables": {
+        "_0_pullRequestId": "PR_7",
+        "_0_path": "src/a.ts",
+        "_0_viewed": true,
+        "_1_pullRequestId": "PR_7",
+        "_1_path": "src/b.ts",
+        "_1_viewed": false
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"_0_markFileAsViewed\":{\"pullRequest\":{\"id\":\"PR_7\"},\"clientMutationId\":null},\"_0_unmarkFileAsViewed\":{\"pullRequest\":{\"id\":\"PR_7\"},\"clientMutationId\":null},\"_1_markFileAsViewed\":{\"pullRequest\":{\"id\":\"PR_7\"},\"clientMutationId\":null},\"_1_unmarkFileAsViewed\":{\"pullRequest\":{\"id\":\"PR_7\"},\"clientMutationId\":null}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "mutation SetFileViewed($_0_pullRequestId:ID!$_0_path:String!$_0_viewed:Boolean!){_0_markFileAsViewed:markFileAsViewed(input:{pullRequestId:$_0_pullRequestId path:$_0_path})@include(if:$_0_viewed){clientMutationId}_0_unmarkFileAsViewed:unmarkFileAsViewed(input:{pullRequestId:$_0_pullRequestId path:$_0_path})@skip(if:$_0_viewed){clientMutationId}}",
+      "operationName": "SetFileViewed",
+      "variables": {
+        "_0_pullRequestId": "PR_7",
+        "_0_path": "src/a.ts",
+        "_0_viewed": true
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"_0_markFileAsViewed\":{\"pullRequest\":{\"id\":\"PR_7\"},\"clientMutationId\":null},\"_0_unmarkFileAsViewed\":{\"pullRequest\":{\"id\":\"PR_7\"},\"clientMutationId\":null}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestNodeId($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){pullRequest(number:$number){id}}}",
+      "operationName": "PullRequestNodeId",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 9
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"errors\":[{\"message\":\"Could not resolve to a PullRequest with the number of 9.\"}]}"
+    }
+  }
+]

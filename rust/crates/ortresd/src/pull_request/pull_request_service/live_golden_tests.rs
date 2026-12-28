@@ -14,7 +14,7 @@ const METHODS: [&str; 4] = [
     "stack",
 ];
 
-fn fixture(method: &str, file: &str) -> String {
+pub(super) fn fixture(method: &str, file: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/golden")
         .join(format!("pullRequests.{method}"))
@@ -44,12 +44,12 @@ fn request_of(request: &HttpRequest) -> Value {
 
 /// The recorded exchanges of the method being asked, and what ortresd asked meanwhile.
 #[derive(Default)]
-struct Replay {
-    recorded: Vec<Value>,
-    asked: Vec<Value>,
+pub(super) struct Replay {
+    pub(super) recorded: Vec<Value>,
+    pub(super) asked: Vec<Value>,
 }
 
-fn replaying(replay: Arc<Mutex<Replay>>) -> HttpClient {
+pub(super) fn replaying(replay: Arc<Mutex<Replay>>) -> HttpClient {
     Arc::new(move |request| {
         let asked = request_of(&request);
         let mut replay = lock(&replay);

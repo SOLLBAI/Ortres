@@ -1,0 +1,7 @@
+[
+  {
+    "name": "follows",
+    "method": "pullRequests.subscribeRefreshes",
+    "payload": {}
+  }
+]
