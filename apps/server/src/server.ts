@@ -184,6 +184,7 @@ import * as OrtresdPreviews from "./ortresd/OrtresdPreviews.ts";
 import * as OrtresdTerminals from "./ortresd/OrtresdTerminals.ts";
 import * as OrtresdThreadCleanup from "./ortresd/OrtresdThreadCleanup.ts";
 import * as OrtresdThreadCredentials from "./ortresd/OrtresdThreadCredentials.ts";
+import * as OrtresdThreadTitles from "./ortresd/OrtresdThreadTitles.ts";
 import * as OrtresdTriage from "./ortresd/OrtresdTriage.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ReviewService from "./review/ReviewService.ts";
@@ -665,7 +666,13 @@ const layerVcs = Layer.empty.pipe(
     Layer.mergeAll(OrtresdAcpManagement.layer, OrtresdAcpRegistry.layer, OrtresdInstallation.layer),
   ),
   // Empty until the `layerRegister` of each, next to the runtime, fills it.
-  Layer.provideMerge(Layer.mergeAll(OrtresdThreadCleanup.layer, OrtresdThreadCredentials.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      OrtresdThreadCleanup.layer,
+      OrtresdThreadCredentials.layer,
+      OrtresdThreadTitles.layer,
+    ),
+  ),
   // Empty until `OrtresdPortDiscovery.layerPortDiscovery` and `OrtresdPreviews.layerManager` fill it.
   Layer.provideMerge(Layer.mergeAll(OrtresdPortDiscovery.layer, OrtresdPreviews.layer)),
   // Filled by `OrtresdDevices.layerDevice`, which is built below this.
@@ -925,6 +932,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   OrtresdDispatch.layerRegister,
   // Gives ortresd the credentials of the threads it runs.
   OrtresdThreadCredentials.layerRegister,
+  // Gives ortresd the providers that write the titles of its threads.
+  OrtresdThreadTitles.layerRegister,
   // Gives ortresd what closes the terminals, tabs, devices and tasks of a deleted thread.
   OrtresdThreadCleanup.layerRegister.pipe(Layer.provide(ResourceCleanupService.layer)),
   // Gives ortresd the restore of a thread's missing worktree, for the terminals it opens.

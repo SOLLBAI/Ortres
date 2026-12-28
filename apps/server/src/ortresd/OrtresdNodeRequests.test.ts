@@ -38,6 +38,7 @@ import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
 import * as OrtresdThreadCleanup from "./OrtresdThreadCleanup.ts";
 import * as OrtresdThreadCredentials from "./OrtresdThreadCredentials.ts";
+import * as OrtresdThreadTitles from "./OrtresdThreadTitles.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -452,6 +453,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
               OrtresdStorageCleanup.layer,
               OrtresdThreadCleanup.layer,
               OrtresdThreadCredentials.layer,
+              OrtresdThreadTitles.layer,
             ),
             Layer.succeed(SourceControlBuiltInDrivers.SourceControlDrivers, []),
             Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({

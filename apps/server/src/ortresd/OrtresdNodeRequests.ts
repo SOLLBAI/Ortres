@@ -47,6 +47,7 @@ import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
 import * as OrtresdThreadCleanup from "./OrtresdThreadCleanup.ts";
 import * as OrtresdThreadCredentials from "./OrtresdThreadCredentials.ts";
+import * as OrtresdThreadTitles from "./OrtresdThreadTitles.ts";
 import * as OrtresdTriage from "./OrtresdTriage.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
@@ -73,6 +74,7 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "storageCleanupThreadRecords",
   // The model has its own limit, of many minutes.
   "reviewGuideWrite",
+  "orchestrationTitle",
   // A user is reading what the page asks for; it ends when its operation closes.
   "acpManagementUrlAuth",
   // The provider has changed by then, and a probe may first install the agent.
@@ -120,6 +122,7 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "inferenceSettings",
   // It would hold its slot while a model writes.
   "reviewGuideWrite",
+  "orchestrationTitle",
   // A link request waits for these, and they wait for no other request of ortresd's.
   "peerLinksEnabled",
   "peerLinkProbeFailure",
@@ -374,6 +377,7 @@ export const layer = Layer.effectDiscard(
     OrtresdOrchestration.makeHandlers,
     OrtresdThreadCleanup.makeHandlers,
     OrtresdThreadCredentials.makeHandlers,
+    OrtresdThreadTitles.makeHandlers,
     OrtresdTriage.makeHandlers,
     OrtresdPeerLinks.makeHandlers,
     OrtresdSourceControlDiscovery.makeHandlers,
