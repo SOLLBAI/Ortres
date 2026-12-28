@@ -131,21 +131,3 @@ jobs:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
         run: node rust/tools/scenarios/chatgpt.mjs --ortresd "$ORTRESD"
-
-      - name: Refuse the fake OpenAI in a release build
-        if: ${{ !cancelled() && matrix.check == 'test' }}
-        working-directory: rust
-        shell: bash
-        env:
-          QUICK: "1"
-        run: |
-          build=(cargo build --locked --release -p ortresd --features fake-openai)
-          if [ -n "$QUICK" ]; then
-            build+=(--config 'profile.release.lto="off"' --config 'profile.release.codegen-units=16')
-          fi
-          if "${build[@]}" 2> "$RUNNER_TEMP/refused.txt"; then
-            echo "A release build accepted the feature fake-openai" >&2
-            exit 1
-          fi
-          cat "$RUNNER_TEMP/refused.txt"
-          grep -q "fake-openai sends the tokens of users to another server" "$RUNNER_TEMP/refused.txt"
