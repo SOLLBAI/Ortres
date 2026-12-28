@@ -70,6 +70,18 @@ fn is_same_device(_: &Path, _: &Path) -> bool {
     true
 }
 
+/// The disk that holds `directory`, when its free bytes can be told.
+fn readable_disk<'a>(
+    mounts: &'a [Mount],
+    directory: &Path,
+    windows: bool,
+    is_same_device: impl Fn(&Path, &Path) -> bool,
+) -> Option<&'a Mount> {
+    disk_of(mounts, directory, windows)
+        // A disk that could not be asked reports a size of 0.
+        .filter(|disk| disk.total > 0 && is_same_device(directory, &disk.point))
+}
+
 /// The free bytes of the disk that holds `directory`.
 fn available_on(
     mounts: &[Mount],
@@ -77,13 +89,23 @@ fn available_on(
     windows: bool,
     is_same_device: impl Fn(&Path, &Path) -> bool,
 ) -> Option<u64> {
-    disk_of(mounts, directory, windows)
-        // A disk that could not be asked reports a size of 0.
-        .filter(|disk| disk.total > 0 && is_same_device(directory, &disk.point))
-        .map(|disk| disk.available)
+    readable_disk(mounts, directory, windows, is_same_device).map(|disk| disk.available)
+}
+
+/// The mount point and the free bytes of the disk that holds an existing directory.
+pub fn read_disk(directory: &Path) -> Option<(PathBuf, u64)> {
+    let (mounts, directory) = read_mounts(directory)?;
+    readable_disk(&mounts, &directory, cfg!(windows), is_same_device)
+        .map(|disk| (disk.point.clone(), disk.available))
 }
 
 fn read_free_bytes(directory: &Path) -> Option<u64> {
+    let (mounts, directory) = read_mounts(directory)?;
+    available_on(&mounts, &directory, cfg!(windows), is_same_device)
+}
+
+/// Every disk, and `directory` as their mount points are spelled.
+fn read_mounts(directory: &Path) -> Option<(Vec<Mount>, PathBuf)> {
     let directory = std::fs::canonicalize(directory).ok()?;
     let disks = Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage());
     let mounts: Vec<Mount> = disks
@@ -95,7 +117,7 @@ fn read_free_bytes(directory: &Path) -> Option<u64> {
             available: disk.available_space(),
         })
         .collect();
-    available_on(&mounts, &directory, cfg!(windows), is_same_device)
+    Some((mounts, directory))
 }
 
 /// The reader for this computer. A network drive can be slow, so it runs beside the runtime.

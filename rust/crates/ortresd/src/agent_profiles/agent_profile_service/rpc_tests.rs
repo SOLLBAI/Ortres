@@ -94,6 +94,74 @@ async fn answers_and_writes_like_node_in_the_recorded_sequence() {
 }
 
 #[tokio::test]
+async fn streams_the_profiles_like_node_in_the_recorded_sequence() {
+    let recorded = |file: &str| {
+        let folder = "../../fixtures/golden/agentProfiles.subscribe";
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(folder);
+        std::fs::read_to_string(folder.join(file)).unwrap()
+    };
+    let home = tempfile::tempdir().unwrap();
+    let directory = home.path().join("agent-profiles");
+    std::fs::create_dir_all(&directory).unwrap();
+    let write = |files: &Value| {
+        for (name, contents) in files.as_object().into_iter().flatten() {
+            let path = directory.join(name);
+            match contents.as_str() {
+                Some(contents) => std::fs::write(path, contents).unwrap(),
+                None => std::fs::remove_file(path).unwrap(),
+            }
+        }
+    };
+    let host = Arc::new(AgentProfilesHost::new(home.path(), None));
+    let cases: Vec<Value> = serde_json::from_str(&recorded("cases.json")).unwrap();
+    let node = recorded("node.ndjson");
+    assert_eq!((cases.len(), node.lines().count()), (5, 5));
+    for (case, node) in cases.iter().zip(node.lines()) {
+        let name = case["name"].as_str().unwrap();
+        let node: Value = serde_json::from_str(node).unwrap();
+        let expected = node["chunks"].as_array().unwrap();
+        write(&case["files"]);
+        if case["files"].is_object() {
+            host.service().await.unwrap().list().await.unwrap();
+        }
+        let visible = case["visible"].as_bool().unwrap_or(true);
+        let mut changes = subscribe(Arc::clone(&host), visible);
+        let mut seen = Vec::new();
+        while seen.len() < expected.len() {
+            let next = tokio::time::timeout(std::time::Duration::from_secs(20), changes.next());
+            for mut snapshot in next.await.expect(name).unwrap().unwrap() {
+                assert_eq!(
+                    snapshot["directory"],
+                    json!(directory.to_string_lossy()),
+                    "{name}"
+                );
+                snapshot["directory"] = json!("<directory>");
+                seen.push(snapshot);
+            }
+            if seen.len() == 1 {
+                write(&case["during"]);
+            }
+        }
+        assert_eq!(&seen, expected, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_subscription_needs_the_scope_that_reads() {
+    let home = tempfile::tempdir().unwrap();
+    let host = Arc::new(AgentProfilesHost::new(home.path(), None));
+    let scopes = Arc::new(vec!["providers:manage".to_owned()]);
+    let router = mount_subscription(Router::new(), &scopes, &host);
+    let mut session = ortres_protocol::Session::new(Arc::new(router), Vec::new());
+    session.handle_value(&json!({
+        "_tag": "Request", "id": "1", "tag": AGENT_PROFILES_SUBSCRIBE, "headers": [], "payload": {},
+    }));
+    let reply = session.next().await.encode();
+    let error = &reply["exit"]["cause"][0]["error"];
+    assert_eq!(error["requiredPermission"], "orchestration:read", "{reply}");
+}
+
+#[tokio::test]
 async fn hands_back_when_the_folder_cannot_be_read() {
     let home = tempfile::tempdir().unwrap();
     std::fs::write(home.path().join("agent-profiles"), "a file").unwrap();
@@ -192,7 +260,8 @@ fn leaves_inputs_the_contract_rejects_to_node() {
         (AGENT_PROFILES_DELETE, json!({ "id": "a" }), true),
         (AGENT_PROFILES_DELETE, json!({ "id": "con" }), false),
         (AGENT_PROFILES_DELETE, Value::Null, false),
-        ("agentProfiles.subscribe", json!({ "id": "a" }), false),
+        (AGENT_PROFILES_SUBSCRIBE, json!({ "id": "a" }), true),
+        (AGENT_PROFILES_SUBSCRIBE, json!([]), false),
     ] {
         assert_eq!(is_valid_input(tag, &payload), valid, "{tag} {payload}");
     }

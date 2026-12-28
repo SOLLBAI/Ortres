@@ -11,6 +11,7 @@ import * as ServerConfig from "../config.ts";
 import { stopOnLauncherLoss } from "../launcherWatch.ts";
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { SidecarConfig } from "../sidecar.ts";
 import * as AutomaticPort from "./automaticPort.ts";
 import { type CliServerFlags, resolveServerConfig, sharedServerCommandFlags } from "./config.ts";
 
@@ -29,17 +30,18 @@ const runServerCommand = Effect.fn("server.runServerCommand")(function* (
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
   const config = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
-  const run = Effect.raceFirst(
+  const repair = DatabaseMaintenance.runRequestedReclaim(config.dbPath).pipe(
+    Effect.provide(DatabaseMaintenance.layer),
+  );
+  const serve = Effect.raceFirst(
     runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
     awaitServiceLauncherStop().pipe(Effect.andThen(Effect.interrupt)),
-  ).pipe(
-    // Settings' Reclaim stops the server; repair once the database is closed, before the restart.
-    Effect.ensuring(
-      DatabaseMaintenance.runRequestedReclaim(config.dbPath).pipe(
-        Effect.provide(DatabaseMaintenance.layer),
-      ),
-    ),
   );
+  // Settings' Reclaim stops the server; repair once the database is closed, before the restart.
+  // ortresd still has it open then, and opens it only after this server starts listening.
+  const run = Option.isSome((yield* SidecarConfig).port)
+    ? Effect.andThen(repair, serve)
+    : serve.pipe(Effect.ensuring(repair));
   if (config.mode !== "desktop" || config.desktopBootstrapToken === undefined) return yield* run;
   return yield* stopOnLauncherLoss(run);
 });

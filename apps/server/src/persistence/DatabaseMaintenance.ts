@@ -326,7 +326,7 @@ export const reclaimFiles = (path: Path.Path, databasePath: string) => ({
   failure: path.join(path.dirname(databasePath), "reclaim-failed"),
 });
 
-/** Runs a repair that Settings requested. The server calls this on exit, once its database is closed. */
+/** Runs a repair that Settings requested. The server calls this while its database is closed. */
 export const runRequestedReclaim = Effect.fn("DatabaseMaintenance.runRequestedReclaim")(
   function* (databasePath: string) {
     const fs = yield* FileSystem.FileSystem;
@@ -334,7 +334,7 @@ export const runRequestedReclaim = Effect.fn("DatabaseMaintenance.runRequestedRe
     if (!(yield* fs.exists(files.request))) return;
     // One attempt per request, so a repair killed midway (it rolls back) cannot delay later exits.
     yield* fs.remove(files.request, { force: true });
-    yield* Effect.logInfo("Reclaiming database space before the restart. This can take minutes.");
+    yield* Effect.logInfo("Reclaiming database space. This can take minutes.");
     const maintenance = yield* DatabaseMaintenance;
     yield* maintenance.compact(databasePath).pipe(
       // Worker threads and agent processes can hold the file for a moment after the server stops.
