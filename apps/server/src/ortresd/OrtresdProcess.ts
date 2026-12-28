@@ -157,7 +157,10 @@ const findBinary = Effect.fn("OrtresdProcess.findBinary")(function* (): Effect.f
 
 const startBinary = Effect.fn("OrtresdProcess.startBinary")(function* (
   binary: Binary,
-  lockPath?: string,
+  options: {
+    readonly lockPath?: string;
+    readonly onWarning: (message: string) => Effect.Effect<void>;
+  },
 ) {
   // The launcher's context is this process's alone.
   const { [SERVICE_LAUNCHER_CONTEXT_ENV]: _, ...env } = yield* HostProcess.Environment;
@@ -166,9 +169,8 @@ const startBinary = Effect.fn("OrtresdProcess.startBinary")(function* (
     attachTimeout: ATTACH_TIMEOUT,
     shutdownGrace: ORTRESD_STOP_LIMIT,
     expectedVersion: binary.expectedVersion,
-    ...(lockPath === undefined ? {} : { lockPath }),
+    ...options,
     onStderrLine: (line) => Console.error(`[ortresd] ${line}`),
-    onWarning: (message) => Effect.logWarning(message),
   });
 });
 
@@ -187,7 +189,8 @@ export const startProblem = Effect.fn("OrtresdProcess.startProblem")(function* (
   const binary = yield* findBinary();
   if (binary === "not-included") return undefined;
   if (binary === "version-unknown") return binary;
-  return yield* startBinary(binary).pipe(
+  // Stdout is for the answer alone.
+  return yield* startBinary(binary, { onWarning: (message) => Console.error(message) }).pipe(
     Effect.as(undefined),
     Effect.catchTags({ OrtresdStartError: (error) => Effect.succeed(error.reason) }),
     Effect.scoped,
@@ -253,7 +256,8 @@ const awaitPreviousOrtresd = Effect.fn("OrtresdProcess.awaitPreviousOrtresd")(fu
     if ((yield* Clock.currentTimeMillis) >= waitUntil) {
       return yield* new OrtresdStillRunningError({ stateDir });
     }
-    yield* Effect.sleep("100 millis");
+    // On Windows, SQLite blocks this thread for some 30 ms to look at a locked file.
+    yield* Effect.sleep("250 millis");
   }
 });
 
@@ -314,9 +318,10 @@ export const run = Effect.fn("OrtresdProcess.run")(function* <A, E, R>(
   const started =
     binary === "version-unknown"
       ? binary
-      : yield* startBinary(binary, lockPath).pipe(
-          Effect.catchTags({ OrtresdStartError: (error) => Effect.succeed(error.reason) }),
-        );
+      : yield* startBinary(binary, {
+          lockPath,
+          onWarning: (message) => Effect.logWarning(message),
+        }).pipe(Effect.catchTags({ OrtresdStartError: (error) => Effect.succeed(error.reason) }));
   if (typeof started === "string") {
     if (started === "exit-locked") {
       return yield* new OrtresdStillRunningError({ stateDir: config.stateDir });

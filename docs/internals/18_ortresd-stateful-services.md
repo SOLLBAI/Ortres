@@ -40,6 +40,26 @@ methods to Rust while Node still runs the service creates two independent states
   `RelayClientLedger`; installing or resolving the relay client without the tunnel owner leaves
   the two disagreeing about which process is active.
 
+## Who starts ortresd
+
+The desktop app starts ortresd for the servers it runs. Anywhere else `t3` starts it as its own
+child ([OrtresdProcess.ts](../../apps/server/src/ortresd/OrtresdProcess.ts)), and only when
+`ORTRES_ORTRESD=1` asks for it. `t3` cannot be the child instead: it holds the service launcher's IPC
+channel, which an update needs. Rules that are easy to break:
+
+- One ortresd per database. `t3` starts none behind another parent, and its ortresd holds a lock
+  file beside the database until its process is gone. A new server waits for that lock with the
+  switch off too, since the last server may have had it on.
+- A server cannot go on without the ortresd it started with: services settle their owner once per
+  run. So `t3` exits after a crash instead of starting another one, and leaves the restart to the
+  service manager or the user. After a second crash within minutes, that version runs without
+  ortresd until another version or a start with the switch off clears the record.
+- The first start of an update never falls back to Node alone. It fails, so the launcher rolls back.
+- Behind ortresd the server's own listener is internal. Take addresses to publish from
+  `localListener`, never from `HttpServer`.
+
+## What has moved
+
 Terminals moved as a whole. ortresd owns every shell and history file, and Node's `TerminalManager`
 is a proxy over the internal channel
 ([OrtresdTerminals.ts](../../apps/server/src/ortresd/OrtresdTerminals.ts)). Node starts no shell:

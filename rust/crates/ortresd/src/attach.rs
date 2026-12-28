@@ -41,7 +41,8 @@ pub const EXIT_MTLS: i32 = 65;
 pub const EXIT_BIND: i32 = 66;
 pub const EXIT_LOCKED: i32 = 67;
 
-/// Git short SHA a release build may set at compile time; plain builds leave it unset.
+/// What a release build adds to tell its ortresd from others of the same crate version: the
+/// release and a hash of the sources. Plain builds leave it unset.
 const GIT_SHA_ENV: Option<&str> = option_env!("ORTRESD_GIT_SHA");
 
 /// This binary's version on the attach line: the crate version, plus

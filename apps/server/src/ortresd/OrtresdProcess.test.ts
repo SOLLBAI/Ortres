@@ -211,6 +211,10 @@ const crash = Effect.fn(function* (harness: Effect.Success<ReturnType<typeof mak
   return Option.getOrThrow(error) as OrtresdProcess.OrtresdLostError;
 });
 
+/** Lets the time pass in steps, so a wait that sleeps again and again never misses one. */
+const joinWithTime = <A, E>(fiber: Fiber.Fiber<A, E>) =>
+  Fiber.join(fiber).pipe(Effect.raceFirst(Effect.forever(TestClock.adjust("250 millis"))));
+
 /** Holds a lock as another process would, until closed. */
 const holdLock = (file: string) => {
   const db = new NodeSqlite.DatabaseSync(file);
@@ -465,15 +469,13 @@ describe("OrtresdProcess.run", () => {
           assert.isFalse(served);
           assert.strictEqual(harness.started.length, starts);
           last.close();
-          yield* TestClock.adjust("1 second");
-          yield* Fiber.join(patient);
+          yield* joinWithTime(patient);
           assert.isTrue(served);
 
           served = false;
           const stuck = holdLock(lockPath);
           const refused = yield* harness.run(serve).pipe(Effect.flip, Effect.forkChild);
-          yield* TestClock.adjust("16 seconds");
-          assert.strictEqual((yield* Fiber.join(refused))._tag, "OrtresdStillRunningError");
+          assert.strictEqual((yield* joinWithTime(refused))._tag, "OrtresdStillRunningError");
           assert.isFalse(served);
           stuck.close();
         }
