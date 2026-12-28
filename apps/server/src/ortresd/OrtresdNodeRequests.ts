@@ -21,6 +21,7 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { VcsAutomaticFetchInterval } from "../vcs/VcsAutomaticFetchInterval.ts";
 import { VcsAutoPullPolicy } from "../vcs/VcsStatusBroadcaster.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
+import * as OrtresdAcpManagement from "./OrtresdAcpManagement.ts";
 import * as OrtresdAcpRegistry from "./OrtresdAcpRegistry.ts";
 import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
@@ -58,6 +59,10 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "terminalRestoreWorktree",
   "orchestrationDispatch",
   "storageCleanupThreadRecords",
+  // A user is reading what the page asks for; it ends when its operation closes.
+  "acpManagementUrlAuth",
+  // The provider has changed by then, and a probe may first install the agent.
+  "acpManagementConfigured",
 ]);
 /**
  * Answered beside the slots. Requests that wait for a lock may fill all of them, and the holder
@@ -70,6 +75,12 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "acpRegistryUninstallLeaseRelease",
   "acpRegistryPrepareLeaseRenew",
   "acpRegistryPrepareLeaseRelease",
+  // It only waits for the session mutation permit, whose holder still asks for slots.
+  "acpManagementDeleteLease",
+  "acpManagementDeleteLeaseRenew",
+  "acpManagementDeleteLeaseRelease",
+  "acpManagementClose",
+  "acpManagementUrlAuth",
   "providerInstallHoldRenew",
   "providerInstallHoldRelease",
   // They wait for nothing, and a user is waiting for them to stop a server.
@@ -310,6 +321,7 @@ export const layer = Layer.effectDiscard(
     OrtresdUsagePlan.makeHandlers,
     OrtresdWorkflowCheck.makeHandlers,
     OrtresdAcpRegistry.makeHandlers,
+    OrtresdAcpManagement.makeHandlers,
     OrtresdInstallation.makeHandlers,
     OrtresdGitHubAppTokens.makeHandlers,
     OrtresdProjectClones.makeHandlers,

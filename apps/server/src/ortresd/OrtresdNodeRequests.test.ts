@@ -24,6 +24,7 @@ import { VcsAutomaticFetchInterval } from "../vcs/VcsAutomaticFetchInterval.ts";
 import { VcsAutoPullPolicy } from "../vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
+import * as OrtresdAcpManagement from "./OrtresdAcpManagement.ts";
 import * as OrtresdAcpRegistry from "./OrtresdAcpRegistry.ts";
 import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
@@ -426,6 +427,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             ServerConfig.layerTest("/work/repo", { prefix: "ortres-node-requests-" }).pipe(
               Layer.provideMerge(NodeServices.layer),
             ),
+            OrtresdAcpManagement.layer,
             OrtresdAcpRegistry.layer,
             OrtresdInstallation.layer,
             OrtresdCheckoutGuard.layer,

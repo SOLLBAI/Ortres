@@ -164,6 +164,7 @@ import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
+import * as OrtresdAcpManagement from "./ortresd/OrtresdAcpManagement.ts";
 import * as OrtresdAcpRegistry from "./ortresd/OrtresdAcpRegistry.ts";
 import * as OrtresdAcpSessions from "./ortresd/OrtresdAcpSessions.ts";
 import * as OrtresdBackgroundPolicy from "./ortresd/OrtresdBackgroundPolicy.ts";
@@ -641,7 +642,9 @@ const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(OrtresdWorkflowCheck.layer),
   // Empty until the `layerRegister` of each, next to the runtime, fills it. Merged, because `pipe`
   // loses the types past 20 steps.
-  Layer.provideMerge(Layer.mergeAll(OrtresdAcpRegistry.layer, OrtresdInstallation.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(OrtresdAcpManagement.layer, OrtresdAcpRegistry.layer, OrtresdInstallation.layer),
+  ),
   // Empty until `OrtresdLocalEngines.layerRegister`, next to the runtime, fills it.
   Layer.provideMerge(OrtresdLocalEngines.layer),
   // Empty until `OrtresdPortDiscovery.layerPortDiscovery` fills it.
@@ -895,6 +898,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   OrtresdWorkflowCheck.layerRegister,
   // Gives ortresd the ACP catalog that ws.ts and the drivers share.
   OrtresdAcpRegistry.layerRegister,
+  // Gives ortresd the provider instances behind its ACP session and provider management.
+  OrtresdAcpManagement.layerRegister,
   // Gives ortresd the project work around its clones and publishes.
   OrtresdProjectClones.layerRegister,
   // Gives ortresd the commands it has this server dispatch.

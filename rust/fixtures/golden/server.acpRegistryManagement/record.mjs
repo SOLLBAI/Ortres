@@ -54,7 +54,10 @@ const origin = `http://127.0.0.1:${port}`;
 
 async function connect() {
   for (let attempt = 0; ; attempt++) {
-    const up = await fetch(origin).then(() => true, () => false);
+    const up = await fetch(origin).then(
+      () => true,
+      () => false,
+    );
     if (up) break;
     if (attempt > 240) throw new Error("the server did not start");
     await sleep(500);
@@ -107,7 +110,8 @@ try {
       await sleep(1000);
     }
   };
-  for (const instanceId of ["full", "auth", "broken", "exits", "forgetful"]) await probed(instanceId);
+  for (const instanceId of ["full", "auth", "broken", "exits", "forgetful"])
+    await probed(instanceId);
   const redact = (text) =>
     [
       [projectId, "<project>"],
@@ -123,10 +127,9 @@ try {
     lines.push(redact(JSON.stringify({ name, method, payload: sent, exit })));
   }
   NodeFS.writeFileSync(NodePath.join(here, "node.ndjson"), `${lines.join("\n")}\n`);
-  const database = new NodeSqlite.DatabaseSync(
-    NodePath.join(base, "userdata", "statev2.sqlite"),
-    { readOnly: true },
-  );
+  const database = new NodeSqlite.DatabaseSync(NodePath.join(base, "userdata", "statev2.sqlite"), {
+    readOnly: true,
+  });
   const literal = (value) =>
     typeof value === "string" ? `'${value.replaceAll("'", "''")}'` : String(value);
   const rows = [
