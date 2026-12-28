@@ -64,7 +64,7 @@ it("keeps the add-member controls inside the Members section, after the list and
 
   const addExisting = page.getByRole("button", { name: "Add existing agents" }).element();
   const addHarness = page.getByRole("button", { name: "Add a new agent" }).element();
-  const managerNote = page.getByText(/The manager is required:/).element();
+  const managerNote = page.getByText(/The manager gets your messages and hands the work/).element();
 
   // The controls live inside Members, right after the list and before the manager helper text.
   expect(membersSection!.contains(addExisting)).toBe(true);
@@ -138,7 +138,8 @@ it("shows the harness and model chosen in an existing member's settings", async 
   await userEvent.click(page.getByRole("checkbox", { name: /Alice/ }));
   await expect.element(page.getByText("GPT-5").first()).toBeVisible();
   await userEvent.click(page.getByRole("button", { name: "Edit Alice" }));
-  await userEvent.click(page.getByRole("combobox", { name: "Harness" }));
+  await userEvent.click(page.getByText("Model and access", { exact: true }));
+  await userEvent.click(page.getByRole("combobox", { name: "Provider" }));
   await userEvent.click(page.getByRole("option", { name: "Kilo Code" }));
   await userEvent.click(page.getByRole("button", { name: "Save member" }));
 
@@ -171,7 +172,7 @@ it("keeps advanced manager settings collapsed with a one-line summary", async ()
   await using _screen = await renderForm([]);
 
   await expect.element(page.getByText("Advanced settings")).toBeVisible();
-  await expect.element(page.getByText(/asks when unsure/)).toBeVisible();
+  await expect.element(page.getByText(/The recommended settings work/)).toBeVisible();
   await expect.element(page.getByText("Decisions")).not.toBeInTheDocument();
   await expect.element(page.getByText("What the manager always does")).not.toBeInTheDocument();
 
@@ -203,6 +204,7 @@ it("edits a member's role, description and instructions before creating the team
   await userEvent.click(page.getByRole("checkbox", { name: /Alice/ }));
   await userEvent.click(page.getByRole("button", { name: "Edit Alice" }));
 
+  await userEvent.click(page.getByText("Behaviour", { exact: true }));
   await userEvent.fill(
     page.getByPlaceholder("e.g. Backend developer, Code reviewer, Content writer"),
     "Architect",
@@ -323,4 +325,54 @@ it("refuses a name a deleted team still holds in its undo window", async () => {
         .first(),
     )
     .not.toBeInTheDocument();
+});
+
+it("fills the form from a template, keeps the user's own members, and can go back to empty", async () => {
+  await page.viewport(720, 1100);
+  const alice = createAgent({ name: "Alice" });
+  const onCreate = vi.fn();
+  await using _screen = await render(
+    <Dialog open>
+      <DialogPopup>
+        <CreateTeamForm
+          agents={[alice]}
+          providerOptions={providerOptions}
+          marketplaceItems={[]}
+          parentId={null}
+          initialName=""
+          initialDescription=""
+          initialColor="#6366f1"
+          initialRoles={[]}
+          onCancel={() => {}}
+          onCreate={onCreate}
+        />
+      </DialogPopup>
+    </Dialog>,
+  );
+
+  await userEvent.click(page.getByRole("checkbox", { name: /Alice/ }));
+  await userEvent.click(page.getByRole("button", { name: "Build team" }));
+  await userEvent.click(page.getByRole("button", { name: "Review team" }));
+  await expect.element(page.getByText("Tester", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Builder", { exact: true })).not.toBeInTheDocument();
+
+  await userEvent.click(page.getByRole("button", { name: "Create team" }));
+  const team = onCreate.mock.calls[0]?.[0] as {
+    group: { name: string };
+    agents: ReadonlyArray<{ name: string; role: string; providerInstanceId: string }>;
+  };
+  expect(team.group.name).toBe("Review team");
+  expect(team.agents.map((agent) => [agent.name, agent.role])).toEqual([
+    ["Coordinator", "Manager"],
+    ["Reviewer", "Checks the work"],
+    ["Tester", "Tries it out"],
+    ["Alice", expect.any(String)],
+  ]);
+  expect(team.agents.slice(0, 3).every((agent) => agent.providerInstanceId === "codex-local")).toBe(
+    true,
+  );
+
+  await userEvent.click(page.getByRole("button", { name: "Empty team" }));
+  await expect.element(page.getByText("Tester", { exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Remove Alice" })).toBeVisible();
 });
