@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::errors::{Cause, text_cause};
 use super::event_subscribers::AfterDrain;
-use super::live_sessions::{LiveSessionEntry, SessionRuntime};
+use super::live_sessions::{LiveSessionEntry, SessionRuntime, lock};
 use super::manager::Manager;
 use super::release_records::ReleaseRecords;
 use super::released_work::ReleasedProviderThread;
@@ -169,7 +169,7 @@ impl Manager {
     /// `closeScopeWithin`: closing can wedge on a misbehaving adapter, for example on a provider
     /// process that never yields its message stream. It then goes on without the caller.
     pub(super) async fn close_scope_within(
-        &self,
+        self: &Arc<Self>,
         runtime: &Arc<SessionRuntime>,
         reason: &'static str,
     ) -> Result<(), Cause> {
@@ -188,8 +188,12 @@ impl Manager {
             timeout_ms = RELEASE_SCOPE_CLOSE_TIMEOUT_MS,
             "orchestration-v2.provider-session-scope-close-timeout"
         );
+        lock(&self.closing_late).insert(provider_session_id.clone());
+        let manager = Arc::clone(self);
         tokio::spawn(async move {
-            match closing.await {
+            let closed = closing.await;
+            lock(&manager.closing_late).remove(&provider_session_id);
+            match closed {
                 Ok(()) => tracing::info!(
                     provider_session_id,
                     reason,

@@ -84,8 +84,11 @@ use crate::thread_title_regeneration_service::{
 use crate::thread_viewers::{self, ThreadViewers};
 
 mod adapters;
+mod lifecycle;
 #[cfg(test)]
 mod tests;
+
+pub use lifecycle::{RunningWorkers, StartError};
 
 /// What sits directly on the database. One value of this owns the orchestration tables: every
 /// write goes through its `sql`.

@@ -10,8 +10,9 @@
 //!
 //! `release_entry` takes only 4 and 5, so it may run while its caller holds 1, 2 or 3.
 
-use std::sync::Arc;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::future::{BoxFuture, join_all};
@@ -27,7 +28,7 @@ use tokio::sync::watch;
 use super::admission::Admission;
 use super::errors::text_cause;
 use super::fibers::{FiberScope, OwnedWork};
-use super::live_sessions::Sessions;
+use super::live_sessions::{Sessions, lock};
 use super::mcp_credentials::McpCredentials;
 use super::prompt_suggestions::PromptSuggestions;
 use super::release_entry::ReleaseEntryInput;
@@ -66,6 +67,8 @@ pub(super) struct Manager {
     pub(super) release_record_retries: FiberScope,
     /// Opens, attaches, native loads and releases: work that cleans up after itself.
     pub(super) owned: OwnedWork,
+    /// The released sessions whose agent did not end in time and may still run.
+    pub(super) closing_late: Mutex<HashSet<String>>,
 }
 
 impl Manager {
@@ -235,6 +238,7 @@ pub fn layer_with_options(
         fibers: FiberScope::new(),
         release_record_retries: FiberScope::new(),
         owned: OwnedWork::new(),
+        closing_late: Mutex::default(),
     });
     manager.start_host_memory_sampler();
     ProviderSessionManagerV2 { manager }
@@ -246,6 +250,12 @@ impl ProviderSessionManagerV2 {
     /// recovery.
     pub fn on_shutdown_signal(&self) {
         (self.manager.shutdown_signal_received).store(true, Ordering::SeqCst);
+    }
+
+    /// Whether a released session's agent did not end in time and may still run. A release answers
+    /// success then, as in Node, so a caller that needs the agent gone asks this.
+    pub fn is_closing_late(&self, provider_session_id: &str) -> bool {
+        lock(&self.manager.closing_late).contains(provider_session_id)
     }
 
     /// `Scope.close` of the layer.

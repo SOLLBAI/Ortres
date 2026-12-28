@@ -1,11 +1,13 @@
 //! The error classes of `Orchestrator.ts`.
 
 use ortres_provider::provider_adapter_input::{ProviderInteractionMode, RuntimeMode};
+use serde_json::{Value, json};
 
 use crate::event_sink::write_effect::WriteCause;
 use crate::runtime_policy::{
     RuntimePolicyV2Error, ceiling_message, is_runtime_policy_above_ceiling_error,
 };
+use crate::thread_management_service::errors::encoded;
 
 /// The `refused` literal of `OrchestratorRuntimeModeAboveCeilingError`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +99,94 @@ impl OrchestratorError {
             Self::ProviderSelectionBusy { .. } => "OrchestratorProviderSelectionBusyError",
             Self::RuntimeModeAboveCeiling { .. } => "OrchestratorRuntimeModeAboveCeilingError",
         }
+    }
+
+    /// As `OrchestratorV2Error` encodes it.
+    pub fn to_value(&self) -> Value {
+        let mut fields = match self {
+            Self::Dispatch {
+                command_id,
+                command_type,
+                ..
+            }
+            | Self::CommandRejected {
+                command_id,
+                command_type,
+                ..
+            } => json!({ "commandId": command_id, "commandType": command_type }),
+            Self::ThreadAlreadyExists {
+                command_id,
+                thread_id,
+            }
+            | Self::SubagentThreadReadOnly {
+                command_id,
+                thread_id,
+            }
+            | Self::ProviderSelectionBusy {
+                command_id,
+                thread_id,
+            } => json!({ "commandId": command_id, "threadId": thread_id }),
+            Self::Projection { thread_id, .. } => json!({ "threadId": thread_id }),
+            Self::DomainEventStream { .. } => json!({}),
+            Self::ProviderAdapter {
+                command_id,
+                provider_instance_id,
+                ..
+            } => json!({ "commandId": command_id, "providerInstanceId": provider_instance_id }),
+            Self::CommandPreviouslyRejected {
+                command_id,
+                command_type,
+                detail,
+            } => json!({
+                "commandId": command_id,
+                "commandType": command_type,
+                "detail": detail,
+            }),
+            Self::CommandIdConflict {
+                command_id,
+                command_type,
+                receipt_thread_id,
+                command_thread_id,
+            } => json!({
+                "commandId": command_id,
+                "commandType": command_type,
+                "receiptThreadId": receipt_thread_id,
+                "commandThreadId": command_thread_id,
+            }),
+            Self::ThreadAboveModeLimit {
+                command_id,
+                thread_id,
+                mode,
+                runtime_mode,
+                interaction_mode,
+            } => json!({
+                "commandId": command_id,
+                "threadId": thread_id,
+                "mode": mode,
+                "runtimeMode": runtime_mode,
+                "interactionMode": interaction_mode,
+            }),
+            Self::RuntimeModeAboveCeiling {
+                command_id,
+                thread_id,
+                refused,
+                runtime_mode,
+                max_runtime_mode,
+                organization,
+            } => json!({
+                "commandId": command_id,
+                "threadId": thread_id,
+                "refused": match refused {
+                    CeilingRefusal::Mode => "mode",
+                    CeilingRefusal::Turn => "turn",
+                },
+                "runtimeMode": runtime_mode,
+                "maxRuntimeMode": max_runtime_mode,
+                "organization": organization,
+            }),
+        };
+        fields["_tag"] = json!(self.tag());
+        encoded(fields, self.cause())
     }
 
     pub fn cause(&self) -> Option<&WriteCause> {

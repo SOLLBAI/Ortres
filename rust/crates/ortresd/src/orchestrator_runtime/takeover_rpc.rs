@@ -12,32 +12,38 @@ use ortres_protocol::{Failure, Router};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
+use super::run;
 use super::takeover::{Ownership, Prepared, prepare};
 use crate::owned_tables::now_millis;
 
 const TAKE_OVER: &str = "internal.orchestration.takeOver";
 const BEGIN: &str = "internal.orchestration.begin";
+const STOP: &str = "internal.orchestration.stop";
+const INSTANCES: &str = "internal.orchestration.instances";
+const ACCEPT_URL_AUTHENTICATION: &str = "internal.orchestration.acceptUrlAuthentication";
 
 /// What runs the threads needs the ownership for as long as it can write.
-#[allow(dead_code)]
 pub struct Granted {
     pub ownership: Ownership,
     pub database: WritableDatabase,
     pub database_path: PathBuf,
+    pub migration_head: i64,
+    /// What `begin` says of Node's server.
+    pub server: Value,
 }
 
-/// Starts the orchestrator. An error ends Node, since something may have been written.
+/// Starts the orchestrator. After an error nobody runs the threads, since
+/// something may have been written.
 pub type RunThreads = Arc<dyn Fn(Granted) -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
 
-/// `None` until every host port of the orchestrator exists: ortresd then refuses before it takes
-/// the lock or copies anything.
-static TAKEOVER: LazyLock<Arc<Takeover>> = LazyLock::new(|| Arc::new(Takeover::new(None)));
+static TAKEOVER: LazyLock<Arc<Takeover>> =
+    LazyLock::new(|| Arc::new(Takeover::new(Some(run::run_threads()))));
 
 enum State {
     Undecided,
     /// Node runs the threads, and may have started to: this holds until both processes restart.
     Node(String),
-    Prepared(Box<Prepared>, PathBuf),
+    Prepared(Box<Prepared>, PathBuf, i64),
     Ortresd,
 }
 
@@ -74,7 +80,7 @@ impl Takeover {
         }
         match &*state {
             State::Node(reason) => Ok(json!({ "owner": "node", "reason": reason })),
-            State::Prepared(prepared, _) => Ok(json!({
+            State::Prepared(prepared, ..) => Ok(json!({
                 "owner": "ortresd",
                 "backup": prepared.backup().to_string_lossy(),
             })),
@@ -92,7 +98,7 @@ impl Takeover {
             .await
             .map_err(|error| defect(error.to_string()))?;
         Ok(match prepared {
-            Ok(prepared) => State::Prepared(Box::new(prepared), database_path),
+            Ok(prepared) => State::Prepared(Box::new(prepared), database_path, head),
             Err(refusal) => {
                 tracing::warn!(%refusal, "ortresd leaves the threads to Node");
                 State::Node(refusal.to_string())
@@ -100,14 +106,15 @@ impl Takeover {
         })
     }
 
-    async fn begin(&self) -> Result<Value, Failure> {
+    async fn begin(&self, server: Value) -> Result<Value, Failure> {
         let mut state = self.state.lock().await;
         let Some(run) = &self.run else {
             return Err(defect("ortresd does not run the threads"));
         };
         // Settled before the first write, so that no failure or lost caller can lead to a second.
-        let (prepared, database_path) = match std::mem::replace(&mut *state, State::Ortresd) {
-            State::Prepared(prepared, database_path) => (prepared, database_path),
+        let previous = std::mem::replace(&mut *state, State::Ortresd);
+        let (prepared, database_path, migration_head) = match previous {
+            State::Prepared(prepared, path, head) => (prepared, path, head),
             other => {
                 *state = other;
                 return Err(defect(
@@ -120,6 +127,8 @@ impl Takeover {
             ownership,
             database,
             database_path,
+            migration_head,
+            server,
         });
         // Its own task: a start that was given up halfway could leave agents running.
         tokio::spawn(started)
@@ -141,9 +150,33 @@ fn routes_of(router: Router, takeover: &Arc<Takeover>) -> Router {
             let takeover = Arc::clone(&asked);
             async move { takeover.take_over(&payload).await }.boxed()
         })
-        .unary(BEGIN, move |_, _| {
+        .unary(BEGIN, move |payload, _| {
             let takeover = Arc::clone(&confirmed);
-            async move { takeover.begin().await }.boxed()
+            async move { takeover.begin(payload).await }.boxed()
+        })
+        .unary(STOP, |_, _| {
+            async {
+                run::stop().await;
+                Ok(Value::Null)
+            }
+            .boxed()
+        })
+        .unary(INSTANCES, |payload, _| {
+            let received = run::INSTANCES.receive(payload);
+            std::future::ready(
+                received
+                    .map(|()| Value::Null)
+                    .ok_or_else(|| invalid(INSTANCES)),
+            )
+            .boxed()
+        })
+        .unary(ACCEPT_URL_AUTHENTICATION, |payload, _| {
+            async move {
+                let threads = run::running().map_err(defect)?;
+                let accepted = threads.agents.accept_url_authentication(&payload).await;
+                Ok(json!(accepted))
+            }
+            .boxed()
         })
 }
 
