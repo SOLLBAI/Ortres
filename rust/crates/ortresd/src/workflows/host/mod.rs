@@ -517,7 +517,9 @@ mod tests {
         let target = tempfile::tempdir().unwrap();
         let node = fake_node(|tag, _payload| match tag {
             "workflowBuild" => Some(json!({})),
-            "workflowLoad" => Some(json!({ "definitions": [] })),
+            "workflowLoad" => Some(
+                json!({ "definitions": [{ "id": "def-1", "name": "greet", "version": 1, "resumeAfterMs": [], "triggers": [], "asks": {}, "hasOnEnd": false }] }),
+            ),
             "workflowCall" => Some(json!({ "value": null })),
             "workflowClose" => Some(json!({})),
             _ => None,
@@ -553,16 +555,6 @@ mod tests {
         let definitions = call(&router, "definitions", json!({})).await;
         success(&definitions);
 
-        let called = call(
-            &router,
-            "call",
-            json!({
-                "method": "answer",
-                "args": { "runId": "run-1", "name": "approve", "value": { "choice": "Yes" } },
-            }),
-        )
-        .await;
-        assert_eq!(success(&called), &json!({ "value": null }));
         let saved = call(
             &router,
             "saveDefinition",
@@ -574,6 +566,16 @@ mod tests {
         .await;
         success(&saved);
         assert!(target.path().join("greet.ts").exists());
+        let called = call(
+            &router,
+            "call",
+            json!({
+                "method": "answer",
+                "args": { "runId": "run-1", "name": "approve", "value": { "choice": "Yes" } },
+            }),
+        )
+        .await;
+        assert_eq!(success(&called), &json!({ "value": null }));
         let removed = call(&router, "deleteDefinition", json!({ "name": "greet.ts" })).await;
         success(&removed);
         assert!(!target.path().join("greet.ts").exists());
