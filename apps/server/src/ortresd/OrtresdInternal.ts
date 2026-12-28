@@ -457,6 +457,14 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     payload: ThreadCreatePlanInput,
     success: OrchestrationV2DomainEventJson,
   }),
+  // Answered before this server builds an orchestrator (OrtresdOrchestration.ts).
+  Rpc.make("internal.orchestration.takeOver", {
+    payload: { databasePath: Schema.String, migrationHead: Schema.Int },
+    success: Schema.Union([
+      Schema.Struct({ owner: Schema.Literal("node"), reason: Schema.String }),
+      Schema.Struct({ owner: Schema.Literal("ortresd"), backup: Schema.String }),
+    ]),
+  }),
   Rpc.make("internal.orchestration.scheduleEffectWork", {
     success: Schema.Struct({ id: Schema.Int }),
     stream: true,

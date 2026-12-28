@@ -171,6 +171,7 @@ import * as OrtresdDispatch from "./ortresd/OrtresdDispatch.ts";
 import * as OrtresdInstallation from "./ortresd/OrtresdInstallation.ts";
 import * as OrtresdLocalEngines from "./ortresd/OrtresdLocalEngines.ts";
 import * as OrtresdInstallOwner from "./ortresd/OrtresdInstallOwner.ts";
+import * as OrtresdOrchestration from "./ortresd/OrtresdOrchestration.ts";
 import * as OrtresdPortDiscovery from "./ortresd/OrtresdPortDiscovery.ts";
 import * as OrtresdPeerLinks from "./ortresd/OrtresdPeerLinks.ts";
 import * as OrtresdProjectClones from "./ortresd/OrtresdProjectClones.ts";
@@ -511,7 +512,10 @@ const layerPlatformServices = DocumentText.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerSpawner)),
 );
 
-const layerPersistence = Layer.empty.pipe(Layer.provideMerge(SqlitePersistence.layerConfig));
+// Settles who owns the threads after the migrations and before anything else can use the database.
+const layerPersistence = OrtresdOrchestration.layerOwner.pipe(
+  Layer.provideMerge(SqlitePersistence.layerConfig),
+);
 
 const layerVcsDriverRegistry = VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer));
 
