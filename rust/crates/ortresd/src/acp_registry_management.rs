@@ -71,7 +71,8 @@ const CLOSE: &str = "acpManagementClose";
 const URL_AUTH: &str = "acpManagementUrlAuth";
 const CLOSE_SESSIONS: &str = "acpManagementCloseSessions";
 const CONFIGURED: &str = "acpManagementConfigured";
-const DELETE_TAGS: LeaseTags = LeaseTags {
+/// Holds Node's session mutation permit, for a deletion here or an import.
+pub(crate) const DELETE_TAGS: LeaseTags = LeaseTags {
     acquire: "acpManagementDeleteLease",
     renew: "acpManagementDeleteLeaseRenew",
     release: "acpManagementDeleteLeaseRelease",
@@ -91,7 +92,7 @@ pub fn handles(tag: &str) -> bool {
 }
 
 /// A trimmed, non-empty string of at most `max` UTF-16 code units, which Node decodes to itself.
-fn trimmed(value: Option<&Value>, max: usize) -> Option<String> {
+pub(crate) fn trimmed(value: Option<&Value>, max: usize) -> Option<String> {
     let text = value?.as_str()?;
     (!text.is_empty() && js_trim(text) == text && utf16_len(text) <= max).then(|| text.to_owned())
 }
@@ -147,7 +148,7 @@ fn read_provider(payload: &Value) -> Option<SetProviderRequest> {
     })
 }
 
-fn read_session_id(payload: &Value) -> Option<String> {
+pub(crate) fn read_session_id(payload: &Value) -> Option<String> {
     trimmed(payload.get("sessionId"), 1_024)
 }
 
@@ -210,7 +211,7 @@ fn configuration_refusal(message: impl Into<String>) -> Failure {
     refusal("provider_configuration_failed", message)
 }
 
-fn failure(error: &AcpRegistryOperationError) -> Failure {
+pub(crate) fn failure(error: &AcpRegistryOperationError) -> Failure {
     serde_json::to_value(error).map_or_else(|_| hand_back_because(HandBack::Other), Failure::Fail)
 }
 
@@ -644,7 +645,7 @@ impl AcpManagement {
 }
 
 /// Runs a change to its end, also when its caller leaves.
-async fn to_its_end(
+pub(crate) async fn to_its_end(
     change: impl Future<Output = Result<Value, Failure>> + Send + 'static,
 ) -> Result<Value, Failure> {
     // A panic may have come after the change, so it is not handed back.

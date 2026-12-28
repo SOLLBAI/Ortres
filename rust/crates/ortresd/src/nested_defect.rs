@@ -6,7 +6,7 @@ use std::io::{Error, ErrorKind};
 use ortres_forge::vcs_process;
 use ortres_protocol::message::error_defect;
 use ortres_store::errors::sqlite_error_cause;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub fn caused_by(name: &str, message: &str, cause: Value) -> Value {
     let mut encoded = error_defect(name, message);
@@ -33,10 +33,29 @@ pub fn defect(error: &Value) -> Value {
         return sql_failure(cause);
     }
     let message = message(name, error);
+    if let Some(answered) = agent_answer(error) {
+        return caused_by(name, &message, answered);
+    }
     match cause {
         Some(cause) => caused_by(name, &message, defect(cause)),
         None => error_defect(name, &message),
     }
+}
+
+/// The JSON-RPC error behind an `AcpRequestError`, which keeps its text as the cause. It is no
+/// `Error`, so Node sends it as it came.
+fn agent_answer(error: &Value) -> Option<Value> {
+    let answered = error["_tag"] == "AcpRequestError"
+        && error["operation"] == "receive-response"
+        && error["message"].is_string()
+        && error["cause"] == error["message"];
+    answered.then(|| {
+        let mut answer = json!({ "code": error["code"], "message": error["message"] });
+        if let Some(data) = error.get("data") {
+            answer["data"] = data.clone();
+        }
+        answer
+    })
 }
 
 fn message(name: &str, error: &Value) -> String {

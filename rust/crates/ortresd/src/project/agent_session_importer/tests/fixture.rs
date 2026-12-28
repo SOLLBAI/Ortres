@@ -22,7 +22,7 @@ use super::super::inputs::{
 };
 use super::super::{
     AgentSessionImportError, AgentSessionImportInput, AgentSessionImportResult,
-    AgentSessionImporter,
+    AgentSessionImporter, NativeHistoryImporter,
 };
 use super::fakes::{FakeScanner, Gate, NoAdapters, Projects, Sink, Threads};
 use crate::project::project_service::ServerSettingsService;
@@ -314,6 +314,7 @@ impl Parts {
 
 pub struct Import {
     pub importer: Arc<AgentSessionImporter>,
+    pub history: Arc<NativeHistoryImporter>,
     published: Arc<Mutex<Vec<Value>>>,
 }
 
@@ -321,24 +322,31 @@ impl Import {
     pub fn new(fixture: &Fixture, parts: Parts) -> Self {
         let published = Arc::new(Mutex::new(Vec::new()));
         let millis = iso_millis(TIMESTAMP).unwrap();
-        let importer = AgentSessionImporter {
-            scanner: parts.scanner,
-            threads: Arc::new(Threads(fixture.deps.sql.clone())),
-            projects: Arc::new(Projects(parts.project_root)),
-            event_sink: Arc::new(Sink {
-                sink: Arc::clone(&fixture.sink),
-                gate: parts.gate,
-                published: Arc::clone(&published),
-            }),
-            sql: fixture.deps.sql.clone(),
+        let threads = Arc::new(Threads(fixture.deps.sql.clone()));
+        let event_sink = Arc::new(Sink {
+            sink: Arc::clone(&fixture.sink),
+            gate: parts.gate,
+            published: Arc::clone(&published),
+        });
+        let history = NativeHistoryImporter {
+            threads: threads.clone(),
+            event_sink: event_sink.clone(),
             registry: parts.registry,
             thread_commands: parts.thread_commands,
+            now: Arc::new(move || millis),
+        };
+        let importer = AgentSessionImporter {
+            scanner: parts.scanner,
+            threads,
+            projects: Arc::new(Projects(parts.project_root)),
+            event_sink,
+            sql: fixture.deps.sql.clone(),
             settings: Arc::clone(&fixture.settings) as Arc<dyn ServerSettingsService>,
             ceiling: parts.ceiling,
-            now: Arc::new(move || millis),
         };
         Self {
             importer: Arc::new(importer),
+            history: Arc::new(history),
             published,
         }
     }

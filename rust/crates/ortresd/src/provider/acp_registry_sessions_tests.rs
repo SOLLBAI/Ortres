@@ -4,33 +4,29 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::FutureExt as _;
-use futures::StreamExt as _;
-use futures::stream::BoxStream;
-use ortres_orchestration::thread_message_intake::ThreadLaunchResult;
-use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordinator::make;
+use ortres_orchestration::thread_launch_service::{ThreadLaunchError, ThreadLaunchOperation};
+use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
 use ortres_store::migrations::{RunMigrationsOptions, run_migration_module, run_migrations};
 use pretty_assertions::assert_eq;
 use rusqlite::Connection;
-use tokio::sync::broadcast;
 
 use super::*;
 use crate::project::agent_session_importer::BoxError;
-use crate::provider::provider_instance_registry::ManagedServerProvider;
-use crate::provider::provider_registry::make_manual_provider_maintenance_capabilities;
 
 const DRIVER: &str = "acpRegistry";
 
 /// What the services answer and what they were asked.
-struct World {
+pub(crate) struct World {
     project: Mutex<Result<Option<Value>, &'static str>>,
     instance: AtomicBool,
+    manages_sessions: AtomicBool,
     snapshot: Mutex<Value>,
+    providers: Mutex<Vec<Value>>,
     /// One answer per read, in order; the last one stays.
     shells: Mutex<Vec<Result<Option<Value>, &'static str>>>,
     launch_fails: AtomicBool,
-    startup_fails: AtomicBool,
     history_fails: AtomicBool,
-    launches: Mutex<Vec<Value>>,
+    pub(crate) launches: Mutex<Vec<Value>>,
     histories: Mutex<Vec<(String, String)>>,
 }
 
@@ -39,10 +35,14 @@ impl Default for World {
         Self {
             project: Mutex::new(Ok(Some(json!({ "workspaceRoot": "/work" })))),
             instance: AtomicBool::new(true),
+            manages_sessions: AtomicBool::new(true),
+            providers: Mutex::new(vec![json!({
+                "instanceId": "acp",
+                "models": [{ "slug": "first" }, { "slug": "chosen", "isDefault": true }],
+            })]),
             snapshot: Mutex::new(json!({ "nativeSessions": { "canLoad": true } })),
             shells: Mutex::new(vec![Ok(None)]),
             launch_fails: AtomicBool::new(false),
-            startup_fails: AtomicBool::new(false),
             history_fails: AtomicBool::new(false),
             launches: Mutex::default(),
             histories: Mutex::default(),
@@ -59,56 +59,18 @@ impl ImportProjects for Services {
     }
 }
 
-impl ProviderInstanceRegistry for Services {
-    fn get_instance(&self, instance_id: &str) -> Option<ProviderInstance> {
-        if !self.0.instance.load(Ordering::SeqCst) {
-            return None;
-        }
-        let world = Arc::clone(&self.0);
-        let get_snapshot: crate::provider::provider_instance_registry::SnapshotEffect =
-            Arc::new(move || {
-                let snapshot = world.snapshot.lock().unwrap().clone();
-                futures::future::ready(snapshot).boxed()
-            });
-        Some(ProviderInstance {
-            instance_id: instance_id.to_owned(),
+impl SessionInstances for Services {
+    fn get_instance(&self, _: &str) -> Option<SessionInstance> {
+        let found = self.0.instance.load(Ordering::SeqCst);
+        found.then(|| SessionInstance {
             driver_kind: DRIVER.to_owned(),
-            enabled: true,
-            display_name: Arc::new(|| None),
-            accent_color: Arc::new(|| None),
-            snapshot: ManagedServerProvider {
-                get_snapshot: Arc::clone(&get_snapshot),
-                refresh: get_snapshot,
-                stream_changes: Arc::new(|| futures::stream::empty().boxed()),
-                is_awaiting_first_check: None,
-                resolve_maintenance: Arc::new(|_| {
-                    let capabilities = make_manual_provider_maintenance_capabilities(DRIVER);
-                    futures::future::ready(capabilities).boxed()
-                }),
-            },
-            snapshot_for_cwd: None,
-            workspace_rescans: None,
-            refresh_models: None,
-            invalidate_caches: None,
-            after_update: None,
-            driver_members: Arc::new(()),
+            has_session_management: self.0.manages_sessions.load(Ordering::SeqCst),
+            snapshot: self.0.snapshot.lock().unwrap().clone(),
         })
     }
 
-    fn list_instances(&self) -> Vec<ProviderInstance> {
-        Vec::new()
-    }
-
-    fn list_unavailable(&self) -> Vec<Value> {
-        Vec::new()
-    }
-
-    fn stream_changes(&self) -> BoxStream<'static, ()> {
-        futures::stream::empty().boxed()
-    }
-
-    fn subscribe_changes(&self) -> broadcast::Receiver<()> {
-        broadcast::channel(1).1
+    fn get_providers(&self) -> Vec<Value> {
+        self.0.providers.lock().unwrap().clone()
     }
 }
 
@@ -127,39 +89,24 @@ impl SessionThreads for Services {
     }
 }
 
-impl ThreadLaunches for Services {
-    fn launch<'a>(
-        &'a self,
-        input: &'a Value,
-    ) -> BoxFuture<'a, Result<ThreadLaunchResult, ThreadLaunchFailure>> {
+impl SessionLaunches for Services {
+    fn launch<'a>(&'a self, input: &'a Value) -> BoxFuture<'a, Result<(), WriteCause>> {
         self.0.launches.lock().unwrap().push(input.clone());
         let failed = self.0.launch_fails.load(Ordering::SeqCst);
         async move {
-            if failed {
-                return Err(ThreadLaunchFailure::ProviderInstanceDisabled(
-                    "disabled".into(),
-                ));
+            if !failed {
+                return Ok(());
             }
-            Ok(ThreadLaunchResult {
-                thread_id: input["threadId"].as_str().unwrap().to_owned(),
-                projection: Value::Null,
-                resumed: false,
-                sequence: None,
+            Err(ThreadLaunchFailure::Launch(ThreadLaunchError {
+                operation: ThreadLaunchOperation::CreateThread,
+                command_id: "c".to_owned(),
+                project_id: "project".to_owned(),
+                thread_id: None,
+                cause: "disabled".into(),
             })
+            .into())
         }
         .boxed()
-    }
-}
-
-impl StartupCommands for Services {
-    fn enqueue_command<'a>(
-        &'a self,
-        command: BoxFuture<'a, Result<(), WriteCause>>,
-    ) -> BoxFuture<'a, Result<(), WriteCause>> {
-        if self.0.startup_fails.load(Ordering::SeqCst) {
-            return async { Err("startup failed".into()) }.boxed();
-        }
-        command
     }
 }
 
@@ -177,7 +124,7 @@ impl SessionHistory for Services {
         let failed = self.0.history_fails.load(Ordering::SeqCst);
         async move {
             if failed {
-                return Err("unreadable".into());
+                return Err(NativeHistoryError::Adapter(Box::new(unreadable())).into());
             }
             Ok(())
         }
@@ -185,12 +132,26 @@ impl SessionHistory for Services {
     }
 }
 
-struct Fixture {
-    world: Arc<World>,
-    sessions: Arc<AcpRegistrySessions>,
+/// What the recorded agent answers to session/load.
+fn unreadable() -> ProviderAdapterV2Error {
+    let message = "No history";
+    ProviderAdapterV2Error::ReadThreadSnapshot {
+        driver: DRIVER.to_owned(),
+        provider_thread_id: "provider-thread".to_owned(),
+        cause: Some(Box::new(json!({
+            "_tag": "AcpRequestError", "message": message, "errorMessage": message,
+            "code": -32603, "method": "session/load", "operation": "receive-response",
+            "cause": message,
+        }))),
+    }
 }
 
-fn fixture() -> Fixture {
+pub(crate) struct Fixture {
+    pub(crate) world: Arc<World>,
+    pub(crate) sessions: AcpRegistrySessions,
+}
+
+pub(crate) fn fixture() -> Fixture {
     let connection = Connection::open_in_memory().unwrap();
     run_migrations(
         &connection,
@@ -201,28 +162,18 @@ fn fixture() -> Fixture {
     .unwrap();
     let world = Arc::new(World::default());
     let services = || Arc::new(Services(Arc::clone(&world)));
-    let sessions = Arc::new(AcpRegistrySessions {
+    let sessions = AcpRegistrySessions {
         projects: services(),
-        provider_instances: services(),
-        has_session_management: Arc::new(|_| true),
-        get_providers: Arc::new(|| {
-            let providers = vec![json!({
-                "instanceId": "acp",
-                "models": [{ "slug": "first" }, { "slug": "chosen", "isDefault": true }],
-            })];
-            futures::future::ready(providers).boxed()
-        }),
-        coordinator: make(),
+        instances: services(),
         thread_management: services(),
         thread_launch: services(),
-        startup: services(),
         agent_session_importer: services(),
         sql: SqlClient::new(connection),
-    });
+    };
     Fixture { world, sessions }
 }
 
-fn input() -> AcpRegistryImportSessionInput {
+pub(crate) fn input() -> AcpRegistryImportSessionInput {
     AcpRegistryImportSessionInput {
         instance_id: "acp".to_owned(),
         project_id: "project".to_owned(),
@@ -343,10 +294,11 @@ async fn refuses_a_project_or_instance_that_cannot_be_used() {
 
 #[tokio::test]
 async fn refuses_an_instance_without_session_management() {
-    let mut fixture = fixture();
-    let sessions = Arc::get_mut(&mut fixture.sessions).unwrap();
-    sessions.has_session_management =
-        Arc::new(|instance| acp_session_management(instance).is_some());
+    let fixture = fixture();
+    fixture
+        .world
+        .manages_sessions
+        .store(false, Ordering::SeqCst);
     assert_eq!(
         refused(&fixture).await,
         pair(
@@ -391,9 +343,8 @@ async fn launches_a_thread_for_the_session_and_copies_its_history() {
 
 #[tokio::test]
 async fn keeps_the_title_and_time_and_a_thread_without_its_history() {
-    let mut fixture = fixture();
-    Arc::get_mut(&mut fixture.sessions).unwrap().get_providers =
-        Arc::new(|| futures::future::ready(Vec::new()).boxed());
+    let fixture = fixture();
+    fixture.world.providers.lock().unwrap().clear();
     fixture.world.history_fails.store(true, Ordering::SeqCst);
     let given = AcpRegistryImportSessionInput {
         title: Some(Some("Mine".to_owned())),
@@ -487,9 +438,6 @@ async fn takes_a_raced_import_over_a_failed_launch() {
     );
     *fixture.world.shells.lock().unwrap() = vec![Ok(None)];
     assert_eq!(refused(&fixture).await, failed);
-    fixture.world.launch_fails.store(false, Ordering::SeqCst);
-    fixture.world.startup_fails.store(true, Ordering::SeqCst);
-    assert_eq!(refused(&fixture).await, failed);
 
     *fixture.world.shells.lock().unwrap() = vec![Ok(None), Err("down")];
     assert_eq!(
@@ -500,4 +448,37 @@ async fn takes_a_raced_import_over_a_failed_launch() {
         )
     );
     assert_eq!(fixture.world.histories.lock().unwrap().len(), 0);
+}
+
+/// The recorded answer of rust/fixtures/golden/server.importAcpRegistrySession.
+#[tokio::test]
+async fn tells_what_the_import_stopped_at_as_node_does() {
+    let recorded =
+        include_str!("../../../../fixtures/golden/server.importAcpRegistrySession/node.ndjson");
+    let recorded = recorded
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|answer| answer["name"] == "history.stillUnreadable")
+        .unwrap();
+    let mut node = recorded["exit"]["err"][0]["error"].clone();
+    node["cause"]["message"] =
+        json!("Failed to read acpRegistry provider thread snapshot provider-thread.");
+
+    let fixture = fixture();
+    *fixture.world.shells.lock().unwrap() = vec![Ok(Some(json!({ "latestRunId": null })))];
+    fixture.world.history_fails.store(true, Ordering::SeqCst);
+    let error = fixture.sessions.import_session(input()).await.unwrap_err();
+    assert_eq!(serde_json::to_value(error).unwrap(), node);
+
+    *fixture.world.shells.lock().unwrap() = vec![Ok(None)];
+    fixture.world.launch_fails.store(true, Ordering::SeqCst);
+    let error = fixture.sessions.import_session(input()).await.unwrap_err();
+    assert_eq!(
+        error.cause.unwrap(),
+        json!({
+            "name": "ThreadLaunchError",
+            "message": "Thread launch c failed during create-thread.",
+            "cause": { "name": "Error", "message": "disabled" },
+        })
+    );
 }

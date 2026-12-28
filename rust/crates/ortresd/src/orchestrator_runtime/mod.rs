@@ -2,6 +2,7 @@
 
 pub mod client_methods;
 pub mod host_ports;
+pub mod import_session;
 pub mod node_agents;
 pub mod node_cleanup;
 pub mod node_codex;
@@ -12,6 +13,7 @@ pub mod node_limit;
 pub mod node_settings;
 pub mod node_threads;
 pub mod node_work;
+pub mod project_methods;
 pub mod provider_adapters;
 pub mod run;
 pub mod runtime_sources;
