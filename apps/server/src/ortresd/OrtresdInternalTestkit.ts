@@ -41,9 +41,25 @@ const acpRegistryUnknown = {
   "internal.acpRegistry.forkThread": () => Effect.die("Unknown request tag"),
 };
 
+/** A fake ortresd that holds no preview sessions. */
+const previewsUnknown = {
+  "internal.preview.prepareOpen": () => Effect.die("Unknown request tag"),
+  "internal.preview.publishOpen": () => Effect.die("Unknown request tag"),
+  "internal.preview.reportStatus": () => Effect.die("Unknown request tag"),
+  "internal.preview.markHeadless": () => Effect.die("Unknown request tag"),
+  "internal.preview.announce": () => Effect.die("Unknown request tag"),
+  "internal.preview.requestReveal": () => Effect.die("Unknown request tag"),
+  "internal.preview.resize": () => Effect.die("Unknown request tag"),
+  "internal.preview.adjust": () => Effect.die("Unknown request tag"),
+  "internal.preview.close": () => Effect.die("Unknown request tag"),
+  "internal.preview.list": () => Effect.die("Unknown request tag"),
+  "internal.preview.events": () => Stream.die("Unknown request tag"),
+};
+
 /** The writes of a fake ortresd that leaves the tables it would own to this server. */
 export const tableDeferrals = {
   ...acpRegistryUnknown,
+  ...previewsUnknown,
   "internal.host.environment": () => Effect.succeed(null),
   "internal.scheduledTasks.activate": () => Effect.die(deferral),
   "internal.scheduledTasks.streamChanges": () => Stream.die(deferral),
@@ -55,6 +71,7 @@ export const tableDeferrals = {
   "internal.scheduledTasks.runNow": () => Effect.die(deferral),
   "internal.scheduledTasks.rotateWebhookToken": () => Effect.die(deferral),
   "internal.scheduledTasks.triggerWebhook": () => Effect.die(deferral),
+  "internal.pullRequests.refreshed": () => Effect.succeed(null),
   "internal.orchestration.cleanupAttachments": () => Effect.die(deferral),
   "internal.orchestration.scheduleEffectWork": () => Stream.die(deferral),
   "internal.orchestration.finishEffectAttempt": () => Effect.succeed(null),

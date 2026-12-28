@@ -1,0 +1,53 @@
+[
+  {
+    "name": "open",
+    "method": "pullRequests.reportState",
+    "payload": {
+      "reference": {
+        "projectId": "p1",
+        "repository": "acme/web",
+        "number": 7
+      },
+      "state": "open",
+      "isDraft": false
+    }
+  },
+  {
+    "name": "openAgain",
+    "method": "pullRequests.reportState",
+    "payload": {
+      "reference": {
+        "projectId": "p1",
+        "repository": "acme/web",
+        "number": 7
+      },
+      "state": "open",
+      "isDraft": false
+    }
+  },
+  {
+    "name": "merged",
+    "method": "pullRequests.reportState",
+    "payload": {
+      "reference": {
+        "projectId": "p1",
+        "repository": "acme/web",
+        "number": 7,
+        "host": "github.com"
+      },
+      "state": "merged"
+    }
+  },
+  {
+    "name": "unknownProject",
+    "method": "pullRequests.reportState",
+    "payload": {
+      "reference": {
+        "projectId": "gone",
+        "repository": "acme/web",
+        "number": 7
+      },
+      "state": "open"
+    }
+  }
+]

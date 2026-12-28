@@ -32,6 +32,7 @@ import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 import * as OrtresdInstallation from "./OrtresdInstallation.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
+import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
@@ -421,7 +422,10 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
           Layer.mergeAll(
             layerHandlerServices({}),
             registry,
-            Layer.mock(PullRequestService.PullRequestService)({}),
+            Layer.mock(PullRequestService.PullRequestService)({
+              subscribeRefreshes: Stream.never,
+              subscribeLinkedThreadRefreshes: Stream.never,
+            }),
             Layer.mock(TaskFolders.TaskFolders)({}),
             Layer.mock(WorkspaceEntries.WorkspaceEntries)({}),
             Layer.mock(ServerSettings.ServerSettingsService)({}),
@@ -436,6 +440,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             OrtresdWorkflowCheck.layer,
             OrtresdLocalEngines.layer,
             OrtresdPortDiscovery.layer,
+            OrtresdPreviews.layer,
             OrtresdDevices.layer,
             OrtresdDispatch.layer,
             OrtresdTerminals.layer,
