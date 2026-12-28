@@ -13,6 +13,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Duration from "effect/Duration";
 import { GitCommandError } from "@ortres/contracts";
 
+import * as PairingGrantStore from "../auth/PairingGrantStore.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import { withLibraryWritePermit } from "../agentAssets/LibraryWritePermit.ts";
 import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
 import * as Keybindings from "../keybindings.ts";
@@ -467,6 +469,13 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             ),
             Layer.succeed(SourceControlBuiltInDrivers.SourceControlDrivers, []),
             Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+            Layer.mergeAll(
+              Layer.mock(PairingGrantStore.PairingGrantStore)({}),
+              Layer.mock(SessionStore.SessionStore)({
+                cookieName: "test",
+                legacyCookieName: undefined,
+              }),
+            ),
             Layer.mock(VcsStatusBroadcaster)({}),
             Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
               resolveLink: () => undefined,
