@@ -150,6 +150,9 @@ async fn start(
             let (turned, ready) = watch::channel(false);
             if ours && let Err(error) = workflow_engine::cluster_import::run(&sql).await {
                 tracing::warn!(%error, "Could not import Node workflow runs");
+            } else if !ours && let Err(error) = workflow_engine::cluster_import::export(&sql).await
+            {
+                tracing::warn!(%error, "Could not export workflow runs to Node");
             }
             let gate = open(sql, node, activation, Arc::clone(&bodies), feed.clone());
             let hosted = Hosted {

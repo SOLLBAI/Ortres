@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_arguments)]
+
 //! Imports unfinished workflow runs the Node engine journaled in Effect's cluster rows into this
 //! engine's journal when ortresd takes over the threads.
 
@@ -6,7 +8,7 @@ use ortres_shared::js_json;
 use rusqlite::params;
 use serde_json::{Value, json};
 
-use super::journal::{ACTIVITY, CLOCK, DEFERRED, FAILED, Journal, RUN};
+use super::journal::{ACTIVITY, CLOCK, DEFERRED, Entries, FAILED, Journal, RUN};
 
 fn parse(text: &str) -> Option<Value> {
     js_json::parse(text)
@@ -204,6 +206,236 @@ pub(crate) async fn run(sql: &SqlClient) -> rusqlite::Result<()> {
     Ok(())
 }
 
+fn shard_id(entity_id: &str) -> String {
+    let mut hash: u32 = 5381;
+    for unit in entity_id.encode_utf16().rev() {
+        hash = hash.wrapping_mul(33) ^ u32::from(unit);
+    }
+    let optimized = (hash & 0xbfff_ffff) | ((hash >> 1) & 0x4000_0000);
+    let shard = (optimized as i32 % 300).unsigned_abs() + 1;
+    format!("default:{shard}")
+}
+
+fn stringify(value: &Value) -> rusqlite::Result<String> {
+    js_json::stringify(value)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
+}
+
+fn export_run(
+    connection: &rusqlite::Connection,
+    run_id: &str,
+    engine_tag: &str,
+    entries: &Entries,
+    next_id: &mut i64,
+) -> rusqlite::Result<()> {
+    let entity_type = format!("Workflow/{engine_tag}");
+    let clock_type = "Workflow/-/DurableClock";
+    connection.execute(
+        "DELETE FROM cluster_replies WHERE request_id IN (SELECT request_id FROM cluster_messages WHERE entity_id = ? AND entity_type IN (?, ?))",
+        params![run_id, entity_type, clock_type],
+    )?;
+    connection.execute(
+        "DELETE FROM cluster_messages WHERE entity_id = ? AND entity_type IN (?, ?)",
+        params![run_id, entity_type, clock_type],
+    )?;
+    let shard = shard_id(run_id);
+
+    let insert_message = |entity: &str,
+                          tag: &str,
+                          message_id: &str,
+                          payload: &Value,
+                          processed: bool,
+                          deliver_at: Option<i64>,
+                          reply: Option<&Value>,
+                          next_id: &mut i64|
+     -> rusqlite::Result<()> {
+        let id = *next_id;
+        *next_id += 1;
+        let reply_id = reply.map(|_| {
+            let reply_id = *next_id;
+            *next_id += 1;
+            reply_id
+        });
+        connection.execute(
+            "
+      INSERT INTO cluster_messages (
+        id, message_id, shard_id, entity_type, entity_id, kind, tag, payload,
+        headers, processed, request_id, last_reply_id, deliver_at
+      ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, '{}', ?, ?, ?, ?)
+    ",
+            params![
+                id,
+                message_id,
+                shard,
+                entity,
+                run_id,
+                tag,
+                stringify(payload)?,
+                processed,
+                id,
+                reply_id,
+                deliver_at,
+            ],
+        )?;
+        if let (Some(reply_id), Some(reply)) = (reply_id, reply) {
+            connection.execute(
+                "INSERT INTO cluster_replies (id, kind, request_id, payload, acked) VALUES (?, 0, ?, ?, 0)",
+                params![reply_id, id, stringify(reply)?],
+            )?;
+        }
+        Ok(())
+    };
+
+    let mut sorted: Vec<(&String, &String, &Value)> = entries
+        .iter()
+        .map(|((kind, name), value)| (kind, name, value))
+        .collect();
+    sorted.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    for (kind, name, value) in sorted {
+        match kind.as_str() {
+            RUN if name.is_empty() => {
+                let payload = json!({
+                    "idempotencyKey": value.get("idempotencyKey").cloned().unwrap_or(Value::Null),
+                    "input": value.get("input").cloned().unwrap_or(Value::Null),
+                });
+                let message_id = format!("{entity_type}/{run_id}/run/");
+                insert_message(
+                    &entity_type,
+                    "run",
+                    &message_id,
+                    &payload,
+                    false,
+                    None,
+                    None,
+                    next_id,
+                )?;
+            }
+            ACTIVITY | FAILED => {
+                let payload = json!({
+                    "name": name,
+                    "attempt": 1,
+                    "withTransaction": false,
+                });
+                let message_id = format!("{entity_type}/{run_id}/activity/{name}/1");
+                let reply = if kind == ACTIVITY {
+                    json!({
+                        "_tag": "Success",
+                        "value": {
+                            "_tag": "Complete",
+                            "exit": { "_tag": "Success", "value": value },
+                        },
+                    })
+                } else {
+                    json!({
+                        "_tag": "Success",
+                        "value": { "_tag": "Suspended", "failed": true },
+                    })
+                };
+                insert_message(
+                    &entity_type,
+                    "activity",
+                    &message_id,
+                    &payload,
+                    true,
+                    None,
+                    Some(&reply),
+                    next_id,
+                )?;
+            }
+            DEFERRED => {
+                let payload = json!({
+                    "name": name,
+                    "exit": { "_tag": "Success", "value": value },
+                });
+                let reply = json!({
+                    "_tag": "Success",
+                    "value": { "_tag": "Success", "value": value },
+                });
+                let message_id = format!("{entity_type}/{run_id}/deferred/{name}");
+                insert_message(
+                    &entity_type,
+                    "deferred",
+                    &message_id,
+                    &payload,
+                    true,
+                    None,
+                    Some(&reply),
+                    next_id,
+                )?;
+            }
+            CLOCK => {
+                let Some(wakes) = value.as_i64() else {
+                    continue;
+                };
+                let Some(wake_up) = jiff::Timestamp::from_millisecond(wakes).ok() else {
+                    continue;
+                };
+                let workflow_name = engine_tag.split('@').next().unwrap_or(engine_tag);
+                let payload = json!({
+                    "name": name,
+                    "workflowName": workflow_name,
+                    "wakeUp": wake_up.to_string(),
+                });
+                let message_id = format!("{clock_type}/{run_id}/run/{name}");
+                insert_message(
+                    clock_type,
+                    "run",
+                    &message_id,
+                    &payload,
+                    false,
+                    Some(wakes),
+                    None,
+                    next_id,
+                )?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Moves unfinished runs this engine journaled back into Node's cluster tables before Node takes
+/// the threads over.
+pub(crate) async fn export(sql: &SqlClient) -> rusqlite::Result<()> {
+    let journal = Journal::open(sql.clone()).await?;
+    let runs: Vec<(String, String)> = sql
+        .run(|connection| {
+            connection
+                .prepare(
+                    "
+        SELECT r.run_id, r.engine_tag FROM workflow_runs r
+        WHERE r.ended_at IS NULL AND EXISTS(
+          SELECT 1 FROM workflow_engine_journal j
+          WHERE j.run_id = r.run_id AND j.kind = 'run'
+        )
+        ORDER BY r.started_at
+      ",
+                )?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()
+        })
+        .await?;
+    for (run_id, engine_tag) in runs {
+        let entries = journal.load(&run_id).await?;
+        sql.run(|connection| {
+            let messages: i64 = connection.query_row(
+                "SELECT COALESCE(MAX(id), 0) FROM cluster_messages",
+                [],
+                |row| row.get(0),
+            )?;
+            let replies: i64 = connection.query_row(
+                "SELECT COALESCE(MAX(id), 0) FROM cluster_replies",
+                [],
+                |row| row.get(0),
+            )?;
+            let mut next_id = messages.max(replies) + 1;
+            export_run(connection, &run_id, &engine_tag, &entries, &mut next_id)
+        })
+        .await?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
@@ -364,5 +596,73 @@ mod tests {
         let rows = rows_for(&connection, run_id, "flow@1", "key", None).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].0, RUN);
+    }
+
+    #[test]
+    fn shard_matches_effect_sharding_for_the_sample_run() {
+        assert_eq!(shard_id("23abfdadfb3fb400ca83e81120050dcd"), "default:252");
+        assert_eq!(shard_id("93daee54ba55d08228888d83068a028e"), "default:24");
+    }
+
+    #[test]
+    fn exports_journal_rows_that_import_back() {
+        let connection = database();
+        let run_id = "23abfdadfb3fb400ca83e81120050dcd";
+        let mut entries = Entries::new();
+        entries.insert(
+            (RUN.to_owned(), String::new()),
+            json!({
+                "engineTag": "flow@1",
+                "idempotencyKey": "hook:key",
+                "input": { "body": "x" },
+            }),
+        );
+        entries.insert((ACTIVITY.to_owned(), "step/start".to_owned()), json!(4));
+        entries.insert(
+            (DEFERRED.to_owned(), "wait/approve".to_owned()),
+            json!({ "expired": false, "value": { "choice": "Yes" } }),
+        );
+        entries.insert(
+            (CLOCK.to_owned(), "sleep/nap".to_owned()),
+            json!(1700000000000_i64),
+        );
+        let mut next_id = 1;
+        export_run(&connection, run_id, "flow@1", &entries, &mut next_id).unwrap();
+        let messages: i64 = connection
+            .query_row("SELECT COUNT(*) FROM cluster_messages", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let replies: i64 = connection
+            .query_row("SELECT COUNT(*) FROM cluster_replies", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(messages, 4);
+        assert_eq!(replies, 2);
+
+        let rows = rows_for(
+            &connection,
+            run_id,
+            "flow@1",
+            "hook:key",
+            Some("{\"body\":\"x\"}"),
+        )
+        .unwrap();
+        assert!(rows.contains(&(ACTIVITY, "step/start".into(), json!(4))));
+        assert!(rows.contains(&(
+            DEFERRED,
+            "wait/approve".into(),
+            json!({ "expired": false, "value": { "choice": "Yes" } })
+        )));
+        assert!(rows.contains(&(CLOCK, "sleep/nap".into(), json!(1700000000000_i64))));
+
+        // Exporting again replaces the same rows instead of duplicating them.
+        let mut next_id = next_id;
+        export_run(&connection, run_id, "flow@1", &entries, &mut next_id).unwrap();
+        let messages: i64 = connection
+            .query_row("SELECT COUNT(*) FROM cluster_messages", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(messages, 4);
     }
 }
