@@ -25,11 +25,13 @@ import * as ServerSettings from "../serverSettings.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as OrtresdAcpManagement from "./OrtresdAcpManagement.ts";
 import * as OrtresdAcpRegistry from "./OrtresdAcpRegistry.ts";
+import * as OrtresdBackgroundReads from "./OrtresdBackgroundReads.ts";
 import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
 import * as OrtresdDatabaseStorage from "./OrtresdDatabaseStorage.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
 import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 import * as OrtresdGitHubAppTokens from "./OrtresdGitHubAppTokens.ts";
+import * as OrtresdHostFeeds from "./OrtresdHostFeeds.ts";
 import * as OrtresdInstallation from "./OrtresdInstallation.ts";
 import * as OrtresdInference from "./OrtresdInference.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
@@ -80,6 +82,7 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   // The model has its own limit, of many minutes.
   "reviewGuideWrite",
   "orchestrationTitle",
+  "orchestrationBranchName",
   // It stops the agents that ortresd runs, which can take longer.
   "orchestrationPromptCommand",
   // A probe may first install the agent.
@@ -139,6 +142,7 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   // It would hold its slot while a model writes.
   "reviewGuideWrite",
   "orchestrationTitle",
+  "orchestrationBranchName",
   // A link request waits for these, and they wait for no other request of ortresd's.
   "peerLinksEnabled",
   "peerLinkProbeFailure",
@@ -149,6 +153,10 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   // They wait for ortresd or for an agent.
   "orchestrationPromptCommand",
   "orchestrationProviderRefresh",
+  // A sweep makes many at once, which must not keep a user's request waiting. They wait for no
+  // other request of ortresd's.
+  "orchestrationPullRequestRead",
+  "orchestrationBranchPullRequest",
   "orchestrationAgentResolve",
   // It waits for nothing, and what fills the slots can wait for an agent.
   "orchestrationAgentEvents",
@@ -400,6 +408,8 @@ export const layer = Layer.effectDiscard(
     OrtresdDatabaseStorage.makeHandlers,
     OrtresdOrchestration.makeHandlers,
     OrtresdOrchestrationHost.makeHandlers,
+    OrtresdBackgroundReads.makeHandlers,
+    OrtresdHostFeeds.makeHandlers,
     OrtresdThreadAgents.makeHandlers,
     OrtresdThreadCleanup.makeHandlers,
     OrtresdThreadCredentials.makeHandlers,

@@ -12,26 +12,30 @@
 //! - paths that are not a plain `C:\…` (Windows) or `/…` root, which `path.resolve`
 //!   would read in ways not ported here.
 //!
-//! Progress callbacks and cancellation are the caller's; the shared-config lock is taken
+//! Cancellation is the caller's, with [`CreationAttempt`]; the shared-config lock is taken
 //! through the caller's `ConfigLock` (S17, `vcs_write`).
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use ortres_fs::read_file::{is_plain_root, node_realpath, resolve_absolute, separator};
+use ortres_orchestration::thread_launch_service::CreateWorktreeProgress;
 use ortres_shared::js_text::js_trim;
 use ortres_shared::t3_project_file::parse_t3_project_file;
+use regex::Regex;
 use serde_json::{Map, Value, json};
 
 use crate::git_branch_run::{create_branch_at, delete_local_branch, prune_worktrees};
-use crate::git_command_error::{context_error, plain_error, utf16_len};
-use crate::git_execute::{GitFailure, GitResult, GitRun, execute_git, retry_while_config_locked};
+use crate::git_command_error::{context_error, message_of, plain_error, utf16_len};
+use crate::git_execute::{
+    GitFailure, GitResult, GitRun, execute_git, execute_git_watched, retry_while_config_locked,
+};
 use crate::git_failure_detail::is_missing_worktree_stderr;
 use crate::git_failure_reason::is_non_repository_stderr;
 use crate::git_switch_ref::{parse_remote_names, parse_remote_ref_with_remote_names};
@@ -71,7 +75,27 @@ pub struct CreateWorktreeInput<'a> {
     pub path: Option<&'a str>,
 }
 
-/// `CreateWorktreeOptions` as `GitManager.createWorktree` fills them, without `progress`.
+/// What one creation did, for a caller that may drop it and then clean up after it with
+/// [`abandon_worktree`].
+pub struct CreationAttempt {
+    lock_reason: String,
+    branch_made: AtomicBool,
+    /// Where the checkout is, once it is done and the caller's.
+    claimed: Arc<OnceLock<String>>,
+}
+
+impl CreationAttempt {
+    /// Tells `claimed` where the checkout is.
+    pub fn claiming(claimed: Arc<OnceLock<String>>) -> Self {
+        Self {
+            lock_reason: lock_reason(&uuid::Uuid::new_v4().to_string()),
+            branch_made: AtomicBool::new(false),
+            claimed,
+        }
+    }
+}
+
+/// `CreateWorktreeOptions` as `GitManager.createWorktree` fills them.
 #[derive(Clone, Copy)]
 pub struct CreateWorktreeOptions<'a> {
     /// `settings.worktreesDirectory` (`""` = the default folder).
@@ -86,6 +110,66 @@ pub struct CreateWorktreeOptions<'a> {
     pub fast_checkout: bool,
     /// Called once the files are checked out. What follows only adds to a worktree that is in use.
     pub on_checked_out: Option<&'a (dyn Fn() + Sync)>,
+    pub progress: Option<&'a dyn CreateWorktreeProgress>,
+    pub attempt: Option<&'a CreationAttempt>,
+}
+
+static CHECKOUT_PROGRESS_LINE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"Updating files:\s+([0-9]+)%\s+\([0-9]+/[0-9]+\)").ok());
+
+/// The `percent` of `parseGitCheckoutProgressLine`.
+fn checkout_percent(line: &str) -> Option<i64> {
+    let found = CHECKOUT_PROGRESS_LINE.as_ref()?.captures(line)?;
+    let percent = found[1].parse::<i64>().unwrap_or(100);
+    Some(percent.min(100))
+}
+
+/// Runs a checkout, whose percentages Git prints to a pipe only with `GIT_PROGRESS_DELAY=0`.
+async fn run_checkout(
+    git: &str,
+    run: &mut GitRun<'_>,
+    progress: Option<&dyn CreateWorktreeProgress>,
+) -> Result<GitResult, GitFailure> {
+    let Some(progress) = progress else {
+        return execute_git(git, run).await;
+    };
+    (run.env).push(("GIT_PROGRESS_DELAY".to_string(), "0".to_string()));
+    let on_line = |line: &str| {
+        if let Some(percent) = checkout_percent(line) {
+            progress.on_checkout_progress(percent);
+        }
+    };
+    execute_git_watched(git, run, Some(&on_line)).await
+}
+
+/// What `createWorktree` does when it is cancelled: before its checkout was claimed it removes the
+/// registration that carries the attempt's lock reason, and the branch it made. A claimed worktree
+/// only loses the lock.
+pub async fn abandon_worktree<L: ConfigLock>(
+    git: &str,
+    cwd: &str,
+    branch: &str,
+    attempt: &CreationAttempt,
+    config_lock: &L,
+) {
+    if !attempt.branch_made.load(Ordering::Acquire) {
+        return;
+    }
+    let claimed = attempt.claimed.get().is_some();
+    let released = release_worktree_registration(git, cwd, &attempt.lock_reason, !claimed).await;
+    let cleaned = match released {
+        Ok(()) if claimed => return,
+        Ok(()) => under_lock(config_lock, delete_local_branch(git, cwd, branch, true)).await,
+        Err(error) => Err(error),
+    };
+    if let Err(cause) = cleaned {
+        tracing::warn!(
+            cwd,
+            branch,
+            ?cause,
+            "could not clean up a failed worktree or its branch"
+        );
+    }
 }
 
 /// The repository's shared-config lock (`withSharedConfigLock` in `GitVcsDriverCore.ts`),
@@ -697,8 +781,10 @@ where
             );
             help.allow_non_zero_exit = true;
             let help = execute_git(git, &help).await?;
-            supports_lock_reason(&help.stdout, &help.stderr)
-                .then(|| lock_reason(&uuid::Uuid::new_v4().to_string()))
+            supports_lock_reason(&help.stdout, &help.stderr).then(|| match options.attempt {
+                Some(attempt) => attempt.lock_reason.clone(),
+                None => lock_reason(&uuid::Uuid::new_v4().to_string()),
+            })
         }
         None => None,
     };
@@ -723,6 +809,11 @@ where
             "git branch failed",
         )
         .await;
+        if let Some(attempt) = options.attempt {
+            attempt
+                .branch_made
+                .store(created.is_ok(), Ordering::Release);
+        }
         if (created.is_err() || sparse_patterns.is_none())
             && let Some(guard) = config.take()
         {
@@ -773,6 +864,7 @@ where
         ),
         &worktree_path,
         wrote,
+        options.progress.filter(|_| sparse_patterns.is_none()),
     )
     .await;
     if checked_out.is_ok()
@@ -783,7 +875,7 @@ where
             config_lock.release(guard).await;
         }
         let sparse = match set {
-            Ok(()) => sparse_checkout(git, &worktree_path, &workers).await,
+            Ok(()) => sparse_checkout(git, &worktree_path, &workers, options.progress).await,
             Err(error) => Err(error),
         };
         if let Err(error) = sparse {
@@ -808,6 +900,16 @@ where
         )
         .await;
     }
+    // Before the unlock: a cancel in between would leave a worktree that nobody claimed and that
+    // its lock reason no longer names.
+    if checked_out.is_ok() {
+        if let Some(attempt) = options.attempt {
+            let _ = attempt.claimed.set(worktree_path.clone());
+        }
+        if let Some(progress) = options.progress {
+            progress.on_worktree_claimed(&worktree_path);
+        }
+    }
     if let Some(reason) = &lock {
         // Logged and ignored in Node ("could not unlock a created worktree").
         let _ = release_worktree_registration(git, cwd, reason, false).await;
@@ -827,7 +929,15 @@ where
             .unwrap_or("recursive")
             .to_string()
     });
-    init_submodules(git, &worktree_path, &submodules, config_lock).await;
+    let disabled_in = match options.submodules {
+        Some(_) => "settings",
+        None => "t3.json",
+    };
+    let mode = SubmoduleMode {
+        value: &submodules,
+        disabled_in,
+    };
+    init_submodules(git, &worktree_path, mode, config_lock, options.progress).await;
 
     // Logged and ignored in Node ("worktree index refresh failed; …").
     let _ = refresh_new_worktree_index(git, &worktree_path).await;
@@ -1010,12 +1120,13 @@ async fn stock_checkout(
     args: &[String],
     worktree_path: &str,
     wrote: bool,
+    progress: Option<&dyn CreateWorktreeProgress>,
 ) -> Result<(), GitFailure> {
     let mut run = stable(GitRun::new(CREATE_OPERATION, cwd, args.to_vec()));
     run.timeout = None;
     run.append_truncation_marker = true;
     run.fallback_error_detail = Some(ADD_FAILED_DETAIL);
-    let error = match execute_git(git, &run).await {
+    let error = match run_checkout(git, &mut run, progress).await {
         Ok(_) => return Ok(()),
         Err(GitFailure::HandBack) if !wrote => return Err(GitFailure::HandBack),
         Err(GitFailure::HandBack) => spawn_failed(&run),
@@ -1027,11 +1138,24 @@ async fn stock_checkout(
     };
     match add_retry(reason, !exists(worktree_path)) {
         AddRetry::No => Err(error),
-        AddRetry::Retry => run_git(git, &run, true).await.map(|_| ()),
+        AddRetry::Retry => again(git, &mut run, progress).await,
         AddRetry::PruneThenRetry => {
             let _ = prune_worktrees(git, cwd).await;
-            run_git(git, &run, true).await.map(|_| ())
+            again(git, &mut run, progress).await
         }
+    }
+}
+
+/// A checkout after Git has written.
+async fn again(
+    git: &str,
+    run: &mut GitRun<'_>,
+    progress: Option<&dyn CreateWorktreeProgress>,
+) -> Result<(), GitFailure> {
+    match run_checkout(git, run, progress).await {
+        Ok(_) => Ok(()),
+        Err(GitFailure::HandBack) => Err(spawn_failed(run)),
+        Err(error) => Err(error),
     }
 }
 
@@ -1048,7 +1172,12 @@ async fn sparse_set(git: &str, worktree_path: &str, patterns: &str) -> Result<()
 }
 
 /// The second sparse step, `checkout`.
-async fn sparse_checkout(git: &str, worktree_path: &str, workers: &str) -> Result<(), GitFailure> {
+async fn sparse_checkout(
+    git: &str,
+    worktree_path: &str,
+    workers: &str,
+    progress: Option<&dyn CreateWorktreeProgress>,
+) -> Result<(), GitFailure> {
     let mut checkout = stable(GitRun::new(
         "GitVcsDriver.createWorktree.checkout",
         worktree_path,
@@ -1057,11 +1186,10 @@ async fn sparse_checkout(git: &str, worktree_path: &str, workers: &str) -> Resul
     checkout.timeout = None;
     checkout.append_truncation_marker = true;
     checkout.fallback_error_detail = Some(CHECKOUT_FAILED_DETAIL);
-    run_git(git, &checkout, true).await?;
-    Ok(())
+    again(git, &mut checkout, progress).await
 }
 
-fn update_submodules_args(mode: &str, paths: &[String]) -> Vec<String> {
+fn update_submodules_args(mode: &str, reports: bool, paths: &[String]) -> Vec<String> {
     let mut args = vec![
         "submodule".to_string(),
         "update".to_string(),
@@ -1069,6 +1197,10 @@ fn update_submodules_args(mode: &str, paths: &[String]) -> Vec<String> {
     ];
     if mode == "recursive" {
         args.push("--recursive".to_string());
+    }
+    if reports {
+        // Git reports transfer progress to a pipe only when forced.
+        args.push("--progress".to_string());
     }
     if !paths.is_empty() {
         args.push("--force".to_string());
@@ -1083,14 +1215,25 @@ async fn update_submodules(
     worktree_path: &str,
     mode: &str,
     paths: &[String],
+    progress: Option<&dyn CreateWorktreeProgress>,
 ) -> Result<(), GitFailure> {
     let mut run = GitRun::new(
         "GitVcsDriver.createWorktree.updateSubmodules",
         worktree_path,
-        update_submodules_args(mode, paths),
+        update_submodules_args(mode, progress.is_some(), paths),
     );
     run.timeout = None;
-    run_git(git, &run, true).await.map(|_| ())
+    let Some(progress) = progress else {
+        return run_git(git, &run, true).await.map(|_| ());
+    };
+    let mut run = stable(run);
+    run.append_truncation_marker = true;
+    let on_line = |line: &str| progress.on_submodule_line(line);
+    match execute_git_watched(git, &run, Some(&on_line)).await {
+        Ok(_) => Ok(()),
+        Err(GitFailure::HandBack) => Err(spawn_failed(&run)),
+        Err(error) => Err(error),
+    }
 }
 
 /// Submodule paths from `config -z --blob HEAD:.gitmodules --get-regexp` output.
@@ -1106,9 +1249,21 @@ fn submodule_paths(stdout: &str) -> Vec<String> {
         .collect()
 }
 
+/// `worktreeSubmodules`, and where it is set when it is `none`.
+struct SubmoduleMode<'a> {
+    value: &'a str,
+    disabled_in: &'a str,
+}
+
 /// worktree add leaves submodules empty; fill them per the setting or `t3.json`. Failures are
 /// logged in Node and never fail the worktree.
-async fn init_submodules<L: ConfigLock>(git: &str, worktree_path: &str, mode: &str, lock: &L) {
+async fn init_submodules<L: ConfigLock>(
+    git: &str,
+    worktree_path: &str,
+    mode: SubmoduleMode<'_>,
+    lock: &L,
+    progress: Option<&dyn CreateWorktreeProgress>,
+) {
     let find = GitRun::new(
         "GitVcsDriver.createWorktree.findSubmodules",
         worktree_path,
@@ -1118,8 +1273,17 @@ async fn init_submodules<L: ConfigLock>(git: &str, worktree_path: &str, mode: &s
             "HEAD:.gitmodules".to_string(),
         ],
     );
-    if execute_git(git, &find).await.is_err() || mode == "none" {
+    if execute_git(git, &find).await.is_err() {
         return;
+    }
+    if mode.value == "none" {
+        if let Some(progress) = progress {
+            progress.on_submodules_disabled(mode.disabled_in);
+        }
+        return;
+    }
+    if let Some(progress) = progress {
+        progress.on_submodules_started();
     }
     let init = GitRun::new(
         "GitVcsDriver.createWorktree.initSubmodules",
@@ -1132,16 +1296,38 @@ async fn init_submodules<L: ConfigLock>(git: &str, worktree_path: &str, mode: &s
             worktree_path,
             "submodules left out: the config lock was not given"
         );
+        if let Some(progress) = progress {
+            progress.on_submodules_finished(false, Some("The repository is locked."));
+        }
         return;
     };
     let updated = match initialized {
-        Ok(_) => update_submodules(git, worktree_path, mode, &[]).await,
+        Ok(_) => update_submodules(git, worktree_path, mode.value, &[], progress).await,
         Err(error) => Err(error),
     };
-    if updated.is_ok() {
+    let Err(error) = updated else {
+        if let Some(progress) = progress {
+            progress.on_submodules_finished(true, None);
+        }
         return;
+    };
+    check_out_cloned_submodules(git, worktree_path, mode.value, progress).await;
+    if let Some(progress) = progress {
+        let detail = match &error {
+            GitFailure::Error(error) => message_of(error),
+            GitFailure::HandBack => SPAWN_FAILED_DETAIL.to_string(),
+        };
+        progress.on_submodules_finished(false, Some(&detail));
     }
-    // One failed clone stops Git before it checks out any submodule; check those out alone.
+}
+
+/// One failed clone stops Git before it checks out any submodule; this checks those out alone.
+async fn check_out_cloned_submodules(
+    git: &str,
+    worktree_path: &str,
+    mode: &str,
+    progress: Option<&dyn CreateWorktreeProgress>,
+) {
     let list = GitRun::new(
         "GitVcsDriver.createWorktree.listSubmodules",
         worktree_path,
@@ -1164,7 +1350,7 @@ async fn init_submodules<L: ConfigLock>(git: &str, worktree_path: &str, mode: &s
         })
         .collect();
     if !cloned.is_empty() {
-        let _ = update_submodules(git, worktree_path, mode, &cloned).await;
+        let _ = update_submodules(git, worktree_path, mode, &cloned, progress).await;
     }
 }
 
@@ -1750,6 +1936,8 @@ mod tests {
             submodules: None,
             fast_checkout: false,
             on_checked_out: None,
+            progress: None,
+            attempt: None,
         }
     }
 
@@ -2367,17 +2555,28 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_percentage_of_a_checkout() {
+        for (line, percent) in [
+            ("Updating files:  78% (2104/2700)", Some(78)),
+            ("Updating files: 100% (2700/2700), done.", Some(100)),
+            ("Preparing worktree (new branch 'x')", None),
+        ] {
+            assert_eq!(checkout_percent(line), percent, "{line}");
+        }
+    }
+
+    #[test]
     fn reads_submodule_paths_and_update_args() {
         assert_eq!(
             submodule_paths("submodule.a.path\nlibs/a\0submodule.b c.path\nb c\0"),
             vec!["libs/a".to_string(), "b c".to_string()]
         );
         assert_eq!(
-            update_submodules_args("recursive", &[]),
+            update_submodules_args("recursive", false, &[]),
             ["submodule", "update", "--init", "--recursive"]
         );
         assert_eq!(
-            update_submodules_args("top-level", &["x".to_string()]),
+            update_submodules_args("top-level", false, &["x".to_string()]),
             ["submodule", "update", "--init", "--force", "--", "x"]
         );
         assert_eq!(strip_line_end("t3-create-1\r\n"), "t3-create-1");

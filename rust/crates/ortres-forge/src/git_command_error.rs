@@ -100,6 +100,20 @@ pub fn output_exceeded_error(
     Value::Object(map)
 }
 
+/// `GitCommandError.message`.
+pub fn message_of(error: &Value) -> String {
+    let text = |key: &str| error[key].as_str().unwrap_or_default();
+    let reason = (error["reason"].as_str())
+        .map(|reason| format!(" ({reason})"))
+        .unwrap_or_default();
+    format!(
+        "Git command failed in {} ({}): {}{reason}",
+        text("operation"),
+        text("cwd"),
+        text("detail"),
+    )
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {

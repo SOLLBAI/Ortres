@@ -22,7 +22,9 @@ use ortres_shared::js_text::{js_trim, js_trim_end};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::git_command_error::{context_error, exit_error, output_exceeded_error, timed_out_error};
+use crate::git_command_error::{
+    context_error, exit_error, message_of, output_exceeded_error, timed_out_error,
+};
 use crate::git_execute::{GitFailure, GitResult, GitRun, execute_git};
 use crate::methods::{HandBack, hand_back_because, is_untrimmed, require_scope};
 use crate::project::project_clone_git::environment;
@@ -242,20 +244,6 @@ fn supports_pathspec_from_file(version: &str) -> bool {
         (Some(major), Some(minor)) => (major, minor) >= (2, 25),
         _ => false,
     }
-}
-
-/// `GitCommandError.message`.
-fn message_of(error: &Value) -> String {
-    let text = |key: &str| error[key].as_str().unwrap_or_default();
-    let reason = (error["reason"].as_str())
-        .map(|reason| format!(" ({reason})"))
-        .unwrap_or_default();
-    format!(
-        "Git command failed in {} ({}): {}{reason}",
-        text("operation"),
-        text("cwd"),
-        text("detail"),
-    )
 }
 
 /// `truncateText`.
