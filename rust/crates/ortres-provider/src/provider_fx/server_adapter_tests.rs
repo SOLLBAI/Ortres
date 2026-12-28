@@ -7,9 +7,14 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::provider_acp::server_adapter::acp_wire_test_support::{
-    WORKSPACE, WireScript, WireServices, WireSession, answer, outbound, selection,
+    WORKSPACE, WireScript, WireServices, WireSession, answer, outbound, run_whole_turn, selection,
+    whole_turn_frames,
 };
 use crate::provider_adapter_error::ProviderAdapterV2Error;
+use crate::provider_core::server_driver_snapshot_test_support::{
+    acp_services, create_input, recorded, recording_spawner, snapshot_services,
+};
+use crate::provider_fx::server_driver::{FxDriverEnv, create_fx_provider_instance};
 
 fn outcome(ok: bool, result: Option<&str>) -> Option<FxSubagentOutcome> {
     Some(FxSubagentOutcome {
@@ -673,4 +678,81 @@ async fn sends_a_custom_model_fx_does_not_list_and_leaves_it_for_default() {
     .open()
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn runs_a_whole_turn_through_the_adapter_of_a_driver_instance() {
+    let mut on_medium = config(FX_DEFAULT_MODEL, FX_0_0_13_MODES).options();
+    on_medium[3]["currentValue"] = json!("medium");
+    let written = |config_id: &str, value: &str| {
+        let mut frames = set_config(config_id, value, config(FX_DEFAULT_MODEL, FX_0_0_13_MODES));
+        frames[1] = answer(
+            "session/set_config_option",
+            json!({ "configOptions": on_medium }),
+        );
+        frames.to_vec()
+    };
+    let failed = json!({ "code": -32603, "message": "Internal error" });
+    let script = WireScript::new(
+        [
+            initialize(),
+            vec![
+                new_session(),
+                answer(
+                    "session/new",
+                    config(FX_DEFAULT_MODEL, FX_0_0_13_MODES).session(),
+                ),
+            ],
+            // A thread without an effort runs on T3's default one.
+            written("effort", "medium"),
+            // fx enforces its saved mode until a client writes one.
+            written("mode", "ask"),
+            whole_turn_frames(SESSION_ID, &failed),
+        ]
+        .concat(),
+    );
+    let (spawn, commands) = recording_spawner(|_| {
+        let status = json!({ "kind": "status", "auth": "missing", "model": FX_DEFAULT_MODEL });
+        (status.to_string(), 0)
+    });
+    let launches = Arc::new(Mutex::new(Vec::new()));
+    let mut adapter = acp_services("/home");
+    adapter.session_runtime = {
+        let (launches, layer) = (Arc::clone(&launches), script.layer());
+        Arc::new(move |options| {
+            lock(&launches).push(options.spawn.clone());
+            layer(options)
+        })
+    };
+    let env = FxDriverEnv {
+        adapter,
+        snapshot: snapshot_services(spawn),
+    };
+    let input = ProviderDriverCreateInput {
+        enabled: false,
+        environment: vec![json!({ "name": "FX_MARK", "value": "own", "sensitive": false })],
+        ..create_input(
+            "instance",
+            FxSettings {
+                binary_path: "/opt/fx".to_owned(),
+                ..FxSettings::default()
+            },
+        )
+    };
+    let (instance, _snapshot) = create_fx_provider_instance(input, env).await.unwrap();
+    let adapter = &*instance.orchestration_adapter;
+    let failure = run_whole_turn(adapter, &script, "default").await;
+    assert_eq!(failure["message"], "Provider turn failed.");
+    // "Default" is read in the thread's own folder.
+    let commands = recorded(&commands);
+    assert!(!commands.is_empty());
+    for command in &commands {
+        assert_eq!(command.args, ["status", "--json"]);
+        assert_eq!(command.cwd.as_deref(), Some(WORKSPACE));
+    }
+    let launches = lock(&launches);
+    assert_eq!(launches.len(), 1);
+    assert_eq!(launches[0].command, "/opt/fx");
+    assert_eq!(launches[0].args, ["acp"]);
+    assert_eq!(launches[0].env.as_ref().unwrap()["FX_MARK"], "own");
 }

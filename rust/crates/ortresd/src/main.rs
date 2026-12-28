@@ -313,6 +313,7 @@ mod preview {
 mod provider_install;
 #[path = "provider/provider_installation_gate.rs"]
 mod provider_installation_gate;
+mod provider_sign_in;
 mod provider {
     mod acp {
         pub mod antigravity_acp_support;
@@ -771,6 +772,7 @@ async fn close_agents() {
         let devices = device::device_service::live::DEVICES.get();
         tokio::join!(
             acp_registry_host::close_all(),
+            provider_sign_in::close_all(),
             project::project_clone_host::PROJECT_CLONES.close(),
             review_guides::REVIEW_GUIDES.close(),
             terminal_rpc::TERMINALS.shutdown(),
@@ -1071,6 +1073,12 @@ async fn serve(
                 ),
             },
         )
+    });
+    inference::inference_host::INFERENCE.get_or_init(|| {
+        Arc::new(inference::inference_host::InferenceHost::production(
+            vcs.node().clone(),
+            prepared.background.clone(),
+        ))
     });
     device::device_service::live::DEVICES.get_or_init(|| {
         Arc::new(device::device_service::live::Devices::production(
