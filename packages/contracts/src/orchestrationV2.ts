@@ -3854,6 +3854,43 @@ export const OrchestrationV2Command = Schema.Union([
 export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
+/**
+ * Records or updates a link an agent asked the user to make. Internal so no
+ * client can mark a request linked without the link being made.
+ */
+export const OrchestrationV2LinkRequestRecord = Schema.Struct({
+  type: Schema.Literal("link_request.record"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  runId: RunId,
+  nodeId: NodeId,
+  turnItemId: TurnItemId,
+  url: Schema.optional(TrimmedNonEmptyString),
+  reason: Schema.String,
+  environmentId: Schema.optional(EnvironmentId),
+  label: Schema.optional(Schema.String),
+  hint: Schema.optional(Schema.String),
+  requestedAccess: Schema.optional(AuthMcpClientAccess),
+  linkStatus: OrchestrationV2LinkRequestStatus,
+  linkedEnvironmentId: Schema.optional(EnvironmentId),
+  linkedLabel: Schema.optional(Schema.String),
+  linkedAccess: Schema.optional(AuthMcpClientAccess),
+  failure: Schema.optional(Schema.String),
+  /**
+   * Cards still being answered when this one linked. Their own answers end
+   * them, so the link leaves them open; never stored on a card.
+   */
+  answeringTurnItemIds: Schema.optional(Schema.Array(TurnItemId)),
+  /** Tells the agent how the card ended, in the same commit that closes it. */
+  wake: Schema.optional(
+    Schema.Struct({
+      messageId: MessageId,
+      text: Schema.String,
+      notification: OrchestrationV2Notification,
+    }),
+  ),
+});
+
 const OrchestrationV2InternalCommand = Schema.Union([
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
@@ -4058,42 +4095,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
     secretStatus: OrchestrationV2SecretRequestStatus,
   }),
-  /**
-   * Records or updates a link an agent asked the user to make. Internal so no
-   * client can mark a request linked without the link being made.
-   */
-  Schema.Struct({
-    type: Schema.Literal("link_request.record"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    runId: RunId,
-    nodeId: NodeId,
-    turnItemId: TurnItemId,
-    url: Schema.optional(TrimmedNonEmptyString),
-    reason: Schema.String,
-    environmentId: Schema.optional(EnvironmentId),
-    label: Schema.optional(Schema.String),
-    hint: Schema.optional(Schema.String),
-    requestedAccess: Schema.optional(AuthMcpClientAccess),
-    linkStatus: OrchestrationV2LinkRequestStatus,
-    linkedEnvironmentId: Schema.optional(EnvironmentId),
-    linkedLabel: Schema.optional(Schema.String),
-    linkedAccess: Schema.optional(AuthMcpClientAccess),
-    failure: Schema.optional(Schema.String),
-    /**
-     * Cards still being answered when this one linked. Their own answers end
-     * them, so the link leaves them open; never stored on a card.
-     */
-    answeringTurnItemIds: Schema.optional(Schema.Array(TurnItemId)),
-    /** Tells the agent how the card ended, in the same commit that closes it. */
-    wake: Schema.optional(
-      Schema.Struct({
-        messageId: MessageId,
-        text: Schema.String,
-        notification: OrchestrationV2Notification,
-      }),
-    ),
-  }),
+  OrchestrationV2LinkRequestRecord,
 ]);
 export type OrchestrationV2InternalCommand = typeof OrchestrationV2InternalCommand.Type;
 

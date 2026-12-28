@@ -234,6 +234,8 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(PEER_LINK_NAMES | AGENT_SESSIONS_SCAN | GET_SETTINGS) => {
                         payload.is_some_and(Value::is_object)
                     }
+                    Some(tag) if crate::peer::rpc::handles(tag) => payload
+                        .is_some_and(|payload| crate::peer::rpc::is_valid_input(tag, payload)),
                     Some(SERVER_PROBE) => payload.is_some_and(crate::server_probe::is_valid_input),
                     Some(SUBSCRIBE_SERVER_LIFECYCLE) => payload.is_some_and(Value::is_object),
                     Some(GET_WORKFLOW_SCRIPT) => payload.is_some_and(is_valid_workflow_script),
@@ -766,6 +768,7 @@ pub fn may_hand_back(tag: &str) -> bool {
         || is_pull_request_method(tag)
         || is_project_clone_method(tag)
         || is_device_service_method(tag)
+        || crate::peer::rpc::handles(tag)
         || preview_sessions::handles(tag)
     {
         return true;
@@ -962,7 +965,7 @@ pub(crate) fn sorted(
 }
 
 /// A hand-back of a payload `is_local` took but the handler does not read.
-fn gate() -> Failure {
+pub(crate) fn gate() -> Failure {
     hand_back_because(HandBack::Gate)
 }
 

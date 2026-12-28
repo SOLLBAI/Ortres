@@ -376,6 +376,7 @@ fn router(
     let router = project_clone_host::routes(router, &project_clone_host::PROJECT_CLONES);
     let router = pull_request_refreshes::routes(router, &pull_request_refreshes::REFRESHES);
     let router = crate::scheduled_tasks::host::routes(router, &tables, vcs.node());
+    let router = crate::peer::rpc::internal_routes(router, &tables, vcs.node());
     router
         .stream(SCHEDULE_EFFECT_WORK, move |_, _| attempts.start())
         .unary(FINISH_EFFECT_ATTEMPT, move |payload, _| {
