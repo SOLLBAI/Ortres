@@ -5,6 +5,7 @@ import {
   ModelSelection,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
+  OrchestrationV2LinkRequestRecord,
   ProjectId,
   ProjectIconOverride,
   ProviderInteractionMode,
@@ -95,6 +96,10 @@ const Request = Schema.Union([
     input: Schema.Struct({ threadIds: Schema.Array(ThreadId), projectId: ProjectId }),
   }),
   Schema.Struct({ op: Schema.Literal("connectHostname") }),
+  Schema.Struct({
+    op: Schema.Literal("linkRequestRecord"),
+    input: OrchestrationV2LinkRequestRecord,
+  }),
   Schema.Struct({
     op: Schema.Literal("guestShareOpen"),
     input: Schema.Struct({
@@ -234,6 +239,10 @@ export const make = Effect.gen(function* () {
       case "connectHostname":
         return endpoint.inspectConnector.pipe(
           Effect.map((facts): DispatchAnswer => ({ ok: facts?.hostname ?? null })),
+        );
+      case "linkRequestRecord":
+        return answer(
+          threads.dispatch(request.input).pipe(Effect.map(({ sequence }) => ({ sequence }))),
         );
       // `GuestShareService.create` dispatches on the orchestrator itself.
       case "guestShareOpen":

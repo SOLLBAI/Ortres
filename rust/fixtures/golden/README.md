@@ -115,6 +115,22 @@ server on that folder, with the folder as its home, and runs `agent.cjs` as ever
 with Node: `imported.sql` holds the rows it wrote, which `acp_registry_management_tests.rs` adds where
 the import stood in the sequence.
 
+## `peerLinks`
+
+`peerLinks/node.ndjson` is one sequence: each case finds what the ones before it left. Two throwaway
+servers were running, this one on port 4971 and the one it links to on 4972. Ports 4973 to 4976
+held a page that is not Ortres, a forward to 4972, a socket that never answers and a self-signed
+certificate; nothing listened on 4979. The `box.*` cases talk to a scripted environment on 4977,
+whose fault is the last part of the case's name.
+
+Between cases the linked environment turned Linked environments off (`list.offThere` to
+`link.offThere`) and was stopped (`list.down` on), this one's setting was off for the `*.disabled`
+cases, and the link's expiry was moved in its database for `*.expired`. The link cards
+`answerRequest` answers were inserted as rows. `subscribeThread.snapshot` keeps only the first item.
+
+Environment ids, the host name, folders, pairing codes and credentials are replaced. Times of the
+recording day and 30 days on are masked when compared.
+
 ## `preview`
 
 One sequence over the methods of the preview sessions, recorded on a server that has just started,

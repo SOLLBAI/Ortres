@@ -1412,6 +1412,40 @@ impl Hanging {
         world: &World,
         work: impl Future<Output = T> + Send + 'static,
     ) -> std::fs::File {
+        let lease = self.abort_only(world, work).await;
+        // A checkout is not cut short, so its hook ends first; opening both ways never blocks.
+        let mut block = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&self.block)
+            .unwrap();
+        block.write_all(b"go\n").unwrap();
+        with_workspace_lease(&lease, async {}).await;
+        block
+    }
+
+    /// `abort` for a script the rollback has to end: it is never told to go on, since it could do
+    /// so before it is ended.
+    async fn abort_ending_script<T: Send + 'static>(
+        &self,
+        world: &World,
+        work: impl Future<Output = T> + Send + 'static,
+    ) {
+        let lease = self.abort_only(world, work).await;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            with_workspace_lease(&lease, async {}),
+        )
+        .await
+        .expect("the script is ended");
+    }
+
+    /// Answers the lease that is held until the rollback has ended.
+    async fn abort_only<T: Send + 'static>(
+        &self,
+        world: &World,
+        work: impl Future<Output = T> + Send + 'static,
+    ) -> String {
         let lease = world.path("abort-lease");
         let mut running = tokio::spawn({
             let lease = lease.clone();
@@ -1429,15 +1463,7 @@ impl Hanging {
         }
         running.abort();
         assert!(running.await.is_err_and(|error| error.is_cancelled()));
-        // A checkout is not cut short, so its hook ends first; opening both ways never blocks.
-        let mut block = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&self.block)
-            .unwrap();
-        block.write_all(b"go\n").unwrap();
-        with_workspace_lease(&lease, async {}).await;
-        block
+        lease
     }
 }
 
@@ -1553,8 +1579,8 @@ async fn a_creation_dropped_during_its_layout_command_ends_the_command_and_undoe
     let service = Arc::clone(&world.service);
     let request = new_worktree(&project, "main", Some("one"));
 
-    let _block = hanging
-        .abort(&world, async move {
+    hanging
+        .abort_ending_script(&world, async move {
             (service.create_for_project_folder(&request, permitted())).await
         })
         .await;

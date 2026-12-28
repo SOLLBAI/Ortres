@@ -40,6 +40,7 @@ mod peer {
     pub mod peer_links;
     pub mod peer_mcp_client;
     pub mod peer_thread_relay;
+    pub mod rpc;
 }
 mod server_probe;
 mod server_runtime_startup;

@@ -242,26 +242,8 @@ export const LoopbackHost = Context.Reference<(host: string) => boolean>(
 const linkLimitsHold = (peer: { readonly capabilities: ExecutionEnvironmentCapabilities }) =>
   peer.capabilities.mcpModeLimitHeader === true && peer.capabilities.linkFence === true;
 
-const make = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const random = yield* SecureRandom.SecureRandom;
-  const digest = yield* Digest.Digest;
-  const httpClient = yield* HttpClient.HttpClient;
-  const environment = yield* ServerEnvironment.ServerEnvironment;
-  const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const isOwnLoopback = yield* LoopbackHost;
-  const enabled = serverSettings.getSettings.pipe(
-    Effect.map((settings) => settings.linkedEnvironmentsEnabled),
-    Effect.orElseSucceed(() => false),
-  );
-
-  /** A fresh name for one link's token; the row records it. */
-  const newSecretName = random.randomBytes(16).pipe(
-    Effect.map((bytes) => `peer-link-${Hex.encode(bytes)}`),
-    Effect.orDie,
-  );
-
+/** Asks an origin for its environment, over a client that follows no redirect. */
+export const makeProbe = (httpClient: HttpClient.HttpClient) => {
   // Only the origin `peerOrigin` checked may receive a pairing code or token:
   // a redirect could forward them anywhere, including plain http.
   const peerHttpClient = HttpClient.transform(httpClient, (response) =>
@@ -289,6 +271,29 @@ const make = Effect.gen(function* () {
       Effect.mapError((error) => probeFailure(origin, error, timeout)),
     );
   };
+
+  return { clientFor, probe };
+};
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const random = yield* SecureRandom.SecureRandom;
+  const digest = yield* Digest.Digest;
+  const { clientFor, probe } = makeProbe(yield* HttpClient.HttpClient);
+  const environment = yield* ServerEnvironment.ServerEnvironment;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const isOwnLoopback = yield* LoopbackHost;
+  const enabled = serverSettings.getSettings.pipe(
+    Effect.map((settings) => settings.linkedEnvironmentsEnabled),
+    Effect.orElseSucceed(() => false),
+  );
+
+  /** A fresh name for one link's token; the row records it. */
+  const newSecretName = random.randomBytes(16).pipe(
+    Effect.map((bytes) => `peer-link-${Hex.encode(bytes)}`),
+    Effect.orDie,
+  );
 
   /** Whether `url` answers as `environmentId`, counting any failure as no. */
   const answersAs = Effect.fn("PeerLinks.answersAs")(function* (
