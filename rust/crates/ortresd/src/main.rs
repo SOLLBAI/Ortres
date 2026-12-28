@@ -350,9 +350,9 @@ mod provider {
         pub mod claude_maintenance;
         pub mod codex_driver;
         pub mod codex_managed_provider;
+        pub mod codex_usage;
         #[cfg(test)]
         pub mod idle_adapter;
-        pub mod codex_usage;
     }
     #[path = "acp_registry_sessions.rs"]
     pub mod acp_registry_sessions;

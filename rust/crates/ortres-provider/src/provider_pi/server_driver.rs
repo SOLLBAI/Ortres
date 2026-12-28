@@ -302,7 +302,7 @@ pub async fn create_pi_provider_instance(
         invalidate_caches: None,
         after_update: None,
         consume_reset_credit: None,
-        orchestration_adapter: Arc::new(orchestration_adapter),
+        orchestration_adapter,
         text_generation: Arc::new(text_generation),
         auth: None,
         acp_session_management: None,
