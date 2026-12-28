@@ -215,7 +215,11 @@ export function histories(items) {
     kept.set(entity, history);
     const streams = payload?.streaming === true || payload?.status === "running";
     const mark = streams ? `${type} ${JSON.stringify(withoutStreamed(payload))}` : undefined;
-    if (streams && history.at(-1)?.mark === mark) history.pop();
+    if (streams) {
+      if (history.at(-1)?.mark === mark) history.pop();
+    } else if (type === "turn-item.updated") {
+      while (history.length > 0 && history.at(-1).mark !== undefined) history.pop();
+    }
     history.push({ mark, item: streams ? { ...item, payload: withoutStreamed(payload) } : item });
   }
   return [...kept.values()].flatMap((history) =>
