@@ -30,6 +30,11 @@ pub struct Listen {
     /// Whether an administrator's policy applies; unknown reads as applying.
     pub managed_policy: bool,
     pub marketplace: crate::marketplace::Marketplace,
+    /// The folder Node's server works in; unknown from a server that does not say.
+    pub cwd: Option<String>,
+    /// Whether neither a service launcher nor a desktop app can update Node's server; unknown
+    /// reads as one could.
+    pub no_self_update: bool,
 }
 
 impl Listen {
@@ -61,6 +66,8 @@ impl Listen {
                     catalog => Some(catalog.as_array()?.clone()),
                 },
             },
+            cwd: value.get("cwd").and_then(Value::as_str).map(str::to_string),
+            no_self_update: value.get("serverSelfUpdate") == Some(&Value::Null),
         })
     }
 }
@@ -115,7 +122,7 @@ mod tests {
 
     #[test]
     fn parses_the_listen_line() {
-        let line = r#"ORTRES_SIDECAR_LISTEN {"host":null,"port":3773,"privateNetworkOnly":true,"mtls":false,"homeDir":"/h","stateDir":"/h/u","secretsDir":"/h/u/secrets","mtlsDir":"/h/u/mtls","dbPath":"/h/u/statev2.sqlite","migrationHead":144,"gitCommand":"/usr/bin/git","collationLocale":"en-US","managedPolicy":false,"marketplaceLibraryDir":"/h/library","marketplaceCatalog":[{"id":"mcp:x"}]}"#;
+        let line = r#"ORTRES_SIDECAR_LISTEN {"host":null,"port":3773,"privateNetworkOnly":true,"mtls":false,"homeDir":"/h","stateDir":"/h/u","secretsDir":"/h/u/secrets","mtlsDir":"/h/u/mtls","dbPath":"/h/u/statev2.sqlite","migrationHead":144,"gitCommand":"/usr/bin/git","collationLocale":"en-US","managedPolicy":false,"marketplaceLibraryDir":"/h/library","marketplaceCatalog":[{"id":"mcp:x"}],"cwd":"/w","serverSelfUpdate":null}"#;
         assert_eq!(
             Listen::parse(line),
             Some(Listen {
@@ -136,10 +143,20 @@ mod tests {
                     library_dir: "/h/library".into(),
                     catalog: Some(vec![serde_json::json!({ "id": "mcp:x" })]),
                 },
+                cwd: Some("/w".into()),
+                no_self_update: true,
             })
         );
         let older = line.replace(r#","managedPolicy":false"#, "");
         assert_eq!(Listen::parse(&older).map(|l| l.managed_policy), Some(true));
+        let silent = line.replace(r#","cwd":"/w","serverSelfUpdate":null"#, "");
+        let service = line.replace(
+            "\"serverSelfUpdate\":null",
+            "\"serverSelfUpdate\":\"boot-service\"",
+        );
+        for line in [silent, service] {
+            assert_eq!(Listen::parse(&line).map(|l| l.no_self_update), Some(false));
+        }
         assert_eq!(Listen::parse("pairingUrl: http://x"), None);
     }
 }

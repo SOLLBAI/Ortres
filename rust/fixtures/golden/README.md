@@ -77,6 +77,17 @@ repository. Each adds `extra.txt`, the pattern file `sparse` (`/a.txt`) and a `t
 it, with a comment, with a trailing comma, or with `"defaultThreadEnvMode": 1`, which makes the file
 invalid. Node's worktrees of the first two held `a.txt` alone, the third every file.
 
+## `server.getNpmRelease`, `server.discoverSourceControl` and `server.updateServer`
+
+The first two were recorded on Windows with only fake command-line tools (and `System32`) on the
+server's `PATH`, an empty home and no tokens in its environment, so nothing reached a network.
+`tools.json` describes the tools: `argument` is the position of the argument a tool answers by. For
+discovery it holds one set of tools per case; wait 30 seconds after changing them, since the server
+keeps what it resolved that long. The server's folder is redacted to `<cwd>`.
+
+`server.updateServer` holds the refusals of all three update methods from a plain `web` server.
+Never record them on one that a service launcher or the desktop app started: that would update it.
+
 ## `agentSessions.import`
 
 Recorded with `enableAgentHistoryImport` on and one session of the project in a throwaway home.
@@ -103,3 +114,11 @@ and deleting its sessions. `node record.mjs <checkout with packages> <empty fold
 server on that folder, with the folder as its home, and runs `agent.cjs` as every agent. Import stays
 with Node: `imported.sql` holds the rows it wrote, which `acp_registry_management_tests.rs` adds where
 the import stood in the sequence.
+
+## `preview`
+
+One sequence over the methods of the preview sessions, recorded on a server that has just started,
+with the events `subscribePreviewEvents` sent meanwhile as the last line. `record.mjs <url>
+<token file>` writes `node.ndjson` with the replies as they are on the wire. No case opens a tab with
+`"runtime": "server"`, which would start a browser. Times, the server's id and the tab ids are masked
+when compared.

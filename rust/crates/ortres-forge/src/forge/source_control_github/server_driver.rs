@@ -223,7 +223,7 @@ fn unreadable_account(host: &str, detail: &str, cause: &GitHubApiError) -> Value
 }
 
 /// `makeSignIn`.
-fn make_sign_in(
+pub fn make_sign_in(
     app_sign_in: Arc<GitHubAppSignIn>,
     app_access: Arc<GitHubAppAccess>,
 ) -> SourceControlSignIn {

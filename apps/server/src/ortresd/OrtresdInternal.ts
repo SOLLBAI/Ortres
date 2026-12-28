@@ -116,6 +116,7 @@ import {
 import { environmentRefreshes, readRepairedEnvironment } from "../os-jank.ts";
 import { OrtresdResourceRpcs } from "./OrtresdResourceRpcs.ts";
 import { OrtresdDevicesRpcs } from "./OrtresdDevicesRpcs.ts";
+import { OrtresdPreviewsRpcs } from "./OrtresdPreviewsRpcs.ts";
 import { OrtresdProjectClonesRpcs } from "./OrtresdProjectClonesRpcs.ts";
 import { OrtresdProviderInstallRpcs } from "./OrtresdProviderInstallRpcs.ts";
 import { OrtresdScheduledTasksRpcs } from "./OrtresdScheduledTasksRpcs.ts";
@@ -555,6 +556,14 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     payload: { workspaceRoots: Schema.Array(Schema.String) },
     success: Schema.Null,
   }),
+  /** Each revision of the pull request readers here, which clients follow in ortresd. */
+  Rpc.make("internal.pullRequests.refreshed", {
+    payload: {
+      readers: Schema.Literals(["pullRequests", "linkedThreads"]),
+      revision: Schema.Int,
+    },
+    success: Schema.Null,
+  }),
   Rpc.make("internal.lifecycle.publish", {
     payload: ServerLifecycleEventInput,
     success: Schema.Null,
@@ -784,6 +793,7 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
   OrtresdAcpRegistryRpcs,
   OrtresdResourceRpcs,
   OrtresdDevicesRpcs,
+  OrtresdPreviewsRpcs,
   OrtresdProjectClonesRpcs,
   OrtresdProviderInstallRpcs,
   OrtresdScheduledTasksRpcs,

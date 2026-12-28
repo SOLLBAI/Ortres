@@ -3,6 +3,7 @@
 
 use std::io::{Error, ErrorKind};
 
+use ortres_forge::vcs_process;
 use ortres_protocol::message::error_defect;
 use ortres_store::errors::sqlite_error_cause;
 use serde_json::Value;
@@ -42,44 +43,11 @@ fn message(name: &str, error: &Value) -> String {
     if let Some(message) = error["message"].as_str() {
         return message.to_owned();
     }
-    let field = |name: &str| error[name].as_str().unwrap_or_default();
-    let place = format!(
-        "{}: {} ({})",
-        field("operation"),
-        field("command"),
-        field("cwd")
-    );
-    match name {
-        "GitCommandError" => git_command_error_message(error),
-        "VcsProcessSpawnError" => format!("VCS process failed to spawn in {place}"),
-        "VcsProcessExitError" => format!(
-            "VCS process failed in {place} exited with {} - {}",
-            error["exitCode"],
-            field("detail")
-        ),
-        "VcsProcessTimeoutError" => format!(
-            "VCS process timed out in {place} after {}ms",
-            error["timeoutMs"]
-        ),
-        "VcsProcessStdinWriteError" => format!(
-            "VCS process failed to write {} bytes to stdin in {place}",
-            error["stdinBytes"]
-        ),
-        "VcsProcessOutputReadError" => {
-            format!("VCS process failed to read {} in {place}", field("stream"))
-        }
-        "VcsProcessOutputLimitError" => format!(
-            "VCS process {} produced {} bytes in {place}, exceeding the {} byte limit",
-            field("stream"),
-            error["observedBytes"],
-            error["maxBytes"]
-        ),
-        "VcsProcessMissingExitCodeError" => {
-            format!("VCS process completed without an exit code in {place}")
-        }
-        // An error class without a message of its own, like `ForgejoCliError`, has an empty one.
-        _ => String::new(),
+    if name == "GitCommandError" {
+        return git_command_error_message(error);
     }
+    // An error class without a message of its own, like `ForgejoCliError`, has an empty one.
+    vcs_process::error_message(name, error).unwrap_or_default()
 }
 
 /// `error.message` of a `GitCommandError`.

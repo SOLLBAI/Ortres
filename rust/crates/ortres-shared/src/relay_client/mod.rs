@@ -1,17 +1,14 @@
 #![allow(dead_code)]
 
-//! Port of `packages/shared/src/relayClient.ts` lines 1–453 (X841, part 1).
-//!
-//! Part 1 defines the shared types, constants, release asset table, version
-//! helpers, lock helpers, config and the resolve/prune half of the relay client.
-//! `install`/`installWithProgress` live after line 453 and are not ported here.
+//! Port of `packages/shared/src/relayClient.ts`: finding, installing and pruning `cloudflared`.
+//! `install` is in `install.rs`.
 
 use std::io;
 use std::path::Path;
-
-pub mod run_command;
-use std::process::Command;
 use std::time::Duration;
+
+mod install;
+pub use install::{Download, DownloadError, Downloading, InstallServices};
 
 use crate::atomic_write::is_windows_rename_lock;
 use crate::host_process;
@@ -19,14 +16,10 @@ use crate::host_process;
 pub const CLOUDFLARED_VERSION: &str = "2026.10.4";
 pub const CLOUDFLARED_MIN_VERSION: &str = "2026.10.3";
 pub const CLOUDFLARED_PATH_ENV_NAME: &str = "ORTRES_CLOUDFLARED_PATH";
-pub const CLOUDFLARED_DOWNLOAD_TIMEOUT: &str = "10 minutes";
 pub const INSTALL_LOCK_RETRY_COUNT: u32 = 100;
-pub const INSTALL_LOCK_RETRY_DELAY: &str = "100 millis";
 pub const INSTALL_LOCK_LEGACY_STALE_MS: i64 = 30 * 60 * 1_000;
-pub const VERSION_PROBE_TIMEOUT: &str = "10 seconds";
-pub const INSTALL_VALIDATION_TIMEOUT: &str = "2 minutes";
+const VERSION_PROBE: Duration = Duration::from_secs(10);
 pub const ACTIVATE_RETRY_COUNT: u32 = 40;
-pub const ACTIVATE_RETRY_DELAY: &str = "250 millis";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RelayClientExecutableSource {
@@ -257,6 +250,23 @@ impl CloudflaredConfig {
     }
 }
 
+/// What `resolve` and `install` read from the server's environment.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RelayClientEnvironment {
+    /// `ORTRES_CLOUDFLARED_PATH`, trimmed and not empty.
+    pub executable_override: Option<String>,
+    pub path: Option<String>,
+}
+
+impl RelayClientEnvironment {
+    pub fn from_process() -> Self {
+        Self {
+            executable_override: CloudflaredConfig::load().executable_override,
+            path: std::env::var("PATH").ok(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloudflaredRelayClientOptions {
     pub base_dir: String,
@@ -378,35 +388,6 @@ pub fn parse_lock_owner_pid(owner: &str) -> Option<i64> {
     }
 }
 
-/// `processIsAlive`. The Windows liveness probe needs a platform helper; this
-/// port assumes alive there so stale locks are not removed on unknown pids.
-pub fn process_is_alive(pid: i64) -> bool {
-    if pid <= 0 {
-        return false;
-    }
-    if cfg!(windows) {
-        return true;
-    }
-    let status = std::process::Command::new("/bin/sh")
-        .arg("-c")
-        .arg("kill -s 0 -- \"$1\"")
-        .arg("t3-process-alive")
-        .arg(pid.to_string())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    match status {
-        Ok(status) if status.success() => true,
-        Ok(_) => {
-            // EPERM means the process exists; only ESRCH is dead. The shell
-            // cannot distinguish here without locale parsing, so check the
-            // /proc entry on Linux when available.
-            Path::new(&format!("/proc/{pid}")).exists()
-        }
-        Err(_) => false,
-    }
-}
-
 /// `isLockContention`.
 pub fn is_lock_contention(error: &io::Error) -> bool {
     if error.kind() == io::ErrorKind::AlreadyExists {
@@ -415,7 +396,10 @@ pub fn is_lock_contention(error: &io::Error) -> bool {
     if is_windows_rename_lock(error) {
         return true;
     }
-    matches!(error.raw_os_error(), Some(17 | 39 | 66))
+    // Windows says `ERROR_ACCESS_DENIED` (5) for a rename onto a held directory.
+    error.kind() == io::ErrorKind::DirectoryNotEmpty
+        || (cfg!(windows) && error.raw_os_error() == Some(5))
+        || matches!(error.raw_os_error(), Some(17 | 39 | 66))
 }
 
 /// `wrapInstallFailure`.
@@ -455,21 +439,33 @@ impl RelayClient {
         }
     }
 
+    /// `path.join`, which also normalizes: the result is shown to the user.
+    fn join(&self, segments: &[&str]) -> String {
+        let windows = self.platform == "win32";
+        let joined = segments
+            .iter()
+            .filter(|segment| !segment.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join(if windows { "\\" } else { "/" });
+        if windows {
+            ortres_paths::normalize_win32_path(&joined)
+        } else {
+            ortres_paths::normalize_posix_path(&joined)
+        }
+    }
+
     fn managed_root(&self) -> String {
-        Path::new(&self.base_dir)
-            .join("tools")
-            .join("cloudflared")
-            .to_string_lossy()
-            .into_owned()
+        self.join(&[&self.base_dir, "tools", "cloudflared"])
     }
 
     fn managed_path_for(&self, version: &str) -> String {
-        Path::new(&self.managed_root())
-            .join(version)
-            .join(format!("{}-{}", self.platform, self.arch))
-            .join(executable_file_name(self.platform))
-            .to_string_lossy()
-            .into_owned()
+        self.join(&[
+            &self.managed_root(),
+            version,
+            &format!("{}-{}", self.platform, self.arch),
+            executable_file_name(self.platform),
+        ])
     }
 
     fn managed_path(&self) -> String {
@@ -495,35 +491,37 @@ impl RelayClient {
         }
     }
 
-    fn run_version_probe(&self, executable_path: &str, timeout: Duration) -> Option<String> {
-        let _ = timeout;
-        let mut command = Command::new(executable_path);
+    /// The version the executable reports, whatever it exits with; `None` when it does not run.
+    async fn run_version_probe(&self, executable_path: &str, timeout: Duration) -> Option<String> {
+        let mut command = tokio::process::Command::new(executable_path);
         command
             .arg("version")
             .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        let output = command.output().ok()?;
-        if !output.status.success() {
-            return None;
-        }
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        let mut output = command.output();
+        let mut attempts = 0;
+        let output = loop {
+            match tokio::time::timeout(timeout, output).await.ok()? {
+                // `ETXTBSY`: a process forked while the download was open for writing.
+                Err(error) if error.raw_os_error() == Some(26) && attempts < 20 => {
+                    attempts += 1;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    output = command.output();
+                }
+                output => break output.ok()?,
+            }
+        };
         parse_cloudflared_version_output(&String::from_utf8_lossy(&output.stdout))
     }
 
-    fn probe_version(&self, executable_path: &str) -> Option<String> {
-        let Ok(metadata) = std::fs::metadata(executable_path) else {
-            return None;
-        };
-        if !metadata.is_file() {
+    async fn probe_version(&self, executable_path: &str) -> Option<String> {
+        if !self.is_executable_file(executable_path) {
             return None;
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if self.platform != "win32" && metadata.permissions().mode() & 0o111 == 0 {
-                return None;
-            }
-        }
-        self.run_version_probe(executable_path, duration_from_seconds(10))
+        self.run_version_probe(executable_path, VERSION_PROBE).await
     }
 
     async fn compatible_candidate(
@@ -532,7 +530,7 @@ impl RelayClient {
         source: RelayClientExecutableSource,
         expected_version: Option<&str>,
     ) -> Option<AvailableRelayClient> {
-        let version = self.probe_version(executable_path)?;
+        let version = self.probe_version(executable_path).await?;
         if compare_cloudflared_versions(&version, CLOUDFLARED_MIN_VERSION) < 0 {
             return None;
         }
@@ -564,8 +562,11 @@ impl RelayClient {
         versions
     }
 
-    async fn resolve_path_executable(&self) -> Option<AvailableRelayClient> {
-        let raw_path = std::env::var("PATH").ok();
+    async fn resolve_path_executable(
+        &self,
+        raw_path: Option<&str>,
+    ) -> Option<AvailableRelayClient> {
+        let raw_path = raw_path.map(str::to_owned);
         let path_value = if self.platform == "win32" {
             raw_path.map(|value| value.trim().to_owned())
         } else {
@@ -576,19 +577,16 @@ impl RelayClient {
         let cwd = std::env::current_dir().unwrap_or_default();
         for directory in path_value.split(delimiter) {
             let working_directory_entry = directory.is_empty() && self.platform != "win32";
-            let trimmed = directory.trim().trim_matches('"');
+            let trimmed = directory.trim();
+            let trimmed = trimmed.strip_prefix('"').unwrap_or(trimmed);
+            let trimmed = trimmed.strip_suffix('"').unwrap_or(trimmed);
             if trimmed.is_empty() && !working_directory_entry {
                 continue;
             }
             let candidate = if working_directory_entry {
-                cwd.join(executable_file_name(self.platform))
-                    .to_string_lossy()
-                    .into_owned()
+                self.join(&[&cwd.to_string_lossy(), executable_file_name(self.platform)])
             } else {
-                Path::new(trimmed)
-                    .join(executable_file_name(self.platform))
-                    .to_string_lossy()
-                    .into_owned()
+                self.join(&[trimmed, executable_file_name(self.platform)])
             };
             if !self.is_executable_file(&candidate) {
                 continue;
@@ -604,16 +602,12 @@ impl RelayClient {
     }
 }
 
-fn duration_from_seconds(seconds: u64) -> Duration {
-    Duration::from_secs(seconds)
-}
-
-impl RelayClientShape for RelayClient {
-    async fn resolve(&self) -> RelayClientStatus {
-        let config = CloudflaredConfig::load();
-        if let Some(override_path) = config.executable_override {
+impl RelayClient {
+    /// `resolve` in the given environment.
+    pub async fn resolve_in(&self, environment: &RelayClientEnvironment) -> RelayClientStatus {
+        if let Some(override_path) = &environment.executable_override {
             if let Some(override_client) = self
-                .compatible_candidate(&override_path, RelayClientExecutableSource::Override, None)
+                .compatible_candidate(override_path, RelayClientExecutableSource::Override, None)
                 .await
             {
                 return available_status(override_client);
@@ -644,7 +638,10 @@ impl RelayClientShape for RelayClient {
                 return available_status(older);
             }
         }
-        if let Some(path_executable) = self.resolve_path_executable().await {
+        if let Some(path_executable) = self
+            .resolve_path_executable(environment.path.as_deref())
+            .await
+        {
             return available_status(path_executable);
         }
         if self.release_asset.is_some() {
@@ -658,6 +655,13 @@ impl RelayClientShape for RelayClient {
                 version: CLOUDFLARED_VERSION.to_owned(),
             }
         }
+    }
+}
+
+impl RelayClientShape for RelayClient {
+    async fn resolve(&self) -> RelayClientStatus {
+        self.resolve_in(&RelayClientEnvironment::from_process())
+            .await
     }
 
     async fn prune_managed_versions(&self) {
