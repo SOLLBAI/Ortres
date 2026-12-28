@@ -226,6 +226,7 @@ describe("ORTRES_RUST_ORCHESTRATOR", () => {
 
   const cursor = ProviderInstanceId.make("cursor");
   const cursorKind = ProviderDriverKind.make("cursor");
+  const modelServer = InferenceServerId.make("local");
   it.live.each([
     [
       "a provider it cannot run is on",
@@ -240,6 +241,25 @@ describe("ORTRES_RUST_ORCHESTRATOR", () => {
       "one would be turned on at startup",
       "provider cursor is on",
       { settings: { providerInstances: { ...replayInstance, [cursor]: { driver: cursorKind } } } },
+    ],
+    [
+      "an OpenCode instance uses a model server",
+      "provider opencode uses a model server",
+      {
+        settings: {
+          inferenceServers: {
+            [modelServer]: { baseUrl: "http://127.0.0.1:1", apiKey: "", enabled: true },
+          },
+          providerInstances: {
+            ...replayInstance,
+            [ProviderInstanceId.make("opencode")]: {
+              driver: ProviderDriverKind.make("opencode"),
+              enabled: true,
+              inferenceServerId: modelServer,
+            },
+          },
+        },
+      },
     ],
     [
       "a thread uses another provider",

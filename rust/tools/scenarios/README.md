@@ -52,6 +52,10 @@ traces; `--keep` keeps the temporary data directories.
 | `pull-request-refreshes`     | Follow the pull request refreshes, invalidate everything and wait for a new revision, then list the pull requests of a project without a remote. Asks no host.                                                                                                          |
 | `codex-turns`                | On a server of its own with a Codex instance: a message, a command that is approved, one that is refused, a stop in a running turn, a message in the same native thread after the server restarts, and a launch in a new worktree, sent twice.                          |
 | `claude-turns`               | On a server of its own with a Claude instance: a message, a command that is approved, one that is refused, a stop in a running turn, and a message in the same native session after the server restarts.                                                                |
+| `opencode-turns`             | The same with OpenCode 1.x, and a question that is answered.                                                                                                                                                                                                            |
+| `opencode2-turns`            | The same with OpenCode 2.x, and a question that is answered.                                                                                                                                                                                                            |
+| `kiro-turns`                 | The same with Kiro.                                                                                                                                                                                                                                                     |
+| `grok-turns`                 | The same with Grok, and a question that is answered.                                                                                                                                                                                                                    |
 | `thread-queue`               | Queue two messages behind a running turn, edit one, answer the question, and see all three run in order.                                                                                                                                                                |
 | `thread-steer`               | Steer a turn that waits for an answer, then answer the question of the new one.                                                                                                                                                                                         |
 | `thread-stop`                | Stop a turn that waits for an answer, resume the queue and send another message.                                                                                                                                                                                        |
@@ -120,6 +124,9 @@ The scenario makes the lock that old instead of waiting.
 - `claude-flow.mjs` does the same with `fake-claude.mjs`, which stands in for the stream-json mode of
   the Claude CLI and keeps its transcripts where the SDK looks for them. No Claude or Anthropic
   variable of the machine reaches the server.
+- `provider-flows.mjs` has one conversation for the agents that need nothing of their own.
+  `fake-opencode.mjs` is `opencode serve`, 1.x or 2.x; `fake-acp.mjs` is Kiro and Grok. A call that a
+  fake does not know fails the flow.
 - `thread-flows.mjs` drives the threads and `thread-tables.mjs` reads and evens out what they leave.
   The two restart flows come last, since they also check the threads of the flows before them.
 - Volatile values (temporary paths, timestamps, PIDs, generated IDs) are masked by

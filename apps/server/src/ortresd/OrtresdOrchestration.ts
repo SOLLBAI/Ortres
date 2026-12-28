@@ -1,4 +1,6 @@
 import {
+  isLocalProviderInstance,
+  ProviderDriverKind,
   providerInstanceConfigEnabledFlag,
   resolveProviderInstanceEnabled,
   ServerSettings,
@@ -53,6 +55,8 @@ const forgetCurrentBackup = Effect.gen(function* () {
   ),
 );
 
+const OPENCODE = ProviderDriverKind.make("opencode");
+
 const keepThreadsHere = (reason: string) =>
   Effect.logWarning(
     `ORTRES_RUST_ORCHESTRATOR has no effect, so this server runs the threads: ${reason}`,
@@ -72,7 +76,16 @@ const unfit = Effect.gen(function* () {
   const runnable = new Set<string>();
   for (const [id, instance] of Object.entries(deriveProviderInstanceConfigMap(settings))) {
     if (isRunnable(instance.driver)) {
-      if (resolveProviderInstanceEnabled(instance)) runnable.add(id);
+      if (!resolveProviderInstanceEnabled(instance)) continue;
+      // ortresd cannot issue an OpenCode server its credential for the inference gateway.
+      if (
+        instance.driver === OPENCODE &&
+        instance.inferenceServerId !== undefined &&
+        isLocalProviderInstance(instance, settings.inferenceServers)
+      ) {
+        return `the provider ${id} uses a model server, which ortresd cannot do for OpenCode yet`;
+      }
+      runnable.add(id);
       continue;
     }
     // One without an on/off choice is turned on at startup when its CLI is found.
