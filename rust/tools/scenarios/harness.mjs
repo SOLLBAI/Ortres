@@ -24,6 +24,26 @@ export function sanitizedEnv(extra = {}) {
   return { ...env, ...extra };
 }
 
+/** No signed-in CLI and no way out but loopback, so that no server reaches a real account. */
+function offlineEnv(tmp) {
+  const closed = "http://127.0.0.1:9";
+  return {
+    HTTP_PROXY: closed,
+    HTTPS_PROXY: closed,
+    http_proxy: closed,
+    https_proxy: closed,
+    NO_PROXY: "127.0.0.1,localhost",
+    no_proxy: "127.0.0.1,localhost",
+    GH_CONFIG_DIR: NodePath.join(tmp, "gh"),
+    GH_TOKEN: "",
+    GITHUB_TOKEN: "",
+    GLAB_CONFIG_DIR: NodePath.join(tmp, "glab"),
+    GITLAB_TOKEN: "",
+    AZURE_CONFIG_DIR: NodePath.join(tmp, "azure"),
+    AZURE_CORE_COLLECT_TELEMETRY: "0",
+  };
+}
+
 export async function reservePort() {
   return await new Promise((resolve, reject) => {
     const server = NodeNet.createServer();
@@ -273,7 +293,7 @@ export async function startBackend(options) {
   const home = NodePath.join(tmp, "home");
   writeReplaySettings(home, repoRoot);
   const port = await reservePort();
-  const env = sanitizedEnv();
+  const env = sanitizedEnv(offlineEnv(tmp));
   const flags = ["--base-dir", home, "--port", String(port), "--host", "127.0.0.1", "--no-browser"];
   let child;
   if (backend === "node") {
