@@ -12,6 +12,7 @@ use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
+use super::background_tests::{build_started, init, roster_frame, schedule_wakeup};
 use super::test_harness::*;
 use super::{DRIVER, claude_provider_capabilities_v2, lock};
 use crate::provider::drivers::claude_driver::ClaudeDriverSettings;
@@ -1040,8 +1041,7 @@ fn live_changes(harness: &Harness) -> Vec<Value> {
 }
 
 /// 8380 "applies model, effort and Fast changes to a process running a background shell, but not
-/// thinking or a cleared effort", without the background shell: a change the process cannot take
-/// opens a new one here.
+/// thinking or a cleared effort"
 #[tokio::test(start_paused = true)]
 async fn applies_model_effort_and_fast_changes_to_the_live_process() {
     let harness = Harness::new().await;
@@ -1050,7 +1050,9 @@ async fn applies_model_effort_and_fast_changes_to_the_live_process() {
         .start(model_turn(&harness, 1, opus, Value::Null))
         .await
         .unwrap();
+    harness.offer(build_started()).await;
     harness.finish("model-result-1").await;
+    assert!(harness.has_background_work().await);
     let slow = json!([{ "id": "fastMode", "value": false }]);
     harness
         .start(model_turn(&harness, 2, opus, slow))
@@ -1083,17 +1085,25 @@ async fn applies_model_effort_and_fast_changes_to_the_live_process() {
     );
     assert_eq!(harness.processes(), 1);
     let no_thinking = json!([{ "id": "thinking", "value": false }]);
-    harness
-        .start(model_turn(
-            &harness,
-            5,
-            "claude-haiku-4-5-20251001",
-            no_thinking,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(harness.processes(), 2);
+    let haiku = "claude-haiku-4-5-20251001";
+    for (ordinal, model, options) in [
+        (5, "claude-sonnet-4-6", no_thinking),
+        (6, haiku, Value::Null),
+    ] {
+        let refused = harness
+            .start(model_turn(&harness, ordinal, model, options))
+            .await
+            .unwrap_err();
+        let cause = refused.to_cause().to_string();
+        assert!(
+            cause.contains("ClaudeBackgroundWorkBlocksQueryReplacementError"),
+            "{cause}"
+        );
+    }
+    assert_eq!(harness.processes(), 1);
+    assert_eq!(harness.offered().len(), 4);
     assert_eq!(live_changes(&harness).len(), 3);
+    assert!(harness.has_background_work().await);
 }
 
 // 8470 "applies a model change sent with a steer to the running turn"
@@ -1229,6 +1239,38 @@ async fn a_model_change_after_an_update_starts_the_new_version() {
     assert_eq!(harness.offered().len(), 3);
 }
 
+// 8930 "keeps a process that runs background work until that work ends"
+#[tokio::test(start_paused = true)]
+async fn an_update_waits_for_background_work_to_end() {
+    let program = Arc::new(Mutex::new("/opt/claude/1.0.0".to_owned()));
+    let installed = Arc::clone(&program);
+    let harness = Harness::with(Options {
+        read_program: Arc::new(move || Some(lock(&installed).clone())),
+        ..Options::default()
+    })
+    .await;
+    let sonnet = "claude-sonnet-4-6";
+    let turn = |ordinal, model| model_turn(&harness, ordinal, model, Value::Null);
+    harness.start(turn(1, "claude-opus-5-5")).await.unwrap();
+    harness.offer(build_started()).await;
+    harness.finish("update-result-1").await;
+    assert!(harness.has_background_work().await);
+    *lock(&program) = "/opt/claude/1.0.1".to_owned();
+    harness.start(turn(2, sonnet)).await.unwrap();
+    harness.finish("update-result-2").await;
+    assert_eq!(live_changes(&harness)[0], json!({ "model": sonnet }));
+    assert_eq!(harness.processes(), 1);
+
+    // The background shell ended: the next turn starts the new version.
+    harness.offer(roster_frame("empty", &[])).await;
+    assert!(!harness.has_background_work().await);
+    harness.start(turn(3, sonnet)).await.unwrap();
+    harness.settle().await;
+    assert_eq!(harness.processes(), 2);
+    assert_eq!(harness.options()["model"], sonnet);
+    assert_eq!(harness.offered().len(), 3);
+}
+
 const FIRST_REPLY: &str = "00000000-0000-4000-8000-000000000c01";
 const SECOND_REPLY: &str = "00000000-0000-4000-8000-000000000c02";
 
@@ -1261,9 +1303,19 @@ fn terminal_exchange() -> String {
 }
 
 /// `nextTurnAfter`: runs a turn of two replies, writes the transcript, then starts the next turn.
+/// What the process still has to do when the next turn starts.
+#[derive(Clone, Copy, PartialEq)]
+enum Pending {
+    Nothing,
+    Shell,
+    Wakeup,
+    WakeupDueNow,
+}
+
 async fn next_turn_after(
     transcript: Option<&dyn Fn(&str) -> String>,
     pinned_head: Option<&str>,
+    work: Pending,
 ) -> Harness {
     let config = tempfile::tempdir().unwrap();
     let mut harness = Harness::with(Options {
@@ -1279,6 +1331,14 @@ async fn next_turn_after(
         .start(harness.turn("stale-1", 1, "Request 1"))
         .await
         .unwrap();
+    match work {
+        Pending::Nothing => {}
+        Pending::Shell => harness.offer(build_started()).await,
+        Pending::Wakeup | Pending::WakeupDueNow => {
+            let frames = schedule_wakeup(&harness, "toolu_stale_wakeup", Some(3_600));
+            harness.offer_all(frames).await;
+        }
+    }
     harness
         .offer(assistant_frame(FIRST_REPLY, "Working."))
         .await;
@@ -1295,10 +1355,18 @@ async fn next_turn_after(
             transcript(&prompt_uuid),
         );
     }
-    harness
-        .start(harness.turn("stale-2", 2, "Request 2"))
-        .await
-        .unwrap();
+    if work == Pending::WakeupDueNow {
+        harness.advance(3_600).await;
+    }
+    let (next, ()) = tokio::join!(
+        harness.start(harness.turn("stale-2", 2, "Request 2")),
+        async {
+            if work == Pending::WakeupDueNow {
+                harness.offer(init("init-wake")).await;
+            }
+        }
+    );
+    next.unwrap();
     harness.settle().await;
     harness
 }
@@ -1313,14 +1381,14 @@ async fn replaces_a_warm_process_that_missed_messages() {
             + &transcript_entry("assistant", "terminal-reply", reply(&"y".repeat(1_200_000)))
     };
     for transcript in [&changed as &dyn Fn(&str) -> String, &long] {
-        let harness = next_turn_after(Some(transcript), None).await;
+        let harness = next_turn_after(Some(transcript), None, Pending::Nothing).await;
         assert_eq!(harness.processes(), 2);
         assert_eq!(harness.options()["resume"], NATIVE_SESSION);
         assert_eq!(harness.options().get("resumeSessionAt"), None);
     }
 }
 
-// 11854 "keeps the warm process when $name", all but the three background-work cases
+// 11854 "keeps the warm process when $name" (8 cases)
 #[tokio::test(start_paused = true)]
 async fn keeps_a_warm_process_that_missed_nothing() {
     let lagging = |prompt: &str| {
@@ -1355,9 +1423,14 @@ async fn keeps_a_warm_process_that_missed_nothing() {
         ("the tail holds none of its messages", Some(&old), None),
     ];
     for (name, transcript, pinned_head) in cases {
-        let harness = next_turn_after(transcript, pinned_head).await;
+        let harness = next_turn_after(transcript, pinned_head, Pending::Nothing).await;
         assert_eq!(harness.processes(), 1, "{name}");
         assert_eq!(harness.offered().len(), 2, "{name}");
+    }
+    for work in [Pending::Shell, Pending::Wakeup, Pending::WakeupDueNow] {
+        let harness = next_turn_after(Some(&changed), None, work).await;
+        assert_eq!(harness.processes(), 1);
+        assert_eq!(harness.offered().len(), 2);
     }
 }
 

@@ -29,7 +29,9 @@ use ortres_provider::provider_core::server_id_allocator::derive;
 use ortres_provider::provider_core::server_provider_adapter::{
     ProviderAdapterV2, ProviderAdapterV2SessionRuntime,
 };
-use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
+use ortres_provider::provider_core::server_provider_continuation_requests::{
+    self, ProviderContinuationRequest,
+};
 use ortres_provider::provider_failure_text::{ProviderFailureInput, make_provider_failure};
 use ortres_provider::server_mcp_provider_sessions::{self, McpProviderSessions};
 use ortres_shared::agent_scope::AgentScope;
@@ -49,6 +51,8 @@ use crate::text_generation::claude_text_generation::RouteClaudeModelCatalog;
 pub const THREAD: &str = "thread-claude-wake";
 pub const NATIVE_SESSION: &str = "native-thread-claude-wake";
 pub const CWD: &str = "/workspace";
+/// What the clock of a new harness shows.
+const STARTED_AT: i64 = 1_790_000_000_000;
 
 /// How the CLI answers a control request.
 pub enum Reply {
@@ -86,6 +90,9 @@ pub struct Seen {
     /// The model each subagent's transcript names.
     pub models: HashMap<String, String>,
     pub lookups: Vec<ClaudeAgentSdkSubagentLookupInput>,
+    pub continuations: Vec<ProviderContinuationRequest>,
+    /// How many processes were closed.
+    pub closes: usize,
     pub stderr: String,
     /// The signal that ends the process, in place of exit code 1.
     pub exit_signal: Option<&'static str>,
@@ -169,6 +176,7 @@ impl ClaudeQueryTransport for FakeCli {
     }
 
     fn close(self) -> CloseFuture {
+        lock(&self.seen).closes += 1;
         Box::pin(tokio::time::sleep(self.close_delay))
     }
 }
@@ -285,6 +293,7 @@ pub struct Harness {
     pub thread: Value,
     pub attachments: tempfile::TempDir,
     pub home: tempfile::TempDir,
+    started: tokio::time::Instant,
 }
 
 pub fn model_selection() -> Value {
@@ -322,6 +331,7 @@ impl Harness {
         let seen = Arc::new(Mutex::new(Seen::default()));
         let attachments = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
+        let started = tokio::time::Instant::now();
         let adapter = ClaudeAdapterV2::make(adapter_input(
             &seen,
             options,
@@ -337,12 +347,22 @@ impl Harness {
             thread,
             attachments,
             home,
+            started,
         }
     }
 
     /// Waits until every task waits for input: the paused clock moves only then.
     pub async fn settle(&self) {
         tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+
+    /// What the adapter's clock shows.
+    pub fn now(&self) -> i64 {
+        STARTED_AT + i64::try_from(self.started.elapsed().as_millis()).unwrap()
+    }
+
+    pub async fn advance(&self, seconds: u64) {
+        tokio::time::sleep(Duration::from_secs(seconds)).await;
     }
 
     pub fn turn(&self, attempt: &str, ordinal: u64, text: &str) -> Value {
@@ -418,6 +438,55 @@ impl Harness {
     pub async fn offer(&self, frame: Value) {
         let _ = lock(&self.seen).stdout.last().unwrap().send(frame);
         self.settle().await;
+    }
+
+    /// Prints frames at once, so the adapter reads the later ones while it handles the first.
+    pub async fn offer_all(&self, frames: impl IntoIterator<Item = Value>) {
+        let stdout = lock(&self.seen).stdout.last().unwrap().clone();
+        for frame in frames {
+            let _ = stdout.send(frame);
+        }
+        self.settle().await;
+    }
+
+    /// Starts the turn that orchestration runs for a continuation request.
+    pub async fn continue_turn(&self, attempt: &str, ordinal: u64) {
+        let turn = with(
+            self.turn(attempt, ordinal, "Background task completed."),
+            json!({ "message": { "createdBy": "agent", "creationSource": "provider" } }),
+        );
+        self.start(turn).await.unwrap();
+        self.settle().await;
+    }
+
+    pub async fn user_turn(&self, attempt: &str, ordinal: u64, text: &str) {
+        self.start(self.turn(attempt, ordinal, text)).await.unwrap();
+        self.settle().await;
+    }
+
+    pub fn continuations(&self) -> Vec<ProviderContinuationRequest> {
+        lock(&self.seen).continuations.clone()
+    }
+
+    /// The background tasks the thread shows.
+    pub fn roster(&self) -> Vec<Value> {
+        self.latest_thread()["pendingBackgroundTasks"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub async fn has_background_work(&self) -> bool {
+        self.session.has_pending_background_work().unwrap().await
+    }
+
+    /// The text of the assistant's messages, as the events updated them.
+    pub fn assistant_texts(&self) -> Vec<Value> {
+        self.events_of("message.updated")
+            .into_iter()
+            .filter(|event| event["message"]["role"] == "assistant")
+            .map(|mut event| event["message"]["text"].take())
+            .collect()
     }
 
     /// The process calls one of the client's callbacks.
@@ -681,6 +750,15 @@ fn adapter_input(
     let resolved = Arc::clone(seen);
     let resolve = options.resolve;
     let started = tokio::time::Instant::now();
+    let continuation_requests = server_provider_continuation_requests::layer();
+    let requested = continuation_requests.clone();
+    let continued = Arc::clone(seen);
+    tokio::spawn(async move {
+        loop {
+            let request = requested.take().await;
+            lock(&continued).continuations.push(request);
+        }
+    });
     let mut environment = options.environment;
     // Nothing here may read the machine's own Claude settings.
     if !environment
@@ -702,7 +780,7 @@ fn adapter_input(
             runner: Arc::new(query_runner(seen, options.answer, options.close_delay)),
             seen: Arc::clone(seen),
         }),
-        continuation_requests: ProviderContinuationRequests::new(),
+        continuation_requests,
         mcp_sessions: options.mcp_sessions,
         installation_gate: options.installation_gate,
         resolve_settings: Arc::new(move |asked| {
@@ -730,9 +808,7 @@ fn adapter_input(
             model_catalog: Arc::new(move || std::future::ready(catalog.clone()).boxed()),
             route_model_catalog: options.route_model_catalog,
         },
-        clock: Arc::new(move || {
-            1_790_000_000_000 + i64::try_from(started.elapsed().as_millis()).unwrap()
-        }),
+        clock: Arc::new(move || STARTED_AT + i64::try_from(started.elapsed().as_millis()).unwrap()),
     }
 }
 
