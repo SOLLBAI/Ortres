@@ -199,6 +199,8 @@ const waiting = new Map();
 const ask = async (toolName, toolUseId, input) => {
   const requestId = NodeCrypto.randomUUID();
   const answer = new Promise((resolve) => waiting.set(requestId, resolve));
+  // The SDK hands a request on at once, before the frames that it still has in its queue.
+  await new Promise((resolve) => setTimeout(resolve, 200));
   write({
     type: "control_request",
     request_id: requestId,
@@ -477,7 +479,7 @@ const turnsByWord = [
   [
     /\bworkflow\b/i,
     () => {
-      const transcriptDir = NodePath.join(project, NodePath.basename(sessionId), "workflow");
+      const transcriptDir = NodePath.join(root, "workflow");
       NodeFS.mkdirSync(transcriptDir, { recursive: true });
       const member = {
         type: "assistant",

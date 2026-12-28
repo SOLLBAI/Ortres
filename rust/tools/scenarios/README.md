@@ -122,6 +122,8 @@ The scenario makes the lock that old instead of waiting.
 - `claude-flow.mjs` does the same with `fake-claude.mjs`, which stands in for the stream-json mode of
   the Claude CLI and keeps its transcripts where the SDK looks for them. No Claude or Anthropic
   variable of the machine reaches the server.
+- `claude-daily-flow.mjs` drives the same program on servers of its own, and compares what its threads
+  leave like `thread-flows.mjs`. `turnsByWord` in `fake-claude.mjs` says which words do what.
 - `thread-flows.mjs` drives the threads and `thread-tables.mjs` reads and evens out what they leave.
   The two restart flows come last, since they also check the threads of the flows before them.
 - Volatile values (temporary paths, timestamps, PIDs, generated IDs) are masked by

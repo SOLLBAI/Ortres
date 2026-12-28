@@ -69,10 +69,11 @@ function claudeDailyFlow(name, run, prepare = () => {}) {
 async function woken(thread, text) {
   const run = await thread.until("the end of the wake turn", () =>
     [...thread.records.values()].find(
-      (one) => one.ordinal === 2 && one.userMessageId !== undefined && one.completedAt,
+      (one) => one.ordinal === 2 && one.userMessageId !== undefined && one.checkpointId,
     ),
   );
   expectEqual(run.status, "completed", "The wake turn");
+  await thread.flow.quiet();
   expectEqual((await thread.said()).at(-1), `assistant: ${text}`, "What Claude said by itself");
 }
 
@@ -175,8 +176,9 @@ export const claudeDailyFlows = [
     );
     unwrapExit(await stop(workflow.id), "orchestration.stopWorkflow");
     await thread.until("the end of the workflow", () => {
+      // The node of the workflow has the same id.
       const now = thread.records.get(workflow.id);
-      return now.status !== "running" && now;
+      return now.workflow !== undefined && now.status !== "running";
     });
     const again = await stop(workflow.id);
     expect(again._tag === "Failure", "A workflow that is over cannot be stopped", again);
