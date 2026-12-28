@@ -527,6 +527,7 @@ describe("Grok native questions", () => {
       });
       const question = yield* Deferred.make<OrchestrationV2UserInputQuestion>();
       const request = yield* Deferred.make<OrchestrationV2RuntimeRequest>();
+      const itemStoredFirst = yield* Deferred.make<boolean>();
       const terminal = yield* Deferred.make<void>();
       yield* runtime.events.pipe(
         Stream.runForEach((event) => {
@@ -537,7 +538,10 @@ describe("Grok native questions", () => {
           )
             return Deferred.succeed(question, event.turnItem.questions[0]);
           if (event.type === "runtime_request.updated")
-            return Deferred.succeed(request, event.runtimeRequest);
+            return Deferred.isDone(question).pipe(
+              Effect.flatMap((stored) => Deferred.succeed(itemStoredFirst, stored)),
+              Effect.andThen(Deferred.succeed(request, event.runtimeRequest)),
+            );
           if (event.type === "turn.terminal") return Deferred.succeed(terminal, undefined);
           return Effect.void;
         }),
@@ -596,6 +600,8 @@ describe("Grok native questions", () => {
         ],
       });
       const pending = yield* Deferred.await(request);
+      // An answer can come at once, and closes only an item that is stored.
+      assert.isTrue(yield* Deferred.await(itemStoredFirst));
       assert.equal(pending.kind, "user_input");
       assert.equal(pending.responseCapability.type, "live");
       yield* runtime.respondToRuntimeRequest({
