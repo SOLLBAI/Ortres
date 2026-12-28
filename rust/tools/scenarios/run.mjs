@@ -151,12 +151,9 @@ function describeMismatch(left, right, trail = "") {
 /** ortresd with `ORTRES_RUST_ORCHESTRATOR`, beside the ortresd that leaves the threads to Node. */
 const THREADS_BACKEND = "ortresd-threads";
 
-function runsOn(flow, backendName, options) {
+function runsOn(flow, backendName) {
   if (backendName === "node") return flow.ortresdOnly !== true;
-  const rustOrchestrator = backendName === THREADS_BACKEND || options.rustOrchestrator;
-  // ortresd runs only ACP Registry agents, and a Codex instance makes Node keep the threads.
-  if (rustOrchestrator && flow.name === codexFlow.name) return false;
-  return backendName !== THREADS_BACKEND || flow.threads === true;
+  return backendName !== THREADS_BACKEND || flow.threads === true || flow === codexFlow;
 }
 
 async function runBackend(backendName, options, flowList) {
@@ -248,11 +245,11 @@ async function main() {
 
   const results = {};
   for (const backendName of backendNames) {
-    const runnable = flowList.filter((flow) => runsOn(flow, backendName, options));
+    const runnable = flowList.filter((flow) => runsOn(flow, backendName));
     console.log(`Running ${runnable.length} scenario flow(s) against ${backendName}...`);
     results[backendName] = await runBackend(backendName, options, runnable);
   }
-  const threadFlowList = flowList.filter((flow) => runsOn(flow, THREADS_BACKEND, options));
+  const threadFlowList = flowList.filter((flow) => runsOn(flow, THREADS_BACKEND));
   if (backendNames.includes("ortresd") && !options.rustOrchestrator && threadFlowList.length > 0) {
     console.log(`Running ${threadFlowList.length} scenario flow(s) against ${THREADS_BACKEND}...`);
     try {

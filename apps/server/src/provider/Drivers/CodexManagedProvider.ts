@@ -310,6 +310,15 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     orchestrationAdapter,
     textGeneration,
     auth: runtime.auth.controller,
+    managedRuntime: runtime.resolve.pipe(
+      Effect.map(({ config: { binaryPath, homePath, launchArgs }, environment, revision }) => ({
+        binaryPath,
+        homePath,
+        launchArgs,
+        environment,
+        revision,
+      })),
+    ),
     snapshotForCwd: (cwd: string) =>
       enabled
         ? resolveRuntime.pipe(

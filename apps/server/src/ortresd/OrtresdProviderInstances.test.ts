@@ -22,6 +22,7 @@ import * as OrtresdProviderInstances from "./OrtresdProviderInstances.ts";
 
 const replay = ProviderInstanceId.make("replay");
 const codex = ProviderInstanceId.make("codex");
+const cursor = ProviderInstanceId.make("cursor");
 
 interface Sent {
   readonly revision: number;
@@ -70,7 +71,11 @@ const setup = Effect.gen(function* () {
       },
     } as unknown as ProviderInstance;
   };
-  let instances = [instance(replay, "acpRegistry"), instance(codex, "codex")];
+  let instances = [
+    instance(replay, "acpRegistry"),
+    instance(codex, "codex"),
+    instance(cursor, "cursor"),
+  ];
   // Unlike the instance's own snapshot, it keeps the models of the last start.
   let shown: ReadonlyArray<ServerProvider> = [
     {
@@ -142,11 +147,12 @@ describe("OrtresdProviderInstances", () => {
         first.instances.map(({ instanceId, driver, config }) => ({ instanceId, driver, config })),
         [
           { instanceId: "replay", driver: "acpRegistry", config: { a: 1 } },
-          { instanceId: "codex", driver: "codex", config: undefined },
+          { instanceId: "codex", driver: "codex", config: { a: 1 } },
+          { instanceId: "cursor", driver: "cursor", config: undefined },
         ],
       );
       // ortresd gets no secret that it has no use for.
-      assert.notInclude(JSON.stringify(first.instances[1]), "launch-value");
+      assert.notInclude(JSON.stringify(first.instances[2]), "launch-value");
       assert.deepStrictEqual(
         first.providers.map(({ models }) => models.map(({ slug }) => slug)),
         [["multi-turn"]],
@@ -156,10 +162,10 @@ describe("OrtresdProviderInstances", () => {
       assert.isAbove(second.revision, first.revision);
       yield* remove(codex);
       let latest = yield* Queue.take(sent);
-      while (latest.instances.length > 1) latest = yield* Queue.take(sent);
+      while (latest.instances.length > 2) latest = yield* Queue.take(sent);
       assert.deepStrictEqual(
         latest.instances.map(({ instanceId }) => instanceId),
-        ["replay"],
+        ["replay", "cursor"],
       );
       yield* Effect.yieldNow;
       yield* changeStatus;
