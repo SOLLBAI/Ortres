@@ -5,6 +5,7 @@ name: Rust branch check
 #   gh workflow run rust-branch-check.yml --ref <branch>                   the whole workspace
 #   gh workflow run rust-branch-check.yml --ref <branch> -f package=<crate>  one crate, much sooner
 #   … -f package="<crate> <crate>"                                        several in one build
+# With -f node=true it also runs the tests that start the real Node server's workers.
 # With -f os=windows-latest it runs the tests on Windows instead of Linux, without lint.
 # With -f scenarios=true it also builds ortresd and runs the scenario suite on the same system, with
 # the threads in ortresd (rust/tools/scenarios, --rust-orchestrator), then the ChatGPT sign-in.
@@ -24,6 +25,10 @@ on:
         type: choice
         options: [ubuntu-24.04, windows-latest]
         default: ubuntu-24.04
+      node:
+        description: Install the Node server too, for the tests that skip without ORTRES_NODE_CHECKOUT.
+        type: boolean
+        default: false
       scenarios:
         description: Also run the scenario suite with the threads in ortresd.
         type: boolean
@@ -88,6 +93,18 @@ jobs:
         if: ${{ matrix.check == 'lint' }}
         working-directory: rust
         run: cargo fmt --check
+
+      - name: Install the Node server
+        if: ${{ inputs.node && matrix.check == 'test' }}
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter ortres...
+          save-pnpm-store: "false"
+
+      - name: Name the Node server's checkout
+        if: ${{ inputs.node && matrix.check == 'test' }}
+        shell: bash
+        run: echo "ORTRES_NODE_CHECKOUT=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
 
       # rust-workspace.yml gives the memory reasons for leaving ortres-types out and for building
       # the unit tests first.

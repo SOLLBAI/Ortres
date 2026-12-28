@@ -795,10 +795,10 @@ async fn routes_a_turns_catalog_without_a_cwd_and_leaves_launch_settings_alone()
             .and_then(|entry| entry.api_model.clone())
     };
 
-    let routed = route(base.clone(), None, None).await;
+    let routed = route(base.clone(), None, None).await.unwrap();
     assert_eq!(api_model(&routed).as_deref(), Some("haiku"));
     let launch = json!({ "env": { "ANTHROPIC_MODEL": "x" } });
-    let kept = route(base.clone(), None, Some(launch)).await;
+    let kept = route(base.clone(), None, Some(launch)).await.unwrap();
     assert_eq!(api_model(&kept), api_model(&base));
 }
 

@@ -82,6 +82,22 @@ export interface ProviderInstance {
     ProviderSetupError,
     Scope.Scope
   >;
+  /** What the Claude sessions that ortresd runs share with this instance's status checks. */
+  readonly claudeSessions?: {
+    /** The driver's model catalog, and the model whose weekly limit overage usage counts on. */
+    readonly catalog: Effect.Effect<{
+      readonly models: ReadonlyArray<unknown>;
+      readonly overageIncluded: string | undefined;
+    }>;
+    /** The model ids Claude Code reported, where they hold in `cwd`. */
+    readonly reportedModels: (
+      cwd: string | null,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly value: string; readonly resolvedModel?: string | undefined }>
+    >;
+    /** A session started in `cwd`, so its workspace may have changed. */
+    readonly started: (cwd: string) => Effect.Effect<void>;
+  };
   /** What the driver made it from, for ortresd to run its sessions. It can hold secrets. */
   readonly launch?: Pick<
     ProviderDriverCreateInput<unknown>,

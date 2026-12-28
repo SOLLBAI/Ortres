@@ -642,7 +642,7 @@ impl ClaudeProcess {
         }
     }
 
-    /// `SIGKILL`s the CLI's group (Unix) and the CLI itself.
+    /// `SIGKILL`s the CLI's group (Unix) or its process tree (Windows), and the CLI itself.
     pub async fn kill(&self) {
         #[cfg(unix)]
         if !self.has_exited()
@@ -751,6 +751,10 @@ fn supervise(mut supervised: Supervised) -> Result<ClaudeProcess, ClaudeProcessE
             tokio::select! {
                 status = supervised.child.wait() => break status,
                 () = kill.notified() => {
+                    // Windows has no process group; the CLI's jobs die with their tree, as
+                    // `killTree` of SpawnWorker.ts ends it. The held child keeps its pid.
+                    #[cfg(windows)]
+                    crate::node_child_process::taskkill(supervised.pid).await;
                     let _ = supervised.child.start_kill();
                 }
             }
@@ -979,6 +983,59 @@ async fn spawn_direct(
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    /// The connection of the next process, which ends with it.
+    #[cfg(windows)]
+    async fn connected(listener: &tokio::net::TcpListener) -> tokio::net::TcpStream {
+        let accepted = tokio::time::timeout(Duration::from_secs(30), listener.accept());
+        accepted.await.unwrap().unwrap().0
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_stop_on_windows_ends_the_clis_jobs_and_nothing_else() {
+        struct Register(AtomicBool);
+        impl ProcessOwnership for Register {
+            fn register(&self, _pid: u32) -> Result<Box<dyn Send>, String> {
+                self.0.store(true, Ordering::SeqCst);
+                Ok(Box::new(()))
+            }
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let job = format!("require('net').connect({port},'127.0.0.1');setInterval(()=>{{}},1000)");
+        let mut other = Command::new("node")
+            .args(["-e", &job])
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let _other_connection = connected(&listener).await;
+
+        // It ignores the end of its input.
+        let script = format!(
+            "require('child_process').spawn(process.execPath,['-e',{}],{{stdio:'ignore'}});\
+             setInterval(()=>{{}},1000)",
+            serde_json::json!(job)
+        );
+        let ownership = Register(AtomicBool::new(false));
+        let options = ClaudeSpawnOptions {
+            command: "node".to_owned(),
+            args: vec!["-e".to_owned(), script],
+            env: std::env::vars().collect(),
+            ..ClaudeSpawnOptions::default()
+        };
+        let poll = ClaudeDescendantPoll::new();
+        let cli = ClaudeProcess::spawn(options, Some(&ownership), &poll)
+            .await
+            .unwrap();
+        assert!(ownership.0.load(Ordering::SeqCst));
+        let mut job = connected(&listener).await;
+        cli.shutdown(Duration::from_millis(100)).await;
+        let ended = tokio::time::timeout(Duration::from_secs(30), job.read_u8()).await;
+        assert!(ended.unwrap().is_err());
+        assert!(other.try_wait().unwrap().is_none());
+    }
 
     #[tokio::test]
     async fn claude_process_signal_guard_refuses_pids_up_to_one() {
