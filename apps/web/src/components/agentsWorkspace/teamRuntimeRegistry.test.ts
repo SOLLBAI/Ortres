@@ -69,4 +69,21 @@ describe("team runtimes", () => {
     expect(registry.mountedKeys()).toEqual(["project"]);
     release();
   });
+
+  it("evicts at once only a loaded runtime that nothing is using", () => {
+    const registry = createTeamRuntimeRegistry();
+    const loaded = { localReady: true } as Parameters<typeof registry.publish>[1];
+    for (const key of ["idle", "viewed", "working"]) {
+      registry.wake(key);
+      registry.publish(key, loaded);
+    }
+    const release = registry.retain("viewed");
+    registry.setActive("working", true);
+    // Still loading: it does not know yet whether it has work.
+    registry.wake("loading");
+
+    expect(registry.evictIdle()).toBe(1);
+    expect(registry.mountedKeys()).toEqual(["viewed", "working", "loading"]);
+    release();
+  });
 });

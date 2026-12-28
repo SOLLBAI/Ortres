@@ -1,0 +1,50 @@
+[
+  {
+    "name": "project.missing",
+    "payload": { "instanceId": "storied", "projectId": "gone", "sessionId": "s1" }
+  },
+  {
+    "name": "instance.missing",
+    "payload": { "instanceId": "gone", "projectId": "<project>", "sessionId": "s1" }
+  },
+  {
+    "name": "instance.noSessions",
+    "payload": { "instanceId": "other", "projectId": "<project>", "sessionId": "s1" }
+  },
+  {
+    "name": "instance.cannotLoad",
+    "payload": { "instanceId": "bare", "projectId": "<project>", "sessionId": "s1" }
+  },
+  {
+    "name": "import",
+    "payload": {
+      "instanceId": "storied",
+      "projectId": "<project>",
+      "sessionId": "s1",
+      "title": "First session",
+      "updatedAt": "2026-01-02T03:04:05Z"
+    }
+  },
+  {
+    "name": "import.again",
+    "payload": { "instanceId": "storied", "projectId": "<project>", "sessionId": "s1" }
+  },
+  {
+    "name": "import.nulls",
+    "payload": {
+      "instanceId": "storied",
+      "projectId": "<project>",
+      "sessionId": "s2",
+      "title": null,
+      "updatedAt": null
+    }
+  },
+  {
+    "name": "history.unreadable",
+    "payload": { "instanceId": "forgetful", "projectId": "<project>", "sessionId": "s1" }
+  },
+  {
+    "name": "history.stillUnreadable",
+    "payload": { "instanceId": "forgetful", "projectId": "<project>", "sessionId": "s1" }
+  }
+]

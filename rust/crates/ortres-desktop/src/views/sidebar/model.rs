@@ -149,6 +149,54 @@ pub fn subagent_requests(threads: &[Row]) -> HashMap<&str, SubagentRequest> {
     requests
 }
 
+/// `childThreadInputsAtom`, narrowed to approvals: the descendants of `parent` whose approval
+/// the user answers from it, as (id, title).
+pub fn children_asking_approval<'a>(
+    threads: &'a [Row],
+    environment_id: &str,
+    parent: &str,
+) -> Vec<(&'a str, &'a str)> {
+    let mut children: HashMap<&str, Vec<&'a Row>> = HashMap::new();
+    for thread in threads {
+        let by_lineage = parent_id(thread)
+            .filter(|_| relationship(thread) == Some("subagent") || side_chat(thread));
+        // A task delegated to a linked environment is a child too.
+        let delegated = || {
+            let from = thread.get("delegatedFrom")?;
+            (from.get("environmentId")?.as_str()? == environment_id)
+                .then(|| from.get("threadId")?.as_str())?
+        };
+        if let Some(parent) = by_lineage.or_else(delegated) {
+            children.entry(parent).or_default().push(thread);
+        }
+    }
+    let mut seen = HashSet::from([parent]);
+    let mut pending = vec![parent];
+    let mut asking = Vec::new();
+    let mut next = 0;
+    while let Some(&parent) = pending.get(next) {
+        next += 1;
+        for &child in children.get(parent).into_iter().flatten() {
+            if !seen.insert(child.id()) {
+                continue;
+            }
+            pending.push(child.id());
+            let approval = request_kind(child)
+                .is_some_and(|kind| !matches!(kind, "user_input" | "auth_refresh"));
+            let from_subagent = (relationship(child) == Some("subagent")
+                || child
+                    .get("delegatedFrom")
+                    .is_some_and(|from| !from.is_null()))
+                && child.str("creationSource") != Some("provider")
+                && is_child_run_live(child);
+            if approval && (side_chat(child) || from_subagent) {
+                asking.push((child.id(), child.str("title").unwrap_or_default()));
+            }
+        }
+    }
+    asking
+}
+
 struct Runtime<'a> {
     status: &'a str,
 }

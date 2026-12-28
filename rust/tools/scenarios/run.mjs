@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import { acpImportFlow } from "./acp-import-flow.mjs";
 import { claudeFlow } from "./claude-flow.mjs";
 import { codexFlow } from "./codex-flow.mjs";
 import { flows as sharedFlows } from "./flows.mjs";
@@ -16,6 +17,7 @@ import {
 } from "./harness.mjs";
 import { liveFlows } from "./live-flows.mjs";
 import { mcpFlow } from "./mcp-flow.mjs";
+import { projectDoorsFlow } from "./project-doors-flow.mjs";
 import { scheduledFlow } from "./scheduled-flow.mjs";
 import { threadFlows } from "./thread-flows.mjs";
 
@@ -23,6 +25,8 @@ const flows = [
   ...sharedFlows,
   codexFlow,
   claudeFlow,
+  acpImportFlow,
+  projectDoorsFlow,
   mcpFlow,
   ...liveFlows,
   scheduledFlow,

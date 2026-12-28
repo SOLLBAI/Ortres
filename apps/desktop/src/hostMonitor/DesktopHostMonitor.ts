@@ -249,6 +249,14 @@ export const make = Effect.fn("desktop.hostMonitor.make")(function* (
           );
         // One Electron sampler preserves the shared CPU measurement interval.
         yield* rendererHistory.recordMetrics(metrics);
+        // Electron calls every renderer "Tab", so Diagnostics needs telling which one is which.
+        const surfaces = demand ? yield* rendererHistory.surfacesByPid : new Map<number, never>();
+        const rendererName = (metric: Electron.ProcessMetric) => {
+          const surface = metric.type === "Tab" ? surfaces.get(metric.pid) : undefined;
+          if (surface === "main") return "app-window";
+          if (surface === "preview") return "preview-tab";
+          return metric.name;
+        };
         const polledLocked =
           systemIdleState === "unknown"
             ? currentPower.locked
@@ -333,7 +341,7 @@ export const make = Effect.fn("desktop.hostMonitor.make")(function* (
             pid: metric.pid,
             creationTimeMs: Math.max(0, Math.round(metric.creationTime)),
             type: metric.type,
-            ...(metric.name === undefined ? {} : { name: metric.name }),
+            ...(rendererName(metric) === undefined ? {} : { name: rendererName(metric) }),
             ...(metric.serviceName === undefined ? {} : { serviceName: metric.serviceName }),
             cpuPercent: metric.cpu.percentCPUUsage,
             ...(metric.cpu.cumulativeCPUUsage === undefined

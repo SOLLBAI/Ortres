@@ -1,5 +1,6 @@
 // A stdio ACP agent for load tests: many sessions on one process, each turn streams text chunks.
 // FLEET_CHUNKS chunks of FLEET_CHUNK_TEXT, FLEET_CHUNK_MS apart (defaults 20 × 4 words, 100 ms).
+// A prompt containing `fleet-chunks=N` sends N chunks instead.
 import * as NodeReadline from "node:readline";
 
 const chunks = Number(process.env.FLEET_CHUNKS ?? 20);
@@ -40,16 +41,17 @@ const finish = (session, stopReason) => {
   session.promptId = null;
 };
 
-const prompt = (id, sessionId) => {
+const prompt = (id, sessionId, content) => {
   const session = sessions.get(sessionId);
   if (session === undefined) return fail(id, -32602, "Unknown session");
   if (session.promptId !== null) finish(session, "cancelled");
   session.promptId = id;
+  const total = Number(/fleet-chunks=(\d+)/.exec(JSON.stringify(content))?.[1] ?? chunks);
   let sent = 0;
   session.timer = setInterval(() => {
     update(sessionId, chunkText);
     sent += 1;
-    if (sent >= chunks) finish(session, "end_turn");
+    if (sent >= total) finish(session, "end_turn");
   }, chunkMs);
 };
 
@@ -84,7 +86,7 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       reply(request.id, {});
       break;
     case "session/prompt":
-      prompt(request.id, request.params.sessionId);
+      prompt(request.id, request.params.sessionId, request.params.prompt);
       break;
     default:
       fail(request.id, -32601, "Method not found");

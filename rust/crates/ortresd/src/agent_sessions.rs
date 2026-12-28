@@ -1,7 +1,6 @@
 //! `agentSessions.scan` (apps/server/src/project/AgentSessionScanner.ts) while
 //! history import is off, when Node reads no transcripts and finds nothing.
-//! With import on, the scan goes to Node: matching it would need Windows file
-//! IDs and volume serials (`directoryIdentity`), which stable Rust lacks.
+//! With import on, `project/agent_session_scanner` scans.
 
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -21,6 +20,11 @@ pub fn scan(source: &SettingsSource, now_millis: f64) -> Option<Value> {
         "candidates": [],
         "scannedAt": crate::iso::format(now_millis)?,
     }))
+}
+
+/// Whether an import has nothing to read. `false` also stands for settings only Node can read.
+pub fn is_import_off(source: &SettingsSource) -> bool {
+    !source.managed_policy && import_enabled(&source.path) == Some(false)
 }
 
 /// `enableAgentHistoryImport` as Node reads `settings.json`: a missing file is

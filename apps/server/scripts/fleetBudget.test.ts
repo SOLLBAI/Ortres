@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { fleetBudgetFailures } from "./fleetBudget.ts";
+import { uiBudgetFailures, fleetBudgetFailures } from "./fleetBudget.ts";
 
 const within = {
   memoryBudgetMB: 4800,
@@ -43,5 +43,16 @@ describe("fleetBudgetFailures", () => {
       avgRunningCpuPercent: 90,
     });
     expect(failures).toHaveLength(2);
+  });
+});
+
+describe("uiBudgetFailures", () => {
+  const budget = { rendererMB: 250, backendMB: 400 };
+
+  it("passes at the budget and names only what is over it", () => {
+    expect(uiBudgetFailures(budget, { rendererMB: 250, backendMB: 400 })).toEqual([]);
+    expect(uiBudgetFailures(budget, { rendererMB: 251, backendMB: 399 })).toEqual([
+      "renderer memory budget exceeded: 251 MB > budget 250 MB",
+    ]);
   });
 });

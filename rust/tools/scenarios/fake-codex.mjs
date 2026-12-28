@@ -1,6 +1,8 @@
 // Stands in for `codex app-server`. It answers from this file alone, and what a turn does follows
-// from the words of the message: "run" asks for approval, "wait" stays open until it is stopped, and
-// "app" shows an MCP app of a server beside one that needs a sign-in, which ends the turn.
+// from the words of the message: "run" asks for approval, "wait" stays open until it is stopped,
+// "app" shows an MCP app of a server beside one that needs a sign-in, which ends the turn, "stream"
+// streams output, "tools" calls MCP tools and reports usage, "fail" and "limit" end in an error,
+// "crash" exits.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
@@ -296,8 +298,19 @@ const requests = {
     platformFamily: "unix",
     platformOs: "linux",
   }),
-  "account/read": () => ({ account: { type: "apiKey" }, requiresOpenaiAuth: true }),
+  // Only a ChatGPT account has usage limits; the flow that looks at them leaves the marker.
+  "account/read": () => ({
+    account: NodeFS.existsSync(NodePath.join(root, "chatgpt-account"))
+      ? { type: "chatgpt", email: "scenario@example.com", planType: "plus" }
+      : { type: "apiKey" },
+    requiresOpenaiAuth: true,
+  }),
   "config/read": () => ({ config: {}, origins: {} }),
+  "account/rateLimits/read": () => ({
+    rateLimits: NodeFS.existsSync(limitsFile)
+      ? JSON.parse(NodeFS.readFileSync(limitsFile, "utf8"))
+      : { limitId: "codex", primary: null, secondary: null },
+  }),
   "skills/list": () => ({ data: [] }),
   "mcpServerStatus/list": ({ serverName }) => ({
     data: [
@@ -374,6 +387,74 @@ const requests = {
   },
 };
 
+const mcpCall = (turn, tool, outcome) => {
+  const call = {
+    type: "mcpToolCall",
+    id: `call-${NodeCrypto.randomUUID()}`,
+    server: "scenario",
+    tool,
+    arguments: { query: tool },
+  };
+  item(turn, "started", { ...call, status: "inProgress" });
+  if (outcome !== undefined) item(turn, "completed", { ...call, ...outcome, durationMs: 1 });
+};
+
+const tokens = (inputTokens, cachedInputTokens, outputTokens, reasoningOutputTokens) => ({
+  inputTokens,
+  cachedInputTokens,
+  outputTokens,
+  reasoningOutputTokens,
+  totalTokens: inputTokens + outputTokens,
+});
+
+const tokenUsage = (turn, last, total) =>
+  notify("thread/tokenUsage/updated", {
+    threadId: turn.threadId,
+    turnId: turn.id,
+    tokenUsage: { last, total, modelContextWindow: 200_000 },
+  });
+
+/** 2100-01-01, so that a reset time never lies in the past. */
+const RESETS_AT = 4_102_444_800;
+const limitsFile = NodePath.join(codexHome, "scenario-limits.json");
+const rateLimits = (usedPercent) => {
+  const snapshot = {
+    limitId: "codex",
+    primary: { usedPercent, windowDurationMins: 300, resetsAt: RESETS_AT },
+    secondary: { usedPercent: 7, windowDurationMins: 10_080, resetsAt: RESETS_AT },
+  };
+  NodeFS.writeFileSync(limitsFile, JSON.stringify(snapshot));
+  notify("account/rateLimits/updated", { rateLimits: snapshot });
+};
+
+const useTools = (turn) => {
+  mcpCall(turn, "lookup", {
+    status: "completed",
+    result: { content: [{ type: "text", text: "Found it." }], structuredContent: { hits: 1 } },
+  });
+  mcpCall(turn, "explode", { status: "failed", error: { message: "The tool broke." } });
+  tokenUsage(turn, tokens(1000, 200, 50, 10), tokens(1000, 200, 50, 10));
+  tokenUsage(turn, tokens(1500, 900, 70, 20), tokens(2500, 1100, 120, 30));
+  rateLimits(42);
+  answer(turn, "Tools used.");
+};
+
+const fail = (turn, error) => {
+  notify("error", { threadId: turn.threadId, turnId: turn.id, willRetry: false, error });
+  running.delete(turn.id);
+  notify("thread/status/changed", { threadId: turn.threadId, status: { type: "idle" } });
+  notify("turn/completed", {
+    threadId: turn.threadId,
+    turn: { ...wireTurn(turn, "failed"), error },
+  });
+};
+
+/** Leaves a message behind, then exits once it is written. */
+const crash = (turn) => {
+  sendMessage(turn, "About to crash.");
+  process.stdout.write("", () => process.exit(1));
+};
+
 const startTurn = (id, { threadId, input }) => {
   const thread = loadThread(threadId);
   if (thread === undefined) throw new Error(`thread not found: ${threadId}`);
@@ -390,11 +471,25 @@ const startTurn = (id, { threadId, input }) => {
   write({ id, result: { turn: { ...wireTurn(turn, "inProgress"), startedAt: null } } });
   notify("thread/status/changed", { threadId, status: { type: "active", activeFlags: [] } });
   notify("turn/started", { threadId, turn: wireTurn(turn, "inProgress") });
-  const text = input.map((part) => part.text ?? "").join("\n");
+  const prompt = input.map((part) => part.text ?? "").join("\n");
+  log({ prompt });
+  // A server may put a note of its own above the message; only the message says what to do.
+  const text = prompt.split("User message:\n").at(-1);
   if (/\bstream\b/i.test(text)) void streamOutput(turn);
   else if (/\brun\b/i.test(text)) askToRun(turn);
   else if (/\bapp\b/i.test(text)) showApp(turn);
   else if (/\bwait\b/i.test(text)) sendMessage(turn, "Waiting.");
+  else if (/\btools\b/i.test(text)) useTools(turn);
+  else if (/\bfail\b/i.test(text)) {
+    fail(turn, {
+      message: "The model failed.",
+      codexErrorInfo: "internalServerError",
+      additionalDetails: "Upstream said no.",
+    });
+  } else if (/\blimit\b/i.test(text)) {
+    rateLimits(100);
+    fail(turn, { message: "Usage limit reached.", codexErrorInfo: "usageLimitExceeded" });
+  } else if (/\bcrash\b/i.test(text)) crash(turn);
   else answer(turn, "Hello.");
 };
 

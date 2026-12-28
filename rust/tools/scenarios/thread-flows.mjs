@@ -6,7 +6,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { getProjection, launchThread } from "./flows.mjs";
+import { getProjection, launchThread, waitForRun } from "./flows.mjs";
 import { makeGitRepository, sleep, TERMINAL_RUN_STATUSES, unwrapExit } from "./harness.mjs";
 import {
   entityOf,
@@ -300,6 +300,17 @@ class Flow {
     const thread = await new OpenThread(this, this.id(name)).open();
     this.threads.push(thread);
     return thread;
+  }
+
+  /** Waits until nothing in the thread is still writing. */
+  async quietThread(threadId) {
+    const deadline = Date.now() + WAIT_MS;
+    let calm = 0;
+    while (calm < 2) {
+      if (Date.now() > deadline) throw new Error(`${this.name}: the effects never end`);
+      calm = isQuiet(this.home, [threadId]) ? calm + 1 : 0;
+      await sleep(100);
+    }
   }
 
   async #settled(what, isSettled) {
@@ -713,6 +724,8 @@ export const threadFlows = [
     const cancel = (threadId) => client.request("worktreeSetup.cancel", { threadId });
 
     const launched = await launch("root");
+    await waitForRun(client, flow.id("root"), 1);
+    await flow.quietThread(flow.id("root"));
     const root = await flow.openThread("root");
     await root.over("root-first");
     const repeated = await launch("root");

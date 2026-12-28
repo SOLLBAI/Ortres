@@ -1,0 +1,1383 @@
+{
+  "nowMs": 1787400000000,
+  "files": [
+    {
+      "path": "home/.claude/projects/app/00000001-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        "{\"type\":\"summary\"}",
+        {
+          "type": "user",
+          "cwd": "~/repos/app",
+          "sessionId": "00000001-0000-4000-8000-000000000000",
+          "message": {
+            "role": "user",
+            "content": "\ufeff  Fix the   parser\nand more  "
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "assistant",
+          "sessionId": "00000001-0000-4000-8000-000000000000",
+          "message": {
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hidden"
+              },
+              {
+                "type": "text",
+                "text": "Done."
+              }
+            ]
+          },
+          "timestamp": "2026-08-22T11:58:00.000Z"
+        },
+        {
+          "type": "ai-title",
+          "aiTitle": "Parser fix",
+          "sessionId": "00000001-0000-4000-8000-000000000000"
+        },
+        {
+          "type": "user",
+          "cwd": "~/repos/app",
+          "message": {
+            "role": "user",
+            "content": "hidden"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z",
+          "isMeta": true
+        },
+        {
+          "type": "user",
+          "cwd": "~/repos/app",
+          "message": {
+            "role": "user",
+            "content": "side"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z",
+          "isSidechain": true
+        }
+      ],
+      "mtimeMs": 1787399400000
+    },
+    {
+      "path": "home/.claude/projects/app/00000002-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "user",
+          "cwd": "~/repos/app",
+          "message": {
+            "role": "user",
+            "content": "<command-name>/review</command-name><command-message>review</command-message><command-args> the diff </command-args>"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "assistant",
+          "message": {
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hidden"
+              },
+              {
+                "type": "text",
+                "text": "Reviewed."
+              }
+            ]
+          },
+          "timestamp": "2026-08-22T11:58:00.000Z"
+        }
+      ],
+      "mtimeMs": 1787399340000
+    },
+    {
+      "path": "home/.claude/projects/app/00000003-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "user",
+          "cwd": "~/repos/app",
+          "message": {
+            "role": "user",
+            "content": "<command-message>clear</command-message>"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        }
+      ],
+      "mtimeMs": 1787399280000
+    },
+    {
+      "path": "home/.claude/projects/app/00000004-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "user",
+          "cwd": "~/repos/app",
+          "message": {
+            "role": "user",
+            "content": "Hello"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "assistant",
+          "message": {
+            "role": "assistant",
+            "model": "<synthetic>",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hidden"
+              },
+              {
+                "type": "text",
+                "text": "Invalid API key"
+              }
+            ]
+          },
+          "timestamp": "2026-08-22T11:58:00.000Z"
+        }
+      ],
+      "mtimeMs": 1787399220000
+    },
+    {
+      "path": "home/.claude/projects/app/00000005-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "user",
+          "cwd": "~/repos/app",
+          "message": {
+            "role": "user",
+            "content": "<bash-input>ls -la</bash-input>"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "user",
+          "cwd": "~/repos/app",
+          "message": {
+            "role": "user",
+            "content": "<bash-stdout>x</bash-stdout>"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "user",
+          "cwd": "~/repos/app",
+          "message": {
+            "role": "user",
+            "content": "[Request interrupted by user]"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "user",
+          "cwd": "~/repos/app",
+          "message": {
+            "role": "user",
+            "content": "Explain xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ud83d\ude80 tail"
+          },
+          "timestamp": "2026-08-20 10:00"
+        },
+        {
+          "type": "assistant",
+          "message": {
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hidden"
+              },
+              {
+                "type": "text",
+                "text": "Sure."
+              }
+            ]
+          },
+          "timestamp": "2026-08-22T11:58:00.000Z"
+        }
+      ],
+      "mtimeMs": 1787399160000
+    },
+    {
+      "path": "home/.claude/projects/app/00000006-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        "{not json",
+        "",
+        {
+          "type": "user",
+          "cwd": 5,
+          "message": {
+            "role": "user",
+            "content": "wrong cwd"
+          }
+        },
+        {
+          "type": "user",
+          "cwd": "~/repos/app",
+          "message": {
+            "role": "user",
+            "content": null
+          }
+        },
+        {
+          "type": "user",
+          "cwd": "~/repos/app",
+          "message": {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": " first "
+              },
+              {
+                "type": "image",
+                "source": {
+                  "data": "AAAA"
+                }
+              },
+              {
+                "type": "text",
+                "text": "second"
+              }
+            ]
+          },
+          "timestamp": "nonsense"
+        },
+        {
+          "type": "assistant",
+          "message": {
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hidden"
+              },
+              {
+                "type": "text",
+                "text": "Ok."
+              }
+            ]
+          },
+          "timestamp": "2026-08-22T11:58:00.000Z"
+        },
+        {
+          "type": "custom-title",
+          "customTitle": "Renamed"
+        },
+        {
+          "type": "ai-title",
+          "aiTitle": "<command-name>/x</command-name>"
+        }
+      ],
+      "mtimeMs": 1787399100000
+    },
+    {
+      "path": "home/.claude/projects/app/00000007-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "user",
+          "cwd": "~/repos/app",
+          "message": {
+            "role": "user",
+            "content": "<wake reason=\"timer\" current-time=\"now\">Check the build\nplease</wake> after"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "assistant",
+          "message": {
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hidden"
+              },
+              {
+                "type": "text",
+                "text": "Checked."
+              }
+            ]
+          },
+          "timestamp": "2026-08-22T11:58:00.000Z"
+        }
+      ],
+      "mtimeMs": 1787399040000
+    },
+    {
+      "path": "home/.claude/projects/app/00000008-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "user",
+          "cwd": "~/repos/app",
+          "message": {
+            "role": "user",
+            "content": "Prompt {n}"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "assistant",
+          "message": {
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hidden"
+              },
+              {
+                "type": "text",
+                "text": "Reply {n}"
+              }
+            ]
+          },
+          "timestamp": "2026-08-22T11:58:00.000Z"
+        }
+      ],
+      "mtimeMs": 1787398980000,
+      "repeat": 150
+    },
+    {
+      "path": "home/.claude/projects/app/00000009-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "user",
+          "cwd": "~/repos/app",
+          "message": {
+            "role": "user",
+            "content": "<bash-stdout>only output</bash-stdout>"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        }
+      ],
+      "mtimeMs": 1787398920000
+    },
+    {
+      "path": "home/.claude/projects/feature/00000010-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "user",
+          "cwd": "~/work/feature",
+          "message": {
+            "role": "user",
+            "content": "In the worktree"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "assistant",
+          "message": {
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hidden"
+              },
+              {
+                "type": "text",
+                "text": "Yes."
+              }
+            ]
+          },
+          "timestamp": "2026-08-22T11:58:00.000Z"
+        }
+      ],
+      "mtimeMs": 1787398860000
+    },
+    {
+      "path": "home/.claude/projects/app/00000011-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "user",
+          "cwd": "~/repos/app",
+          "message": {
+            "role": "user",
+            "content": "Old session"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "assistant",
+          "message": {
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hidden"
+              },
+              {
+                "type": "text",
+                "text": "Yes."
+              }
+            ]
+          },
+          "timestamp": "2026-08-22T11:58:00.000Z"
+        }
+      ],
+      "mtimeMs": 1783944000000
+    },
+    {
+      "path": "home/.claude/projects/other/00000012-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "user",
+          "cwd": "~/repos/other",
+          "message": {
+            "role": "user",
+            "content": "Other project"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "assistant",
+          "message": {
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hidden"
+              },
+              {
+                "type": "text",
+                "text": "Yes."
+              }
+            ]
+          },
+          "timestamp": "2026-08-22T11:58:00.000Z"
+        }
+      ],
+      "mtimeMs": 1787398800000
+    },
+    {
+      "path": "home/.claude/projects/plain/00000013-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "user",
+          "cwd": " ~/plain/ ",
+          "message": {
+            "role": "user",
+            "content": "Plain folder"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "assistant",
+          "message": {
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hidden"
+              },
+              {
+                "type": "text",
+                "text": "Yes."
+              }
+            ]
+          },
+          "timestamp": "2026-08-22T11:58:00.000Z"
+        }
+      ],
+      "mtimeMs": 1783080000000
+    },
+    {
+      "path": "home/.claude/projects/excluded/00000020-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "user",
+          "cwd": "~",
+          "message": {
+            "role": "user",
+            "content": "Excluded"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "assistant",
+          "message": {
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hidden"
+              },
+              {
+                "type": "text",
+                "text": "Yes."
+              }
+            ]
+          },
+          "timestamp": "2026-08-22T11:58:00.000Z"
+        }
+      ],
+      "mtimeMs": 1787398740000
+    },
+    {
+      "path": "home/.claude/projects/excluded/00000021-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "user",
+          "cwd": "~/Downloads/x",
+          "message": {
+            "role": "user",
+            "content": "Excluded"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "assistant",
+          "message": {
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hidden"
+              },
+              {
+                "type": "text",
+                "text": "Yes."
+              }
+            ]
+          },
+          "timestamp": "2026-08-22T11:58:00.000Z"
+        }
+      ],
+      "mtimeMs": 1787398740000
+    },
+    {
+      "path": "home/.claude/projects/excluded/00000022-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "user",
+          "cwd": "~/gone",
+          "message": {
+            "role": "user",
+            "content": "Excluded"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "assistant",
+          "message": {
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hidden"
+              },
+              {
+                "type": "text",
+                "text": "Yes."
+              }
+            ]
+          },
+          "timestamp": "2026-08-22T11:58:00.000Z"
+        }
+      ],
+      "mtimeMs": 1787398740000
+    },
+    {
+      "path": "home/.claude/projects/excluded/00000023-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "user",
+          "cwd": "relative/path",
+          "message": {
+            "role": "user",
+            "content": "Excluded"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "assistant",
+          "message": {
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hidden"
+              },
+              {
+                "type": "text",
+                "text": "Yes."
+              }
+            ]
+          },
+          "timestamp": "2026-08-22T11:58:00.000Z"
+        }
+      ],
+      "mtimeMs": 1787398740000
+    },
+    {
+      "path": "home/.claude/projects/excluded/00000024-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "user",
+          "cwd": "~/.ortres/worktrees/x",
+          "message": {
+            "role": "user",
+            "content": "Excluded"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "assistant",
+          "message": {
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hidden"
+              },
+              {
+                "type": "text",
+                "text": "Yes."
+              }
+            ]
+          },
+          "timestamp": "2026-08-22T11:58:00.000Z"
+        }
+      ],
+      "mtimeMs": 1787398740000
+    },
+    {
+      "path": "home/.claude/projects/excluded/00000025-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "user",
+          "cwd": "~/Documents/Codex/y",
+          "message": {
+            "role": "user",
+            "content": "Excluded"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "assistant",
+          "message": {
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hidden"
+              },
+              {
+                "type": "text",
+                "text": "Yes."
+              }
+            ]
+          },
+          "timestamp": "2026-08-22T11:58:00.000Z"
+        }
+      ],
+      "mtimeMs": 1787398740000
+    },
+    {
+      "path": "home/.claude/projects/copy/00000030-0000-4000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "user",
+          "cwd": "~/repos/app",
+          "sessionId": "00000001-0000-4000-8000-000000000000",
+          "message": {
+            "role": "user",
+            "content": "A copy of the first"
+          },
+          "timestamp": "2026-08-22T11:57:00.000Z"
+        },
+        {
+          "type": "assistant",
+          "sessionId": "00000001-0000-4000-8000-000000000000",
+          "message": {
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [
+              {
+                "type": "thinking",
+                "thinking": "hidden"
+              },
+              {
+                "type": "text",
+                "text": "Done."
+              }
+            ]
+          },
+          "timestamp": "2026-08-22T11:58:00.000Z"
+        }
+      ],
+      "mtimeMs": 1787398200000
+    },
+    {
+      "path": "home/.claude/projects/app/00000031-0000-4000-8000-000000000000.jsonl",
+      "records": [],
+      "mtimeMs": 1787399700000
+    },
+    {
+      "path": "home/.codex/sessions/2026/08/20/rollout-2026-08-20T10-00-00-00000001-1111-7000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "timestamp": "2026-08-22T11:59:00.000Z",
+          "type": "session_meta",
+          "payload": {
+            "id": "00000001-1111-7000-8000-000000000000",
+            "cwd": "~/repos/app"
+          }
+        },
+        {
+          "type": "turn_context",
+          "payload": {
+            "model": " gpt-6-luna "
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:57:00.000Z",
+          "type": "response_item",
+          "payload": {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "<environment_context>\n<cwd>x</cwd>\n</environment_context>"
+              }
+            ],
+            "internal_chat_message_metadata_passthrough": {
+              "turn_id": "t1"
+            }
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:57:00.000Z",
+          "type": "response_item",
+          "payload": {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "Do it"
+              }
+            ],
+            "internal_chat_message_metadata_passthrough": {
+              "turn_id": "t1"
+            }
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:56:00.000Z",
+          "type": "event_msg",
+          "payload": {
+            "type": "user_message",
+            "message": "Do it"
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:57:00.000Z",
+          "type": "response_item",
+          "payload": {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Did it"
+              }
+            ]
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:57:00.000Z",
+          "type": "response_item",
+          "payload": {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "Again"
+              }
+            ]
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:56:00.000Z",
+          "type": "event_msg",
+          "payload": {
+            "type": "user_message",
+            "message": "Again "
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:57:00.000Z",
+          "type": "response_item",
+          "payload": {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "Again"
+              }
+            ]
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:57:00.000Z",
+          "type": "response_item",
+          "payload": {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Did it again"
+              }
+            ]
+          }
+        },
+        {
+          "type": "response_item",
+          "payload": {
+            "type": "function_call_output",
+            "output": "z"
+          }
+        }
+      ],
+      "mtimeMs": 1787398680000
+    },
+    {
+      "path": "home/.codex/sessions/2026/08/20/rollout-2026-08-20T10-00-00-00000002-1111-7000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "timestamp": "2026-08-22T11:59:00.000Z",
+          "type": "session_meta",
+          "payload": {
+            "id": "00000002-1111-7000-8000-000000000000",
+            "cwd": "~/repos/app",
+            "source": {
+              "subagent": "review"
+            }
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:56:00.000Z",
+          "type": "event_msg",
+          "payload": {
+            "type": "user_message",
+            "message": "Sub"
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:57:00.000Z",
+          "type": "response_item",
+          "payload": {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "x"
+              }
+            ]
+          }
+        }
+      ],
+      "mtimeMs": 1787398620000
+    },
+    {
+      "path": "home/.codex/sessions/2026/08/20/rollout-2026-08-20T10-00-00-00000003-1111-7000-8000-000000000000.jsonl.zst",
+      "records": [
+        {
+          "timestamp": "2026-08-22T11:59:00.000Z",
+          "type": "session_meta",
+          "payload": {
+            "id": "00000003-1111-7000-8000-000000000000",
+            "cwd": "~/repos/app"
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:56:00.000Z",
+          "type": "event_msg",
+          "payload": {
+            "type": "user_message",
+            "message": "<user_instructions>a</user_instructions>\n# AGENTS.md instructions for x\n## My request for Codex:\nCompressed request"
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:57:00.000Z",
+          "type": "response_item",
+          "payload": {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Read"
+              }
+            ]
+          }
+        }
+      ],
+      "mtimeMs": 1787398560000
+    },
+    {
+      "path": "home/.codex/sessions/2026/08/10/rollout-2026-08-10T10-00-00-00000004-1111-7000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "timestamp": "2026-08-22T11:59:00.000Z",
+          "type": "session_meta",
+          "payload": {
+            "id": "00000004-1111-7000-8000-000000000000",
+            "cwd": "~/repos/app"
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:56:00.000Z",
+          "type": "event_msg",
+          "payload": {
+            "type": "user_message",
+            "message": "Kept prompt"
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:57:00.000Z",
+          "type": "response_item",
+          "payload": {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Kept answer"
+              }
+            ]
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:56:00.000Z",
+          "type": "event_msg",
+          "payload": {
+            "type": "user_message",
+            "message": "Rewound prompt"
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:57:00.000Z",
+          "type": "response_item",
+          "payload": {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Rewound answer"
+              }
+            ]
+          }
+        }
+      ],
+      "mtimeMs": 1782216000000
+    },
+    {
+      "path": "home/.codex/sessions/2026/08/20/rollout-2026-08-20T10-00-00-00000004-1111-7000-8000-000000000000_00000005-1111-7000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "timestamp": "2026-08-22T11:59:00.000Z",
+          "type": "session_meta",
+          "payload": {
+            "id": "00000004-1111-7000-8000-000000000000",
+            "cwd": "~/repos/app",
+            "history_base": {
+              "thread_id": "00000004-1111-7000-8000-000000000000",
+              "end_byte_offset": 425
+            }
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:56:00.000Z",
+          "type": "event_msg",
+          "payload": {
+            "type": "user_message",
+            "message": "New prompt"
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:57:00.000Z",
+          "type": "response_item",
+          "payload": {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "New answer"
+              }
+            ]
+          }
+        }
+      ],
+      "mtimeMs": 1787398500000
+    },
+    {
+      "path": "home/.codex/sessions/2026/08/20/rollout-2026-08-20T10-00-00-00000006-1111-7000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "timestamp": "2026-08-22T11:59:00.000Z",
+          "type": "session_meta",
+          "payload": {
+            "id": "00000006-1111-7000-8000-000000000000",
+            "cwd": "~/repos/app",
+            "history_base": {
+              "thread_id": "00000099-1111-7000-8000-000000000000",
+              "end_byte_offset": 5
+            }
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:56:00.000Z",
+          "type": "event_msg",
+          "payload": {
+            "type": "user_message",
+            "message": "Lonely"
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:57:00.000Z",
+          "type": "response_item",
+          "payload": {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Yes"
+              }
+            ]
+          }
+        }
+      ],
+      "mtimeMs": 1787398440000
+    },
+    {
+      "path": "home/.codex/sessions/2026/08/20/rollout-2026-08-20T10-00-00-00000007-1111-7000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "timestamp": "2026-08-22T11:59:00.000Z",
+          "type": "session_meta",
+          "payload": {
+            "id": "00000007-1111-7000-8000-000000000000",
+            "cwd": "~/Documents/Codex/2026"
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:56:00.000Z",
+          "type": "event_msg",
+          "payload": {
+            "type": "user_message",
+            "message": "Moved chat"
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:57:00.000Z",
+          "type": "response_item",
+          "payload": {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Yes"
+              }
+            ]
+          }
+        }
+      ],
+      "mtimeMs": 1787398380000
+    },
+    {
+      "path": "home/.codex/sessions/2026/08/20/rollout-2026-08-20T10-00-00-00000008-1111-7000-8000-000000000000.jsonl",
+      "records": [
+        {
+          "type": "session_meta",
+          "payload": {
+            "cwd": "~/repos/app"
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:56:00.000Z",
+          "type": "event_msg",
+          "payload": {
+            "type": "user_message",
+            "message": "No id"
+          }
+        },
+        {
+          "timestamp": "2026-08-22T11:57:00.000Z",
+          "type": "response_item",
+          "payload": {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Yes"
+              }
+            ]
+          }
+        }
+      ],
+      "mtimeMs": 1787398320000
+    },
+    {
+      "path": "home/.codex/session_index.jsonl",
+      "records": [
+        {
+          "id": "00000001-1111-7000-8000-000000000000",
+          "thread_name": "First name"
+        },
+        {
+          "id": "00000001-1111-7000-8000-000000000000",
+          "thread_name": " Named chat "
+        },
+        {
+          "id": "00000001-1111-7000-8000-000000000000",
+          "thread_name": " "
+        },
+        "nope"
+      ],
+      "mtimeMs": 1787400000000
+    },
+    {
+      "path": "home/.pi/agent/sessions/--app--/2026-08-20_pi-1.jsonl",
+      "records": [
+        {
+          "type": "session",
+          "version": 3,
+          "id": "pi-1",
+          "cwd": "~/repos/app"
+        },
+        {
+          "type": "message",
+          "id": "a",
+          "parentId": null,
+          "timestamp": "2026-08-22T11:55:00.000Z",
+          "message": {
+            "role": "user",
+            "content": "Question"
+          }
+        },
+        {
+          "type": "message",
+          "id": "b",
+          "parentId": "a",
+          "timestamp": "2026-08-22T11:55:00.000Z",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Abandoned"
+              }
+            ]
+          }
+        },
+        {
+          "type": "message",
+          "id": "c",
+          "parentId": "a",
+          "timestamp": "2026-08-22T11:55:00.000Z",
+          "message": {
+            "role": "toolResult",
+            "content": "tool"
+          }
+        },
+        {
+          "type": "message",
+          "id": "d",
+          "parentId": "c",
+          "timestamp": "2026-08-22T11:55:00.000Z",
+          "message": {
+            "role": "assistant",
+            "content": null
+          }
+        },
+        {
+          "type": "message",
+          "id": "e",
+          "parentId": "d",
+          "timestamp": "2026-08-22T11:55:00.000Z",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Chosen"
+              }
+            ]
+          }
+        },
+        {
+          "type": "session_info",
+          "id": "f",
+          "parentId": "e",
+          "name": " Pi chat "
+        }
+      ],
+      "mtimeMs": 1787398260000
+    },
+    {
+      "path": "home/.pi/agent/sessions/flat.jsonl",
+      "records": [
+        {
+          "type": "session",
+          "cwd": "~/repos/app"
+        },
+        {
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "Linear"
+          }
+        }
+      ],
+      "mtimeMs": 1787398140000
+    },
+    {
+      "path": "home/repos/app/.git/config",
+      "text": "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = git@github.com:acme/app.git\n",
+      "mtimeMs": 1787400000000
+    },
+    {
+      "path": "home/repos/app/.git/worktrees/feature/commondir",
+      "text": "../..\n",
+      "mtimeMs": 1787400000000
+    },
+    {
+      "path": "home/repos/app/.git/worktrees/feature/HEAD",
+      "text": "ref: refs/heads/feat/one\n",
+      "mtimeMs": 1787400000000
+    },
+    {
+      "path": "home/work/feature/.git",
+      "text": "gitdir: ../../repos/app/.git/worktrees/feature\n",
+      "mtimeMs": 1787400000000
+    },
+    {
+      "path": "home/repos/other/.git/config",
+      "text": "[remote \"origin\"]\n\turl = https://gitlab.com/group/sub/other\n",
+      "mtimeMs": 1787400000000
+    },
+    {
+      "path": "home/plain/readme.md",
+      "text": "plain\n",
+      "mtimeMs": 1787400000000
+    },
+    {
+      "path": "home/Downloads/x/readme.md",
+      "text": "x\n",
+      "mtimeMs": 1787400000000
+    },
+    {
+      "path": "home/Documents/Codex/y/readme.md",
+      "text": "y\n",
+      "mtimeMs": 1787400000000
+    },
+    {
+      "path": "home/Documents/Codex/2026/readme.md",
+      "text": "y\n",
+      "mtimeMs": 1787400000000
+    },
+    {
+      "path": "home/.ortres/worktrees/x/readme.md",
+      "text": "x\n",
+      "mtimeMs": 1787400000000
+    }
+  ],
+  "codexState": [
+    "CREATE TABLE threads (id TEXT, project_id TEXT)",
+    "CREATE TABLE project_roots (project_id TEXT, path TEXT, position INTEGER)",
+    "INSERT INTO threads VALUES ('00000007-1111-7000-8000-000000000000', 'p')",
+    "INSERT INTO project_roots VALUES ('p', '~/repos/app', 0), ('p', '~/repos/other', 1)"
+  ],
+  "projects": [
+    {
+      "id": "project-app",
+      "workspaceRoot": "~/repos/app"
+    },
+    {
+      "id": "project-gone",
+      "workspaceRoot": "~/gone"
+    }
+  ],
+  "providerInstances": {
+    "claudeAgent": {
+      "driver": "claudeAgent",
+      "enabled": true,
+      "config": {
+        "homePath": "~/.claude"
+      }
+    },
+    "claude_copy": {
+      "driver": "claudeAgent",
+      "enabled": true,
+      "environment": [
+        {
+          "name": "CLAUDE_CONFIG_DIR",
+          "value": "~/.claude/",
+          "sensitive": false
+        }
+      ],
+      "config": {}
+    },
+    "claude_off": {
+      "driver": "claudeAgent",
+      "enabled": true,
+      "config": {
+        "enabled": false,
+        "homePath": "~/.off"
+      }
+    },
+    "codex": {
+      "driver": "codex",
+      "enabled": true,
+      "config": {
+        "homePath": "~/.codex"
+      }
+    },
+    "pi": {
+      "driver": "pi",
+      "enabled": true,
+      "environment": [
+        {
+          "name": "PI_CODING_AGENT_DIR",
+          "value": "~/.pi/agent",
+          "sensitive": false
+        },
+        {
+          "name": "PI_CODING_AGENT_SESSION_DIR",
+          "value": "",
+          "sensitive": false
+        }
+      ],
+      "config": {}
+    }
+  },
+  "roots": ["~/repos/app", "~/repos/other", "~/work/feature", "~/plain", "~/Downloads/x"]
+}

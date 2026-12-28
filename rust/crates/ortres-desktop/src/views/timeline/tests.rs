@@ -157,7 +157,10 @@ impl Window {
     /// Whether any frame of the click asked for something, in `asked`.
     pub(super) fn click(&mut self, state: &ThreadState, text: &str) {
         let shown = self.frame(state, Vec::new());
-        let at = place(&shown, text).center();
+        self.click_at(state, place(&shown, text).center());
+    }
+
+    pub(super) fn click_at(&mut self, state: &ThreadState, at: Pos2) {
         self.frame(state, vec![Event::PointerMoved(at)]);
         let mut asked = Asked::default();
         let mut links = Vec::new();
@@ -233,7 +236,7 @@ fn row(index: usize) -> VisibleRow {
     visible(&format!("i{index}"), item)
 }
 
-pub(super) fn state_of(rows: Vec<VisibleRow>) -> ThreadState {
+pub(in crate::views) fn state_of(rows: Vec<VisibleRow>) -> ThreadState {
     let empty = Table::default;
     ThreadState {
         projection: Some(ThreadProjection {

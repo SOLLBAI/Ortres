@@ -14,7 +14,7 @@ use crate::inference::inference_host::rpc as inference_host;
 use crate::inference::latest_for_thread;
 use crate::layout_command_approval_writes::{ApproveLayoutCommandsInput, approve_layout_commands};
 use crate::list_entries;
-use crate::orchestrator_runtime::{card_methods, client_methods};
+use crate::orchestrator_runtime::{card_methods, client_methods, import_session, project_methods};
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::preview::port_scanner::rpc as preview_ports;
 use crate::preview::sessions_rpc as preview_sessions;
@@ -134,8 +134,10 @@ const AGENT_PROFILES_SUBSCRIBE: &str =
 const GIT_RUN_STACKED_ACTION: &str = crate::git_run_stacked_action::GIT_RUN_STACKED_ACTION;
 const MARKETPLACE_SUBSCRIBE: &str = crate::marketplace::manager::rpc::MARKETPLACE_SUBSCRIBE;
 const PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE: &str = "provider.chatgpt.handoff.subscribe";
+use crate::project::agent_session_routes::{
+    self as agent_sessions, IMPORT as AGENT_SESSIONS_IMPORT, SCAN as AGENT_SESSIONS_SCAN,
+};
 use crate::provider_chatgpt_reconnect_profile::PROVIDER_CHATGPT_RECONNECT_PROFILE;
-const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
 const ATTACHMENTS_CREATE_UPLOAD_URL: &str = "attachments.createUploadUrl";
 const ATTACHMENTS_DELETE: &str = "attachments.delete";
 const ASSETS_CREATE_URL: &str = "assets.createUrl";
@@ -261,8 +263,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(GET_DIFF_FILE_CONTENTS) => {
                         payload.is_some_and(is_valid_diff_file_contents)
                     }
-                    Some(PEER_LINK_NAMES | AGENT_SESSIONS_SCAN | GET_SETTINGS) => {
-                        payload.is_some_and(Value::is_object)
+                    Some(PEER_LINK_NAMES | GET_SETTINGS) => payload.is_some_and(Value::is_object),
+                    Some(tag @ (AGENT_SESSIONS_SCAN | AGENT_SESSIONS_IMPORT)) => {
+                        payload.is_some_and(|payload| agent_sessions::is_valid_input(tag, payload))
                     }
                     Some(UPDATE_SETTINGS) => {
                         payload.is_some_and(crate::server_update_settings::is_valid_input)
@@ -271,6 +274,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         .is_some_and(|payload| crate::peer::rpc::is_valid_input(tag, payload)),
                     Some(SERVER_PROBE) => payload.is_some_and(crate::server_probe::is_valid_input),
                     Some(SUBSCRIBE_SERVER_LIFECYCLE) => payload.is_some_and(Value::is_object),
+                    Some(crate::auth::access_stream::SUBSCRIBE_AUTH_ACCESS) => {
+                        payload.is_some_and(Value::is_object)
+                    }
                     Some(GET_WORKFLOW_SCRIPT) => payload.is_some_and(is_valid_workflow_script),
                     Some(GET_THREAD_TITLES | GET_THREAD_LINK_METADATA) => {
                         payload.is_some_and(is_valid_thread_ids)
@@ -448,9 +454,11 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(|payload| inference_host::is_valid_input(tag, payload))
                     }
                     Some(secret_host::CHECK) => payload.is_some_and(secret_host::is_valid_check),
-                    Some(usage_limits::CONSUME_RESET_CREDIT) => {
-                        payload.is_some_and(usage_limits::is_valid_consume)
-                    }
+                    Some(usage_limits::CONSUME_RESET_CREDIT) => payload.is_some_and(|payload| {
+                        usage_limits::is_valid_consume(payload)
+                            || (payload.get("sourceId").is_none()
+                                && crate::provider_reset_credit::is_valid_input(payload))
+                    }),
                     Some(tag) if preview_sessions::handles(tag) => payload
                         .is_some_and(|payload| preview_sessions::is_valid_input(tag, payload)),
                     Some(preview_ports::STOP_LOCAL_SERVER) => {
@@ -537,6 +545,8 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(tag) if client_methods::is_client_method(tag) => {
                         payload.is_some_and(|payload| client_methods::is_here(tag, payload))
                     }
+                    Some(import_session::IMPORT) => payload.is_some_and(import_session::is_here),
+                    Some(project_methods::MUTATE) => payload.is_some_and(project_methods::is_here),
                     Some(tag) if card_methods::handles(tag) => {
                         payload.is_some_and(|payload| card_methods::is_here(tag, payload))
                     }
@@ -812,7 +822,8 @@ fn is_device_service_method(tag: &str) -> bool {
 
 /// Methods whose handler may hand its request back to Node.
 pub fn may_hand_back(tag: &str) -> bool {
-    if crate::resource_monitor::resource_monitor::methods::handles(tag)
+    if tag == crate::auth::access_stream::SUBSCRIBE_AUTH_ACCESS
+        || crate::resource_monitor::resource_monitor::methods::handles(tag)
         || crate::acp_registry_management::handles(tag)
         || crate::provider_sign_in::handles(tag)
         || crate::server_methods::handles(tag)
@@ -842,6 +853,7 @@ pub fn may_hand_back(tag: &str) -> bool {
         relay_client_rpc::STATUS
             | relay_client_rpc::INSTALL
             | secret_host::CHECK
+            | import_session::IMPORT
             | usage_limits::CONSUME_RESET_CREDIT
             | READ_FILE
             | LIST_ENTRIES
@@ -936,6 +948,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | GIT_RUN_STACKED_ACTION
             | PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE
             | AGENT_SESSIONS_SCAN
+            | AGENT_SESSIONS_IMPORT
             | ATTACHMENTS_CREATE_UPLOAD_URL
             | ATTACHMENTS_DELETE
             | ASSETS_CREATE_URL
@@ -1316,8 +1329,6 @@ pub fn router(
     let list_files = files.clone();
     let list_git = git.clone();
     let list_indexes = state.search_indexes.clone();
-    let scan_scopes = scopes.clone();
-    let scan_settings = state.settings.clone();
     let get_settings_scopes = scopes.clone();
     let get_settings_source = state.settings.clone();
     let probe_scopes = scopes.clone();
@@ -1372,7 +1383,13 @@ pub fn router(
         &state.vcs,
         git.clone(),
     );
-    let router = crate::git_run_stacked_action::mount(router, &scopes, &state.vcs, git.clone());
+    let router = crate::git_run_stacked_action::mount(
+        router,
+        &scopes,
+        state.source_control.as_ref(),
+        &state.vcs,
+        git.clone(),
+    );
     let router = with_project_clones(router, &scopes, state.project_clones.as_ref());
     let router = with_devices(router, &scopes, state);
     let router = with_chat_gpt_handoff(router, &scopes);
@@ -1401,7 +1418,16 @@ pub fn router(
     );
     let router = preview_sessions::client_routes(router, &scopes);
     let router = client_methods::routes(router, &scopes);
+    let router = project_methods::routes(router, &scopes);
+    let router = import_session::routes(router, &scopes, state.vcs.node());
     let router = card_methods::routes(router, &scopes, &state.files.server.secrets_dir);
+    let router = agent_sessions::routes(
+        router,
+        &scopes,
+        &state.settings,
+        &state.db,
+        state.vcs.node(),
+    );
     with_environment_tools(router, &scopes, state)
         .stream(SUBSCRIBE_SERVER_LIFECYCLE, move |_, _| {
             if let Err(failure) = require_scope(&lifecycle_scopes, "orchestration:read") {
@@ -2070,21 +2096,6 @@ pub fn router(
             }
             .boxed()
         })
-        .unary(AGENT_SESSIONS_SCAN, move |_, _| {
-            let scopes = scan_scopes.clone();
-            let settings = scan_settings.clone();
-            async move {
-                require_scope(&scopes, "orchestration:read")?;
-                read_db(move || {
-                    let now = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .ok()?;
-                    crate::agent_sessions::scan(&settings, now.as_millis() as f64)
-                })
-                .await
-            }
-            .boxed()
-        })
         .unary(SERVER_PROBE, move |_, _| {
             let scopes = probe_scopes.clone();
             async move {
@@ -2593,6 +2604,9 @@ fn with_reset_credits(router: Router, scopes: &Arc<Vec<String>>) -> Router {
         let scopes = scopes.clone();
         async move {
             require_scope(&scopes, usage_limits::CONSUME_SCOPE)?;
+            if payload.get("sourceId").is_none() {
+                return crate::provider_reset_credit::consume_here(&payload).await;
+            }
             usage_limits::consume_here(&payload).await
         }
         .boxed()
@@ -3423,6 +3437,12 @@ mod tests {
         ));
         let mut push = commit;
         push["action"] = json!("commit_push");
+        assert!(is_local(
+            &request(GIT_RUN_STACKED_ACTION, push.clone()),
+            &session
+        ));
+        // A model writes the message.
+        push["commitMessage"] = Value::Null;
         assert!(!is_local(&request(GIT_RUN_STACKED_ACTION, push), &session));
         assert!(may_hand_back(GIT_RUN_STACKED_ACTION));
         let valid = json!({
@@ -3607,7 +3627,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn answers_only_reset_credits_of_a_usage_limit_source() {
+    async fn answers_reset_credits_of_a_source_or_an_instance() {
         let session = Session::new(Arc::new(Router::new()), Vec::new());
         let tag = usage_limits::CONSUME_RESET_CREDIT;
         let takes = |payload: &Value| {
@@ -3618,9 +3638,10 @@ mod tests {
         };
         let source = json!({ "sourceId": "hub", "accountId": "a.json", "creditId": "c" });
         assert!(takes(&source));
+        assert!(takes(&json!({ "instanceId": "codex" })));
+        assert!(takes(&json!({ "instanceId": "codex", "creditId": "c" })));
         for payload in [
-            json!({ "instanceId": "codex" }),
-            json!({ "instanceId": "codex", "creditId": "c" }),
+            json!({ "instanceId": "codex", "creditId": " " }),
             json!({ "instanceId": "codex", "sourceId": "hub", "accountId": "a", "creditId": "c" }),
             json!({ "sourceId": "hub", "accountId": "a.json" }),
             json!({ "sourceId": "hub", "accountId": " ", "creditId": "c" }),
@@ -4068,6 +4089,22 @@ mod tests {
         assert!(!is_local(&request(json!(null)), &session));
         assert!(!is_local(&request(json!([])), &session));
         assert!(may_hand_back(AGENT_SESSIONS_SCAN));
+    }
+
+    #[test]
+    fn takes_an_agent_session_import_that_node_reads_as_it_is() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": AGENT_SESSIONS_IMPORT, "payload": payload, "headers": [] });
+        assert!(is_local(&request(json!({ "projectId": "p" })), &session));
+        for refused in [
+            json!({}),
+            json!(null),
+            json!({ "projectId": 1 }),
+            json!({ "projectId": "" }),
+        ] {
+            assert!(!is_local(&request(refused), &session));
+        }
+        assert!(may_hand_back(AGENT_SESSIONS_IMPORT));
     }
 
     #[test]

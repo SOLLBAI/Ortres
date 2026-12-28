@@ -4,6 +4,8 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
+import * as PairingGrantStore from "../auth/PairingGrantStore.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import { GitManager } from "../git/GitManager.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as Settings from "../serverSettings.ts";
@@ -40,6 +42,8 @@ it.effect("tells ortresd of the changes it follows, once for each id, until it s
         ),
       }),
       Settings.layerTest(),
+      Layer.mock(PairingGrantStore.PairingGrantStore)({}),
+      Layer.mock(SessionStore.SessionStore)({ cookieName: "test", legacyCookieName: undefined }),
     );
     yield* Effect.gen(function* () {
       const handlers = yield* OrtresdHostFeeds.makeHandlers;

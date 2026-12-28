@@ -1,0 +1,500 @@
+[
+  {
+    "name": "create/ok/every-field",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.create",
+      "commandId": "c-1",
+      "projectId": "p-plain",
+      "title": "Plain",
+      "workspaceRoot": "<ROOT>/plain",
+      "createWorkspaceRootIfMissing": false,
+      "defaultModelSelection": {
+        "instanceId": "codex",
+        "model": "gpt-5.4"
+      },
+      "scripts": [
+        {
+          "id": "dev",
+          "name": "Dev",
+          "command": "vp run dev",
+          "icon": "play",
+          "runOnWorktreeCreate": false,
+          "async": true,
+          "previewUrl": "http://localhost:5173"
+        }
+      ],
+      "trackedFolders": [
+        {
+          "path": "<ROOT>/extra",
+          "name": "Extra"
+        }
+      ]
+    }
+  },
+  {
+    "name": "create/ok/same-command-again",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.create",
+      "commandId": "c-1",
+      "projectId": "p-plain",
+      "title": "Plain",
+      "workspaceRoot": "<ROOT>/plain",
+      "createWorkspaceRootIfMissing": false,
+      "defaultModelSelection": {
+        "instanceId": "codex",
+        "model": "gpt-5.4"
+      },
+      "scripts": [
+        {
+          "id": "dev",
+          "name": "Dev",
+          "command": "vp run dev",
+          "icon": "play",
+          "runOnWorktreeCreate": false,
+          "async": true,
+          "previewUrl": "http://localhost:5173"
+        }
+      ],
+      "trackedFolders": [
+        {
+          "path": "<ROOT>/extra",
+          "name": "Extra"
+        }
+      ]
+    }
+  },
+  {
+    "name": "create/bad/missing-folder",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.create",
+      "commandId": "c-2",
+      "projectId": "p-missing",
+      "title": "Missing",
+      "workspaceRoot": "<ROOT>/missing"
+    },
+    "look": ["<ROOT>/missing"]
+  },
+  {
+    "name": "create/ok/makes-the-folder",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.create",
+      "commandId": "c-3",
+      "projectId": "p-made",
+      "title": "  Made  ",
+      "workspaceRoot": "<ROOT>/made",
+      "createWorkspaceRootIfMissing": true
+    },
+    "look": ["<ROOT>/made"]
+  },
+  {
+    "name": "create/bad/folder-of-another-project",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.create",
+      "commandId": "c-4",
+      "projectId": "p-twice",
+      "title": "Twice",
+      "workspaceRoot": "<ROOT>/plain"
+    }
+  },
+  {
+    "name": "create/bad/project-exists",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.create",
+      "commandId": "c-5",
+      "projectId": "p-plain",
+      "title": "Again",
+      "workspaceRoot": "<ROOT>/other"
+    }
+  },
+  {
+    "name": "create/bad/tracked-folder",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.create",
+      "commandId": "c-6",
+      "projectId": "p-tracked",
+      "title": "Tracked",
+      "workspaceRoot": "<ROOT>/other",
+      "trackedFolders": [
+        {
+          "path": "<ROOT>/none",
+          "name": "None"
+        }
+      ]
+    }
+  },
+  {
+    "name": "create/node/null-flag",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.create",
+      "commandId": "c-7",
+      "projectId": "p-null",
+      "title": "Null",
+      "workspaceRoot": "<ROOT>/other",
+      "createWorkspaceRootIfMissing": null
+    },
+    "node": true
+  },
+  {
+    "name": "create/node/blank-title",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.create",
+      "commandId": "c-8",
+      "projectId": "p-blank",
+      "title": " ",
+      "workspaceRoot": "<ROOT>/other"
+    },
+    "node": true
+  },
+  {
+    "name": "update/ok/every-field",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.update",
+      "commandId": "c-9",
+      "projectId": "p-plain",
+      "title": "Renamed",
+      "defaultModelSelection": {
+        "provider": "codex",
+        "model": "gpt-5.4",
+        "options": {
+          "effort": "high"
+        }
+      },
+      "autoPull": true,
+      "projectIcon": {
+        "kind": "lucide",
+        "name": "folder-git",
+        "color": "teal"
+      },
+      "faviconPath": "icon.png",
+      "defaultThreadEnvMode": "worktree",
+      "scripts": [],
+      "pinned": true,
+      "archived": true
+    }
+  },
+  {
+    "name": "update/ok/cleared",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.update",
+      "commandId": "c-10",
+      "projectId": "p-plain",
+      "defaultModelSelection": null,
+      "projectIcon": null,
+      "faviconPath": null,
+      "defaultThreadEnvMode": null,
+      "trackedFolders": [],
+      "pinned": false,
+      "archived": false
+    }
+  },
+  {
+    "name": "update/ok/tracks-a-folder",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.update",
+      "commandId": "c-11",
+      "projectId": "p-plain",
+      "trackFolders": [
+        {
+          "path": "<ROOT>/other",
+          "name": "Other"
+        },
+        {
+          "path": "<ROOT>/extra",
+          "name": "Extra"
+        }
+      ]
+    }
+  },
+  {
+    "name": "update/ok/untracks-a-folder",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.update",
+      "commandId": "c-12",
+      "projectId": "p-plain",
+      "untrackFolders": ["<ROOT>/other"]
+    }
+  },
+  {
+    "name": "update/ok/moves-and-makes-the-folder",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.update",
+      "commandId": "c-13",
+      "projectId": "p-made",
+      "workspaceRoot": "<ROOT>/moved",
+      "createWorkspaceRootIfMissing": true
+    },
+    "look": ["<ROOT>/moved", "<ROOT>/made"]
+  },
+  {
+    "name": "update/bad/long-monogram",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.update",
+      "commandId": "c-14",
+      "projectId": "p-plain",
+      "projectIcon": {
+        "kind": "monogram",
+        "text": "ABC",
+        "color": "red"
+      }
+    }
+  },
+  {
+    "name": "update/bad/script-id",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.update",
+      "commandId": "c-15",
+      "projectId": "p-plain",
+      "scripts": [
+        {
+          "id": "Not An Id",
+          "name": "Dev",
+          "command": "vp run dev",
+          "icon": "play",
+          "runOnWorktreeCreate": false,
+          "async": true,
+          "previewUrl": "http://localhost:5173"
+        }
+      ]
+    }
+  },
+  {
+    "name": "update/bad/unknown-project",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.update",
+      "commandId": "c-16",
+      "projectId": "p-none",
+      "title": "None"
+    }
+  },
+  {
+    "name": "update/node/null-title",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.update",
+      "commandId": "c-17",
+      "projectId": "p-plain",
+      "title": null
+    },
+    "node": true
+  },
+  {
+    "name": "update/node/unknown-icon",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.update",
+      "commandId": "c-18",
+      "projectId": "p-plain",
+      "projectIcon": {
+        "kind": "photo"
+      }
+    },
+    "node": true
+  },
+  {
+    "name": "thread/create",
+    "method": "orchestration.dispatchCommand",
+    "payload": {
+      "type": "thread.create",
+      "commandId": "t-1",
+      "threadId": "thread-1",
+      "projectId": "p-made",
+      "title": "Thread",
+      "modelSelection": {
+        "instanceId": "codex",
+        "model": "gpt-5.4"
+      },
+      "runtimeMode": "full-access",
+      "interactionMode": "default",
+      "branch": null,
+      "worktreePath": null,
+      "createdBy": "user",
+      "creationSource": "web"
+    }
+  },
+  {
+    "name": "delete/bad/not-empty",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.delete",
+      "commandId": "c-19",
+      "projectId": "p-made"
+    }
+  },
+  {
+    "name": "delete/ok/force",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.delete",
+      "commandId": "c-20",
+      "projectId": "p-made",
+      "force": true
+    },
+    "look": ["<ROOT>/moved"]
+  },
+  {
+    "name": "delete/bad/unknown-project",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.delete",
+      "commandId": "c-21",
+      "projectId": "p-none"
+    }
+  },
+  {
+    "name": "delete/ok",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.delete",
+      "commandId": "c-22",
+      "projectId": "p-plain"
+    }
+  },
+  {
+    "name": "clone/start-silent",
+    "method": "projectClone.start",
+    "payload": {
+      "projectId": "c-run",
+      "title": "Copy",
+      "createdAt": "2026-12-01T00:00:00.000Z",
+      "remoteUrl": "git://127.0.0.1:<PORT>/repository",
+      "destinationPath": "<ROOT>/clones/c-run"
+    },
+    "then": {
+      "c-run": "running"
+    }
+  },
+  {
+    "name": "clone/not-empty-folder-taken",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.create",
+      "commandId": "c-23",
+      "projectId": "p-taken",
+      "title": "Taken",
+      "workspaceRoot": "<ROOT>/clones/c-run"
+    }
+  },
+  {
+    "name": "delete/ok/running-clone",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.delete",
+      "commandId": "c-24",
+      "projectId": "c-run"
+    },
+    "then": {
+      "c-run": null
+    },
+    "look": ["<ROOT>/clones/c-run", "<ROOT>/clones/c-run/.git"]
+  },
+  {
+    "name": "clone/start-failing",
+    "method": "projectClone.start",
+    "payload": {
+      "projectId": "c-fail",
+      "title": "Copy",
+      "createdAt": "2026-12-01T00:00:00.000Z",
+      "remoteUrl": "<ROOT>/files/owner/none.git",
+      "destinationPath": "<ROOT>/clones/c-fail"
+    },
+    "then": {
+      "c-fail": "failed"
+    }
+  },
+  {
+    "name": "delete/ok/failed-clone",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.delete",
+      "commandId": "c-25",
+      "projectId": "c-fail"
+    },
+    "then": {
+      "c-fail": null
+    },
+    "look": ["<ROOT>/clones/c-fail", "<ROOT>/clones/c-fail/.git"]
+  },
+  {
+    "name": "clone/start-to-cancel",
+    "method": "projectClone.start",
+    "payload": {
+      "projectId": "c-stop",
+      "title": "Copy",
+      "createdAt": "2026-12-01T00:00:00.000Z",
+      "remoteUrl": "git://127.0.0.1:<PORT>/repository",
+      "destinationPath": "<ROOT>/clones/c-stop"
+    },
+    "then": {
+      "c-stop": "running"
+    }
+  },
+  {
+    "name": "clone/cancel",
+    "method": "projectClone.cancel",
+    "payload": {
+      "projectId": "c-stop"
+    },
+    "then": {
+      "c-stop": "cancelled"
+    },
+    "look": ["<ROOT>/clones/c-stop", "<ROOT>/clones/c-stop/.git"]
+  },
+  {
+    "name": "delete/ok/cancelled-clone",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.delete",
+      "commandId": "c-26",
+      "projectId": "c-stop"
+    },
+    "then": {
+      "c-stop": null
+    },
+    "look": ["<ROOT>/clones/c-stop", "<ROOT>/clones/c-stop/.git"]
+  },
+  {
+    "name": "clone/start-ok",
+    "method": "projectClone.start",
+    "payload": {
+      "projectId": "c-done",
+      "title": "Copy",
+      "createdAt": "2026-12-01T00:00:00.000Z",
+      "remoteUrl": "<ROOT>/files/owner/ok.git",
+      "destinationPath": "<ROOT>/clones/c-done"
+    },
+    "then": {
+      "c-done": "done"
+    },
+    "look": ["<ROOT>/clones/c-done", "<ROOT>/clones/c-done/.git"]
+  },
+  {
+    "name": "delete/ok/finished-clone",
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.delete",
+      "commandId": "c-27",
+      "projectId": "c-done"
+    },
+    "then": {
+      "c-done": null
+    },
+    "look": ["<ROOT>/clones/c-done", "<ROOT>/clones/c-done/.git"]
+  }
+]

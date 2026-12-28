@@ -8,7 +8,9 @@ use std::time::Duration;
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use ortres_db::Database;
-use ortres_orchestration::provider_adapter_registry::from_provider_instance_registry;
+use ortres_orchestration::provider_adapter_registry::{
+    ProviderAdapterRegistryV2, from_provider_instance_registry,
+};
 use ortres_orchestration::provider_commit_batch::{self, BoxError};
 use ortres_orchestration::provider_continuation_service::ProviderContinuationService;
 use ortres_orchestration::provider_session_manager::{
@@ -62,6 +64,7 @@ use crate::preview::port_scanner::discovery::PortDiscovery;
 use crate::preview_agent_activity;
 use crate::process::agent_scope;
 use crate::project::project_enrichment_service::ProjectEnrichmentService;
+use crate::project::project_service::ProjectService;
 use crate::provider::claude_adapter_v2::node_host::{NodeClaudeHost, make_node_claude_adapter};
 use crate::provider::model_manifest::{BUNDLED_MODEL_MANIFEST, provider_compatibility};
 use crate::provider_installation_gate::NodeInstallationGate;
@@ -130,6 +133,8 @@ pub struct RunningThreads {
     pub launches: NodeLaunches,
     reactor_inputs: ReactorInputs,
     pub mcp_sessions: McpProviderSessions,
+    pub projects: Arc<ProjectService>,
+    pub provider_adapters: Arc<dyn ProviderAdapterRegistryV2>,
     /// Empty once the threads were stopped.
     work: Mutex<Option<Work>>,
     /// Held for the life of the process, as `runtime` can write that long. Its connection is not
@@ -256,6 +261,7 @@ async fn start(granted: Granted) -> Result<(), String> {
     let mut process = agent_process_host();
     process.agent_scope = Arc::clone(&agent_scope);
     let host_environment = process.environment.clone();
+    let claude_process = process.clone();
     let agents = ThreadAgents::new(ThreadAgentsInput {
         node: Arc::clone(&node),
         host: server.agents,
@@ -279,7 +285,7 @@ async fn start(granted: Granted) -> Result<(), String> {
     });
     let claude = make_node_claude_adapter(NodeClaudeHost {
         node: Arc::clone(&node),
-        process,
+        process: claude_process,
         mcp_sessions: mcp_sessions.clone(),
         continuation_requests: continuation_requests.clone(),
         base_dir: base_dir.clone(),
@@ -398,6 +404,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         cwd,
         worker_id: format!("orchestration-v2:ortresd:{}", std::process::id()),
     };
+    let provider_adapters = Arc::clone(&ports.provider_adapters);
     let runtime = layer(stores, ports).await;
     let runtime = runtime.map_err(|error| format!("The orchestrator did not start: {error}"))?;
     let (workers, recovered) = runtime.start().await.map_err(|error| error.to_string())?;
@@ -417,6 +424,8 @@ async fn start(granted: Granted) -> Result<(), String> {
         launches,
         reactor_inputs,
         mcp_sessions,
+        projects: workspace.projects,
+        provider_adapters,
         work: Mutex::new(Some(Work {
             reactors: None,
             workers,

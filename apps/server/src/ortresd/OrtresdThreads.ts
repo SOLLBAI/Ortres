@@ -1,9 +1,12 @@
 import {
+  type ApplicationStoredEvent,
   OrchestrationV2CommandOutputError,
   OrchestrationV2ForceStopThreadError,
   OrchestrationV2ForceStopThreadResult,
   OrchestrationV2StopWorkflowError,
   OrchestrationV2StoredEvent,
+  Project,
+  type ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
   TaskFolderError,
@@ -29,17 +32,20 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import { DispatchModeLimit } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderRuntimeRecoveryService from "../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { readLegacySubagentThreadIds } from "../provider/legacySubagentThreadIds.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -57,9 +63,8 @@ import * as OrtresdProviderInstances from "./OrtresdProviderInstances.ts";
 
 type Method =
   | "write"
-  | "commitCommand"
-  | "commitProjectCommand"
-  | "commitRejectedProjectCommand"
+  | "projects.mutate"
+  | "projects.syncFolders"
   | "dispatch"
   | "autoArmLimitRecovery"
   | "cancelDelegatedTask"
@@ -108,6 +113,8 @@ const decodeModeRefusal = Schema.decodeUnknownOption(
 
 type Ortresd = OrtresdInternal.OrtresdThreadCalls["Service"];
 
+type BeforePublish = (events: ReadonlyArray<ApplicationStoredEvent>) => Effect.Effect<void>;
+
 class OrtresdThreads extends Context.Service<
   OrtresdThreads,
   {
@@ -120,6 +127,8 @@ class OrtresdThreads extends Context.Service<
     readonly stop: Effect.Effect<void>;
     /** Readers here know every event up to `sequence` once it returns. */
     readonly publishThrough: (sequence: number) => Effect.Effect<void>;
+    /** Runs with what ortresd committed, before the readers here are told. */
+    readonly beforePublish: (run: BeforePublish) => Effect.Effect<void>;
   }
 >()("ortres/ortresd/OrtresdThreads") {}
 
@@ -137,6 +146,8 @@ const makeLink = Effect.gen(function* () {
   // Before ortresd begins, so that none of its commits is missed.
   let published = yield* events.latestApplicationSequence.pipe(Effect.orDie);
 
+  let beforePublish: BeforePublish = () => Effect.void;
+
   const publishThrough = Effect.fn("OrtresdThreads.publishThrough")(function* (sequence: number) {
     yield* Effect.gen(function* () {
       if (sequence <= published) return;
@@ -150,6 +161,7 @@ const makeLink = Effect.gen(function* () {
           Stream.runCollect,
           Effect.retry({ times: PUBLISH_RETRIES, schedule: Schedule.spaced("200 millis") }),
         );
+      yield* beforePublish(stored);
       yield* sink.publishStored(stored);
       published = sequence;
     }).pipe(
@@ -218,6 +230,11 @@ const makeLink = Effect.gen(function* () {
       Effect.catchCause((cause) => Effect.logWarning("ortresd did not stop its agents", { cause })),
     ),
     publishThrough,
+    beforePublish: Effect.fn("OrtresdThreads.beforePublish")((run) =>
+      Effect.sync(() => {
+        beforePublish = run;
+      }),
+    ),
   });
 });
 
@@ -242,16 +259,7 @@ const answer = <A>(schema: Schema.Codec<A, unknown>) => {
 };
 
 const StoredEvents = Schema.Array(OrchestrationV2StoredEvent);
-const Committed = Schema.Struct({
-  receipt: CommandReceiptStore.CommandReceiptV2,
-  storedEvents: StoredEvents,
-  committed: Schema.Boolean,
-  cancelledEffectCount: Schema.Int,
-});
-const ProjectCommitted = Schema.Struct({
-  receipt: CommandReceiptStore.ProjectCommandReceiptV2,
-  committed: Schema.Boolean,
-});
+const MutatedProject = Schema.Struct({ project: Project, publishThrough: Schema.Int });
 const Dispatched = Schema.Struct({
   sequence: Schema.Int,
   storedEvents: StoredEvents,
@@ -299,29 +307,9 @@ export const layerEventSink = Layer.effect(
                 Effect.tap(publish),
               ),
       ),
-      commitCommand: Effect.fn("OrtresdThreads.commitCommand")((input) =>
-        input.cancelUnsettledEffects !== undefined ||
-        input.updateDelegatedCompletionOnlyRunId !== undefined
-          ? dies("EventSink.commitCommand")()
-          : threads.call("commitCommand", input).pipe(
-              Effect.catch(failed(input.events.length)),
-              answer(Committed),
-              Effect.tap(({ storedEvents }) => publish(storedEvents)),
-            ),
-      ),
-      commitProjectCommand: Effect.fn("OrtresdThreads.commitProjectCommand")((input) =>
-        threads.call("commitProjectCommand", input).pipe(
-          Effect.catch(failed(1)),
-          answer(ProjectCommitted),
-          Effect.tap(({ receipt }) => threads.publishThrough(receipt.resultSequence)),
-        ),
-      ),
-      commitRejectedProjectCommand: Effect.fn("OrtresdThreads.commitRejectedProjectCommand")(
-        (input) =>
-          threads
-            .call("commitRejectedProjectCommand", input)
-            .pipe(Effect.catch(failed(0)), answer(CommandReceiptStore.ProjectCommandReceiptV2)),
-      ),
+      commitCommand: dies("EventSink.commitCommand"),
+      commitProjectCommand: dies("EventSink.commitProjectCommand"),
+      commitRejectedProjectCommand: dies("EventSink.commitRejectedProjectCommand"),
       consumeProviderEvents: dies("EventSink.consumeProviderEvents"),
       withProviderBatch: dies("EventSink.withProviderBatch"),
       writeWithEffects: dies("EventSink.writeWithEffects"),
@@ -334,6 +322,77 @@ export const layerEventSink = Layer.effect(
     });
   }),
 ).pipe(Layer.provide(layerLink));
+
+const ProjectRefusal = Schema.Union([
+  ProjectService.ProjectNotFoundError,
+  ProjectService.ProjectConflictError,
+  ProjectService.ProjectNotEmptyError,
+  ProjectService.ProjectInvalidError,
+  ProjectService.ProjectOperationError,
+]);
+
+/**
+ * The projects as this server reads them. ortresd makes every change, also those of its own
+ * clients: only one process can keep a folder to one project.
+ */
+export const layerProjectService = Layer.effect(
+  ProjectService.ProjectService,
+  Effect.gen(function* () {
+    const threads = yield* OrtresdThreads;
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    const enrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+    const refused = (projectId: ProjectId) =>
+      failure(
+        ProjectRefusal,
+        (cause) =>
+          new ProjectService.ProjectOperationError({
+            operation: "dispatch-project-command",
+            projectId,
+            cause,
+          }),
+      );
+    const mutate = Effect.fn("OrtresdThreads.mutateProject")(function* (
+      type: "project.create" | "project.update" | "project.delete",
+      input: { readonly projectId: ProjectId },
+    ) {
+      const { project, publishThrough } = yield* threads
+        .call("projects.mutate", { ...input, type })
+        .pipe(Effect.catch(refused(input.projectId)), answer(MutatedProject));
+      yield* threads.publishThrough(publishThrough);
+      return project;
+    });
+    yield* threads.beforePublish(
+      Effect.fn("OrtresdThreads.forgetProjectMetadata")(
+        function* (events) {
+          for (const event of events) {
+            if ("event" in event) continue;
+            if (
+              event.type === "project.meta-updated" &&
+              event.payload.workspaceRoot === undefined &&
+              event.payload.faviconPath === undefined
+            )
+              continue;
+            const project = yield* projects.get(event.aggregateId, { includeDeleted: true });
+            if (Option.isSome(project)) yield* enrichment.invalidate([project.value.workspaceRoot]);
+          }
+        },
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not forget the metadata of a changed project", { cause }),
+        ),
+      ),
+    );
+    return yield* ProjectService.makeWith({
+      create: (input) => mutate("project.create", input),
+      update: (input) => mutate("project.update", input),
+      delete: (input) => mutate("project.delete", input),
+      syncFolders: Effect.fn("OrtresdThreads.syncFolders")((projectId) =>
+        threads
+          .call("projects.syncFolders", projectId)
+          .pipe(Effect.catch(refused(projectId)), Effect.asVoid),
+      ),
+    });
+  }),
+).pipe(Layer.provide([layerLink, ThreadCommandExecutor.layer]));
 
 /** `OrchestratorV2` over the orchestrator of this server, which then only reads. */
 export const layerOrchestrator = Layer.effect(
