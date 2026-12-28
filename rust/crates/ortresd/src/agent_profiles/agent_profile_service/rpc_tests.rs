@@ -162,15 +162,6 @@ async fn a_subscription_needs_the_scope_that_reads() {
 }
 
 #[tokio::test]
-async fn hands_a_subscription_back_when_the_folder_cannot_be_read() {
-    let home = tempfile::tempdir().unwrap();
-    std::fs::write(home.path().join("agent-profiles"), "a file").unwrap();
-    let host = Arc::new(AgentProfilesHost::new(home.path(), None));
-    let first = subscribe(host, true).next().await;
-    assert_eq!(first, Some(Err(hand_back_because(HandBack::Io))));
-}
-
-#[tokio::test]
 async fn hands_back_when_the_folder_cannot_be_read() {
     let home = tempfile::tempdir().unwrap();
     std::fs::write(home.path().join("agent-profiles"), "a file").unwrap();

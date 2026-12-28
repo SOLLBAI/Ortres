@@ -2961,7 +2961,7 @@ fn with_environment_tools(
     }
     let router = crate::agent_profiles::agent_profile_service::rpc::mount_subscription(
         router,
-        &scopes,
+        scopes,
         &state.agent_profiles,
     );
     let scopes = scopes.clone();

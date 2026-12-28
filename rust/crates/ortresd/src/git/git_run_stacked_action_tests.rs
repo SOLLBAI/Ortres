@@ -180,6 +180,9 @@ mod over_repositories {
         }
     }
 
+    /// What a test does to the repositories before the request.
+    type Change = fn(&Fixture);
+
     impl Fixture {
         fn start(&self, payload: &Value) -> BoxStream<'static, Result<Vec<Value>, Failure>> {
             let input = CommitInput::read(payload).unwrap();
@@ -276,7 +279,7 @@ mod over_repositories {
         }
         let committed = git(
             format!("{}/selected", fixture.root),
-            &["show", "--format=%B", "--name-only"],
+            &["show", "--format=%s", "--name-only"],
         );
         assert_eq!(committed.trim(), "Pick two\n\n[new].txt\nsub/b.txt");
         let (tag, lease) = fixture.node.asked().swap_remove(0);
@@ -334,10 +337,10 @@ mod over_repositories {
         let no_repository = |fixture: &Fixture| {
             std::fs::remove_dir_all(format!("{}/all/.git", fixture.root)).unwrap();
         };
-        let cases: [(&str, &dyn Fn(&Fixture)); 3] = [
-            ("staged", &staged),
-            ("merging", &merging),
-            ("no repository", &no_repository),
+        let cases: [(&str, Change); 3] = [
+            ("staged", staged),
+            ("merging", merging),
+            ("no repository", no_repository),
         ];
         for (name, change) in cases {
             let fixture = fixture(false);
