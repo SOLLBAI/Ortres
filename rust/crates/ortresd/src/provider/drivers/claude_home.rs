@@ -174,7 +174,7 @@ fn is_windows_rooted_absolute(value: &str) -> bool {
 }
 
 /// Node's `path.resolve(value)` for one argument.
-fn resolve_path(value: &str) -> String {
+pub(crate) fn resolve_path(value: &str) -> String {
     let cwd = current_dir_string();
     if !cfg!(windows) {
         if value.starts_with('/') {

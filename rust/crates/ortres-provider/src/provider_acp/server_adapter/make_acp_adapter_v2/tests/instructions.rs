@@ -2,6 +2,7 @@
 
 use pretty_assertions::assert_eq;
 
+use super::super::super::ACP_LOADED_COMMANDS_WAIT;
 use super::*;
 use crate::provider_acp_registry::server_copilot_acp::{
     make_copilot_subagent_routing, register_copilot_extensions,
@@ -336,7 +337,7 @@ async fn validates_the_target_sessions_compact_command() {
         input["providerThread"]["nativeThreadRef"] =
             json!({ "driver": "test", "nativeId": "other-session", "strength": "strong" });
         let compacting = tokio::spawn(open.compact(input));
-        settle().await;
+        open.sleeps_for(ACP_LOADED_COMMANDS_WAIT).await;
         if let Some(target) = target {
             open.emit_update(commands("other-session", &[target])).await;
         } else {
@@ -361,4 +362,29 @@ async fn validates_the_target_sessions_compact_command() {
         assert_eq!(refused_before_prompt, Some(true));
         assert!(open.agents.prompts().is_empty());
     }
+}
+
+/// The names can come between the load and the check, or before both.
+#[tokio::test]
+async fn keeps_the_commands_that_a_session_named_before_the_compaction_looked() {
+    let harness = adapter(
+        |flavor| flavor.compact_via_advertised_command = true,
+        |native, _| {
+            for method in ["load_session", "resume_session"] {
+                native
+                    .calls
+                    .queue::<Started>(method, Ok(started("other-session")));
+            }
+        },
+    )
+    .await;
+    let mut open = harness.open(None).await;
+    open.emit_update(commands("other-session", &["compact"]))
+        .await;
+    let mut input = open.compact_input();
+    input["providerThread"]["nativeThreadRef"] =
+        json!({ "driver": "test", "nativeId": "other-session", "strength": "strong" });
+    soon(open.compact(input)).await.unwrap();
+    assert_eq!(open.terminal().await["status"], "completed");
+    assert_eq!(texts(&open.agents.prompts()[0]), ["/compact"]);
 }

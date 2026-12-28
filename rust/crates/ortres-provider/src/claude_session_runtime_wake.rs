@@ -91,7 +91,7 @@ impl SessionWakes {
         })
     }
 
-    fn messages(&self, native_thread_id: &str) -> &[Value] {
+    pub(super) fn messages(&self, native_thread_id: &str) -> &[Value] {
         self.buffers
             .get(native_thread_id)
             .map_or(&[], |buffer| buffer.messages.as_slice())

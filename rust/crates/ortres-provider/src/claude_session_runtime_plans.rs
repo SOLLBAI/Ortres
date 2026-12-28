@@ -9,11 +9,14 @@
 use serde_json::{Value, json};
 
 use super::{
-    CLAUDE_PROVIDER, ClaudeSessionHost, ClaudeSessionRuntime, TurnContext, derive_id, iso,
+    CLAUDE_PROVIDER, ClaudeSessionHost, ClaudeSessionRuntime, ToolCall, TurnContext, derive_id, iso,
 };
 use crate::adapter_event::{PlanUpdated, ProviderAdapterV2Event};
-use crate::claude_plan_steps::{PlanStep, PlanStepStatus};
+use crate::claude_plan_steps::{
+    CLAUDE_TASK_TOOL_NAMES, PlanStep, PlanStepStatus, apply_claude_task_tool, claude_task_steps,
+};
 use crate::claude_tool_input::ClaudeNativeToolInput;
+use crate::claude_tool_result::{ClaudeNativeToolOutput, claude_native_tool_output_value};
 
 /// What one projection shows.
 #[derive(Debug, Clone)]
@@ -42,6 +45,56 @@ pub(super) fn native_tool_input_json(input: &ClaudeNativeToolInput) -> Value {
 }
 
 impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
+    /// A task tool that ran updates the turn's todo list. Subagents write to the session's shared
+    /// task store, so theirs do too.
+    pub(super) fn apply_task_tool(
+        &mut self,
+        context: &mut TurnContext,
+        call: &ToolCall,
+        output: &ClaudeNativeToolOutput,
+    ) {
+        if !CLAUDE_TASK_TOOL_NAMES.contains(&call.tool_name.as_str()) {
+            return;
+        }
+        let Some(native_thread_id) = self
+            .query
+            .as_ref()
+            .map(|query| query.native_thread_id.clone())
+        else {
+            return;
+        };
+        let output = claude_native_tool_output_value(output).unwrap_or(Value::Null);
+        // A structured TaskList already supplies a snapshot. Anything else, including a
+        // subagent's text-only TaskList, needs Claude's persisted list once; afterward the cache
+        // also records an unavailable store.
+        let is_snapshot =
+            call.tool_name == "TaskList" && output.get("tasks").is_some_and(Value::is_array);
+        let cached = self.task_lists.get(&native_thread_id).cloned();
+        let stored = if cached.is_none() && !is_snapshot {
+            self.host
+                .read_task_list(context.cwd.as_deref(), &native_thread_id)
+        } else {
+            None
+        };
+        let known = cached.flatten();
+        let input = match &call.input {
+            ClaudeNativeToolInput::Record(record) => Value::Object(record.clone()),
+            ClaudeNativeToolInput::NonRecord(value) => value.clone(),
+        };
+        let base = known.clone().or_else(|| stored.clone()).unwrap_or_default();
+        let tasks = apply_claude_task_tool(&base, &call.tool_name, &input, &output).or(stored);
+        self.task_lists
+            .insert(native_thread_id, tasks.clone().or(known));
+        if let Some(tasks) = tasks {
+            let native_item_id = format!("claude-tasks:{}", context.provider_turn_id);
+            self.emit_plan_projection(
+                context,
+                &native_item_id,
+                PlanProjection::TodoList(claude_task_steps(&tasks)),
+            );
+        }
+    }
+
     /// `emitClaudePlanProjection`.
     pub(super) fn emit_plan_projection(
         &mut self,

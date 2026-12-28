@@ -9,6 +9,10 @@ use std::path::{Path, PathBuf};
 use ortres_orchestration::workflow_agent_answers::{
     WorkflowAgentMetadata, merge_workflow_agent_metadata,
 };
+use ortres_provider::claude_plan_steps::{
+    ClaudeTaskList, claude_task_file_entry, claude_task_list_dir_name,
+    sorted_claude_task_file_names,
+};
 use ortres_provider::claude_query_options::ClaudeBypassAvailability;
 use ortres_provider::claude_query_runner::{
     parse_lenient_json_object, read_claude_launch_arg_settings,
@@ -19,7 +23,7 @@ use serde_json::{Map, Value, json};
 use super::launch_arg_failure;
 use crate::provider::claude_code_model_routes::{ResolveSettingsOptions, ResolvedSettings};
 use crate::provider::drivers::claude_driver::{ClaudeDriverSettings, ResolveClaudeSettings};
-use crate::provider::drivers::claude_home::claude_local_settings_directory;
+use crate::provider::drivers::claude_home::{claude_local_settings_directory, resolve_path};
 
 type Settings = Map<String, Value>;
 
@@ -476,14 +480,55 @@ fn claude_projects_directory(
     home_directory: &str,
     cwd: &str,
 ) -> PathBuf {
+    claude_config_directory(config_directory, home_directory, cwd).join("projects")
+}
+
+fn claude_config_directory(
+    config_directory: Option<&str>,
+    home_directory: &str,
+    cwd: &str,
+) -> PathBuf {
     match config_directory
         .map(js_trim)
         .filter(|path| !path.is_empty())
     {
-        Some(configured) => Path::new(cwd).join(configured),
+        Some(configured) => resolve_path(&Path::new(cwd).join(configured).to_string_lossy()).into(),
         None => Path::new(home_directory).join(".claude"),
     }
-    .join("projects")
+}
+
+/// `readClaudeTaskList`: Claude Code keeps each task in a file of its own.
+pub(super) fn read_claude_task_list(
+    config_directory: Option<&str>,
+    task_list_id: Option<&str>,
+    home_directory: &str,
+    cwd: Option<&str>,
+    native_thread_id: &str,
+) -> Option<ClaudeTaskList> {
+    let config = claude_config_directory(config_directory, home_directory, cwd.unwrap_or("."));
+    let list_id = task_list_id
+        .map(js_trim)
+        .filter(|id| !id.is_empty())
+        .unwrap_or(native_thread_id);
+    let directory = config
+        .join("tasks")
+        .join(claude_task_list_dir_name(list_id));
+    let names: Vec<String> = std::fs::read_dir(&directory)
+        .ok()?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .collect();
+    let mut tasks = ClaudeTaskList::new();
+    for name in sorted_claude_task_file_names(&names) {
+        let contents = std::fs::read_to_string(directory.join(name)).unwrap_or_default();
+        let Some((id, task)) = claude_task_file_entry(&contents) else {
+            continue;
+        };
+        match tasks.iter_mut().find(|(known, _)| *known == id) {
+            Some(known) => known.1 = task,
+            None => tasks.push((id, task)),
+        }
+    }
+    Some(tasks)
 }
 
 /// `readSubagentTranscriptEffort`: Claude Code records the effort a subagent ran at only in its

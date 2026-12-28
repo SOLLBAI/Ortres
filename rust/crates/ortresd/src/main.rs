@@ -253,6 +253,7 @@ mod orchestration_thread_stop;
 mod orchestration_worker_schedule;
 #[cfg(test)]
 mod orchestration_writes;
+mod orchestrator_runtime;
 mod owned_tables;
 #[path = "auth/payload_signer.rs"]
 mod payload_signer;

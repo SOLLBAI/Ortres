@@ -10,6 +10,7 @@
 
 use serde_json::{Map, Value, json};
 
+use super::callbacks::resume_dialog_result;
 use super::{
     CLAUDE_PROVIDER, ClaudeSessionHost, ClaudeSessionRuntime, ClaudeSessionRuntimeError,
     TurnContext, derive_id, iso, native_ref, protocol,
@@ -34,29 +35,46 @@ pub enum ClaudeToolPermissionOutcome {
     Pending { runtime_request_id: String },
 }
 
-/// A permission result to write back to the CLI for `request`
-/// (`ClaudeControlChannel::permission_response(&request, result)`).
+/// What an answered card writes back to the CLI.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ClaudePermissionAnswer {
-    pub request: ClaudeToolPermissionRequest,
-    pub result: Value,
+pub enum ClaudeRequestAnswer {
+    /// `ClaudeControlChannel::permission_response(&request, result)`.
+    ToolPermission {
+        request: Box<ClaudeToolPermissionRequest>,
+        result: Value,
+    },
+    /// What the callback of this control request returns.
+    Callback { request_id: String, result: Value },
 }
 
 #[derive(Debug, Clone)]
-enum PendingKind {
+pub(super) enum PendingKind {
     Approval {
+        request: Box<ClaudeToolPermissionRequest>,
         request_kind: &'static str,
         suggestions: Option<Vec<Value>>,
         managed_ceiling: bool,
     },
-    UserInput,
+    UserInput {
+        request: Box<ClaudeToolPermissionRequest>,
+    },
+    ResumeDialog {
+        request: Box<ClaudeToolPermissionRequest>,
+        question: String,
+    },
+    Elicitation {
+        acceptance: Value,
+        /// Remembered by "Always allow this session".
+        grant_key: String,
+    },
 }
 
 /// One entry of `pendingRuntimeRequests`, with the artifacts `cancelWithdrawnRequest` closes.
 #[derive(Debug, Clone)]
 pub(super) struct PendingRuntimeRequest {
     runtime_request_id: String,
-    request: ClaudeToolPermissionRequest,
+    /// The control request's `request_id`.
+    cli_request_id: String,
     kind: PendingKind,
     node: Value,
     runtime_request: Value,
@@ -64,14 +82,14 @@ pub(super) struct PendingRuntimeRequest {
 }
 
 /// What `buildApprovalRequestArtifacts` needs beyond the turn.
-struct RequestArtifactsInput<'a> {
-    native_item_id: &'a str,
-    native_request_id: &'a str,
-    parent_node_id: Option<String>,
-    request_kind: &'a str,
-    prompt: Option<Value>,
-    presentation: Option<Map<String, Value>>,
-    questions: Option<Vec<Value>>,
+pub(super) struct RequestArtifactsInput<'a> {
+    pub native_item_id: &'a str,
+    pub native_request_id: &'a str,
+    pub parent_node_id: Option<String>,
+    pub request_kind: &'a str,
+    pub prompt: Option<Value>,
+    pub presentation: Option<Map<String, Value>>,
+    pub questions: Option<Vec<Value>>,
 }
 
 fn parse_decision(decision: &str) -> Option<ProviderApprovalDecision> {
@@ -83,6 +101,22 @@ fn parse_decision(decision: &str) -> Option<ProviderApprovalDecision> {
         "cancel" => ProviderApprovalDecision::Cancel,
         _ => return None,
     })
+}
+
+fn required_decision(
+    input: &Value,
+    request_kind: &str,
+) -> Result<ProviderApprovalDecision, ClaudeSessionRuntimeError> {
+    input
+        .get("decision")
+        .and_then(Value::as_str)
+        .and_then(parse_decision)
+        .ok_or_else(|| {
+            let request_id = input["requestId"].as_str().unwrap_or_default();
+            protocol(format!(
+                "Claude {request_kind} request {request_id} requires an approval decision."
+            ))
+        })
 }
 
 fn with_status(value: &Value, fields: &[(&str, Value)]) -> Value {
@@ -126,10 +160,20 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     ///
     /// An [`ClaudeToolPermissionOutcome::Answer`] is written back at once; a
     /// [`ClaudeToolPermissionOutcome::Pending`] request waits for
-    /// [`Self::respond_to_runtime_request`] (or [`Self::withdraw_tool_permission`]).
+    /// [`Self::respond_to_runtime_request`] (or [`Self::withdraw_request`]).
     pub fn handle_tool_permission(
         &mut self,
         request: &ClaudeToolPermissionRequest,
+    ) -> Result<ClaudeToolPermissionOutcome, ClaudeSessionRuntimeError> {
+        self.ask_permission(request, None)
+    }
+
+    /// `canUseToolEffect`. With a `dialog_question` the question is the resume dialog's: a control
+    /// request, not a tool call, so no `tool_result` would ever settle a tool row started for it.
+    pub(super) fn ask_permission(
+        &mut self,
+        request: &ClaudeToolPermissionRequest,
+        dialog_question: Option<&str>,
     ) -> Result<ClaudeToolPermissionOutcome, ClaudeSessionRuntimeError> {
         let Some(context) = self.active.as_ref() else {
             return no_turn_answer(request);
@@ -162,7 +206,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 interaction_mode: &interaction_mode,
                 approval_policy: &approval_policy,
                 held_for_echo: !context.echo.held_root_frames.is_empty(),
-                start_tool_call_option: None,
+                start_tool_call_option: dialog_question.map(|_| false),
             },
             request,
         );
@@ -210,7 +254,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             request,
             plan.decision,
             &runtime_policy,
-            &native_request_id,
+            dialog_question,
         );
         self.active = Some(context);
         result
@@ -230,9 +274,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         request: &ClaudeToolPermissionRequest,
         decision: CanUseToolDecision,
         runtime_policy: &Value,
-        native_request_id: &str,
+        dialog_question: Option<&str>,
     ) -> Result<ClaudeToolPermissionOutcome, ClaudeSessionRuntimeError> {
-        let native_request_id = native_request_id.to_owned();
+        let native_request_id = request.tool_use_id.clone().unwrap_or_default();
         match decision {
             CanUseToolDecision::Answer(answer) => Ok(ClaudeToolPermissionOutcome::Answer(answer)),
             CanUseToolDecision::ProposedPlan { markdown, answer } => {
@@ -244,9 +288,10 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 parent_is_root,
             } => {
                 let parent_node_id = parent_is_root.then(|| context.root_node_id.clone());
+                let request = Box::new(request.clone());
                 self.open_runtime_request(
                     context,
-                    request,
+                    &request.request_id.clone(),
                     RequestArtifactsInput {
                         native_item_id: &native_request_id,
                         native_request_id: &native_request_id,
@@ -256,7 +301,13 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                         presentation: None,
                         questions: Some(questions),
                     },
-                    PendingKind::UserInput,
+                    match dialog_question {
+                        None => PendingKind::UserInput { request },
+                        Some(question) => PendingKind::ResumeDialog {
+                            request,
+                            question: question.to_owned(),
+                        },
+                    },
                 )
             }
             CanUseToolDecision::Approval {
@@ -270,7 +321,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     .is_some_and(|mode| !mode.is_null());
                 self.open_runtime_request(
                     context,
-                    request,
+                    &request.request_id,
                     RequestArtifactsInput {
                         native_item_id: &native_request_id,
                         native_request_id: &native_request_id,
@@ -281,6 +332,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                         questions: None,
                     },
                     PendingKind::Approval {
+                        request: Box::new(request.clone()),
                         request_kind: request_kind.as_str(),
                         suggestions,
                         managed_ceiling,
@@ -290,10 +342,10 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         }
     }
 
-    fn open_runtime_request(
+    pub(super) fn open_runtime_request(
         &mut self,
         context: &mut TurnContext,
-        request: &ClaudeToolPermissionRequest,
+        cli_request_id: &str,
         input: RequestArtifactsInput<'_>,
         kind: PendingKind,
     ) -> Result<ClaudeToolPermissionOutcome, ClaudeSessionRuntimeError> {
@@ -305,7 +357,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             .to_owned();
         self.pending_requests.push(PendingRuntimeRequest {
             runtime_request_id: runtime_request_id.clone(),
-            request: request.clone(),
+            cli_request_id: cli_request_id.to_owned(),
             kind,
             node: node.clone(),
             runtime_request: runtime_request.clone(),
@@ -459,11 +511,11 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     }
 
     /// `respondToRuntimeRequest`: `input` is `{ requestId, decision?, feedback?, answers? }`.
-    /// Returns the permission result to write back to the CLI.
+    /// Returns what to write back to the CLI.
     pub fn respond_to_runtime_request(
         &mut self,
         input: &Value,
-    ) -> Result<ClaudePermissionAnswer, ClaudeSessionRuntimeError> {
+    ) -> Result<ClaudeRequestAnswer, ClaudeSessionRuntimeError> {
         let request_id = input
             .get("requestId")
             .and_then(Value::as_str)
@@ -477,114 +529,164 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 "No pending Claude runtime request {request_id}."
             )));
         };
-        let pending = &self.pending_requests[index];
-        let tool_use_id = pending.request.tool_use_id.clone();
-        let result = match &pending.kind {
-            PendingKind::UserInput => {
-                let answers = input
-                    .get("answers")
-                    .and_then(Value::as_object)
-                    .cloned()
-                    .unwrap_or_default();
-                ask_user_question_result(
-                    &pending.request.input,
-                    &answers,
-                    false,
-                    tool_use_id.as_deref(),
+        let answer = match &self.pending_requests[index].kind {
+            PendingKind::UserInput { .. } | PendingKind::ResumeDialog { .. } => {
+                RequestAnswer::Answers(
+                    input
+                        .get("answers")
+                        .and_then(Value::as_object)
+                        .cloned()
+                        .unwrap_or_default(),
                 )
             }
-            PendingKind::Approval {
-                request_kind,
-                suggestions,
-                managed_ceiling,
-            } => {
-                let decision = input
-                    .get("decision")
-                    .and_then(Value::as_str)
-                    .and_then(parse_decision)
-                    .ok_or_else(|| {
-                        protocol(format!(
-                            "Claude {request_kind} request {request_id} requires an approval decision."
-                        ))
-                    })?;
-                let tool_input = pending
-                    .request
-                    .input
-                    .as_object()
-                    .cloned()
-                    .unwrap_or_default();
-                permission_result_from_decision(&PermissionResultInput {
-                    tool_name: &pending.request.tool_name,
-                    decision,
-                    tool_input: &tool_input,
-                    tool_use_id: tool_use_id.as_deref().unwrap_or_default(),
-                    suggestions: suggestions.as_deref(),
-                    feedback: input.get("feedback").and_then(Value::as_str),
-                    managed_ceiling: Some(*managed_ceiling),
-                })
+            PendingKind::Approval { request_kind, .. } => {
+                RequestAnswer::Decision(required_decision(input, request_kind)?)
+            }
+            PendingKind::Elicitation { .. } => {
+                RequestAnswer::Decision(required_decision(input, "mcp-elicitation")?)
             }
         };
+        let feedback = input.get("feedback").and_then(Value::as_str);
         let pending = self.pending_requests.remove(index);
-        Ok(ClaudePermissionAnswer {
-            request: pending.request,
-            result,
-        })
+        if let PendingKind::Elicitation { grant_key, .. } = &pending.kind
+            && matches!(
+                answer,
+                RequestAnswer::Decision(ProviderApprovalDecision::AcceptForSession)
+            )
+        {
+            self.elicitation_grants.insert(grant_key.clone());
+        }
+        Ok(answer_pending(
+            pending.cli_request_id,
+            pending.kind,
+            answer,
+            feedback,
+        ))
     }
 
-    /// The request's `signal` aborted (the CLI withdrew it with `control_cancel_request`, or the
-    /// query closed): the request is answered as cancelled and its card is closed
-    /// (`cancelWithdrawnRequest`). `cli_request_id` is the control request's `request_id`.
-    /// Returns the cancelled answer, which the CLI no longer reads.
-    pub fn withdraw_tool_permission(&mut self, cli_request_id: &str) -> Option<Value> {
+    /// The request's `signal` aborted: the CLI withdrew it with `control_cancel_request`. The
+    /// request is answered as cancelled and its card is closed (`cancelWithdrawnRequest`).
+    /// `cli_request_id` is the control request's `request_id`. Returns the cancelled answer,
+    /// which the CLI no longer reads.
+    pub fn withdraw_request(&mut self, cli_request_id: &str) -> Option<ClaudeRequestAnswer> {
         let index = self
             .pending_requests
             .iter()
-            .position(|pending| pending.request.request_id == cli_request_id)?;
+            .position(|pending| pending.cli_request_id == cli_request_id)?;
         let pending = self.pending_requests.remove(index);
-        let tool_use_id = pending.request.tool_use_id.as_deref();
-        let answer = match &pending.kind {
-            PendingKind::UserInput => {
-                ask_user_question_result(&pending.request.input, &Map::new(), true, tool_use_id)
-            }
-            PendingKind::Approval {
-                suggestions,
-                managed_ceiling,
-                ..
-            } => {
-                let tool_input = pending
-                    .request
-                    .input
-                    .as_object()
-                    .cloned()
-                    .unwrap_or_default();
-                permission_result_from_decision(&PermissionResultInput {
-                    tool_name: &pending.request.tool_name,
-                    decision: ProviderApprovalDecision::Cancel,
-                    tool_input: &tool_input,
-                    tool_use_id: tool_use_id.unwrap_or_default(),
-                    suggestions: suggestions.as_deref(),
-                    feedback: None,
-                    managed_ceiling: Some(*managed_ceiling),
-                })
-            }
-        };
+        Some(self.withdraw(pending))
+    }
+
+    /// Closing the query aborts every request it still waits on, so no card stays open for a
+    /// process that is gone.
+    pub fn withdraw_requests(&mut self) {
+        for pending in std::mem::take(&mut self.pending_requests) {
+            let _ = self.withdraw(pending);
+        }
+    }
+
+    fn withdraw(&mut self, pending: PendingRuntimeRequest) -> ClaudeRequestAnswer {
         let now = json!(iso(self.now()));
-        self.emit_runtime_request(with_status(
+        let runtime_request = with_status(
             &pending.runtime_request,
             &[("status", json!("cancelled")), ("resolvedAt", now.clone())],
-        ));
-        self.emit_node(with_status(
+        );
+        let node = with_status(
             &pending.node,
             &[("status", json!("cancelled")), ("completedAt", now.clone())],
-        ));
-        self.emit_turn_item(with_status(
+        );
+        let turn_item = with_status(
             &pending.turn_item,
             &[
                 ("status", json!("cancelled")),
                 ("completedAt", now.clone()),
                 ("updatedAt", now),
             ],
-        ));
-        Some(answer)
+        );
+        if matches!(pending.kind, PendingKind::Elicitation { .. }) {
+            self.emit_node(node);
+            self.emit_turn_item(turn_item);
+            self.emit_runtime_request(runtime_request);
+        } else {
+            self.emit_runtime_request(runtime_request);
+            self.emit_node(node);
+            self.emit_turn_item(turn_item);
+        }
+        answer_pending(
+            pending.cli_request_id,
+            pending.kind,
+            RequestAnswer::Withdrawn,
+            None,
+        )
+    }
+}
+
+enum RequestAnswer {
+    Decision(ProviderApprovalDecision),
+    Answers(Map<String, Value>),
+    Withdrawn,
+}
+
+/// What the CLI reads for the answer.
+fn answer_pending(
+    request_id: String,
+    kind: PendingKind,
+    answer: RequestAnswer,
+    feedback: Option<&str>,
+) -> ClaudeRequestAnswer {
+    let withdrawn = matches!(answer, RequestAnswer::Withdrawn);
+    let (decision, answers) = match answer {
+        RequestAnswer::Decision(decision) => (decision, Map::new()),
+        RequestAnswer::Answers(answers) => (ProviderApprovalDecision::Cancel, answers),
+        RequestAnswer::Withdrawn => (ProviderApprovalDecision::Cancel, Map::new()),
+    };
+    let ask_result = |request: &ClaudeToolPermissionRequest| {
+        ask_user_question_result(
+            &request.input,
+            &answers,
+            withdrawn,
+            request.tool_use_id.as_deref(),
+        )
+    };
+    match kind {
+        PendingKind::UserInput { request } => ClaudeRequestAnswer::ToolPermission {
+            result: ask_result(&request),
+            request,
+        },
+        PendingKind::ResumeDialog { request, question } => ClaudeRequestAnswer::Callback {
+            request_id,
+            result: resume_dialog_result(&ask_result(&request), &question),
+        },
+        PendingKind::Approval {
+            request,
+            suggestions,
+            managed_ceiling,
+            ..
+        } => {
+            let result = permission_result_from_decision(&PermissionResultInput {
+                tool_name: &request.tool_name,
+                decision,
+                tool_input: &request.input.as_object().cloned().unwrap_or_default(),
+                tool_use_id: request.tool_use_id.as_deref().unwrap_or_default(),
+                suggestions: suggestions.as_deref(),
+                feedback,
+                managed_ceiling: Some(managed_ceiling),
+            });
+            ClaudeRequestAnswer::ToolPermission { request, result }
+        }
+        PendingKind::Elicitation { acceptance, .. } => ClaudeRequestAnswer::Callback {
+            request_id,
+            // Never null: the SDK reads null as answered out of band and leaves the server
+            // waiting.
+            result: match decision {
+                ProviderApprovalDecision::Accept | ProviderApprovalDecision::AcceptForSession => {
+                    acceptance
+                }
+                ProviderApprovalDecision::Cancel => json!({ "action": "cancel" }),
+                ProviderApprovalDecision::Decline | ProviderApprovalDecision::AcceptAlways => {
+                    json!({ "action": "decline" })
+                }
+            },
+        },
     }
 }
