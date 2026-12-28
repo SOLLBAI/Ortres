@@ -675,7 +675,7 @@ fn relay_environment() -> HashMap<String, String> {
         .collect()
 }
 
-fn resolve_spawn(fake: &Arc<FakePi>, fork_fake: Option<Arc<FakePi>>) -> ResolveSpawnCommandFn {
+pub fn resolve_spawn(fake: &Arc<FakePi>, fork_fake: Option<Arc<FakePi>>) -> ResolveSpawnCommandFn {
     let fake = Arc::clone(fake);
     Arc::new(move |_, args, env| {
         let is_fork = args.iter().any(|arg| arg == "--fork");

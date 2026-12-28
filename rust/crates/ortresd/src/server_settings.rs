@@ -1170,7 +1170,7 @@ fn text_generators(value: &Value, secrets_dir: &Path, client: SettingsClient) ->
 
 /// Whether `key` is one JavaScript orders before the other keys of an object (an array index;
 /// any all-digit key is treated as one) or `__proto__`. Objects holding one go to Node.
-fn js_reorders_key(key: &str) -> bool {
+pub(crate) fn js_reorders_key(key: &str) -> bool {
     key == "__proto__" || (!key.is_empty() && key.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
@@ -1755,7 +1755,7 @@ fn project_override_field(field: &str, value: &Value) -> Option<Value> {
 
 /// `foldProviderInstanceEnabledFlags`: a boolean `config.enabled` moves to the instance, and
 /// either flag at `false` wins.
-fn fold_enabled_flags(instances: Map<String, Value>) -> Map<String, Value> {
+pub(crate) fn fold_enabled_flags(instances: Map<String, Value>) -> Map<String, Value> {
     instances
         .into_iter()
         .map(|(id, mut instance)| {

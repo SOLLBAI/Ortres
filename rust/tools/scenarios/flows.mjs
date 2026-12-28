@@ -775,6 +775,75 @@ export const flows = [
     },
   },
   {
+    name: "change-settings",
+    async run({ client, backend }, record) {
+      const userdata = NodePath.join(backend.home, "userdata");
+      const secret = NodePath.join(userdata, "secrets", "voice-cloud-openai.bin");
+      const saved = () => ({
+        file: JSON.parse(NodeFS.readFileSync(NodePath.join(userdata, "settings.json"), "utf8")),
+        secret: NodeFS.existsSync(secret) ? NodeFS.readFileSync(secret, "utf8") : null,
+      });
+      // Node publishes these, also for what ortresd wrote.
+      const seen = [];
+      let wake = () => {};
+      const subscription = client.stream("subscribeServerConfig", {}, (event) => {
+        if (event.type === "settingsUpdated") seen.push(event.payload.settings);
+        wake();
+      });
+      const published = async (matches) => {
+        const deadline = setTimeout(() => wake(true), 20_000);
+        while (!seen.some(matches)) {
+          const late = await new Promise((resolve) => {
+            wake = resolve;
+          });
+          if (late === true) throw new Error("No subscriber heard of the change");
+        }
+        clearTimeout(deadline);
+        return true;
+      };
+      const update = async (patch) =>
+        unwrapExit(
+          await client.request("server.updateSettings", { patch }),
+          "server.updateSettings",
+        );
+
+      const changed = await update({
+        addProjectBaseDirectory: "~/scenario",
+        cloudSpeechCredentials: { openai: "fake-scenario" },
+      });
+      record("server.updateSettings", changed);
+      record("server.updateSettings.saved", saved());
+      record(
+        "server.updateSettings.published",
+        await published((settings) => settings.addProjectBaseDirectory === "~/scenario"),
+      );
+      record(
+        "server.getSettings",
+        unwrapExit(await client.request("server.getSettings", {}), "server.getSettings"),
+      );
+      if (saved().secret !== "fake-scenario") throw new Error("The secret was not stored");
+
+      seen.length = 0;
+      await update({ addProjectBaseDirectory: "", cloudSpeechCredentials: { openai: "" } });
+      record("server.updateSettings.restored", saved());
+      await published((settings) => settings.addProjectBaseDirectory === "");
+      if (saved().secret !== null) throw new Error("The secret was not removed");
+      if (backend.backend === "ortresd") {
+        const answered = NodeFS.readFileSync(
+          NodePath.join(userdata, "logs", "ortresd-rpc.ndjson"),
+          "utf8",
+        )
+          .split("\n")
+          .filter((line) => line.includes('"m":"server.updateSettings"'))
+          .map((line) => JSON.parse(line).o);
+        if (answered.length === 0 || answered.some((outcome) => outcome !== "answered")) {
+          throw new Error(`ortresd left settings to Node: ${answered.join(", ")}`);
+        }
+      }
+      subscription.interrupt();
+    },
+  },
+  {
     name: "relay-and-sign-in",
     async run({ client }, record) {
       const ok = async (tag, payload) => unwrapExit(await client.request(tag, payload), tag);

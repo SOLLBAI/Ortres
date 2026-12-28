@@ -14,6 +14,7 @@ mod mock_agent;
 mod sessions;
 mod tool_results;
 mod wake;
+mod whole_turn;
 
 fn options() -> AntigravityAdapterV2Options {
     AntigravityAdapterV2Options {

@@ -166,7 +166,7 @@ fn projects_the_invoke_sub_agent_call() {
             status: AcpSubagentUpdateStatus::Completed,
             child_session_id: Some("child".to_owned()),
             result: Some("Found it".to_owned()),
-            suppress_normal_tool: false,
+            suppress_normal_tool: true,
         })
     );
 

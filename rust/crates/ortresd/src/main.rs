@@ -355,6 +355,8 @@ mod provider {
         pub mod codex_driver;
         pub mod codex_managed_provider;
         pub mod codex_usage;
+        #[cfg(test)]
+        pub mod idle_adapter;
     }
     #[path = "acp_registry_sessions.rs"]
     pub mod acp_registry_sessions;
@@ -501,6 +503,7 @@ mod server_methods;
 mod server_refresh_usage_rates;
 mod server_run_storage_cleanup;
 mod server_settings;
+mod server_update_settings;
 pub(crate) use ortres_forge::server_source_control_host;
 pub(crate) use ortres_forge::server_source_control_provider;
 mod settings_models;
