@@ -413,6 +413,12 @@ impl PiSession {
                     .push((request_id.clone(), Arc::clone(&pending))),
             }
         }
+        self.emit(ProviderAdapterV2Event::NodeUpdated(NodeUpdated {
+            driver: self.driver.clone(),
+            node,
+        }));
+        self.emit_turn_item(turn_item);
+        // A response can commit as soon as the actionable request is published.
         self.emit(ProviderAdapterV2Event::RuntimeRequestUpdated(
             RuntimeRequestUpdated {
                 driver: self.driver.clone(),
@@ -420,11 +426,6 @@ impl PiSession {
                 runtime_request,
             },
         ));
-        self.emit(ProviderAdapterV2Event::NodeUpdated(NodeUpdated {
-            driver: self.driver.clone(),
-            node,
-        }));
-        self.emit_turn_item(turn_item);
         if let Some(expires_at) = expires_at {
             let delay = u64::try_from(expires_at.saturating_sub(epoch_ms())).unwrap_or(0);
             let session = Arc::clone(self);

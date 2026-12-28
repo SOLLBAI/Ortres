@@ -1426,10 +1426,8 @@ describe("ClaudeAdapterV2 Auto-accept edits", () => {
       assert.isFunction(canUseTool);
 
       const requestEvent = yield* runtime.events.pipe(
-        Stream.takeUntil(
-          (event) =>
-            event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
-        ),
+        // An answer can come at once, and closes only an item that is stored.
+        Stream.takeUntil((event) => event.type === "runtime_request.updated"),
         Stream.runCollect,
         Effect.forkScoped,
       );
@@ -2333,9 +2331,9 @@ describe("ClaudeAdapterV2 resume compaction", () => {
         yield* Fiber.interrupt(safetyRequest);
       }
       const longQuestion = `Choose a deployment target: ${"region ".repeat(80)}`;
-      const questionRequestEvent = yield* runtime.events.pipe(
-        Stream.filter((event) => event.type === "runtime_request.updated"),
-        Stream.runHead,
+      const questionRequestEvents = yield* runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "runtime_request.updated"),
+        Stream.runCollect,
         Effect.forkScoped,
       );
       const questionResult = yield* Effect.promise(() =>
@@ -2361,13 +2359,18 @@ describe("ClaudeAdapterV2 resume compaction", () => {
           },
         ),
       ).pipe(Effect.forkScoped);
-      const questionEvent = yield* Fiber.join(questionRequestEvent);
-      assert.isTrue(Option.isSome(questionEvent));
-      if (Option.isNone(questionEvent) || questionEvent.value.type !== "runtime_request.updated") {
-        return;
-      }
+      const questionEvents = yield* Fiber.join(questionRequestEvents);
+      const questionEvent = questionEvents.at(-1);
+      assert.equal(questionEvent?.type, "runtime_request.updated");
+      if (questionEvent?.type !== "runtime_request.updated") return;
+      assert.isTrue(
+        questionEvents.some(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "user_input_request",
+        ),
+      );
       yield* runtime.respondToRuntimeRequest({
-        requestId: questionEvent.value.runtimeRequest.id,
+        requestId: questionEvent.runtimeRequest.id,
         answers: { [longQuestion]: ["Production", "Staging"] },
       });
       assert.deepEqual(yield* Fiber.join(questionResult), {
