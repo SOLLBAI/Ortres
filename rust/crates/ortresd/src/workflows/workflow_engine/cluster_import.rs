@@ -208,7 +208,12 @@ pub(crate) async fn run(sql: &SqlClient) -> rusqlite::Result<()> {
 
 fn shard_id(entity_id: &str) -> String {
     let mut hash: u32 = 5381;
-    for unit in entity_id.encode_utf16().rev() {
+    for unit in entity_id
+        .encode_utf16()
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
         hash = hash.wrapping_mul(33) ^ u32::from(unit);
     }
     let optimized = (hash & 0xbfff_ffff) | ((hash >> 1) & 0x4000_0000);
