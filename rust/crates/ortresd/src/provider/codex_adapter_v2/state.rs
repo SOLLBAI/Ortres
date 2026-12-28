@@ -491,6 +491,10 @@ impl State {
             .insert(native_thread_id.to_owned(), input);
     }
 
+    pub fn has_pending_root_turn(&self, native_thread_id: &str) -> bool {
+        self.pending_root_turns.contains_key(native_thread_id)
+    }
+
     /// Removes the pending turn when it is still `input`; false when Codex already named it, or
     /// another turn took its place.
     pub fn take_pending_root_turn(

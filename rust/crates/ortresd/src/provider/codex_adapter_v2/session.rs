@@ -1002,13 +1002,12 @@ fn on_turn(
 }
 
 fn handle_notifications(client: &CodexAppServerClient, session: &Weak<CodexSession>) {
-    let simple: [(&str, fn(&mut State, &Value)); 6] = [
+    let simple: [(&str, fn(&mut State, &Value)); 5] = [
         ("thread/settings/updated", State::thread_settings),
         ("model/rerouted", State::model_rerouted),
         ("mcpServer/startupStatus/updated", State::mcp_startup_status),
         ("turn/started", State::turn_started),
         ("thread/closed", State::thread_closed),
-        ("turn/completed", State::turn_completed),
     ];
     for (method, apply) in simple {
         on(
@@ -1020,6 +1019,22 @@ fn handle_notifications(client: &CodexAppServerClient, session: &Weak<CodexSessi
             },
         );
     }
+    // The answer to `turn/start` wakes the task that registers the turn, so a turn that ends at once
+    // can complete before that task has run.
+    on(
+        client,
+        session,
+        "turn/completed",
+        |session, payload| async move {
+            let starting = payload["threadId"]
+                .as_str()
+                .is_some_and(|thread_id| session.state().has_pending_root_turn(thread_id));
+            if starting && let Some(turn_id) = payload["turn"]["id"].as_str() {
+                session.await_active_turn(turn_id).await;
+            }
+            session.state().turn_completed(&payload);
+        },
+    );
     // Text can come before its turn registers; the flush looks the turn up.
     on(
         client,

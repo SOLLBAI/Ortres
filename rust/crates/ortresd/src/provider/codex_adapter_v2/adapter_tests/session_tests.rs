@@ -300,7 +300,8 @@ async fn retries_initialize_after_a_failed_handshake() {
     assert_eq!(initialize_requests(&harness), 2);
 }
 
-// CodexAdapterV2.test.ts:1472
+// CodexAdapterV2.test.ts:1472. Node's case fails: it uses 0.144.3, which the manifest no longer marks
+// broken.
 #[tokio::test]
 async fn refuses_to_open_a_session_on_a_codex_version_marked_broken() {
     let entries = vec![
@@ -308,7 +309,7 @@ async fn refuses_to_open_a_session_on_a_codex_version_marked_broken() {
         answer(
             1,
             "initialize",
-            json!({ "userAgent": "Ortres/0.144.3 (Mac OS 15.5.0; x86_64) unknown (Ortres; 0.1.5)" }),
+            json!({ "userAgent": "Ortres/0.141.0 (Mac OS 15.5.0; x86_64) unknown (Ortres; 0.1.5)" }),
         ),
     ];
     let mut setup = Setup::new("broken-version", entries);
@@ -328,7 +329,7 @@ async fn refuses_to_open_a_session_on_a_codex_version_marked_broken() {
     assert_eq!(error["cause"]["_tag"], "ProviderSetupError");
     assert_eq!(
         error["cause"]["message"],
-        "Codex 0.144.3 does not work with this Ortres release. Update Codex to >=0.159.0, then retry."
+        "Codex 0.141.0 does not work with this Ortres release. Update Codex to >=0.159.0, then retry."
     );
 }
 
