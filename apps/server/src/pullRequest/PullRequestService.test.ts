@@ -5670,8 +5670,9 @@ it.effect("does after an action of another process what follows one of its own",
     const other = { ...ref, number: 2 };
     const merges = yield* Stream.toPull(yield* service.subscribeMerges);
     const changes = yield* Stream.toPull(yield* service.subscribeStateChanges);
-    const refreshes = yield* Stream.toPull(service.subscribeRefreshes);
-    yield* refreshes;
+    const refreshed = Stream.runHead(service.subscribeRefreshes).pipe(
+      Effect.map(Option.getOrThrow),
+    );
     const before = yield* service.readEpochs(ref);
     const otherBefore = yield* service.readEpochs(other);
 
@@ -5679,14 +5680,14 @@ it.effect("does after an action of another process what follows one of its own",
     yield* service.noteExternalAction(ref, { succeeded: false, stack: false });
     const refused = yield* service.readEpochs(ref);
     assert.isAbove(refused.reads, before.reads);
-    yield* refreshes;
+    const refusedRefresh = yield* refreshed;
 
     yield* service.noteExternalAction(ref, {
       succeeded: true,
       stack: false,
       mergedAt: "2026-03-03T10:00:00Z",
     });
-    yield* refreshes;
+    assert.isAbove(yield* refreshed, refusedRefresh);
     assert.isAbove((yield* service.readEpochs(ref)).reads, refused.reads);
     assert.deepStrictEqual(yield* service.readEpochs(other), otherBefore);
     assert.deepStrictEqual(yield* merges, [{ ...ref, mergedAt: "2026-03-03T10:00:00Z" }]);

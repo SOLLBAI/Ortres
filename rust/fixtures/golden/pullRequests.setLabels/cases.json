@@ -6,10 +6,7 @@
       "projectId": "p1",
       "repository": "acme/web",
       "number": 7,
-      "labels": [
-        "bug",
-        "needs review"
-      ],
+      "labels": ["bug", "needs review"],
       "applied": true
     }
   },
@@ -20,10 +17,7 @@
       "projectId": "p1",
       "repository": "acme/web",
       "number": 7,
-      "labels": [
-        "bug",
-        "needs review"
-      ],
+      "labels": ["bug", "needs review"],
       "applied": false
     }
   },
@@ -34,9 +28,7 @@
       "projectId": "p1",
       "repository": "acme/web",
       "number": 12,
-      "labels": [
-        "bug"
-      ],
+      "labels": ["bug"],
       "applied": true
     }
   }

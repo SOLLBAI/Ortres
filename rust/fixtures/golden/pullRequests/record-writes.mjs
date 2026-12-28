@@ -22,7 +22,7 @@ const METHODS = [
   "setLabels",
   "runAction",
 ];
-const windows = process.platform === "win32";
+const windows = NodePath.sep === "\\";
 const golden = NodePath.resolve(import.meta.dirname, "..");
 const repository = process.env.RECORD_SOURCE ?? NodePath.resolve(golden, "../../..");
 const bin = NodePath.join(repository, "apps/server/src/bin.ts");
@@ -123,10 +123,7 @@ function core(number) {
 function read(name, variables) {
   const { number } = variables;
   if (number === 9)
-    return graphQlError(
-      "Could not resolve to a PullRequest with the number of 9.",
-      "NOT_FOUND",
-    );
+    return graphQlError("Could not resolve to a PullRequest with the number of 9.", "NOT_FOUND");
   switch (name) {
     case "ViewerPermissions":
       return data({ repository: permissions(number) });
@@ -316,10 +313,7 @@ function rest(method, path) {
   if (path === "repos/acme/web/pulls/7/requested_reviewers")
     return json({ number: 7 }, method === "POST" ? 201 : 200);
   if (path === "repos/acme/web/pulls/12/requested_reviewers")
-    return json(
-      { message: "Reviews may only be requested from collaborators.", errors: [] },
-      422,
-    );
+    return json({ message: "Reviews may only be requested from collaborators.", errors: [] }, 422);
   if (path.startsWith("repos/acme/web/issues/7/labels")) return json([label]);
   if (path === "repos/acme/web/issues/12/labels")
     return json({ message: "Must have push access to add labels." }, 403);
@@ -329,9 +323,7 @@ function rest(method, path) {
 const root = NodeFS.realpathSync.native(
   NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "pr-golden-")),
 );
-const socket = windows
-  ? `\\\\.\\pipe\\${NodePath.basename(root)}`
-  : NodePath.join(root, "gh.sock");
+const socket = windows ? `\\\\.\\pipe\\${NodePath.basename(root)}` : NodePath.join(root, "gh.sock");
 /** Every exchange of the fake, under the method that was being asked. */
 const exchanges = [];
 const unanswered = [];

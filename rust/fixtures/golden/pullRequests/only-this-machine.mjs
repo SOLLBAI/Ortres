@@ -1,6 +1,6 @@
 // Loaded into a recorded server and its commands: no connection leaves this machine, and no program
 // runs but Git and the fakes in RECORDING_BIN, so nothing can find an installed `gh` or an agent.
-import { ChildProcess } from "node:child_process";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeNet from "node:net";
 
 const LOCAL = new Set(["localhost", "127.0.0.1", "::1"]);
@@ -16,8 +16,8 @@ NodeNet.Socket.prototype.connect = function (...args) {
   return connect.apply(this, args);
 };
 
-const spawn = ChildProcess.prototype.spawn;
-ChildProcess.prototype.spawn = function (options) {
+const spawn = NodeChildProcess.ChildProcess.prototype.spawn;
+NodeChildProcess.ChildProcess.prototype.spawn = function (options) {
   const line = [options.file, ...(options.args ?? [])].join(" ").replaceAll("^", "").toLowerCase();
   const git = /(^|[\\/])git(\.exe)?$/i.test(options.file);
   if (!git && !line.includes(process.env.RECORDING_BIN.toLowerCase())) {
