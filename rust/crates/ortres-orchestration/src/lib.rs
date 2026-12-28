@@ -32,6 +32,8 @@ pub mod orchestrator;
 pub mod placeholder_thread_title;
 pub mod project_commands;
 pub mod projection_maintenance;
+#[cfg(test)]
+mod projection_replay;
 pub mod provider_adapter_registry;
 pub mod provider_commit_batch;
 pub mod provider_continuation_service;
