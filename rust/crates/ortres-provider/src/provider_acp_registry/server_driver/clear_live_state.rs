@@ -12,7 +12,7 @@ use futures::FutureExt;
 
 use super::InstanceState;
 use crate::provider_acp_registry::server_auth::{
-    AcpRegistryAuthOptions, AcpRegistryAuthServices, make_acp_registry_auth,
+    AcpAuthStartups, AcpRegistryAuthOptions, AcpRegistryAuthServices, make_acp_registry_auth,
 };
 use crate::provider_acp_registry::server_probe::acp_registry_probe_result::{
     AcpRegistryManagementInput, AcpRegistryOperationError, SetProviderRequest,
@@ -82,7 +82,11 @@ pub(crate) fn make_auth_controller(
             catalog: Arc::clone(&state.env.catalog),
             runtimes: Arc::clone(&state.env.auth_runtimes),
             pty: state.env.pty.clone(),
-            coordinator: state.env.runtime_coordinator.clone(),
+            coordinator: state
+                .env
+                .runtime_coordinator
+                .clone()
+                .map(|coordinator| Arc::new(coordinator) as Arc<dyn AcpAuthStartups>),
         },
         scope,
     );

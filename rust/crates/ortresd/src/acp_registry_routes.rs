@@ -53,7 +53,7 @@ use crate::acp_registry_host::{
 };
 
 #[path = "acp_registry_sign_in.rs"]
-mod sign_in;
+pub(crate) mod sign_in;
 
 const PREFIX: &str = "internal.acpRegistry.";
 const CONNECT: &str = "internal.acpRegistry.connect";

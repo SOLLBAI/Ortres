@@ -23,6 +23,7 @@ use super::{
 use crate::background::host_power_monitor::{self, HostPowerMonitor, HostPowerSnapshot};
 use crate::methods::{HandBack, hand_back_because, is_untrimmed};
 use crate::server_settings_codec::schema::{is_slug, longer_than};
+use crate::usage::usage_limit_sources::ShouldRunScopeWork;
 
 const CONFIGURE: &str = "internal.background.configure";
 const REPORT: &str = "internal.background.report";
@@ -122,6 +123,14 @@ impl LivePolicy {
         Arc::new(move || {
             let live = live.clone();
             async move { live.policy.should_run_opportunistic_work().await }.boxed()
+        })
+    }
+
+    pub fn should_run_scope_work(self: &Arc<Self>) -> ShouldRunScopeWork {
+        let live = self.clone();
+        Arc::new(move |scope| {
+            let live = live.clone();
+            async move { live.policy.should_run_scope_work(&scope).await }.boxed()
         })
     }
 

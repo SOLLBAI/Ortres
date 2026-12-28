@@ -140,6 +140,13 @@ subscription, `during` after the first snapshot, and `null` removes a file. A ca
 Replace the folder with `<root>`. Recorded on Windows, where Node's file watcher tells of a hook only
 after Git printed, so the replay compares hook starts and ends apart from the other events.
 
+## `provider.auth`
+
+Node's answers to `provider.auth.*` and `server.logoutAcpRegistry` over the fake agent `agent.cjs`, each
+with the state `provider.auth.subscribe` settles on. `node record.mjs <checkout with packages> <empty
+folder> <port>` starts a server of its own on the empty folder, with that as its home, and runs the
+requests of `cases.json` in order. Flow ids, expiry times and terminal output are replaced.
+
 ## `server.acpRegistryManagement`
 
 The cases of listing, setting and disabling the providers of an ACP agent, and of listing, importing
@@ -171,3 +178,10 @@ with the events `subscribePreviewEvents` sent meanwhile as the last line. `recor
 <token file>` writes `node.ndjson` with the replies as they are on the wire. No case opens a tab with
 `"runtime": "server"`, which would start a browser. Times, the server's id and the tab ids are masked
 when compared.
+
+## `checkpoint_capture`
+
+Not an RPC method: what Node's `CheckpointService` and `CheckpointCaptureService` ask of Git, commit
+and read back over a run's life. `record.mts` runs both on an in-memory database over a scripted
+`CheckpointStore`, so no Git repository is involved, and writes `node.jsonl`. Every id and time in
+it is made up; the random ids of the committed events are left out.

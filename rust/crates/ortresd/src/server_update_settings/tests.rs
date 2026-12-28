@@ -115,12 +115,6 @@ async fn changes_the_settings_and_answers_as_node_does() {
             continue;
         }
         let exit = call(&files, &scopes, &node, &case).await;
-        if case["forwarded"] == true {
-            let handed_back = &exit["cause"][0]["defect"]["_tag"];
-            assert_eq!(handed_back, "OrtresdDefer", "{}", case["name"]);
-            assert_eq!(files.read(), case["before"], "{}", case["name"]);
-            continue;
-        }
         // As text, so that the order of the keys counts.
         for (what, ours, theirs) in [
             ("answer", exit.to_string(), case["exit"].to_string()),

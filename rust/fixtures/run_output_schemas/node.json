@@ -1,0 +1,4247 @@
+[
+ {
+  "name": "open object",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "verdict": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "verdict"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"verdict\":\"a\"}",
+    "accepted": true
+   },
+   {
+    "json": "{\"verdict\":\"a\",\"x\":1}",
+    "accepted": true
+   },
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"verdict\"]"
+   },
+   {
+    "json": "{\"verdict\":1}",
+    "text": "The result does not match the schema.\nExpected string\n  at [\"verdict\"]"
+   },
+   {
+    "json": "[]",
+    "text": "The result does not match the schema.\nExpected object"
+   },
+   {
+    "json": "null",
+    "text": "The result does not match the schema.\nExpected object"
+   },
+   {
+    "json": "\"x\"",
+    "text": "The result does not match the schema.\nExpected object"
+   },
+   {
+    "json": "3",
+    "text": "The result does not match the schema.\nExpected object"
+   },
+   {
+    "json": "{bad",
+    "text": "`json` is not valid JSON text."
+   },
+   {
+    "json": "",
+    "text": "`json` is not valid JSON text."
+   }
+  ]
+ },
+ {
+  "name": "closed object",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "verdict": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "verdict"
+   ],
+   "additionalProperties": false
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"verdict\":\"a\"}",
+    "accepted": true
+   },
+   {
+    "json": "{\"verdict\":\"a\",\"x\":1}",
+    "text": "The result does not match the schema.\nExpected no excess property\n  at [\"x\"]"
+   },
+   {
+    "json": "{\"x\":1,\"y\":2}",
+    "text": "The result does not match the schema.\nExpected no excess property\n  at [\"x\"]\nExpected no excess property\n  at [\"y\"]\nMissing key\n  at [\"verdict\"]"
+   },
+   {
+    "json": "{\"verdict\":1,\"x\":{}}",
+    "text": "The result does not match the schema.\nExpected no excess property\n  at [\"x\"]\nExpected string\n  at [\"verdict\"]"
+   }
+  ]
+ },
+ {
+  "name": "two fields",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "type": "string"
+    },
+    "b": {
+     "type": "number"
+    },
+    "odd key": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "a",
+    "b"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"a\"]\nMissing key\n  at [\"b\"]"
+   },
+   {
+    "json": "{\"a\":1,\"b\":\"x\"}",
+    "text": "The result does not match the schema.\nExpected string\n  at [\"a\"]\nExpected number\n  at [\"b\"]"
+   },
+   {
+    "json": "{\"a\":\"x\",\"b\":1,\"odd key\":\"no\"}",
+    "text": "The result does not match the schema.\nExpected boolean\n  at [\"odd key\"]"
+   },
+   {
+    "json": "{\"a\":null,\"b\":null}",
+    "text": "The result does not match the schema.\nExpected string\n  at [\"a\"]\nExpected number\n  at [\"b\"]"
+   },
+   {
+    "json": "{\"a\":\"x\",\"b\":1}",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "enum",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "verdict": {
+     "enum": [
+      "merge",
+      "fix-first"
+     ]
+    }
+   },
+   "required": [
+    "verdict"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"verdict\":\"merge\"}",
+    "accepted": true
+   },
+   {
+    "json": "{\"verdict\":\"x\"}",
+    "text": "The result does not match the schema.\nExpected \"merge\" | \"fix-first\"\n  at [\"verdict\"]"
+   },
+   {
+    "json": "{\"verdict\":1}",
+    "text": "The result does not match the schema.\nExpected \"merge\" | \"fix-first\"\n  at [\"verdict\"]"
+   },
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"verdict\"]"
+   }
+  ]
+ },
+ {
+  "name": "typed enum",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "verdict": {
+     "type": "string",
+     "enum": [
+      "merge",
+      "fix-first"
+     ]
+    }
+   },
+   "required": [
+    "verdict"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"verdict\":\"merge\"}",
+    "accepted": true
+   },
+   {
+    "json": "{\"verdict\":\"x\"}",
+    "text": "The result does not match the schema.\nExpected \"merge\" | \"fix-first\"\n  at [\"verdict\"]"
+   },
+   {
+    "json": "{\"verdict\":null}",
+    "text": "The result does not match the schema.\nExpected \"merge\" | \"fix-first\"\n  at [\"verdict\"]"
+   }
+  ]
+ },
+ {
+  "name": "enum of one",
+  "schema": {
+   "enum": [
+    "a"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "\"a\"",
+    "accepted": true
+   },
+   {
+    "json": "\"b\"",
+    "text": "The result does not match the schema.\nExpected \"a\""
+   }
+  ]
+ },
+ {
+  "name": "mixed enum",
+  "schema": {
+   "enum": [
+    "a",
+    1,
+    true,
+    null
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "\"a\"",
+    "accepted": true
+   },
+   {
+    "json": "1",
+    "accepted": true
+   },
+   {
+    "json": "1.0",
+    "accepted": true
+   },
+   {
+    "json": "null",
+    "accepted": true
+   },
+   {
+    "json": "false",
+    "text": "The result does not match the schema.\nExpected \"a\" | 1 | true | null"
+   },
+   {
+    "json": "\"b\"",
+    "text": "The result does not match the schema.\nExpected \"a\" | 1 | true | null"
+   },
+   {
+    "json": "[]",
+    "text": "The result does not match the schema.\nExpected \"a\" | 1 | true | null"
+   }
+  ]
+ },
+ {
+  "name": "const",
+  "schema": {
+   "const": "a"
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "\"a\"",
+    "accepted": true
+   },
+   {
+    "json": "\"b\"",
+    "text": "The result does not match the schema.\nExpected \"a\""
+   },
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected \"a\""
+   }
+  ]
+ },
+ {
+  "name": "const number",
+  "schema": {
+   "const": 1
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "accepted": true
+   },
+   {
+    "json": "1.0",
+    "accepted": true
+   },
+   {
+    "json": "2",
+    "text": "The result does not match the schema.\nExpected 1"
+   }
+  ]
+ },
+ {
+  "name": "const null",
+  "schema": {
+   "const": null
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "null",
+    "accepted": true
+   },
+   {
+    "json": "0",
+    "text": "The result does not match the schema.\nExpected null"
+   }
+  ]
+ },
+ {
+  "name": "string lengths",
+  "schema": {
+   "type": "string",
+   "minLength": 2,
+   "maxLength": 3
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "\"a\"",
+    "text": "The result does not match the schema.\nExpected a string with at least 2 code points"
+   },
+   {
+    "json": "\"ab\"",
+    "accepted": true
+   },
+   {
+    "json": "\"abcd\"",
+    "text": "The result does not match the schema.\nExpected a string with at most 3 code points"
+   },
+   {
+    "json": "\"😀\"",
+    "text": "The result does not match the schema.\nExpected a string with at least 2 code points"
+   },
+   {
+    "json": "\"😀😀\"",
+    "accepted": true
+   },
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected string"
+   }
+  ]
+ },
+ {
+  "name": "min length one",
+  "schema": {
+   "type": "string",
+   "minLength": 1
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "\"\"",
+    "text": "The result does not match the schema.\nExpected a value with a length of at least 1"
+   },
+   {
+    "json": "\"a\"",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "number bounds",
+  "schema": {
+   "type": "number",
+   "minimum": 1,
+   "maximum": 3
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "0",
+    "text": "The result does not match the schema.\nExpected a value greater than or equal to 1"
+   },
+   {
+    "json": "1",
+    "accepted": true
+   },
+   {
+    "json": "3",
+    "accepted": true
+   },
+   {
+    "json": "4",
+    "text": "The result does not match the schema.\nExpected a value less than or equal to 3"
+   },
+   {
+    "json": "2.5",
+    "accepted": true
+   },
+   {
+    "json": "\"1\"",
+    "text": "The result does not match the schema.\nExpected number"
+   }
+  ]
+ },
+ {
+  "name": "exclusive bounds",
+  "schema": {
+   "type": "number",
+   "exclusiveMinimum": 1,
+   "exclusiveMaximum": 3
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected a value greater than 1"
+   },
+   {
+    "json": "2",
+    "accepted": true
+   },
+   {
+    "json": "3",
+    "text": "The result does not match the schema.\nExpected a value less than 3"
+   }
+  ]
+ },
+ {
+  "name": "multiple of",
+  "schema": {
+   "type": "number",
+   "multipleOf": 0.1
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "0.3",
+    "accepted": true
+   },
+   {
+    "json": "0.35",
+    "text": "The result does not match the schema.\nExpected a value that is a multiple of 0.1"
+   },
+   {
+    "json": "1",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "multiple of integer",
+  "schema": {
+   "type": "integer",
+   "multipleOf": 5
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "10",
+    "accepted": true
+   },
+   {
+    "json": "11",
+    "text": "The result does not match the schema.\nExpected a value that is a multiple of 5"
+   },
+   {
+    "json": "1.5",
+    "text": "The result does not match the schema.\nExpected an integer\nExpected a value that is a multiple of 5"
+   }
+  ]
+ },
+ {
+  "name": "integer",
+  "schema": {
+   "type": "integer"
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "accepted": true
+   },
+   {
+    "json": "1.0",
+    "accepted": true
+   },
+   {
+    "json": "1.5",
+    "text": "The result does not match the schema.\nExpected an integer"
+   },
+   {
+    "json": "-0",
+    "accepted": true
+   },
+   {
+    "json": "9007199254740991",
+    "accepted": true
+   },
+   {
+    "json": "9007199254740992",
+    "text": "The result does not match the schema.\nExpected an integer"
+   },
+   {
+    "json": "1e400",
+    "text": "The result does not match the schema.\nExpected an integer"
+   },
+   {
+    "json": "\"1\"",
+    "text": "The result does not match the schema.\nExpected number"
+   }
+  ]
+ },
+ {
+  "name": "number",
+  "schema": {
+   "type": "number"
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "accepted": true
+   },
+   {
+    "json": "1.5",
+    "accepted": true
+   },
+   {
+    "json": "1e400",
+    "text": "The result does not match the schema.\nExpected a finite number"
+   },
+   {
+    "json": "null",
+    "text": "The result does not match the schema.\nExpected number"
+   },
+   {
+    "json": "true",
+    "text": "The result does not match the schema.\nExpected number"
+   }
+  ]
+ },
+ {
+  "name": "null",
+  "schema": {
+   "type": "null"
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "null",
+    "accepted": true
+   },
+   {
+    "json": "0",
+    "text": "The result does not match the schema.\nExpected null"
+   }
+  ]
+ },
+ {
+  "name": "boolean",
+  "schema": {
+   "type": "boolean"
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "true",
+    "accepted": true
+   },
+   {
+    "json": "0",
+    "text": "The result does not match the schema.\nExpected boolean"
+   }
+  ]
+ },
+ {
+  "name": "array",
+  "schema": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "[]",
+    "accepted": true
+   },
+   {
+    "json": "[\"a\"]",
+    "accepted": true
+   },
+   {
+    "json": "[\"a\",1,2]",
+    "text": "The result does not match the schema.\nExpected string\n  at [1]\nExpected string\n  at [2]"
+   },
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nExpected array"
+   },
+   {
+    "json": "null",
+    "text": "The result does not match the schema.\nExpected array"
+   }
+  ]
+ },
+ {
+  "name": "array bounds",
+  "schema": {
+   "type": "array",
+   "items": {
+    "type": "number"
+   },
+   "minItems": 1,
+   "maxItems": 2
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "[]",
+    "text": "The result does not match the schema.\nExpected a value with a length of at least 1"
+   },
+   {
+    "json": "[1]",
+    "accepted": true
+   },
+   {
+    "json": "[1,2,3]",
+    "text": "The result does not match the schema.\nExpected a value with a length of at most 2"
+   },
+   {
+    "json": "[\"x\",\"y\",\"z\"]",
+    "text": "The result does not match the schema.\nExpected number\n  at [0]\nExpected number\n  at [1]\nExpected number\n  at [2]"
+   }
+  ]
+ },
+ {
+  "name": "unique",
+  "schema": {
+   "type": "array",
+   "items": {
+    "type": "number"
+   },
+   "uniqueItems": true
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "[1,2]",
+    "accepted": true
+   },
+   {
+    "json": "[1,1]",
+    "text": "The result does not match the schema.\nExpected an array with unique items"
+   },
+   {
+    "json": "[1,1.0]",
+    "text": "The result does not match the schema.\nExpected an array with unique items"
+   }
+  ]
+ },
+ {
+  "name": "unique objects",
+  "schema": {
+   "type": "array",
+   "uniqueItems": true
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "[{\"a\":1,\"b\":2},{\"b\":2,\"a\":1}]",
+    "text": "The result does not match the schema.\nExpected an array with unique items"
+   },
+   {
+    "json": "[{},[]]",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "tuple",
+  "schema": {
+   "type": "array",
+   "prefixItems": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "number"
+    }
+   ],
+   "items": false,
+   "minItems": 2
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "[\"a\",1]",
+    "accepted": true
+   },
+   {
+    "json": "[\"a\"]",
+    "text": "The result does not match the schema.\nMissing key\n  at [1]"
+   },
+   {
+    "json": "[]",
+    "text": "The result does not match the schema.\nMissing key\n  at [0]\nMissing key\n  at [1]"
+   },
+   {
+    "json": "[\"a\",1,2]",
+    "text": "The result does not match the schema.\nExpected no excess property\n  at [2]"
+   },
+   {
+    "json": "[1,\"a\"]",
+    "text": "The result does not match the schema.\nExpected string\n  at [0]\nExpected number\n  at [1]"
+   }
+  ]
+ },
+ {
+  "name": "open tuple",
+  "schema": {
+   "type": "array",
+   "prefixItems": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "number"
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "[\"a\",1]",
+    "accepted": true
+   },
+   {
+    "json": "[\"a\"]",
+    "accepted": true
+   },
+   {
+    "json": "[]",
+    "accepted": true
+   },
+   {
+    "json": "[\"a\",1,2]",
+    "accepted": true
+   },
+   {
+    "json": "[1]",
+    "text": "The result does not match the schema.\nExpected string\n  at [0]"
+   }
+  ]
+ },
+ {
+  "name": "tuple with rest",
+  "schema": {
+   "type": "array",
+   "prefixItems": [
+    {
+     "type": "string"
+    }
+   ],
+   "items": {
+    "type": "number"
+   },
+   "minItems": 1
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "[\"a\"]",
+    "accepted": true
+   },
+   {
+    "json": "[]",
+    "text": "The result does not match the schema.\nMissing key\n  at [0]"
+   },
+   {
+    "json": "[\"a\",1]",
+    "accepted": true
+   },
+   {
+    "json": "[\"a\",\"b\"]",
+    "text": "The result does not match the schema.\nExpected number\n  at [1]"
+   }
+  ]
+ },
+ {
+  "name": "nested",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "list": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "integer"
+       },
+       "tags": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       }
+      },
+      "required": [
+       "id"
+      ]
+     }
+    }
+   },
+   "required": [
+    "list"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"list\":[{\"id\":1}]}",
+    "accepted": true
+   },
+   {
+    "json": "{\"list\":[{\"id\":1.5},{\"tags\":[\"a\",2]}]}",
+    "text": "The result does not match the schema.\nExpected an integer\n  at [\"list\"][0][\"id\"]\nMissing key\n  at [\"list\"][1][\"id\"]\nExpected string\n  at [\"list\"][1][\"tags\"][1]"
+   },
+   {
+    "json": "{\"list\":{}}",
+    "text": "The result does not match the schema.\nExpected array\n  at [\"list\"]"
+   },
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"list\"]"
+   }
+  ]
+ },
+ {
+  "name": "nullable type",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "a"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":null}",
+    "accepted": true
+   },
+   {
+    "json": "{\"a\":\"x\"}",
+    "accepted": true
+   },
+   {
+    "json": "{\"a\":1}",
+    "text": "The result does not match the schema.\nExpected string | null\n  at [\"a\"]"
+   },
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "anyOf primitives",
+  "schema": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "number"
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "\"a\"",
+    "accepted": true
+   },
+   {
+    "json": "1",
+    "accepted": true
+   },
+   {
+    "json": "true",
+    "text": "The result does not match the schema.\nExpected string | number"
+   },
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nExpected string | number"
+   }
+  ]
+ },
+ {
+  "name": "anyOf objects",
+  "schema": {
+   "anyOf": [
+    {
+     "type": "object",
+     "properties": {
+      "a": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "a"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "b": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "b"
+     ]
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":\"x\"}",
+    "accepted": true
+   },
+   {
+    "json": "{\"b\":\"x\"}",
+    "accepted": true
+   },
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"a\"]\nMissing key\n  at [\"b\"]"
+   },
+   {
+    "json": "{\"a\":1}",
+    "text": "The result does not match the schema.\nExpected string\n  at [\"a\"]\nMissing key\n  at [\"b\"]"
+   },
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected object"
+   }
+  ]
+ },
+ {
+  "name": "tagged union",
+  "schema": {
+   "oneOf": [
+    {
+     "type": "object",
+     "properties": {
+      "kind": {
+       "const": "a"
+      },
+      "v": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "kind",
+      "v"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "kind": {
+       "const": "b"
+      },
+      "v": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "kind",
+      "v"
+     ]
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"kind\":\"a\",\"v\":1}",
+    "accepted": true
+   },
+   {
+    "json": "{\"kind\":\"a\",\"v\":\"x\"}",
+    "text": "The result does not match the schema.\nExpected number\n  at [\"v\"]"
+   },
+   {
+    "json": "{\"kind\":\"c\",\"v\":1}",
+    "text": "The result does not match the schema.\nExpected { readonly \"kind\": \"a\", ... } | { readonly \"kind\": \"b\", ... }"
+   },
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nExpected { readonly \"kind\": \"a\", ... } | { readonly \"kind\": \"b\", ... }"
+   },
+   {
+    "json": "{\"kind\":\"b\"}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"v\"]"
+   },
+   {
+    "json": "4",
+    "text": "The result does not match the schema.\nExpected { readonly \"kind\": \"a\", ... } | { readonly \"kind\": \"b\", ... }"
+   }
+  ]
+ },
+ {
+  "name": "oneOf overlap",
+  "schema": {
+   "oneOf": [
+    {
+     "type": "number"
+    },
+    {
+     "type": "integer"
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected exactly one member to match"
+   },
+   {
+    "json": "1.5",
+    "accepted": true
+   },
+   {
+    "json": "\"a\"",
+    "text": "The result does not match the schema.\nExpected number"
+   }
+  ]
+ },
+ {
+  "name": "oneOf bounds",
+  "schema": {
+   "oneOf": [
+    {
+     "type": "number",
+     "minimum": 5
+    },
+    {
+     "type": "number",
+     "maximum": 10
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "7",
+    "text": "The result does not match the schema.\nExpected exactly one member to match"
+   },
+   {
+    "json": "1",
+    "accepted": true
+   },
+   {
+    "json": "20",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "allOf",
+  "schema": {
+   "allOf": [
+    {
+     "type": "object",
+     "properties": {
+      "a": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "a"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "b": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "b"
+     ]
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":\"x\",\"b\":1}",
+    "accepted": true
+   },
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"a\"]\nMissing key\n  at [\"b\"]"
+   },
+   {
+    "json": "{\"a\":1,\"b\":\"x\"}",
+    "text": "The result does not match the schema.\nExpected string\n  at [\"a\"]\nExpected number\n  at [\"b\"]"
+   }
+  ]
+ },
+ {
+  "name": "allOf checks",
+  "schema": {
+   "type": "number",
+   "allOf": [
+    {
+     "minimum": 2
+    },
+    {
+     "maximum": 4
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected a value greater than or equal to 2"
+   },
+   {
+    "json": "3",
+    "accepted": true
+   },
+   {
+    "json": "5",
+    "text": "The result does not match the schema.\nExpected a value less than or equal to 4"
+   },
+   {
+    "json": "\"x\"",
+    "text": "The result does not match the schema.\nExpected number"
+   }
+  ]
+ },
+ {
+  "name": "required alternatives",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "type": "string"
+    },
+    "b": {
+     "type": "string"
+    }
+   },
+   "anyOf": [
+    {
+     "required": [
+      "a"
+     ]
+    },
+    {
+     "required": [
+      "b"
+     ]
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":\"x\"}",
+    "accepted": true
+   },
+   {
+    "json": "{\"b\":\"x\"}",
+    "accepted": true
+   },
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"a\"]\nMissing key\n  at [\"b\"]"
+   },
+   {
+    "json": "{\"a\":1}",
+    "text": "The result does not match the schema.\nExpected string\n  at [\"a\"]\nMissing key\n  at [\"b\"]\nExpected string\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "no type",
+  "schema": {
+   "properties": {
+    "a": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "a"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":\"x\"}",
+    "accepted": true
+   },
+   {
+    "json": "{\"a\":1}",
+    "text": "The result does not match the schema.\nExpected string\n  at [\"a\"]"
+   },
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"a\"]"
+   },
+   {
+    "json": "1",
+    "accepted": true
+   },
+   {
+    "json": "[]",
+    "accepted": true
+   },
+   {
+    "json": "\"x\"",
+    "accepted": true
+   },
+   {
+    "json": "null",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "typeless bounds",
+  "schema": {
+   "minimum": 3
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected a value greater than or equal to 3"
+   },
+   {
+    "json": "3",
+    "accepted": true
+   },
+   {
+    "json": "\"x\"",
+    "accepted": true
+   },
+   {
+    "json": "{}",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "empty schema",
+  "schema": {},
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "accepted": true
+   },
+   {
+    "json": "{}",
+    "accepted": true
+   },
+   {
+    "json": "null",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "description only",
+  "schema": {
+   "description": "anything"
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "accepted": true
+   },
+   {
+    "json": "[1,{\"a\":null}]",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "typeless property",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {}
+   },
+   "required": [
+    "a"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":null}",
+    "accepted": true
+   },
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "false property",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": false
+   },
+   "required": []
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{}",
+    "accepted": true
+   },
+   {
+    "json": "{\"a\":1}",
+    "text": "The result does not match the schema.\nExpected never\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "not anything",
+  "schema": {
+   "not": {}
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected never"
+   }
+  ]
+ },
+ {
+  "name": "record",
+  "schema": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "number"
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{}",
+    "accepted": true
+   },
+   {
+    "json": "{\"a\":1}",
+    "accepted": true
+   },
+   {
+    "json": "{\"a\":\"x\",\"b\":\"y\"}",
+    "text": "The result does not match the schema.\nExpected number\n  at [\"a\"]\nExpected number\n  at [\"b\"]"
+   },
+   {
+    "json": "[]",
+    "text": "The result does not match the schema.\nExpected object"
+   }
+  ]
+ },
+ {
+  "name": "closed empty",
+  "schema": {
+   "type": "object",
+   "additionalProperties": false
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{}",
+    "accepted": true
+   },
+   {
+    "json": "{\"a\":1}",
+    "text": "The result does not match the schema.\nExpected never\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "property counts",
+  "schema": {
+   "type": "object",
+   "minProperties": 1,
+   "maxProperties": 2
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nExpected a value with at least 1 entry"
+   },
+   {
+    "json": "{\"a\":1}",
+    "accepted": true
+   },
+   {
+    "json": "{\"a\":1,\"b\":2,\"c\":3}",
+    "text": "The result does not match the schema.\nExpected a value with at most 2 entries"
+   }
+  ]
+ },
+ {
+  "name": "property names",
+  "schema": {
+   "type": "object",
+   "propertyNames": {
+    "maxLength": 2
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"ab\":1}",
+    "accepted": true
+   },
+   {
+    "json": "{\"abc\":1}",
+    "text": "The result does not match the schema.\nExpected a string with at most 2 code points\n  at [\"abc\"]"
+   },
+   {
+    "json": "{\"abc\":1,\"abcd\":2}",
+    "text": "The result does not match the schema.\nExpected a string with at most 2 code points\n  at [\"abc\"]\nExpected a string with at most 2 code points\n  at [\"abcd\"]"
+   }
+  ]
+ },
+ {
+  "name": "property names enum",
+  "schema": {
+   "type": "object",
+   "propertyNames": {
+    "enum": [
+     "a",
+     "b"
+    ]
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":1}",
+    "accepted": true
+   },
+   {
+    "json": "{\"c\":1}",
+    "text": "The result does not match the schema.\nExpected \"a\" | \"b\"\n  at [\"c\"]"
+   }
+  ]
+ },
+ {
+  "name": "ref",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "$ref": "#/$defs/A"
+    }
+   },
+   "required": [
+    "a"
+   ],
+   "$defs": {
+    "A": {
+     "type": "object",
+     "properties": {
+      "b": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "b"
+     ]
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":{\"b\":\"x\"}}",
+    "accepted": true
+   },
+   {
+    "json": "{\"a\":{\"b\":1}}",
+    "text": "The result does not match the schema.\nExpected string\n  at [\"a\"][\"b\"]"
+   },
+   {
+    "json": "{\"a\":{}}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"a\"][\"b\"]"
+   },
+   {
+    "json": "{\"a\":1}",
+    "text": "The result does not match the schema.\nExpected A\n  at [\"a\"]"
+   },
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "recursive ref",
+  "schema": {
+   "$ref": "#/$defs/T",
+   "$defs": {
+    "T": {
+     "type": "object",
+     "properties": {
+      "v": {
+       "type": "number"
+      },
+      "kids": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/T"
+       }
+      }
+     },
+     "required": [
+      "v"
+     ]
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"v\":1,\"kids\":[{\"v\":2}]}",
+    "accepted": true
+   },
+   {
+    "json": "{\"v\":1,\"kids\":[{\"v\":\"x\"},{}]}",
+    "text": "The result does not match the schema.\nExpected number\n  at [\"kids\"][0][\"v\"]\nMissing key\n  at [\"kids\"][1][\"v\"]"
+   },
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected T"
+   }
+  ]
+ },
+ {
+  "name": "ref to a union",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "$ref": "#/$defs/A"
+    }
+   },
+   "required": [
+    "a"
+   ],
+   "$defs": {
+    "A": {
+     "enum": [
+      "x",
+      "y"
+     ]
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":\"x\"}",
+    "accepted": true
+   },
+   {
+    "json": "{\"a\":\"z\"}",
+    "text": "The result does not match the schema.\nExpected A\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "ref with a sibling",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "$ref": "#/$defs/A",
+     "minLength": 2
+    }
+   },
+   "required": [
+    "a"
+   ],
+   "$defs": {
+    "A": {
+     "type": "string"
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":\"xy\"}",
+    "accepted": true
+   },
+   {
+    "json": "{\"a\":\"x\"}",
+    "text": "The result does not match the schema.\nExpected a string with at least 2 code points\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "ref with a description",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "$ref": "#/$defs/A",
+     "description": "d"
+    }
+   },
+   "required": [
+    "a"
+   ],
+   "$defs": {
+    "A": {
+     "type": "string"
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":\"xy\"}",
+    "accepted": true
+   },
+   {
+    "json": "{\"a\":1}",
+    "text": "The result does not match the schema.\nExpected A\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "pointer ref",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "$ref": "#/$defs/A/properties/b"
+    }
+   },
+   "required": [
+    "a"
+   ],
+   "$defs": {
+    "A": {
+     "type": "object",
+     "properties": {
+      "b": {
+       "type": "string"
+      }
+     },
+     "required": []
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":\"x\"}",
+    "accepted": true
+   },
+   {
+    "json": "{\"a\":1}",
+    "text": "The result does not match the schema.\nExpected A/properties/b\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "missing ref",
+  "schema": {
+   "$ref": "#/$defs/Nope"
+  },
+  "usable": false
+ },
+ {
+  "name": "missing ref in an unused definition",
+  "schema": {
+   "type": "string",
+   "$defs": {
+    "A": {
+     "$ref": "#/$defs/Nope"
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "\"a\"",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "root ref",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "$ref": "#"
+    }
+   },
+   "required": []
+  },
+  "usable": false
+ },
+ {
+  "name": "remote ref",
+  "schema": {
+   "$ref": "https://example.com/schema.json"
+  },
+  "usable": false
+ },
+ {
+  "name": "file ref",
+  "schema": {
+   "$ref": "file:///tmp/schema.json"
+  },
+  "usable": false
+ },
+ {
+  "name": "relative ref",
+  "schema": {
+   "$ref": "other.json"
+  },
+  "usable": false
+ },
+ {
+  "name": "draft 7 definitions",
+  "schema": {
+   "$ref": "#/definitions/A",
+   "definitions": {
+    "A": {
+     "type": "string"
+    }
+   }
+  },
+  "usable": false
+ },
+ {
+  "name": "the meta schema",
+  "schema": {
+   "$ref": "https://json-schema.org/draft/2020-12/schema"
+  },
+  "usable": false
+ },
+ {
+  "name": "circular alias",
+  "schema": {
+   "$ref": "#/$defs/A",
+   "$defs": {
+    "A": {
+     "$ref": "#/$defs/A"
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "throws": "RangeError: Maximum call stack size exceeded"
+   }
+  ]
+ },
+ {
+  "name": "recursive ref with a sibling",
+  "schema": {
+   "$ref": "#/$defs/T",
+   "$defs": {
+    "T": {
+     "type": "object",
+     "properties": {
+      "k": {
+       "$ref": "#/$defs/T",
+       "minProperties": 1
+      }
+     }
+    }
+   }
+  },
+  "usable": false
+ },
+ {
+  "name": "ref under an id",
+  "schema": {
+   "$id": "https://example.com/root",
+   "type": "object",
+   "properties": {
+    "a": {
+     "$ref": "#/$defs/A"
+    }
+   },
+   "required": [
+    "a"
+   ],
+   "$defs": {
+    "A": {
+     "type": "string"
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":\"x\"}",
+    "accepted": true
+   },
+   {
+    "json": "{\"a\":1}",
+    "text": "The result does not match the schema.\nExpected A\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "ref under a nested id",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "$id": "https://example.com/in",
+     "$ref": "#/$defs/A"
+    }
+   },
+   "required": [
+    "a"
+   ],
+   "$defs": {
+    "A": {
+     "type": "string"
+    }
+   }
+  },
+  "usable": false
+ },
+ {
+  "name": "anchor ref",
+  "schema": {
+   "$ref": "#a",
+   "$defs": {
+    "A": {
+     "$anchor": "a",
+     "type": "string"
+    }
+   }
+  },
+  "usable": false
+ },
+ {
+  "name": "another dialect",
+  "schema": {
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "type": "string"
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "\"a\"",
+    "accepted": true
+   },
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected string"
+   }
+  ]
+ },
+ {
+  "name": "unknown dialect",
+  "schema": {
+   "$schema": "https://example.com/dialect",
+   "type": "string"
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "\"a\"",
+    "accepted": true
+   },
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected string"
+   }
+  ]
+ },
+ {
+  "name": "pattern",
+  "schema": {
+   "type": "string",
+   "pattern": "^a"
+  },
+  "usable": false
+ },
+ {
+  "name": "pattern properties",
+  "schema": {
+   "type": "object",
+   "patternProperties": {
+    "^a": {
+     "type": "string"
+    }
+   }
+  },
+  "usable": false
+ },
+ {
+  "name": "pattern beside a number type",
+  "schema": {
+   "type": "number",
+   "pattern": "^a"
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "pattern with no type",
+  "schema": {
+   "pattern": "^a"
+  },
+  "usable": false
+ },
+ {
+  "name": "contains",
+  "schema": {
+   "type": "array",
+   "contains": {
+    "type": "string"
+   }
+  },
+  "usable": false
+ },
+ {
+  "name": "min contains alone",
+  "schema": {
+   "type": "array",
+   "minContains": 2
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "[]",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "not",
+  "schema": {
+   "not": {
+    "type": "string"
+   }
+  },
+  "usable": false
+ },
+ {
+  "name": "if alone",
+  "schema": {
+   "if": {
+    "type": "string"
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "if then",
+  "schema": {
+   "if": {
+    "type": "string"
+   },
+   "then": {
+    "minLength": 1
+   }
+  },
+  "usable": false
+ },
+ {
+  "name": "then alone",
+  "schema": {
+   "then": {
+    "type": "string"
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "dependent required",
+  "schema": {
+   "type": "object",
+   "dependentRequired": {
+    "a": [
+     "b"
+    ]
+   }
+  },
+  "usable": false
+ },
+ {
+  "name": "dependencies",
+  "schema": {
+   "type": "object",
+   "dependencies": {
+    "a": [
+     "b"
+    ]
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":1}",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "unevaluated properties",
+  "schema": {
+   "type": "object",
+   "unevaluatedProperties": false
+  },
+  "usable": false
+ },
+ {
+  "name": "dynamic ref",
+  "schema": {
+   "$dynamicRef": "#x"
+  },
+  "usable": false
+ },
+ {
+  "name": "object const",
+  "schema": {
+   "const": {
+    "a": 1
+   }
+  },
+  "usable": false
+ },
+ {
+  "name": "array enum",
+  "schema": {
+   "enum": [
+    [
+     1
+    ]
+   ]
+  },
+  "usable": false
+ },
+ {
+  "name": "typed rest with other properties",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "type": "string"
+    }
+   },
+   "required": [],
+   "additionalProperties": {
+    "type": "number"
+   }
+  },
+  "usable": false
+ },
+ {
+  "name": "typed rest that covers the properties",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "type": "string",
+     "minLength": 2
+    }
+   },
+   "required": [],
+   "additionalProperties": {
+    "type": "string"
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":\"xy\",\"b\":\"z\"}",
+    "accepted": true
+   },
+   {
+    "json": "{\"a\":\"x\"}",
+    "text": "The result does not match the schema.\nExpected a string with at least 2 code points\n  at [\"a\"]"
+   },
+   {
+    "json": "{\"b\":1}",
+    "text": "The result does not match the schema.\nExpected string\n  at [\"b\"]"
+   }
+  ]
+ },
+ {
+  "name": "typed rest with a literal",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "enum": [
+      "x",
+      "y"
+     ]
+    }
+   },
+   "required": [],
+   "additionalProperties": {
+    "type": "string"
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":\"x\",\"b\":\"z\"}",
+    "accepted": true
+   },
+   {
+    "json": "{\"a\":\"q\"}",
+    "text": "The result does not match the schema.\nExpected \"x\" | \"y\"\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "two unions",
+  "schema": {
+   "allOf": [
+    {
+     "anyOf": [
+      {
+       "type": "string",
+       "minLength": 2
+      },
+      {
+       "type": "string",
+       "maxLength": 1
+      }
+     ]
+    },
+    {
+     "anyOf": [
+      {
+       "type": "string",
+       "minLength": 3
+      },
+      {
+       "type": "string",
+       "maxLength": 5
+      }
+     ]
+    }
+   ]
+  },
+  "usable": false
+ },
+ {
+  "name": "format",
+  "schema": {
+   "type": "string",
+   "format": "email"
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "\"no\"",
+    "accepted": true
+   },
+   {
+    "json": "\"a@example.com\"",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "wrong type name",
+  "schema": {
+   "type": "text"
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "accepted": true
+   },
+   {
+    "json": "\"a\"",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "bad minLength",
+  "schema": {
+   "type": "string",
+   "minLength": "2"
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "\"a\"",
+    "accepted": true
+   },
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected string"
+   }
+  ]
+ },
+ {
+  "name": "negative minLength",
+  "schema": {
+   "type": "string",
+   "minLength": -1
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "\"a\"",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "fractional minLength",
+  "schema": {
+   "type": "string",
+   "minLength": 1.5
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "\"a\"",
+    "accepted": true
+   },
+   {
+    "json": "\"ab\"",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "bad properties",
+  "schema": {
+   "type": "object",
+   "properties": []
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{}",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "bad required",
+  "schema": {
+   "type": "object",
+   "required": "a"
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{}",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "bad property schema",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": 5
+   },
+   "required": []
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":1}",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "empty enum",
+  "schema": {
+   "enum": []
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected never"
+   }
+  ]
+ },
+ {
+  "name": "empty anyOf",
+  "schema": {
+   "anyOf": []
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected never"
+   }
+  ]
+ },
+ {
+  "name": "zero multiple",
+  "schema": {
+   "type": "number",
+   "multipleOf": 0
+  },
+  "usable": false
+ },
+ {
+  "name": "required without property",
+  "schema": {
+   "type": "object",
+   "required": [
+    "a"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"a\"]"
+   },
+   {
+    "json": "{\"a\":1}",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "required without property, closed",
+  "schema": {
+   "type": "object",
+   "required": [
+    "a"
+   ],
+   "additionalProperties": false
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nExpected never"
+   },
+   {
+    "json": "{\"a\":1}",
+    "text": "The result does not match the schema.\nExpected never"
+   }
+  ]
+ },
+ {
+  "name": "impossible",
+  "schema": {
+   "type": "string",
+   "const": 1
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected never"
+   },
+   {
+    "json": "\"a\"",
+    "text": "The result does not match the schema.\nExpected never"
+   }
+  ]
+ },
+ {
+  "name": "prototype keys",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "constructor": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "constructor"
+   ],
+   "additionalProperties": false
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"constructor\"]"
+   },
+   {
+    "json": "{\"constructor\":\"a\"}",
+    "accepted": true
+   },
+   {
+    "json": "{\"constructor\":\"a\",\"__proto__\":1}",
+    "text": "The result does not match the schema.\nExpected no excess property\n  at [\"__proto__\"]"
+   }
+  ]
+ },
+ {
+  "name": "titles",
+  "schema": {
+   "type": "object",
+   "title": "Verdict",
+   "description": "d",
+   "properties": {
+    "a": {
+     "type": "string",
+     "title": "Name"
+    }
+   },
+   "required": [
+    "a"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected object"
+   },
+   {
+    "json": "{\"a\":1}",
+    "text": "The result does not match the schema.\nExpected string\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "duplicate keys",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "a"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":1,\"a\":\"x\"}",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "long value",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "a"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+    "text": "The result does not match the schema.\nExpected number\n  at [\"a\"]"
+   },
+   {
+    "json": "{\"a\":{\"b\":[\"c\",null,true,1.5,\"q\\\"\\n\"]}}",
+    "text": "The result does not match the schema.\nExpected number\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "non-ascii",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "é": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "é"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"é\"]"
+   },
+   {
+    "json": "{\"é\":1}",
+    "text": "The result does not match the schema.\nExpected string\n  at [\"é\"]"
+   },
+   {
+    "json": "{\"é\":\"\\ud800\"}",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "many errors",
+  "schema": {
+   "type": "array",
+   "items": {
+    "type": "number"
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "[\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\"]",
+    "text": "The result does not match the schema.\nExpected number\n  at [0]\nExpected number\n  at [1]\nExpected number\n  at [2]\nExpected number\n  at [3]\nExpected number\n  at [4]\nExpected number\n  at [5]\nExpected number\n  at [6]\nExpected number\n  at [7]\nExpected number\n  at [8]\nExpected number\n  at [9]\nExpected number\n  at [10]\nExpected number\n  at [11]\nExpected number\n  at [12]\nExpected number\n  at [13]\nExpected number\n  at [14]\nExpected number\n  at [15]\nExpected number\n  at [16]\nExpected number\n  at [17]\nExpected number\n  at [18]\nExpected number\n  at [19]\nExpected number\n  at [20]\nExpected number\n  at [21]\nExpected number\n  at [22]\nExpected number\n  at [23]\nExpected number\n  at [24]\nExpected number\n  at [25]\nExpected number\n  at [26]\nExpected number\n  at [27]\nExpected number\n  at [28]\nExpected number\n  at [29]\nExpected number\n  at [30]\nExpected number\n  at [31]\nExpected number\n  at [32]\nExpected number\n  at [33]\nExpected number\n  at [34]\nExpected number\n  at [35]\nExpected number\n  at [36]\nExpected number\n  at [37]\nExpected number\n  at [38]\nExpected number\n  at [39]\nExpected number\n  at [40]\nExpected number\n  at [41]\nExpected number\n  at [42]\nExpected number\n  at [43]\nExpected number\n  at [44]\nExpected number\n  at [45]\nExpected number\n  at [46]\nExpected number\n  at [47]\nExpected number\n  at [48]\nExpected number\n  at [49]\nExpected number\n  at [50]\nExpected number\n  at [51]\nExpected number\n  at [52]\nExpected number\n  at [53]\nExpected number\n  at [54]\nExpected number\n  at [55]\nExpected number\n  at [56]\nExpected number\n  at [57]\nExpected number\n  at [58]\nExpected number\n  at [59]\nExpected number\n  at [60]\nExpected number\n  at [61]\nExpected number\n  at [62]\nExpected number\n  at [63]\nExpected number\n  at [64]\nExpected number\n  at [65]\nExpected number\n  at [66]\nExpected number\n  at [67]\nExpected number\n  at [68]\nExpected number\n  at [69]\nExpected number\n  at [70]\nExpected number\n  at [71]\nExpected number\n  at [72]\nExpected number\n  at [73]\nExpected number\n  at [74]\nExpected number\n  at [75]\nExpected number\n  at [76]\nExpected"
+   }
+  ]
+ },
+ {
+  "name": "deep closed",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "type": "object",
+     "properties": {
+      "b": {
+       "type": "string"
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":{\"c\":1},\"d\":2}",
+    "text": "The result does not match the schema.\nExpected no excess property\n  at [\"d\"]\nExpected no excess property\n  at [\"a\"][\"c\"]"
+   }
+  ]
+ },
+ {
+  "name": "union of array and object",
+  "schema": {
+   "anyOf": [
+    {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    {
+     "type": "object",
+     "properties": {
+      "a": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "a"
+     ]
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected array | object"
+   },
+   {
+    "json": "[1]",
+    "text": "The result does not match the schema.\nExpected string\n  at [0]"
+   },
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "union of a tag and an open object",
+  "schema": {
+   "anyOf": [
+    {
+     "type": "object",
+     "properties": {
+      "kind": {
+       "const": "a"
+      },
+      "v": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "kind",
+      "v"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "z": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "z"
+     ]
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"z\"]"
+   },
+   {
+    "json": "{\"kind\":\"a\"}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"v\"]\nMissing key\n  at [\"z\"]"
+   },
+   {
+    "json": "{\"kind\":\"b\"}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"z\"]"
+   },
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected { readonly \"kind\": \"a\", ... } | object"
+   }
+  ]
+ },
+ {
+  "name": "union with literals and a type",
+  "schema": {
+   "anyOf": [
+    {
+     "enum": [
+      "a",
+      "b"
+     ]
+    },
+    {
+     "type": "number"
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "\"c\"",
+    "text": "The result does not match the schema.\nExpected \"a\" | \"b\""
+   },
+   {
+    "json": "1",
+    "accepted": true
+   },
+   {
+    "json": "true",
+    "text": "The result does not match the schema.\nExpected \"a\" | \"b\" | number"
+   }
+  ]
+ },
+ {
+  "name": "union member checks",
+  "schema": {
+   "anyOf": [
+    {
+     "type": "string",
+     "minLength": 3
+    },
+    {
+     "type": "number"
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "\"a\"",
+    "text": "The result does not match the schema.\nExpected a string with at least 3 code points"
+   },
+   {
+    "json": "true",
+    "text": "The result does not match the schema.\nExpected string | number"
+   }
+  ]
+ },
+ {
+  "name": "union nested",
+  "schema": {
+   "anyOf": [
+    {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "number"
+      }
+     ]
+    },
+    {
+     "type": "boolean"
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "null",
+    "text": "The result does not match the schema.\nExpected string | number | boolean"
+   }
+  ]
+ },
+ {
+  "name": "union with refs",
+  "schema": {
+   "anyOf": [
+    {
+     "$ref": "#/$defs/A"
+    },
+    {
+     "$ref": "#/$defs/B"
+    }
+   ],
+   "$defs": {
+    "A": {
+     "type": "object",
+     "properties": {
+      "kind": {
+       "const": "a"
+      },
+      "v": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "kind",
+      "v"
+     ]
+    },
+    "B": {
+     "type": "object",
+     "properties": {
+      "kind": {
+       "const": "b"
+      },
+      "v": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "kind",
+      "v"
+     ]
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"kind\":\"c\"}",
+    "text": "The result does not match the schema.\nExpected { readonly \"kind\": \"a\", ... } | { readonly \"kind\": \"b\", ... }"
+   },
+   {
+    "json": "{\"kind\":\"a\"}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"v\"]"
+   },
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected { readonly \"kind\": \"a\", ... } | { readonly \"kind\": \"b\", ... }"
+   }
+  ]
+ },
+ {
+  "name": "union in a list",
+  "schema": {
+   "type": "array",
+   "items": {
+    "anyOf": [
+     {
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ]
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "[1,null,\"a\",{}]",
+    "text": "The result does not match the schema.\nExpected string | null\n  at [0]\nExpected string | null\n  at [3]"
+   }
+  ]
+ },
+ {
+  "name": "three tags",
+  "schema": {
+   "oneOf": [
+    {
+     "type": "object",
+     "properties": {
+      "kind": {
+       "const": "a"
+      },
+      "x": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "kind",
+      "x"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "kind": {
+       "const": "b"
+      },
+      "y": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "kind",
+      "y"
+     ]
+    },
+    {
+     "type": "null"
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"kind\":\"z\"}",
+    "text": "The result does not match the schema.\nExpected { readonly \"kind\": \"a\", ... } | { readonly \"kind\": \"b\", ... } | null"
+   },
+   {
+    "json": "null",
+    "accepted": true
+   },
+   {
+    "json": "3",
+    "text": "The result does not match the schema.\nExpected { readonly \"kind\": \"a\", ... } | { readonly \"kind\": \"b\", ... } | null"
+   }
+  ]
+ },
+ {
+  "name": "integer or string",
+  "schema": {
+   "type": [
+    "integer",
+    "string"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1.5",
+    "text": "The result does not match the schema.\nExpected an integer"
+   },
+   {
+    "json": "true",
+    "text": "The result does not match the schema.\nExpected number | string"
+   }
+  ]
+ },
+ {
+  "name": "number tag",
+  "schema": {
+   "anyOf": [
+    {
+     "type": "object",
+     "properties": {
+      "t": {
+       "const": 1
+      },
+      "x": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "t",
+      "x"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "t": {
+       "const": 2
+      }
+     },
+     "required": [
+      "t"
+     ]
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"t\":1}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"x\"]"
+   },
+   {
+    "json": "{\"t\":3}",
+    "text": "The result does not match the schema.\nExpected { readonly \"t\": 1, ... } | { readonly \"t\": 2, ... }"
+   },
+   {
+    "json": "{\"t\":\"1\"}",
+    "text": "The result does not match the schema.\nExpected { readonly \"t\": 1, ... } | { readonly \"t\": 2, ... }"
+   }
+  ]
+ },
+ {
+  "name": "enum tag",
+  "schema": {
+   "anyOf": [
+    {
+     "type": "object",
+     "properties": {
+      "t": {
+       "enum": [
+        "a",
+        "b"
+       ]
+      },
+      "x": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "t",
+      "x"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "t": {
+       "const": "c"
+      }
+     },
+     "required": [
+      "t"
+     ]
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"t\":\"a\"}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"x\"]"
+   },
+   {
+    "json": "{\"t\":\"z\"}",
+    "text": "The result does not match the schema.\nExpected \"a\" | \"b\"\n  at [\"t\"]\nMissing key\n  at [\"x\"]"
+   }
+  ]
+ },
+ {
+  "name": "union of closed objects",
+  "schema": {
+   "anyOf": [
+    {
+     "type": "object",
+     "properties": {
+      "a": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "a"
+     ],
+     "additionalProperties": false
+    },
+    {
+     "type": "object",
+     "properties": {
+      "b": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "b"
+     ],
+     "additionalProperties": false
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"c\":1}",
+    "text": "The result does not match the schema.\nExpected no excess property\n  at [\"c\"]\nMissing key\n  at [\"a\"]\nExpected no excess property\n  at [\"c\"]\nMissing key\n  at [\"b\"]"
+   },
+   {
+    "json": "{\"a\":\"x\",\"b\":\"y\"}",
+    "text": "The result does not match the schema.\nExpected no excess property\n  at [\"b\"]\nExpected no excess property\n  at [\"a\"]"
+   },
+   {
+    "json": "{\"a\":\"x\"}",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "union with a description",
+  "schema": {
+   "description": "d",
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "number"
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "true",
+    "text": "The result does not match the schema.\nExpected string | number"
+   }
+  ]
+ },
+ {
+  "name": "titled members",
+  "schema": {
+   "anyOf": [
+    {
+     "type": "object",
+     "properties": {
+      "a": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "a"
+     ],
+     "title": "One"
+    },
+    {
+     "type": "object",
+     "properties": {
+      "b": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "b"
+     ],
+     "title": "Two"
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected object"
+   },
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"a\"]\nMissing key\n  at [\"b\"]"
+   }
+  ]
+ },
+ {
+  "name": "description on a property",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "type": "string",
+     "description": "The a"
+    }
+   },
+   "required": [
+    "a"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":1}",
+    "text": "The result does not match the schema.\nExpected string\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "description on an enum",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "enum": [
+      "x",
+      "y"
+     ],
+     "description": "The a"
+    }
+   },
+   "required": [
+    "a"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":1}",
+    "text": "The result does not match the schema.\nExpected \"x\" | \"y\"\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "record and property",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "a"
+   ],
+   "additionalProperties": {
+    "type": "string"
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":1}",
+    "text": "The result does not match the schema.\nExpected string\n  at [\"a\"]\nExpected string\n  at [\"a\"]"
+   },
+   {
+    "json": "{\"b\":1}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"a\"]\nExpected string\n  at [\"b\"]"
+   },
+   {
+    "json": "{\"a\":1,\"b\":2}",
+    "text": "The result does not match the schema.\nExpected string\n  at [\"a\"]\nExpected string\n  at [\"a\"]\nExpected string\n  at [\"b\"]"
+   }
+  ]
+ },
+ {
+  "name": "ref inside a list",
+  "schema": {
+   "type": "array",
+   "items": {
+    "$ref": "#/$defs/A"
+   },
+   "$defs": {
+    "A": {
+     "type": "integer",
+     "minimum": 2
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "[\"a\",1,1.5]",
+    "text": "The result does not match the schema.\nExpected A\n  at [0]\nExpected a value greater than or equal to 2\n  at [1]\nExpected an integer\n  at [2]\nExpected a value greater than or equal to 2\n  at [2]"
+   }
+  ]
+ },
+ {
+  "name": "ref to a ref",
+  "schema": {
+   "$ref": "#/$defs/A",
+   "$defs": {
+    "A": {
+     "$ref": "#/$defs/B"
+    },
+    "B": {
+     "type": "string"
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected A"
+   }
+  ]
+ },
+ {
+  "name": "list unique and type",
+  "schema": {
+   "type": "array",
+   "items": {
+    "type": "number"
+   },
+   "uniqueItems": true,
+   "minItems": 3
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "[\"a\",\"a\"]",
+    "text": "The result does not match the schema.\nExpected number\n  at [0]\nExpected number\n  at [1]"
+   },
+   {
+    "json": "[1,1]",
+    "text": "The result does not match the schema.\nExpected a value with a length of at least 3\nExpected an array with unique items"
+   }
+  ]
+ },
+ {
+  "name": "object count and type",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "a"
+   ],
+   "minProperties": 2
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":\"x\"}",
+    "text": "The result does not match the schema.\nExpected number\n  at [\"a\"]"
+   },
+   {
+    "json": "{\"a\":1}",
+    "text": "The result does not match the schema.\nExpected a value with at least 2 entries"
+   }
+  ]
+ },
+ {
+  "name": "choices beside anyOf",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "x": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [],
+   "anyOf": [
+    {
+     "required": [
+      "a"
+     ]
+    },
+    {
+     "required": [
+      "b"
+     ]
+    }
+   ]
+  },
+  "usable": false
+ },
+ {
+  "name": "same object twice",
+  "schema": {
+   "anyOf": [
+    {
+     "type": "object",
+     "properties": {
+      "a": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "a"
+     ]
+    },
+    {
+     "type": "object",
+     "properties": {
+      "a": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "a"
+     ]
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":true}",
+    "text": "The result does not match the schema.\nExpected string\n  at [\"a\"]\nExpected number\n  at [\"a\"]"
+   },
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"a\"]\nMissing key\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "count wording",
+  "schema": {
+   "type": "object",
+   "minProperties": 2,
+   "maxProperties": 1
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nExpected a value with at least 2 entries"
+   },
+   {
+    "json": "{\"a\":1,\"b\":2}",
+    "text": "The result does not match the schema.\nExpected a value with at most 1 entry"
+   }
+  ]
+ },
+ {
+  "name": "big numbers",
+  "schema": {
+   "type": "number",
+   "minimum": 1e+21,
+   "maximum": 1e+22
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected a value greater than or equal to 1e+21"
+   },
+   {
+    "json": "1e23",
+    "text": "The result does not match the schema.\nExpected a value less than or equal to 1e+22"
+   }
+  ]
+ },
+ {
+  "name": "small numbers",
+  "schema": {
+   "type": "number",
+   "minimum": 1e-7
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "0",
+    "text": "The result does not match the schema.\nExpected a value greater than or equal to 1e-7"
+   }
+  ]
+ },
+ {
+  "name": "allOf with closed",
+  "schema": {
+   "allOf": [
+    {
+     "type": "object",
+     "properties": {
+      "a": {
+       "type": "string"
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    },
+    {
+     "type": "object",
+     "properties": {
+      "b": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "b"
+     ]
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"b\":\"x\"}",
+    "text": "The result does not match the schema.\nExpected never"
+   },
+   {
+    "json": "{\"a\":\"x\"}",
+    "text": "The result does not match the schema.\nExpected never"
+   }
+  ]
+ },
+ {
+  "name": "allOf with optional closed",
+  "schema": {
+   "allOf": [
+    {
+     "type": "object",
+     "properties": {
+      "a": {
+       "type": "string"
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    },
+    {
+     "type": "object",
+     "properties": {
+      "b": {
+       "type": "string"
+      }
+     },
+     "required": []
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"b\":\"x\"}",
+    "text": "The result does not match the schema.\nExpected never\n  at [\"b\"]"
+   },
+   {
+    "json": "{\"a\":\"x\"}",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "defs in a property",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "$defs": {
+      "A": {
+       "type": "string"
+      }
+     },
+     "$ref": "#/$defs/A"
+    }
+   },
+   "required": []
+  },
+  "usable": false
+ },
+ {
+  "name": "title in a ref",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "$ref": "#/$defs/A"
+    }
+   },
+   "required": [
+    "a"
+   ],
+   "$defs": {
+    "A": {
+     "type": "object",
+     "properties": {
+      "b": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "b"
+     ],
+     "title": "Named"
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":1}",
+    "text": "The result does not match the schema.\nExpected A\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "integer rest",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "type": "integer"
+    }
+   },
+   "required": [],
+   "additionalProperties": {
+    "type": "integer"
+   }
+  },
+  "usable": false
+ },
+ {
+  "name": "union rest",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "type": "string"
+    }
+   },
+   "required": [],
+   "additionalProperties": {
+    "type": [
+     "string",
+     "null"
+    ]
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"b\":null}",
+    "accepted": true
+   },
+   {
+    "json": "{\"b\":1}",
+    "text": "The result does not match the schema.\nExpected string | null\n  at [\"b\"]"
+   }
+  ]
+ },
+ {
+  "name": "object rest",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "type": "object",
+     "properties": {},
+     "required": []
+    }
+   },
+   "required": [],
+   "additionalProperties": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   }
+  },
+  "usable": false
+ },
+ {
+  "name": "ref rest",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "$ref": "#/$defs/A"
+    }
+   },
+   "required": [],
+   "additionalProperties": {
+    "$ref": "#/$defs/A"
+   },
+   "$defs": {
+    "A": {
+     "type": "object",
+     "properties": {},
+     "required": []
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"b\":1}",
+    "text": "The result does not match the schema.\nExpected A\n  at [\"b\"]"
+   }
+  ]
+ },
+ {
+  "name": "described rest",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "type": "string"
+    }
+   },
+   "required": [],
+   "additionalProperties": {
+    "type": "string",
+    "description": "d"
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"b\":1}",
+    "text": "The result does not match the schema.\nExpected string\n  at [\"b\"]"
+   }
+  ]
+ },
+ {
+  "name": "recursive through anyOf",
+  "schema": {
+   "$ref": "#/$defs/T",
+   "$defs": {
+    "T": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/T"
+       }
+      }
+     ]
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "[\"a\",[\"b\"]]",
+    "accepted": true
+   },
+   {
+    "json": "[\"a\",[1]]",
+    "text": "The result does not match the schema.\nExpected T\n  at [1][0]"
+   },
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected T"
+   }
+  ]
+ },
+ {
+  "name": "alias through anyOf",
+  "schema": {
+   "$ref": "#/$defs/T",
+   "$defs": {
+    "T": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "$ref": "#/$defs/T"
+      }
+     ]
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "throws": "RangeError: Maximum call stack size exceeded"
+   }
+  ]
+ },
+ {
+  "name": "numeric keys",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "2": {
+     "type": "string"
+    },
+    "10": {
+     "type": "string"
+    },
+    "b": {
+     "type": "string"
+    },
+    "a": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "b",
+    "10",
+    "2"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"2\"]\nMissing key\n  at [\"10\"]\nMissing key\n  at [\"b\"]"
+   }
+  ]
+ },
+ {
+  "name": "ref of an escaped name",
+  "schema": {
+   "$ref": "#/$defs/a~1b%20c",
+   "$defs": {
+    "a/b c": {
+     "type": "string"
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected a/b c"
+   },
+   {
+    "json": "\"x\"",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "array of anything",
+  "schema": {
+   "type": "array"
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected array"
+   }
+  ]
+ },
+ {
+  "name": "nested array path",
+  "schema": {
+   "type": "array",
+   "items": {
+    "type": "array",
+    "items": {
+     "type": "number"
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "[[1,\"a\"]]",
+    "text": "The result does not match the schema.\nExpected number\n  at [0][1]"
+   }
+  ]
+ },
+ {
+  "name": "quoted literal",
+  "schema": {
+   "enum": [
+    "a\"b",
+    "é\n"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected \"a\\\"b\" | \"é\\n\""
+   }
+  ]
+ },
+ {
+  "name": "boolean schema property",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": true
+   },
+   "required": [
+    "a"
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":1}",
+    "accepted": true
+   },
+   {
+    "json": "{}",
+    "text": "The result does not match the schema.\nMissing key\n  at [\"a\"]"
+   }
+  ]
+ },
+ {
+  "name": "one code point",
+  "schema": {
+   "type": "string",
+   "maxLength": 1
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "\"ab\"",
+    "text": "The result does not match the schema.\nExpected a string with at most 1 code points"
+   }
+  ]
+ },
+ {
+  "name": "zero length",
+  "schema": {
+   "type": "string",
+   "maxLength": 0,
+   "minLength": 0
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "\"ab\"",
+    "text": "The result does not match the schema.\nExpected a string with at most 0 code points"
+   }
+  ]
+ },
+ {
+  "name": "tuple errors and excess",
+  "schema": {
+   "type": "array",
+   "prefixItems": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "number"
+    }
+   ],
+   "items": false
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "[1,\"a\",3,4]",
+    "text": "The result does not match the schema.\nExpected string\n  at [0]\nExpected number\n  at [1]\nExpected no excess property\n  at [2]\nExpected no excess property\n  at [3]"
+   }
+  ]
+ },
+ {
+  "name": "tuple bounds",
+  "schema": {
+   "type": "array",
+   "prefixItems": [
+    {
+     "type": "string"
+    }
+   ],
+   "minItems": 3
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "[\"a\"]",
+    "text": "The result does not match the schema.\nExpected a value with a length of at least 3"
+   },
+   {
+    "json": "[1]",
+    "text": "The result does not match the schema.\nExpected string\n  at [0]"
+   }
+  ]
+ },
+ {
+  "name": "optional tag",
+  "schema": {
+   "anyOf": [
+    {
+     "type": "object",
+     "properties": {
+      "k": {
+       "const": "a"
+      }
+     },
+     "required": []
+    },
+    {
+     "type": "object",
+     "properties": {
+      "k": {
+       "const": "b"
+      }
+     },
+     "required": [
+      "k"
+     ]
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected { readonly \"k\"?: \"a\", ... } | { readonly \"k\": \"b\", ... }"
+   },
+   {
+    "json": "{\"k\":\"b\"}",
+    "accepted": true
+   },
+   {
+    "json": "{\"k\":\"c\"}",
+    "text": "The result does not match the schema.\nExpected \"a\"\n  at [\"k\"]"
+   }
+  ]
+ },
+ {
+  "name": "ref member",
+  "schema": {
+   "anyOf": [
+    {
+     "$ref": "#/$defs/A"
+    },
+    {
+     "type": "string"
+    }
+   ],
+   "$defs": {
+    "A": {
+     "type": "object",
+     "properties": {},
+     "required": []
+    }
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected A | string"
+   }
+  ]
+ },
+ {
+  "name": "const beside a type",
+  "schema": {
+   "anyOf": [
+    {
+     "const": "a"
+    },
+    {
+     "type": "number"
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "\"c\"",
+    "text": "The result does not match the schema.\nExpected \"a\" | number"
+   }
+  ]
+ },
+ {
+  "name": "any member",
+  "schema": {
+   "anyOf": [
+    {},
+    {
+     "type": "string"
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "never member",
+  "schema": {
+   "anyOf": [
+    false,
+    {
+     "type": "string"
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected never | string"
+   }
+  ]
+ },
+ {
+  "name": "multiples",
+  "schema": {
+   "type": "number",
+   "multipleOf": 0.01
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "0.07",
+    "accepted": true
+   },
+   {
+    "json": "1.13",
+    "accepted": true
+   },
+   {
+    "json": "4.35",
+    "accepted": true
+   },
+   {
+    "json": "1e-7",
+    "text": "The result does not match the schema.\nExpected a value that is a multiple of 0.01"
+   },
+   {
+    "json": "1e10",
+    "accepted": true
+   },
+   {
+    "json": "0.015",
+    "text": "The result does not match the schema.\nExpected a value that is a multiple of 0.01"
+   }
+  ]
+ },
+ {
+  "name": "numeric input keys",
+  "schema": {
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": {
+    "type": "number"
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"b\":\"x\",\"10\":\"x\",\"2\":\"x\"}",
+    "text": "The result does not match the schema.\nExpected number\n  at [\"2\"]\nExpected number\n  at [\"10\"]\nExpected number\n  at [\"b\"]"
+   }
+  ]
+ },
+ {
+  "name": "numeric excess keys",
+  "schema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "type": "string"
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"b\":\"x\",\"10\":\"x\",\"2\":\"x\"}",
+    "text": "The result does not match the schema.\nExpected no excess property\n  at [\"2\"]\nExpected no excess property\n  at [\"10\"]\nExpected no excess property\n  at [\"b\"]"
+   }
+  ]
+ },
+ {
+  "name": "number literals",
+  "schema": {
+   "enum": [
+    1.5,
+    1e+21,
+    1e-7,
+    100,
+    -0.5
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "0",
+    "text": "The result does not match the schema.\nExpected 1.5 | 1e+21 | 1e-7 | 100 | -0.5"
+   }
+  ]
+ },
+ {
+  "name": "property names integer",
+  "schema": {
+   "type": "object",
+   "propertyNames": {
+    "type": "number"
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"a\":1}",
+    "text": "The result does not match the schema.\nExpected never\n  at [\"a\"]"
+   },
+   {
+    "json": "{}",
+    "accepted": true
+   }
+  ]
+ },
+ {
+  "name": "names and counts",
+  "schema": {
+   "type": "object",
+   "maxProperties": 1,
+   "propertyNames": {
+    "maxLength": 1
+   }
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "{\"aa\":1,\"b\":1}",
+    "text": "The result does not match the schema.\nExpected a value with at most 1 entry\nExpected a string with at most 1 code points\n  at [\"aa\"]"
+   }
+  ]
+ },
+ {
+  "name": "tags in tuples",
+  "schema": {
+   "anyOf": [
+    {
+     "type": "array",
+     "prefixItems": [
+      {
+       "const": "a"
+      },
+      {
+       "type": "number"
+      }
+     ],
+     "minItems": 2
+    },
+    {
+     "type": "array",
+     "prefixItems": [
+      {
+       "const": "b"
+      },
+      {
+       "type": "string"
+      }
+     ],
+     "minItems": 2
+    }
+   ]
+  },
+  "usable": true,
+  "results": [
+   {
+    "json": "[\"a\",\"x\"]",
+    "text": "The result does not match the schema.\nExpected number\n  at [1]"
+   },
+   {
+    "json": "[\"c\",1]",
+    "text": "The result does not match the schema.\nExpected readonly [ \"a\", ... ] | readonly [ \"b\", ... ]"
+   },
+   {
+    "json": "1",
+    "text": "The result does not match the schema.\nExpected readonly [ \"a\", ... ] | readonly [ \"b\", ... ]"
+   }
+  ]
+ }
+]

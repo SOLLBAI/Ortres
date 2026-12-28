@@ -284,13 +284,6 @@ fn decode_previous_worktrees_directories(value: &Value) -> Option<Value> {
     Some(Value::Array(out))
 }
 
-fn decode_speech_project_custom_words(value: &Value) -> Option<Value> {
-    match value {
-        Value::Array(items) if items.is_empty() => Some(Value::Array(Vec::new())),
-        _ => None,
-    }
-}
-
 fn decode_project_bool_record(value: &Value) -> Option<Value> {
     let map = record(
         value,
@@ -637,7 +630,7 @@ pub fn decode_nested_fields(file: &Map<String, Value>) -> Option<Vec<(&'static s
         value_or_default(
             file.get("speechProjectCustomWords"),
             Value::Array(Vec::new()),
-            decode_speech_project_custom_words,
+            crate::server_settings_codec::decode_custom_words,
         )?,
     ));
     out.push((
@@ -902,7 +895,6 @@ mod tests {
         let cases = [
             json!({"projectAutoPullOverrides":{"a":true," a":false}}),
             json!({"usageModelAliases":{"b":"x","10":"y","2":"z"}}),
-            json!({"speechProjectCustomWords":[{"term":"Ortres","aliases":["or tres"]}]}),
         ];
         for file in cases {
             let label = file.to_string();

@@ -180,6 +180,12 @@ fn custom_words() -> Schema {
     })
 }
 
+/// `SpeechCustomWords`, whose decoded form is also its encoded one.
+pub fn decode_custom_words(encoded: &Value) -> Option<Value> {
+    static CUSTOM_WORDS: LazyLock<Schema> = LazyLock::new(custom_words);
+    CUSTOM_WORDS.decode(encoded)
+}
+
 fn retention_days(minimum: i64) -> Schema {
     nullable(Schema::Int(minimum, 3650))
 }

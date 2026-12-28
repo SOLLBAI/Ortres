@@ -65,6 +65,12 @@ pub trait ProviderAuthController: Send + Sync {
         None
     }
 
+    /// Stops the sessions this credential signs in, for a provider whose sessions this process does
+    /// not run. `None` when the service finds and stops them.
+    fn stop_sessions(&self) -> Option<SetupFuture<()>> {
+        None
+    }
+
     /// `None` when the provider cannot remove saved sign-in methods.
     fn remove_method(&self, _method_id: String) -> SetupFuture<Option<ProviderAuthState>> {
         std::future::ready(Ok(None)).boxed()
@@ -399,8 +405,11 @@ pub(crate) async fn holding<T: Send + 'static>(
 #[derive(Clone)]
 pub struct ProviderAuthService {
     registry: Arc<dyn ProviderAuthInstances>,
-    projections: Arc<dyn ProviderAuthProjections>,
-    provider_sessions: Arc<dyn ProviderAuthSessions>,
+    /// `None` when another process runs the sessions of every provider here.
+    sessions: Option<(
+        Arc<dyn ProviderAuthProjections>,
+        Arc<dyn ProviderAuthSessions>,
+    )>,
     credential_changes: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -412,8 +421,18 @@ pub fn make_provider_auth_service(
 ) -> ProviderAuthService {
     ProviderAuthService {
         registry,
-        projections,
-        provider_sessions,
+        sessions: Some((projections, provider_sessions)),
+        credential_changes: Arc::default(),
+    }
+}
+
+/// `makeProviderAuthService` for controllers that all have `stop_sessions`.
+pub fn make_remote_sessions_auth_service(
+    registry: Arc<dyn ProviderAuthInstances>,
+) -> ProviderAuthService {
+    ProviderAuthService {
+        registry,
+        sessions: None,
         credential_changes: Arc::default(),
     }
 }
@@ -440,12 +459,19 @@ impl ProviderAuthService {
     fn stop_sessions(
         &self,
         instance_id: &str,
-        binding: Option<CredentialBinding>,
+        auth: &Arc<dyn ProviderAuthController>,
     ) -> SetupFuture<()> {
+        if let Some(stop) = auth.stop_sessions() {
+            return stop;
+        }
+        let binding = auth.credential_binding();
         let service = self.clone();
         let instance_id = instance_id.to_owned();
         async move {
             let failure = |detail: &str| setup_error(&instance_id, "stopSessions", detail);
+            let stop_failure =
+                || failure("Could not stop all sessions for this provider. Try again.");
+            let (projections, provider_sessions) = service.sessions.ok_or_else(stop_failure)?;
             let mut affected_ids = HashSet::from([instance_id.clone()]);
             if let Some(binding) = &binding {
                 affected_ids.extend(
@@ -457,19 +483,15 @@ impl ProviderAuthService {
                         .map(|instance| instance.instance_id),
                 );
             }
-            let thread_ids = service
-                .projections
+            let thread_ids = projections
                 .get_recovery_thread_ids(RecoveryKind::Runtime)
                 .await
                 .ok_or_else(|| {
                     failure("Could not read the provider's active sessions. Try again.")
                 })?;
-            let stop_failure =
-                || failure("Could not stop all sessions for this provider. Try again.");
             let mut released: HashSet<String> = HashSet::new();
             for thread_id in thread_ids {
-                let sessions = service
-                    .projections
+                let sessions = projections
                     .get_thread_records(&thread_id)
                     .await
                     .ok_or_else(stop_failure)?;
@@ -500,8 +522,7 @@ impl ProviderAuthService {
                             continue;
                         }
                     }
-                    service
-                        .provider_sessions
+                    provider_sessions
                         .release(ReleaseProviderSessionInput {
                             provider_session_id: id.clone(),
                             reason: ProviderSessionReleaseReason::ManualShutdown,
@@ -588,7 +609,7 @@ impl ProviderAuthService {
         let auth = self.get_controller(instance_id, "import")?;
         self.check_shared_binding(instance_id, "start", &auth)
             .await?;
-        let stop_sessions = self.stop_sessions(instance_id, auth.credential_binding());
+        let stop_sessions = self.stop_sessions(instance_id, &auth);
         let Some(imported) = auth.import_profile(profile, stop_sessions, permit) else {
             return Err(setup_error(
                 instance_id,
@@ -610,7 +631,7 @@ impl ProviderAuthService {
         self.check_shared_binding(&input.instance_id, "start", &auth)
             .await?;
         let options = ProviderAuthStartOptions {
-            stop_sessions: Some(self.stop_sessions(&input.instance_id, auth.credential_binding())),
+            stop_sessions: Some(self.stop_sessions(&input.instance_id, &auth)),
             method_id: input.method_id,
             return_url: input.return_url,
             callback_mode: input.callback_mode,
@@ -682,7 +703,7 @@ impl ProviderAuthService {
         let auth = self.get_controller(instance_id, "logout")?;
         self.check_shared_binding(instance_id, "logout", &auth)
             .await?;
-        let stop_sessions = self.stop_sessions(instance_id, auth.credential_binding());
+        let stop_sessions = self.stop_sessions(instance_id, &auth);
         holding(permit, auth.logout(stop_sessions)).await
     }
 
@@ -740,7 +761,7 @@ impl ProviderAuthService {
         }
         self.check_shared_binding(&input.instance_id, "logout", &auth)
             .await?;
-        let stop_sessions = self.stop_sessions(&input.instance_id, auth.credential_binding());
+        let stop_sessions = self.stop_sessions(&input.instance_id, &auth);
         holding(permit, auth.logout(stop_sessions)).await?;
         Ok(true)
     }

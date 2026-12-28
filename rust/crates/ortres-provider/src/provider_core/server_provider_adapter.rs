@@ -578,6 +578,8 @@ pub trait ProviderAdapterV2SessionRuntime: Send + Sync {
         None
     }
 
+    /// `None` when unsupported. The session manager also calls this only to learn that, and drops
+    /// the future: nothing may happen before it is awaited.
     fn unload_thread(
         &self,
         _input: ProviderAdapterV2UnloadThreadInput,

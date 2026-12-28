@@ -7,6 +7,7 @@
 
 //! `CheckpointRollbackService.taskFolder.test.ts` on real Git, over the services of this server.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::pin::pin;
 use std::sync::Mutex;
@@ -14,6 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures::poll;
 use futures::stream::BoxStream;
+use ortres_forge::git_checkpoints::CaptureHeadInput;
 use ortres_orchestration::checkpoint_rollback_service::service::{
     CheckpointRollbackServiceV2, RollbackCause, RollbackCheckpoints, RollbackServices, layer,
     recreate_checkout, rollback_failure_client_message,
@@ -53,7 +55,7 @@ use tokio::sync::{Notify, Semaphore};
 
 use super::*;
 use crate::checkpoint_service::{
-    CheckpointFolder, CheckpointService, CheckpointServiceDeps, CheckpointStore,
+    CheckpointFolder, CheckpointRange, CheckpointService, CheckpointServiceDeps, CheckpointStore,
 };
 use crate::checkpoint_turn_range::checkpoint_ref_for_scope_ordinal;
 use crate::project::project_service::test_fixture::{
@@ -106,6 +108,39 @@ struct HeldStore {
 }
 
 impl CheckpointStore for HeldStore {
+    fn is_git_repository<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<bool, Value>> {
+        panic!("a rollback captures no turn")
+    }
+
+    fn resolve_clean_head<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, Value>> {
+        panic!("a rollback captures no turn")
+    }
+
+    fn capture_head_checkpoint<'a>(
+        &'a self,
+        _: &'a CaptureHeadInput,
+    ) -> BoxFuture<'a, Result<(), Value>> {
+        panic!("a rollback captures no turn")
+    }
+
+    fn numstat<'a>(
+        &'a self,
+        _: &'a CheckpointRange,
+        _: &'a [String],
+    ) -> BoxFuture<'a, Result<String, Value>> {
+        panic!("a rollback captures no turn")
+    }
+
+    fn list_authored_paths<'a>(
+        &'a self,
+        _: &'a CheckpointRange,
+    ) -> BoxFuture<'a, Result<Option<HashSet<String>>, Value>> {
+        panic!("a rollback captures no turn")
+    }
+
     fn has_checkpoint_ref<'a>(
         &'a self,
         cwd: &'a str,
@@ -117,8 +152,9 @@ impl CheckpointStore for HeldStore {
     fn capture_checkpoint<'a>(
         &'a self,
         folder: &'a CheckpointFolder,
+        previous_ref: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), Value>> {
-        self.store.capture_checkpoint(folder)
+        self.store.capture_checkpoint(folder, previous_ref)
     }
 
     fn restore_checkpoint<'a>(
@@ -333,7 +369,6 @@ struct World {
     root_scope: Value,
     /// The scopes of the project folder and the repositories, by name.
     scopes: Vec<(String, Value)>,
-    forgotten: Arc<Mutex<Vec<String>>>,
     /// Removed with the world.
     _folder: tempfile::TempDir,
 }
@@ -577,7 +612,6 @@ impl World {
             putting_back: Notify::new(),
             put_back: Semaphore::new(1),
         });
-        let forgotten: Arc<Mutex<Vec<String>>> = Arc::default();
         let checkpoints = CheckpointService::new(CheckpointServiceDeps {
             store: Arc::clone(&store) as Arc<dyn CheckpointStore>,
             workspace_folders: WorkspaceFolders::new(WorkspaceFoldersDeps {
@@ -598,10 +632,7 @@ impl World {
                     })
                 },
             }),
-            forget_repository_state: {
-                let forgotten = Arc::clone(&forgotten);
-                Arc::new(move |scope_id| forgotten.lock().unwrap().push(scope_id.to_owned()))
-            },
+            now: Arc::new(|| 0),
         });
         let event_ids = AtomicUsize::new(0);
         let rollbacks = layer(RollbackServices {
@@ -661,7 +692,6 @@ impl World {
             task_folder,
             root_scope,
             scopes,
-            forgotten,
             _folder: folder,
         };
         for name in ["shop", "api", "web"] {
@@ -698,11 +728,14 @@ impl World {
             _ => Vec::new(),
         };
         self.store
-            .capture_checkpoint(&CheckpointFolder {
-                cwd: self.cwd(name).to_owned(),
-                checkpoint_ref: checkpoint_ref.clone(),
-                exclude_paths,
-            })
+            .capture_checkpoint(
+                &CheckpointFolder {
+                    cwd: self.cwd(name).to_owned(),
+                    checkpoint_ref: checkpoint_ref.clone(),
+                    exclude_paths,
+                },
+                None,
+            )
             .await
             .unwrap();
         let run = (ordinal > 0).then(|| format!("run-{ordinal}"));
@@ -829,8 +862,6 @@ async fn rewinds_the_project_folder_and_every_repository_a_discarded_turn_change
         // The first snapshots stay, and those of the discarded turns are gone.
         let refs = git(world.cwd(name), &["for-each-ref", "refs/t3"]);
         assert_eq!(refs.lines().count(), 2, "{name}: {refs}");
-        let id = world.scope(name)["id"].as_str().unwrap().to_owned();
-        assert!(world.forgotten.lock().unwrap().contains(&id), "{name}");
     }
 }
 

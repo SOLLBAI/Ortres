@@ -71,6 +71,7 @@ import {
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistryAuth from "./auth.ts";
+import { AcpRegistryAuthHost } from "./AcpRegistryAuthHost.ts";
 import * as AcpRegistrySessionHost from "./AcpRegistrySessionHost.ts";
 import { resolveSelfInvocation } from "@ortres/shared/nodeRuntime";
 import * as AcpRegistryAuthenticationState from "./authenticationState.ts";
@@ -1142,9 +1143,13 @@ export const AcpRegistryDriver: ProviderDriver<
     ).pipe(Effect.andThen(clearLearnedModels));
     const sessionHost = yield* Effect.serviceOption(AcpRegistrySessionHost.AcpRegistrySessionHost);
     // ortresd cannot reach an inference server, so such an instance signs in here.
+    const authHost =
+      input.inferenceServerId === undefined
+        ? Option.getOrUndefined(yield* Effect.serviceOption(AcpRegistryAuthHost))
+        : undefined;
     const signInHost = Option.getOrUndefined(sessionHost)?.signIn;
     const signInElsewhere =
-      signInHost === undefined || input.inferenceServerId !== undefined
+      authHost !== undefined || signInHost === undefined || input.inferenceServerId !== undefined
         ? undefined
         : yield* signInHost({
             instanceId,
@@ -1152,12 +1157,11 @@ export const AcpRegistryDriver: ProviderDriver<
             environment: processEnvironment,
             selfInvocation: yield* resolveSelfInvocation(),
           });
-    const controller = yield* AcpRegistryAuth.makeAcpRegistryAuth({
+    const authOptions: AcpRegistryAuth.AcpRegistryAuthOptions = {
       instanceId,
       settings: effectiveConfig,
       cwd: host.paths.cwd,
       environment: processEnvironment,
-      ...(signInElsewhere === undefined ? {} : { signInElsewhere }),
       onChanged: (authenticated) =>
         confirmedAuthentication
           .set(authenticated)
@@ -1167,7 +1171,12 @@ export const AcpRegistryDriver: ProviderDriver<
             Effect.andThen(snapshot.refresh),
             Effect.asVoid,
           ),
-    }).pipe(
+    };
+    const inProcess = AcpRegistryAuth.makeAcpRegistryAuth({
+      ...authOptions,
+      ...(signInElsewhere === undefined ? {} : { signInElsewhere }),
+    });
+    const controller = yield* (authHost?.make(authOptions, inProcess) ?? inProcess).pipe(
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(SecureRandom.SecureRandom, random),
