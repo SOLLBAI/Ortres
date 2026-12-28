@@ -3,7 +3,11 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { PullRequestInvalidateInput, PullRequestRef, ThreadPullRequestKey } from "@ortres/contracts";
+import {
+  PullRequestInvalidateInput,
+  PullRequestRef,
+  ThreadPullRequestKey,
+} from "@ortres/contracts";
 
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
@@ -63,9 +67,6 @@ export const makeHandlers = Effect.gen(function* () {
         Effect.orDie,
       ),
     pullRequestStateChanged: (payload: unknown) =>
-      decodeKey(payload).pipe(
-        Effect.flatMap(pullRequests.noteExternalStateChange),
-        Effect.orDie,
-      ),
+      decodeKey(payload).pipe(Effect.flatMap(pullRequests.noteExternalStateChange), Effect.orDie),
   };
 });

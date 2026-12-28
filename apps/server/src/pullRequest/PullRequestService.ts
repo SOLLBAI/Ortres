@@ -4367,7 +4367,11 @@ export const make = Effect.gen(function* () {
   return PullRequestService.of({
     readEpochs,
     noteExternalWrite,
-    noteExternalStateChange: (key) => PubSub.publish(stateChanges, key).pipe(Effect.asVoid),
+    noteExternalStateChange: Effect.fn("PullRequestService.noteExternalStateChange")(
+      function* (key) {
+        yield* PubSub.publish(stateChanges, key);
+      },
+    ),
     withSharedProjectReads,
     routing,
     routingIdentity,

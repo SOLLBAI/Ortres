@@ -42,7 +42,8 @@ const setup = Effect.gen(function* () {
         Layer.mock(PullRequestService.PullRequestService)({
           subscribeRefreshes: raised(revisions),
           subscribeLinkedThreadRefreshes: raised(linkedRevisions),
-          invalidate: (input, options) => Effect.sync(() => void invalidated.push([input, options])),
+          invalidate: (input, options) =>
+            Effect.sync(() => void invalidated.push([input, options])),
           noteExternalStateChange: (key) => Effect.sync(() => void changed.push(key)),
         }),
       ),

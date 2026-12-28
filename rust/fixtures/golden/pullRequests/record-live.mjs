@@ -88,10 +88,7 @@ else if (a === "config" && b === "get" && c === "http_unix_socket") console.log(
 else process.exit(1);
 `,
 );
-NodeFS.writeFileSync(
-  NodePath.join(bins, "gh.cmd"),
-  `@"${process.execPath}" "%~dp0gh.mjs" %*\r\n`,
-);
+NodeFS.writeFileSync(NodePath.join(bins, "gh.cmd"), `@"${process.execPath}" "%~dp0gh.mjs" %*\r\n`);
 const guard = NodePath.join(root, "only-this-machine.mjs");
 NodeFS.writeFileSync(
   guard,
@@ -118,9 +115,7 @@ NodeModule.syncBuiltinESMExports();
 `,
 );
 const kept = ["SystemRoot", "SystemDrive", "ComSpec", "PATHEXT", "windir", "TEMP", "TMP"];
-const git = NodeChildProcess.execFileSync(process.platform === "win32" ? "where" : "which", [
-  "git",
-])
+const git = NodeChildProcess.execFileSync(process.platform === "win32" ? "where" : "which", ["git"])
   .toString()
   .split(/\r?\n/)[0];
 const env = {
