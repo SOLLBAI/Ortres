@@ -27,7 +27,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
-import type { ProviderOption } from "./agentForm";
+import { isModelMissing, type ProviderOption } from "./agentForm";
 import { AccessLevelPicker } from "./AccessLevelPicker";
 import { AvatarPicker } from "./AvatarPicker";
 import { ModelPicker } from "./ModelPicker";
@@ -267,7 +267,7 @@ function MemberConfigDialogContent({
               </div>
             </div>
 
-            <label className="grid gap-1">
+            <label className="grid content-start gap-1">
               <span className={LABEL_CLASS}>
                 <T>Name</T>
               </span>
@@ -309,8 +309,11 @@ function MemberConfigDialogContent({
                 title={gt("Model and access")}
                 hint={gt("Which AI it uses and what it may do.")}
                 status={
-                  provider === undefined ||
-                  !provider.models.some((model) => model.slug === values.model)
+                  isModelMissing(
+                    providerOptions,
+                    values.providerInstanceId ?? "",
+                    values.model ?? "",
+                  )
                     ? { label: gt("Needs attention"), invalid: true }
                     : values.followsTeamAccess === false
                       ? { label: gt("Changed") }

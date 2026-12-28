@@ -28,7 +28,7 @@ import {
 import { ModelPicker } from "./ModelPicker";
 import { MultiSelectPicker, type MultiSelectOption } from "./MultiSelectPicker";
 import type { InspectorTab } from "./useAgentsWorkspace";
-import { providerSwitchPatch, type ProviderOption } from "./agentForm";
+import { isModelMissing, providerSwitchPatch, type ProviderOption } from "./agentForm";
 import { DEFAULT_DELEGATION_DEPTH, roleTemplates } from "./workspaceData";
 
 export interface AgentInspectorBodyProps {
@@ -308,7 +308,7 @@ export function AgentInspectorBody(props: AgentInspectorBodyProps) {
             title={gt("Model and access")}
             hint={gt("Which AI it uses and what it may do.")}
             status={
-              provider === undefined || !provider.models.some((model) => model.slug === agent.model)
+              isModelMissing(props.providerOptions, agent.providerInstanceId, agent.model)
                 ? { label: gt("Needs attention"), invalid: true }
                 : agent.effort || (props.group != null && agent.followsTeamAccess !== true)
                   ? { label: gt("Changed") }

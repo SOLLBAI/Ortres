@@ -6,6 +6,7 @@ import { cn } from "~/lib/utils";
 import { AppRouteModalClose } from "../AppRouteModal";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Toggle } from "../ui/toggle";
 import { Textarea } from "../ui/textarea";
 import type { MarketplaceItem } from "@ortres/contracts";
 import type { ProviderOption } from "./agentForm";
@@ -269,18 +270,17 @@ export function CreateTeamForm({
                 {[null, ...TEAM_TEMPLATES].map((entry) => {
                   const selected = (entry?.id ?? null) === (template?.id ?? null);
                   return (
-                    <Button
+                    <Toggle
                       key={entry?.id ?? "empty"}
-                      type="button"
                       size="sm"
-                      variant={selected ? "secondary" : "outline"}
-                      aria-pressed={selected}
-                      onClick={() => {
+                      variant="outline"
+                      pressed={selected}
+                      onPressedChange={() => {
                         if (!selected) applyTemplate(entry);
                       }}
                     >
                       {entry === null ? gt("Empty team") : messages(entry.name)}
-                    </Button>
+                    </Toggle>
                   );
                 })}
               </div>
