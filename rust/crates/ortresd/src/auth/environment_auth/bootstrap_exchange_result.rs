@@ -39,7 +39,7 @@ const AUTHORIZATION_PREFIX: &str = "Bearer ";
 const DPOP_AUTHORIZATION_PREFIX: &str = "DPoP ";
 
 /// Sessions that can manage access first, then connected ones, then the newest.
-pub(super) fn by_session_priority(left: &AuthClientSession, right: &AuthClientSession) -> Ordering {
+pub(crate) fn by_session_priority(left: &AuthClientSession, right: &AuthClientSession) -> Ordering {
     let can_manage = |session: &AuthClientSession| {
         session
             .scopes
