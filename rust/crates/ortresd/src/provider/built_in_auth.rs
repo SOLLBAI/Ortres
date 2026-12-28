@@ -29,6 +29,7 @@ use super::provider_auth_service::{
     ProviderAuthController, ProviderAuthInstance, ProviderAuthInstances,
 };
 use super::provider_instance_registry::{ProviderInstance, ProviderInstanceRegistry};
+use crate::antigravity_callback::ProviderSetupError as AntigravitySetupError;
 
 type SetupFuture<T = ProviderAuthState> = BoxFuture<'static, Result<T, ProviderSetupError>>;
 
@@ -105,6 +106,28 @@ fn state_of(state: AntigravityState) -> ProviderAuthState {
     }
 }
 
+fn setup_error_of(error: AntigravitySetupError) -> ProviderSetupError {
+    ProviderSetupError {
+        instance_id: error.instance_id,
+        operation: error.operation,
+        detail: error.detail,
+        cause: None,
+    }
+}
+
+fn stop_for_antigravity(
+    stop_sessions: SetupFuture<()>,
+) -> BoxFuture<'static, Result<(), AntigravitySetupError>> {
+    async move {
+        stop_sessions.await.map_err(|error| AntigravitySetupError {
+            instance_id: error.instance_id,
+            operation: error.operation,
+            detail: error.detail,
+        })
+    }
+    .boxed()
+}
+
 /// It has no binding and does not tell whether its credentials change, as in Node: a session start
 /// goes through `with_process`, which refuses during a change and is stopped by one.
 impl<Runtime: AntigravityAuthRuntime> ProviderAuthController for AntigravityAuth<Runtime> {
@@ -130,7 +153,9 @@ impl<Runtime: AntigravityAuthRuntime> ProviderAuthController for AntigravityAuth
         };
         async move {
             let state = AntigravityAuth::respond(&auth, &owner_session_id, &input).await;
-            state.map(|state| Some(state_of(state)))
+            state
+                .map(|state| Some(state_of(state)))
+                .map_err(setup_error_of)
         }
         .boxed()
     }
@@ -138,9 +163,11 @@ impl<Runtime: AntigravityAuthRuntime> ProviderAuthController for AntigravityAuth
     fn start(&self, owner_session_id: String, options: ProviderAuthStartOptions) -> SetupFuture {
         let auth = self.clone();
         async move {
-            AntigravityAuth::start(&auth, &owner_session_id, options.stop_sessions)
+            let stop_sessions = options.stop_sessions.map(stop_for_antigravity);
+            AntigravityAuth::start(&auth, &owner_session_id, stop_sessions)
                 .await
                 .map(state_of)
+                .map_err(setup_error_of)
         }
         .boxed()
     }
@@ -160,6 +187,7 @@ impl<Runtime: AntigravityAuthRuntime> ProviderAuthController for AntigravityAuth
             AntigravityAuth::complete(&auth, &owner_session_id, &input)
                 .await
                 .map(state_of)
+                .map_err(setup_error_of)
         }
         .boxed()
     }
@@ -170,6 +198,7 @@ impl<Runtime: AntigravityAuthRuntime> ProviderAuthController for AntigravityAuth
             AntigravityAuth::cancel(&auth, &owner_session_id, &flow_id)
                 .await
                 .map(state_of)
+                .map_err(setup_error_of)
         }
         .boxed()
     }
@@ -177,9 +206,10 @@ impl<Runtime: AntigravityAuthRuntime> ProviderAuthController for AntigravityAuth
     fn logout(&self, stop_sessions: SetupFuture<()>) -> SetupFuture {
         let auth = self.clone();
         async move {
-            AntigravityAuth::logout(&auth, stop_sessions)
+            AntigravityAuth::logout(&auth, stop_for_antigravity(stop_sessions))
                 .await
                 .map(state_of)
+                .map_err(setup_error_of)
         }
         .boxed()
     }
