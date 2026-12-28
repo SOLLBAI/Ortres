@@ -16,6 +16,7 @@ import * as Stream from "effect/Stream";
 
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdProviderInstances from "./OrtresdProviderInstances.ts";
 
@@ -25,11 +26,13 @@ const codex = ProviderInstanceId.make("codex");
 interface Sent {
   readonly revision: number;
   readonly instances: ReadonlyArray<Record<string, unknown>>;
+  readonly providers: ReadonlyArray<ServerProvider>;
 }
 
 const setup = Effect.gen(function* () {
   const registryChanges = yield* PubSub.unbounded<void>();
   const statusChanges = yield* PubSub.unbounded<ServerProvider>();
+  const shownChanges = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
   const sent = yield* Queue.unbounded<Sent>();
   let changing = false;
   const snapshotOf = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) =>
@@ -68,7 +71,18 @@ const setup = Effect.gen(function* () {
     } as unknown as ProviderInstance;
   };
   let instances = [instance(replay, "acpRegistry"), instance(codex, "codex")];
+  // Unlike the instance's own snapshot, it keeps the models of the last start.
+  let shown: ReadonlyArray<ServerProvider> = [
+    {
+      ...snapshotOf(replay, ProviderDriverKind.make("acpRegistry")),
+      models: [{ slug: "multi-turn", name: "Multi turn", isCustom: false, capabilities: null }],
+    },
+  ];
   const layerProviders = Layer.mergeAll(
+    Layer.mock(ProviderRegistry.ProviderRegistry)({
+      getProviders: Effect.sync(() => shown),
+      streamChanges: Stream.fromPubSub(shownChanges),
+    }),
     Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
       listInstances: Effect.sync(() => instances),
       listUnavailable: Effect.succeed([]),
@@ -107,6 +121,11 @@ const setup = Effect.gen(function* () {
         instances = instances.filter((it) => it.instanceId !== id);
         return PubSub.publish(registryChanges, undefined);
       }),
+    show: (providers: ReadonlyArray<ServerProvider>) =>
+      Effect.suspend(() => {
+        shown = providers;
+        return PubSub.publish(shownChanges, providers);
+      }),
     startSignIn: Effect.sync(() => {
       changing = true;
     }),
@@ -116,7 +135,7 @@ const setup = Effect.gen(function* () {
 describe("OrtresdProviderInstances", () => {
   it.effect("sends the instances at once and after each change", () =>
     Effect.gen(function* () {
-      const { services, sent, changeStatus, remove } = yield* setup;
+      const { services, sent, changeStatus, remove, show } = yield* setup;
       yield* OrtresdProviderInstances.follow.pipe(Effect.provide(services));
       const first = yield* Queue.take(sent);
       assert.deepStrictEqual(
@@ -128,6 +147,10 @@ describe("OrtresdProviderInstances", () => {
       );
       // ortresd gets no secret that it has no use for.
       assert.notInclude(JSON.stringify(first.instances[1]), "launch-value");
+      assert.deepStrictEqual(
+        first.providers.map(({ models }) => models.map(({ slug }) => slug)),
+        [["multi-turn"]],
+      );
 
       const second = yield* Queue.take(sent);
       assert.isAbove(second.revision, first.revision);
@@ -142,6 +165,9 @@ describe("OrtresdProviderInstances", () => {
       yield* changeStatus;
       const afterStatus = yield* Queue.take(sent);
       assert.isAbove(afterStatus.revision, latest.revision);
+      yield* show([]);
+      let afterShown = yield* Queue.take(sent);
+      while (afterShown.providers.length > 0) afterShown = yield* Queue.take(sent);
     }).pipe(Effect.scoped),
   );
 

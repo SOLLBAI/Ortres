@@ -13,6 +13,7 @@ import * as Stream from "effect/Stream";
 
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { wireJson } from "./OrtresdAcpSessions.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 
@@ -92,18 +93,19 @@ const wireInstance = Effect.fnUntraced(function* (instance: ProviderInstance) {
 /** Sends every instance as it is now. ortresd ignores an older revision that arrives late. */
 const makeSend = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const shown = yield* ProviderRegistry.ProviderRegistry;
   const ortresd = yield* OrtresdInternal.OrtresdThreadCalls;
   let revision = 0;
   return Effect.gen(function* () {
     const current = ++revision;
     const instances = yield* Effect.forEach(yield* registry.listInstances, wireInstance);
-    const unavailable = yield* Effect.forEach(yield* registry.listUnavailable, (provider) =>
+    const providers = yield* Effect.forEach(yield* shown.getProviders, (provider) =>
       Effect.map(encodeProvider(provider), wireJson),
     );
     yield* ortresd["internal.orchestration.instances"]({
       revision: current,
       instances,
-      unavailable,
+      providers,
     });
   });
 });
@@ -114,6 +116,7 @@ const makeSend = Effect.gen(function* () {
  */
 export const follow = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const shown = yield* ProviderRegistry.ProviderRegistry;
   const send = yield* makeSend;
   // Before the first send, so that no change falls between them.
   const changes = yield* registry.subscribeChanges;
@@ -126,6 +129,7 @@ export const follow = Effect.gen(function* () {
   );
   yield* Stream.concat(Stream.succeed(undefined), Stream.fromSubscription(changes)).pipe(
     Stream.switchMap(() => Stream.concat(Stream.succeed(undefined), Stream.unwrap(statusChanges))),
+    Stream.merge(Stream.map(shown.streamChanges, () => undefined)),
     // Changes that come while one is sent are sent together.
     Stream.buffer({ capacity: 1, strategy: "sliding" }),
     Stream.runForEach(() =>

@@ -184,7 +184,7 @@ fn fixture() -> Fixture {
 
 impl Fixture {
     fn send(&self, revision: u64, instances: &[Value]) {
-        let sent = json!({ "revision": revision, "instances": instances, "unavailable": [] });
+        let sent = json!({ "revision": revision, "instances": instances, "providers": [] });
         self.known.receive(sent).unwrap();
     }
 
@@ -292,6 +292,12 @@ async fn follows_the_settings() {
     fixture.send(3, &[]);
     assert!(fixture.registry.get("replay").await.is_err());
     assert!(fixture.instances.get_providers().await.is_empty());
+
+    // The models come from what Node shows, not from the instance's own snapshot.
+    let shown = json!({ "instanceId": "replay", "models": [{ "slug": "multi-turn" }] });
+    let sent = json!({ "revision": 4, "instances": [replay("new")], "providers": [&shown] });
+    fixture.known.receive(sent).unwrap();
+    assert_eq!(fixture.instances.get_providers().await, [shown]);
 }
 
 #[tokio::test]
