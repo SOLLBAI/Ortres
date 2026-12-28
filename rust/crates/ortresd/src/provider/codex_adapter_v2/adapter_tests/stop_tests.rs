@@ -357,7 +357,7 @@ async fn interrupts_children_that_start_during_the_stop() {
     assert!(!harness.session.has_pending_background_work());
 }
 
-// CodexAdapterV2.test.ts:9059, with a new model as the last notification instead of a goal.
+// CodexAdapterV2.test.ts:9059
 #[tokio::test]
 async fn keeps_reading_while_it_interrupts_a_child_that_starts_after_the_stop() {
     let mut entries = child_command();
@@ -374,8 +374,21 @@ async fn keeps_reading_while_it_interrupts_a_child_that_starts_after_the_stop() 
     ));
     entries.extend(interrupt(7, CHILD_THREAD, LATE_CHILD_TURN));
     entries.push(notify(
-        "model/rerouted",
-        json!({ "threadId": CHILD_THREAD, "turnId": LATE_CHILD_TURN, "toModel": "gpt-6-astra" }),
+        "thread/goal/updated",
+        json!({
+            "threadId": THREAD,
+            "turnId": null,
+            "goal": {
+                "threadId": THREAD,
+                "objective": PROMPT,
+                "status": "paused",
+                "tokenBudget": null,
+                "tokensUsed": 0,
+                "timeUsedSeconds": 0,
+                "createdAt": 1_782_622_440,
+                "updatedAt": 1_782_622_450,
+            },
+        }),
     ));
     let (start, gate) = held("after stop");
     let harness = Setup::new("codex-interrupt-subagent-after-stop", entries)
@@ -386,9 +399,9 @@ async fn keeps_reading_while_it_interrupts_a_child_that_starts_after_the_stop() 
     start.send_replace(true);
     harness
         .until_events(|events| {
-            subagents(events)
+            of_type(events, "provider_thread.updated")
                 .iter()
-                .any(|update| update["model"] == "gpt-6-astra")
+                .any(|event| event["providerThread"]["goal"]["status"] == "paused")
         })
         .await;
     assert_eq!(harness.seen.params_of("turn/interrupt").len(), 3);

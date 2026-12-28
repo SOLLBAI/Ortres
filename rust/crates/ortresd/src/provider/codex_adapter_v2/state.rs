@@ -4,6 +4,7 @@
 //! `turnTerminalizationPermit`. Here one lock holds all of it and no handler waits while holding
 //! it, so a turn's events leave in one piece without a permit.
 
+mod goals;
 mod items;
 mod requests;
 mod stops;
@@ -40,11 +41,13 @@ use tokio::task::AbortHandle;
 
 use super::params::{codex_provider_turn_token_usage, native_thread_id_of};
 use super::{CODEX_PROVIDER, CodexAdapterV2Options, codex_timestamp, now_iso};
+use goals::Goals;
+pub(super) use goals::{GoalHold, provider_goal};
 use items::ImageWork;
 pub(super) use items::{McpAppCapture, patch_change_kind};
 pub(super) use requests::{Allowance, Approval, McpSignIn};
 use requests::{PendingRequest, SessionApprovals};
-pub(super) use stops::{Terminal, TurnSnapshot};
+pub(super) use stops::Terminal;
 use subagents::{PendingChildTurn, Subagent, ThreadSelection};
 pub(super) use turns::{Signal, TurnContext};
 
@@ -65,6 +68,20 @@ pub(super) enum Chore {
     },
     ReadChildModel {
         native_thread_id: String,
+    },
+    /// A held run ends unless Codex continues it.
+    ExpireGoalHold {
+        native_thread_id: String,
+        hold_id: u64,
+    },
+    /// A delegated task will wake the thread, so its goal rests until then.
+    PauseGoalForWake {
+        native_thread_id: String,
+        hold: GoalHold,
+    },
+    StopOrphanGoalTurn {
+        native_thread_id: String,
+        native_turn_id: String,
     },
     /// A turn completed while its commands ran.
     SettleExitedCommands {
@@ -282,6 +299,7 @@ pub(super) struct State {
     /// The turns `turn/start` was sent for and that Codex has not named yet, by native thread.
     pending_root_turns: HashMap<String, Arc<ProviderAdapterV2TurnInput>>,
     turns: Turns,
+    goals: Goals,
     terminalized_non_completed: HashSet<String>,
     usage_by_thread: HashMap<String, CodexTurnTokenUsageState>,
     /// `subagentSelections`: what every native thread runs with, as far as Codex said.
@@ -353,6 +371,7 @@ impl State {
             reported_startup_phase: None,
             pending_root_turns: HashMap::new(),
             turns: Turns::default(),
+            goals: Goals::default(),
             terminalized_non_completed: HashSet::new(),
             usage_by_thread: HashMap::new(),
             thread_selections: HashMap::new(),
@@ -661,6 +680,12 @@ impl State {
             .map(|turn| turn.context.native_turn_id.clone())
     }
 
+    /// The app thread of an active turn's input.
+    pub fn app_thread_of(&self, native_turn_id: &str) -> Option<String> {
+        let turn = self.turns.active.get(native_turn_id)?;
+        Some(turn.context.input.thread_id.clone())
+    }
+
     /// The policy an active turn runs under.
     pub fn runtime_policy(&self, native_turn_id: &str) -> Option<&ProviderAdapterV2RuntimePolicy> {
         let turn = self.turns.active.get(native_turn_id)?;
@@ -760,6 +785,7 @@ impl State {
             ActiveTurn::new(Arc::clone(&context)),
         );
         self.emit(context.updated(context.record("running", None)));
+        self.remember_root_thread(&context.provider_thread);
         self.emit_mcp_startup_failures(native_turn_id);
     }
 
@@ -798,10 +824,12 @@ impl State {
             }
             return;
         }
-        let started_at = codex_timestamp(&turn["startedAt"]);
+        let started_at = &turn["startedAt"];
         match self.pending_root_turns.remove(native_thread_id) {
-            Some(input) => self.register_root_turn(input, native_turn_id, started_at, false),
-            None => self.child_turn_started(native_thread_id, native_turn_id, started_at),
+            Some(input) => {
+                self.register_root_turn(input, native_turn_id, codex_timestamp(started_at), false);
+            }
+            None => self.unrequested_turn_started(native_thread_id, native_turn_id, started_at),
         }
     }
 
@@ -832,8 +860,9 @@ impl State {
         self.emit(turn.context.updated(record));
     }
 
-    /// `turn/completed`.
-    pub fn turn_completed(&mut self, payload: &Value) {
+    /// `turn/completed`. `waits_for_wake` says whether a delegated task will wake the thread, for a
+    /// turn that is held for a goal.
+    pub fn turn_completed(&mut self, payload: &Value, waits_for_wake: bool) {
         let native_turn = &payload["turn"];
         if let Some(native_thread_id) = text_of(payload, "threadId")
             && self.threads_awaiting_context.remove(native_thread_id)
@@ -856,14 +885,27 @@ impl State {
             if stopped { "interrupted" } else { status },
             &codex_timestamp(&native_turn["completedAt"]),
             &native_turn["error"],
+            waits_for_wake,
         );
     }
 
     /// `finalizeCodexTurn` and `emitRootTerminal`.
-    fn finalize_turn(&mut self, turn_id: &str, status: &str, completed_at: &str, error: &Value) {
-        if status != "completed" {
-            self.terminalized_non_completed.insert(turn_id.to_owned());
+    fn finalize_turn(
+        &mut self,
+        turn_id: &str,
+        status: &str,
+        completed_at: &str,
+        error: &Value,
+        waits_for_wake: bool,
+    ) {
+        if status != "completed"
+            && let Some(turn) = self.turns.active.get(turn_id)
+        {
+            let run = self.run_turns(&turn.context);
+            self.terminalized_non_completed
+                .extend(run.iter().map(|turn| turn.native_turn_id.clone()));
         }
+        let holds_for_goal = status == "completed" && self.holds_for_goal(turn_id);
         for update in self.agent_message_deltas.flush_turn(turn_id) {
             self.emit_agent_message(&update);
         }
@@ -894,13 +936,22 @@ impl State {
         if let Some(model) = model {
             record["model"] = json!(model);
         }
-        self.emit(context.updated(record));
+        let held_record = if holds_for_goal {
+            Some(record)
+        } else {
+            self.emit(context.updated(record));
+            None
+        };
         self.settle_child_turn(&context, status, completed_at);
         let running_commands = turn.running_commands.clone();
         turn.settle_tools(&self.events, status, completed_at);
         if context.subagent.is_none() {
-            let terminal = root_terminal(&turn, status, error);
-            self.end_root(&context, terminal);
+            match (root_terminal(&turn, status, error), held_record) {
+                (TurnTerminal::Settled(terminal), Some(record)) => {
+                    self.hold_run(&context, terminal, record, waits_for_wake);
+                }
+                (terminal, _) => self.end_root(&context, terminal),
+            }
         }
         if status == "completed" && turn.has_retained_work() {
             self.turns.settled.insert(turn_id.to_owned(), turn);

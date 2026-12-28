@@ -3,13 +3,13 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use ortres_provider::adapter_event::{ProviderAdapterV2Event, TurnTerminal};
+use ortres_provider::adapter_event::TurnTerminal;
 use ortres_provider::codex_items::codex_background_command_detail;
-use ortres_provider::provider_core::server_notification::{
-    BackgroundWorkReport, NotificationOutcome, background_work_notification,
-};
 use ortres_provider::provider_core::server_provider_continuation_requests::{
     ContinuationDelivery, ProviderContinuationRequest,
+};
+use ortres_provider::server_notification::{
+    BackgroundWorkReport, NotificationOutcome, background_work_notification,
 };
 use serde_json::{Map, Value, json};
 
@@ -93,6 +93,7 @@ impl State {
                 "interrupted",
                 &now_iso(),
                 &Value::Null,
+                false,
             );
         }
         runs
@@ -161,10 +162,12 @@ impl State {
     // The end of a root turn.
 
     fn has_active_descendants(&self, context: &Arc<TurnContext>) -> bool {
-        self.turns
-            .active
-            .values()
-            .any(|turn| self.is_descendant(&turn.context, context))
+        // `isContinuedRunDescendant`.
+        let run = self.run_turns(context);
+        self.turns.active.values().any(|turn| {
+            run.iter()
+                .any(|ancestor| self.is_descendant(&turn.context, ancestor))
+        })
     }
 
     /// `emitOrDeferRootTerminal`. The stream stays open until the children of an interrupted root
@@ -186,7 +189,7 @@ impl State {
                 TurnTerminal::Settled(_) => {}
             }
         }
-        self.emit(ProviderAdapterV2Event::TurnTerminal(terminal));
+        self.emit_root_terminal(context, terminal);
     }
 
     /// `flushReadyRootTerminals`.
@@ -195,7 +198,7 @@ impl State {
             if self.has_active_descendants(&context) {
                 self.deferred_terminals.push((context, terminal));
             } else {
-                self.emit(ProviderAdapterV2Event::TurnTerminal(terminal));
+                self.emit_root_terminal(&context, terminal);
             }
         }
     }

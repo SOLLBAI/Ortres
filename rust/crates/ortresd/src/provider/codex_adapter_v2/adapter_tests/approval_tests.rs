@@ -2,7 +2,6 @@ use ortres_provider::provider_adapter_input::{ProviderApprovalDecision, RuntimeM
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
-use super::super::CodexAdapterV2;
 use super::harness::{
     Entry, Harness, Setup, answer, ask, caused_by, expect, held, notify, of_type, preamble,
     replay_turn, reply, response, turn_completed, turn_items, with_id, with_turn_policy,
@@ -696,14 +695,6 @@ async fn does_not_send_codex_a_policy_its_schema_refuses() {
     let refused = harness.session.start_turn(input).await.unwrap_err();
     assert!(caused_by(&refused, "SchemaError"));
     assert!(harness.seen.params_of("turn/start").is_empty());
-}
-
-/// Remove this with the guard, once `/goal` is ported.
-#[test]
-fn refuses_to_be_registered_without_goals() {
-    let (options, _) = Setup::new("registration", Vec::new()).options();
-    let refused = CodexAdapterV2::for_registration(options).err().unwrap();
-    assert!(refused.to_cause().to_string().contains("/goal"));
 }
 
 // CodexAdapterV2.test.ts:5078

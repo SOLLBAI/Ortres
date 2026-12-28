@@ -11,9 +11,6 @@ use ortres_provider::provider_adapter_input::{
     ProviderAdapterV2RuntimeRequestResponseInput, ProviderAdapterV2SteerInput,
     ProviderAdapterV2TurnInput,
 };
-use ortres_provider::provider_core::selection_transition::{
-    ProviderSelectionTransitionInput, ProviderSelectionTransitionPlan,
-};
 use ortres_provider::provider_core::server_provider_adapter::{
     ProviderAdapterV2, ProviderAdapterV2ApplyModelSelectionInput,
     ProviderAdapterV2ApplyThreadTitleInput, ProviderAdapterV2EventStream,
@@ -22,12 +19,13 @@ use ortres_provider::provider_core::server_provider_adapter::{
     ProviderAdapterV2ReadThreadSnapshotInput, ProviderAdapterV2ResumeThreadInput,
     ProviderAdapterV2RollbackThreadInput, ProviderAdapterV2SessionRuntime,
     ProviderAdapterV2ThreadSnapshot, ProviderAdapterV2UnloadThreadInput,
+    ProviderSelectionTransitionInput, ProviderSelectionTransitionPlan,
 };
 use ortres_provider::provider_options::ModelSelection;
 use serde_json::Value;
 
 use super::super::{CODEX_PROVIDER, CodexAdapterV2};
-use super::CodexSession;
+use super::{CodexSession, protocol_error};
 
 type Answer<T> = BoxFuture<'static, Result<T, ProviderAdapterV2Error>>;
 
@@ -52,7 +50,8 @@ impl ProviderAdapterV2 for CodexAdapterV2 {
         &self,
         _: ProviderSelectionTransitionInput,
     ) -> Answer<ProviderSelectionTransitionPlan> {
-        ready(Ok(CodexAdapterV2::plan_selection_transition(self))).boxed()
+        let plan = serde_json::to_value(CodexAdapterV2::plan_selection_transition(self));
+        ready(plan.map_err(|error| protocol_error(error.to_string()))).boxed()
     }
 
     fn open_session(

@@ -2,7 +2,7 @@
 //! Port of `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`: the app-server session,
 //! its threads and turns, the agents and commands Codex starts by itself, and what it asks the user.
 //!
-//! Nothing uses this adapter yet. Not ported: `/goal`, provider and capacity retries, usage limits
+//! Nothing uses this adapter yet. Not ported: provider and capacity retries, usage limits
 //! and next-prompt suggestions.
 
 mod params;
@@ -76,6 +76,11 @@ enum CodexFailure {
     InvalidResponse(&'static str),
     /// `TimeoutError`.
     TimedOut(Duration),
+    /// `CodexGoalObjectiveTooLongError`.
+    ObjectiveTooLong {
+        length: usize,
+        limit: usize,
+    },
     /// A runtime policy Codex's schema refuses.
     InvalidPolicy(&'static str),
 }
@@ -119,6 +124,12 @@ impl CodexFailure {
             Self::TimedOut(limit) => json!({
                 "_tag": "TimeoutError",
                 "message": format!("Codex did not answer within {} seconds.", limit.as_secs()),
+            }),
+            Self::ObjectiveTooLong { length, limit } => json!({
+                "_tag": "CodexGoalObjectiveTooLongError",
+                "length": length,
+                "limit": limit,
+                "message": format!("The goal objective is {length} characters; Codex supports at most {limit}. Shorten it and send /goal again. The current goal was not changed."),
             }),
             Self::InvalidPolicy(policy) => json!({
                 "_tag": "SchemaError",
@@ -211,18 +222,6 @@ impl CodexAdapterV2 {
             capabilities: codex_capabilities(options.linked_to_inference_server),
             options: Arc::new(options),
         }
-    }
-
-    /// The only way this adapter may reach a driver or the registry. It refuses while `/goal` is not
-    /// ported, because a `/goal` message would go to Codex as ordinary text.
-    pub fn for_registration(_: CodexAdapterV2Options) -> Result<Self, ProviderAdapterV2Error> {
-        Err(ProviderAdapterV2Error::Protocol {
-            driver: CODEX_PROVIDER.to_owned(),
-            detail: "This Codex adapter can't run yet: it does not handle /goal.".to_owned(),
-            reason: None,
-            payload: None,
-            cause: None,
-        })
     }
 
     /// `getCapabilities`.

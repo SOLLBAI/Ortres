@@ -680,8 +680,8 @@ impl Setup {
             }
         });
         Ok(Harness {
-            command_stops: self.command_stops,
             thread_id: self.thread_id(),
+            command_stops: self.command_stops,
             session,
             seen,
             collected,

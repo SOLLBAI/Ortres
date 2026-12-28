@@ -81,7 +81,7 @@ fn resume_input(
     }
 }
 
-async fn resume(harness: &Harness) -> Result<Value, ProviderAdapterV2Error> {
+pub async fn resume(harness: &Harness) -> Result<Value, ProviderAdapterV2Error> {
     let input = resume_input(harness.provider_thread.clone(), None);
     harness.session.resume_thread(input).await
 }

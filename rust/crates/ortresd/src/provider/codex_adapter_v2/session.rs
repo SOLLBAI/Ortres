@@ -1,6 +1,7 @@
 //! One Codex app-server and the threads it runs.
 
 mod chores;
+mod goals;
 mod mcp;
 mod requests;
 pub(super) mod runtime;
@@ -62,6 +63,7 @@ use crate::provider::codex_app_server_client_factory::CodexAppServerSession;
 use crate::provider::codex_provider::{build_codex_initialize_params, user_agent_version};
 use crate::provider::document_text::resolve_extracted_text_path;
 use crate::provider::provider_compatibility::broken_runtime_error;
+use goals::ResumedRoot;
 
 /// `CODEX_INITIALIZE_TIMEOUT`.
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -646,6 +648,7 @@ impl CodexSession {
             .await?,
         );
         let params = Value::Object(params);
+        let root = ResumedRoot::expect(self, native_thread_id, &input.provider_thread);
         let answer = self
             .with_deadline("thread/resume", async {
                 self.ensure_initialized().await?;
@@ -664,7 +667,7 @@ impl CodexSession {
         resumed["status"] = json!("idle");
         resumed["nativeThreadRef"] = native_ref(resumed_id);
         resumed["updatedAt"] = json!(codex_timestamp(&thread["updatedAt"]));
-        Ok(resumed)
+        Ok(root.resumed(resumed))
     }
 
     /// `injectHistory`: false when this Codex has no way to take history.
@@ -773,9 +776,24 @@ impl CodexSession {
         input: &ProviderAdapterV2SteerInput,
     ) -> Result<(), CodexFailure> {
         let native_thread_id = require_native_thread_id(&input.provider_thread)?;
+        let (latest_turn_id, held) = {
+            let state = self.state();
+            let latest = state.latest_run_turn_id(&input.provider_turn_id);
+            let held = state.held_run(native_thread_id, &latest);
+            (latest, held)
+        };
+        // Between two turns of a goal there is nothing to steer until the next one starts.
+        let continued = match held {
+            Some(mut next) => next
+                .wait_for(Option::is_some)
+                .await
+                .ok()
+                .and_then(|next| next.clone()),
+            None => None,
+        };
         let native_turn_id = self
             .state()
-            .native_turn_of(&input.provider_turn_id)
+            .native_turn_of(&continued.unwrap_or(latest_turn_id))
             .ok_or_else(|| {
                 protocol_error(format!(
                     "Provider turn {} is not active and cannot be steered.",
@@ -833,7 +851,7 @@ impl CodexSession {
             .map_err(|failure| turn_start_error(&input, failure))
     }
 
-    /// `startTurn`, for a message that is not a `/goal` command.
+    /// `startTurn`.
     pub async fn start_turn(
         &self,
         input: ProviderAdapterV2TurnInput,
@@ -856,6 +874,11 @@ impl CodexSession {
         &self,
         input: &Arc<ProviderAdapterV2TurnInput>,
     ) -> Result<(), CodexFailure> {
+        let continuation =
+            input.restart_continuation_of_run_id.is_some() || input.resume == Some(true);
+        if !continuation && self.start_goal_turn(input).await? {
+            return Ok(());
+        }
         self.reject_if_retired()?;
         if let (Some(native_thread_id), Some(title)) = (
             native_thread_id_of(&input.provider_thread),
@@ -863,8 +886,6 @@ impl CodexSession {
         ) {
             self.apply_thread_name(native_thread_id, title).await;
         }
-        let continuation =
-            input.restart_continuation_of_run_id.is_some() || input.resume == Some(true);
         let codex_input = if continuation {
             Vec::new()
         } else {
@@ -1186,7 +1207,7 @@ fn on_turn(
 }
 
 fn handle_notifications(client: &CodexAppServerClient, session: &Weak<CodexSession>) {
-    let simple: [(&str, fn(&mut State, &Value)); 8] = [
+    let simple: [(&str, fn(&mut State, &Value)); 10] = [
         ("thread/settings/updated", State::thread_settings),
         ("model/rerouted", State::model_rerouted),
         ("mcpServer/startupStatus/updated", State::mcp_startup_status),
@@ -1196,6 +1217,8 @@ fn handle_notifications(client: &CodexAppServerClient, session: &Weak<CodexSessi
         ),
         ("turn/started", State::turn_started),
         ("thread/closed", State::thread_closed),
+        ("thread/goal/updated", State::goal_updated),
+        ("thread/goal/cleared", State::goal_cleared),
         ("hook/completed", State::hook_completed),
         (
             "item/commandExecution/outputDelta",
@@ -1222,10 +1245,14 @@ fn handle_notifications(client: &CodexAppServerClient, session: &Weak<CodexSessi
             let starting = payload["threadId"]
                 .as_str()
                 .is_some_and(|thread_id| session.state().has_pending_root_turn(thread_id));
-            if starting && let Some(turn_id) = payload["turn"]["id"].as_str() {
+            let turn_id = payload["turn"]["id"].as_str().unwrap_or_default();
+            if starting {
                 session.await_active_turn(turn_id).await;
             }
-            session.state().turn_completed(&payload);
+            // Asked before the run is held, so that no continuation can adopt it first.
+            let waits_for_wake = payload["turn"]["status"] == "completed"
+                && session.goal_waits_for_wake(turn_id).await;
+            session.state().turn_completed(&payload, waits_for_wake);
         },
     );
     // Text can come before its turn registers; the flush looks the turn up.

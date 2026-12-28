@@ -14,6 +14,7 @@ use tokio::time::timeout;
 
 use super::super::state::{Signal, Terminal, TurnContext};
 use super::super::{CODEX_PROVIDER, CodexFailure};
+use super::goals::GoalStop;
 use super::mcp::is_thread_not_found;
 use super::{CodexSession, closed, protocol_error, provider_thread_id, require_native_thread_id};
 
@@ -31,7 +32,7 @@ struct Target {
 /// One call of `interruptTurn`.
 #[derive(Clone)]
 struct Stop {
-    /// The turn asked for; its children belong to the Stop too, also those that start later.
+    /// The turn asked for and the others of its run; their children belong to the Stop too, also those that start later.
     roots: Vec<Arc<TurnContext>>,
     targets: Vec<Target>,
     /// Whether an earlier Stop already waits for one of the turns.
@@ -106,10 +107,15 @@ impl CodexSession {
 
     async fn stop(
         self: Arc<Self>,
-        input: ProviderAdapterV2InterruptInput,
-        caller_gone: oneshot::Receiver<()>,
+        mut input: ProviderAdapterV2InterruptInput,
+        mut caller_gone: oneshot::Receiver<()>,
     ) -> Result<Delivered, CodexFailure> {
-        let Some(mut stop) = self.plan_stop(&input)? else {
+        let _goal_stop = GoalStop::begin(&self, &input.provider_thread);
+        let goal_turns = tokio::select! {
+            goal_turns = self.resolve_goal_stop(&mut input) => goal_turns,
+            _ = &mut caller_gone => return Ok(Delivered::Confirmed),
+        };
+        let Some(mut stop) = self.plan_stop(&input, goal_turns)? else {
             return Ok(Delivered::Confirmed);
         };
         let outcome = tokio::select! {
@@ -139,6 +145,7 @@ impl CodexSession {
     fn plan_stop(
         &self,
         input: &ProviderAdapterV2InterruptInput,
+        goal_turns: Vec<Arc<TurnContext>>,
     ) -> Result<Option<Stop>, CodexFailure> {
         let restart = input.request_runtime_restart == Some(true);
         let thread_id = provider_thread_id(&input.provider_thread);
@@ -155,22 +162,31 @@ impl CodexSession {
                     .settled
                     .iter()
                     .find(|context| settled_of_thread(context))
-            });
+            })
+            .cloned();
+        let is_root = |context: &Arc<TurnContext>| {
+            root.as_ref().is_some_and(|root| Arc::ptr_eq(root, context))
+        };
         let mut stop = Stop {
-            roots: root.into_iter().cloned().collect(),
+            roots: goal_turns,
             targets: Vec::new(),
             joined: false,
             attempted: HashSet::new(),
             contained: HashSet::new(),
         };
-        let mut contexts = stop.roots.clone();
+        if let Some(root) = &root
+            && !stop.is_root(root)
+        {
+            stop.roots.push(Arc::clone(root));
+        }
+        let mut contexts: Vec<_> = root.iter().cloned().collect();
         for context in &turns.active {
-            if !stop.is_root(context) && state.in_lineage(&stop.roots, context) {
+            if !is_root(context) && state.in_lineage(&stop.roots, context) {
                 contexts.push(Arc::clone(context));
             }
         }
         for context in &turns.settled {
-            if !stop.is_root(context)
+            if !is_root(context)
                 && (settled_of_thread(context) || state.in_lineage(&stop.roots, context))
             {
                 contexts.push(Arc::clone(context));

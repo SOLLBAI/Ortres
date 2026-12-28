@@ -14,9 +14,6 @@ use ortres_provider::codex_items::{
     codex_native_subagent_label, codex_user_message_text, trim_text,
 };
 use ortres_provider::provider_core::server_id_allocator::derive;
-use ortres_provider::provider_core::server_notification::{
-    BackgroundWorkReport, NotificationOutcome, background_work_notification,
-};
 use ortres_provider::provider_core::server_provider_continuation_requests::{
     ContinuationDelivery, ProviderContinuationRequest,
 };
@@ -26,6 +23,9 @@ use ortres_provider::provider_core::server_subagent_projection::{
     subagent_thread_title,
 };
 use ortres_provider::provider_options::{OptionValue, ProviderOptionSelection};
+use ortres_provider::server_notification::{
+    BackgroundWorkReport, NotificationOutcome, background_work_notification,
+};
 use ortres_shared::orchestration_timing::is_orchestration_v2_work_active;
 use serde_json::{Value, json};
 

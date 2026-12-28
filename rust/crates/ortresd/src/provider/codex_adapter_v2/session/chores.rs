@@ -27,7 +27,13 @@ pub(super) async fn run_chores(
             let Some(session) = session.upgrade() else {
                 return;
             };
-            tokio::spawn(async move { session.run_chore(chore).await });
+            let is_closed = session.closed.subscribe();
+            tokio::spawn(async move {
+                tokio::select! {
+                    () = session.run_chore(chore) => {}
+                    () = closed(is_closed) => {}
+                }
+            });
         }
     };
     tokio::select! {
@@ -74,6 +80,11 @@ impl CodexSession {
             // Older Codex builds lack the list method; their commands stay running.
             Chore::SettleExitedCommands { .. } => ("settle exited commands", TERMINALS_TIMEOUT),
             Chore::RestoreContext { .. } => ("restore app context", CONTEXT_TIMEOUT),
+            // These bound themselves.
+            Chore::ExpireGoalHold { .. } | Chore::PauseGoalForWake { .. } => {
+                ("end a goal run", Duration::MAX)
+            }
+            Chore::StopOrphanGoalTurn { .. } => ("stop a goal turn without a run", Duration::MAX),
         };
         let failure = match timeout(limit, self.ask_chore(chore)).await {
             Ok(Ok(())) => return,
@@ -101,6 +112,23 @@ impl CodexSession {
             } => {
                 let live = self.live_terminals(&native_thread_id, None).await?;
                 self.state().settle_exited_commands(&native_turn_id, &live);
+            }
+            Chore::ExpireGoalHold {
+                native_thread_id,
+                hold_id,
+            } => self.expire_goal_hold(&native_thread_id, hold_id).await,
+            Chore::PauseGoalForWake {
+                native_thread_id,
+                hold,
+            } => {
+                self.pause_claimed_goal(&native_thread_id, hold, true).await;
+            }
+            Chore::StopOrphanGoalTurn {
+                native_thread_id,
+                native_turn_id,
+            } => {
+                self.stop_orphan_goal_turn(&native_thread_id, &native_turn_id)
+                    .await?;
             }
             Chore::RestoreContext {
                 native_thread_id,
