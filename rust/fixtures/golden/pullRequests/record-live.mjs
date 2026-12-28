@@ -1,6 +1,4 @@
-// Records Node's answers for `invalidate`, `reportState`, `setFilesViewed` and the two refresh
-// streams, from a throwaway server over a fake GitHub. Runs on Windows, where `record.mjs` cannot:
-// instead of a sandbox, `only-this-machine.mjs` refuses every connection that leaves this machine.
+// Records Node's answers for the methods in README.md from a throwaway server over a fake GitHub.
 // Run from the repository root: node rust/fixtures/golden/pullRequests/record-live.mjs
 // `ORTRES_SOURCE` names another checkout to take the server from.
 import * as NodeChildProcess from "node:child_process";
@@ -14,6 +12,7 @@ import * as NodeURL from "node:url";
 
 const golden = NodePath.resolve(import.meta.dirname, "..");
 const source = process.env.ORTRES_SOURCE ?? NodePath.resolve(golden, "../../..");
+const onWindows = process.env.SystemRoot !== undefined;
 const bin = NodePath.join(source, "apps/server/src/bin.ts");
 
 const json = (body, status = 200) => ({ status, body: JSON.stringify(body) });
@@ -23,7 +22,7 @@ const notFound = json({ message: "Not Found" }, 404);
 function graphQl(query, variables) {
   if (query.includes("markFileAsViewed") || query.includes("unmarkFileAsViewed")) {
     const data = {};
-    for (const [, alias, mutation] of query.matchAll(/(\w+):\s*((?:un)?markFileAsViewed)\b/g))
+    for (const [, alias] of query.matchAll(/(\w+):\s*((?:un)?markFileAsViewed)\b/g))
       data[alias] = { pullRequest: { id: "PR_7" }, clientMutationId: null };
     return json({ data });
   }
@@ -39,10 +38,9 @@ function graphQl(query, variables) {
 }
 
 const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "pr-live-golden-"));
-const socket =
-  process.platform === "win32"
-    ? `\\\\.\\pipe\\${NodePath.basename(root)}`
-    : NodePath.join(root, "gh.sock");
+const socket = onWindows
+  ? `\\\\.\\pipe\\${NodePath.basename(root)}`
+  : NodePath.join(root, "gh.sock");
 const exchanges = [];
 const unanswered = [];
 let asking = "startup";
@@ -115,7 +113,7 @@ NodeModule.syncBuiltinESMExports();
 `,
 );
 const kept = ["SystemRoot", "SystemDrive", "ComSpec", "PATHEXT", "windir", "TEMP", "TMP"];
-const git = NodeChildProcess.execFileSync(process.platform === "win32" ? "where" : "which", ["git"])
+const git = NodeChildProcess.execFileSync(onWindows ? "where" : "which", ["git"])
   .toString()
   .split(/\r?\n/)[0];
 const env = {
@@ -134,7 +132,7 @@ const env = {
     bins,
     NodePath.dirname(process.execPath),
     NodePath.dirname(git),
-    ...(process.platform === "win32"
+    ...(onWindows
       ? [NodePath.join(process.env.SystemRoot, "System32"), process.env.SystemRoot]
       : ["/usr/bin", "/bin"]),
   ].join(NodePath.delimiter),
