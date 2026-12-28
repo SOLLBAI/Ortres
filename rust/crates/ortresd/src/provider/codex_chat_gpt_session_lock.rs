@@ -4,7 +4,7 @@
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// `ProviderSetupError` from `packages/contracts/src/providerSetup.ts`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,26 +37,68 @@ fn setup_failure(instance_id: &str) -> ProviderSetupError {
 
 struct LockGuard {
     path: PathBuf,
+    /// The time this process gave the lock. Another one means that another process took the lock,
+    /// as it may once this process stood still for longer than a lock lives.
+    given: Option<SystemTime>,
+}
+
+impl LockGuard {
+    fn of(path: &Path) -> Self {
+        Self {
+            path: path.to_owned(),
+            given: modified(path),
+        }
+    }
+
+    fn is_held(&self) -> bool {
+        self.given.is_some() && modified(&self.path) == self.given
+    }
+
+    /// Whether the lock is still held, and then for another while.
+    fn renew(&mut self) -> bool {
+        if !self.is_held() || set_lock_time(&self.path, SystemTime::now()).is_err() {
+            return false;
+        }
+        self.given = modified(&self.path);
+        true
+    }
 }
 
 impl Drop for LockGuard {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir(&self.path);
+        if self.is_held() {
+            let _ = std::fs::remove_dir(&self.path);
+        }
     }
 }
 
+fn modified(lock_path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(lock_path).ok()?.modified().ok()
+}
+
 fn is_stale(lock_path: &Path) -> bool {
-    std::fs::metadata(lock_path)
-        .and_then(|metadata| metadata.modified())
-        .ok()
+    modified(lock_path)
         .and_then(|modified| modified.elapsed().ok())
         .is_some_and(|age| age.as_millis() >= 120_000)
 }
 
-fn touch_lock(lock_path: &Path) -> std::io::Result<()> {
-    let marker = lock_path.join("update");
-    std::fs::write(&marker, b"")?;
-    std::fs::remove_file(marker)
+/// `utimes`. A file written into the lock and removed again would also give it a new time, but one
+/// that a crash leaves there keeps every process from ever removing the lock.
+pub(crate) fn set_lock_time(lock_path: &Path, time: SystemTime) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(not(windows))]
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+        /// Without it Windows opens no directory.
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        options
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+    }
+    options.open(lock_path)?.set_modified(time)
 }
 
 async fn acquire(lock_path: &Path, instance_id: &str) -> Result<LockGuard, ProviderSetupError> {
@@ -64,9 +106,7 @@ async fn acquire(lock_path: &Path, instance_id: &str) -> Result<LockGuard, Provi
     loop {
         match std::fs::create_dir(lock_path) {
             Ok(()) => {
-                return Ok(LockGuard {
-                    path: lock_path.to_owned(),
-                });
+                return Ok(LockGuard::of(lock_path));
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 if is_stale(lock_path) && std::fs::remove_dir(lock_path).is_ok() {
@@ -101,7 +141,7 @@ where
     let mut lock_os = file.as_os_str().to_os_string();
     lock_os.push(".lock");
     let lock_path = PathBuf::from(lock_os);
-    let guard = acquire(&lock_path, instance_id)
+    let mut guard = acquire(&lock_path, instance_id)
         .await
         .map_err(WithChatGptSessionLockError::ProviderSetup)?;
 
@@ -116,7 +156,10 @@ where
                 break result.map_err(WithChatGptSessionLockError::Task);
             }
             _ = update.tick() => {
-                if !lock_path.exists() || touch_lock(&lock_path).is_err() {
+                if !guard.renew() {
+                    // To its end first, as in Node: it may hold a refresh token that replaced the
+                    // saved one.
+                    let _ = task.as_mut().await;
                     break Err(WithChatGptSessionLockError::ProviderSetup(
                         setup_failure(instance_id),
                     ));
@@ -179,5 +222,56 @@ mod tests {
         operation.abort();
         let _ = operation.await;
         assert_eq!(probe(&for_probe), "acquired");
+    }
+
+    #[test]
+    fn a_renewed_lock_stays_empty_so_that_others_can_remove_it() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let lock_path = directory.path().join("session.bin.lock");
+        std::fs::create_dir(&lock_path).expect("lock");
+        let mut guard = LockGuard::of(&lock_path);
+        let made = modified(&lock_path).expect("time");
+        // Longer apart than any file system's clock.
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(guard.renew());
+        assert!(modified(&lock_path).expect("time") > made);
+        assert_eq!(std::fs::read_dir(&lock_path).expect("read").count(), 0);
+        drop(guard);
+        assert!(!lock_path.exists());
+    }
+
+    #[test]
+    fn a_lock_that_another_process_took_is_left_to_it() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let lock_path = directory.path().join("session.bin.lock");
+        std::fs::create_dir(&lock_path).expect("lock");
+        let mut guard = LockGuard::of(&lock_path);
+        std::thread::sleep(Duration::from_millis(50));
+        std::fs::remove_dir(&lock_path).expect("taken");
+        std::fs::create_dir(&lock_path).expect("lock");
+        assert!(!guard.renew());
+        drop(guard);
+        assert!(lock_path.exists());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_update_that_lost_its_lock_still_ends() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().to_string_lossy().into_owned();
+        let lock_path = directory.path().join("session.bin.lock");
+        let mut saved = false;
+        let update = async {
+            std::fs::remove_dir(&lock_path).expect("taken");
+            tokio::time::sleep(Duration::from_secs(15)).await;
+            saved = true;
+            Ok::<_, ()>(())
+        };
+        let result = with_chat_gpt_session_lock(Some(&path), "session", "lost", update).await;
+        assert!(matches!(
+            result,
+            Err(WithChatGptSessionLockError::ProviderSetup(error))
+                if error.operation == "credential-lock"
+        ));
+        assert!(saved);
     }
 }

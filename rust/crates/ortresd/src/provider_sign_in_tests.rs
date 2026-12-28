@@ -36,18 +36,18 @@ fn client(scopes: &[&str], id: Option<&str>) -> SessionClient {
     }
 }
 
-fn request(tag: &str, payload: &Value) -> Value {
+pub(super) fn request(tag: &str, payload: &Value) -> Value {
     json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] })
 }
 
-fn handed_back() -> Value {
+pub(super) fn handed_back() -> Value {
     let Failure::Die(defect) = hand_back_because(HandBack::Unsupported) else {
         panic!("a hand-back dies");
     };
     Exit::die(defect).encode()
 }
 
-async fn until(what: &str, holds: impl Fn() -> bool) {
+pub(super) async fn until(what: &str, holds: impl Fn() -> bool) {
     let waiting = async {
         while !holds() {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -61,21 +61,23 @@ async fn until(what: &str, holds: impl Fn() -> bool) {
 
 /// What Node was asked on one registration, and what it still holds for it.
 #[derive(Default)]
-struct Asks {
+pub(super) struct Asks {
     seen: Vec<String>,
+    /// Every ask as it was sent.
+    pub(super) sent: String,
     held: BTreeMap<u64, String>,
     /// Answered with an error of this detail.
     refused: HashMap<String, String>,
 }
 
-type SharedAsks = Arc<Mutex<Asks>>;
+pub(super) type SharedAsks = Arc<Mutex<Asks>>;
 
-fn holds(asks: &SharedAsks, tag: &str) -> bool {
+pub(super) fn holds(asks: &SharedAsks, tag: &str) -> bool {
     lock(asks).held.values().any(|held| held == tag)
 }
 
 /// The asks about sessions, which must come in this order.
-fn session_asks(asks: &SharedAsks) -> Vec<String> {
+pub(super) fn session_asks(asks: &SharedAsks) -> Vec<String> {
     let seen = std::mem::take(&mut lock(asks).seen);
     let of_sessions = ["Begin", "StopSessions", "Changed", "Release Begin"];
     seen.into_iter()
@@ -83,16 +85,16 @@ fn session_asks(asks: &SharedAsks) -> Vec<String> {
         .collect()
 }
 
-struct World {
+pub(super) struct World {
     folder: tempfile::TempDir,
     node_program: String,
-    sign_ins: SignIns,
+    pub(super) sign_ins: SignIns,
     node: Arc<NodeCalls>,
     node_asked: Arc<Mutex<Vec<String>>>,
 }
 
 impl World {
-    fn new(node_program: &str) -> Self {
+    pub(super) fn new(node_program: &str) -> Self {
         let world = Self {
             folder: tempfile::tempdir().unwrap(),
             node_program: node_program.to_owned(),
@@ -140,22 +142,32 @@ impl World {
         })
     }
 
-    /// Node's side of OrtresdProviderAuth.ts for one instance, until the task is aborted.
     fn register(&self, registration_id: &str, instance_id: &str) -> (SharedAsks, JoinHandle<()>) {
-        let asks = SharedAsks::default();
         let environment: HashMap<String, String> = std::env::vars().collect();
-        let mut stream = self.sign_ins.register(json!({
+        let stream = self.sign_ins.register(json!({
             "registrationId": registration_id,
             "instanceId": instance_id,
             "settings": { "source": "local", "commandPath": self.node_program },
             "cwd": self.folder.path(),
             "environment": environment,
         }));
+        self.serve(registration_id, stream, self.spawn_of(instance_id))
+    }
+
+    /// Node's side of OrtresdProviderAuth.ts for one instance, until the task is aborted.
+    pub(super) fn serve(
+        &self,
+        registration_id: &str,
+        mut stream: ChunkStream,
+        spawn: Value,
+    ) -> (SharedAsks, JoinHandle<()>) {
+        let asks = SharedAsks::default();
         let (sign_ins, shared) = (self.sign_ins.clone(), asks.clone());
-        let (registration_id, spawn) = (registration_id.to_owned(), self.spawn_of(instance_id));
+        let registration_id = registration_id.to_owned();
         let node = tokio::spawn(async move {
             while let Some(Ok(batch)) = stream.next().await {
                 for ask in batch {
+                    lock(&shared).sent.push_str(&ask.to_string());
                     let tag = ask["_tag"].as_str().unwrap();
                     if tag == "Registered" {
                         continue;
@@ -202,7 +214,7 @@ impl World {
         answer.expect(tag).encode()["exit"].take()
     }
 
-    async fn exit(&self, tag: &str, payload: &Value) -> Value {
+    pub(super) async fn exit(&self, tag: &str, payload: &Value) -> Value {
         self.exit_for(&client(&[SCOPE], Some("session-1")), tag, payload)
             .await
     }
@@ -299,7 +311,18 @@ async fn answers_every_recorded_case_like_node() {
         if let Some(started) = exit["value"]["flowId"].as_str() {
             started.clone_into(&mut flow_id);
         }
-        assert_eq!(normalized(&exit, &flow_id), recorded["exit"], "{name}");
+        let answered = normalized(&exit, &flow_id);
+        // The answer to a response holds the state of that moment, and the agent, which has the
+        // response by then, may have gone on. What it settles on is compared below.
+        let has_gone_on = case["method"] == RESPOND
+            && answered["_tag"] == "Success"
+            && answered["value"]["phase"] != recorded["exit"]["value"]["phase"];
+        if has_gone_on {
+            assert_eq!(answered["value"]["flowId"], "<flow>", "{name}");
+            assert!(case["until"].is_string(), "{name}");
+        } else {
+            assert_eq!(answered, recorded["exit"], "{name}");
+        }
         let Some(phase) = case["until"].as_str() else {
             continue;
         };
@@ -525,6 +548,21 @@ fn valid_requests() -> Vec<(&'static str, Value)> {
     respond["response"] = json!({ "type": "browser", "action": "accept" });
     let mut complete = of_flow.clone();
     complete["callbackUrl"] = json!("http://localhost/callback");
+    let transferred = json!({
+        "registration": { "clientId": "oaiapp_test" },
+        "credentials": {
+            "clientId": "oaiapp_test",
+            "accessToken": "access",
+            "refreshToken": "refresh",
+            "expiresAt": 1,
+            "earliestRefreshAt": null,
+            "scopes": [],
+            "subject": "user-test",
+            "email": null,
+            "idToken": "identity",
+            "issuer": "https://identity.test",
+        },
+    });
     vec![
         (START, json!({ "instanceId": "signin" })),
         (RESPOND, respond),
@@ -535,6 +573,10 @@ fn valid_requests() -> Vec<(&'static str, Value)> {
             json!({ "instanceId": "signin", "methodId": "m" }),
         ),
         (LOGOUT, json!({ "instanceId": "signin" })),
+        (
+            IMPORT_PROFILE,
+            json!({ "instanceId": "signin", "profile": transferred }),
+        ),
         (SUBSCRIBE, json!({ "instanceId": "signin" })),
         (LOGOUT_ACP_REGISTRY, json!({ "instanceId": "signin" })),
     ]
