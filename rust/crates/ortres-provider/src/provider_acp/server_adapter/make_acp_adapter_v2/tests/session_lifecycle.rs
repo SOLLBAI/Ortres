@@ -78,6 +78,16 @@ async fn negotiates_and_runs_a_native_fork_with_the_credentials_of_its_thread() 
         |native, _| {
             let mut start = started("mock-session-1");
             start.initialize_result["agentCapabilities"]["sessionCapabilities"]["fork"] = json!({});
+            start.session_setup_result = json!({
+                "configOptions": [{
+                    "id": "model",
+                    "name": "Model",
+                    "category": "model",
+                    "type": "select",
+                    "currentValue": "default",
+                    "options": [{ "value": "default", "name": "Auto" }],
+                }],
+            });
             native.calls.queue::<Started>("start", Ok(start));
             native
                 .calls
@@ -328,9 +338,11 @@ async fn a_failed_rollback_replacement_can_no_longer_report_anything() {
     let failed = open.agents.native(1).update_handler().unwrap();
     let _ = soon(failed(stale)).await;
     assert_eq!(open.sent_events().await, Vec::<Value>::new());
-    let mutate = Arc::clone(&lock(&mutations)[1]);
-    mutate(AcpBackgroundTaskMutation {
-        session_id: "mock-session-1".to_owned(),
+    // A replacement gets its extensions at the commit, so the failed one never had any.
+    let handlers = lock(&mutations).clone();
+    assert_eq!(handlers.len(), 2);
+    handlers[1](AcpBackgroundTaskMutation {
+        session_id: "mock-session-3".to_owned(),
         task_id: "stale-failed-replacement-task".to_owned(),
         status: AcpBackgroundTaskStatus::Running,
         output: None,

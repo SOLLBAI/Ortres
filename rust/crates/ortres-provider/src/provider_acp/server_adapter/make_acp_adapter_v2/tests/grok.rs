@@ -16,6 +16,7 @@ use crate::provider_grok::server_xai_acp_extension::{
 };
 use crate::provider_grok::settings::GrokSettings;
 use crate::server_status::CommandResult;
+use crate::xai_tool_calls::normalize_xai_acp_tool_call_state;
 
 const TASK: &str = "call-fb9d0000-0000-0000-0000-000000000026-29";
 const DEBOUNCE: Duration = Duration::from_secs(3);
@@ -351,6 +352,7 @@ async fn ends_an_empty_successful_foreground_command_when_the_turn_completes() {
     const TOOL: &str = "tool-call-empty-success-1";
     let harness = adapter(
         |flavor| {
+            flavor.normalize_tool_call = Some(Arc::new(normalize_xai_acp_tool_call_state));
             flavor.restart_runtime_after_interrupt = true;
             flavor.terminate_runtime_process_group_on_interrupt = true;
         },

@@ -155,5 +155,7 @@ async fn runs_a_whole_turn_through_the_adapter_of_the_driver() {
     session.start_input(turn).await;
     let failed = session.through_terminal().await.pop().unwrap();
     assert_eq!(failed["status"], "failed");
-    assert_eq!(failed["failure"]["message"], "The model could not answer.");
+    // An ACP error's own text stays out of the thread; the flavor names no failure of its own.
+    assert_eq!(failed["failure"]["message"], "Provider turn failed.");
+    assert_eq!(failed["failure"]["class"], "provider_error");
 }

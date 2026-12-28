@@ -2733,7 +2733,12 @@ async fn runs_a_whole_turn_through_the_adapter_of_a_driver_instance() {
         json!({
             "turnId": turn_id,
             "terminal": "completed",
-            "usage": { "inputTokens": 120, "outputTokens": 30, "reasoningTokens": 10 },
+            "usage": {
+                "inputTokens": 120,
+                "outputTokens": 30,
+                "cachedTokens": 0,
+                "reasoningTokens": 10,
+            },
         }),
     );
     events.extend(session.collect_turn().await);
