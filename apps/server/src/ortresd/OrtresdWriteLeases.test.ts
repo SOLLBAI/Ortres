@@ -18,6 +18,7 @@ const makeLeases = Effect.gen(function* () {
     library: Semaphore.makeUnsafe(1),
     agentProfiles: Semaphore.makeUnsafe(1),
     keybindings: Semaphore.makeUnsafe(1),
+    settings: Semaphore.makeUnsafe(1),
   };
   const invalidated: Array<string> = [];
   /** Each claim of a status fetch, and how it was settled once the claim ended. */
@@ -286,6 +287,7 @@ it.effect("a file lease holds only its own files, needs no repository and drops 
       ["library", "agentProfiles"],
       ["agentProfiles", "library"],
       ["keybindings", "library"],
+      ["settings", "library"],
     ] as const) {
       yield* leases.acquire({ leaseId: lock, cwd: "", lock });
       assert.strictEqual(yield* nodeWrite, "node wrote");

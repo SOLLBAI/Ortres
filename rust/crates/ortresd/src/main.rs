@@ -367,6 +367,7 @@ mod provider {
     pub mod claude_adapter_v2;
     pub mod claude_code_model_routes;
     pub mod claude_provider;
+    pub mod codex_adapter_v2;
     pub mod codex_app_server_client_factory;
     pub mod codex_chat_gpt_handoff;
     pub mod codex_fallback_instructions;
@@ -501,6 +502,7 @@ mod server_methods;
 mod server_refresh_usage_rates;
 mod server_run_storage_cleanup;
 mod server_settings;
+mod server_update_settings;
 pub(crate) use ortres_forge::server_source_control_host;
 pub(crate) use ortres_forge::server_source_control_provider;
 mod settings_models;

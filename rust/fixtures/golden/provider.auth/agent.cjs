@@ -57,8 +57,6 @@ if (command === "login") {
       return undefined;
     },
     logout,
-    // Node picks the method before it knows the agent's version, so it sends the v2 name to all.
-    "auth/logout": logout,
     "session/new": () =>
       bare || profile === "refuses" || fs.existsSync(signedIn)
         ? { result: { sessionId: "session" } }

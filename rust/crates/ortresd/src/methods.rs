@@ -138,6 +138,7 @@ const ASSETS_CREATE_URL: &str = "assets.createUrl";
 const ASSETS_PERSIST_CHAT_ATTACHMENTS: &str = "assets.persistChatAttachments";
 const GET_SETTINGS: &str = "server.getSettings";
 use crate::server_list_text_generator_models::LIST_TEXT_GENERATOR_MODELS;
+use crate::server_update_settings::UPDATE_SETTINGS;
 const SERVER_PROBE: &str = "server.probe";
 const SUBSCRIBE_VCS_BRANCH: &str = "subscribeVcsBranch";
 const SUBSCRIBE_VCS_STATUS: &str = "subscribeVcsStatus";
@@ -258,6 +259,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     }
                     Some(PEER_LINK_NAMES | AGENT_SESSIONS_SCAN | GET_SETTINGS) => {
                         payload.is_some_and(Value::is_object)
+                    }
+                    Some(UPDATE_SETTINGS) => {
+                        payload.is_some_and(crate::server_update_settings::is_valid_input)
                     }
                     Some(tag) if crate::peer::rpc::handles(tag) => payload
                         .is_some_and(|payload| crate::peer::rpc::is_valid_input(tag, payload)),
@@ -917,6 +921,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | ASSETS_CREATE_URL
             | ASSETS_PERSIST_CHAT_ATTACHMENTS
             | GET_SETTINGS
+            | UPDATE_SETTINGS
             | LIST_TEXT_GENERATOR_MODELS
             | PROVIDER_CHATGPT_RECONNECT_PROFILE
             | SUBSCRIBE_VCS_BRANCH
@@ -1358,6 +1363,13 @@ pub fn router(
         .ancestors()
         .nth(2)
         .map(std::path::Path::to_path_buf);
+    let router = crate::server_update_settings::route(
+        router,
+        &scopes,
+        state.vcs.node(),
+        &state.settings,
+        settings_client,
+    );
     let router = relay_client_rpc::routes(router, &scopes, base_dir, state.settings.managed_policy);
     let router =
         crate::shell_open_in_editor::route(router, &scopes, crate::shell_open_in_editor::launcher);
