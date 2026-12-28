@@ -25,6 +25,7 @@ use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
 use ortres_provider::provider_core::server_snapshot::{
     ManagedServerProvider as _, ServerSettingsError,
 };
+use ortres_provider::provider_core::server_text_generation_operations::ProviderTextGeneration;
 use ortres_provider::provider_cursor::server_adapter::CURSOR_DRIVER_KIND;
 use ortres_provider::provider_cursor::server_driver::{
     CursorDriverEnv, create_cursor_provider_instance,
@@ -214,22 +215,13 @@ pub type ConsumeResetCredit = Arc<
 /// `ProviderInstance` that the registry does not read.
 pub struct BuiltInDriverMembers {
     pub continuation_identity: core::ProviderContinuationIdentity,
-    pub orchestration_adapter: Box<dyn Any + Send + Sync>,
-    pub text_generation: Box<dyn Any + Send + Sync>,
+    pub orchestration_adapter: Arc<dyn ProviderAdapterV2>,
+    pub text_generation: Arc<ProviderTextGeneration>,
     pub auth: Option<Box<dyn Any + Send + Sync>>,
     pub acp_session_management: Option<AcpRegistrySessionManagementService>,
     pub consume_reset_credit: Option<ConsumeResetCredit>,
     /// `snapshot.refreshUsage`; `None` where the provider has none.
     pub refresh_usage: RefreshUsage,
-}
-
-impl BuiltInDriverMembers {
-    /// `None` when the driver put something else in `orchestration_adapter`.
-    pub fn provider_adapter(&self) -> Option<Arc<dyn ProviderAdapterV2>> {
-        self.orchestration_adapter
-            .downcast_ref::<Arc<dyn ProviderAdapterV2>>()
-            .cloned()
-    }
 }
 
 /// What a driver made for one instance.

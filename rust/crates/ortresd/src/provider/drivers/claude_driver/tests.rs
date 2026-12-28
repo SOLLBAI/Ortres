@@ -25,6 +25,7 @@ use super::*;
 use crate::process_runner::{ChildProcessHandle, ChildProcessSpawner};
 use crate::provider::claude_code_model_routes::{SettingsKey, make_claude_code_model_routes};
 use crate::provider::claude_reset_credits::{HttpFuture, HttpRequest, HttpResponse};
+use crate::provider::drivers::idle_adapter::IdleAdapter;
 use crate::reset_credit_coordinator::layer_test;
 
 struct NoRegistry;
@@ -363,7 +364,10 @@ impl Fixture {
                 branch_names: Arc::new(GitBranchNames),
             },
             create_claude_adapter_v2: Arc::new(|_, _| {
-                ready(Ok(Box::new(()) as Box<dyn Any + Send + Sync>)).boxed()
+                ready(Ok(
+                    Arc::new(IdleAdapter("claudeAgent")) as Arc<dyn ProviderAdapterV2>
+                ))
+                .boxed()
             }),
         }
     }
@@ -755,7 +759,10 @@ async fn routes_a_turns_catalog_without_a_cwd_and_leaves_launch_settings_alone()
     let capture = Arc::clone(&given);
     env.create_claude_adapter_v2 = Arc::new(move |_, options: ClaudeAdapterV2Options| {
         *capture.lock().unwrap() = Some(options.route_model_catalog);
-        ready(Ok(Box::new(()) as Box<dyn Any + Send + Sync>)).boxed()
+        ready(Ok(
+            Arc::new(IdleAdapter("claudeAgent")) as Arc<dyn ProviderAdapterV2>
+        ))
+        .boxed()
     });
     let input = ProviderDriverCreateInput {
         instance_id: "claude_routes".to_owned(),

@@ -320,7 +320,7 @@ fn extract_kiro_subagent_update(tool: &AcpToolCallState) -> Option<AcpAdapterV2S
             .get("rawOutput")
             .and_then(Value::as_str)
             .map(str::to_owned),
-        suppress_normal_tool: false,
+        suppress_normal_tool: true,
     })
 }
 

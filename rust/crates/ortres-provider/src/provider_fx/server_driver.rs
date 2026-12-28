@@ -18,7 +18,6 @@ use super::settings::FxSettings;
 use crate::provider_acp::server_adapter::acp_driver_services::AcpDriverServices;
 use crate::provider_core::server_driver::{
     ProviderDriver, ProviderDriverCreateInput, ProviderDriverMetadata, ProviderInstance,
-    boxed_adapter,
 };
 use crate::provider_core::server_driver_snapshot::{
     DriverIdentity, DriverSnapshot, DriverSnapshotInput, DriverSnapshotServices,
@@ -151,9 +150,9 @@ pub async fn create_fx_provider_instance(
         invalidate_caches: None,
         after_update: None,
         consume_reset_credit: None,
-        orchestration_adapter: boxed_adapter(orchestration_adapter),
+        orchestration_adapter: Arc::new(orchestration_adapter),
         // See `supportsTextGeneration` in `server_status`.
-        text_generation: Box::new(unsupported_text_generation(
+        text_generation: Arc::new(unsupported_text_generation(
             "fx does not provide application text generation.",
         )),
         auth: None,
@@ -229,8 +228,7 @@ mod tests {
             refreshed["continuation"],
             json!({ "groupKey": "fx:instance:fx-home" })
         );
-        let adapter = instance.provider_adapter().unwrap();
-        assert_eq!(adapter.driver(), instance.driver_kind);
+        assert_eq!(instance.orchestration_adapter.driver(), FX_DRIVER_KIND);
 
         let workspace = (instance.snapshot_for_cwd.unwrap())("/work").await.unwrap();
         assert_eq!(workspace["version"], "0.0.13");

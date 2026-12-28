@@ -14,6 +14,7 @@ use futures::future::BoxFuture;
 
 use crate::provider_core::server_errors::ProviderDriverError;
 use crate::provider_core::server_provider_adapter::ProviderAdapterV2;
+use crate::provider_core::server_text_generation_operations::ProviderTextGeneration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderDriverMetadata {
@@ -64,25 +65,10 @@ pub struct ProviderInstance {
                 + Sync,
         >,
     >,
-    /// It holds an `Arc<dyn ProviderAdapterV2>`: see [`boxed_adapter`].
-    pub orchestration_adapter: Box<dyn Any + Send + Sync>,
-    pub text_generation: Box<dyn Any + Send + Sync>,
+    pub orchestration_adapter: Arc<dyn ProviderAdapterV2>,
+    pub text_generation: Arc<ProviderTextGeneration>,
     pub auth: Option<Box<dyn Any + Send + Sync>>,
     pub acp_session_management: Option<serde_json::Value>,
-}
-
-/// An `orchestration_adapter` that the orchestrator can use.
-pub fn boxed_adapter(adapter: impl ProviderAdapterV2 + 'static) -> Box<dyn Any + Send + Sync> {
-    Box::new(Arc::new(adapter) as Arc<dyn ProviderAdapterV2>)
-}
-
-impl ProviderInstance {
-    /// `None` when the driver put something else in `orchestration_adapter`.
-    pub fn provider_adapter(&self) -> Option<Arc<dyn ProviderAdapterV2>> {
-        self.orchestration_adapter
-            .downcast_ref::<Arc<dyn ProviderAdapterV2>>()
-            .cloned()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,9 +1,5 @@
 #![allow(dead_code)]
 //! The provider instances as `ProviderAdapterRegistry.ts` reads them.
-//!
-//! A driver puts its adapter in with
-//! [`boxed_adapter`](ortres_provider::provider_core::server_driver::boxed_adapter); nothing else
-//! registers it with the orchestrator.
 
 use std::sync::Arc;
 
@@ -60,19 +56,17 @@ impl ProviderAdapterInstances for AdapterInstances {
 }
 
 /// `None`, with an error in the log, for an instance the orchestrator must not start sessions of:
-/// one without an adapter, or with a sign-in this module cannot ask whether it is changing.
+/// one with a sign-in this module cannot ask whether it is changing.
 fn registered(instance: ProviderInstance) -> Option<RegisteredProviderInstance> {
     let members = instance
         .driver_members
         .downcast_ref::<BuiltInDriverMembers>();
-    let adapter = members.and_then(BuiltInDriverMembers::provider_adapter);
     let auth = members.map(|members| adapter_auth(&instance.driver_kind, members));
-    let (Some(members), Some(orchestration_adapter), Some(Ok(auth))) = (members, adapter, auth)
-    else {
+    let (Some(members), Some(Ok(auth))) = (members, auth) else {
         tracing::error!(
             instance_id = %instance.instance_id,
             driver = %instance.driver_kind,
-            "Provider instance has no orchestration adapter"
+            "Provider instance has a sign-in the orchestrator does not know"
         );
         return None;
     };
@@ -84,7 +78,7 @@ fn registered(instance: ProviderInstance) -> Option<RegisteredProviderInstance> 
         instance_id: instance.instance_id,
         driver_kind: instance.driver_kind,
         enabled: instance.enabled,
-        orchestration_adapter,
+        orchestration_adapter: Arc::clone(&members.orchestration_adapter),
         auth,
     })
 }

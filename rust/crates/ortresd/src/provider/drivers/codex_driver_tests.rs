@@ -24,6 +24,7 @@ use crate::provider::codex_provider::OpenCodexAppServer;
 use crate::provider::codex_provider::tests::{
     Harness, answers, fake_app_servers, harness, initialize_result, output, settings,
 };
+use crate::provider::drivers::idle_adapter::IdleAdapter;
 use crate::reset_credit_coordinator::layer_test;
 
 /// A Linux machine with these files and symlinks. Only `npm` answers; `mise` fails to start, and
@@ -190,7 +191,8 @@ pub fn driver_env(codex: CodexProviderServices, machine: Machine) -> (CodexDrive
             let adapters = Arc::clone(&adapters);
             Arc::new(move |input, options| {
                 adapters.lock().unwrap().push((input, options));
-                std::future::ready(Ok(Box::new(()) as Box<dyn Any + Send + Sync>)).boxed()
+                let adapter: Arc<dyn ProviderAdapterV2> = Arc::new(IdleAdapter("codex"));
+                std::future::ready(Ok(adapter)).boxed()
             })
         },
         make_codex_managed_runtime: Arc::new(|_| panic!("no managed runtime expected")),
