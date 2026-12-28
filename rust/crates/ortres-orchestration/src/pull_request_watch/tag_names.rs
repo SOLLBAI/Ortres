@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use ortres_shared::js_text::{is_js_space, js_trim};
+use ortres_shared::js_text::{collapse_js_spaces, is_js_space, js_trim};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -337,7 +337,7 @@ fn without_markup(body: &str) -> String {
 
 fn snippet(body: &str) -> String {
     let uncommented = strip_html_comments(body);
-    let collapsed = collapse_whitespace(&without_markup(&uncommented));
+    let collapsed = collapse_js_spaces(&without_markup(&uncommented));
     let text = js_trim(&collapsed);
     let units: Vec<u16> = text.encode_utf16().collect();
     if units.len() <= SNIPPET_LENGTH {
@@ -380,23 +380,6 @@ fn strip_html_comments(body: &str) -> String {
         out.push(' ');
         rest = &after[close + 3..];
     }
-}
-
-fn collapse_whitespace(text: &str) -> String {
-    let mut out = String::new();
-    let mut in_whitespace = false;
-    for c in text.chars() {
-        if is_js_space(c) {
-            if !in_whitespace {
-                out.push(' ');
-                in_whitespace = true;
-            }
-        } else {
-            in_whitespace = false;
-            out.push(c);
-        }
-    }
-    out
 }
 
 fn listed<T>(items: &[T], line: impl Fn(&T) -> String) -> Vec<String> {
