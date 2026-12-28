@@ -64,6 +64,7 @@ fn guide_node(state: Arc<Mutex<Node>>) -> Arc<NodeCalls> {
                     "reviewGuidePullRequest" => {
                         state.reads[payload["read"].as_str().unwrap()].clone()
                     }
+                    "pullRequestDetailRead" => Value::Null,
                     other => panic!("{other}"),
                 };
                 state.asked.push((tag, payload));
