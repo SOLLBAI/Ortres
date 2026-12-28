@@ -11010,6 +11010,8 @@
   "7c1d2050b1191c1b": "Sampling on demand",
   "d2b0987f8c907e13": "Sampling every {ms} ms",
   "4a3d538e12caed70": "{count, plural, one {Sampling every {seconds} second} other {Sampling every {seconds} seconds}}",
+  "a4eecfb90698f641": "App window",
+  "752e9c14ca501f25": "Browser tab",
   "32c787e014d8f2ec": "Backend child",
   "ca84041dbbfb9e45": "Electron main",
   "0693ca29c961e19b": "Renderer",
