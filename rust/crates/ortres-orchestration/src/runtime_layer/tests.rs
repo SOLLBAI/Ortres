@@ -195,9 +195,13 @@ impl World {
     /// Lets the worker do everything that waits in the outbox, and the runtime react to it.
     async fn work(&self) {
         turns().await;
-        while self.runtime.effect_worker.drain(100).await.unwrap() > 0 {
+        for _ in 0..100 {
+            if self.runtime.effect_worker.drain(100).await.unwrap() == 0 {
+                return;
+            }
             turns().await;
         }
+        panic!("the outbox never empties");
     }
 
     /// Stores events as another part of the server does. `id` and `occurredAt` are filled in.
