@@ -224,10 +224,8 @@ class Flow {
   }
 
   subscribeShell() {
-    this.shellSubscription = this.client.stream(
-      "orchestration.subscribeShell",
-      {},
-      (item) => this.shell.push(item),
+    this.shellSubscription = this.client.stream("orchestration.subscribeShell", {}, (item) =>
+      this.shell.push(item),
     );
   }
 
@@ -334,7 +332,9 @@ class Flow {
     const rows = readRows(this.home, owners);
     for (const thread of this.threads) {
       const stored = rows
-        .filter(({ kind, value }) => kind === "orchestration_events" && value.stream_id === thread.id)
+        .filter(
+          ({ kind, value }) => kind === "orchestration_events" && value.stream_id === thread.id,
+        )
         .map(({ value }) => value.sequence);
       const last = Math.max(0, ...stored);
       if (thread.ended === undefined) {
@@ -354,13 +354,12 @@ class Flow {
     const events = this.threads.flatMap((thread) =>
       thread.items
         .filter((item) => item.kind === "event")
-        .map(({ event }) => ({ threadId: thread.id, event })),
+        .map(({ event }) => ({
+          entity: `${thread.id} ${entityOf(event.type, event.payload, thread.id)}`,
+          ...event,
+        })),
     );
-    const told = histories(events, ({ threadId, event }) => ({
-      entity: `${threadId} ${entityOf(event.type, event.payload, threadId)}`,
-      type: event.type,
-      payload: event.payload,
-    })).map(({ item, nth }) => ({ kind: "thread events", value: { nth, ...item } }));
+    const told = histories(events).map((value) => ({ kind: "thread events", value }));
     // The shell sends the newest state only, so what was between depends on the clock.
     const newest = new Map();
     for (const item of this.shell) {

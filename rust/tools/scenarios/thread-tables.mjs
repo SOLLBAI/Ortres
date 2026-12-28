@@ -105,11 +105,13 @@ export function readRows(home, owners) {
           Object.fromEntries(Object.entries(row).map(([key, value]) => [key, parsed(value)])),
         );
       if (kind !== "orchestration_events") return rows.map((value) => ({ kind, value }));
-      return histories(rows, (row) => ({
-        entity: entityOf(row.event_type, row.payload_json, row.stream_id),
-        type: row.event_type,
-        payload: row.payload_json,
-      })).map(({ item, nth }) => ({ kind, value: { nth, ...item } }));
+      const events = rows.map(({ event_type: type, payload_json: payload, ...row }) => ({
+        entity: entityOf(type, payload, row.stream_id),
+        type,
+        payload,
+        ...row,
+      }));
+      return histories(events).map((value) => ({ kind, value }));
     }),
   );
 }
@@ -118,31 +120,35 @@ export function entityOf(type, payload, threadId) {
   return `${type.split(".")[0]}:${payload?.id ?? payload?.threadId ?? threadId}`;
 }
 
-/** Streamed text reaches the store in as many pieces as the clock allowed. */
+/** What grows while a record is streamed. */
 const STREAMED = new Set(["text", "updatedAt", "output"]);
 
 function withoutStreamed(value) {
-  return JSON.stringify(value, (key, child) => (STREAMED.has(key) ? undefined : child));
+  return JSON.parse(
+    JSON.stringify(value, (key, child) => (STREAMED.has(key) ? undefined : child)) ?? "null",
+  );
 }
 
 /**
- * Records of different entities may come in any order, those of one entity may not: each item gets
- * its place among the items of its own entity. Of a streamed text only the last piece counts.
+ * Items of different entities may come in any order, those of one entity may not: each item gets
+ * its place among the items of its own entity. `item` names its `entity`, `type` and `payload`.
+ * A streamed text arrives in as many pieces as the clock allowed, so only the finished one counts.
  */
-export function histories(items, describe) {
+export function histories(items) {
   const kept = new Map();
   for (const item of items) {
-    const { entity, type, payload } = describe(item);
+    const { entity, type, payload } = item;
     // Whether a run waits depends on the memory that the machine has free.
     if (payload?.waitingForCapacity === true) continue;
     const history = kept.get(entity) ?? [];
     kept.set(entity, history);
-    const mark = `${type} ${withoutStreamed(payload)}`;
+    const mark = `${type} ${JSON.stringify(withoutStreamed(payload))}`;
     if (history.at(-1)?.mark === mark) history.pop();
-    history.push({ mark, item });
+    const streams = payload?.streaming === true || payload?.status === "running";
+    history.push({ mark, item: streams ? { ...item, payload: withoutStreamed(payload) } : item });
   }
   return [...kept.values()].flatMap((history) =>
-    history.map(({ item }, nth) => ({ item, nth: nth + 1 })),
+    history.map(({ item: { entity: _, ...item } }, nth) => ({ nth: nth + 1, ...item })),
   );
 }
 
@@ -204,11 +210,9 @@ export function evenOut(rows, maskPaths) {
     names = next;
   }
   const sortKey = ({ kind, text }) =>
-    [
-      kind,
-      text.replace(GENERATED, "<ID>"),
-      text.replace(GENERATED, (id) => names.get(id)),
-    ].join("\n");
+    [kind, text.replace(GENERATED, "<ID>"), text.replace(GENERATED, (id) => names.get(id))].join(
+      "\n",
+    );
   const sorted = texts
     .map((row) => ({ ...row, key: sortKey(row) }))
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
