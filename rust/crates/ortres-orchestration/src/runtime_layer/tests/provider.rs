@@ -1,5 +1,6 @@
-//! A provider whose turns end at once with an answer.
+//! A provider whose turns end at once with an answer, or when a case ends them.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures::StreamExt;
@@ -32,6 +33,45 @@ pub(super) struct Seen {
     pub(super) prompts: Mutex<Vec<String>>,
     pub(super) unloaded: Mutex<Vec<String>>,
     pub(super) deleted: Mutex<Vec<String>>,
+    pub(super) steers: Mutex<Vec<String>>,
+    pub(super) interrupted: Mutex<Vec<String>>,
+    pub(super) rollbacks: Mutex<Vec<ProviderAdapterV2RollbackThreadInput>>,
+    pub(super) fails_rollback: AtomicBool,
+    /// Turns run until [`Seen::finish`] or an interrupt.
+    holds_turns: AtomicBool,
+    running: Mutex<Vec<Turn>>,
+    /// The turns of processes that are gone. They keep their streams open: nothing ends them.
+    lost: Mutex<Vec<Turn>>,
+}
+
+impl Seen {
+    pub(super) fn hold_turns(&self) {
+        self.holds_turns.store(true, Ordering::SeqCst);
+    }
+
+    /// The texts of the prompts of all turns, in order.
+    pub(super) fn prompts(&self) -> Vec<String> {
+        self.prompts.lock().unwrap().clone()
+    }
+
+    /// Ends the only running turn with an answer.
+    pub(super) fn finish(&self) {
+        let mut running = self.running.lock().unwrap();
+        assert_eq!(running.len(), 1);
+        running.remove(0).complete();
+    }
+
+    pub(super) fn lose_turns(&self) {
+        let running = std::mem::take(&mut *self.running.lock().unwrap());
+        self.lost.lock().unwrap().extend(running);
+    }
+}
+
+/// A turn that the provider accepted.
+struct Turn {
+    input: ProviderAdapterV2TurnInput,
+    record: Value,
+    events: UnboundedSender<ProviderAdapterV2Event>,
 }
 
 pub(super) struct AnsweringAdapter(pub(super) Arc<Seen>);
@@ -95,16 +135,14 @@ struct AnsweringSession {
     received: Mutex<Option<UnboundedReceiver<ProviderAdapterV2Event>>>,
 }
 
-impl AnsweringSession {
-    fn emit(&self, event: Value) {
-        let event = serde_json::from_value(event).unwrap();
-        self.events.unbounded_send(event).unwrap();
-    }
-
-    fn answer(&self, input: &ProviderAdapterV2TurnInput) {
+impl Turn {
+    fn start(
+        input: ProviderAdapterV2TurnInput,
+        events: UnboundedSender<ProviderAdapterV2Event>,
+    ) -> Self {
         let turn_id = format!("turn:{}", input.attempt_id);
         let native = json!({ "driver": DRIVER, "nativeId": turn_id, "strength": "strong" });
-        let turn = json!({
+        let record = json!({
             "id": turn_id,
             "providerThreadId": input.provider_thread["id"],
             "nodeId": input.root_node_id,
@@ -115,8 +153,31 @@ impl AnsweringSession {
             "startedAt": AT,
             "completedAt": null,
         });
-        let updated = |turn: &Value| json!({ "type": "provider_turn.updated", "driver": DRIVER, "providerTurn": turn });
-        self.emit(updated(&turn));
+        let turn = Self {
+            input,
+            record,
+            events,
+        };
+        turn.emit_updated(json!({}));
+        turn
+    }
+
+    fn emit(&self, event: Value) {
+        let event = serde_json::from_value(event).unwrap();
+        self.events.unbounded_send(event).unwrap();
+    }
+
+    fn emit_updated(&self, fields: Value) {
+        self.emit(json!({
+            "type": "provider_turn.updated",
+            "driver": DRIVER,
+            "providerTurn": spread(&self.record, fields),
+        }));
+    }
+
+    fn complete(self) {
+        let Self { input, record, .. } = &self;
+        let turn_id = record["id"].as_str().unwrap();
         self.emit(json!({
             "type": "turn_item.updated",
             "driver": DRIVER,
@@ -141,16 +202,19 @@ impl AnsweringSession {
                 "streaming": false,
             },
         }));
-        let ended = json!({ "status": "completed", "completedAt": AT });
-        self.emit(updated(&spread(&turn, ended)));
+        self.end("completed");
+    }
+
+    fn end(self, status: &str) {
+        self.emit_updated(json!({ "status": status, "completedAt": AT }));
         self.emit(json!({
             "type": "turn.terminal",
             "driver": DRIVER,
-            "providerThreadId": input.provider_thread["id"],
-            "providerTurnId": turn_id,
-            "runOrdinal": input.run_ordinal,
+            "providerThreadId": self.input.provider_thread["id"],
+            "providerTurnId": self.record["id"],
+            "runOrdinal": self.input.run_ordinal,
             "threadDisposition": "reusable",
-            "status": "completed",
+            "status": status,
             "failure": null,
         }));
     }
@@ -185,7 +249,9 @@ impl ProviderAdapterV2SessionRuntime for AnsweringSession {
     }
 
     fn ensure_thread(&self, input: ProviderAdapterV2EnsureThreadInput) -> Answer<Value> {
-        let native = format!("native:{}", input.thread_id);
+        let known = input.existing_provider_thread.as_ref();
+        let known = known.and_then(|thread| thread["nativeThreadRef"]["nativeId"].as_str());
+        let native = known.map_or_else(|| format!("native:{}", input.thread_id), str::to_owned);
         let created = json!({
             "id": format!("provider-thread:{native}"),
             "driver": DRIVER,
@@ -217,16 +283,29 @@ impl ProviderAdapterV2SessionRuntime for AnsweringSession {
 
     fn start_turn(&self, input: ProviderAdapterV2TurnInput) -> Answer<()> {
         (self.seen.prompts.lock().unwrap()).push(input.message.text.clone());
-        self.answer(&input);
+        let turn = Turn::start(input, self.events.clone());
+        if self.seen.holds_turns.load(Ordering::SeqCst) {
+            self.seen.running.lock().unwrap().push(turn);
+        } else {
+            turn.complete();
+        }
         Box::pin(async { Ok(()) })
     }
 
-    fn steer_turn(&self, _input: ProviderAdapterV2SteerInput) -> Answer<()> {
-        not_used("steerTurn")
+    fn steer_turn(&self, input: ProviderAdapterV2SteerInput) -> Answer<()> {
+        self.seen.steers.lock().unwrap().push(input.message.text);
+        Box::pin(async { Ok(()) })
     }
 
-    fn interrupt_turn(&self, _input: ProviderAdapterV2InterruptInput) -> Answer<()> {
-        not_used("interruptTurn")
+    fn interrupt_turn(&self, input: ProviderAdapterV2InterruptInput) -> Answer<()> {
+        let mut running = self.seen.running.lock().unwrap();
+        let of_input = |turn: &Turn| turn.record["id"] == input.provider_turn_id.as_str();
+        if let Some(index) = running.iter().position(of_input) {
+            running.remove(index).end("interrupted");
+        }
+        let mut interrupted = self.seen.interrupted.lock().unwrap();
+        interrupted.push(input.provider_turn_id);
+        Box::pin(async { Ok(()) })
     }
 
     fn respond_to_runtime_request(
@@ -256,9 +335,32 @@ impl ProviderAdapterV2SessionRuntime for AnsweringSession {
 
     fn rollback_thread(
         &self,
-        _input: ProviderAdapterV2RollbackThreadInput,
+        input: ProviderAdapterV2RollbackThreadInput,
     ) -> Answer<ProviderAdapterV2ThreadSnapshot> {
-        not_used("rollbackThread")
+        let rewound =
+            json!({ "driver": DRIVER, "nativeId": "native:rewound", "strength": "strong" });
+        let provider_thread = spread(
+            &input.provider_thread,
+            json!({ "nativeThreadRef": rewound }),
+        );
+        self.seen.rollbacks.lock().unwrap().push(input);
+        let rolled_back = if self.seen.fails_rollback.load(Ordering::SeqCst) {
+            Err(ProviderAdapterV2Error::RollbackThread {
+                driver: DRIVER.to_owned(),
+                provider_thread_id: provider_thread["id"].as_str().unwrap().to_owned(),
+                checkpoint_id: None,
+                cause: None,
+            })
+        } else {
+            Ok(ProviderAdapterV2ThreadSnapshot {
+                provider_thread,
+                messages: Vec::new(),
+                reasoning_message_ids: None,
+                runtime_requests: Vec::new(),
+                provider_payload: None,
+            })
+        };
+        Box::pin(async { rolled_back })
     }
 
     fn fork_thread(&self, _input: ProviderAdapterV2ForkThreadInput) -> Answer<Value> {

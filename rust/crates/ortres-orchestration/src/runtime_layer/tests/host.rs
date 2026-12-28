@@ -1,6 +1,7 @@
 //! A host for the runtime. What no case reaches panics.
 
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
@@ -14,13 +15,16 @@ use ortres_provider::server_mcp_provider_sessions;
 use ortres_provider::server_mcp_session::McpProviderSessionConfig;
 use ortres_shared::agent_scope::AgentScope;
 use ortres_shared::server_settings::{ModelSelection, ServerSettings};
+use ortres_store::thread_records::records::get_thread_records;
+use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::{Value, json};
 
 use super::super::*;
 use crate::checkpoint_capture_service::{CaptureExecuteInput, CheckpointCaptureExecutionError};
 use crate::checkpoint_rollback_service::RollbackTaskFolder;
 use crate::checkpoint_rollback_service::service::{RecreateCheckout, Rollback};
-use crate::event_sink::write_effect::WriteCause;
+use crate::event_sink::write_effect::{WriteCause, WriteWithEffectsInput};
+use crate::orchestrator::helpers::{find, spread, text};
 use crate::orchestrator::world::services::{
     WorldOutputSchemas, WorldProjects, canonicalize_git_cafe_pull_request_url,
 };
@@ -43,14 +47,115 @@ use super::provider::{AnsweringAdapter, Seen};
 type Called<'a, T> = BoxFuture<'a, Result<T, RunExecutionCause>>;
 
 /// What the runtime told the host.
-#[derive(Default)]
 pub(super) struct Host {
     pub(super) workspace_root: String,
+    pub(super) attachments_dir: String,
+    sql: SqlClient,
+    event_sink: Arc<SqlEventSink>,
+    now: Clock,
     pub(super) baselines: Mutex<Vec<String>>,
     pub(super) captures: Mutex<Vec<CaptureExecuteInput>>,
+    /// The folders are no Git repositories, so their checkpoints hold no files.
+    pub(super) without_git: AtomicBool,
+    /// `continueThreadsAfterServerUpdate`.
+    pub(super) continues_threads: AtomicBool,
+    /// The threads whose scheduled tasks were deleted.
+    pub(super) unscheduled: Mutex<Vec<String>>,
+    /// The booted devices, each with the thread that uses it.
+    pub(super) devices: Mutex<Vec<(String, DeviceSession)>>,
 }
 
 impl Host {
+    pub(super) fn new(
+        workspace_root: String,
+        attachments_dir: String,
+        stores: &RuntimeStores,
+    ) -> Self {
+        Self {
+            workspace_root,
+            attachments_dir,
+            sql: stores.sql.clone(),
+            event_sink: Arc::clone(&stores.event_sink),
+            now: clock_now(&stores.clock),
+            baselines: Mutex::default(),
+            captures: Mutex::default(),
+            without_git: AtomicBool::default(),
+            continues_threads: AtomicBool::default(),
+            unscheduled: Mutex::default(),
+            devices: Mutex::default(),
+        }
+    }
+
+    /// What `CheckpointCaptureService` commits for a run that is over: its checkpoint, the one
+    /// before the thread's first run, and the run with its checkpoint, which lets the queue go on.
+    async fn commit_capture(&self, input: &CaptureExecuteInput) {
+        use ProjectionRecordField as Field;
+        let read = self.sql.read(|connection| {
+            get_thread_records(
+                connection,
+                &input.thread_id,
+                &[Field::Runs, Field::Checkpoints],
+                &ProjectionRecordFilter::default(),
+            )
+        });
+        let records = read.await.unwrap();
+        let run = find(&records.runs, Some(&input.run_id)).unwrap();
+        let is_over = matches!(
+            text(run, "status"),
+            Some("completed" | "interrupted" | "cancelled")
+        );
+        if !is_over || !run["checkpointId"].is_null() {
+            return;
+        }
+        let now = format_iso_millis((self.now)());
+        let without_git = self.without_git.load(Ordering::SeqCst);
+        let checkpoint = |id: String, ordinal: &Value| {
+            json!({
+                "id": id,
+                "threadId": input.thread_id,
+                "scopeId": input.scope_id,
+                "runId": null,
+                "nodeId": run["rootNodeId"],
+                "parentCheckpointId": null,
+                "ordinalWithinScope": ordinal,
+                "appRunOrdinal": null,
+                "ref": format!("refs/{id}"),
+                "status": if without_git { "missing" } else { "ready" },
+                "files": [],
+                "capturedAt": now,
+            })
+        };
+        let event = |event_type: &str, payload: Value| {
+            json!({
+                "id": format!("event:{event_type}:{}", text(&payload, "id").unwrap()),
+                "type": event_type,
+                "threadId": input.thread_id,
+                "runId": run["id"],
+                "nodeId": run["rootNodeId"],
+                "providerInstanceId": run["providerInstanceId"],
+                "occurredAt": now,
+                "payload": payload,
+            })
+        };
+        let mut events = Vec::new();
+        let is_baseline = |checkpoint: &Value| checkpoint["ordinalWithinScope"] == 0;
+        if !records.checkpoints.iter().any(is_baseline) {
+            let baseline = checkpoint(format!("baseline:{}", input.thread_id), &json!(0));
+            events.push(event("checkpoint.captured", baseline));
+        }
+        let checkpoint_id = format!("checkpoint:{}", input.run_id);
+        let of_run = json!({ "runId": run["id"], "appRunOrdinal": run["ordinal"] });
+        let captured = checkpoint(checkpoint_id.clone(), &run["ordinal"]);
+        events.push(event("checkpoint.captured", spread(&captured, of_run)));
+        let captured = spread(run, json!({ "checkpointId": checkpoint_id }));
+        events.push(event("run.updated", captured));
+        let input = WriteWithEffectsInput {
+            events,
+            ..WriteWithEffectsInput::default()
+        };
+        self.event_sink.write(input).await.unwrap();
+    }
+
     pub(super) fn ports(self: &Arc<Self>, sql: &SqlClient, provider: &Arc<Seen>) -> HostPorts {
         let adapter = AnsweringAdapter(Arc::clone(provider));
         let auth = Arc::clone(self);
@@ -106,7 +211,7 @@ impl Host {
             ),
             title_generation: self.clone(),
             resource_owners: self.clone(),
-            attachments_dir: self.workspace_root.clone(),
+            attachments_dir: self.attachments_dir.clone(),
             project_composer_context_for_provider: Arc::new(|text, _| text.to_owned()),
             read_timeline_index: Arc::new(|_, _| Ok(Vec::new())),
             cwd: self.workspace_root.clone(),
@@ -158,6 +263,7 @@ impl RunExecutionServerSettings for Host {
     fn get_settings(&self) -> BoxFuture<'_, Result<ServerSettings, BoxError>> {
         let settings = json!({
             "providerInstances": { "codex": { "driver": "codex", "enabled": true } },
+            "continueThreadsAfterServerUpdate": self.continues_threads.load(Ordering::SeqCst),
         });
         Box::pin(async move { Ok(settings.as_object().unwrap().clone()) })
     }
@@ -263,7 +369,10 @@ impl CheckpointCaptureServiceV2Shape for Host {
     ) -> Pin<Box<dyn Future<Output = Result<(), CheckpointCaptureExecutionError>> + Send + 'a>>
     {
         Self::lock(&self.captures).push(input.clone());
-        Box::pin(async { Ok(()) })
+        Box::pin(async {
+            self.commit_capture(input).await;
+            Ok(())
+        })
     }
 }
 
@@ -274,7 +383,7 @@ impl RollbackCheckpoints for Host {
         _project_id: String,
         _worktree_path: Option<String>,
     ) -> BoxFuture<'_, Option<Vec<Value>>> {
-        panic!("not reached")
+        Box::pin(async { Some(Vec::new()) })
     }
 
     fn restore(&self, _targets: Vec<(Value, Value)>, _scopes: Vec<Value>) -> Called<'_, ()> {
@@ -282,7 +391,7 @@ impl RollbackCheckpoints for Host {
     }
 
     fn delete_stale_refs(&self, _scope: Value, _checkpoints: Vec<Value>) -> Called<'_, ()> {
-        panic!("not reached")
+        Box::pin(async { Ok(()) })
     }
 
     fn discard_repository_snapshots(
@@ -291,7 +400,7 @@ impl RollbackCheckpoints for Host {
         _thread: Value,
         _ordinals: Vec<i64>,
     ) -> BoxFuture<'_, ()> {
-        panic!("not reached")
+        Box::pin(async {})
     }
 }
 
@@ -307,7 +416,7 @@ impl RollbackGit for Host {
 
 impl RollbackTaskFolders for Host {
     fn find(&self, _worktree_path: String) -> Called<'_, Option<RollbackTaskFolder>> {
-        panic!("not reached")
+        Box::pin(async { Ok(None) })
     }
 
     fn restore(
@@ -456,8 +565,9 @@ impl TitleGeneration for Host {
 impl ResourceOwners for Host {
     fn delete_scheduled_tasks_for_thread(
         &self,
-        _thread_id: String,
+        thread_id: String,
     ) -> BoxFuture<'_, Result<(), Value>> {
+        Self::lock(&self.unscheduled).push(thread_id);
         Box::pin(async { Ok(()) })
     }
 
@@ -469,11 +579,20 @@ impl ResourceOwners for Host {
         Box::pin(async { Ok(()) })
     }
 
-    fn device_sessions_for_thread(&self, _thread_id: String) -> BoxFuture<'_, Vec<DeviceSession>> {
-        Box::pin(async { Vec::new() })
+    fn device_sessions_for_thread(&self, thread_id: String) -> BoxFuture<'_, Vec<DeviceSession>> {
+        let devices = Self::lock(&self.devices).clone().into_iter();
+        let of_thread = devices.filter(|(user, _)| *user == thread_id);
+        let sessions = of_thread.map(|(_, device)| device).collect();
+        Box::pin(async { sessions })
     }
 
-    fn close_device(&self, _input: DeviceCloseInput) -> BoxFuture<'_, Result<(), Value>> {
+    fn close_device(&self, input: DeviceCloseInput) -> BoxFuture<'_, Result<(), Value>> {
+        let closed = DeviceSession {
+            host_id: input.host_id,
+            device_id: input.device_id,
+        };
+        Self::lock(&self.devices)
+            .retain(|(user, device)| *user != input.thread_id || *device != closed);
         Box::pin(async { Ok(()) })
     }
 }

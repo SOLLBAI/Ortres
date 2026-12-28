@@ -1,21 +1,34 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-//! The composed runtime on a real database, with a provider that answers at once.
+//! The composed runtime on a real database, with a provider that answers at once
+//! or when a case says so.
 
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::effect_outbox::{
+    EffectOutboxV2Shape, OrchestrationEffectStatusV2, OrchestrationEffectV2,
+    PendingOrchestrationEffectV2,
+};
 use crate::event_sink::test_fixture::{NoHosts, database};
-use crate::event_sink::write_effect::CommitProjectCommandInput;
-use crate::orchestrator::helpers::{list, text};
-use crate::orchestrator::world::commands::{PROJECT, create, message, on};
+use crate::event_sink::write_effect::{CommitProjectCommandInput, WriteWithEffectsInput};
+use crate::orchestrator::OrchestratorV2DispatchResult;
+use crate::orchestrator::helpers::{find, list, spread, text};
+use crate::orchestrator::world::commands::{PROJECT, create, message, on, queue};
 use crate::provider_session_manager::RuntimeClock;
 
+mod deletion;
 mod host;
 mod provider;
+mod queue;
+mod restart;
+mod rollback;
+mod stop;
 
 use host::Host;
 use provider::Seen;
@@ -23,25 +36,66 @@ use provider::Seen;
 const AT: &str = "2026-05-01T00:00:00.000Z";
 const AT_MS: i64 = 1_777_593_600_000;
 
+/// A folder of its own for each world, gone with it.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> Self {
+        let id = ortres_provider::provider_core::server_random_uuid::random_uuid_v4();
+        let folder = Self(std::env::temp_dir().join(format!("ortres-runtime-layer-{id}")));
+        folder.directory("project");
+        folder
+    }
+
+    /// The path of the directory `name`, which exists from now on.
+    fn directory(&self, name: &str) -> String {
+        let path = self.0.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        path.to_str().unwrap().to_owned()
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 struct World {
     runtime: OrchestrationRuntime,
     host: Arc<Host>,
     provider: Arc<Seen>,
+    clock: Arc<AtomicI64>,
+    seeded: AtomicU64,
+    folder: Folder,
+}
+
+/// The runtime of one server process on the database.
+async fn start(
+    sql: &SqlClient,
+    clock: &Arc<AtomicI64>,
+    folder: &Folder,
+    provider: &Arc<Seen>,
+) -> (OrchestrationRuntime, Arc<Host>) {
+    let now = Arc::clone(clock);
+    let clock = Arc::new(RuntimeClock(Arc::new(move || now.load(Ordering::SeqCst))));
+    let stores = RuntimeStores::open(sql.clone(), Arc::new(NoHosts), clock, true);
+    let host = Arc::new(Host::new(
+        folder.directory("project"),
+        folder.directory("attachments"),
+        &stores,
+    ));
+    let ports = host.ports(sql, provider);
+    (layer(stores, ports).await.unwrap(), host)
 }
 
 impl World {
     async fn new() -> Self {
-        let workspace_root = std::env::temp_dir().to_str().unwrap().to_owned();
+        let folder = Folder::new();
         let sql = SqlClient::new(database());
-        let clock = Arc::new(RuntimeClock(Arc::new(|| AT_MS)));
-        let stores = RuntimeStores::open(sql.clone(), Arc::new(NoHosts), clock, true);
-        let host = Arc::new(Host {
-            workspace_root: workspace_root.clone(),
-            ..Host::default()
-        });
+        let clock = Arc::new(AtomicI64::new(AT_MS));
         let provider = Arc::new(Seen::default());
-        let ports = host.ports(&sql, &provider);
-        let runtime = layer(stores, ports).await.unwrap();
+        let (runtime, host) = start(&sql, &clock, &folder, &provider).await;
         let command_id = "command:project".to_owned();
         let event = json!({
             "eventId": "event:project",
@@ -56,7 +110,7 @@ impl World {
             "payload": {
                 "projectId": PROJECT,
                 "title": "Project",
-                "workspaceRoot": workspace_root,
+                "workspaceRoot": host.workspace_root,
                 "defaultModelSelection": null,
                 "scripts": [],
                 "createdAt": AT,
@@ -76,26 +130,128 @@ impl World {
             runtime,
             host,
             provider,
+            clock,
+            seeded: AtomicU64::new(0),
+            folder,
         }
     }
 
-    async fn dispatch(&self, command: Value) {
-        self.runtime.threads.dispatch(&command).await.unwrap();
+    /// Another server process on the same database. The one before is gone without a word, and so
+    /// are the turns that its provider still ran.
+    async fn restarted(self) -> Self {
+        let Self {
+            runtime,
+            provider,
+            clock,
+            seeded,
+            folder,
+            ..
+        } = self;
+        provider.lose_turns();
+        let sql = runtime.stores.sql.clone();
+        drop(runtime);
+        turns().await;
+        clock.fetch_add(1000, Ordering::SeqCst);
+        let (runtime, host) = start(&sql, &clock, &folder, &provider).await;
+        Self {
+            runtime,
+            host,
+            provider,
+            clock,
+            seeded,
+            folder,
+        }
     }
 
-    /// Lets the worker do everything that waits in the outbox.
+    fn advance(&self, millis: i64) {
+        self.clock.fetch_add(millis, Ordering::SeqCst);
+    }
+
+    fn iso(&self) -> String {
+        format_iso_millis(self.clock.load(Ordering::SeqCst))
+    }
+
+    async fn dispatch(&self, command: Value) -> OrchestratorV2DispatchResult {
+        self.runtime.threads.dispatch(&command).await.unwrap()
+    }
+
+    /// Why the orchestrator refuses `command`, which must leave nothing behind.
+    async fn refusal(&self, command: Value) -> String {
+        let orchestrator = &self.runtime.orchestrator;
+        let thread_id = text(&command, "threadId").unwrap();
+        let before = orchestrator.get_thread_event_sequence(thread_id).await;
+        let refused = orchestrator.dispatch(&command).await.unwrap_err();
+        let after = orchestrator.get_thread_event_sequence(thread_id).await;
+        assert_eq!(after.unwrap(), before.unwrap());
+        let command_id = text(&command, "commandId").unwrap();
+        assert!(self.effects(command_id).await.is_empty());
+        refused.cause().unwrap().to_string()
+    }
+
+    /// Lets the worker do everything that waits in the outbox, and the runtime react to it.
     async fn work(&self) {
-        let worker = &self.runtime.effect_worker;
-        while worker.drain(100).await.unwrap() > 0 {
-            for _ in 0..50 {
-                tokio::task::yield_now().await;
-            }
+        turns().await;
+        while self.runtime.effect_worker.drain(100).await.unwrap() > 0 {
+            turns().await;
         }
+    }
+
+    /// Stores events as another part of the server does. `id` and `occurredAt` are filled in.
+    async fn write(&self, events: Vec<Value>, effects: Vec<PendingOrchestrationEffectV2>) {
+        let events = events.into_iter().map(|event| {
+            let id = self.seeded.fetch_add(1, Ordering::SeqCst);
+            let seeded = json!({"id": format!("event:seeded:{id}"), "occurredAt": self.iso()});
+            spread(&seeded, event)
+        });
+        let input = WriteWithEffectsInput {
+            events: events.collect(),
+            effects,
+            ..WriteWithEffectsInput::default()
+        };
+        let sink = &self.runtime.stores.event_sink;
+        sink.write_with_effects(input).await.unwrap();
+        turns().await;
+    }
+
+    async fn effects(&self, command_id: &str) -> Vec<OrchestrationEffectV2> {
+        let outbox = &self.runtime.stores.event_sink.effect_outbox;
+        let effects = outbox.list_by_command_id(command_id.to_owned()).await;
+        effects.unwrap()
+    }
+
+    async fn effect_statuses(&self, command_id: &str) -> Vec<OrchestrationEffectStatusV2> {
+        let effects = self.effects(command_id).await;
+        effects.into_iter().map(|effect| effect.status).collect()
     }
 
     async fn projection(&self, thread_id: &str) -> Value {
         let threads = &self.runtime.threads;
         threads.get_thread_projection(thread_id).await.unwrap()
+    }
+
+    /// The run that the message `message:<id>` started or waits for.
+    async fn run_of(&self, thread_id: &str, id: &str) -> Value {
+        let projection = self.projection(thread_id).await;
+        let message_id = format!("message:{id}");
+        let mut runs = list(&projection, "runs").iter();
+        runs.find(|run| run["userMessageId"] == message_id)
+            .unwrap()
+            .clone()
+    }
+
+    /// The status of every run of the thread, in the order the runs were made.
+    async fn run_statuses(&self, thread_id: &str) -> Vec<String> {
+        let projection = self.projection(thread_id).await;
+        let runs = list(&projection, "runs").iter();
+        runs.map(|run| text(run, "status").unwrap().to_owned())
+            .collect()
+    }
+}
+
+/// Lets every task go on until it waits for a command, the provider or the clock.
+async fn turns() {
+    for _ in 0..500 {
+        tokio::task::yield_now().await;
     }
 }
 
@@ -124,10 +280,7 @@ async fn a_message_runs_a_turn_and_a_second_one_goes_on_in_the_same_session() {
         answers(&projection),
         ["Answer to Text of 1", "Answer to Text of 2"]
     );
-    assert_eq!(
-        *world.provider.prompts.lock().unwrap(),
-        ["Text of 1", "Text of 2"]
-    );
+    assert_eq!(world.provider.prompts(), ["Text of 1", "Text of 2"]);
     assert_eq!(*world.provider.opened.lock().unwrap(), 1);
     assert_eq!(*world.host.baselines.lock().unwrap(), ["a", "a"]);
     let captures = world.host.captures.lock().unwrap().clone();
@@ -165,5 +318,5 @@ async fn recovery_finds_nothing_to_do_after_a_finished_turn() {
     world.work().await;
 
     assert_eq!(world.projection("a").await["runs"], before["runs"]);
-    assert_eq!(*world.provider.prompts.lock().unwrap(), ["Text of 1"]);
+    assert_eq!(world.provider.prompts(), ["Text of 1"]);
 }
