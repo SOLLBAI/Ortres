@@ -20,6 +20,7 @@ use ortres_orchestration::runtime_layer::{
 use ortres_orchestration::sql_client::SqlClient;
 use ortres_provider::provider_core::server_compatibility::CompatibilityAdvisory;
 use ortres_provider::provider_core::server_provider_continuation_requests;
+use ortres_provider::server_acp_session_runtime::spawn::AcpProcessHost;
 use ortres_provider::server_mcp_provider_sessions::make as make_mcp_sessions;
 use ortres_shared::composer_context_references::project_composer_context_for_provider;
 use ortres_shared::host_process;
@@ -179,8 +180,11 @@ async fn start(granted: Granted) -> Result<(), String> {
     let provider_status_cache_dir = server.agents.paths.provider_status_cache_dir.clone();
     let legacy_subagent_thread_ids = server.agents.legacy_subagent_thread_ids.clone();
     let agent_scope = agent_scope::layer(&server.agents.paths.state_dir);
-    let mut process = agent_process_host();
-    process.agent_scope = Arc::clone(&agent_scope);
+    let process_host = || AcpProcessHost {
+        agent_scope: Arc::clone(&agent_scope),
+        ..agent_process_host()
+    };
+    let process = process_host();
     let host_environment = process.environment.clone();
     let agents = ThreadAgents::new(ThreadAgentsInput {
         node: Arc::clone(&node),
@@ -205,7 +209,7 @@ async fn start(granted: Granted) -> Result<(), String> {
     });
     let claude = make_node_claude_adapter(NodeClaudeHost {
         node: Arc::clone(&node),
-        process: agent_process_host(),
+        process: process_host(),
         mcp_sessions: mcp_sessions.clone(),
         continuation_requests: continuation_requests.clone(),
         base_dir: base_dir.clone(),
