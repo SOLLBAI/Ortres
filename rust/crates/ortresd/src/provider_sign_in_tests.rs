@@ -406,6 +406,7 @@ async fn changes_nothing_when_node_refuses() {
         assert_eq!(error["_tag"], "ProviderSetupError");
         assert_eq!(error["operation"], operation);
         assert_eq!(error["detail"], "Another account changes.");
+        until("the gate to open", || !holds(&asks, "Begin")).await;
         assert_eq!(session_asks(&asks), ["Begin", "Release Begin"], "{tag}");
         assert_eq!(state.borrow()["phase"], "idle");
     }
