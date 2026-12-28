@@ -156,8 +156,6 @@ pub(crate) use ortres_forge::git_command_error;
 pub(crate) use ortres_forge::git_execute;
 pub(crate) use ortres_forge::git_failure_detail;
 pub(crate) use ortres_forge::git_failure_reason;
-#[path = "git/git_run_stacked_action.rs"]
-mod git_run_stacked_action;
 #[path = "git/git_prepare_pull_request_inputs.rs"]
 mod git_prepare_pull_request_inputs;
 #[path = "git/git_prepare_pull_request_thread.rs"]
@@ -167,6 +165,8 @@ mod git_pull_run;
 mod git_ref_run;
 #[path = "git/git_resolve_pull_request.rs"]
 mod git_resolve_pull_request;
+#[path = "git/git_run_stacked_action.rs"]
+mod git_run_stacked_action;
 mod git_switch_ref;
 mod git_switch_ref_run;
 #[path = "git/git_workflow_service.rs"]

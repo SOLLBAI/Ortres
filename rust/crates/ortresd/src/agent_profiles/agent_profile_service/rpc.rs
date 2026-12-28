@@ -180,7 +180,7 @@ fn subscribe(
                 "directory": snapshot.directory,
             })])
         });
-        Ok(changes)
+        Ok::<_, Failure>(changes)
     };
     stream::once(snapshots).try_flatten().boxed()
 }
