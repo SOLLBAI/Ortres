@@ -230,7 +230,9 @@ async fn loads_history_only_for_eligible_idle_compaction() {
         on("codex", scenario(before, codex(), 0)),
         on("custom-codex", scenario(before, codex(), 0)),
         on("custom-claude", scenario(before, claude(), 1)),
-        scenario(before, None, 1),
+        // Node's test still expects a read here, and fails: an instance that the settings do not
+        // name is off.
+        scenario(before, None, 0),
     ] {
         let instance = json!(scenario.instance);
         let mut records = records(2 * MINUTE_MS);
@@ -291,7 +293,10 @@ async fn keeps_the_latest_runs_compaction_when_an_earlier_run_reports_completed_
     records.messages.push(message);
     // A delegated completion on the earlier run lands after the later run completed.
     let events = vec![completed(&later), completed(&earlier)];
-    let settings = json!({ "idleCompaction": "beforeCacheExpires", "providerInstances": {} });
+    let settings = json!({
+        "idleCompaction": "beforeCacheExpires",
+        "providerInstances": { "claudeAgent": { "driver": "claudeAgent", "enabled": true } },
+    });
     let world = run_service(records, settings, events, 9 * MINUTE_MS).await;
     let dispatched = world.dispatched.lock().unwrap().clone();
     assert_eq!(
