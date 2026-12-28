@@ -13,6 +13,9 @@ use ortres_orchestration::orchestrator::{
 use ortres_orchestration::provider_session_manager::{
     ProviderSessionManagerV2Result, ProviderSessionManagerV2Shape,
 };
+use ortres_orchestration::thread_management_service::{
+    self, ThreadManagementFailure, ThreadManagementService,
+};
 use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2SessionRuntime;
 use ortres_store::thread_records::records::ThreadRecords;
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
@@ -31,7 +34,29 @@ pub trait ThreadManagement: Send + Sync {
     fn dispatch<'a>(
         &'a self,
         command: &'a Value,
-    ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, OrchestratorError>>;
+    ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, ThreadManagementFailure>>;
+}
+
+impl ThreadManagement for ThreadManagementService {
+    fn get_thread_records<'a>(
+        &'a self,
+        thread_id: &'a str,
+        fields: &'a [ProjectionRecordField],
+        filter: ProjectionRecordFilter,
+    ) -> BoxFuture<'a, Result<ThreadRecords, OrchestratorError>> {
+        let management: &thread_management_service::ThreadManagement = self;
+        management
+            .get_thread_records(thread_id, fields, filter)
+            .boxed()
+    }
+
+    fn dispatch<'a>(
+        &'a self,
+        command: &'a Value,
+    ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, ThreadManagementFailure>> {
+        let management: &thread_management_service::ThreadManagement = self;
+        management.dispatch(command).boxed()
+    }
 }
 
 /// `OrchestratorV2.getTurnItem`.
