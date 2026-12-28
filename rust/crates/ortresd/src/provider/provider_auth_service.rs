@@ -323,20 +323,33 @@ pub trait ProviderAuthProjections: Send + Sync {
     fn get_thread_records(&self, thread_id: &str) -> BoxFuture<'static, Option<Vec<Value>>>;
 }
 
-/// `ProviderSessionManagerV2.release`.
+/// The members of `ProviderSessionManagerV2` the service calls.
 pub trait ProviderAuthSessions: Send + Sync {
     fn release(
         &self,
         input: ReleaseProviderSessionInput,
     ) -> BoxFuture<'static, ProviderSessionManagerV2Result<()>>;
+
+    /// Releases every live session of the instance, whatever the projection says of it.
+    fn close_instance(
+        &self,
+        instance_id: &str,
+    ) -> BoxFuture<'static, ProviderSessionManagerV2Result<()>>;
 }
 
-impl<Manager: ProviderSessionManagerV2Shape> ProviderAuthSessions for Manager {
+impl ProviderAuthSessions for Arc<dyn ProviderSessionManagerV2Shape> {
     fn release(
         &self,
         input: ReleaseProviderSessionInput,
     ) -> BoxFuture<'static, ProviderSessionManagerV2Result<()>> {
-        ProviderSessionManagerV2Shape::release(self, input)
+        (**self).release(input)
+    }
+
+    fn close_instance(
+        &self,
+        instance_id: &str,
+    ) -> BoxFuture<'static, ProviderSessionManagerV2Result<()>> {
+        (**self).close_instance(instance_id)
     }
 }
 
@@ -533,16 +546,26 @@ impl ProviderAuthService {
                     released.insert(id);
                 }
             }
+            // Node does not: a session that its thread detached, or that is not stored yet, is in no
+            // thread's records and would run on with the old credentials.
+            let close = |instance_id: &str| {
+                let closed = provider_sessions.close_instance(instance_id);
+                async move { closed.await.map_err(|_| stop_failure()) }
+            };
+            close(&instance_id).await?;
             if let Some(binding) = &binding {
                 let peers = service.registry.list_instances();
                 for peer in peers {
                     if peer.instance_id != instance_id
                         && affected_ids.contains(&peer.instance_id)
                         && same_binding(peer.auth.as_ref(), binding)
-                        && let Some(invalidate) =
-                            peer.auth.as_ref().and_then(|auth| auth.invalidate())
                     {
-                        invalidate.await;
+                        close(&peer.instance_id).await?;
+                        if let Some(invalidate) =
+                            peer.auth.as_ref().and_then(|auth| auth.invalidate())
+                        {
+                            invalidate.await;
+                        }
                     }
                 }
             }

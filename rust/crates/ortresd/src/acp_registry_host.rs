@@ -323,6 +323,18 @@ impl AcpRegistryHost {
         adapter
     }
 
+    /// The adapter of a provider instance for the orchestrator, which holds the sessions itself:
+    /// they are not in this table.
+    pub async fn provider_adapter(
+        &self,
+        instance: &AcpRegistryInstance,
+    ) -> Result<Arc<dyn ProviderAdapterV2>, String> {
+        if runs_kilo_serve(&instance.config, &instance.environment) {
+            return self.kilo.adapter(instance).await;
+        }
+        Ok(self.adapter(instance).await)
+    }
+
     /// Opens a session, which stays open until `close_session` or `close`. A caller that stops
     /// waiting closes it.
     pub async fn open_session(

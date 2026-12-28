@@ -391,21 +391,22 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
 
   const childScope = yield* Scope.fork(parentScope);
 
+  const launch = {
+    environment: secrets.environment,
+    // Hydration marks a linked instance local only while its server is enabled.
+    ...(entry.inferenceServerId !== undefined && entry.inference === "local"
+      ? { inferenceServerId: entry.inferenceServerId }
+      : {}),
+    config:
+      secrets.config.length === 0 ? typedConfig : withSettingsSecrets(typedConfig, secrets.config),
+  };
   const createResult = yield* driver
     .create({
       instanceId,
       displayName: entry.displayName,
       accentColor: entry.accentColor,
-      environment: secrets.environment,
       enabled,
-      // Hydration marks a linked instance local only while its server is enabled.
-      ...(entry.inferenceServerId !== undefined && entry.inference === "local"
-        ? { inferenceServerId: entry.inferenceServerId }
-        : {}),
-      config:
-        secrets.config.length === 0
-          ? typedConfig
-          : withSettingsSecrets(typedConfig, secrets.config),
+      ...launch,
     })
     .pipe(Effect.provideService(Scope.Scope, childScope), Effect.result);
   if (createResult._tag === "Failure") {
@@ -428,7 +429,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   }
 
   const { instance, setPresentation } = withLivePresentation(
-    withDeclaredInference(createResult.success, entry),
+    withDeclaredInference({ ...createResult.success, launch }, entry),
     entry,
   );
   return {
