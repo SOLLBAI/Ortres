@@ -132,15 +132,11 @@ import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegi
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
-import * as InferenceAdmission from "./inference/InferenceAdmission.ts";
 import * as InferenceGateway from "./inference/InferenceGateway.ts";
 import * as InferenceRouting from "./inference/InferenceRouting.ts";
 import * as InferenceGatewayAccess from "./inference/InferenceGatewayAccess.ts";
 import * as InferenceDiscovery from "./inference/InferenceDiscovery.ts";
-import * as InferenceImageChecks from "./inference/InferenceImageChecks.ts";
-import * as InferenceImageVerdicts from "./inference/InferenceImageVerdicts.ts";
 import * as InferenceStops from "./inference/InferenceStops.ts";
-import * as InferenceServerRegistry from "./inference/InferenceServerRegistry.ts";
 import * as InferenceRequests from "./persistence/InferenceRequests.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
@@ -169,12 +165,14 @@ import * as OrtresdDatabaseStorage from "./ortresd/OrtresdDatabaseStorage.ts";
 import * as OrtresdDevices from "./ortresd/OrtresdDevices.ts";
 import * as OrtresdDispatch from "./ortresd/OrtresdDispatch.ts";
 import * as OrtresdInstallation from "./ortresd/OrtresdInstallation.ts";
+import * as OrtresdInference from "./ortresd/OrtresdInference.ts";
 import * as OrtresdLocalEngines from "./ortresd/OrtresdLocalEngines.ts";
 import * as OrtresdInstallOwner from "./ortresd/OrtresdInstallOwner.ts";
 import * as OrtresdOrchestration from "./ortresd/OrtresdOrchestration.ts";
 import * as OrtresdPortDiscovery from "./ortresd/OrtresdPortDiscovery.ts";
 import * as OrtresdPeerLinks from "./ortresd/OrtresdPeerLinks.ts";
 import * as OrtresdProjectClones from "./ortresd/OrtresdProjectClones.ts";
+import * as OrtresdProviderAuth from "./ortresd/OrtresdProviderAuth.ts";
 import * as OrtresdResourceMonitor from "./ortresd/OrtresdResourceMonitor.ts";
 import * as OrtresdUsagePlan from "./ortresd/OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./ortresd/OrtresdWorkflowCheck.ts";
@@ -667,13 +665,7 @@ const layerVcs = Layer.empty.pipe(
     Layer.mergeAll(OrtresdAcpManagement.layer, OrtresdAcpRegistry.layer, OrtresdInstallation.layer),
   ),
   // Empty until the `layerRegister` of each, next to the runtime, fills it.
-  Layer.provideMerge(
-    Layer.mergeAll(
-      OrtresdLocalEngines.layer,
-      OrtresdThreadCleanup.layer,
-      OrtresdThreadCredentials.layer,
-    ),
-  ),
+  Layer.provideMerge(Layer.mergeAll(OrtresdThreadCleanup.layer, OrtresdThreadCredentials.layer)),
   // Empty until `OrtresdPortDiscovery.layerPortDiscovery` and `OrtresdPreviews.layerManager` fill it.
   Layer.provideMerge(Layer.mergeAll(OrtresdPortDiscovery.layer, OrtresdPreviews.layer)),
   // Filled by `OrtresdDevices.layerDevice`, which is built below this.
@@ -931,8 +923,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   OrtresdProjectClones.layerRegister,
   // Gives ortresd the commands it has this server dispatch.
   OrtresdDispatch.layerRegister,
-  // Gives ortresd the settings and the live inference server registry.
-  OrtresdLocalEngines.layerRegister,
   // Gives ortresd the credentials of the threads it runs.
   OrtresdThreadCredentials.layerRegister,
   // Gives ortresd what closes the terminals, tabs, devices and tasks of a deleted thread.
@@ -970,7 +960,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         UsageLimitSources.layer,
         InferenceRequests.layer,
         InferenceStops.layer,
-        InferenceImageChecks.layer,
+        OrtresdInference.layerImageChecks,
         InferenceGatewayAccess.layerRefreshLinkedInstances,
       ),
     ),
@@ -981,8 +971,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     // Below provider hydration: Pi instances reach a linked server through the gateway from here.
     Layer.provideMerge(
       Layer.mergeAll(InferenceGatewayAccess.layer, OrtresdLocalEngines.layerManager).pipe(
-        Layer.provideMerge(InferenceServerRegistry.layer),
-        Layer.provideMerge(InferenceImageVerdicts.layer),
+        Layer.provideMerge(OrtresdInference.layerRegistry),
       ),
     ),
     Layer.provideMerge(InferenceDiscovery.layer),
@@ -1038,6 +1027,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       ResetCreditCoordinator.layer,
       ProviderLatestVersions.layer,
       OrtresdAcpSessions.layerMcpProviderSessions,
+      OrtresdProviderAuth.layerFromEnvironment,
     ),
   ),
   Layer.provideMerge(
@@ -1142,7 +1132,7 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   InferenceGateway.routeLayer.pipe(
     Layer.provide(InferenceGateway.layer),
-    Layer.provide(Layer.mergeAll(InferenceAdmission.layer, InferenceRouting.layer)),
+    Layer.provide(Layer.mergeAll(OrtresdInference.layerAdmission, InferenceRouting.layer)),
   ),
   // Follows delegated tasks running in linked environments, including after a restart.
   Layer.effectDiscard(

@@ -2831,7 +2831,7 @@ mod tests {
             r#"{"p":{"defaultModelSelection":{"provider":"codex","model":"m"}}}"#,
             r#"{"p":{"defaultAutoPull":"yes"}}"#,
             r#"{"p":{"sidebarAutoSettleAfterDays":0}}"#,
-            r#"{"p":{"speechProjectCustomWords":[{"term":"t","aliases":[]}]}}"#,
+            r#"{"p":{"speechProjectCustomWords":[{"term":"t","aliases":["T"]}]}}"#,
             r#"{"p":{"providerInstances":{" codex":{}}}}"#,
             r#"{"p":{"providerInstances":{"codex":{"enabled":1}}}}"#,
             r#"{"p":{"providerInstances":{"codex":{"enabled":true,"x":1}}}}"#,

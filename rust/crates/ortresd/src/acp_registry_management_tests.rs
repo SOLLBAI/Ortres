@@ -410,10 +410,6 @@ fn leaves_the_rest_of_the_family_to_node() {
             json!({ "instanceId": "full", "projectId": "p", "sessionId": "s1" }),
         ),
         (
-            "server.logoutAcpRegistry",
-            json!({ "instanceId": "full", "projectId": "p" }),
-        ),
-        (
             "server.acceptAcpRegistryUrlAuth",
             json!({ "instanceId": "full", "elicitationId": "e" }),
         ),

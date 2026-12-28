@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, FutureExt as _};
 use ortres_shared::js_text::{js_trim, js_trim_end, js_trim_start};
 use ortres_shared::pty_adapter::{PtyAdapter, PtyProcess, PtySpawnError, PtySpawnInput, pty_input};
 use serde_json::{Value, json};
@@ -101,21 +101,16 @@ pub fn format_failure_detail(detail: &str, cause: Option<&dyn Any>) -> String {
     }
 }
 
-/// The `cause` of a failed step, for the error types sign-in meets.
+/// The `cause` of a failed step as `Schema.Defect` encodes it, for the errors sign-in meets.
 fn failure_cause(cause: &dyn Any) -> Option<Value> {
     if let Some(error) = cause.downcast_ref::<AcpError>() {
-        serde_json::to_value(error).ok()
+        error.cause()
     } else if let Some(error) = cause.downcast_ref::<AcpRegistryError>() {
-        Some(json!({
-            "_tag": "AcpRegistryError",
-            "reason": error.reason,
-            "detail": error.detail,
-            "message": error.detail,
-        }))
+        Some(json!({ "name": "AcpRegistryError", "message": error.detail }))
     } else {
-        cause.downcast_ref::<PtySpawnError>().map(|error| {
-            json!({ "_tag": error.tag, "adapter": error.adapter, "message": error.message() })
-        })
+        cause
+            .downcast_ref::<PtySpawnError>()
+            .map(|error| json!({ "name": error.tag, "message": error.message() }))
     }
 }
 
@@ -188,7 +183,49 @@ pub struct AcpRegistryAuthServices {
     pub catalog: Arc<dyn AcpRegistryAuthCatalog>,
     pub runtimes: Arc<dyn AcpAuthRuntimeFactory>,
     pub pty: Option<Arc<dyn PtyAdapter>>,
-    pub coordinator: Option<AcpRegistryRuntimeCoordinator>,
+    pub coordinator: Option<Arc<dyn AcpAuthStartups>>,
+}
+
+type SetupFuture<T> = BoxFuture<'static, Result<T, ProviderSetupError>>;
+
+/// `AcpRegistryRuntimeCoordinator`: how the agents that sign-in starts take turns with the agents
+/// of sessions and probes.
+pub trait AcpAuthStartups: Send + Sync {
+    /// `withForegroundStartup`.
+    fn foreground(&self, agent_key: &str, work: SetupFuture<()>) -> SetupFuture<()>;
+
+    /// `runBackgroundProbe`; `None` when a foreground startup of the agent stopped it.
+    fn background_probe(
+        &self,
+        agent_key: &str,
+        work: SetupFuture<Vec<ProviderAuthMethod>>,
+    ) -> SetupFuture<Option<Vec<ProviderAuthMethod>>>;
+}
+
+impl AcpAuthStartups for AcpRegistryRuntimeCoordinator {
+    fn foreground(&self, agent_key: &str, work: SetupFuture<()>) -> SetupFuture<()> {
+        let (coordinator, agent_key) = (self.clone(), agent_key.to_owned());
+        async move {
+            coordinator
+                .with_foreground_startup(&agent_key, move || work)
+                .await
+        }
+        .boxed()
+    }
+
+    fn background_probe(
+        &self,
+        agent_key: &str,
+        work: SetupFuture<Vec<ProviderAuthMethod>>,
+    ) -> SetupFuture<Option<Vec<ProviderAuthMethod>>> {
+        let (coordinator, agent_key) = (self.clone(), agent_key.to_owned());
+        async move {
+            coordinator
+                .run_background_probe(&agent_key, move || work)
+                .await
+        }
+        .boxed()
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -423,7 +460,7 @@ impl AcpRegistryAuth {
         };
         let discovering = Arc::clone(&self);
         coordinator
-            .run_background_probe(&self.agent_key, move || discovering.discover_methods())
+            .background_probe(&self.agent_key, discovering.discover_methods().boxed())
             .await?
             .ok_or_else(|| {
                 self.failure(
@@ -734,9 +771,10 @@ impl AcpRegistryAuth {
         match &self.services.coordinator {
             Some(coordinator) => {
                 coordinator
-                    .with_foreground_startup(&self.agent_key, move || {
-                        signing_in.scoped_login(method_id, context)
-                    })
+                    .foreground(
+                        &self.agent_key,
+                        signing_in.scoped_login(method_id, context).boxed(),
+                    )
                     .await?;
             }
             None => signing_in.scoped_login(method_id, context).await?,
@@ -775,7 +813,7 @@ impl AcpRegistryAuth {
             Some(coordinator) => {
                 let signing_out = Arc::clone(&self);
                 coordinator
-                    .with_foreground_startup(&self.agent_key, move || signing_out.logout())
+                    .foreground(&self.agent_key, signing_out.logout().boxed())
                     .await?;
             }
             None => Arc::clone(&self).logout().await?,

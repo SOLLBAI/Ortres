@@ -12,9 +12,7 @@ use ortres_orchestration::provider_session_manager::{
     InferenceCaller, IssueMcpCredentialInput, ProviderSessionMcpRegistry, ResolvedMcpCredential,
 };
 use ortres_orchestration::run_execution_service::RunExecutionMcpSessions;
-use ortres_provider::provider_core::server_mcp_session::{
-    InferenceGatewayCredential, McpProviderSessionConfig,
-};
+use ortres_provider::server_mcp_session::{InferenceGatewayCredential, McpProviderSessionConfig};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};

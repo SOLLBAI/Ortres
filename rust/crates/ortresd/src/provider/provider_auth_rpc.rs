@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use futures::StreamExt;
+use futures::{Stream, StreamExt};
 use ortres_protocol::Failure;
 use ortres_protocol::message::error_defect;
 use ortres_protocol::server::ChunkStream;
@@ -317,16 +317,22 @@ pub async fn logout(service: &ProviderAuthService, instance_id: String) -> Resul
     answer(service.logout(&instance_id).await)
 }
 
+/// The states of a sign-in, as the client of `provider.auth.subscribe` gets them.
+pub fn encode_states(
+    states: impl Stream<Item = Result<ProviderAuthState, ProviderSetupError>> + Send + 'static,
+) -> ChunkStream {
+    states
+        .map(|state| answer(state).map(|state| vec![state]))
+        .boxed()
+}
+
 /// `provider.auth.subscribe`. It ends, and lets go of the controller, when it is dropped.
 pub fn subscribe(
     service: &ProviderAuthService,
     instance_id: &str,
     session_id: &str,
 ) -> ChunkStream {
-    service
-        .subscribe(instance_id, session_id)
-        .map(|state| answer(state).map(|state| vec![state]))
-        .boxed()
+    encode_states(service.subscribe(instance_id, session_id))
 }
 
 /// `provider.chatgpt.reconnect-profile`.

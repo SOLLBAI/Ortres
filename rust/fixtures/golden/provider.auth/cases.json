@@ -1,0 +1,178 @@
+[
+  {
+    "name": "unknownMethod.start",
+    "method": "provider.auth.start",
+    "payload": { "instanceId": "signin", "methodId": "nope" },
+    "until": "failed"
+  },
+  {
+    "name": "browser.start",
+    "method": "provider.auth.start",
+    "payload": { "instanceId": "signin", "methodId": "browser" },
+    "until": "waiting"
+  },
+  {
+    "name": "browser.startAgain",
+    "method": "provider.auth.start",
+    "payload": { "instanceId": "signin", "methodId": "browser" }
+  },
+  {
+    "name": "otherFlow.respond",
+    "method": "provider.auth.respond",
+    "payload": {
+      "instanceId": "signin",
+      "flowId": "other",
+      "interactionId": "page-1",
+      "response": { "type": "browser", "action": "accept" }
+    }
+  },
+  {
+    "name": "otherInteraction.respond",
+    "method": "provider.auth.respond",
+    "payload": {
+      "instanceId": "signin",
+      "flowId": "<flow>",
+      "interactionId": "other",
+      "response": { "type": "browser", "action": "accept" }
+    }
+  },
+  {
+    "name": "browser.complete",
+    "method": "provider.auth.complete",
+    "payload": {
+      "instanceId": "signin",
+      "flowId": "<flow>",
+      "callbackUrl": "http://localhost/callback"
+    }
+  },
+  {
+    "name": "otherFlow.cancel",
+    "method": "provider.auth.cancel",
+    "payload": { "instanceId": "signin", "flowId": "other" }
+  },
+  {
+    "name": "browser.cancel",
+    "method": "provider.auth.cancel",
+    "payload": { "instanceId": "signin", "flowId": "<flow>" },
+    "until": "cancelled"
+  },
+  {
+    "name": "declined.start",
+    "method": "provider.auth.start",
+    "payload": { "instanceId": "signin", "methodId": "browser" },
+    "until": "waiting"
+  },
+  {
+    "name": "declined.respond",
+    "method": "provider.auth.respond",
+    "payload": {
+      "instanceId": "signin",
+      "flowId": "<flow>",
+      "interactionId": "page-1",
+      "response": { "type": "browser", "action": "decline" }
+    },
+    "until": "failed"
+  },
+  {
+    "name": "accepted.start",
+    "method": "provider.auth.start",
+    "payload": { "instanceId": "signin" },
+    "until": "waiting"
+  },
+  {
+    "name": "accepted.respond",
+    "method": "provider.auth.respond",
+    "payload": {
+      "instanceId": "signin",
+      "flowId": "<flow>",
+      "interactionId": "page-1",
+      "response": { "type": "browser", "action": "accept" }
+    },
+    "until": "succeeded"
+  },
+  {
+    "name": "accepted.cancelLate",
+    "method": "provider.auth.cancel",
+    "payload": { "instanceId": "signin", "flowId": "<flow>" }
+  },
+  {
+    "name": "registry.logout",
+    "method": "server.logoutAcpRegistry",
+    "payload": { "instanceId": "signin" },
+    "until": "idle"
+  },
+  {
+    "name": "terminal.start",
+    "method": "provider.auth.start",
+    "payload": { "instanceId": "signin", "methodId": "terminal" },
+    "until": "waiting",
+    "output": "Code:"
+  },
+  {
+    "name": "terminal.respond",
+    "method": "provider.auth.respond",
+    "payload": {
+      "instanceId": "signin",
+      "flowId": "<flow>",
+      "interactionId": "terminal",
+      "response": { "type": "terminal", "data": "yes\r", "size": { "cols": 100, "rows": 30 } }
+    },
+    "until": "succeeded"
+  },
+  {
+    "name": "signin.logout",
+    "method": "provider.auth.logout",
+    "payload": { "instanceId": "signin" },
+    "until": "idle"
+  },
+  {
+    "name": "signin.removeMethod",
+    "method": "provider.auth.removeMethod",
+    "payload": { "instanceId": "signin", "methodId": "browser" }
+  },
+  {
+    "name": "refuses.start",
+    "method": "provider.auth.start",
+    "payload": { "instanceId": "refuses", "methodId": "browser" },
+    "until": "failed"
+  },
+  {
+    "name": "refuses.logout",
+    "method": "provider.auth.logout",
+    "payload": { "instanceId": "refuses" },
+    "until": "failed",
+    "message": "Could not sign out. Try again."
+  },
+  {
+    "name": "refuses.registryLogout",
+    "method": "server.logoutAcpRegistry",
+    "payload": { "instanceId": "refuses" }
+  },
+  {
+    "name": "bare.start",
+    "method": "provider.auth.start",
+    "payload": { "instanceId": "bare" },
+    "until": "failed"
+  },
+  {
+    "name": "bare.registryLogout",
+    "method": "server.logoutAcpRegistry",
+    "payload": { "instanceId": "bare" }
+  },
+  { "name": "codex.start", "method": "provider.auth.start", "payload": { "instanceId": "codex" } },
+  {
+    "name": "codex.registryLogout",
+    "method": "server.logoutAcpRegistry",
+    "payload": { "instanceId": "codex" }
+  },
+  {
+    "name": "nobody.logout",
+    "method": "provider.auth.logout",
+    "payload": { "instanceId": "nobody" }
+  },
+  {
+    "name": "nobody.registryLogout",
+    "method": "server.logoutAcpRegistry",
+    "payload": { "instanceId": "nobody" }
+  }
+]

@@ -5,8 +5,7 @@ real `settings.json` or secret store was read.
 
 `node.ndjson` holds one case per line: `settings.json` and the settings' secrets before the
 request, the payload, Node's raw `exit`, and the file and the secrets after it. `scopes` is there
-where the token had only those, `forwarded` where ortresd leaves the change to Node (it does not
-answer for such settings), and `client` is what the connection said it can decode. The cases
+where the token had only those, and `client` is what the connection said it can decode. The cases
 are in `record.mjs`.
 
 ## Recording
