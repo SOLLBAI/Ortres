@@ -10,7 +10,7 @@
 //!
 //! `release_entry` takes only 4 and 5, so it may run while its caller holds 1, 2 or 3.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -67,8 +67,9 @@ pub(super) struct Manager {
     pub(super) release_record_retries: FiberScope,
     /// Opens, attaches, native loads and releases: work that cleans up after itself.
     pub(super) owned: OwnedWork,
-    /// The released sessions whose agent did not end in time and may still run.
-    pub(super) closing_late: Mutex<HashSet<String>>,
+    /// The released sessions whose agent did not end in time and may still run, with their
+    /// instance.
+    pub(super) closing_late: Mutex<HashMap<String, String>>,
 }
 
 impl Manager {
@@ -252,10 +253,11 @@ impl ProviderSessionManagerV2 {
         (self.manager.shutdown_signal_received).store(true, Ordering::SeqCst);
     }
 
-    /// Whether a released session's agent did not end in time and may still run. A release answers
-    /// success then, as in Node, so a caller that needs the agent gone asks this.
-    pub fn is_closing_late(&self, provider_session_id: &str) -> bool {
-        lock(&self.manager.closing_late).contains(provider_session_id)
+    /// Whether an agent of these instances did not end in time and may still run. Its release
+    /// answered success, as in Node, so a caller that needs the agents gone asks this.
+    pub fn is_closing_late(&self, instance_ids: &[String]) -> bool {
+        let closing = lock(&self.manager.closing_late);
+        closing.values().any(|id| instance_ids.contains(id))
     }
 
     /// `Scope.close` of the layer.

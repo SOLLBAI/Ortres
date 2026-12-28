@@ -8,6 +8,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use super::OrchestrationRuntime;
+use crate::effect_outbox::EffectOutboxV2Shape as _;
 use crate::provider_runtime_recovery_service::{
     ProviderRuntimeReconciliationSummary, RecoveryTrigger,
 };
@@ -15,18 +16,22 @@ use crate::provider_session_manager::ProviderSessionManagerV2Shape as _;
 
 /// How long [`OrchestrationRuntime::stop`] lets a running effect end by itself.
 const WORKER_STOP_TIMEOUT: Duration = Duration::from_secs(1);
+/// `layerPruneWorker` of `EffectOutbox.ts`.
+const PRUNE_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 /// The loops of a started runtime. Dropping it ends them at once.
 pub struct RunningWorkers {
     stop: watch::Sender<bool>,
     effects: JoinHandle<()>,
     transcripts: JoinHandle<()>,
+    prune: JoinHandle<()>,
 }
 
 impl Drop for RunningWorkers {
     fn drop(&mut self) {
         self.effects.abort();
         self.transcripts.abort();
+        self.prune.abort();
     }
 }
 
@@ -76,10 +81,20 @@ impl OrchestrationRuntime {
         let transcripts = tokio::spawn(async move {
             importer.import_pending_transcripts().await;
         });
+        let outbox = Arc::clone(&self.stores.event_sink.effect_outbox);
+        let prune = tokio::spawn(async move {
+            loop {
+                if let Err(error) = outbox.prune_settled().await {
+                    tracing::warn!(?error, "Could not prune the settled orchestration effects");
+                }
+                tokio::time::sleep(PRUNE_INTERVAL).await;
+            }
+        });
         let workers = RunningWorkers {
             stop,
             effects,
             transcripts,
+            prune,
         };
         Ok((workers, recovered))
     }

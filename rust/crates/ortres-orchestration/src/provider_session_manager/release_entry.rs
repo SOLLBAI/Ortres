@@ -188,7 +188,7 @@ impl Manager {
             timeout_ms = RELEASE_SCOPE_CLOSE_TIMEOUT_MS,
             "orchestration-v2.provider-session-scope-close-timeout"
         );
-        lock(&self.closing_late).insert(provider_session_id.clone());
+        lock(&self.closing_late).insert(provider_session_id.clone(), runtime.instance_id.clone());
         let manager = Arc::clone(self);
         tokio::spawn(async move {
             let closed = closing.await;
