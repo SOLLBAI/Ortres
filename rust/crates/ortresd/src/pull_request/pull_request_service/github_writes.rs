@@ -63,9 +63,11 @@ pub(super) async fn answer(
             };
             let ran = provider.run_action(context, at, number, action).await?;
             let mut summary = encoded(method, ran)?;
-            // GitHub's answer to a write says so when the author's account is gone.
+            // `toPullRequestActionSummary` names these even where GitHub has none.
             if let Some(summary) = summary.as_object_mut() {
-                summary.entry("author").or_insert(Value::Null);
+                for key in ["mergedAt", "closedAt", "author"] {
+                    summary.entry(key).or_insert(Value::Null);
+                }
             }
             return Ok(summary);
         }
