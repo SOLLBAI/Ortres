@@ -239,6 +239,7 @@ const managerLayer = (platform: NodeJS.Platform = "darwin") =>
       Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
         register: () => Effect.void,
         recordMetrics: () => Effect.void,
+        surfacesByPid: Effect.succeed(new Map()),
         shutdown: Effect.void,
       }),
     ),
