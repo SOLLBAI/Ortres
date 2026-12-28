@@ -300,6 +300,7 @@ mod preview {
     pub mod server_browser_page;
     #[path = "session_control.rs"]
     pub mod session_control;
+    pub mod sessions_rpc;
 }
 mod provider_install;
 #[path = "provider/provider_installation_gate.rs"]

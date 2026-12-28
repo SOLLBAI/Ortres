@@ -102,7 +102,6 @@ import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
-import * as PreviewManager from "./preview/Manager.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
 import * as M3PluginHost from "./m3PluginRoute.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -181,6 +180,7 @@ import * as OrtresdWorkflowCheck from "./ortresd/OrtresdWorkflowCheck.ts";
 import * as OrtresdNodeRequests from "./ortresd/OrtresdNodeRequests.ts";
 import * as OrtresdTables from "./ortresd/OrtresdTables.ts";
 import * as OrtresdStorageCleanup from "./ortresd/OrtresdStorageCleanup.ts";
+import * as OrtresdPreviews from "./ortresd/OrtresdPreviews.ts";
 import * as OrtresdTerminals from "./ortresd/OrtresdTerminals.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ReviewService from "./review/ReviewService.ts";
@@ -644,8 +644,8 @@ const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(Layer.mergeAll(OrtresdAcpRegistry.layer, OrtresdInstallation.layer)),
   // Empty until `OrtresdLocalEngines.layerRegister`, next to the runtime, fills it.
   Layer.provideMerge(OrtresdLocalEngines.layer),
-  // Empty until `OrtresdPortDiscovery.layerPortDiscovery` fills it.
-  Layer.provideMerge(OrtresdPortDiscovery.layer),
+  // Empty until `OrtresdPortDiscovery.layerPortDiscovery` and `OrtresdPreviews.layerManager` fill it.
+  Layer.provideMerge(Layer.mergeAll(OrtresdPortDiscovery.layer, OrtresdPreviews.layer)),
   // Filled by `OrtresdDevices.layerDevice`, which is built below this.
   Layer.provideMerge(OrtresdDevices.layer),
   // Empty until the terminals below and `OrtresdTerminals.layerRegister`, next to the runtime, fill it.
@@ -680,7 +680,7 @@ const layerTerminal = OrtresdTerminals.layerManager(
 
 const layerPreview = Layer.empty.pipe(
   Layer.provideMerge(PreviewTunnel.layer),
-  Layer.provideMerge(PreviewManager.layer),
+  Layer.provideMerge(OrtresdPreviews.layerManager),
   Layer.provideMerge(layerPortScanner),
 );
 

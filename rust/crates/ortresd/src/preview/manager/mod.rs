@@ -17,8 +17,8 @@ use indexmap::IndexMap;
 use ortres_shared::preview::{
     is_preview_url_normalization_error, new_preview_tab_id, normalize_preview_url,
 };
-use serde::{Deserialize, Serialize};
-use tokio::sync::broadcast;
+use serde::{Deserialize, Serialize, Serializer};
+use tokio::sync::{broadcast, mpsc};
 
 /// `PreviewSessionState`.
 #[derive(Debug, Clone, PartialEq)]
@@ -205,7 +205,10 @@ pub struct PreviewSessionSnapshot {
     pub viewport: Option<PreviewViewportSetting>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color_scheme: Option<PreviewAppearancePreference>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_zoom_factor"
+    )]
     pub zoom_factor: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
@@ -220,6 +223,17 @@ pub struct PreviewSessionSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reveal_request: Option<PreviewRevealRequest>,
     pub updated_at: String,
+}
+
+/// As JavaScript writes it: `1`, not `1.0`.
+fn serialize_zoom_factor<S: Serializer>(
+    zoom_factor: &Option<f64>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match zoom_factor {
+        Some(zoom) if zoom.fract() == 0.0 => serializer.serialize_i64(*zoom as i64),
+        zoom => zoom.serialize(serializer),
+    }
 }
 
 /// `PreviewNavStatus`.
@@ -541,6 +555,7 @@ struct Inner {
     server_epoch: String,
     state: Mutex<ManagerState>,
     events_pub_sub: broadcast::Sender<PreviewEvent>,
+    event_queues: Mutex<Vec<mpsc::UnboundedSender<PreviewEvent>>>,
     before_close: Mutex<BeforeCloseHandlers>,
 }
 
@@ -578,6 +593,7 @@ pub fn make() -> PreviewManager {
             server_epoch: uuid::Uuid::new_v4().to_string(),
             state: Mutex::new(initial_state()),
             events_pub_sub,
+            event_queues: Mutex::default(),
             before_close: Mutex::new(BeforeCloseHandlers {
                 handlers: IndexMap::new(),
                 next_id: 0,
@@ -592,6 +608,12 @@ pub fn layer() -> PreviewManager {
 }
 
 impl PreviewManager {
+    /// Called with the state locked, so that events keep the order of their revisions.
+    fn publish(&self, event: PreviewEvent) {
+        lock(&self.inner.event_queues).retain(|queue| queue.send(event.clone()).is_ok());
+        let _ = self.inner.events_pub_sub.send(event);
+    }
+
     /// `registerBeforeClose`: the handler runs until the returned guard is dropped.
     pub fn register_before_close(
         &self,
@@ -632,10 +654,7 @@ impl PreviewManager {
             state.revision
         };
         if let Some(emit) = mutation.emit {
-            let _ = self
-                .inner
-                .events_pub_sub
-                .send(emit.with_revision_and_epoch(revision, &self.inner.server_epoch));
+            self.publish(emit.with_revision_and_epoch(revision, &self.inner.server_epoch));
         }
         state.sessions.insert(key, mutation.next);
         state.revision = revision;
@@ -643,7 +662,21 @@ impl PreviewManager {
     }
 
     /// `open`.
-    pub fn open(&self, input: PreviewOpenInput) -> Result<PreviewSessionSnapshot, PreviewError> {
+    pub fn open(
+        &self,
+        mut input: PreviewOpenInput,
+    ) -> Result<PreviewSessionSnapshot, PreviewError> {
+        let before_publish = input.before_publish.take();
+        let snapshot = self.prepare_open(input)?;
+        self.publish_open(&snapshot, before_publish.as_deref());
+        Ok(snapshot)
+    }
+
+    /// The session `open` would add. It exists only once `publish_open` has it.
+    pub fn prepare_open(
+        &self,
+        input: PreviewOpenInput,
+    ) -> Result<PreviewSessionSnapshot, PreviewError> {
         let PreviewOpenInput {
             thread_id,
             url,
@@ -654,7 +687,7 @@ impl PreviewManager {
             zoom_factor,
             reveal,
             automation_owner,
-            before_publish,
+            before_publish: _,
         } = input;
         // Persisted client surfaces must not bind to a different tab after a server restart.
         let tab_id = format!(
@@ -674,9 +707,9 @@ impl PreviewManager {
             },
             None => PreviewNavStatus::Idle,
         };
-        let snapshot = PreviewSessionSnapshot {
-            thread_id: thread_id.clone(),
-            tab_id: tab_id.clone(),
+        Ok(PreviewSessionSnapshot {
+            thread_id,
+            tab_id,
             nav_status,
             can_go_back: false,
             can_go_forward: false,
@@ -694,7 +727,16 @@ impl PreviewManager {
             headless: None,
             reveal_request: None,
             updated_at,
-        };
+        })
+    }
+
+    /// Adds a prepared session. `before_publish` runs before its `opened` event.
+    pub fn publish_open(
+        &self,
+        snapshot: &PreviewSessionSnapshot,
+        before_publish: Option<&(dyn Fn(&PreviewSessionSnapshot) + Send + Sync)>,
+    ) {
+        let (thread_id, tab_id) = (snapshot.thread_id.clone(), snapshot.tab_id.clone());
         let mut state = lock(&self.inner.state);
         let revision = state.revision + 1;
         state.sessions.insert(
@@ -705,10 +747,10 @@ impl PreviewManager {
                 snapshot: snapshot.clone(),
             },
         );
-        if let Some(before_publish) = &before_publish {
-            before_publish(&snapshot);
+        if let Some(before_publish) = before_publish {
+            before_publish(snapshot);
         }
-        let _ = self.inner.events_pub_sub.send(PreviewEvent::Opened {
+        self.publish(PreviewEvent::Opened {
             thread_id,
             tab_id,
             created_at: snapshot.updated_at.clone(),
@@ -717,7 +759,6 @@ impl PreviewManager {
             snapshot: snapshot.clone(),
         });
         state.revision = revision;
-        Ok(snapshot)
     }
 
     /// `reportStatus`.
@@ -976,7 +1017,7 @@ impl PreviewManager {
             return;
         }
         for event in events_to_emit {
-            let _ = self.inner.events_pub_sub.send(event);
+            self.publish(event);
         }
         state.revision = revision;
     }
@@ -1043,6 +1084,14 @@ impl PreviewManager {
                 }
             }
         })
+    }
+
+    /// `subscribeEvents` without a limit on the events that wait: a client that is slow to take
+    /// them still gets every one, as from Node's unbounded `PubSub`.
+    pub fn queue_events(&self) -> mpsc::UnboundedReceiver<PreviewEvent> {
+        let (queue, events) = mpsc::unbounded_channel();
+        lock(&self.inner.event_queues).push(queue);
+        events
     }
 
     /// `subscribeEvents`: each receiver is one subscription; dropping it unsubscribes.
