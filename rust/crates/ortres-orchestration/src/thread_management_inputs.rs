@@ -9,7 +9,7 @@ use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter
 use serde_json::Value;
 
 use crate::orchestrator::{OrchestratorError, OrchestratorV2DispatchResult};
-use crate::thread_management_service::{ThreadManagement, ThreadManagementFailure};
+use crate::thread_management_service::{ThreadManagementFailure, ThreadManagementService};
 
 pub trait ThreadRecordReads: Send + Sync {
     /// `getThreadRecords`.
@@ -29,22 +29,22 @@ pub trait ThreadDispatch: Send + Sync {
     ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, ThreadManagementFailure>>;
 }
 
-impl ThreadRecordReads for ThreadManagement {
+impl ThreadRecordReads for ThreadManagementService {
     fn get_thread_records<'a>(
         &'a self,
         thread_id: &'a str,
         fields: &'a [ProjectionRecordField],
         filter: ProjectionRecordFilter,
     ) -> BoxFuture<'a, Result<ThreadRecords, OrchestratorError>> {
-        Box::pin(Self::get_thread_records(self, thread_id, fields, filter))
+        Box::pin((**self).get_thread_records(thread_id, fields, filter))
     }
 }
 
-impl ThreadDispatch for ThreadManagement {
+impl ThreadDispatch for ThreadManagementService {
     fn dispatch<'a>(
         &'a self,
         command: &'a Value,
     ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, ThreadManagementFailure>> {
-        Box::pin(Self::dispatch(self, command))
+        Box::pin((**self).dispatch(command))
     }
 }
