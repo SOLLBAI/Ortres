@@ -53,6 +53,7 @@ use crate::orchestrator_host_ports::settings::NodeSettings;
 use crate::orchestrator_host_ports::workspace::{WorkspaceInputs, workspace_ports};
 use crate::owned_tables::{OwnedTables, now_millis};
 use crate::preview::port_scanner::discovery::PortDiscovery;
+use crate::preview_agent_activity;
 use crate::project::project_enrichment_service::ProjectEnrichmentService;
 use crate::provider::claude_adapter_v2::node_host::{NodeClaudeHost, make_node_claude_adapter};
 use crate::provider::model_manifest::{BUNDLED_MODEL_MANIFEST, provider_compatibility};

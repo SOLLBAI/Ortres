@@ -175,7 +175,7 @@ impl ThreadAgents {
             }),
             catalog: Arc::new(NodeCatalog(input.node)),
             runtime_coordinator: coordinator.clone(),
-            native_events: native_events.clone(),
+            native_events,
             self_invocation: input.host.self_invocation.into(),
             process: input.process,
         });
