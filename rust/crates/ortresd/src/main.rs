@@ -478,6 +478,7 @@ mod server_get_storage_cleanup_report;
 mod server_get_thread_inference_stop;
 #[path = "git/server_git_workflow.rs"]
 mod server_git_workflow;
+mod server_keybindings;
 mod server_lifecycle_events;
 mod server_list_text_generator_models;
 mod server_refresh_usage_rates;

@@ -627,7 +627,14 @@ const layerVcs = Layer.empty.pipe(
       Layer.provide(layerGitWorkflow),
       Layer.provide(layerPullRequestService.pipe(Layer.provide(RuntimeLayer.layerProjectService))),
       // The same instances the runtime uses: layers memoize by reference.
-      Layer.provide(Layer.mergeAll(layerTaskFolders, layerWorkspaceEntries, AgentProfiles.layer)),
+      Layer.provide(
+        Layer.mergeAll(
+          layerTaskFolders,
+          layerWorkspaceEntries,
+          AgentProfiles.layer,
+          Keybindings.layer,
+        ),
+      ),
       Layer.provide(
         VcsStatusBroadcaster.layerAutoPullPolicy.pipe(Layer.provide(ProjectStore.layer)),
       ),

@@ -220,6 +220,11 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     ) => payload.is_some_and(|payload| {
                         crate::agent_assets::rpc::is_valid_input(tag, payload)
                     }),
+                    Some(tag) if crate::server_keybindings::handles(tag) => {
+                        payload.is_some_and(|payload| {
+                            crate::server_keybindings::is_valid_input(tag, payload)
+                        })
+                    }
                     Some(GET_METADATA) => payload.is_some_and(is_valid_get_metadata),
                     Some(READ_FILE) => payload.is_some_and(is_valid_read_file),
                     Some(LIST_IGNORED_FILES) => payload.is_some_and(is_valid_list_ignored_files),
@@ -757,6 +762,7 @@ pub fn may_hand_back(tag: &str) -> bool {
         || is_pull_request_method(tag)
         || is_project_clone_method(tag)
         || is_device_service_method(tag)
+        || crate::server_keybindings::handles(tag)
     {
         return true;
     }
@@ -2850,6 +2856,8 @@ fn with_environment_tools(
         router,
         Arc::new(move |scope| require_scope(&resource_scopes, scope)),
     );
+    router =
+        crate::server_keybindings::routes(router, &scopes, state.vcs.node(), &state.settings.path);
     let uninstall_scopes = scopes.clone();
     let (registry, vcs) = (state.acp_registry.clone(), state.vcs.clone());
     router = router.unary(UNINSTALL_ACP_BINARY, move |payload, _| {

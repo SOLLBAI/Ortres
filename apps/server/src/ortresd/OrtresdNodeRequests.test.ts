@@ -15,6 +15,7 @@ import { GitCommandError } from "@ortres/contracts";
 
 import { withLibraryWritePermit } from "../agentAssets/LibraryWritePermit.ts";
 import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
+import * as Keybindings from "../keybindings.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import { GitManager } from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -281,6 +282,7 @@ const layerHandlerServices = (options: {
   readonly driver?: Partial<GitVcsDriver.GitVcsDriver["Service"]>;
   readonly workflow?: Partial<GitWorkflowService.GitWorkflowService["Service"]>;
   readonly agentProfiles?: Partial<AgentProfiles.AgentProfileService["Service"]>;
+  readonly keybindings?: Partial<Keybindings.Keybindings["Service"]>;
   readonly autoPull?: (cwd: string) => boolean;
   readonly shouldRun?: (cwd: string) => boolean;
   readonly fetchInterval?: Duration.Duration;
@@ -291,6 +293,7 @@ const layerHandlerServices = (options: {
     Layer.mock(GitWorkflowService.GitWorkflowService)({ ...options.workflow }),
     Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({}),
     Layer.mock(AgentProfiles.AgentProfileService)({ ...options.agentProfiles }),
+    Layer.mock(Keybindings.Keybindings)({ ...options.keybindings }),
     Layer.mock(BackgroundPolicy.BackgroundPolicy)({
       shouldRunScopeWork: (scope) =>
         Effect.succeed(scope.type === "vcs-status" && (options.shouldRun?.(scope.cwd) ?? false)),

@@ -135,10 +135,12 @@ const STATIC_COMMANDS: &[&str] = &[
 ];
 
 fn is_script_command(cmd: &str) -> bool {
-    if !cmd.starts_with("script.") || !cmd.ends_with(".run") {
+    let Some(inner) = cmd
+        .strip_prefix("script.")
+        .and_then(|rest| rest.strip_suffix(".run"))
+    else {
         return false;
-    }
-    let inner = &cmd["script.".len()..cmd.len() - ".run".len()];
+    };
     if inner.is_empty() || inner.len() > 24 {
         return false;
     }
@@ -165,6 +167,32 @@ fn is_valid_command(cmd: &str) -> bool {
     is_script_command(cmd)
 }
 
+/// `KeybindingRule`; keys other than its own are ignored.
+pub fn decode_rule(entry: &serde_json::Map<String, Value>) -> Option<KeybindingRule> {
+    let trimmed = |value: &Value, max: usize| {
+        let text = js_trim(value.as_str()?);
+        (1..=max)
+            .contains(&utf16_len(text))
+            .then(|| text.to_owned())
+    };
+    let key = trimmed(entry.get("key")?, 64)?;
+    let command = entry.get("command")?.as_str()?;
+    if !is_valid_command(command) {
+        return None;
+    }
+    let when = match entry.get("when") {
+        None => None,
+        Some(when) => Some(trimmed(when, 256)?),
+    };
+    Some(KeybindingRule {
+        key,
+        command: command.to_owned(),
+        when,
+    })
+}
+
+/// The state Node makes of the file's text (`None` without a file), or `None` where Node's words
+/// for a problem in it are not ported.
 pub fn keybindings_state(contents: Option<&str>) -> Option<KeybindingsState> {
     let Some(text) = contents else {
         return Some(KeybindingsState {
@@ -199,49 +227,7 @@ pub fn keybindings_state(contents: Option<&str>) -> Option<KeybindingsState> {
             }
         };
 
-        // Decode KeybindingRule: keys other than key, command, when ignored
-        let key_val = obj.get("key");
-        let command_val = obj.get("command");
-        let when_val = obj.get("when");
-
-        // key: string, trim, 1..=64 utf16
-        let key_str = match key_val {
-            Some(Value::String(s)) => s,
-            _ => return None,
-        };
-        let key_trimmed = js_trim(key_str);
-        if utf16_len(key_trimmed) == 0 || utf16_len(key_trimmed) > 64 {
-            return None;
-        }
-
-        // command: string, not trimmed, valid per is_valid_command
-        let command_str = match command_val {
-            Some(Value::String(s)) => s.as_str(),
-            _ => return None,
-        };
-        if !is_valid_command(command_str) {
-            return None;
-        }
-
-        // when: missing -> None, present string trimmed 1..=256, null -> failure
-        let when_opt: Option<String> = match when_val {
-            None => None,
-            Some(Value::String(s)) => {
-                let t = js_trim(s);
-                if utf16_len(t) == 0 || utf16_len(t) > 256 {
-                    return None;
-                }
-                Some(t.to_owned())
-            }
-            Some(_) => return None,
-        };
-
-        let rule = KeybindingRule {
-            key: key_trimmed.to_owned(),
-            command: command_str.to_owned(),
-            when: when_opt,
-        };
-
+        let rule = decode_rule(&obj)?;
         if compile_rule(&rule).is_none() {
             issues.push(serde_json::json!({"kind":"keybindings.invalid-entry","message":"SchemaError: Invalid keybinding rule","index":index}));
             continue;
@@ -256,24 +242,22 @@ pub fn keybindings_state(contents: Option<&str>) -> Option<KeybindingsState> {
     })
 }
 
-pub fn read_keybindings_state(path: &Path) -> Option<KeybindingsState> {
+/// The file's text as Node reads it: `Some(None)` without a file, `None` when it cannot be read.
+pub fn read_config_text(path: &Path) -> Option<Option<String>> {
     let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return keybindings_state(None);
-        }
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(None),
         Err(_) => return None,
     };
-    let text = match String::from_utf8(bytes) {
-        Ok(s) => s,
-        Err(_) => return None,
-    };
-    let stripped = if text.starts_with('\u{feff}') {
-        &text['\u{feff}'.len_utf8()..]
-    } else {
-        &text
-    };
-    keybindings_state(Some(stripped))
+    let text = String::from_utf8(bytes).ok()?;
+    Some(Some(match text.strip_prefix('\u{feff}') {
+        Some(rest) => rest.to_owned(),
+        None => text,
+    }))
+}
+
+pub fn read_keybindings_state(path: &Path) -> Option<KeybindingsState> {
+    keybindings_state(read_config_text(path)?.as_deref())
 }
 
 #[cfg(test)]

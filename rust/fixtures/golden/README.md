@@ -87,6 +87,12 @@ Recorded on a throwaway home with two managed Codex instances, `empty` with noth
 `work` with a made-up connection written into the home's secret store, and with the network denied
 as above. No value in it is real.
 
+## `server.keybindings`
+
+`record.mjs` runs `server.upsertKeybinding` and `server.removeKeybinding`, each on the
+`keybindings.json` of its case, and keeps the answer with the file it left. The path of the file is
+replaced by `<config>`.
+
 ## `git.preparePullRequestThread`
 
 `repos.sh <empty folder>` builds what the cases run over: bare repositories for a GitLab project and
