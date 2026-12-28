@@ -6315,18 +6315,26 @@ describe("AcpAdapterV2", () => {
         runtimeMode: "approval-required",
       });
       yield* harness.startTurn(1);
-      const pending = Option.getOrThrow(
-        yield* harness.runtime.events.pipe(
-          Stream.filter(
-            (event) =>
-              event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
-          ),
-          Stream.runHead,
+      const events = yield* harness.runtime.events.pipe(
+        Stream.takeUntil(
+          (event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
         ),
+        Stream.runCollect,
       );
-      if (pending.type !== "runtime_request.updated") {
+      const pending = events.at(-1);
+      if (pending?.type !== "runtime_request.updated") {
         return yield* Effect.die("Expected a pending approval");
       }
+      // An answer can come at once, and closes only an item that is stored.
+      assert.isTrue(
+        events.some(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "approval_request" &&
+            event.turnItem.requestId === pending.runtimeRequest.id,
+        ),
+      );
       // Only the request is left open, so it alone holds the deadline.
       yield* harness.emitUpdate({
         sessionId: "mock-session-1",

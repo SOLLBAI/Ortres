@@ -12,6 +12,7 @@ use crate::codex_chat_gpt_session_lock::set_lock_time;
 use crate::provider::codex_chat_gpt_auth::address::test_harness::{
     Harness, INSTANCE, ORIGIN, Pause, Storage, http_client, json_response, within,
 };
+use crate::provider::codex_managed_token_broker::CodexChatGptAuthInput;
 use crate::provider::provider_credential_store;
 
 const SESSIONS: &str = "codex-chatgpt";
@@ -262,6 +263,45 @@ async fn gives_a_session_no_token_of_another_connection() {
     assert_eq!(same["value"], first);
     let other = internal(sign_ins, ACCESS, &bound(&json!("0".repeat(64)))).await;
     assert_eq!(other["cause"][0]["error"]["operation"], "access");
+    sign_ins.close().await;
+}
+
+/// Two that renew on their own would spend the same refresh token.
+#[tokio::test(flavor = "multi_thread")]
+async fn shares_one_connection_with_what_runs_codex_here() {
+    let host = Host::new().await;
+    host.write(SESSIONS, &expired_record());
+    let sign_ins = &host.world.sign_ins;
+    let owners = owners_among(sign_ins);
+    assert!(owners(INSTANCE).is_none());
+    let (_, node) = host.register().await;
+    assert!(owners("another-instance").is_none());
+
+    let saved = owners(INSTANCE).unwrap();
+    let profile_key = saved.profile_key(&saved.read().await.ok().flatten().unwrap());
+    let ask = |expected_profile_key: &str| {
+        owned_chat_gpt_access(owners.clone())(CodexChatGptAuthInput {
+            instance_id: INSTANCE.to_owned(),
+            expected_profile_key: expected_profile_key.to_owned(),
+        })
+    };
+    let (broker, link) =
+        within(async { tokio::join!(ask(&profile_key), access_of(sign_ins)) }).await;
+    assert_eq!(broker.as_deref(), Ok("access-1"));
+    assert_eq!(link["value"]["accessToken"], "access-1");
+    assert_eq!(host.openai.openai().refreshes, 1);
+    assert_eq!(
+        ask(&"0".repeat(64)).await.unwrap_err(),
+        "The ChatGPT connection changed. Start a new session."
+    );
+
+    node.abort();
+    until("the end", || !sign_ins.owns(INSTANCE)).await;
+    assert!(owners(INSTANCE).is_none());
+    assert_eq!(
+        ask(&profile_key).await.unwrap_err(),
+        "Nothing keeps this ChatGPT connection."
+    );
     sign_ins.close().await;
 }
 

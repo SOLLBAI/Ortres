@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 
@@ -272,6 +273,29 @@ type RunConfig = Pick<
   | "tlsCaPath"
 >;
 
+/**
+ * Behind an ortresd that the parent started, its listener is the one this server asked for: the
+ * parent runs no pair whose ortresd could not bind it.
+ */
+const serveBehindParent = Effect.fn("OrtresdProcess.serveBehindParent")(function* <A, E, R>(
+  serve: Effect.Effect<A, E, R>,
+) {
+  const parent = yield* SidecarHost;
+  const asked = yield* Ref.make<SidecarListen | undefined>(undefined);
+  return yield* serve.pipe(
+    Effect.provideService(SidecarHost, {
+      ...parent,
+      listening: (listen) => Ref.set(asked, listen).pipe(Effect.andThen(parent.listening(listen))),
+      publicListener: Effect.map(Ref.get(asked), (listen) =>
+        // Only ortresd knows which port it got for 0.
+        listen === undefined || listen.port === 0
+          ? undefined
+          : { host: listen.host, port: listen.port },
+      ),
+    }),
+  );
+});
+
 /** Runs `serve`, behind an ortresd of this process when one is wanted and starts. */
 export const run = Effect.fn("OrtresdProcess.run")(function* <A, E, R>(
   config: RunConfig,
@@ -287,9 +311,8 @@ export const run = Effect.fn("OrtresdProcess.run")(function* <A, E, R>(
   yield* awaitPreviousOrtresd(lockPath, config.stateDir);
   // The desktop app decides for the servers it starts, also when it wants none. Its ortresd takes
   // no ORTRESD_LOCK_FILE, so the wait above is never for that one.
-  if (config.mode === "desktop" || Option.isSome((yield* SidecarConfig).port)) {
-    return yield* serve;
-  }
+  if (Option.isSome((yield* SidecarConfig).port)) return yield* serveBehindParent(serve);
+  if (config.mode === "desktop") return yield* serve;
 
   const recordPath = path.join(config.stateDir, RECORD_FILE);
   if (!(yield* switchedOn)) {
