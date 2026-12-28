@@ -309,12 +309,13 @@ async fn orchestrate(runtime: &OrchestrationRuntime, method: &str, input: Value)
         }
         "autoArmLimitRecovery" => {
             let input: ArmLimitRecovery = read(method, input)?;
-            let armed = orchestrator.auto_arm_limit_recovery(&AutoArmLimitRecovery {
+            let recovery = AutoArmLimitRecovery {
                 command_id: input.command_id,
                 thread_id: input.thread_id,
                 limit_recovery: input.limit_recovery,
-            });
-            armed.await.map(|()| Value::Null).map_err(refused)
+            };
+            let armed = orchestrator.auto_arm_limit_recovery(&recovery).await;
+            armed.map(|()| Value::Null).map_err(refused)
         }
         "cancelDelegatedTask" => {
             let input: CancelDelegatedTask = read(method, input)?;
