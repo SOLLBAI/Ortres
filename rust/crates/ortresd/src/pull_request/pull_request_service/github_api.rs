@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::caller_context::verified_credential;
+use super::github_writes;
 use super::provider_api::{
     ProviderAnswer, ProviderMethod, PullRequestProviderApi, VerifiedCredential,
 };
@@ -40,7 +41,7 @@ impl GitHubApi {
     }
 }
 
-fn failed(method: ProviderMethod, detail: &str) -> PullRequestProviderError {
+pub(super) fn failed(method: ProviderMethod, detail: &str) -> PullRequestProviderError {
     PullRequestProviderError {
         provider: GitHubPullRequestProvider::KIND.to_owned(),
         operation: method.name().to_owned(),
@@ -53,7 +54,7 @@ fn failed(method: ProviderMethod, detail: &str) -> PullRequestProviderError {
 }
 
 #[allow(clippy::result_large_err)]
-fn encoded<T: Serialize>(
+pub(super) fn encoded<T: Serialize>(
     method: ProviderMethod,
     value: T,
 ) -> Result<Value, PullRequestProviderError> {
@@ -76,7 +77,7 @@ fn owned(input: &Value, key: &str) -> String {
     input[key].as_str().unwrap_or_default().to_owned()
 }
 
-fn repository(input: &Value) -> ProviderRepositoryRef {
+pub(super) fn repository(input: &Value) -> ProviderRepositoryRef {
     ProviderRepositoryRef {
         cwd: owned(input, "cwd"),
         repository: owned(input, "repository"),
@@ -198,7 +199,7 @@ async fn answer(
             )
             .await
             .map(|()| Value::Null),
-        _ => Err(failed(method, "ortresd does not ask GitHub this yet.")),
+        _ => github_writes::answer(provider, context, method, input).await,
     }
 }
 

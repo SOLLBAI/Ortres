@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use super::effect_cache::lock;
 use super::filter_options_limit::{ResolveContext, SourceControlProviders};
 use super::github_api::GitHubApi;
+use super::live_writes;
 use super::provider_api::PullRequestProviderApi;
 use super::pull_request_merge_event::{
     FilesViewedStore, ProjectShells, PullRequestService, PullRequestServiceDependencies, make,
@@ -50,15 +51,35 @@ use ortres_forge::server_git_hub_pull_request_api::{
 
 /// The mounted methods, each with its scope. A method joins them with a line here and, where it
 /// asks GitHub something new, an arm in `github_api`.
-pub const METHODS: [(&str, &str); 4] = [
+pub const METHODS: [(&str, &str); 13] = [
+    ("pullRequests.comment", "source-control:write"),
     ("pullRequests.diffFileContents", "orchestration:read"),
     ("pullRequests.filesViewed", "orchestration:read"),
+    ("pullRequests.replyToThread", "source-control:write"),
+    ("pullRequests.requestReviewers", "source-control:write"),
+    ("pullRequests.runAction", "source-control:write"),
+    ("pullRequests.setLabels", "source-control:write"),
+    ("pullRequests.setReaction", "source-control:write"),
     ("pullRequests.setThreadResolution", "source-control:write"),
     ("pullRequests.stack", "orchestration:read"),
+    ("pullRequests.submitReview", "source-control:write"),
+    ("pullRequests.update", "source-control:write"),
+    ("pullRequests.updateComment", "source-control:write"),
 ];
 
 /// Those of [`METHODS`] that write to the host, which Node is told of.
-const WRITES: [&str; 1] = ["pullRequests.setThreadResolution"];
+const WRITES: [&str; 10] = [
+    "pullRequests.comment",
+    "pullRequests.replyToThread",
+    "pullRequests.requestReviewers",
+    "pullRequests.runAction",
+    "pullRequests.setLabels",
+    "pullRequests.setReaction",
+    "pullRequests.setThreadResolution",
+    "pullRequests.submitReview",
+    "pullRequests.update",
+    "pullRequests.updateComment",
+];
 
 const NODE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -320,7 +341,7 @@ impl PullRequestLive {
         if project.kind != "github" {
             return Err(hand_back());
         }
-        let mut reference = json!({
+        let reference = json!({
             "projectId": input["projectId"],
             "host": project.host,
             "repository": project.repository,
@@ -334,13 +355,10 @@ impl PullRequestLive {
         let live = Arc::clone(&self);
         // A client that goes away must not leave the write unreported.
         let written = tokio::spawn(async move {
+            let merges = live.rpc.pull_requests.0.merged_pull_requests.subscribe();
             let answer = live.rpc.call(&method, payload).await;
-            reference["succeeded"] = json!(answer.is_ok());
-            // The write stands either way; Node's held reads run out on their own.
-            let _ = live
-                .node
-                .call("pullRequestWritten", json!(reference), NODE_TIMEOUT)
-                .await;
+            let report = live_writes::report(&method, &input, reference, answer.is_ok(), merges);
+            live_writes::tell(&live.node, report).await;
             answer
         });
         written.await.unwrap_or_else(|error| {

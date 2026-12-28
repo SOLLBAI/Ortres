@@ -8,6 +8,14 @@ const decodeReference = Schema.decodeUnknownEffect(PullRequestRef);
 const decodeWritten = Schema.decodeUnknownEffect(
   Schema.Struct({ ...PullRequestRef.fields, succeeded: Schema.Boolean }),
 );
+const decodeActed = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    ...PullRequestRef.fields,
+    succeeded: Schema.Boolean,
+    stack: Schema.Boolean,
+    mergedAt: Schema.optionalKey(Schema.String),
+  }),
+);
 
 /**
  * What ortresd asks for the pull request methods it answers. It holds reads of its own, which
@@ -22,6 +30,13 @@ export const makeHandlers = Effect.gen(function* () {
       decodeWritten(payload).pipe(
         Effect.flatMap(({ succeeded, ...reference }) =>
           pullRequests.noteExternalWrite(reference, succeeded),
+        ),
+        Effect.orDie,
+      ),
+    pullRequestActed: (payload: unknown) =>
+      decodeActed(payload).pipe(
+        Effect.flatMap(({ succeeded, stack, mergedAt, ...reference }) =>
+          pullRequests.noteExternalAction(reference, { succeeded, stack, mergedAt }),
         ),
         Effect.orDie,
       ),

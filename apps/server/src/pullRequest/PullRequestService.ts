@@ -103,6 +103,7 @@ import {
   type PullRequestProviderApi,
   PullRequestProviderError,
 } from "@ortres/source-control-core/server/PullRequestProvider";
+import { pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as ViewedFiles from "./pullRequestViewedFiles.ts";
@@ -343,6 +344,17 @@ export class PullRequestService extends Context.Service<
     readonly noteExternalWrite: (
       input: PullRequestRef,
       succeeded: boolean,
+    ) => Effect.Effect<void, PullRequestError>;
+    /** The same for an action, which is also what tells of a merge and re-reads linked threads. */
+    readonly noteExternalAction: (
+      input: PullRequestRef,
+      outcome: {
+        readonly succeeded: boolean;
+        /** Whether it acted on the stack. */
+        readonly stack: boolean;
+        /** Set once the host said that the pull request is merged. */
+        readonly mergedAt?: string | undefined;
+      },
     ) => Effect.Effect<void, PullRequestError>;
   }
 >()("ortres/pullRequest/PullRequestService") {}
@@ -4091,6 +4103,25 @@ export const make = Effect.gen(function* () {
     yield* SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
   });
 
+  const noteExternalAction: PullRequestService["Service"]["noteExternalAction"] = Effect.fn(
+    "PullRequestService.noteExternalAction",
+  )(function* (input, { succeeded, stack, mergedAt }) {
+    const ref = yield* canonicalRef(input);
+    if (stack) yield* refreshAfterTurn(ref.projectId);
+    // A refusal means readers hold stale state, as in `runActionAndInvalidate`.
+    yield* noteExternalWrite(ref, true);
+    if (mergedAt !== undefined) {
+      yield* PubSub.publish(mergedPullRequests, {
+        projectId: ref.projectId,
+        repository: ref.repository,
+        number: ref.number,
+        mergedAt,
+      });
+    }
+    const key = succeeded ? pullRequestSyncKey(ref) : null;
+    if (key !== null) yield* PubSub.publish(stateChanges, key);
+  });
+
   const selectChecks = Effect.fn("PullRequestService.selectChecks")(function* (
     project: SupportedProject,
     input: PullRequestRef & { readonly check?: string },
@@ -4365,6 +4396,7 @@ export const make = Effect.gen(function* () {
   return PullRequestService.of({
     readEpochs,
     noteExternalWrite,
+    noteExternalAction,
     withSharedProjectReads,
     routing,
     routingIdentity,
