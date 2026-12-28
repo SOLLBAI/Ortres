@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -163,16 +163,9 @@ describe("claudeHistoryWorker", () => {
         path.join(agents, `agent-${AGENT_ID}.jsonl`),
         encodeJson({ ...message, isSidechain: true, agentId: AGENT_ID }),
       );
-      const previous = process.env["CLAUDE_CONFIG_DIR"];
       yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          process.env["CLAUDE_CONFIG_DIR"] = root;
-        }),
-        () =>
-          Effect.sync(() => {
-            if (previous === undefined) delete process.env["CLAUDE_CONFIG_DIR"];
-            else process.env["CLAUDE_CONFIG_DIR"] = previous;
-          }),
+        Effect.sync(() => vi.stubEnv("CLAUDE_CONFIG_DIR", root)),
+        () => Effect.sync(() => vi.unstubAllEnvs()),
       );
       const inProcess = (method: string, options: unknown) =>
         Effect.promise(() =>
