@@ -366,6 +366,10 @@ class Flow {
         .map(({ event }) => ({
           entity: `${thread.id} ${entityOf(event.type, event.payload, thread.id)}`,
           ...event,
+          // Node sends the missing key as null, and clients read both the same.
+          ...(event.type === "thread.settled" && {
+            payload: { limitRecovery: null, ...event.payload },
+          }),
         })),
     );
     const told = histories(events).map((value) => ({ kind: "thread events", value }));
@@ -395,6 +399,28 @@ function threadFlow(name, run) {
       }
     },
   };
+}
+
+/** The server sweeps by itself too, but nobody can tell when. */
+async function sweep(flow) {
+  const swept = await flow.client.request("server.runStorageCleanup", {});
+  unwrapExit(swept, "server.runStorageCleanup");
+}
+
+/** Of deleted threads no text is left. */
+function expectGone(flow, ids) {
+  const rows = readRows(flow.home, ids);
+  const of = (table) => rows.filter(({ kind }) => kind === `orchestration_v2_projection_${table}`);
+  expectEqual(
+    of("threads").filter(({ value }) => value.deleted_at === null),
+    [],
+    "The threads that are left",
+  );
+  expectEqual(
+    [...of("messages"), ...of("turn_items")],
+    [],
+    "What is left of the text of deleted threads",
+  );
 }
 
 /** A restart in the middle of a turn, with a message in the queue. */
@@ -558,22 +584,8 @@ export const threadFlows = [
     await first.command("thread.delete", "delete");
     await flow.mutate("project.delete", { force: true });
     await flow.quiet();
-    // The server sweeps by itself too, but nobody can tell when.
-    const swept = await flow.client.request("server.runStorageCleanup", {});
-    unwrapExit(swept, "server.runStorageCleanup");
-    const rows = readRows(flow.home, [first.id, second.id]);
-    const of = (table) =>
-      rows.filter(({ kind }) => kind === `orchestration_v2_projection_${table}`);
-    expectEqual(
-      of("threads").filter(({ value }) => value.deleted_at === null),
-      [],
-      "The threads that are left",
-    );
-    expectEqual(
-      [...of("messages"), ...of("turn_items")],
-      [],
-      "What is left of the text of deleted threads",
-    );
+    await sweep(flow);
+    expectGone(flow, [first.id, second.id]);
   }),
   threadFlow("thread-restart", async (flow) => {
     await cutAndGoOn(flow, "a");
@@ -581,9 +593,18 @@ export const threadFlows = [
   // From the owner of the threads to a Node server alone and back, each time in the middle of a
   // turn. The threads of all flows before must come through too.
   threadFlow("thread-owners", async (flow) => {
-    const idle = await flow.thread("idle", ANSWERS);
-    await idle.send("idle-first");
-    await idle.over("idle-first");
+    const threads = {};
+    for (const name of ["idle", "archived", "deleted"]) {
+      threads[name] = await flow.thread(name, ANSWERS);
+      await threads[name].send(`${name}-first`);
+      await threads[name].over(`${name}-first`);
+    }
+    const { idle, archived, deleted } = threads;
+    await archived.command("thread.archive", "archive");
+    await deleted.command("thread.delete", "delete");
+    await flow.quiet();
+    await sweep(flow);
+    flow.threads = flow.threads.filter((thread) => thread !== deleted);
     for (const [name, options] of [
       ["to-node", { nodeAlone: true }],
       ["back", {}],
@@ -591,6 +612,11 @@ export const threadFlows = [
       await cutAndGoOn(flow, name, options);
       await idle.send(`idle-${name}`);
       await idle.over(`idle-${name}`);
+      expect((await archived.projection()).thread.archivedAt !== null, "Still archived");
+      expectGone(flow, [deleted.id]);
     }
+    await archived.command("thread.unarchive", "unarchive");
+    await archived.send("archived-second");
+    await archived.over("archived-second");
   }),
 ];

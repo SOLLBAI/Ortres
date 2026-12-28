@@ -54,7 +54,7 @@ traces; `--keep` keeps the temporary data directories.
 | `thread-archive`             | Settle, archive and unarchive a thread, then send a message in it.                                                                                                                                                                                                      |
 | `thread-delete`              | Delete a thread, then a project with a thread whose turn still runs.                                                                                                                                                                                                    |
 | `thread-restart`             | Restart the server in the middle of a turn with a message in the queue, find every other thread unchanged, then resume the queue.                                                                                                                                       |
-| `thread-owners`              | The same restart, but to a Node server without ortresd, and then back.                                                                                                                                                                                                  |
+| `thread-owners`              | The same restart, but to a Node server without ortresd, and then back. An archived thread stays archived and usable, and of a deleted one no text comes back.                                                                                                           |
 
 ## Threads in ortresd
 
