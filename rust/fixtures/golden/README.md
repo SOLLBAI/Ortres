@@ -92,6 +92,14 @@ Never record them on one that a service launcher or the desktop app started: tha
 
 Recorded with `enableAgentHistoryImport` on and one session of the project in a throwaway home.
 
+## `agentSessions.scan`
+
+`cases.json` describes a made-up home: transcripts of Claude Code, Codex and Pi, and the checkouts
+they ran in. `node apps/server/scripts/rust-agent-sessions-golden.ts <this folder>` builds it in a
+temporary folder, points the process's own home there, and records what Node's scanner answers to a
+scan and to the import of each project, before and after the sessions were imported. It refuses to
+record when an answer names a path outside that folder. No session in it is real.
+
 ## `provider.chatgpt.reconnect-profile`
 
 Recorded on a throwaway home with two managed Codex instances, `empty` with nothing saved and

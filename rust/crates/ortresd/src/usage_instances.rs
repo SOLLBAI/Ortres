@@ -87,7 +87,7 @@ pub fn host_id(environment: &HostEnvironment, base_dir: &Path) -> Option<String>
 }
 
 /// A canonical array index, which `Object.entries` lists before every other key.
-fn is_array_index(key: &str) -> bool {
+pub(crate) fn is_array_index(key: &str) -> bool {
     key.parse::<u32>()
         .is_ok_and(|index| index != u32::MAX && index.to_string() == key)
 }
@@ -100,7 +100,7 @@ struct Entry<'a> {
 }
 
 /// `resolveProviderInstanceEnabled`. `None` for a flag Node's settings would not hold.
-fn is_enabled(instance: &Map<String, Value>, driver: &str) -> Option<bool> {
+pub(crate) fn is_enabled(instance: &Map<String, Value>, driver: &str) -> Option<bool> {
     let enabled = match instance.get("enabled") {
         None => None,
         Some(value) => Some(value.as_bool()?),
@@ -177,7 +177,7 @@ fn entries<'a>(instances: &'a Map<String, Value>, driver: &str) -> Option<Vec<En
 /// `mergeProviderInstanceEnvironment(instance.environment, hostEnvironment)`. Without variables
 /// Node hands out `process.env` itself, which reads names without regard to case on Windows;
 /// those instances also get each name's upper-case spelling.
-fn merged_environment(
+pub(crate) fn merged_environment(
     variables: Option<&Vec<Value>>,
     host: &Host<'_>,
 ) -> Option<HashMap<String, String>> {
@@ -231,14 +231,14 @@ fn merged_environment(
 }
 
 /// A decoded config: each field present, by name.
-type Decoded = HashMap<String, Value>;
+pub(crate) type Decoded = HashMap<String, Value>;
 
 /// A config field's decoded value, or `Err(())` when Rust cannot promise Node's decode.
 type Field<T> = Result<Option<T>, ()>;
 
 /// Each field one of the decoded configs below checks.
 #[derive(Clone, Copy)]
-enum Kind {
+pub(crate) enum Kind {
     Boolean,
     /// `Schema.String`.
     String,
@@ -256,7 +256,10 @@ enum Kind {
 /// `Schema.decodeUnknownOption(schema)(config ?? {})` for a struct of `fields`, giving each
 /// field's decoded value (`Value::Null` when absent). `Ok(None)`: the decode fails. `Err`: hand
 /// back.
-fn decode(config: Option<&Value>, fields: &[(&str, Kind)]) -> Result<Option<Decoded>, ()> {
+pub(crate) fn decode(
+    config: Option<&Value>,
+    fields: &[(&str, Kind)],
+) -> Result<Option<Decoded>, ()> {
     let empty = Map::new();
     let config = match config {
         None => &empty,
@@ -317,7 +320,7 @@ const CUSTOM_MODELS: (&str, Kind) = ("customModels", Kind::CustomModels);
 const TOOL_PROFILES: &[&str] = &["auto", "full", "lean"];
 
 /// `ClaudeSettings`.
-const CLAUDE_FIELDS: &[(&str, Kind)] = &[
+pub(crate) const CLAUDE_FIELDS: &[(&str, Kind)] = &[
     ENABLED,
     BINARY_PATH,
     ("homePath", Kind::Trimmed),
@@ -331,7 +334,7 @@ const CLAUDE_FIELDS: &[(&str, Kind)] = &[
 ];
 
 /// `CodexSettings`.
-const CODEX_FIELDS: &[(&str, Kind)] = &[
+pub(crate) const CODEX_FIELDS: &[(&str, Kind)] = &[
     ("setupMode", Kind::Literals(&["managed", "existing"])),
     ENABLED,
     BINARY_PATH,
@@ -372,7 +375,7 @@ const ACP_REGISTRY_FIELDS: &[(&str, Kind)] = &[
     CUSTOM_MODELS,
 ];
 
-fn text(decoded: &HashMap<String, Value>, name: &str) -> String {
+pub(crate) fn text(decoded: &HashMap<String, Value>, name: &str) -> String {
     decoded
         .get(name)
         .and_then(Value::as_str)

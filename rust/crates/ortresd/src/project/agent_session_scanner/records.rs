@@ -10,19 +10,21 @@ use ortres_shared::js_text::js_trim;
 use serde_json::{Map, Value};
 
 use super::files::{Identity, stats_of};
-use super::parse::{ClaudeFields, claude_visible_text, extract_text};
-use super::{MAX_IMPORT_HISTORY_BYTES, MAX_IMPORT_RECORDS, MAX_IMPORTED_MESSAGES};
+use super::parse::{ClaudeFields, claude_visible_text};
+use super::{
+    MAX_IMPORT_HISTORY_BYTES, MAX_IMPORT_RECORDS, MAX_IMPORTED_MESSAGES,
+    MAX_IMPORTED_TRANSCRIPT_BYTES,
+};
 use crate::agent_session_json::{
     JsonPath, JsonPathSegment, TranscriptJsonLimitError, TranscriptJsonReader,
     create_transcript_json_reader,
 };
-use crate::usage::usage_transcript_reader::read_chunks::{StringDecoder, ZstdFrame, open_zstd};
+use crate::usage::usage_transcript_reader::read_chunks::{StringDecoder, ZstdFrame};
 
 const TRANSCRIPT_PREFIX_BYTES: u64 = 32 * 1024;
 const METADATA_READ_BYTES: u64 = 8 * 1024;
 const MAX_TRANSCRIPT_SCAN_BYTES: u64 = 1024 * 1024;
 const MAX_METADATA_RECORDS_PER_TRANSCRIPT: usize = 1_000;
-const MAX_IMPORTED_TRANSCRIPT_BYTES: u64 = super::MAX_IMPORTED_TRANSCRIPT_BYTES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -292,9 +294,7 @@ impl Shape {
                 let property = properties.iter().find(|(property, _)| property == name);
                 property.is_some_and(|(_, shape)| shape.includes(rest))
             }
-            Self::List(item) => {
-                !matches!(first, JsonPathSegment::Number(_)) || item.includes(rest)
-            }
+            Self::List(item) => !matches!(first, JsonPathSegment::Number(_)) || item.includes(rest),
         }
     }
 }
@@ -450,7 +450,7 @@ enum Bytes {
 impl Bytes {
     fn open(file: File, file_path: &str) -> io::Result<Self> {
         if is_compressed(file_path) {
-            return open_zstd(file_path).map(Self::Zstd);
+            return ZstdFrame::open(file_path).map(Self::Zstd);
         }
         Ok(Self::Plain(file))
     }
@@ -769,9 +769,7 @@ impl HistoryReader {
         if self.source == Source::Claude {
             let released = self.window.push(record, bytes);
             self.history_bytes = (self.history_bytes + bytes).saturating_sub(released);
-        } else if self.source == Source::Pi
-            && record.is("message")
-            && record.pi_message().is_none()
+        } else if self.source == Source::Pi && record.is("message") && record.pi_message().is_none()
         {
             // Tool output can dwarf the conversation; keep only the tree links.
             record.message = None;
@@ -882,9 +880,4 @@ pub fn read_transcript(
         tracing::warn!(file_path = expected.file_path, %cause, "Could not read imported transcript");
         None
     })
-}
-
-/// The text of a Codex message, which the parser compares across formats.
-pub fn payload_text(payload: &Payload) -> String {
-    extract_text(payload.content.as_ref())
 }

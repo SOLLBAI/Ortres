@@ -276,6 +276,8 @@ mod spawn_worker;
 mod project {
     pub mod agent_session_import_rpc;
     pub mod agent_session_importer;
+    pub mod agent_session_routes;
+    pub mod agent_session_scanner;
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
     pub mod managed_project_folders;
