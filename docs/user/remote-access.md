@@ -3,6 +3,9 @@
 Connect a phone, browser, or another desktop app to Ortres running on a different
 machine. That machine must stay running and reachable while you work.
 
+Ortres Connect and HTTPS pairing links use servers run by T3 Tools, Inc. To use your own, see
+[your own relay and pairing page](./own-relay.md).
+
 ## Ortres Connect
 
 Ortres Connect makes an environment available to your other devices without setting

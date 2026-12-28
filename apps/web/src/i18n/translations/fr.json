@@ -14166,5 +14166,9 @@
   "27d76249d09eb69f": "Guide de revue prêt",
   "faa3bb26abb39c93": "Échec du guide de revue",
   "b7df38b7d8792d78": "Ouvrir le guide",
-  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue"
+  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue",
+  "2c99d0383f8c2476": "Ortres Connect passe par un relais et des tunnels gérés par T3 Tools, Inc. Les connexions par réseau local, Tailscale et SSH ne les utilisent pas.",
+  "4d9e7e0a5c3c1c06": "Ortres Connect passe par le relais sur {host}. Les connexions par réseau local, Tailscale et SSH ne l’utilisent pas.",
+  "b5a1a38887c46ecf": "Les liens d’appairage HTTPS ouvrent une page sur {host}, gérée par T3 Tools, Inc. Les liens HTTP simples, comme ceux du réseau local, et SSH ne l’utilisent pas.",
+  "d63877d62d5b7547": "Les liens d’appairage HTTPS ouvrent une page sur {host}. Les liens HTTP simples, comme ceux du réseau local, et SSH ne l’utilisent pas."
 }

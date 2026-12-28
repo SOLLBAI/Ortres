@@ -23,6 +23,7 @@
 - [Secrets](./user/secrets.md)
 - [Marketplace](./user/marketplace.md)
 - [Remote access](./user/remote-access.md)
+- [Your own relay and pairing page](./user/own-relay.md)
 - [Guest links](./user/guest-links.md)
 - [Ortres Connect troubleshooting](./user/t3-connect-troubleshooting.md)
 - [Outside agents (MCP)](./user/outside-agents.md)
