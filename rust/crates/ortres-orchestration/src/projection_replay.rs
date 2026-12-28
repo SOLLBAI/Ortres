@@ -12,7 +12,6 @@ use rusqlite::{Connection, params};
 use serde_json::Value;
 
 use crate::event_sink::sql_context::SqlEventSink;
-use crate::event_store::EventStoreV2Shape as _;
 use crate::sql_client::SqlClient;
 
 const TABLES: [&str; 18] = [
