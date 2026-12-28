@@ -411,21 +411,20 @@ impl SessionGate {
                 .collect(),
             None => vec![self.instance.clone()],
         };
-        let changing = related.iter().any(|peer| {
-            peer.auth
-                .as_ref()
-                .and_then(|auth| auth.is_changing_credentials())
-                == Some(true)
-        });
-        if changing {
-            return Err(ProviderSetupError {
-                instance_id: self.instance_id.clone(),
-                operation: "session".to_owned(),
-                detail: "This provider's sign-in is changing. Try again after it finishes."
-                    .to_owned(),
-                cause: None,
-            }
-            .into());
+        let related: Vec<Arc<dyn ProviderAdapterAuth>> =
+            related.into_iter().filter_map(|peer| peer.auth).collect();
+        let changing = || {
+            let changing = |auth: &Arc<dyn ProviderAdapterAuth>| auth.is_changing_credentials();
+            related.iter().any(|auth| changing(auth) == Some(true))
+        };
+        let refused = || ProviderSetupError {
+            instance_id: self.instance_id.clone(),
+            operation: "session".to_owned(),
+            detail: "This provider's sign-in is changing. Try again after it finishes.".to_owned(),
+            cause: None,
+        };
+        if changing() {
+            return Err(refused().into());
         }
         let mut admitted: SessionStart = Box::new(move |_scope| {
             async move {
@@ -437,17 +436,24 @@ impl SessionGate {
             .boxed()
         });
         // Shared credential changes must interrupt a peer's startup too.
-        for peer in related {
-            if let Some(auth) = peer.auth {
-                admitted = auth.with_access(admitted);
-            }
+        for auth in &related {
+            admitted = Arc::clone(auth).with_access(admitted);
         }
         // The adapter holds nothing in the admission scope once the session is open, and running
         // sessions are stopped by the credential change itself, so the admission ends here.
         let scope = ProviderAuthScope::make();
         let opened = admitted(scope.clone()).await;
         scope.close().await;
-        opened
+        let session = opened?;
+        // A change that began meanwhile may have stopped the running sessions before this one was
+        // among them.
+        if changing() {
+            if let Some(closed) = session.close() {
+                closed.await;
+            }
+            return Err(refused().into());
+        }
+        Ok(session)
     }
 }
 
@@ -508,6 +514,7 @@ mod tests {
     use tokio::sync::oneshot;
 
     use super::*;
+    use crate::runtime_request_service::tests::FakeRuntime;
 
     const PERSONAL: &str = "codex_personal";
     const WORK: &str = "codex_work";
@@ -869,6 +876,49 @@ mod tests {
         on_stopped.await.expect("startup stopped");
         let error = startup.await.expect("startup task");
         assert_eq!(cause_of(&error)["_tag"], "ProviderSetupError");
+    }
+
+    #[tokio::test]
+    async fn ends_a_session_that_opened_while_the_sign_out_was_stopping_sessions() {
+        let scope = ProviderAuthScope::make();
+        let auth = controller(PERSONAL, &scope);
+        let session = Arc::new(FakeRuntime::default());
+        let left = Arc::downgrade(&session);
+        let (entered, on_entered) = oneshot::channel();
+        let (proceed, on_proceed) = oneshot::channel::<()>();
+        let start = Mutex::new(Some((session, entered, on_proceed)));
+        let opening: Open = Arc::new(move || {
+            let (session, entered, on_proceed) = start
+                .lock()
+                .expect("start")
+                .take()
+                .expect("one session start");
+            async move {
+                let _ = entered.send(());
+                on_proceed.await.expect("the test lets the start go on");
+                Ok(session as Arc<dyn ProviderAdapterV2SessionRuntime>)
+            }
+            .boxed()
+        });
+        let registry = registry(vec![instance(
+            PERSONAL,
+            adapter(PERSONAL, false, opening),
+            None,
+            None,
+            Some(auth.clone()),
+        )]);
+        let startup = tokio::spawn(async move { open_on(&registry, PERSONAL).await });
+        on_entered.await.expect("startup entered");
+        let (refused, on_refused) = oneshot::channel();
+        let stop_sessions = async move {
+            let _ = proceed.send(());
+            let _ = refused.send(startup.await.expect("startup task"));
+            Ok(())
+        };
+        auth.logout(stop_sessions.boxed()).await.expect("logout");
+        let error = on_refused.await.expect("the start ended first");
+        assert_eq!(cause_of(&error)["operation"], "session");
+        assert!(left.upgrade().is_none());
     }
 
     #[tokio::test]

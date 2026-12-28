@@ -1502,6 +1502,10 @@ impl ProviderAuthSessions for Stops {
     ) -> BoxFuture<'static, ProviderSessionManagerV2Result<()>> {
         std::future::ready(Ok(())).boxed()
     }
+
+    fn close_instance(&self, _: &str) -> BoxFuture<'static, ProviderSessionManagerV2Result<()>> {
+        std::future::ready(Ok(())).boxed()
+    }
 }
 
 fn service_over(auth: ChatGptAuth) -> (ProviderAuthService, Arc<OneInstance>) {
