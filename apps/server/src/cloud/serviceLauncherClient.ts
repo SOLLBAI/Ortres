@@ -149,8 +149,10 @@ const resolveStartup = Effect.fn("cloud.service_launcher_client.resolve_startup"
 
 export const resolveServiceLauncherMode = Effect.fn("cloud.service_launcher_client.resolve_mode")(
   function* () {
-    const { managed } = yield* resolveStartup();
-    return { managed };
+    const { managed, context } = yield* resolveStartup();
+    /** An update's first start, which the launcher rolls back unless it reports itself prepared. */
+    const trial = context?.update?.status === "pending";
+    return { managed, trial };
   },
 );
 

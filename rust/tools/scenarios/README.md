@@ -18,6 +18,9 @@ node rust/tools/scenarios/run.mjs \
 node rust/tools/scenarios/run.mjs --backend node
 node rust/tools/scenarios/run.mjs --backend ortresd --ortresd rust/target/debug/ortresd
 
+# t3 starting ortresd itself, as `t3 serve` does with ORTRES_ORTRESD=1:
+node rust/tools/scenarios/run.mjs --backend t3 --ortresd rust/target/debug/ortresd
+
 # One flow and a machine-readable report:
 node rust/tools/scenarios/run.mjs --flows approval-and-diff --out results.json
 ```

@@ -32,6 +32,7 @@ import {
   serviceTaskIsDisabled,
   serviceUnitBaseDirOf,
   serviceUnitLogPathOf,
+  ORTRESD_LOCK_FILE,
   SERVICE_ENV_FILE,
   SERVICE_LAUNCHER_LOCK_FILE,
   SERVICE_SERVING_LOCK_FILE,
@@ -316,6 +317,27 @@ async function serviceLogPath(
 const DB_FILE_SUFFIXES = ["", "-wal", "-shm"] as const;
 const RESTORE_MARKER = ".restore-pending";
 
+// Longer than ortresd takes to end the agents, devices and engines it runs.
+const ORTRESD_STOP_LIMIT_MS = 20_000;
+
+/**
+ * An ortresd ends when its server does, but this launcher kills a slow server, and then its ortresd
+ * can still write to the database for some seconds.
+ */
+export async function waitForOrtresdExit(
+  dbPath: string,
+  limitMs = ORTRESD_STOP_LIMIT_MS,
+): Promise<void> {
+  const lockPath = NodePath.join(NodePath.dirname(dbPath), ORTRESD_LOCK_FILE);
+  const deadline = performance.now() + limitMs;
+  while (await serviceLauncherIsRunning(lockPath)) {
+    if (performance.now() >= deadline) {
+      throw new Error("The Rust server of the stopped Ortres server still uses the database.");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
 const databaseBackupDir = (baseDir: string, updateId: string) =>
   NodePath.join(baseDir, "runtime", "db-backup", updateId);
 
@@ -573,6 +595,7 @@ async function startOnlineDatabaseBackup(
   }
   return async () => {
     try {
+      await waitForOrtresdExit(pending.dbPath);
       const wal = `${dbPath}-wal`;
       if (!(await pathExists(wal)))
         throw new Error("the WAL disappeared while the snapshot was open.");
@@ -597,6 +620,7 @@ async function backupDatabaseOnce(
 ): Promise<void> {
   const backupDir = databaseBackupDir(baseDir, pending.id);
   if (await pathExists(backupDir)) return;
+  await waitForOrtresdExit(pending.dbPath);
 
   const stagingDir = `${backupDir}.staging`;
   await NodeFSP.rm(stagingDir, { recursive: true, force: true });
@@ -667,6 +691,7 @@ async function restoreDatabaseBackup(
 ): Promise<void> {
   const backupDir = databaseBackupDir(baseDir, pending.id);
   if (!(await pathExists(backupDir))) return;
+  await waitForOrtresdExit(pending.dbPath);
 
   await markDatabaseRestorePending(backupDir);
   const directories = new Set([NodePath.dirname(pending.dbPath)]);

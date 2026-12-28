@@ -30,12 +30,15 @@ import { ServerActivation } from "./serverActivation.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerSettings from "./serverSettings.ts";
+import { SidecarHost } from "./sidecar.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 
 it.effect("parks automatic pull until activation without delaying command readiness", () =>
   Effect.gen(function* () {
     const activation = yield* Deferred.make<void>();
+    const waitsForOrtresd = yield* Deferred.make<void>();
+    const ortresdReady = yield* Deferred.make<void>();
     const prepared = yield* Deferred.make<void>();
     const commitTrial = yield* Deferred.make<void>();
     const statusCalled = yield* Deferred.make<string>();
@@ -158,6 +161,9 @@ it.effect("parks automatic pull until activation without delaying command readin
     yield* Effect.gen(function* () {
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       yield* startup.markHttpListening;
+      yield* Deferred.await(waitsForOrtresd);
+      expect(yield* Deferred.isDone(prepared)).toBe(false);
+      yield* Deferred.succeed(ortresdReady, undefined);
 
       yield* Effect.raceFirst(Deferred.await(prepared), Deferred.await(statusCalled));
       expect(yield* Deferred.isDone(activation)).toBe(false);
@@ -176,6 +182,13 @@ it.effect("parks automatic pull until activation without delaying command readin
         }).pipe(Layer.provide(dependencies)),
       ),
       Effect.provideService(ServerActivation, Deferred.await(activation)),
+      Effect.provideService(SidecarHost, {
+        listening: () => Effect.void,
+        ready: Deferred.succeed(waitsForOrtresd, undefined).pipe(
+          Effect.andThen(Deferred.await(ortresdReady)),
+        ),
+        publicListener: Effect.undefined,
+      }),
     );
     expect(yield* Deferred.isDone(statusInterrupted)).toBe(true);
   }),

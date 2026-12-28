@@ -1,5 +1,7 @@
 import type { ServerSelfUpdateCapability } from "@ortres/contracts";
 import * as Config from "effect/Config";
+import * as Console from "effect/Console";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -16,11 +18,8 @@ export const SidecarConfig = Config.all({
   secret: Config.Redacted("ORTRES_SIDECAR_SECRET").pipe(Config.option),
 });
 
-/**
- * The stdout line that tells ortresd which public listener to open and what its own methods need
- * to answer like this server.
- */
-export const sidecarListenLine = (listen: {
+/** Which public listener ortresd opens and what its own methods need to answer like this server. */
+export interface SidecarListen {
   readonly host: string | null;
   readonly port: number;
   readonly privateNetworkOnly: boolean;
@@ -44,7 +43,33 @@ export const sidecarListenLine = (listen: {
   readonly cwd: string;
   /** Null when nothing can update this server, which ortresd then tells a client that asks. */
   readonly serverSelfUpdate: ServerSelfUpdateCapability | null;
-}): string => `ORTRES_SIDECAR_LISTEN ${JSON.stringify(listen)}`;
+}
+
+export const sidecarListenLine = (listen: SidecarListen): string =>
+  `ORTRES_SIDECAR_LISTEN ${JSON.stringify(listen)}`;
+
+/**
+ * How this server and the ortresd in front of it meet. By default the parent of both carries the
+ * line from stdout and waits for ortresd itself; a server that started ortresd does both here.
+ */
+export const SidecarHost = Context.Reference<{
+  readonly listening: (listen: SidecarListen) => Effect.Effect<void>;
+  /** Completes once clients reach this server through ortresd. */
+  readonly ready: Effect.Effect<void>;
+  /**
+   * Where ortresd listens, once `ready`, for the addresses this server hands out. Undefined when
+   * this server's own listener is the one to name.
+   */
+  readonly publicListener: Effect.Effect<
+    { readonly host: string | null; readonly port: number } | undefined
+  >;
+}>("ortres/sidecar/SidecarHost", {
+  defaultValue: () => ({
+    listening: (listen) => Console.log(sidecarListenLine(listen)),
+    ready: Effect.void,
+    publicListener: Effect.undefined,
+  }),
+});
 
 /** Marks a request forwarded by ortresd; clients cannot know its value. */
 const SIDECAR_HEADER = "x-ortres-sidecar";

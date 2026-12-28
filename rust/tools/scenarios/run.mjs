@@ -119,11 +119,11 @@ function describeMismatch(left, right, trail = "") {
   return [`${trail || "<root>"}: Node ${formatJson(left)} vs ortresd ${formatJson(right)}`];
 }
 
-const runsOn = (flow, backendName) => backendName === "ortresd" || flow.ortresdOnly !== true;
+const runsOn = (flow, backendName) => backendName !== "node" || flow.ortresdOnly !== true;
 
 async function runBackend(backendName, options, flowList) {
   const ortresdPath = options.ortresd ?? defaultOrtresdPath();
-  if (backendName === "ortresd" && !NodeFS.existsSync(ortresdPath)) {
+  if (backendName !== "node" && !NodeFS.existsSync(ortresdPath)) {
     throw new Error(
       `ortresd binary not found at ${ortresdPath}. Build it with "cargo build --release -p ortresd" in rust/ or pass --ortresd <path>.`,
     );
@@ -174,7 +174,7 @@ async function main() {
         "Usage: node rust/tools/scenarios/run.mjs [options]",
         "",
         "Options:",
-        "  --backend both|node|ortresd   Servers to run (default: both)",
+        "  --backend both|node|ortresd|t3  Servers to run (default: both, node and ortresd)",
         "  --ortresd <path>              Path to the ortresd binary",
         "  --flows a,b                   Run only the named flows",
         "  --out <file>                  Write the normalized results as JSON",
@@ -184,8 +184,8 @@ async function main() {
     );
     return 0;
   }
-  if (!["both", "node", "ortresd"].includes(options.backend)) {
-    throw new Error(`--backend must be both, node, or ortresd (got ${options.backend})`);
+  if (!["both", "node", "ortresd", "t3"].includes(options.backend)) {
+    throw new Error(`--backend must be both, node, ortresd, or t3 (got ${options.backend})`);
   }
   const flowList = selectedFlows(options.flows);
   const backendNames = options.backend === "both" ? ["node", "ortresd"] : [options.backend];

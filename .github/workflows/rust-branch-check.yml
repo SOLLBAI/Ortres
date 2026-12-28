@@ -6,7 +6,7 @@ name: Rust branch check
 #   gh workflow run rust-branch-check.yml --ref <branch> -f package=<crate>  one crate, much sooner
 #   … -f package="<crate> <crate>"                                        several in one build
 # With -f os=windows-latest it runs the tests on Windows instead of Linux, without lint.
-# With -f scenarios=true the test job also runs the ChatGPT scenario, with a debug ortresd.
+# With -f scenarios=true the test job also runs the scenario suite, with a debug ortresd.
 # A pull request still needs every job of rust-workspace.yml.
 
 on:
@@ -22,7 +22,7 @@ on:
         options: [ubuntu-24.04, windows-latest]
         default: ubuntu-24.04
       scenarios:
-        description: Run the scenarios too.
+        description: Run the scenario suite too.
         type: boolean
         default: false
 
@@ -121,7 +121,19 @@ jobs:
         if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios }}
         uses: ./.github/actions/setup-ci-deps
         with:
-          save-pnpm-store: "false"
+          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+
+      - name: Scenario suite
+        if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios }}
+        shell: bash
+        env:
+          ORTRESD: rust/target/debug/ortresd${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: |
+          status=0
+          for backend in both t3; do
+            node rust/tools/scenarios/run.mjs --backend "$backend" --ortresd "$ORTRESD" || status=1
+          done
+          exit "$status"
 
       - name: ChatGPT sign-in (Node and ortresd on one home)
         if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios }}
