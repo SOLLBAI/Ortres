@@ -95,3 +95,11 @@ a fork, checkouts of it, and a fake `glab` and `ssh` in `bin/` that answer from 
 folder with `<root>`, the server's base folder with `<base>` and the hash that ends a worktree's
 folder name with `<hash>`. `git_prepare_pull_request_golden_tests.rs` runs the same script and
 replays the cases.
+
+## `preview`
+
+One sequence over the methods of the preview sessions, recorded on a server that has just started,
+with the events `subscribePreviewEvents` sent meanwhile as the last line. `record.mjs <url>
+<token file>` writes `node.ndjson` with the replies as they are on the wire. No case opens a tab with
+`"runtime": "server"`, which would start a browser. Times, the server's id and the tab ids are masked
+when compared.
