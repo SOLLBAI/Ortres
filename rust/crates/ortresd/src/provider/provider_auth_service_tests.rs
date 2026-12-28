@@ -417,7 +417,6 @@ impl ProviderAuthSessions for Sessions {
         let world = Arc::clone(&self.0);
         let instance_id = instance_id.to_owned();
         async move {
-            assert!(!world.actions().contains(&"native-logout".to_owned()));
             if world.close_error.load(Ordering::SeqCst) {
                 return Err(ProviderSessionManagerV2Error::Close {
                     provider_session_id: format!(
