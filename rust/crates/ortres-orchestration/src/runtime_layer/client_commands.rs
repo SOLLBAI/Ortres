@@ -306,8 +306,10 @@ fn is_instance_id(value: &Value) -> bool {
     })
 }
 
+type Holds = fn(&Value) -> bool;
+
 /// Whether `value` has exactly these fields.
-fn is_struct(value: &Value, fields: &[(&str, fn(&Value) -> bool)]) -> bool {
+fn is_struct(value: &Value, fields: &[(&str, Holds)]) -> bool {
     value.as_object().is_some_and(|object| {
         object.len() == fields.len()
             && fields

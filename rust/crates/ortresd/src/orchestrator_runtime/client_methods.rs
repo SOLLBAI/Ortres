@@ -149,7 +149,8 @@ fn unary(scopes: Arc<Vec<String>>, tag: &'static str, payload: Value) -> UnaryRe
 
 fn open(scopes: &[String], tag: &str, payload: &Value) -> Result<ChunkStream, Failure> {
     authorize(scopes, tag, payload)?;
-    follow(&running()?, tag, payload).ok_or_else(|| invalid(tag))
+    let threads = running()?;
+    follow(&threads, tag, payload).ok_or_else(|| invalid(tag))
 }
 
 pub fn routes(mut router: Router, scopes: &Arc<Vec<String>>) -> Router {

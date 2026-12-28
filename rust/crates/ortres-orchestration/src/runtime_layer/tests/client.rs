@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use pretty_assertions::assert_eq;
+
 use super::*;
 
 const LIMIT: Duration = Duration::from_secs(30);
