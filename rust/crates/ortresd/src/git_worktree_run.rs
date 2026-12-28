@@ -142,8 +142,9 @@ async fn run_checkout(
     execute_git_watched(git, run, Some(&on_line)).await
 }
 
-/// What `createWorktree` does when it is cancelled before its checkout was claimed: removes the
-/// registration that carries the attempt's lock reason, and the branch it made.
+/// What `createWorktree` does when it is cancelled: before its checkout was claimed it removes the
+/// registration that carries the attempt's lock reason, and the branch it made. A claimed worktree
+/// only loses the lock.
 pub async fn abandon_worktree<L: ConfigLock>(
     git: &str,
     cwd: &str,
@@ -151,11 +152,13 @@ pub async fn abandon_worktree<L: ConfigLock>(
     attempt: &CreationAttempt,
     config_lock: &L,
 ) {
-    if attempt.claimed.get().is_some() || !attempt.branch_made.load(Ordering::Acquire) {
+    if !attempt.branch_made.load(Ordering::Acquire) {
         return;
     }
-    let released = release_worktree_registration(git, cwd, &attempt.lock_reason, true).await;
+    let claimed = attempt.claimed.get().is_some();
+    let released = release_worktree_registration(git, cwd, &attempt.lock_reason, !claimed).await;
     let cleaned = match released {
+        Ok(()) if claimed => return,
         Ok(()) => under_lock(config_lock, delete_local_branch(git, cwd, branch, true)).await,
         Err(error) => Err(error),
     };
@@ -806,6 +809,11 @@ where
             "git branch failed",
         )
         .await;
+        if let Some(attempt) = options.attempt {
+            attempt
+                .branch_made
+                .store(created.is_ok(), Ordering::Release);
+        }
         if (created.is_err() || sparse_patterns.is_none())
             && let Some(guard) = config.take()
         {
@@ -813,9 +821,6 @@ where
         }
         created?;
         wrote = true;
-        if let Some(attempt) = options.attempt {
-            attempt.branch_made.store(true, Ordering::Release);
-        }
     }
     let checkout_ref = input.new_ref_name.unwrap_or(input.ref_name);
 
@@ -895,17 +900,21 @@ where
         )
         .await;
     }
+    // Before the unlock: a cancel in between would leave a worktree that nobody claimed and that
+    // its lock reason no longer names.
+    if checked_out.is_ok() {
+        if let Some(attempt) = options.attempt {
+            let _ = attempt.claimed.set(worktree_path.clone());
+        }
+        if let Some(progress) = options.progress {
+            progress.on_worktree_claimed(&worktree_path);
+        }
+    }
     if let Some(reason) = &lock {
         // Logged and ignored in Node ("could not unlock a created worktree").
         let _ = release_worktree_registration(git, cwd, reason, false).await;
     }
     checked_out?;
-    if let Some(attempt) = options.attempt {
-        let _ = attempt.claimed.set(worktree_path.clone());
-    }
-    if let Some(progress) = options.progress {
-        progress.on_worktree_claimed(&worktree_path);
-    }
     if let Some(on_checked_out) = options.on_checked_out {
         on_checked_out();
     }
