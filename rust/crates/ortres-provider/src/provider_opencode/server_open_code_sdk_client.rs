@@ -622,7 +622,7 @@ pub(super) mod tests {
         pub dropped: mpsc::UnboundedReceiver<String>,
     }
 
-    async fn read_request(stream: &mut TcpStream) -> SdkRequest {
+    pub async fn read_request(stream: &mut TcpStream) -> SdkRequest {
         let mut received = Vec::new();
         let mut buffer = [0; 4096];
         loop {
