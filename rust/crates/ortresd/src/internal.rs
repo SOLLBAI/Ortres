@@ -770,8 +770,15 @@ mod tests {
             .map_err(|error| format!("{error:?}"))?;
         assert_eq!(answer["owner"], json!("node"));
         assert!(answer["reason"].is_string());
-        let mut files = std::fs::read_dir(home.path()).map_err(|e| e.to_string())?;
-        assert!(files.next().is_none());
+        // The lock comes before the first look at the database. Nothing else may appear.
+        let files = std::fs::read_dir(home.path()).map_err(|e| e.to_string())?;
+        let names: Result<Vec<_>, _> = files
+            .map(|file| file.map(|file| file.file_name()))
+            .collect();
+        assert_eq!(
+            names.map_err(|e| e.to_string())?,
+            ["orchestration-owner.sqlite"]
+        );
         Ok(())
     }
 
