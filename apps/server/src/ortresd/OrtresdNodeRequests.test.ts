@@ -284,6 +284,7 @@ const layerHandlerServices = (options: {
   readonly driver?: Partial<GitVcsDriver.GitVcsDriver["Service"]>;
   readonly workflow?: Partial<GitWorkflowService.GitWorkflowService["Service"]>;
   readonly agentProfiles?: Partial<AgentProfiles.AgentProfileService["Service"]>;
+  readonly settings?: Partial<ServerSettings.ServerSettingsService["Service"]>;
   readonly autoPull?: (cwd: string) => boolean;
   readonly shouldRun?: (cwd: string) => boolean;
   readonly fetchInterval?: Duration.Duration;
@@ -294,6 +295,7 @@ const layerHandlerServices = (options: {
     Layer.mock(GitWorkflowService.GitWorkflowService)({ ...options.workflow }),
     Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({}),
     Layer.mock(AgentProfiles.AgentProfileService)({ ...options.agentProfiles }),
+    Layer.mock(ServerSettings.ServerSettingsService)({ ...options.settings }),
     Layer.mock(BackgroundPolicy.BackgroundPolicy)({
       shouldRunScopeWork: (scope) =>
         Effect.succeed(scope.type === "vcs-status" && (options.shouldRun?.(scope.cwd) ?? false)),
@@ -427,7 +429,6 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             }),
             Layer.mock(TaskFolders.TaskFolders)({}),
             Layer.mock(WorkspaceEntries.WorkspaceEntries)({}),
-            Layer.mock(ServerSettings.ServerSettingsService)({}),
             ManagedPolicy.layerTest(),
             ServerConfig.layerTest("/work/repo", { prefix: "ortres-node-requests-" }).pipe(
               Layer.provideMerge(NodeServices.layer),
@@ -466,20 +467,23 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
   }).pipe(Effect.scoped),
 );
 
-it.effect("file leases hold the library permit and the agent profile folder", () =>
+it.effect("file leases hold the library permit, the agent profile folder and the settings", () =>
   Effect.gen(function* () {
     const folder: Array<string> = [];
+    const settings: Array<string> = [];
+    const record =
+      (log: Array<string>) =>
+      <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.sync(() => void log.push("locked")).pipe(
+          Effect.andThen(effect),
+          Effect.ensuring(Effect.sync(() => void log.push("free"))),
+        );
     const handlers = yield* OrtresdNodeRequests.makeHandlers.pipe(
       Effect.provide(Path.layer),
       Effect.provide(
         layerHandlerServices({
-          agentProfiles: {
-            withFolderLock: (effect) =>
-              Effect.sync(() => void folder.push("locked")).pipe(
-                Effect.andThen(effect),
-                Effect.ensuring(Effect.sync(() => void folder.push("free"))),
-              ),
-          },
+          agentProfiles: { withFolderLock: record(folder) },
+          settings: { withExternalWrite: record(settings) },
         }),
       ),
     );
@@ -490,6 +494,11 @@ it.effect("file leases hold the library permit and the agent profile folder", ()
     assert.deepStrictEqual(folder, ["locked"]);
     yield* handlers.vcsWriteRelease({ leaseId: "b" });
     assert.deepStrictEqual(folder, ["locked", "free"]);
+    assert.deepStrictEqual(settings, []);
+    yield* handlers.vcsWriteLease({ leaseId: "c", cwd: "", lock: "settings" });
+    assert.deepStrictEqual(settings, ["locked"]);
+    yield* handlers.vcsWriteRelease({ leaseId: "c" });
+    assert.deepStrictEqual(settings, ["locked", "free"]);
     yield* handlers.vcsWriteRelease({ leaseId: "a" });
     assert.strictEqual(yield* Fiber.join(install), "installed");
   }).pipe(Effect.scoped),

@@ -20,12 +20,13 @@ const SLOTS: usize = 8;
 
 type Guards = Arc<SyncMutex<HashMap<String, tokio::sync::OwnedMutexGuard<()>>>>;
 
-/// Node's side of the leases on its two file locks (OrtresdWriteLeases.ts). Each request it got
+/// Node's side of the leases on its file locks (OrtresdWriteLeases.ts). Each request it got
 /// can be read once it was answered, a lease as soon as it has a slot.
 pub struct FakeNode {
     pub calls: Arc<NodeCalls>,
     pub library: Arc<Mutex<()>>,
     pub agent_profiles: Arc<Mutex<()>>,
+    pub settings: Arc<Mutex<()>>,
     refuses: Arc<AtomicBool>,
     guards: Guards,
     requests: UnboundedReceiver<String>,
@@ -36,11 +37,12 @@ impl FakeNode {
     pub fn new() -> Self {
         let calls = Arc::new(NodeCalls::default());
         let (library, agent_profiles) = (Arc::new(Mutex::new(())), Arc::new(Mutex::new(())));
+        let settings = Arc::new(Mutex::new(()));
         let refuses = Arc::new(AtomicBool::new(false));
         let (sender, requests) = unbounded_channel();
         let mut incoming = calls.subscribe();
         let answering = Arc::clone(&calls);
-        let locks = [Arc::clone(&library), Arc::clone(&agent_profiles)];
+        let locks = [&library, &agent_profiles, &settings].map(Arc::clone);
         let refusing = Arc::clone(&refuses);
         let guards = Guards::default();
         let slots = Arc::new(tokio::sync::Semaphore::new(SLOTS));
@@ -66,6 +68,7 @@ impl FakeNode {
                             let lock = match lock {
                                 "library" => Arc::clone(&locks[0]),
                                 "agentProfiles" => Arc::clone(&locks[1]),
+                                "settings" => Arc::clone(&locks[2]),
                                 other => panic!("{other}"),
                             };
                             let (guards, answering) = (Arc::clone(&guards), Arc::clone(&answering));
@@ -97,6 +100,7 @@ impl FakeNode {
             calls,
             library,
             agent_profiles,
+            settings,
             refuses,
             guards,
             requests,
@@ -131,11 +135,13 @@ async fn waits_for_nodes_write_and_makes_node_wait_for_its_own() {
     for (files, lock) in [
         (SharedFiles::Library, "library"),
         (SharedFiles::AgentProfiles, "agentProfiles"),
+        (SharedFiles::Settings, "settings"),
     ] {
         let mut node = FakeNode::new();
         let nodes = match files {
             SharedFiles::Library => Arc::clone(&node.library),
             SharedFiles::AgentProfiles => Arc::clone(&node.agent_profiles),
+            SharedFiles::Settings => Arc::clone(&node.settings),
         };
         let nodes_write = Arc::clone(&nodes).lock_owned().await;
         let calls = Arc::clone(&node.calls);

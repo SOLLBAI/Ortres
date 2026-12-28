@@ -14,7 +14,11 @@ const makeLeases = Effect.gen(function* () {
   const lock = Semaphore.makeUnsafe(1);
   /** The workspace lease of the checkout, which a switch holds for its whole write. */
   const checkout = Semaphore.makeUnsafe(1);
-  const files = { library: Semaphore.makeUnsafe(1), agentProfiles: Semaphore.makeUnsafe(1) };
+  const files = {
+    library: Semaphore.makeUnsafe(1),
+    agentProfiles: Semaphore.makeUnsafe(1),
+    settings: Semaphore.makeUnsafe(1),
+  };
   const invalidated: Array<string> = [];
   /** Each claim of a status fetch, and how it was settled once the claim ended. */
   const claims: Array<{ cwd: string; remote: string; settled: boolean | undefined }> = [];
@@ -281,6 +285,7 @@ it.effect("a file lease holds only its own files, needs no repository and drops 
     for (const [lock, other] of [
       ["library", "agentProfiles"],
       ["agentProfiles", "library"],
+      ["settings", "library"],
     ] as const) {
       yield* leases.acquire({ leaseId: lock, cwd: "", lock });
       assert.strictEqual(yield* nodeWrite, "node wrote");

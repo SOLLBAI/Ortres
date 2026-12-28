@@ -1,5 +1,5 @@
 //! Turns at the files Node also writes: this process's own turn, and Node's lock for as long as it
-//! lasts (`WriteLock::Library`, `WriteLock::AgentProfiles`). Without Node there is only the first.
+//! lasts (`WriteLock::Library` and the others after it). Without Node there is only the first.
 
 use std::sync::Arc;
 
@@ -10,16 +10,20 @@ use crate::vcs_write::{WriteLease, WriteLock};
 
 static LIBRARY: Mutex<()> = Mutex::const_new(());
 static AGENT_PROFILES: Mutex<()> = Mutex::const_new(());
+static SETTINGS: Mutex<()> = Mutex::const_new(());
 
 /// Asked before each write under a turn.
 pub type StillHeld = Arc<dyn Fn() -> bool + Send + Sync>;
 
-/// Whoever wants both takes the library first.
+/// Whoever wants more than one takes the library first.
 #[derive(Clone, Copy)]
 pub enum SharedFiles {
     /// `<data directory>/library`: the marketplace state, `mcp.json`, skills and templates.
     Library,
     AgentProfiles,
+    /// `settings.json` and the secrets it names. Node reads them again, and tells its
+    /// subscribers, when the turn ends.
+    Settings,
 }
 
 pub struct SharedFileTurn {
@@ -36,6 +40,7 @@ pub async fn take_turn(
     let (turns, lock) = match files {
         SharedFiles::Library => (&LIBRARY, WriteLock::Library),
         SharedFiles::AgentProfiles => (&AGENT_PROFILES, WriteLock::AgentProfiles),
+        SharedFiles::Settings => (&SETTINGS, WriteLock::Settings),
     };
     let turn = turns.lock().await;
     let lease = match node {

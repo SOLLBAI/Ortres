@@ -9,7 +9,7 @@ import * as Scope from "effect/Scope";
 
 /**
  * Leases ortresd holds on this server's write locks while it runs a `vcs.*`, marketplace,
- * agent asset or agent profile write itself, so writes in either process wait for each
+ * agent asset, agent profile or settings write itself, so writes in either process wait for each
  * other. The give-back of a git lease drops the ref caches first; a lease ortresd stops renewing lapses after `LEASE_TTL`.
  */
 
@@ -26,7 +26,7 @@ const CANCELLED_CAPACITY = 1024;
  * fetch as `pullCurrentBranch` does; `checkout` stays outside any `config` lease, in Node's order;
  * `workspace` takes a `cwd` that need not exist. The file locks do not read `cwd`.
  */
-const FileLock = Schema.Literals(["library", "agentProfiles"]);
+const FileLock = Schema.Literals(["library", "agentProfiles", "settings"]);
 export type FileLock = typeof FileLock.Type;
 export const WriteLock = Schema.Literals([
   "none",

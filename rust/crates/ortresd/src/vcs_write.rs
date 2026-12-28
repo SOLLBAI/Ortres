@@ -173,6 +173,8 @@ pub enum WriteLock<'a> {
     Library,
     /// `AgentProfileService.withFolderLock`. No repository.
     AgentProfiles,
+    /// `ServerSettingsService.withExternalWrite`. No repository.
+    Settings,
     /// `withWorkspaceLease` on `cwd` itself, which Node holds to restore or remove a worktree.
     /// No repository.
     Workspace,
@@ -188,6 +190,7 @@ impl WriteLock<'_> {
             WriteLock::Checkout => "checkout",
             WriteLock::Library => "library",
             WriteLock::AgentProfiles => "agentProfiles",
+            WriteLock::Settings => "settings",
             WriteLock::Workspace => "workspace",
         };
         let mut payload = json!({ "leaseId": id, "cwd": cwd, "lock": tag });
@@ -246,7 +249,7 @@ impl WriteLease {
         // The wait may have used up the lease's time, so work that goes on for long under these
         // counts from a renewal.
         let renewed = match lock {
-            WriteLock::Library | WriteLock::AgentProfiles if given => {
+            WriteLock::Library | WriteLock::AgentProfiles | WriteLock::Settings if given => {
                 renew_once(node, &id, &held).await == Ok(Value::Bool(true))
             }
             _ => {
@@ -274,7 +277,7 @@ impl WriteLease {
         renew_once(&self.node, &self.id, &self.held).await == Ok(Value::Bool(true))
     }
 
-    /// Whether Node confirmed a `Library` or `AgentProfiles` lease, or one that was renewed with
+    /// Whether Node confirmed a lease on one of its files, or one that was renewed with
     /// [`Self::renews`], recently enough to write.
     pub fn is_held(&self) -> bool {
         self.held.is_held()
