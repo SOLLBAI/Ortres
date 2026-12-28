@@ -245,6 +245,8 @@ impl RollbackGit for RollbackGitWorkflow {
                 fast_checkout: false,
                 // From then on someone can work in it. Submodules and the index refresh follow.
                 on_checked_out: Some(&keep),
+                progress: None,
+                attempt: None,
             };
             let created = ended_on_drop(create_worktree(&self.git, input, options)).await;
             // What a failure leaves is Git's decision: a failed hook keeps its worktree.

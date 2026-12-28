@@ -72,4 +72,10 @@ export class OrtresdThreadsRpcs extends RpcGroup.make(
     },
     success: Schema.Null,
   }),
+  // A change of a feed that ortresd follows (OrtresdHostFeeds.ts), or its end.
+  Rpc.make("internal.orchestration.hostEvent", {
+    payload: { id: Schema.String, value: Schema.Unknown, ended: Schema.Boolean },
+    // Whether ortresd follows the feed.
+    success: Schema.Boolean,
+  }),
 ) {}

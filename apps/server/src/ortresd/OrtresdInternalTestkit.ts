@@ -242,6 +242,7 @@ export const vcsDeferrals = {
 };
 
 const threadsDeferrals = {
+  "internal.orchestration.hostEvent": () => Effect.die(deferral),
   "internal.orchestration.begin": () => Effect.die(deferral),
   "internal.orchestration.instances": () => Effect.die(deferral),
   "internal.orchestration.stop": () => Effect.die(deferral),

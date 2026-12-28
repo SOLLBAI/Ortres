@@ -4,7 +4,7 @@
 use serde_json::Value;
 use std::time::Duration;
 
-use crate::git::{Collect, collect};
+use crate::git::{Collect, Watch, collect_watched};
 use crate::git_command_error::{context_error, exit_error, output_exceeded_error, timed_out_error};
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_millis(30_000);
@@ -61,8 +61,44 @@ pub enum GitFailure {
     Error(Value),
 }
 
+/// Hears each line of a run as Git writes it, also past `max_output`.
+pub type OnLine<'a> = &'a (dyn Fn(&str) + Send + Sync);
+
+/// Newline-free output past this is no line anybody reads.
+const MAX_PENDING_LINE: usize = 64 * 1024;
+
+/// Hands `on_line` each line `pending` completes, split on `\r` or `\n` as Git's progress needs.
+/// `end` hands out what is left too.
+pub fn emit_lines(pending: &mut Vec<u8>, on_line: OnLine<'_>, end: bool) {
+    let mut start = 0;
+    for index in 0..pending.len() {
+        if pending[index] == b'\r' || pending[index] == b'\n' {
+            if index > start {
+                on_line(&String::from_utf8_lossy(&pending[start..index]));
+            }
+            start = index + 1;
+        }
+    }
+    pending.drain(..start);
+    if end && !pending.is_empty() {
+        on_line(&String::from_utf8_lossy(pending));
+    }
+    if end || pending.len() > MAX_PENDING_LINE {
+        pending.clear();
+    }
+}
+
 /// `executeGit`. `git` is the executable (`VcsState::git()`).
 pub async fn execute_git(git: &str, run: &GitRun<'_>) -> Result<GitResult, GitFailure> {
+    execute_git_watched(git, run, None).await
+}
+
+/// [`execute_git`] with `progress.onStdoutLine` and `progress.onStderrLine`.
+pub async fn execute_git_watched(
+    git: &str,
+    run: &GitRun<'_>,
+    on_line: Option<OnLine<'_>>,
+) -> Result<GitResult, GitFailure> {
     let mut env: Vec<(&str, &str)> = Vec::new();
     env.push(("GIT_OPTIONAL_LOCKS", "0"));
     #[cfg(windows)]
@@ -76,7 +112,25 @@ pub async fn execute_git(git: &str, run: &GitRun<'_>) -> Result<GitResult, GitFa
     }
     let args: Vec<&str> = run.args.iter().map(String::as_str).collect();
     let stdin = run.stdin.as_ref().map(|text| text.as_bytes().to_vec());
-    let collected = collect(
+    let (mut stdout_pending, mut stderr_pending) = (Vec::new(), Vec::new());
+    let mut on_stdout = |chunk: &[u8]| {
+        if let Some(on_line) = on_line {
+            stdout_pending.extend_from_slice(chunk);
+            emit_lines(&mut stdout_pending, on_line, false);
+        }
+    };
+    let mut on_stderr = |chunk: &[u8]| {
+        if let Some(on_line) = on_line {
+            stderr_pending.extend_from_slice(chunk);
+            emit_lines(&mut stderr_pending, on_line, false);
+        }
+    };
+    let watch = Watch {
+        on_stdout_chunk: Some(&mut on_stdout),
+        on_stderr_chunk: Some(&mut on_stderr),
+        ..Watch::default()
+    };
+    let collected = collect_watched(
         git,
         &args,
         run.cwd,
@@ -85,8 +139,13 @@ pub async fn execute_git(git: &str, run: &GitRun<'_>) -> Result<GitResult, GitFa
         run.timeout,
         run.max_output,
         run.append_truncation_marker,
+        watch,
     )
     .await;
+    if let Some(on_line) = on_line {
+        emit_lines(&mut stdout_pending, on_line, true);
+        emit_lines(&mut stderr_pending, on_line, true);
+    }
 
     match collected {
         Collect::SpawnFailed => Err(GitFailure::HandBack),
@@ -300,6 +359,22 @@ mod tests {
         assert_eq!(result.stdout, expected_stdout);
         assert!(result.stdout_truncated);
         assert!(!result.stderr_truncated);
+    }
+
+    #[tokio::test]
+    async fn hears_the_lines_of_both_streams_past_the_output_cap() {
+        let (_dir, cwd) = make_repo();
+        let heard = std::sync::Mutex::new(Vec::new());
+        let on_line = |line: &str| heard.lock().expect("lock").push(line.to_owned());
+        let alias = "alias.talk=!printf 'one 1%%\\rone 2%%\\ntwo' && printf 'three\\n\\nfour' >&2";
+        let mut run = GitRun::new("Op.x", &cwd, strings(&["-c", alias, "talk"]));
+        run.max_output = 5;
+        run.append_truncation_marker = true;
+        let result = execute_git_watched("git", &run, Some(&on_line)).await;
+        assert_eq!(result.expect("ok").stdout, "one 1");
+        let mut heard = heard.into_inner().expect("lock");
+        heard.sort();
+        assert_eq!(heard, ["four", "one 1%", "one 2%", "three", "two"]);
     }
 
     #[tokio::test]
