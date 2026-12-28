@@ -13,6 +13,7 @@ use futures::stream::BoxStream;
 use futures::{FutureExt as _, StreamExt as _};
 use notify::{EventKind, RecursiveMode, Watcher as _};
 use ortres_paths::expand_home_path;
+use ortres_provider::claude_model_catalog::ServerProviderModel;
 use ortres_provider::codex_launch_args::{
     ORTRES_CODEX_LAUNCH_ARGS_ENV, resolve_codex_launch_args,
 };
@@ -41,6 +42,7 @@ use ortres_provider::provider_core::server_maintenance_resolver::{
 };
 use ortres_provider::provider_core::server_model_catalog::ProviderCatalog;
 use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
+use ortres_provider::provider_core::server_provider_auth_flow::ProviderSetupError;
 use ortres_provider::provider_core::server_snapshot::{
     ManagedServerProvider as _, ProviderUsageLimitsReport,
 };
@@ -176,14 +178,47 @@ fn with_codex_native_latest_version(
 pub type OnUsageLimits =
     Arc<dyn Fn(ProviderUsageLimitsReport) -> BoxFuture<'static, ()> + Send + Sync>;
 
+/// `installation.compatibility` for a version a session runs. An error refuses the session.
+pub type CheckCompatibility = Arc<
+    dyn Fn(String) -> BoxFuture<'static, Result<Option<CompatibilityAdvisory>, ProviderSetupError>>
+        + Send
+        + Sync,
+>;
+
+/// [`CheckCompatibility`] by a policy of this process.
+pub fn check_compatibility(
+    compatibility: Arc<dyn Fn(&str) -> Option<CompatibilityAdvisory> + Send + Sync>,
+) -> CheckCompatibility {
+    Arc::new(move |version| {
+        let compatibility = Arc::clone(&compatibility);
+        async move { Ok(compatibility(&version)) }.boxed()
+    })
+}
+
+/// The settings with the `CODEX_HOME` of the environment, unless they name a home themselves.
+pub fn codex_home_config(
+    config: &CodexSettings,
+    environment: &HashMap<String, String>,
+) -> CodexSettings {
+    let environment_home = environment
+        .get("CODEX_HOME")
+        .filter(|home| !js_trim(home).is_empty());
+    match environment_home {
+        Some(environment_home) if js_trim(&config.home_path).is_empty() => CodexSettings {
+            home_path: environment_home.clone(),
+            ..config.clone()
+        },
+        _ => config.clone(),
+    }
+}
+
 /// The options of `createCodexAdapterV2`.
 #[derive(Clone)]
 pub struct CodexAdapterV2Options {
     pub on_usage_limits: OnUsageLimits,
     pub models: CodexModelsSource,
     pub resolve_runtime: Option<ResolveManagedRuntime>,
-    /// `installation.compatibility`.
-    pub compatibility: Option<Arc<dyn Fn(&str) -> Option<CompatibilityAdvisory> + Send + Sync>>,
+    pub compatibility: Option<CheckCompatibility>,
     pub codex_version: Arc<dyn Fn() -> BoxFuture<'static, Option<String>> + Send + Sync>,
 }
 
@@ -372,14 +407,15 @@ pub(super) fn snapshot_models(snapshot: &DriverSnapshot<CodexSettings>) -> Codex
     let snapshot = Arc::clone(snapshot);
     Arc::new(move || {
         let snapshot = Arc::clone(&snapshot);
-        async move {
-            let models = snapshot_json(&snapshot).await["models"].take();
-            serde_json::from_value(models).unwrap_or_else(|error| {
-                tracing::error!(%error, "The Codex snapshot has an unreadable model.");
-                Vec::new()
-            })
-        }
-        .boxed()
+        async move { models_of(snapshot_json(&snapshot).await) }.boxed()
+    })
+}
+
+/// The models of a `ServerProvider`.
+pub fn models_of(mut snapshot: Value) -> Vec<ServerProviderModel> {
+    serde_json::from_value(snapshot["models"].take()).unwrap_or_else(|error| {
+        tracing::error!(%error, "The Codex snapshot has an unreadable model.");
+        Vec::new()
     })
 }
 
@@ -473,16 +509,7 @@ pub async fn create_codex_provider_instance(
     };
     let process_env = Arc::new(env.merge_environment(&input.environment));
     let home = env.codex.home.clone();
-    let environment_home = process_env
-        .get("CODEX_HOME")
-        .filter(|home| !js_trim(home).is_empty());
-    let home_config = match environment_home {
-        Some(environment_home) if js_trim(&input.config.home_path).is_empty() => CodexSettings {
-            home_path: environment_home.clone(),
-            ..input.config.clone()
-        },
-        _ => input.config.clone(),
-    };
+    let home_config = codex_home_config(&input.config, &process_env);
     let home_layout = resolve_codex_home_layout(
         &CodexHomeSettings {
             home_path: home_config.home_path.clone(),
@@ -588,7 +615,7 @@ pub async fn create_codex_provider_instance(
             on_usage_limits: apply_usage_limits(&snapshot),
             models: snapshot_models(&snapshot),
             resolve_runtime: None,
-            compatibility: Some(Arc::clone(&env.compatibility)),
+            compatibility: Some(check_compatibility(Arc::clone(&env.compatibility))),
             codex_version: Arc::new(move || {
                 let snapshot = Arc::clone(&version_snapshot);
                 async move {

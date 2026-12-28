@@ -5,10 +5,10 @@
 
 mod approval_tests;
 mod background_tests;
-mod create_tests;
+pub mod create_tests;
 mod failure_tests;
 mod goal_tests;
-mod harness;
+pub mod harness;
 mod history_tests;
 mod item_tests;
 mod mcp_tests;

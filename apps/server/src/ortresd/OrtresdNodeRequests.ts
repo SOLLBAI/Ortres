@@ -30,6 +30,7 @@ import * as OrtresdDatabaseStorage from "./OrtresdDatabaseStorage.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
 import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 import * as OrtresdGitHubAppTokens from "./OrtresdGitHubAppTokens.ts";
+import * as OrtresdCodexInstances from "./OrtresdCodexInstances.ts";
 import * as OrtresdInstallation from "./OrtresdInstallation.ts";
 import * as OrtresdInference from "./OrtresdInference.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
@@ -120,6 +121,8 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   // A link request waits for these, and they wait for no other request of ortresd's.
   "peerLinksEnabled",
   "peerLinkProbeFailure",
+  // Opening a session waits for it, and it waits for nothing of ortresd's.
+  "orchestrationCodex",
 ]);
 const RETRY_BASE = Duration.seconds(1);
 const RETRY_MAX = Duration.seconds(30);
@@ -349,6 +352,7 @@ export const layer = Layer.effectDiscard(
     OrtresdWorkflowCheck.makeHandlers,
     OrtresdAcpRegistry.makeHandlers,
     OrtresdAcpManagement.makeHandlers,
+    OrtresdCodexInstances.makeHandlers,
     OrtresdInstallation.makeHandlers,
     OrtresdGitHubAppTokens.makeHandlers,
     OrtresdProjectClones.makeHandlers,

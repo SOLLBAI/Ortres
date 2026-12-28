@@ -5,6 +5,7 @@
 //! Nothing uses this adapter yet.
 
 pub mod create;
+pub mod node_host;
 mod params;
 mod session;
 mod state;
@@ -33,9 +34,8 @@ use super::codex_app_server_client_factory::{
 };
 use super::codex_gateway::CodexGatewaySource;
 use super::codex_usage_limits::codex_time_zone;
-use super::drivers::codex_driver::OnUsageLimits;
+use super::drivers::codex_driver::{CheckCompatibility, OnUsageLimits};
 use super::drivers::codex_managed_provider::ResolveManagedRuntime;
-use super::provider_compatibility::CompatibilityAdvisory;
 use crate::preview::port_scanner::discovery::{AgentCommandStopWatcher, Registration};
 use crate::text_generation::codex_text_generation::CodexModelsSource;
 
@@ -201,7 +201,7 @@ pub struct CodexAdapterV2Options {
     /// The provider's published models, read per turn for catalog defaults.
     pub models: Option<CodexModelsSource>,
     pub resolve_runtime: Option<ResolveManagedRuntime>,
-    pub compatibility: Option<Arc<dyn Fn(&str) -> Option<CompatibilityAdvisory> + Send + Sync>>,
+    pub compatibility: Option<CheckCompatibility>,
     pub mcp_sessions: McpProviderSessions,
     /// `serverConfig.baseDir`, which holds the MCP library.
     pub base_dir: String,
@@ -330,4 +330,4 @@ impl CodexAdapterV2 {
 }
 
 #[cfg(test)]
-mod adapter_tests;
+pub(super) mod adapter_tests;

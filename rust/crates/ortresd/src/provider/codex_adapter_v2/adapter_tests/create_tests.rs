@@ -35,7 +35,7 @@ use crate::provider::drivers::codex_driver::CodexAdapterV2Options as DriverOptio
 
 /// Records each launch and opens nothing.
 #[derive(Default)]
-struct RecordingFactory(Mutex<Vec<CodexAppServerOpenInput>>);
+pub struct RecordingFactory(pub Mutex<Vec<CodexAppServerOpenInput>>);
 
 impl CodexAppServerClientFactory for RecordingFactory {
     fn open(
@@ -53,6 +53,26 @@ impl CodexAppServerClientFactory for RecordingFactory {
     }
 }
 
+pub fn adapter_env(
+    codex: CodexProviderServices,
+    launches: &Arc<RecordingFactory>,
+) -> CodexAdapterV2DriverEnv {
+    CodexAdapterV2DriverEnv {
+        codex,
+        host_environment: HashMap::from([("HOST_VALUE".to_owned(), "kept".to_owned())]),
+        platform: "linux".to_owned(),
+        gateway: None,
+        client_factory: Arc::clone(launches) as Arc<dyn CodexAppServerClientFactory>,
+        mcp_sessions: server_mcp_provider_sessions::make(),
+        base_dir: String::new(),
+        attachments_dir: String::new(),
+        provider_status_cache_dir: Path::new("cache").to_path_buf(),
+        id_allocator: IdAllocatorV2::default(),
+        continuation_requests: server_provider_continuation_requests::layer(),
+        watch_command_stops: Arc::new(|_| Registration::new(|| {})),
+    }
+}
+
 struct Created {
     adapter: Arc<dyn ProviderAdapterV2>,
     launches: Arc<RecordingFactory>,
@@ -64,20 +84,7 @@ async fn create(
     inference_server_id: Option<&str>,
 ) -> Created {
     let launches = Arc::new(RecordingFactory::default());
-    let create = create_codex_adapter_v2(CodexAdapterV2DriverEnv {
-        codex,
-        host_environment: HashMap::from([("HOST_VALUE".to_owned(), "kept".to_owned())]),
-        platform: "linux".to_owned(),
-        gateway: None,
-        client_factory: Arc::clone(&launches) as Arc<dyn CodexAppServerClientFactory>,
-        mcp_sessions: server_mcp_provider_sessions::make(),
-        base_dir: String::new(),
-        attachments_dir: String::new(),
-        provider_status_cache_dir: Path::new("cache").to_path_buf(),
-        id_allocator: IdAllocatorV2::default(),
-        continuation_requests: server_provider_continuation_requests::layer(),
-        watch_command_stops: Arc::new(|_| Registration::new(|| {})),
-    });
+    let create = create_codex_adapter_v2(adapter_env(codex, &launches));
     let input = ProviderDriverCreateInput {
         instance_id: "codex-shadow".to_owned(),
         display_name: None,
@@ -100,7 +107,7 @@ async fn create(
     Created { adapter, launches }
 }
 
-fn no_app_server() -> CodexProviderServices {
+pub fn no_app_server() -> CodexProviderServices {
     harness(
         Arc::new(|_| panic!("no app-server expected")),
         output("", 1),
