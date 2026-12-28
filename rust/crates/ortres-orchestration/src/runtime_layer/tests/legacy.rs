@@ -42,13 +42,14 @@ async fn execute(world: &World, statements: &str) {
     done.await.unwrap();
 }
 
-// apps/server/src/orchestration-v2/runtimeLayer.test.ts:3333, without `ProjectionReplay.verify`
+// apps/server/src/orchestration-v2/runtimeLayer.test.ts:3333
 #[tokio::test]
 async fn hydrates_imported_transcripts_before_commands_and_propagates_hydration_failures() {
     let world = World::new().await;
     execute(&world, LEGACY).await;
-    let importer = &world.runtime.stores.legacy_importer;
-    importer.reconcile_shells().await.unwrap();
+    let stores = &world.runtime.stores;
+    stores.legacy_importer.reconcile_shells().await.unwrap();
+    assert!(projection_replay::verify(&stores.sql, &stores.event_sink).await);
 
     let title = json!({"title": "Updated after import"});
     let rename = on("metadata", "thread.metadata.update", title);

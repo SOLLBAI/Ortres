@@ -52,6 +52,7 @@ async fn holds_the_queue_of_a_cut_turn_until_it_is_resumed() {
         let queued = [world.run_of("a", "2").await, world.run_of("a", "3").await];
 
         let world = restarted_by(world, trigger).await;
+        world.rebuild().await;
         let resumed = world.runtime.orchestrator.resume_queued_runs().await;
         assert_eq!(resumed.unwrap(), 0);
         world.work().await;
@@ -102,6 +103,7 @@ async fn puts_a_message_that_no_provider_took_back_in_front_of_the_queue() {
         world.dispatch(queue("a", "3", json!({}))).await;
 
         let world = restarted_by(world, trigger).await;
+        world.rebuild().await;
         let resumed = world.runtime.orchestrator.resume_queued_runs().await;
         assert_eq!(resumed.unwrap(), 0);
         world.work().await;

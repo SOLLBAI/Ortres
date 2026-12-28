@@ -20,6 +20,7 @@ use crate::event_sink::write_effect::{CommitProjectCommandInput, WriteWithEffect
 use crate::orchestrator::OrchestratorV2DispatchResult;
 use crate::orchestrator::helpers::{find, list, spread, text};
 use crate::orchestrator::world::commands::{PROJECT, create, message, on, queue};
+use crate::projection_replay;
 use crate::provider_session_manager::RuntimeClock;
 
 mod deletion;
@@ -235,6 +236,12 @@ impl World {
         };
         let sink = &self.runtime.stores.event_sink;
         sink.write_with_effects(input).await.unwrap();
+    }
+
+    /// Makes the projections again from the event log.
+    async fn rebuild(&self) {
+        let stores = &self.runtime.stores;
+        assert!(projection_replay::rebuild(&stores.sql, &stores.event_sink, &NoHosts).await);
     }
 
     async fn effects(&self, command_id: &str) -> Vec<OrchestrationEffectV2> {

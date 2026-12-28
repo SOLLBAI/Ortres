@@ -38,6 +38,7 @@ use crate::effect_outbox::{EffectOutboxV2Shape, OrchestrationEffectV2};
 use crate::event_sink::sql_context::{self, EventSinkOptions, SqlEventSink};
 use crate::event_sink::test_fixture::database;
 use crate::event_sink::write_effect::{CommitProjectCommandInput, WriteWithEffectsInput};
+use crate::projection_replay;
 use crate::provider_session_manager::ProviderSessionClock;
 use crate::runtime_policy::{self, ManagedRuntimeCeiling};
 use crate::sql_client::SqlClient;
@@ -411,6 +412,11 @@ impl World {
             event,
         };
         self.sink.commit_project_command(input).await.unwrap();
+    }
+
+    /// Makes the projections again from the event log.
+    pub async fn rebuild(&self) {
+        assert!(projection_replay::rebuild(&self.sql, &self.sink, &WorldHosts).await);
     }
 
     /// `getThreadProjection`.
