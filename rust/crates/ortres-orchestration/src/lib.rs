@@ -1,6 +1,7 @@
 pub mod adapters_claude_task_output_tail;
 pub mod assistant_streaming;
 pub mod attachment_claims;
+pub mod background_projections;
 pub mod checkpoint_capture_service;
 pub mod checkpoint_restore_safety;
 pub mod checkpoint_restore_stores;
@@ -19,6 +20,7 @@ pub mod event_sink;
 pub mod event_store;
 pub mod event_store_sql;
 pub mod guest_share_decider;
+pub mod idle_compaction;
 pub mod legacy_legacy_v1_thread_importer;
 pub mod live_stream_budget;
 pub mod model_switch;

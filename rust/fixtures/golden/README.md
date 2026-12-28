@@ -178,6 +178,12 @@ Not an RPC method: what Node's `CheckpointService` and `CheckpointCaptureService
 and read back over a run's life. `record.mts` runs both on an in-memory database over a scripted
 `CheckpointStore`, so no Git repository is involved, and writes `node.jsonl`. Every id and time in
 it is made up; the random ids of the committed events are left out.
+## `idle_compaction`
+
+Not an RPC method: when Node's `idleCompactionWindow` lets an idle thread compact, and the mode that
+`resolveIdleCompaction` gives an instance. `record.mts` writes made-up records and settings with the
+answers to `node.jsonl`.
+
 ## `limit_recovery`
 
 Not an RPC method: what `getLimitRecoveryCandidates` and `getLimitRecoveryWakeAt` of Node's
