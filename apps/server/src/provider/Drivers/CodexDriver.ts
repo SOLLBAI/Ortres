@@ -1,5 +1,9 @@
 import { resolveProviderProbeTimeoutMs } from "@ortres/provider-core/server/snapshotProbe";
-import { CodexSettings, ProviderDriverKind } from "@ortres/contracts";
+import {
+  CodexSettings,
+  ProviderDriverKind,
+  type ProviderConsumeResetCreditOutcome,
+} from "@ortres/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Signature from "effect/crypto/Signature";
@@ -26,6 +30,7 @@ import {
 } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
+import * as OrtresdResetCredits from "../../ortresd/OrtresdResetCredits.ts";
 import {
   checkCodexProviderStatus,
   makePendingCodexProvider,
@@ -370,53 +375,70 @@ export const CodexDriver: ProviderDriver<
     // until the outcome, and bound the wait so a hung app-server cannot hold the account lock.
     // Auth overlays use effectiveHomePath; the continuation key would conflate them with shared homes.
     const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
+    const ortresdClaims = yield* OrtresdResetCredits.OrtresdResetCreditClaims;
+    const resetCreditClaim = {
+      driver: "codex",
+      accountKey,
+      binaryPath: effectiveConfig.binaryPath,
+      homePath: effectiveConfig.homePath,
+      launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+      environment: Object.fromEntries(
+        Object.entries(processEnv).filter(
+          (entry): entry is [string, string] => entry[1] !== undefined,
+        ),
+      ),
+    } as const;
+    const confirmResetCredit = (outcome: ProviderConsumeResetCreditOutcome) =>
+      ResetCreditCoordinator.refreshAfterRedemption({
+        outcome,
+        getSnapshot: snapshot.getSnapshot,
+        refresh: snapshot.refresh,
+      }).pipe(
+        Effect.filterOrFail(
+          (confirmed) => confirmed,
+          () =>
+            new ProviderDriverError({
+              driver: DRIVER_KIND,
+              instanceId,
+              detail:
+                "The reset was applied, but Codex could not confirm the new limits. Refresh to check.",
+            }),
+        ),
+        Effect.asVoid,
+      );
+    const claimHere = resetCreditCoordinator
+      .redeem(accountKey, (idempotencyKey) =>
+        Effect.gen(function* () {
+          const { client } = yield* withCodexAppServerClient({
+            binaryPath: resetCreditClaim.binaryPath,
+            homePath: resetCreditClaim.homePath,
+            launchArgs: resetCreditClaim.launchArgs,
+            cwd: process.cwd(),
+            environment: processEnv,
+          });
+          const response = yield* client.request("account/rateLimitResetCredit/consume", {
+            idempotencyKey,
+          });
+          return response.outcome;
+        }).pipe(Effect.scoped, Effect.timeout("20 seconds")),
+      )
+      .pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.mapError(
+          (cause) =>
+            new ProviderDriverError({
+              driver: DRIVER_KIND,
+              instanceId,
+              detail: "Codex could not redeem the reset credit.",
+              cause,
+            }),
+        ),
+      );
     const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = () =>
-      resetCreditCoordinator
-        .redeem(accountKey, (idempotencyKey) =>
-          Effect.gen(function* () {
-            const { client } = yield* withCodexAppServerClient({
-              binaryPath: effectiveConfig.binaryPath,
-              homePath: effectiveConfig.homePath,
-              launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
-              cwd: process.cwd(),
-              environment: processEnv,
-            });
-            const response = yield* client.request("account/rateLimitResetCredit/consume", {
-              idempotencyKey,
-            });
-            return response.outcome;
-          }).pipe(Effect.scoped, Effect.timeout("20 seconds")),
-        )
-        .pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.mapError(
-            (cause) =>
-              new ProviderDriverError({
-                driver: DRIVER_KIND,
-                instanceId,
-                detail: "Codex could not redeem the reset credit.",
-                cause,
-              }),
-          ),
-          Effect.tap((outcome) =>
-            ResetCreditCoordinator.refreshAfterRedemption({
-              outcome,
-              getSnapshot: snapshot.getSnapshot,
-              refresh: snapshot.refresh,
-            }).pipe(
-              Effect.filterOrFail(
-                (confirmed) => confirmed,
-                () =>
-                  new ProviderDriverError({
-                    driver: DRIVER_KIND,
-                    instanceId,
-                    detail:
-                      "The reset was applied, but Codex could not confirm the new limits. Refresh to check.",
-                  }),
-              ),
-            ),
-          ),
-        );
+      (Option.isSome(ortresdClaims)
+        ? ortresdClaims.value(instanceId, resetCreditClaim)
+        : claimHere
+      ).pipe(Effect.tap(confirmResetCredit));
 
     // `codex login` and `codex logout` rewrite auth.json outside T3.
     if (effectiveConfig.enabled) {
@@ -439,6 +461,10 @@ export const CodexDriver: ProviderDriver<
       snapshot,
       snapshotForCwd,
       consumeResetCredit,
+      resetCredit: {
+        claim: () => Effect.succeed(resetCreditClaim),
+        confirm: confirmResetCredit,
+      },
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

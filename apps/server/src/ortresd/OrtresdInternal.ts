@@ -124,6 +124,7 @@ import { OrtresdPeerLinksRpcs } from "./OrtresdPeerLinksRpcs.ts";
 import { OrtresdSecretsRpcs } from "./OrtresdSecretsRpcs.ts";
 import { AcpAgentsHost, OrtresdThreadsRpcs } from "./OrtresdThreadsRpcs.ts";
 import { OrtresdUsageLimitsRpcs } from "./OrtresdUsageLimitsRpcs.ts";
+import { OrtresdResetCreditsRpcs } from "./OrtresdResetCreditsRpcs.ts";
 import { OrtresdPreviewsRpcs } from "./OrtresdPreviewsRpcs.ts";
 import { OrtresdProjectClonesRpcs } from "./OrtresdProjectClonesRpcs.ts";
 import { OrtresdProviderAuthRpcs } from "./OrtresdProviderAuthRpcs.ts";
@@ -817,6 +818,7 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
   OrtresdInferenceRpcs,
   OrtresdSecretsRpcs,
   OrtresdUsageLimitsRpcs,
+  OrtresdResetCreditsRpcs,
   OrtresdPeerLinksRpcs,
   OrtresdPreviewsRpcs,
   OrtresdProjectClonesRpcs,
