@@ -254,6 +254,7 @@ mod tests {
     use futures::future::BoxFuture;
     use ortres_orchestration::orchestrator::OrchestratorV2DispatchResult;
     use ortres_orchestration::run_execution_service::RunExecutionCause;
+    use ortres_orchestration::thread_management_service::ThreadManagementFailure;
     use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2McpSignInStartResult;
     use ortres_store::thread_records::records::ThreadRecords;
     use pretty_assertions::assert_eq;
@@ -298,7 +299,7 @@ mod tests {
         fn dispatch<'a>(
             &'a self,
             _: &'a Value,
-        ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, OrchestratorError>> {
+        ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, ThreadManagementFailure>> {
             panic!("unused dispatch")
         }
     }
