@@ -45,6 +45,31 @@ traces; `--keep` keeps the temporary data directories.
 | `relay-and-sign-in`          | `cloud.getRelayClientStatus`, and `sourceControl.signInCancel` and `signOut` with nobody signed in. Nothing is installed or signed in.                                                                                                                                  |
 | `pull-request-refreshes`     | Follow the pull request refreshes, invalidate everything and wait for a new revision, then list the pull requests of a project without a remote. Asks no host.                                                                                                          |
 | `codex-turns`                | On a server of its own with a Codex instance: a message, a command that is approved, one that is refused, a stop in a running turn, and a message in the same native thread after the server restarts.                                                                  |
+| `thread-queue`               | Queue two messages behind a running turn, edit one, answer the question, and see all three run in order.                                                                                                                                                                |
+| `thread-steer`               | Steer a turn that waits for an answer, then answer the question of the new one.                                                                                                                                                                                         |
+| `thread-stop`                | Stop a turn that waits for an answer, resume the queue and send another message.                                                                                                                                                                                        |
+| `thread-approval`            | Accept a permission request in one thread and decline one in another.                                                                                                                                                                                                   |
+| `thread-rollback`            | Roll a thread with its own worktree back to its first checkpoint, files included.                                                                                                                                                                                       |
+| `thread-fork`                | Fork a thread and go on in both.                                                                                                                                                                                                                                        |
+| `thread-archive`             | Settle, archive and unarchive a thread, then send a message in it.                                                                                                                                                                                                      |
+| `thread-delete`              | Delete a thread, then a project with a thread whose turn still runs.                                                                                                                                                                                                    |
+| `thread-restart`             | Restart the server in the middle of a turn with a message in the queue, find every other thread unchanged, then resume the queue.                                                                                                                                       |
+| `thread-owners`              | The same restart, but to a Node server without ortresd, and then back.                                                                                                                                                                                                  |
+
+## Threads in ortresd
+
+With `ORTRES_RUST_ORCHESTRATOR=1`, ortresd runs the threads instead of its Node sidecar. The
+`thread-*` flows decide whether that may be turned on, so with `--backend both` they run a third time
+with it, on a fresh home, as `ortresd-threads`. Node keeps the threads when ortresd cannot run them,
+and then the runner prints `SKIPPED, not tested` with the reason: that is not a pass. With
+`--rust-orchestrator`, all flows run on ortresd with the switch, and it is an error when ortresd does
+not take the threads over.
+
+These flows compare what subscribers and `getThreadProjection` tell a client, and the rows of the
+orchestration tables. `thread-tables.mjs` evens out times, counters, generated ids, the order of
+records that do not depend on each other, and how a streamed text was cut. The order of the events of
+one record, and which record a row names, still count; `node --test
+rust/tools/scenarios/thread-tables.test.mjs` proves both.
 
 ## Architecture
 
@@ -60,6 +85,8 @@ traces; `--keep` keeps the temporary data directories.
 - `codex-flow.mjs` drives `fake-codex.mjs`, which stands in for `codex app-server`. Its server gets an
   empty user home and has that program first on `PATH`, and the flow fails when Codex starts with any
   other `CODEX_HOME`.
+- `thread-flows.mjs` drives the threads and `thread-tables.mjs` reads and evens out what they leave.
+  The two restart flows come last, since they also check the threads of the flows before them.
 - Volatile values (temporary paths, timestamps, PIDs, generated IDs) are masked by
   `createNormalizer`; everything else must match byte-for-byte at the JSON level. Each flow also
   asserts its own expected outcome, so a flow cannot pass by returning the same broken result on
