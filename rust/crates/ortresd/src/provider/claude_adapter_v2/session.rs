@@ -47,7 +47,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinSet;
 
-use super::background::{BackgroundWork, continuation_request};
+use super::background::{BACKGROUND_MOVE_TIMEOUT, BackgroundWork, continuation_request};
 use super::history::{
     NewProviderThread, TranscriptState, fork_up_to_message_id, make_provider_thread, native_id,
     native_thread_id, rollback_resume_session_at, transcript_state,
@@ -189,7 +189,7 @@ pub(super) struct SessionInner {
     scheduled: AtomicI64,
     rescheduled: Arc<Notify>,
     pub(super) background: BackgroundWork,
-    this: Weak<SessionInner>,
+    pub(super) this: Weak<SessionInner>,
     /// Dropped with the session, which ends its tasks.
     tasks: Mutex<JoinSet<()>>,
 }
@@ -505,6 +505,7 @@ impl SessionInner {
         self: &Arc<Self>,
         input: &ProviderAdapterV2SteerInput,
     ) -> Result<(), Cause> {
+        let moves_deadline = tokio::time::Instant::now() + BACKGROUND_MOVE_TIMEOUT;
         self.state.reload_catalog().await;
         let live = self
             .live()
@@ -512,6 +513,8 @@ impl SessionInner {
         if !self.is_active(&input.provider_turn_id) {
             return Err(not_the_active_turn(&input.provider_turn_id));
         }
+        // Before the prompt is built, so a turn that starts meanwhile need not wait for the moves.
+        self.move_foreground_subagents(&live, moves_deadline).await;
         let _prompting = self.prompting.lock().await;
         let steer_uuid = random_uuid_v4();
         let native_thread_id = live.native_thread_id.as_str();
@@ -1150,6 +1153,7 @@ impl ClaudeSession {
             task_list_id: variable("CLAUDE_CODE_TASK_LIST_ID"),
             home_directory: state.input.home_directory.clone(),
             session_cwd: session_cwd.clone(),
+            state: Arc::clone(&state),
         };
         let mut runtime =
             ClaudeSessionRuntime::new(host, input.provider_session_id.clone(), claude_config_dir);

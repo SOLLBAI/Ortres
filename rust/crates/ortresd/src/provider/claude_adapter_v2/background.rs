@@ -34,6 +34,7 @@ use super::{DRIVER, failure, lock, protocol};
 
 const SUBAGENT_STOP_TIMEOUT: Duration = Duration::from_secs(2);
 const WORKFLOW_STOP_TIMEOUT: Duration = Duration::from_secs(15);
+pub(super) const BACKGROUND_MOVE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// An output file being followed.
 struct OutputTail {
@@ -46,6 +47,8 @@ struct OutputTail {
 pub(super) struct BackgroundWork {
     output_tails: Mutex<HashMap<String, OutputTail>>,
     awaited_stops: Mutex<HashMap<String, watch::Sender<Option<ClaudeSubagentOutcome>>>>,
+    /// Subagents being moved to the background, by the tool call that runs them.
+    moves: Mutex<HashMap<String, watch::Receiver<bool>>>,
 }
 
 fn protocol_with_cause(detail: &str, cause: Value) -> ProviderAdapterV2Error {
@@ -209,6 +212,55 @@ impl SessionInner {
                 ),
             }
         }
+    }
+
+    /// `backgroundForegroundSubagents`: Claude reads a steer only once no foreground subagent
+    /// holds its turn. A move that takes longer than `deadline` goes on without the steer.
+    pub(super) async fn move_foreground_subagents(
+        &self,
+        live: &Arc<LiveQuery>,
+        deadline: tokio::time::Instant,
+    ) {
+        let foreground = self.with_runtime(|runtime| runtime.foreground_subagents());
+        let waiting: Vec<watch::Receiver<bool>> = {
+            let mut moves = lock(&self.background.moves);
+            // A finished move dropped its sender.
+            moves.retain(|_, done| !*done.borrow() && done.has_changed().is_ok());
+            foreground
+                .into_iter()
+                .map(|(task_id, tool_use_id)| {
+                    if let Some(moving) = moves.get(&tool_use_id) {
+                        return moving.clone();
+                    }
+                    let (finished, done) = watch::channel(false);
+                    moves.insert(tool_use_id.clone(), done.clone());
+                    let session = self.this.clone();
+                    let live = Arc::clone(live);
+                    self.spawn(async move {
+                        let moved = live.query.background_tasks(&tool_use_id).await;
+                        match (moved, session.upgrade()) {
+                            (Ok(true), Some(session)) => session.with_runtime(|runtime| {
+                                runtime.subagent_moved_to_background(&task_id, &tool_use_id);
+                            }),
+                            (Err(_), _) => tracing::warn!(
+                                task_id,
+                                tool_use_id,
+                                "orchestration-v2.claude-steer-background-subagent-failed"
+                            ),
+                            _ => {}
+                        }
+                        finished.send_replace(true);
+                    });
+                    done
+                })
+                .collect()
+        };
+        let _ = tokio::time::timeout_at(deadline, async {
+            for mut moving in waiting {
+                let _ = moving.wait_for(|done| *done).await;
+            }
+        })
+        .await;
     }
 
     /// `stopTask`.

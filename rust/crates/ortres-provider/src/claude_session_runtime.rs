@@ -60,9 +60,6 @@
 //!   scheduled wakeups, and the reports a wake owes the agent.
 //! - workflow members (`claude_session_runtime_workflow.rs`): child threads projected from progress
 //!   snapshots and the members' transcripts.
-//!
-//! Not ported yet (each is a `TODO(#967)` where it would run): the rewritten-version failure hint
-//! and `onUsageLimits`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -91,8 +88,8 @@ use crate::claude_query_options::{
     ClaudeRuntimeQueryPolicy, permission_mode_for_claude_runtime_policy,
 };
 use crate::claude_result::{
-    ClaudePromptEchoMode, ClaudeTerminalStatus, is_claude_task_notification_origin_result,
-    terminal_status_from_result,
+    ClaudePromptEchoMode, ClaudeTerminalStatus, claude_rewritten_version,
+    is_claude_task_notification_origin_result, terminal_status_from_result,
 };
 use crate::claude_result_failure::{
     claude_usage_limit_reset_at, iso_from_epoch_ms, provider_failure_from_result,
@@ -196,6 +193,10 @@ pub trait ClaudeSessionHost {
         _cursor: &ClaudeTranscriptCursor,
         _metadata: &ClaudeTranscriptMetadata,
     ) -> Option<ClaudeTranscriptRead> {
+        None
+    }
+    /// `customClaudeApiEndpointHost` of the base URL Claude Code uses in `cwd`.
+    fn custom_api_endpoint_host(&self, _cwd: Option<&str>) -> Option<String> {
         None
     }
 }
@@ -308,6 +309,8 @@ struct LiveQuery {
     permission_mode: Option<String>,
     /// `promptEchoMode`: how this CLI echoes prompt uuids, learned from its first echo.
     prompt_echo_mode: ClaudePromptEchoMode,
+    /// `claudeCodeVersion`, from the process's first `init`.
+    claude_code_version: Option<String>,
     /// `subagentsFromEarlierProcesses`, by generation: running subagents another process ran.
     earlier_subagents: HashSet<u64>,
 }
@@ -663,6 +666,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             model_ledger: Some(ClaudeModelLedger::new()),
             permission_mode: permission_mode.map(str::to_owned),
             prompt_echo_mode: ClaudePromptEchoMode::Unknown,
+            claude_code_version: None,
             earlier_subagents: self
                 .subagents
                 .iter()
@@ -1142,6 +1146,13 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         {
             query.permission_mode = Some(mode.to_owned());
         }
+        if message_type == Some("system")
+            && subtype == Some("init")
+            && query.claude_code_version.is_none()
+        {
+            query.claude_code_version =
+                str_field(message, "claude_code_version").map(str::to_owned);
+        }
         let mut reports_new_context_window = false;
         let mut result_ledger_usage = None;
         if message_type == Some("result") {
@@ -1418,7 +1429,6 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         else {
             return;
         };
-        // TODO(#967): onUsageLimits.
         let Some(context) = self.active.as_mut() else {
             if let Some(native_thread_id) = self
                 .query
@@ -2290,6 +2300,15 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         self.emit_provider_turn(Some(context.thread_id.clone()), provider_turn);
     }
 
+    fn rewritten_version_hint(&self, message: &Value, cwd: Option<&str>) -> Option<String> {
+        let version = self.query.as_ref()?.claude_code_version.as_deref()?;
+        let reported = claude_rewritten_version(message, Some(version))?;
+        let endpoint = self.host.custom_api_endpoint_host(cwd)?;
+        Some(format!(
+            "The custom API endpoint {endpoint} reported Claude Code {reported}, but this session runs Claude Code {version}. Running claude update will not fix this; the endpoint or a proxy behind it rewrote the version."
+        ))
+    }
+
     /// `claudeContextWindow`.
     fn context_window(&self, model_selection: &Value) -> Option<u64> {
         self.host
@@ -2355,7 +2374,6 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             && terminal_reason
                 .is_none_or(|reason| reason == "api_error" || reason == "blocking_limit");
         let permission_denied = subtype == Some("success") && api_error_status == Some(403.0);
-        // TODO(#967): the rewritten-version hint for custom API endpoints.
         let failure_hint: Option<String> = if permission_denied {
             message
                 .get("result")
@@ -2366,6 +2384,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 .authentication_failure_message
                 .clone()
                 .or_else(|| usage_limited.then(|| CLAUDE_USAGE_LIMIT_HINT.to_owned()))
+                .or_else(|| self.rewritten_version_hint(message, context.cwd.as_deref()))
         };
         // Usage-limited /compact reports success; fail it so queued messages wait for the limit
         // to clear.

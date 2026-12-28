@@ -32,6 +32,8 @@ use super::settings::{
 };
 use crate::claude_model_options::{CompiledClaudeModelSelection, compile_claude_model_selection};
 use crate::provider::claude_usage_limits::ClaudeScopedLimitNames;
+use crate::provider::drivers::claude_home::{ClaudeSettings, read_claude_settings_env};
+use crate::provider::drivers::claude_skills::resolve_claude_config_dir_path::custom_claude_api_endpoint_host;
 
 /// The catalog the adapter reloads at each turn, shared with every session.
 pub(super) type SharedCatalog = Arc<Mutex<Arc<ClaudeModelCatalog>>>;
@@ -119,6 +121,7 @@ pub(super) struct ClaudeHost {
     pub task_list_id: Option<String>,
     pub home_directory: String,
     pub session_cwd: String,
+    pub(super) state: Arc<super::AdapterState>,
 }
 
 impl ClaudeHost {
@@ -143,6 +146,24 @@ impl ClaudeHost {
 }
 
 impl ClaudeSessionHost for ClaudeHost {
+    fn custom_api_endpoint_host(&self, cwd: Option<&str>) -> Option<String> {
+        let input = &self.state.input;
+        let settings = ClaudeSettings {
+            binary_path: input.settings.binary_path.clone(),
+            home_path: input.settings.home_path.clone(),
+        };
+        let variables = input.environment.iter();
+        let base_url = read_claude_settings_env(&settings, cwd, &input.environment)
+            .anthropic_base_url
+            .or_else(|| {
+                variables
+                    .rev()
+                    .find(|(name, _)| name == "ANTHROPIC_BASE_URL")
+                    .map(|(_, value)| value.clone())
+            });
+        custom_claude_api_endpoint_host(base_url.as_deref())
+    }
+
     fn now_ms(&mut self) -> i64 {
         (self.clock)()
     }

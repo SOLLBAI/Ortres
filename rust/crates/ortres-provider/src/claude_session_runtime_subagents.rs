@@ -2188,6 +2188,37 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             .is_some_and(|query| query.earlier_subagents.contains(&subagent.generation))
     }
 
+    /// The running subagents the root turn waits for, by task and the tool call that runs them. A
+    /// steer moves them to the background, or Claude reads it only after they end
+    /// (`backgroundForegroundSubagents`).
+    pub fn foreground_subagents(&self) -> Vec<(String, String)> {
+        self.subagents
+            .iter()
+            .filter(|(task_id, subagent)| {
+                subagent.status() == "running"
+                    && subagent.task.get("parentNodeId").and_then(Value::as_str)
+                        == Some(subagent.root_node_id.as_str())
+                    && !self.is_from_earlier_process(subagent)
+                    && !self.subagents.is_nested(task_id)
+            })
+            .filter_map(|(task_id, subagent)| {
+                Some((task_id.clone(), subagent.run_tool_use_id.clone()?))
+            })
+            .collect()
+    }
+
+    /// Claude moved this tool call's subagent to the background.
+    pub fn subagent_moved_to_background(&mut self, task_id: &str, tool_use_id: &str) {
+        if self.subagents.get(task_id).is_some_and(|subagent| {
+            subagent.status() == "running"
+                && subagent.run_tool_use_id.as_deref() == Some(tool_use_id)
+        }) {
+            self.subagents
+                .backgrounded_task_ids
+                .insert(task_id.to_owned());
+        }
+    }
+
     /// The lookups `frames` need: with a continuation turn, the frames it replays.
     pub fn subagent_lookups<'a>(
         &'a self,

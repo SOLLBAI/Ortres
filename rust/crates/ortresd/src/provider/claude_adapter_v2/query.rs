@@ -17,6 +17,7 @@ use ortres_provider::claude_query_runner_layer::ClaudeAgentSdkQueryOpenInput;
 use ortres_provider::claude_query_runner_session::{
     ClaudeAgentSdkQueryRunnerError, ClaudeAgentSdkQuerySession,
 };
+use ortres_provider::claude_result_failure::iso_from_epoch_ms;
 use ortres_provider::claude_session::{ClaudeInbound, ClaudeToolPermissionRequest};
 use ortres_provider::claude_session_runtime::{
     CLAUDE_STOP_CONFIRM_TIMEOUT_MS, ClaudeQueryExit, ClaudeToolPermissionOutcome,
@@ -25,6 +26,8 @@ use ortres_provider::claude_session_runtime::{
 use ortres_provider::provider_adapter_input::{
     ProviderAdapterV2RuntimePolicy, ProviderAdapterV2TurnInput,
 };
+use ortres_provider::provider_core::server_snapshot::ProviderUsageLimitsReport;
+use ortres_provider::provider_core::server_usage_limits::ServerProviderUsageWindow;
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 
@@ -39,6 +42,7 @@ use super::session::{Cause, Runtime, SessionInner};
 use super::settings::{claude_query_environment, sdk_launch_arg_settings};
 use super::{DRIVER, failure, lock, protocol};
 use crate::claude_model_options::CompiledClaudeModelSelection;
+use crate::provider::claude_usage_limits::{RateLimitInfo, claude_rate_limit_event_to_update};
 use crate::provider::drivers::claude_executable::claude_program_was_replaced;
 
 pub(super) const STOP_CONFIRM_TIMEOUT: Duration =
@@ -711,6 +715,45 @@ impl SessionInner {
         Some(arrived_at)
     }
 
+    /// Hands the driver what a `rate_limit_event` says about the account's limits.
+    async fn report_usage_limits(&self, message: &Value) {
+        let info = &message["rate_limit_info"];
+        if message["type"] != "rate_limit_event" || !info.is_object() {
+            return;
+        }
+        let hooks = &self.state.input.hooks;
+        let limit = RateLimitInfo {
+            rate_limit_type: info["rateLimitType"].as_str().map(str::to_owned),
+            utilization: info["utilization"].as_f64(),
+            resets_at: info["resetsAt"].as_f64(),
+        };
+        let update = claude_rate_limit_event_to_update(&limit, &lock(&hooks.scoped_limit_names));
+        let Some(update) = update else {
+            return;
+        };
+        let windows = update
+            .windows
+            .into_iter()
+            .map(|window| ServerProviderUsageWindow {
+                id: window.id,
+                kind: window.kind,
+                label: window.label,
+                model_ids: window.model_ids,
+                provider_ids: window.provider_ids,
+                used_percent: window.used_percent,
+                resets_at: window.resets_at,
+                window_duration_mins: window.window_duration_mins,
+            })
+            .collect();
+        (hooks.on_usage_limits)(ProviderUsageLimitsReport {
+            windows,
+            checked_at: iso_from_epoch_ms(self.now()),
+            auth_label: None,
+            complete: None,
+        })
+        .await;
+    }
+
     async fn handle_inbound(self: &Arc<Self>, live: &Arc<LiveQuery>, inbound: ClaudeInbound) {
         match inbound {
             ClaudeInbound::Message(message) => {
@@ -719,6 +762,7 @@ impl SessionInner {
                     (self.state.input.hooks.on_session_init)(cwd.clone());
                 }
                 self.look_up_mcp_sign_ins(live, &message).await;
+                self.report_usage_limits(&message).await;
                 self.capture_mcp_apps(live, &message).await;
                 let arrived_at = self.await_frame_needs(live, &message).await;
                 let blocked = self.with_runtime(|runtime| {
