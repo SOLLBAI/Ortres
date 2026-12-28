@@ -44,6 +44,7 @@ pub mod provider_turn_control_service;
 pub mod provider_turn_start_service;
 pub mod pull_request_sync_reactor;
 pub mod pull_request_watch;
+pub mod pull_request_watch_reactor;
 pub mod queued_run_order;
 pub mod resource_cleanup_service;
 pub mod restart_background_note;

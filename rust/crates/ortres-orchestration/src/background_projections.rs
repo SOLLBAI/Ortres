@@ -4,11 +4,13 @@ use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use ortres_store::control_reads::{ControlReadError, single_records};
+use ortres_store::settlement_candidates::get_threads_with_pull_requests;
 use ortres_store::thread_records::records::{ThreadRecords, get_thread_records};
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::Value;
 
 use crate::provider_commit_batch::BoxError;
+use crate::pull_request_sync_reactor::PullRequestProjections;
 use crate::sql_client::SqlClient;
 
 type Read<'a, T> = BoxFuture<'a, Result<T, BoxError>>;
@@ -68,6 +70,22 @@ impl BackgroundProjections for SqlClient {
             })
             .await
             .map_err(boxed)
+        })
+    }
+}
+
+impl PullRequestProjections for SqlClient {
+    fn get_threads_with_pull_requests<'a>(
+        &'a self,
+        thread_id: Option<&'a str>,
+        include_archived: bool,
+    ) -> Read<'a, Vec<Value>> {
+        Box::pin(async move {
+            self.read(|connection| {
+                get_threads_with_pull_requests(connection, thread_id, include_archived)
+            })
+            .await
+            .map_err(|error| Arc::new(error) as BoxError)
         })
     }
 }
