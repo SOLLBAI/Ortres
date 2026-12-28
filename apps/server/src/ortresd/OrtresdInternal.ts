@@ -858,6 +858,27 @@ export class OrtresdInternal extends Context.Service<
 /** Same header as ortresd's forwarded requests (see `isSidecarRequest`). */
 const SIDECAR_HEADER = "x-ortres-sidecar";
 
+/**
+ * A `JSON.parse` error quotes the text it failed on, which can be a secret, and every call that
+ * waits on the socket fails with it.
+ */
+const layerSerialization = Layer.succeed(RpcSerialization.RpcSerialization, {
+  ...RpcSerialization.json,
+  makeUnsafe: () => {
+    const parser = RpcSerialization.json.makeUnsafe();
+    return {
+      ...parser,
+      decode: (data) => {
+        try {
+          return parser.decode(data);
+        } catch {
+          throw new Error("ortresd sent text that is not JSON");
+        }
+      },
+    };
+  },
+});
+
 /** One socket for the whole process; it reconnects by itself if ortresd drops it. */
 export const layer = (options: {
   readonly url: string;
@@ -902,7 +923,7 @@ export const layer = (options: {
         NodeSocket.layerWebSocket(options.url, {
           headers: { [SIDECAR_HEADER]: Redacted.value(options.secret) },
         }),
-        RpcSerialization.layerJson,
+        layerSerialization,
       ),
     ),
   );

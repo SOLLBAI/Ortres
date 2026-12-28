@@ -34,7 +34,8 @@ export const layerProxy = Layer.effect(
     const unanswered = (cause: Cause.Cause<unknown>) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.interrupt
-        : Effect.logWarning("ortresd did not answer for the secrets", { cause });
+        : // The cause is not logged: it can hold the values.
+          Effect.logWarning("ortresd did not answer for the secrets");
     return SecretResolverCore.SecretResolver.of({
       label,
       read: Effect.fn("SecretResolver.readInOrtresd")(function* (references, options) {

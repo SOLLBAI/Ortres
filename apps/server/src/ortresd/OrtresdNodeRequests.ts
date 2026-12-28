@@ -76,6 +76,8 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   // The provider has changed by then, and a probe may first install the agent.
   "acpManagementConfigured",
   "acpManagementRefresh",
+  // It rebuilds and probes provider instances. ortresd waits five minutes for it.
+  "applySecret",
 ]);
 /**
  * Answered beside the slots. Requests that wait for a lock may fill all of them, and the holder
@@ -167,9 +169,8 @@ export const serve = Effect.fn("OrtresdNodeRequests.serve")(function* (
       Effect.flatMap((exit) =>
         ortresd["internal.vcs.answer"]({ id: request.id, exit: answerOf(exit) }),
       ),
-      Effect.catchCause((cause) =>
-        Effect.logDebug("Could not answer ortresd", { tag: request.tag, cause }),
-      ),
+      // Not the cause, here and below: requests and answers can hold secrets.
+      Effect.catchCause(() => Effect.logDebug("Could not answer ortresd", { tag: request.tag })),
     );
     return SLOTLESS_TAGS.has(request.tag) ? answer : slots.withPermits(1)(answer);
   };
@@ -184,7 +185,7 @@ export const serve = Effect.fn("OrtresdNodeRequests.serve")(function* (
     const lasted = (yield* Clock.currentTimeMillis) - started;
     failures = lasted >= Duration.toMillis(HEALTHY_AFTER) ? 1 : failures + 1;
     if (Exit.isFailure(exit)) {
-      yield* Effect.logDebug("ortresd's request stream failed", { cause: exit.cause });
+      yield* Effect.logDebug("ortresd's request stream failed", { failures });
     }
     yield* Effect.sleep(retryDelay(failures));
   }
