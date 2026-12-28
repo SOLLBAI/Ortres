@@ -91,7 +91,7 @@ fn track_nothing() -> TrackAgent {
 
 fn layer_input(agent_scope: Arc<dyn AgentScopeShape>) -> ClaudeQueryRunnerLayerInput {
     ClaudeQueryRunnerLayerInput {
-        history_worker: no_worker(),
+        history: Arc::new(no_worker()),
         host_environment: std::env::vars().collect(),
         agent_scope,
         protocol_logger_for: None,
@@ -404,7 +404,7 @@ async fn forks_through_the_history_worker_and_reports_its_failures() {
 echo '{"sessionId":"forked-1","headMessageId":"m1"}'"#,
     );
     let mut harness = harness(Cli::default(), |_, _| Vec::new());
-    harness.runner.history_worker = host;
+    harness.runner.history = Arc::new(host);
     assert_eq!(
         harness.runner.fork_session(&fork_input()).await.unwrap(),
         ClaudeSessionForkResult {
@@ -428,7 +428,7 @@ echo '{"sessionId":"forked-1","headMessageId":"m1"}'"#,
         ("exit 3", "Claude history worker exited with code 3."),
     ] {
         let (_worker, host) = fake_worker(script);
-        harness.runner.history_worker = host;
+        harness.runner.history = Arc::new(host);
         let error = harness
             .runner
             .fork_session(&fork_input())
@@ -455,7 +455,9 @@ esac"#,
     let seen = || std::fs::read_to_string(worker.path("seen")).unwrap();
 
     let options = json!({ "settingSources": ["user"], "cwd": "/repo" });
-    let settings = host.resolve_settings(&options, &environment).await.unwrap();
+    let settings = resolve_settings(&host, &options, &environment)
+        .await
+        .unwrap();
     assert_eq!(
         settings,
         json!({ "effective": { "model": "opus" }, "sources": [] })
@@ -465,7 +467,7 @@ esac"#,
         format!("resolveSettings\nnone\n{options}\n/home/claude\n")
     );
 
-    let read = Arc::new(host).subagent_messages(environment);
+    let read = subagent_messages(Arc::new(host), environment);
     let options = json!({ "dir": "/repo", "limit": 1 });
     let messages = read(FORK_SESSION_ID.to_owned(), "agent-1".to_owned(), options).await;
     assert_eq!(messages, Ok(vec![json!({ "type": "user" })]));

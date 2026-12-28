@@ -59,9 +59,12 @@ use crate::orchestrator_host_ports::settings::NodeSettings;
 use crate::orchestrator_host_ports::workspace::{WorkspaceInputs, workspace_ports};
 use crate::owned_tables::{OwnedTables, now_millis};
 use crate::preview::port_scanner::discovery::PortDiscovery;
+use crate::preview_agent_activity;
 use crate::process::agent_scope;
 use crate::project::project_enrichment_service::ProjectEnrichmentService;
+use crate::provider::claude_adapter_v2::node_host::{NodeClaudeHost, make_node_claude_adapter};
 use crate::provider::model_manifest::{BUNDLED_MODEL_MANIFEST, provider_compatibility};
+use crate::provider_installation_gate::NodeInstallationGate;
 use crate::pull_request::pull_request_service::live::PullRequestLive;
 use crate::resource_monitor::host_resources::{self, HostResourcesInput};
 use crate::scheduled_tasks::host::{LocalThreads, SCHEDULED_TASKS};
@@ -69,7 +72,6 @@ use crate::scheduled_tasks::scheduled_task_service::{SendFailure, send_failure};
 use crate::source_control::source_control_services::SourceControlServices;
 use crate::source_control::thread_pull_requests;
 use crate::vcs_branch::VcsState;
-use crate::{preview_agent_activity, provider_installation_gate};
 
 /// How long `begin` waits for the services that ortresd makes once Node listens.
 const SERVICES_TIMEOUT: Duration = Duration::from_secs(60);
@@ -275,12 +277,23 @@ async fn start(granted: Granted) -> Result<(), String> {
         attachments_dir: attachments_dir.clone(),
         provider_status_cache_dir: provider_status_cache_dir.into(),
     });
+    let claude = make_node_claude_adapter(NodeClaudeHost {
+        node: Arc::clone(&node),
+        process: agent_process_host(),
+        mcp_sessions: mcp_sessions.clone(),
+        continuation_requests: continuation_requests.clone(),
+        base_dir: base_dir.clone(),
+        attachments_dir: attachments_dir.clone(),
+        native_events: agents.native_event_logger(),
+        ports: Arc::clone(&services.ports),
+    });
     let instances = NodeInstances::new(
         Arc::clone(&node),
         INSTANCES.clone(),
         HashMap::from([
             ("acpRegistry".to_owned(), agents.make_adapter()),
             ("codex".to_owned(), codex),
+            ("claudeAgent".to_owned(), claude),
         ]),
     );
     let workspace = workspace_ports(WorkspaceInputs {
@@ -326,9 +339,9 @@ async fn start(granted: Granted) -> Result<(), String> {
         get_provider_instance: instances.get_instance_snapshot(),
         provider_registry: Arc::new(instances.clone()),
         make_provider_auth: Box::new(move |_| auth),
-        installation_gate: Arc::new(InstallationGate(Arc::new(
-            provider_installation_gate::layer(),
-        ))),
+        installation_gate: Arc::new(InstallationGate(Arc::new(NodeInstallationGate(
+            Arc::clone(&node),
+        )))),
         usage_limit_reset_at: usage_limit_reset_at(Arc::clone(&node)),
         inference_servers: Arc::new(ModelServers),
         routes_alike,

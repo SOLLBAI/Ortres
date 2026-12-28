@@ -67,6 +67,8 @@ const isFileLock = Schema.is(FileLock);
 const hasNoRepository = (lock: WriteLock) => lock === "workspace" || isFileLock(lock);
 
 export interface WriteLeaseDependencies {
+  /** In place of `ACQUIRE_TIMEOUT`. */
+  readonly acquireTimeout?: Duration.Duration;
   readonly withFileLock: (files: FileLock, effect: Effect.Effect<void>) => Effect.Effect<void>;
   /** Dies when `cwd` is not a repository this server would run the write in. */
   readonly resolveRepository: (cwd: string) => Effect.Effect<void>;
@@ -202,7 +204,7 @@ export const make = Effect.fn("OrtresdWriteLeases.make")(function* (
       Deferred.await(acquired).pipe(Effect.as(true)),
       Fiber.await(fiber).pipe(Effect.as(false)),
     ).pipe(
-      Effect.timeoutOption(ACQUIRE_TIMEOUT),
+      Effect.timeoutOption(dependencies.acquireTimeout ?? ACQUIRE_TIMEOUT),
       Effect.onInterrupt(() => Fiber.interrupt(fiber)),
     );
     if (Option.isNone(got)) {

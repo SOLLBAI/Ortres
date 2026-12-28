@@ -26,6 +26,7 @@ import * as OrtresdInternal from "./OrtresdInternal.ts";
 const RUNNABLE_DRIVERS: ReadonlySet<DriverKind> = new Set([
   ProviderDriverKind.make("acpRegistry"),
   ProviderDriverKind.make("codex"),
+  ProviderDriverKind.make("claudeAgent"),
 ]);
 
 export const isRunnable = (driver: DriverKind) => RUNNABLE_DRIVERS.has(driver);
