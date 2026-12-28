@@ -2,9 +2,8 @@
 //! them, and for what [`is_here`] refuses, the request goes on to Node.
 //!
 //! Once a write began here it is never handed back to Node, which would run it a second time.
-//! Node keeps `launchThread`, `subscribeWorktreeSetup` and `worktreeSetup.cancel` for as long as its
-//! scheduled tasks and MCP tools launch threads there: a client must see one tracker with every
-//! setup, whoever launched the thread.
+//! Every launch runs here, also one that Node takes from a client or starts itself
+//! (`node_launches.rs`), so the setups that a client follows and cancels are all here.
 
 use std::sync::Arc;
 
@@ -14,7 +13,8 @@ use ortres_orchestration::command_output_hub::CommandOutputTarget;
 use ortres_orchestration::provider_session_manager::ProviderSessionManagerV2Shape as _;
 use ortres_orchestration::runtime_layer::{
     ClientCommandError, ProjectIdentity, ShellProjects, ShellSubscription, ThreadSubscription,
-    is_client_command, sends_provider_sign_out_prompt,
+    is_client_command, is_client_launch, launch_for_client, launches_with_sign_out_prompt,
+    sends_provider_sign_out_prompt,
 };
 use ortres_protocol::server::{ChunkStream, UnaryResult};
 use ortres_protocol::{Failure, Router};
@@ -28,15 +28,25 @@ use crate::project::project_enrichment_service::{ProjectEnrichment, ProjectEnric
 use crate::rpc_scopes::required_scope;
 
 const DISPATCH_COMMAND: &str = "orchestration.dispatchCommand";
+const LAUNCH_THREAD: &str = "orchestration.launchThread";
 const FORCE_STOP_THREAD: &str = "orchestration.forceStopThread";
 const STOP_WORKFLOW: &str = "orchestration.stopWorkflow";
+const WORKTREE_SETUP_CANCEL: &str = "worktreeSetup.cancel";
+const SUBSCRIBE_WORKTREE_SETUP: &str = "subscribeWorktreeSetup";
 const SUBSCRIBE_SHELL: &str = "orchestration.subscribeShell";
 const SUBSCRIBE_THREAD: &str = "orchestration.subscribeThread";
 const SUBSCRIBE_COMMAND_OUTPUT: &str = "orchestration.subscribeCommandOutput";
 const SUBSCRIBE_PROMPT_SUGGESTION: &str = "orchestration.subscribePromptSuggestion";
 
-const UNARY: [&str; 3] = [DISPATCH_COMMAND, FORCE_STOP_THREAD, STOP_WORKFLOW];
-const STREAMS: [&str; 4] = [
+const UNARY: [&str; 5] = [
+    DISPATCH_COMMAND,
+    LAUNCH_THREAD,
+    FORCE_STOP_THREAD,
+    STOP_WORKFLOW,
+    WORKTREE_SETUP_CANCEL,
+];
+const STREAMS: [&str; 5] = [
+    SUBSCRIBE_WORKTREE_SETUP,
     SUBSCRIBE_SHELL,
     SUBSCRIBE_THREAD,
     SUBSCRIBE_COMMAND_OUTPUT,
@@ -47,14 +57,15 @@ pub fn is_client_method(tag: &str) -> bool {
     UNARY.contains(&tag) || STREAMS.contains(&tag)
 }
 
+fn id(payload: &Value, key: &str) -> Option<String> {
+    let id = payload.get(key)?.as_str()?;
+    (!id.is_empty() && is_untrimmed(id)).then(|| id.to_owned())
+}
+
 fn command_output_target(payload: &Value) -> Option<CommandOutputTarget> {
-    let id = |key: &str| {
-        let id = payload.get(key)?.as_str()?;
-        (!id.is_empty() && is_untrimmed(id)).then(|| id.to_owned())
-    };
     Some(CommandOutputTarget {
-        thread_id: id("threadId")?,
-        item_id: id("itemId")?,
+        thread_id: id(payload, "threadId")?,
+        item_id: id(payload, "itemId")?,
     })
 }
 
@@ -62,6 +73,8 @@ fn command_output_target(payload: &Value) -> Option<CommandOutputTarget> {
 fn is_valid_input(tag: &str, payload: &Value) -> bool {
     match tag {
         DISPATCH_COMMAND => is_client_command(payload),
+        LAUNCH_THREAD => is_client_launch(payload),
+        WORKTREE_SETUP_CANCEL | SUBSCRIBE_WORKTREE_SETUP => id(payload, "threadId").is_some(),
         FORCE_STOP_THREAD => read_force_stop(payload).is_some(),
         STOP_WORKFLOW => read_stop_workflow(payload).is_some(),
         SUBSCRIBE_SHELL => ShellSubscription::read(payload).is_some(),
@@ -81,7 +94,12 @@ pub fn is_here(tag: &str, payload: &Value) -> bool {
 fn authorize(scopes: &[String], tag: &str, payload: &Value) -> Result<(), Failure> {
     let scope = required_scope(tag).ok_or_else(|| invalid(tag))?;
     require_scope(scopes, scope)?;
-    if tag == DISPATCH_COMMAND && sends_provider_sign_out_prompt(payload) {
+    let signs_out = match tag {
+        DISPATCH_COMMAND => sends_provider_sign_out_prompt(payload),
+        LAUNCH_THREAD => launches_with_sign_out_prompt(payload),
+        _ => false,
+    };
+    if signs_out {
         require_scope(scopes, "providers:manage")?;
     }
     Ok(())
@@ -95,15 +113,28 @@ fn running() -> Result<Arc<RunningThreads>, Failure> {
     run::running().map_err(|error| Failure::Die(json!(error)))
 }
 
+fn refused(error: ClientCommandError) -> Failure {
+    match error {
+        ClientCommandError::Refused(error) => Failure::Fail(error),
+        ClientCommandError::Defect(message) => Failure::Die(json!(message)),
+    }
+}
+
 async fn answer(threads: &RunningThreads, tag: &str, payload: Value) -> Result<Value, Failure> {
     let runtime = &threads.runtime;
     match tag {
         DISPATCH_COMMAND => {
             let dispatched = runtime.dispatch_client_command(payload).await;
-            dispatched.map_err(|error| match error {
-                ClientCommandError::Refused(error) => Failure::Fail(error),
-                ClientCommandError::Defect(message) => Failure::Die(json!(message)),
-            })
+            dispatched.map_err(refused)
+        }
+        LAUNCH_THREAD => {
+            let launched = launch_for_client(&threads.launches.launches, payload).await;
+            launched.map_err(refused)
+        }
+        WORKTREE_SETUP_CANCEL => {
+            let thread_id = id(&payload, "threadId").ok_or_else(|| invalid(tag))?;
+            let cancelled = threads.launches.setups.cancel(&thread_id).await;
+            Ok(json!({ "cancelled": cancelled }))
         }
         FORCE_STOP_THREAD => {
             let input = read_force_stop(&payload).ok_or_else(|| invalid(tag))?;
@@ -156,6 +187,7 @@ fn follow(threads: &RunningThreads, tag: &str, payload: &Value) -> Option<ChunkS
             let items = runtime.subscribe_shell(ShellSubscription::read(payload)?, projects);
             Some(items.map(|items| items.map_err(Failure::Fail)).boxed())
         }
+        SUBSCRIBE_WORKTREE_SETUP => Some(threads.launches.follow_setup(&id(payload, "threadId")?)),
         SUBSCRIBE_THREAD => {
             let items = runtime.subscribe_thread(ThreadSubscription::read(payload)?);
             Some(items.map(|items| items.map_err(Failure::Fail)).boxed())

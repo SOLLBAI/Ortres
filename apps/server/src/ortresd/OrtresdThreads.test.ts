@@ -4,8 +4,11 @@ import {
   CommandId,
   type OrchestrationV2ServerCommand,
   ProjectId,
+  ProviderInstanceId,
   ProviderSessionId,
+  RunId,
   ThreadId,
+  type WorktreeSetupStreamEvent,
 } from "@ortres/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
@@ -16,17 +19,25 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
+import {
+  DispatchModeLimit,
+  type DispatchModeRefusal,
+} from "../orchestration-v2/DispatchModeLimit.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderRuntimeRecoveryService from "../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
 import * as OrtresdThreads from "./OrtresdThreads.ts";
@@ -38,6 +49,7 @@ const threadId = ThreadId.make("thread-1");
 interface Call {
   readonly method: string;
   readonly input: unknown;
+  readonly limit?: unknown;
 }
 
 /** This server's services over a fake ortresd that shares its database. */
@@ -47,6 +59,7 @@ const setup = Effect.fn("setup")(function* (
   const calls: Array<Call> = [];
   const order: Array<string> = [];
   const commits = yield* Queue.unbounded<number>();
+  const setups = yield* Queue.unbounded<WorktreeSetupStreamEvent>();
   const base = yield* Layer.build(
     RuntimeLayer.layerEventInfrastructure.pipe(
       Layer.provideMerge(
@@ -77,6 +90,7 @@ const setup = Effect.fn("setup")(function* (
           order.push("stop");
           return null;
         }),
+      "internal.orchestration.worktreeSetup": () => Stream.fromQueue(setups),
       "internal.orchestration.committed": () => Stream.fromQueue(commits),
       "internal.orchestration.call": (call) => {
         calls.push(call);
@@ -93,11 +107,16 @@ const setup = Effect.fn("setup")(function* (
       OrtresdThreads.layerOrchestrator,
       OrtresdThreads.layerProviderSessionManager,
       OrtresdThreads.layerProviderRuntimeRecovery,
+      OrtresdThreads.layerThreadLaunch,
+      OrtresdThreads.layerWorktreeSetupTracker,
     ).pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeedContext(base),
           Layer.mock(Orchestrator.OrchestratorV2)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadProjection: (id) => Effect.succeed({ thread: { id } } as never),
+          }),
           Layer.mock(EventSink.EventSinkV2)({
             publishStored: (events) =>
               Queue.offer(
@@ -115,7 +134,7 @@ const setup = Effect.fn("setup")(function* (
       ),
     ),
   );
-  return { calls, commits, order, services, sql, published: sink };
+  return { calls, commits, order, services, setups, sql, published: sink };
 });
 
 /** Commits as ortresd does: in the database only. */
@@ -230,5 +249,165 @@ it.live("never writes or runs an agent in this server", () =>
     // It ends at once, though ortresd never began.
     yield* sessions.shutdown;
     assert.deepStrictEqual(fake.order, []);
+  }).pipe(Effect.scoped),
+);
+
+const launchInput = {
+  commandId: CommandId.make("launch-1"),
+  threadId,
+  projectId,
+  title: "New thread",
+  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  workspaceStrategy: { type: "root" },
+  createdBy: "user",
+  creationSource: "web",
+} satisfies ThreadLaunchService.ThreadLaunchInput;
+
+it.live("launches in ortresd once it began, and reads the thread here after its commit", () =>
+  Effect.gen(function* () {
+    const fake = yield* setup((_call, sql) =>
+      deleteProject(sql, 1).pipe(
+        Effect.orDie,
+        Effect.map((publishThrough) => ({ threadId, resumed: false, sequence: 7, publishThrough })),
+      ),
+    );
+    const launches = Context.get(fake.services, ThreadLaunchService.ThreadLaunchService);
+    const recovery = Context.get(
+      fake.services,
+      ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService,
+    );
+    const launching = yield* launches.launch(launchInput).pipe(Effect.forkScoped);
+    yield* recovery.recover;
+    const launched = yield* Fiber.join(launching);
+    assert.deepStrictEqual(launched, {
+      threadId,
+      resumed: false,
+      sequence: 7,
+      projection: { thread: { id: threadId } } as never,
+    });
+    assert.strictEqual((yield* Queue.take(fake.published)).length, 1);
+    assert.deepStrictEqual(
+      fake.order.filter((step) => step !== "instances"),
+      ["begin", "launch"],
+    );
+    assert.deepStrictEqual(fake.calls[0]?.input, launchInput);
+  }).pipe(Effect.scoped),
+);
+
+it.live("tells a refused launch from one that nobody knows the end of", () =>
+  Effect.gen(function* () {
+    const cause = {
+      _tag: "OrchestratorSubagentThreadReadOnlyError",
+      commandId: "launch-1",
+      threadId,
+    };
+    const refusals: Array<Effect.Effect<never, Schema.Json>> = [
+      Effect.fail({
+        _tag: "ThreadLaunchError",
+        operation: "dispatch-message",
+        commandId: "launch-1",
+        projectId,
+        threadId,
+        cause,
+      }),
+      Effect.fail({
+        _tag: "ThreadLaunchError",
+        operation: "resolve-project",
+        commandId: "launch-1",
+        projectId,
+        cause: { name: "Error", message: "Project not found." },
+      }),
+      Effect.die("broken"),
+    ];
+    const fake = yield* setup(() => refusals.shift()!);
+    yield* Context.get(fake.services, ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService)
+      .recover;
+    const launches = Context.get(fake.services, ThreadLaunchService.ThreadLaunchService);
+    const refused = Effect.gen(function* () {
+      const error = yield* Effect.flip(launches.launch(launchInput));
+      assert.instanceOf(error, ThreadLaunchService.ThreadLaunchError);
+      return error as ThreadLaunchService.ThreadLaunchError;
+    });
+    const readOnly = yield* refused;
+    assert.strictEqual(readOnly.operation, "dispatch-message");
+    // By its class the message intake knows that the message was not stored.
+    assert.instanceOf(readOnly.cause, Orchestrator.OrchestratorSubagentThreadReadOnlyError);
+    const missing = yield* refused;
+    assert.strictEqual(missing.operation, "resolve-project");
+    assert.strictEqual((missing.cause as Error).message, "Project not found.");
+    assert.strictEqual((yield* refused).operation, "update-thread");
+  }).pipe(Effect.scoped),
+);
+
+it.live("gives ortresd the caller's mode limit, and learns which thread was above it", () =>
+  Effect.gen(function* () {
+    const refusal: DispatchModeRefusal = {
+      threadId,
+      mode: "runtime",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    };
+    const fake = yield* setup(({ limit }) =>
+      Effect.fail({
+        _tag: "OrchestratorThreadAboveModeLimitError",
+        commandId: "command-1",
+        ...refusal,
+        ...(limit === undefined ? {} : { dispatchModeRefusal: { ...refusal } }),
+      }),
+    );
+    yield* Context.get(fake.services, ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService)
+      .recover;
+    const retry = Context.get(
+      fake.services,
+      ThreadLaunchService.ThreadLaunchService,
+    ).retryPreparation({
+      commandId: CommandId.make("command-1"),
+      threadId,
+      runId: RunId.make("run-1"),
+    });
+    const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
+    const limited = yield* Effect.flip(
+      Effect.provideService(retry, DispatchModeLimit, {
+        runtimeMode: "auto",
+        interactionMode: "plan",
+        refused,
+      }),
+    );
+    assert.instanceOf(limited, Orchestrator.OrchestratorThreadAboveModeLimitError);
+    assert.deepStrictEqual(yield* Ref.get(refused), refusal);
+    assert.deepStrictEqual(fake.calls[0]?.limit, { runtimeMode: "auto", interactionMode: "plan" });
+    yield* Effect.flip(retry);
+    assert.notProperty(fake.calls[1], "limit");
+  }).pipe(Effect.scoped),
+);
+
+it.live("follows and cancels the worktree setups of ortresd", () =>
+  Effect.gen(function* () {
+    const fake = yield* setup(() => Effect.succeed(true));
+    yield* Context.get(fake.services, ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService)
+      .recover;
+    const tracker = Context.get(fake.services, WorktreeSetupTracker.WorktreeSetupTracker);
+    const running = {
+      threadId,
+      phase: "running",
+      startedAt: at,
+      endedAt: null,
+      branch: null,
+      baseRef: "main",
+      worktreePath: null,
+      setupScript: null,
+      stages: [],
+      error: null,
+      sequence: 0,
+    } satisfies WorktreeSetupStreamEvent;
+    yield* Queue.offerAll(fake.setups, [running, null]);
+    const seen = yield* tracker.stream(threadId).pipe(Stream.take(2), Stream.runCollect);
+    assert.deepStrictEqual(seen, [running, null]);
+    assert.isTrue(yield* tracker.cancel(threadId));
+    assert.deepInclude(fake.calls[0], { method: "cancelSetup", input: { threadId } });
+    // A setup that this server began would be one that no client sees.
+    assert.isTrue(Exit.hasDies(yield* Effect.exit(tracker.markUncancellable(threadId))));
   }).pipe(Effect.scoped),
 );

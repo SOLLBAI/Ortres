@@ -4,8 +4,11 @@ import {
   OrchestrationV2CommandOutputFrame,
   OrchestrationV2PromptSuggestion,
   ProviderInstanceId,
+  ProviderInteractionMode,
+  RuntimeMode,
   ThreadId,
   TurnItemId,
+  WorktreeSetupStreamEvent,
 } from "@ortres/contracts";
 import * as Schema from "effect/Schema";
 import { Rpc, RpcGroup } from "effect/rpc";
@@ -42,7 +45,14 @@ export class OrtresdThreadsRpcs extends RpcGroup.make(
   Rpc.make("internal.orchestration.stop", { success: Schema.Null }),
   // What this server asks of the threads ortresd runs. OrtresdThreads.ts knows each method's types.
   Rpc.make("internal.orchestration.call", {
-    payload: { method: Schema.String, input: Schema.Unknown },
+    payload: {
+      method: Schema.String,
+      input: Schema.Unknown,
+      // The caller's DispatchModeLimit (node_limit.rs).
+      limit: Schema.optionalKey(
+        Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
+      ),
+    },
     success: Schema.Unknown,
     error: Schema.Json,
   }),
@@ -57,6 +67,12 @@ export class OrtresdThreadsRpcs extends RpcGroup.make(
   Rpc.make("internal.orchestration.promptSuggestion", {
     payload: { threadId: ThreadId },
     success: OrchestrationV2PromptSuggestion,
+    stream: true,
+  }),
+  // The setup card of a thread's worktree, then each change of it.
+  Rpc.make("internal.orchestration.worktreeSetup", {
+    payload: { threadId: ThreadId },
+    success: WorktreeSetupStreamEvent,
     stream: true,
   }),
   Rpc.make("internal.orchestration.acceptUrlAuthentication", {

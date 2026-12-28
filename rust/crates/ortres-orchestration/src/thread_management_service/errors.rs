@@ -87,6 +87,52 @@ impl ThreadManagementError {
         }
     }
 
+    /// As the schema of its class encodes it.
+    pub fn to_value(&self) -> Value {
+        let mut fields = match self {
+            Self::ThreadNotFound {
+                project_id,
+                thread_id,
+            }
+            | Self::ProjectionLoad {
+                project_id,
+                thread_id,
+                ..
+            } => json!({ "projectId": project_id, "threadId": thread_id }),
+            Self::RunNotFound { thread_id, run_id }
+            | Self::ThreadNotInterruptible { thread_id, run_id } => {
+                json!({ "threadId": thread_id, "runId": run_id })
+            }
+            Self::ThreadArchived { thread_id } | Self::WorktreeRestore { thread_id, .. } => {
+                json!({ "threadId": thread_id })
+            }
+            Self::NoSteerableRun { thread_id, mode } => json!({
+                "threadId": thread_id,
+                "mode": match mode {
+                    ThreadManagementSendMode::Restart => "restart",
+                    _ => "steer",
+                },
+            }),
+            Self::RunOutputRejected {
+                thread_id, problem, ..
+            } => json!({ "threadId": thread_id, "problem": problem }),
+            Self::ProjectThreadsList { project_id, .. } => match project_id {
+                Some(project_id) => json!({ "projectId": project_id }),
+                None => json!({}),
+            },
+            Self::DurableRunProjection {
+                thread_id,
+                message_id,
+            } => json!({ "threadId": thread_id, "messageId": message_id }),
+            Self::ProviderInstanceDisabled {
+                project_id,
+                instance_id,
+            } => json!({ "projectId": project_id, "instanceId": instance_id }),
+        };
+        fields["_tag"] = json!(self.tag());
+        encoded(fields, self.cause())
+    }
+
     pub fn cause(&self) -> Option<&WriteCause> {
         match self {
             Self::RunOutputRejected { cause, .. } => cause.as_ref(),
@@ -189,6 +235,16 @@ impl ThreadManagementFailure {
             Self::Management(error) => error.tag(),
             Self::Orchestrator(error) => error.tag(),
             Self::Defect(_) => "",
+        }
+    }
+
+    /// As `ThreadManagementFailure` encodes it. `None` for a defect.
+    pub fn to_value(&self) -> Option<Value> {
+        match self {
+            _ if self.is_defect() => None,
+            Self::Management(error) => Some(error.to_value()),
+            Self::Orchestrator(error) => Some(error.to_value()),
+            Self::Defect(_) => None,
         }
     }
 
@@ -452,9 +508,15 @@ pub(crate) fn encoded(mut fields: Value, cause: Option<&WriteCause>) -> Value {
 }
 
 /// `Schema.Defect` of an error: its name, message and cause.
-fn defect(error: &(dyn Error + 'static)) -> Value {
+pub(crate) fn defect(error: &(dyn Error + 'static)) -> Value {
     let name = if let Some(error) = error.downcast_ref::<OrchestratorError>() {
         error.tag()
+    } else if let Some(error) = error.downcast_ref::<ThreadManagementError>() {
+        error.tag()
+    } else if let Some(failure) = error.downcast_ref::<ThreadManagementFailure>()
+        && !failure.is_defect()
+    {
+        failure.tag()
     } else if let Some(error) = error.downcast_ref::<ProviderSessionManagerV2Error>() {
         error.tag()
     } else if let Some(error) = error.downcast_ref::<ProviderAdapterV2Error>() {

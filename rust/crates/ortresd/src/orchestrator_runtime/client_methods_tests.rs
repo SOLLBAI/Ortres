@@ -7,11 +7,27 @@ use pretty_assertions::assert_eq;
 use super::*;
 use crate::methods::{is_local, may_hand_back};
 
+fn launch(text: &str) -> Value {
+    json!({
+        "commandId": "c",
+        "projectId": "p",
+        "title": "New thread",
+        "modelSelection": { "instanceId": "codex", "model": "gpt-5.4" },
+        "runtimeMode": "full-access",
+        "interactionMode": "default",
+        "workspaceStrategy": { "type": "root" },
+        "initialMessage": { "text": text, "attachments": [] },
+    })
+}
+
 /// A payload of each method that ortresd could answer.
 fn payloads() -> Vec<(&'static str, Value)> {
     let archive = json!({ "type": "thread.archive", "commandId": "c", "threadId": "t" });
     vec![
         (DISPATCH_COMMAND, archive),
+        (LAUNCH_THREAD, launch("Hi")),
+        (WORKTREE_SETUP_CANCEL, json!({ "threadId": "t" })),
+        (SUBSCRIBE_WORKTREE_SETUP, json!({ "threadId": "t" })),
         (FORCE_STOP_THREAD, json!({ "threadId": "t" })),
         (STOP_WORKFLOW, json!({ "threadId": "t", "subagentId": "s" })),
         (SUBSCRIBE_SHELL, json!({ "afterSequence": 1 })),
@@ -48,17 +64,6 @@ fn node_answers_every_method_while_it_runs_the_threads() {
 }
 
 #[test]
-fn node_keeps_the_launch_and_its_setup() {
-    for tag in [
-        "orchestration.launchThread",
-        "orchestration.subscribeWorktreeSetup",
-        "worktreeSetup.cancel",
-    ] {
-        assert!(!is_client_method(tag), "{tag}");
-    }
-}
-
-#[test]
 fn nothing_goes_back_to_node_once_it_began() {
     for (tag, _) in payloads() {
         assert!(!may_hand_back(tag), "{tag}");
@@ -69,7 +74,7 @@ fn nothing_goes_back_to_node_once_it_began() {
 fn each_method_wants_the_scope_node_wants() {
     for (tag, payload) in payloads() {
         let scope = match tag {
-            DISPATCH_COMMAND | FORCE_STOP_THREAD | STOP_WORKFLOW => "orchestration:operate",
+            _ if UNARY.contains(&tag) => "orchestration:operate",
             _ => "orchestration:read",
         };
         assert_eq!(authorize(&[], tag, &payload), Err(missing(scope)), "{tag}");
@@ -89,14 +94,19 @@ fn a_sign_out_prompt_also_wants_the_providers_scope() {
         "createdBy": "user", "creationSource": "web", "text": "/logout", "attachments": [],
         "dispatchMode": { "type": "start_immediately" },
     });
-    assert!(is_valid_input(DISPATCH_COMMAND, &prompt));
     let operate = granted(&["orchestration:operate"]);
-    assert_eq!(
-        authorize(&operate, DISPATCH_COMMAND, &prompt),
-        Err(missing("providers:manage"))
-    );
     let both = granted(&["orchestration:operate", "providers:manage"]);
-    assert_eq!(authorize(&both, DISPATCH_COMMAND, &prompt), Ok(()));
+    for (tag, prompt) in [
+        (DISPATCH_COMMAND, prompt),
+        (LAUNCH_THREAD, launch("/logout")),
+    ] {
+        assert!(is_valid_input(tag, &prompt));
+        assert_eq!(
+            authorize(&operate, tag, &prompt),
+            Err(missing("providers:manage"))
+        );
+        assert_eq!(authorize(&both, tag, &prompt), Ok(()));
+    }
 }
 
 #[tokio::test]

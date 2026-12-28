@@ -637,8 +637,8 @@ impl Harness {
         Self::with(Options::default()).await
     }
 
-    pub async fn with(options: Options) -> Self {
-        let mut settings = options.settings;
+    pub async fn with(mut options: Options) -> Self {
+        let mut settings = options.settings.take();
         // A provider that the settings do not name is off.
         let codex = json!({ "codex": { "driver": "codex", "enabled": true } });
         let settings_map = settings.as_object_mut().unwrap();
@@ -650,6 +650,15 @@ impl Harness {
         })
         .await;
         world.project(OTHER_PROJECT).await;
+        Self::over(world, options)
+    }
+
+    /// The service of the next process, on the database that this one leaves.
+    pub fn restarted(self, options: Options) -> Self {
+        Self::over(self.world, options)
+    }
+
+    fn over(world: World, options: Options) -> Self {
         let threads = Arc::new(over_world(&world, options.output_schemas));
         let calls = Arc::new(Calls::default());
         let clones = Arc::new(FakeClones::default());
