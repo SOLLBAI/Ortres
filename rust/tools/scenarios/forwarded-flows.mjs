@@ -7,7 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { launchThread } from "./flows.mjs";
-import { unwrapExit } from "./harness.mjs";
+import { makeGitRepository, unwrapExit } from "./harness.mjs";
 import { ANSWERS, expect, expectEqual, QUESTION, threadFlow } from "./thread-flows.mjs";
 
 const PNG = Buffer.from(
@@ -418,6 +418,39 @@ const forwardedFlow = threadFlow("thread-forwarded", async (flow, record) => {
   const profiled = await flow.openThread("profiled");
   await profiled.over("profiled-first");
   record("a launch with a profile", launched.projection.thread.agentProfileId === profile.id);
+
+  await ask("a new folder with a message", "thread.metadata.update", {
+    threadId: profiled.id,
+    worktreePath: flow.workspace,
+    continuation: { messageId: flow.id("continued"), text: "Go on there" },
+  });
+  await profiled.over("continued");
+
+  const library = `${flow.workspace}-lib`;
+  makeGitRepository(library);
+  await flow.mutate("project.update", { trackedFolders: [{ path: library, name: "lib" }] });
+  await launchThread(flow.client, {
+    commandId: flow.id("launch-repositories"),
+    threadId: flow.id("repositories"),
+    projectId: flow.projectId,
+    title: "repositories",
+    modelSelection: ANSWERS,
+    workspaceStrategy: {
+      type: "worktree",
+      baseRef: "main",
+      branch: "both",
+      repositories: [{ path: library }],
+    },
+    initialMessage: { messageId: flow.id("repositories-first"), text: "Hello", attachments: [] },
+  });
+  const repositories = await flow.openThread("repositories");
+  await repositories.over("repositories-first");
+  await flow.quiet();
+  const { thread: withLibrary } = await repositories.projection();
+  record("a worktree with its library", [
+    NodeFS.existsSync(NodePath.join(withLibrary.worktreePath, ".git")),
+    withLibrary.worktreePath !== flow.workspace,
+  ]);
 });
 
 export const forwardedFlows = [attachmentsFlow, forwardedFlow];

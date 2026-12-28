@@ -324,9 +324,12 @@ export class NoTakeover extends Error {
 export async function startBackend(options) {
   const { backend, repoRoot, ortresdPath } = options;
   const timeoutMs = options.startupTimeoutMs ?? 60_000;
+  // Git answers with the long name of a Windows folder, which is the one to mask.
   const tmp =
     options.tmp ??
-    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), `ortres-scenarios-${backend}-`));
+    NodeFS.realpathSync.native(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), `ortres-scenarios-${backend}-`)),
+    );
   const home = NodePath.join(tmp, "home");
   const prepared = options.prepare?.(tmp);
   if (prepared?.settings !== undefined || !NodeFS.existsSync(NodePath.join(home, "userdata"))) {
@@ -472,6 +475,9 @@ export async function startBackend(options) {
 }
 
 /** Puts names in the place of paths that differ from run to run. */
+/** The worktrees of several folders share one that is named after the server's home and its path. */
+const TASK_FOLDER = /(worktrees[\\/]+)ortres-scenarios-[^\\/]+([\\/]+[^\\/]+)-[0-9a-f]{16}/g;
+
 export function createPathMask(replacements) {
   const replacementsSorted = [...replacements]
     .filter(([, value]) => typeof value === "string" && value.length > 0)
@@ -486,7 +492,7 @@ export function createPathMask(replacements) {
     for (const [from, to] of replacementsSorted) {
       if (from.length > 0) text = text.split(from).join(to);
     }
-    return text;
+    return text.replace(TASK_FOLDER, "$1<TASK>$2");
   };
 }
 

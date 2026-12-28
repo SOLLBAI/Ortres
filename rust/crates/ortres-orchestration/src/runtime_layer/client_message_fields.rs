@@ -11,6 +11,8 @@ use serde_json::{Map, Value};
 
 use super::client_commands::{Holds, is_name, is_record, is_sequence, is_struct};
 
+type Fields = [(&'static str, Holds)];
+
 const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 const MAX_ATTACHMENTS: usize = 100;
 const MAX_RECORDS: usize = 200;
@@ -64,7 +66,7 @@ fn is_attachment(value: &Value) -> bool {
         Some("file") => (name::<100>, 1..=MAX_FILE_BYTES),
         _ => return false,
     };
-    let required: &[(&str, Holds)] = &[
+    let required: &Fields = &[
         ("type", Value::is_string),
         ("id", slug),
         ("name", name::<255>),
@@ -97,26 +99,26 @@ pub(super) fn are_answer_attachments(value: &Value) -> bool {
     })
 }
 
-const BASE: &[(&str, Holds)] = &[
+const BASE: &Fields = &[
     ("version", |value| value.as_u64() == Some(1)),
     ("contextId", slug),
     ("label", text::<200>),
     ("kind", Value::is_string),
 ];
-const FILE: &[(&str, Holds)] = &[
+const FILE: &Fields = &[
     ("attachmentId", slug),
     ("name", name::<255>),
     ("mimeType", name::<100>),
     ("sizeBytes", is_sequence),
 ];
-const TERMINAL: &[(&str, Holds)] = &[
+const TERMINAL: &Fields = &[
     ("terminalId", name::<255>),
     ("terminalLabel", name::<255>),
     ("lineStart", is_sequence),
     ("lineEnd", is_sequence),
     ("text", text::<64_000>),
 ];
-const ELEMENT: &[(&str, Holds)] = &[
+const ELEMENT: &Fields = &[
     ("pageUrl", text::<2_048>),
     ("pageTitle", text_or_null::<2_048>),
     ("tagName", name::<255>),
@@ -128,13 +130,13 @@ const ELEMENT: &[(&str, Holds)] = &[
     }),
     ("styles", text::<8_000>),
 ];
-const ELEMENT_SOURCE: &[(&str, Holds)] = &[
+const ELEMENT_SOURCE: &Fields = &[
     ("functionName", text_or_null::<2_048>),
     ("fileName", text_or_null::<2_048>),
     ("lineNumber", is_sequence_or_null),
     ("columnNumber", is_sequence_or_null),
 ];
-const ANNOTATION: &[(&str, Holds)] = &[
+const ANNOTATION: &Fields = &[
     ("annotationId", text::<2_048>),
     ("pageUrl", text::<2_048>),
     ("pageTitle", text_or_null::<2_048>),
@@ -142,7 +144,7 @@ const ANNOTATION: &[(&str, Holds)] = &[
     ("targetSummary", text::<2_048>),
     ("styleChanges", |value| list_of::<200>(value, text::<2_048>)),
 ];
-const ANNOTATION_OPTIONS: &[(&str, Holds)] = &[
+const ANNOTATION_OPTIONS: &Fields = &[
     ("elements", |value| {
         list_of::<50>(value, |element| is_struct(element, ELEMENT))
     }),
@@ -154,14 +156,14 @@ const ANNOTATION_OPTIONS: &[(&str, Holds)] = &[
     }),
     ("screenshotContextId", slug),
 ];
-const STYLE_CHANGE: &[(&str, Holds)] = &[
+const STYLE_CHANGE: &Fields = &[
     ("targetId", text::<2_048>),
     ("selector", text_or_null::<2_048>),
     ("property", text::<2_048>),
     ("previousValue", text::<8_000>),
     ("value", text::<8_000>),
 ];
-const REVIEW_COMMENT: &[(&str, Holds)] = &[
+const REVIEW_COMMENT: &Fields = &[
     ("sectionId", name::<255>),
     ("sectionTitle", text::<2_048>),
     ("filePath", name::<2_048>),
@@ -171,11 +173,11 @@ const REVIEW_COMMENT: &[(&str, Holds)] = &[
     ("text", text::<16_000>),
     ("diff", text::<32_000>),
 ];
-const REVIEW_COMMENT_OPTIONS: &[(&str, Holds)] = &[
+const REVIEW_COMMENT_OPTIONS: &Fields = &[
     ("fenceLanguage", text::<64>),
     ("pullRequest", |value| is_struct(value, PULL_REQUEST)),
 ];
-const PULL_REQUEST: &[(&str, Holds)] = &[
+const PULL_REQUEST: &Fields = &[
     ("number", is_positive),
     ("title", text::<2_048>),
     ("url", text::<2_048>),
@@ -186,13 +188,13 @@ const PULL_REQUEST: &[(&str, Holds)] = &[
     }),
     ("isDraft", Value::is_boolean),
 ];
-const THREAD: &[(&str, Holds)] = &[
+const THREAD: &Fields = &[
     ("environmentId", is_name),
     ("threadId", is_name),
     ("title", text::<200>),
 ];
-const RESPONSE: &[(&str, Holds)] = &[("citation", is_citation), ("itemId", is_name)];
-const RESPONSE_OPTIONS: &[(&str, Holds)] = &[("subagents", |value| {
+const RESPONSE: &Fields = &[("citation", is_citation), ("itemId", is_name)];
+const RESPONSE_OPTIONS: &Fields = &[("subagents", |value| {
     list_of::<20>(value, |subagent| {
         is_record(
             subagent,
@@ -201,7 +203,7 @@ const RESPONSE_OPTIONS: &[(&str, Holds)] = &[("subagents", |value| {
         )
     })
 })];
-const CITATION: &[(&str, Holds)] = &[
+const CITATION: &Fields = &[
     ("version", |value| value.as_u64() == Some(1)),
     ("environmentId", name::<MAX_CITATION_ID>),
     ("threadId", name::<MAX_CITATION_ID>),
@@ -224,7 +226,7 @@ fn is_citation(value: &Value) -> bool {
 /// `KnownComposerContextRecord`.
 fn is_context_record(value: &Value) -> bool {
     let is_ordered = |from: &str, to: &str| value[to].as_u64() >= value[from].as_u64();
-    let (required, optional): (&[(&str, Holds)], &[(&str, Holds)]) = match value["kind"].as_str() {
+    let (required, optional): (&Fields, &Fields) = match value["kind"].as_str() {
         Some("image" | "file") => (FILE, &[]),
         Some("terminal") if is_ordered("lineStart", "lineEnd") => (TERMINAL, &[]),
         Some("element") => (ELEMENT, &[]),
