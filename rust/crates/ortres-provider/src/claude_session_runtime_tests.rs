@@ -840,8 +840,8 @@ fn an_approval_round_trip_answers_the_cli_and_the_turn_completes() {
         types,
         [
             json!("node.updated"),
-            json!("runtime_request.updated"),
-            json!("turn_item.updated")
+            json!("turn_item.updated"),
+            json!("runtime_request.updated")
         ]
     );
     assert_eq!(events[0]["node"]["kind"], "approval_request");
@@ -850,10 +850,10 @@ fn an_approval_round_trip_answers_the_cli_and_the_turn_completes() {
         "node:provider:claudeAgent:native-item:toolu_1"
     );
     assert_eq!(
-        events[1]["runtimeRequest"]["responseCapability"],
+        events[2]["runtimeRequest"]["responseCapability"],
         json!({ "type": "live", "providerSessionId": "provider-session:1", "supportsFeedback": true })
     );
-    let item = &events[2]["turnItem"];
+    let item = &events[1]["turnItem"];
     assert_eq!(item["type"], "approval_request");
     assert_eq!(item["requestKind"], "command");
     assert_eq!(item["prompt"], "rm -rf build");
@@ -946,16 +946,16 @@ fn ask_user_question_waits_for_answers() {
             "node.updated tool_call",
             "turn_item.updated dynamic_tool",
             "node.updated user_input_request",
-            "runtime_request.updated user_input",
             "turn_item.updated user_input_request",
+            "runtime_request.updated user_input",
         ]
     );
     assert_eq!(
-        events[3]["runtimeRequest"]["responseCapability"],
+        events[4]["runtimeRequest"]["responseCapability"],
         json!({ "type": "live", "providerSessionId": "provider-session:1" })
     );
     assert_eq!(
-        events[4]["turnItem"]["questions"],
+        events[3]["turnItem"]["questions"],
         json!([{
             "id": "Which color?", "header": "Color", "question": "Which color?",
             "options": [{ "label": "Red", "description": "warm" }, { "label": "Blue", "description": "cool" }],
@@ -1468,8 +1468,8 @@ fn a_tool_request_shows_held_output_before_its_card() {
             "node.updated",
             "turn_item.updated",
             "node.updated",
-            "runtime_request.updated",
-            "turn_item.updated"
+            "turn_item.updated",
+            "runtime_request.updated"
         ]
     );
     assert_eq!(events[1]["turnItem"]["type"], "command_execution");
