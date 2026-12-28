@@ -15,8 +15,9 @@ import {
 } from "./harness.mjs";
 import { liveFlows } from "./live-flows.mjs";
 import { threadFlows } from "./thread-flows.mjs";
+import { workflowFlow } from "./workflow-flow.mjs";
 
-const flows = [...sharedFlows, codexFlow, ...liveFlows, ...threadFlows];
+const flows = [...sharedFlows, codexFlow, ...liveFlows, ...threadFlows, workflowFlow];
 const scriptDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const repoRoot = NodePath.resolve(scriptDir, "../../..");
 
