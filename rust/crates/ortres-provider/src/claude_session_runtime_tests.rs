@@ -2437,3 +2437,48 @@ fn usage_limit_waits_beyond_a_month_are_not_counted_down() {
         "Claude usage limit reached. This turn is paused until the 7-day Opus limit resets in 2m."
     );
 }
+
+// `ClaudeAdapterV2.test.ts` 1028 "dates cache expiry from the request start, not the response end"
+// and 1043 "counts missing, negative, or non-finite usage fields as zero"
+#[test]
+fn context_usage_dates_the_cache_and_skips_bad_counts() {
+    let requested_at = 1_787_961_600_000;
+    let usage = claude_provider_turn_token_usage(
+        &json!({
+            "input_tokens": 1,
+            "output_tokens": 1,
+            "cache_creation": { "ephemeral_1h_input_tokens": 0, "ephemeral_5m_input_tokens": 300 },
+        }),
+        None,
+        &iso(requested_at + 180_000),
+        "",
+        Some(requested_at),
+    );
+    assert_eq!(usage["promptCacheExpiresAt"], iso(requested_at + 300_000));
+
+    let updated_at = "2026-08-29T00:03:00.000Z";
+    let partial = claude_provider_turn_token_usage(
+        // JSON has no NaN; a null count is as unusable.
+        &json!({
+            "input_tokens": 1_200,
+            "cache_creation_input_tokens": null,
+            "cache_read_input_tokens": -5,
+        }),
+        Some(200_000),
+        updated_at,
+        "",
+        None,
+    );
+    assert_eq!(
+        partial,
+        json!({
+            "usedTokens": 1_200,
+            "maxTokens": 200_000,
+            "inputTokens": 1_200,
+            "cachedInputTokens": 0,
+            "outputTokens": 0,
+            "reasoningOutputTokens": 0,
+            "updatedAt": updated_at,
+        })
+    );
+}

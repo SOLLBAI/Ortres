@@ -1072,14 +1072,14 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         };
         let message_type = str_field(message, "type");
         let subtype = str_field(message, "subtype");
-        if message_type == Some("system") && subtype == Some("init") {
-            if let Some(session_id) = str_field(message, "session_id")
-                && !session_id.is_empty()
-                && session_id != query.native_thread_id
-            {
-                self.cleared_native_sessions
-                    .insert(query.native_thread_id.clone(), session_id.to_owned());
-            }
+        if message_type == Some("system")
+            && subtype == Some("init")
+            && let Some(session_id) = str_field(message, "session_id")
+            && !session_id.is_empty()
+            && session_id != query.native_thread_id
+        {
+            self.cleared_native_sessions
+                .insert(query.native_thread_id.clone(), session_id.to_owned());
         }
         if message_type == Some("system")
             && matches!(subtype, Some("init" | "status"))

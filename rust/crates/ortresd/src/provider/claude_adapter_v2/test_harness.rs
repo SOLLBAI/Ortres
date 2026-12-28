@@ -75,6 +75,10 @@ pub struct Seen {
     pub inits: Vec<String>,
     pub resolved: Vec<ResolveSettingsOptions>,
     pub fail_open: bool,
+    /// The session id allocated after the first one.
+    pub fresh_session: Option<&'static str>,
+    pub forks: Vec<ClaudeAgentSdkSessionForkInput>,
+    pub fork_without_head: bool,
     pub stderr: String,
 }
 
@@ -169,7 +173,8 @@ struct RecordingRunner {
 
 impl ClaudeQueryRunner for RecordingRunner {
     fn allocate_session_id(&self) -> String {
-        NATIVE_SESSION.to_owned()
+        let fresh = lock(&self.seen).fresh_session;
+        fresh.unwrap_or(NATIVE_SESSION).to_owned()
     }
 
     fn open(
@@ -194,9 +199,12 @@ impl ClaudeQueryRunner for RecordingRunner {
         input: ClaudeAgentSdkSessionForkInput,
     ) -> BoxFuture<'static, RunnerResult<ClaudeSessionForkResult>> {
         assert_eq!(input.session_id, NATIVE_SESSION);
+        let mut seen = lock(&self.seen);
+        seen.forks.push(input);
+        let head = (!seen.fork_without_head).then(|| "fork-head".to_owned());
         std::future::ready(Ok(ClaudeSessionForkResult {
             session_id: "native-fork".to_owned(),
-            head_message_id: Some("fork-head".to_owned()),
+            head_message_id: head,
         }))
         .boxed()
     }
@@ -214,6 +222,7 @@ pub struct Options {
     pub mcp_sessions: McpProviderSessions,
     /// How long a closed process takes to end.
     pub close_delay: Duration,
+    pub platform: &'static str,
 }
 
 impl Default for Options {
@@ -221,13 +230,19 @@ impl Default for Options {
         Self {
             settings: ClaudeDriverSettings::default(),
             environment: Vec::new(),
-            answer: Arc::new(|_| Reply::Success(json!({}))),
+            answer: Arc::new(|request| {
+                Reply::Success(match request["subtype"].as_str() {
+                    Some("mcp_set_servers") => json!({ "added": [], "removed": [], "errors": {} }),
+                    _ => json!({}),
+                })
+            }),
             resolve: Arc::new(|_| Ok(json!({}))),
             read_program: Arc::new(|| None),
             installation_gate: None,
             idle_compaction: None,
             mcp_sessions: server_mcp_provider_sessions::layer(),
             close_delay: Duration::ZERO,
+            platform: "linux",
         }
     }
 }
@@ -647,7 +662,7 @@ fn adapter_input(
         host_environment: environment.clone(),
         environment,
         home_directory,
-        platform: "linux".to_owned(),
+        platform: options.platform.to_owned(),
         attachments_dir,
         library_directory: None,
         query_runner: Arc::new(RecordingRunner {

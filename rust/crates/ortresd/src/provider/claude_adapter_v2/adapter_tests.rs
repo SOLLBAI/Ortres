@@ -1470,11 +1470,16 @@ fn rollback(thread: &Value, target: Value, turns: Value) -> Value {
     json!({ "providerThread": thread, "target": target, "providerThreadTurns": turns })
 }
 
-/// 9764 "rolls back the first run of a $kind" (3 cases; a fork keeps the session id here).
+/// 9764 "rolls back the first run of a $kind" (3 cases)
 #[tokio::test(start_paused = true)]
 async fn rolls_back_the_first_run_to_what_the_thread_started_from() {
-    for fork in [true, false] {
+    for (fork, head) in [(true, true), (true, false), (false, false)] {
         let mut harness = Harness::new().await;
+        {
+            let mut seen = lock(&harness.seen);
+            seen.fork_without_head = !head;
+            seen.fresh_session = Some("fresh-native-session");
+        }
         if fork {
             harness.thread = harness
                 .session
@@ -1484,10 +1489,12 @@ async fn rolls_back_the_first_run_to_what_the_thread_started_from() {
                 })))
                 .await
                 .unwrap();
-            assert_eq!(
-                harness.thread["nativeMetadata"],
-                json!({ "forkHeadMessageId": "fork-head" })
-            );
+            if head {
+                assert_eq!(
+                    harness.thread["nativeMetadata"],
+                    json!({ "forkHeadMessageId": "fork-head" })
+                );
+            }
         }
         let turn = with(
             harness.turn("first-run", 1, "This run will be rolled back."),
@@ -1523,7 +1530,7 @@ async fn rolls_back_the_first_run_to_what_the_thread_started_from() {
         harness.start(next).await.unwrap();
         assert_eq!(harness.processes(), 2);
         let options = harness.options();
-        if fork {
+        if head {
             assert_eq!(
                 rolled_back["nativeConversationHeadRef"]["nativeId"],
                 "fork-head"
@@ -1531,7 +1538,13 @@ async fn rolls_back_the_first_run_to_what_the_thread_started_from() {
             assert_eq!(options["resume"], "native-fork");
             assert_eq!(options["resumeSessionAt"], "fork-head");
         } else {
+            assert_eq!(
+                rolled_back["nativeThreadRef"]["nativeId"],
+                "fresh-native-session"
+            );
             assert_eq!(rolled_back["nativeConversationHeadRef"], Value::Null);
+            assert_eq!(options["sessionId"], "fresh-native-session");
+            assert_eq!(options.get("resume"), None);
             assert_eq!(options.get("resumeSessionAt"), None);
         }
     }
@@ -1578,6 +1591,121 @@ async fn rolls_back_to_the_main_threads_last_message() {
         rolled_back["nativeConversationHeadRef"]["nativeId"],
         "main-message"
     );
+}
+
+// 10075 "never records a subagent uuid for a turn with no main-thread assistant message"
+#[tokio::test(start_paused = true)]
+async fn a_subagents_message_is_never_the_turns_cursor() {
+    let harness = Harness::new().await;
+    harness
+        .start(harness.turn("silent", 1, "Background task completed."))
+        .await
+        .unwrap();
+    harness
+        .offer(with(
+            assistant_frame("subagent-only", "From the subagent."),
+            json!({ "parent_tool_use_id": "toolu_subagent" }),
+        ))
+        .await;
+    harness.finish("silent-result").await;
+    let silent = harness.events_of("provider_turn.updated").pop().unwrap()["providerTurn"].clone();
+    assert_ne!(silent["nativeTurnRef"]["nativeId"], "subagent-only");
+    let silent_id = silent["id"].clone();
+    let variant = |id: &str, ordinal: u64, more: Value| {
+        with(
+            with(silent.clone(), json!({ "id": id, "ordinal": ordinal })),
+            more,
+        )
+    };
+    let cursor = json!({ "nativeTurnRef": {
+        "driver": DRIVER, "nativeId": "earlier-cursor", "strength": "weak",
+    } });
+    let roll_back = |turns: Value, text: &str, target: &Value| {
+        let target = json!({
+            "type": "provider_turn",
+            "checkpointId": "checkpoint-silent",
+            "appRunOrdinal": 1,
+            "providerTurn": target,
+            "message": { "role": "user", "text": text, "attachments": [] },
+        });
+        harness
+            .session
+            .rollback_thread(decode(rollback(&harness.thread, target, turns)))
+    };
+    let prompt = "Background task completed.";
+    let latest = roll_back(json!([silent]), prompt, &silent)
+        .await
+        .unwrap()
+        .provider_thread;
+    assert_eq!(latest["nativeConversationHeadRef"], Value::Null);
+    let refused = roll_back(
+        json!([silent, variant("next", 2, json!({}))]),
+        prompt,
+        &silent,
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(
+        refused
+            .to_cause()
+            .to_string()
+            .contains("no SDK assistant message cursor")
+    );
+
+    let earlier = variant("earlier", 0, cursor.clone());
+    let across = json!([earlier, silent, variant("next", 2, json!({}))]);
+    assert!(roll_back(across.clone(), prompt, &silent).await.is_err());
+    let past = roll_back(across, "/compact", &silent)
+        .await
+        .unwrap()
+        .provider_thread;
+    assert_eq!(
+        past["nativeConversationHeadRef"]["nativeId"],
+        "earlier-cursor"
+    );
+    // Forks omit rolled-back turns, which Claude's transcript still holds past the pinned head.
+    let fork = |turns: Value| {
+        harness.session.fork_thread(decode(json!({
+            "sourceProviderThread": past,
+            "sourceProviderTurns": turns,
+            "providerTurnId": silent_id,
+            "targetThreadId": "thread-fork",
+        })))
+    };
+    fork(json!([earlier, silent])).await.unwrap();
+    // A running later turn writes past the head, so the head cannot bound a fork.
+    let running = variant(
+        "next",
+        2,
+        json!({ "status": "running", "completedAt": null }),
+    );
+    assert!(fork(json!([earlier, silent, running])).await.is_err());
+    {
+        let seen = lock(&harness.seen);
+        assert_eq!(seen.forks.len(), 1);
+        assert_eq!(seen.forks[0].options["upToMessageId"], "earlier-cursor");
+    }
+    let third = with(silent.clone(), json!({ "ordinal": 3 }));
+    let interrupted = json!([
+        variant("earlier", 1, cursor),
+        variant("interrupted", 2, json!({ "status": "interrupted" })),
+        third,
+        variant("next", 4, json!({})),
+    ]);
+    assert!(roll_back(interrupted, "/compact", &third).await.is_err());
+
+    let next = with(
+        harness.turn("after-silent", 2, "Continue."),
+        json!({ "providerThread": latest }),
+    );
+    harness.start(next).await.unwrap();
+    assert_eq!(harness.processes(), 2);
+    harness
+        .offer(assistant_frame("continuing", "Continuing."))
+        .await;
+    assert_eq!(harness.finish("after-silent-result").await, "completed");
+    assert_eq!(harness.options().get("resumeSessionAt"), None);
 }
 
 // 9933 "an interrupted turn after a rollback stops resuming at the rolled-back head"
@@ -2233,8 +2361,7 @@ async fn files_past_the_native_budget_stay_paths() {
     }
 }
 
-// 5691 "pins tool search on when the user's Claude settings choose auto", without its worktree
-// cases, which depend on the host
+// 5691 "pins tool search on when the user's Claude settings choose auto"
 #[tokio::test(start_paused = true)]
 async fn pins_tool_search_on_when_the_settings_choose_auto() {
     let setting = |value: &str| format!(r#"{{"env":{{"ENABLE_TOOL_SEARCH":"{value}"}}}}"#);
@@ -2253,6 +2380,7 @@ async fn pins_tool_search_on_when_the_settings_choose_auto() {
             let harness = Harness::with(Options {
                 settings,
                 environment,
+                platform: if cfg!(windows) { "win32" } else { "linux" },
                 ..Options::default()
             })
             .await;
@@ -2294,6 +2422,35 @@ async fn pins_tool_search_on_when_the_settings_choose_auto() {
         opened("{}".to_owned(), CWD.to_owned(), Some("auto"), String::new()).await,
         "true"
     );
+
+    // POSIX resolves local settings at the repository root; Windows uses cwd.
+    let repo = tempfile::tempdir().unwrap();
+    let worktree = tempfile::tempdir().unwrap();
+    let git_directory = repo.path().join(".git").join("worktrees").join("wt");
+    write(git_directory.join("commondir"), "../..\n".to_owned());
+    write(
+        worktree.path().join(".git"),
+        format!("gitdir: {}\n", git_directory.display()),
+    );
+    let nested = repo.path().join("packages").join("app");
+    std::fs::create_dir_all(&nested).unwrap();
+    let within = |user: String, cwd: &std::path::Path| opened(user, text(cwd), None, String::new());
+    let local = repo.path().join(".claude").join("settings.local.json");
+    let on_posix = |posix: Value, windows: Value| if cfg!(windows) { windows } else { posix };
+    write(local.clone(), setting("auto"));
+    assert_eq!(within("{}".to_owned(), repo.path()).await, "true");
+    assert_eq!(
+        within("{}".to_owned(), worktree.path()).await,
+        on_posix(json!("true"), Value::Null)
+    );
+    write(local, setting("false"));
+    assert_eq!(within(setting("auto"), repo.path()).await, Value::Null);
+    for cwd in [worktree.path(), nested.as_path()] {
+        assert_eq!(
+            within(setting("auto"), cwd).await,
+            on_posix(Value::Null, json!("true"))
+        );
+    }
 }
 
 // 5177 "drops false bypass switches from --settings before they reach the SDK"
@@ -2495,4 +2652,27 @@ async fn fails_a_prompt_claude_completes_without_a_turn() {
     assert_eq!(terminal["threadDisposition"], "reusable");
     let message = terminal["failure"]["message"].as_str().unwrap();
     assert!(message.contains("never started a turn"), "{message}");
+}
+
+// 547 "sends a custom model named like a Claude Code alias to the API unchanged"
+#[tokio::test(start_paused = true)]
+async fn a_custom_model_keeps_its_name() {
+    let harness = Harness::with(Options {
+        settings: ClaudeDriverSettings {
+            custom_models: json!(["opus"]),
+            ..ClaudeDriverSettings::default()
+        },
+        ..Options::default()
+    })
+    .await;
+    let selection = json!({ "modelSelection": { "model": "opus", "options": [] } });
+    let turn = with(harness.turn("alias", 1, "Hi"), selection);
+    harness.start(turn).await.unwrap();
+    let options = harness.options();
+    assert_eq!(options["model"], "opus");
+    // Claude Code expands a bare alias to its own model unless this overrides it.
+    assert_eq!(
+        options["settings"]["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"],
+        "opus"
+    );
 }
