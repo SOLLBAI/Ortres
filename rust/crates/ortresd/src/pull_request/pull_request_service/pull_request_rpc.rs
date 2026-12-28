@@ -30,8 +30,7 @@ use crate::pull_request::pull_request_sync_key::{PullRequestRef, pull_request_sy
 
 /// Each method that answers once, with the scope its caller needs.
 ///
-/// `generateReviewGuide` and `reviewGuide` share runs kept in memory, and a guide is written by a
-/// provider's text generation, which ortresd does not run. Both can be mounted only once it does.
+/// `generateReviewGuide` and `reviewGuide` are mounted apart from the rest, in `live::guides`.
 pub const METHODS: [(&str, &str); 32] = [
     ("pullRequests.activity", "orchestration:read"),
     ("pullRequests.changeBreakdown", "orchestration:read"),

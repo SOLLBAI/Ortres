@@ -22,6 +22,7 @@ use crate::provider::provider_auth_rpc::read_instance;
 use crate::provider::provider_installation_rpc;
 use crate::provider_install;
 use crate::proxy::AppState;
+use crate::pull_request::pull_request_service::live::guides as review_guides;
 use crate::pull_request::pull_request_service::live::{self as pull_request_live, PullRequestLive};
 use crate::pull_request::pull_request_service::pull_request_rpc::STREAMS as PULL_REQUEST_STREAMS;
 use crate::scheduled_tasks::host::{Hosted, SCHEDULED_TASKS};
@@ -504,6 +505,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     {
                         payload.is_some_and(Value::is_object)
                     }
+                    Some(tag) if review_guides::handles(tag) => {
+                        payload.is_some_and(|payload| review_guides::is_valid_input(tag, payload))
+                    }
                     Some(tag) if is_project_clone_method(tag) => {
                         session.handles(tag)
                             && payload.is_some_and(|payload| {
@@ -796,6 +800,7 @@ pub fn may_hand_back(tag: &str) -> bool {
     if is_issue_method(tag)
         || is_repository_method(tag)
         || is_pull_request_method(tag)
+        || review_guides::handles(tag)
         || is_project_clone_method(tag)
         || is_device_service_method(tag)
         || crate::server_keybindings::handles(tag)
@@ -1328,6 +1333,7 @@ pub fn router(
     let router = with_repositories(router, &scopes, state.source_control_rpc.as_ref());
     let router = with_pull_request_lookup(router, &scopes, state.source_control.as_ref());
     let router = with_pull_requests(router, &scopes, state.pull_requests.as_ref());
+    let router = review_guides::client_routes(router, &scopes, &review_guides::REVIEW_GUIDES);
     let router = with_pull_request_thread(
         router,
         &scopes,
