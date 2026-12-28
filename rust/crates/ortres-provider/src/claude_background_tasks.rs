@@ -18,6 +18,12 @@ pub enum PendingBackgroundTaskKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingBackgroundTask {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_thread_id: Option<String>,
     pub task_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -55,6 +61,9 @@ fn js_trim(text: &str) -> &str {
 
 pub fn claude_scheduled_wakeup_task() -> PendingBackgroundTask {
     PendingBackgroundTask {
+        command: None,
+        item_id: None,
+        source_thread_id: None,
         task_id: "claude-scheduled-wakeup".to_string(),
         description: Some("Scheduled wakeup".to_string()),
         parent_task_id: None,
@@ -84,6 +93,9 @@ pub fn claude_pending_background_task(
         PendingBackgroundTaskKind::BackgroundTask
     };
     PendingBackgroundTask {
+        command: None,
+        item_id: None,
+        source_thread_id: None,
         task_id: task_id.to_string(),
         description: description
             .filter(|description| !js_trim(description).is_empty())
@@ -185,6 +197,169 @@ pub fn parse_claude_background_task_entry(
         object.get("parent_task_id"),
         tool_use_ids.get(task_id).map(String::as_str),
     ))
+}
+
+/// The length in characters of a `sleep` duration at the start of `text`: a number, an arithmetic
+/// expansion of literals, `${name:-5}` or `$name`.
+fn sleep_duration_len(text: &[char]) -> Option<usize> {
+    let word = |c: &char| c.is_ascii_alphanumeric() || *c == '_';
+    let number_len = |text: &[char]| -> Option<usize> {
+        text.first().filter(|c| c.is_ascii_digit())?;
+        Some(text.iter().take_while(|c| word(c) || **c == '.').count())
+    };
+    let words = |text: &[char]| text.iter().take_while(|c| word(c)).count();
+    if let Some(length) = number_len(text) {
+        return Some(length);
+    }
+    if text.first() != Some(&'$') {
+        return None;
+    }
+    if text.starts_with(&['$', '(', '(']) {
+        let inner = text[3..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit() || is_js_trim_space(**c) || "+*/%-".contains(**c))
+            .count();
+        return (inner > 0 && text[3 + inner..].starts_with(&[')', ')'])).then_some(inner + 5);
+    }
+    if text.get(1) == Some(&'{') {
+        let name = words(&text[2..]);
+        if name == 0 {
+            return None;
+        }
+        let mut end = 2 + name;
+        if text.get(end) != Some(&'}') {
+            if text.get(end) == Some(&':') {
+                end += 1;
+            }
+            if !matches!(text.get(end), Some('-' | '=')) {
+                return None;
+            }
+            end += 1;
+            end += number_len(&text[end..])?;
+        }
+        return (text.get(end) == Some(&'}')).then_some(end + 1);
+    }
+    let name = words(&text[1..]);
+    (name > 0).then_some(name + 1)
+}
+
+/// What follows the `sleep <duration>` a command starts with, past its separator.
+fn after_sleep(command: &[char]) -> Option<&[char]> {
+    let blank = |text: &[char]| text.iter().take_while(|c| matches!(c, ' ' | '\t')).count();
+    let start = command
+        .iter()
+        .take_while(|c| matches!(c, ' ' | '\t' | '\n'))
+        .count();
+    let rest = command[start..].strip_prefix(&['s', 'l', 'e', 'e', 'p'])?;
+    let gap = blank(rest);
+    if gap == 0 {
+        return None;
+    }
+    let rest = &rest[gap..];
+    let length = match rest.first()? {
+        quote @ ('"' | '\'') => {
+            if *quote == '\'' && !rest.get(1)?.is_ascii_digit() {
+                return None;
+            }
+            let inner = sleep_duration_len(&rest[1..])?;
+            if rest.get(inner + 1) != Some(quote) {
+                return None;
+            }
+            inner + 2
+        }
+        _ => sleep_duration_len(rest)?,
+    };
+    let rest = &rest[length..];
+    let rest = &rest[blank(rest)..];
+    match rest {
+        [] => Some(rest),
+        [';' | '\n', tail @ ..] | ['&', '&', tail @ ..] => Some(tail),
+        _ => None,
+    }
+}
+
+/// Splits at unquoted `;`, `&&` and newlines. Gives up on anything a report never needs that could
+/// run or hide another command: pipes, `||`, a lone `&`, subshells, heredocs, substitutions, `${…}`,
+/// `$'…'`, comments, and unbalanced quotes or escapes.
+fn split_sleep_timer_steps(tail: &[char]) -> Option<Vec<String>> {
+    let mut steps = Vec::new();
+    let mut step = String::new();
+    let mut quote: Option<char> = None;
+    let mut index = 0;
+    while let Some(&char) = tail.get(index) {
+        let next = tail.get(index + 1).copied();
+        if quote == Some('\'') {
+            if char == '\'' {
+                quote = None;
+            }
+            step.push(char);
+            index += 1;
+            continue;
+        }
+        if char == '\\' {
+            step.push(char);
+            step.push(next?);
+            index += 2;
+            continue;
+        }
+        if char == '`' || (char == '$' && matches!(next, Some('(' | '{' | '\'' | '"'))) {
+            return None;
+        }
+        if quote == Some('"') {
+            if char == '"' {
+                quote = None;
+            }
+            step.push(char);
+            index += 1;
+            continue;
+        }
+        match char {
+            '\'' | '"' => quote = Some(char),
+            ';' | '\n' => {
+                steps.push(std::mem::take(&mut step));
+                index += 1;
+                continue;
+            }
+            '&' if next == Some('&') => {
+                steps.push(std::mem::take(&mut step));
+                index += 2;
+                continue;
+            }
+            '&' if next != Some('>') && (index == 0 || tail[index - 1] != '>') => return None,
+            '|' | '(' | ')' | '<' | '#' => return None,
+            _ => {}
+        }
+        step.push(char);
+        index += 1;
+    }
+    if quote.is_some() {
+        return None;
+    }
+    steps.push(step);
+    Some(steps)
+}
+
+/// `isClaudeSleepTimer`: a background command that only sleeps for a finite time, then at most
+/// prints the time or a note, is a timer the agent set to check back. Any other step
+/// (`sleep 5 && npm run dev`) may never end.
+pub fn is_claude_sleep_timer(command: &str) -> bool {
+    let command: Vec<char> = command.chars().collect();
+    after_sleep(&command)
+        .and_then(split_sleep_timer_steps)
+        .is_some_and(|steps| {
+            steps.iter().all(|step| {
+                // Bash separates words only with spaces and tabs, so `true\rnpm` is not `true`.
+                let step = step.trim_start_matches([' ', '\t']);
+                step.is_empty()
+                    || ["date", "echo", "printf", "true", ":"]
+                        .iter()
+                        .any(|report| {
+                            step.strip_prefix(report).is_some_and(|rest| {
+                                rest.is_empty() || rest.starts_with([' ', '\t'])
+                            })
+                        })
+            })
+        })
 }
 
 #[cfg(test)]
