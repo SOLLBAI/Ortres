@@ -153,8 +153,11 @@ impl FolderFileSystem for TrackedOnDisk {
     }
 
     fn exists(&self, path: &str) -> bool {
+        // Asked with the separators of this host.
+        let path = path.replace('\\', "/");
         (self.0.lock().unwrap().iter()).any(|folder| {
-            path == folder.path || (folder.is_git_repository && path == join(&folder.path, ".git"))
+            let own = folder.path.replace('\\', "/");
+            path == own || (folder.is_git_repository && path == format!("{own}/.git"))
         })
     }
 
