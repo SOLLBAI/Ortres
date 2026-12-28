@@ -1,7 +1,14 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { makeGitRepository, TERMINAL_RUN_STATUSES, unwrapExit } from "./harness.mjs";
+import {
+  makeGitRepository,
+  reservePort,
+  sanitizedEnv,
+  TERMINAL_RUN_STATUSES,
+  unwrapExit,
+} from "./harness.mjs";
 
 let flowCounter = 0;
 
@@ -651,6 +658,142 @@ export const flows = [
         named(events).map(({ serverEpoch: _, ...event }) => event),
       );
       if (events.length !== 5) throw new Error(`Expected 5 preview events, saw ${events.length}`);
+    },
+  },
+  {
+    name: "server-reads",
+    async run({ client }, record) {
+      const read = async (tag) => unwrapExit(await client.request(tag, {}), tag);
+      const typeOf = (value) =>
+        value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
+      const types = (value) =>
+        Object.fromEntries(Object.entries(value).map(([key, item]) => [key, typeOf(item)]));
+
+      record("server.getHostResources", types(await read("server.getHostResources")));
+
+      // The first probe of a slow CLI can time out, so only the second answer is recorded.
+      await read("server.discoverSourceControl");
+      const discovery = await read("server.discoverSourceControl");
+      record(
+        "server.discoverSourceControl",
+        Object.fromEntries(
+          Object.entries(discovery).map(([group, items]) => [
+            group,
+            items.map(({ kind, status }) => ({ kind, status })),
+          ]),
+        ),
+      );
+
+      let first;
+      let exited;
+      const exit = new Promise((resolve) => {
+        exited = resolve;
+      });
+      const received = new Promise((resolve, reject) => {
+        first = resolve;
+        exit.then((value) => reject(new Error(`Stream ended: ${JSON.stringify(value)}`)));
+      });
+      const subscription = client.stream("subscribeResourceMonitor", {}, first, exited);
+      const snapshot = await received;
+      // The counts and states inside change from one sample to the next, so only the names count.
+      record("subscribeResourceMonitor.first", types(snapshot));
+      record(
+        "subscribeResourceMonitor.fields",
+        Object.fromEntries(
+          ["groups", "power", "attribution", "health"].map((key) => [
+            key,
+            Object.keys(snapshot[key]).sort(),
+          ]),
+        ),
+      );
+      subscription.interrupt();
+      // Node ends an interrupted stream with a success or an interrupt, so only the end counts.
+      await exit;
+      record("subscribeResourceMonitor.unsubscribed", true);
+    },
+  },
+  {
+    name: "linked-environments",
+    async run({ client, repoRoot, startPeer }, record) {
+      const call = (method, payload) => client.request(`peerLinks.${method}`, payload);
+      const ok = async (method, payload) =>
+        unwrapExit(await call(method, payload), `peerLinks.${method}`);
+      const refused = async (method, payload) => {
+        const { _tag, reason } = (await call(method, payload)).cause?.[0]?.error ?? {};
+        return { _tag, reason };
+      };
+      const enable = async (server, linkedEnvironmentsEnabled) =>
+        unwrapExit(
+          await server.request("server.updateSettings", { patch: { linkedEnvironmentsEnabled } }),
+          "server.updateSettings",
+        );
+      const linkTo = (url, pairingCode) => ({ url, pairingCode, access: "read-only" });
+
+      // Node may answer this one, after which ortresd owns the links and answers the rest.
+      record("peerLinks.empty", await ok("list", {}));
+      record(
+        "peerLinks.unlinkUnknown",
+        await ok("unlink", { environmentId: "scenario-unknown-environment" }),
+      );
+      const closed = `http://127.0.0.1:${await reservePort()}`;
+      record("peerLinks.linkWhileOff", await refused("link", linkTo(closed, "SCENARIO")));
+      await enable(client, true);
+      record("peerLinks.linkClosedPort", await refused("link", linkTo(closed, "SCENARIO")));
+
+      const peer = await startPeer();
+      try {
+        await enable(peer.client, true);
+        const issued = NodeChildProcess.execFileSync(
+          process.execPath,
+          [
+            "apps/server/src/bin.ts",
+            "auth",
+            "pairing",
+            "create",
+            "--base-dir",
+            peer.home,
+            "--json",
+          ],
+          { cwd: repoRoot, env: sanitizedEnv(), encoding: "utf8", timeout: 60_000 },
+        );
+        const link = await ok("link", linkTo(peer.origin, JSON.parse(issued).credential));
+        // The label is this machine's name, and the port is a new one each run.
+        const named = (value) => ({
+          ...value,
+          environmentId: value.environmentId === link.environmentId ? "<PEER_ENV>" : "?",
+          label: value.label === link.label ? "<LABEL>" : "?",
+          urls: value.urls.map((url) => (url === peer.origin ? "<PEER>" : url)),
+        });
+        record("peerLinks.link", named(link));
+        record("peerLinks.list", (await ok("list", {})).links.map(named));
+        record("peerLinks.unlink", await ok("unlink", { environmentId: link.environmentId }));
+        record("peerLinks.afterUnlink", await ok("list", {}));
+      } finally {
+        await peer.stop();
+        await enable(client, false);
+      }
+    },
+  },
+  {
+    name: "relay-and-sign-in",
+    async run({ client }, record) {
+      const ok = async (tag, payload) => unwrapExit(await client.request(tag, payload), tag);
+      const { status, source, version } = await ok("cloud.getRelayClientStatus", {});
+      record("cloud.getRelayClientStatus", { status, source, version });
+      const github = { provider: "github", host: "github.com" };
+      record(
+        "sourceControl.signInCancel",
+        (await ok("sourceControl.signInCancel", github)) ?? null,
+      );
+      record("sourceControl.signOut", (await ok("sourceControl.signOut", github)) ?? null);
+      // A forge with no app sign-in, for one error body.
+      const gitlab = await client.request("sourceControl.signOut", {
+        provider: "gitlab",
+        host: "gitlab.com",
+      });
+      const { _tag, reason, detail } = gitlab.cause?.[0]?.error ?? {};
+      record("sourceControl.signOut.unsupported", { _tag, reason, detail });
+      if (reason !== "unsupported") throw new Error(`Expected unsupported, got ${reason}`);
     },
   },
 ];

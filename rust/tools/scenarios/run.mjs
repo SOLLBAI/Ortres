@@ -128,14 +128,16 @@ async function runBackend(backendName, options, flowList) {
       `ortresd binary not found at ${ortresdPath}. Build it with "cargo build --release -p ortresd" in rust/ or pass --ortresd <path>.`,
     );
   }
-  const backend = await startBackend({
-    backend: backendName,
-    repoRoot,
-    ortresdPath,
-    verbose: options.verbose,
-    keep: options.keep,
-    startupTimeoutMs: options.startupTimeoutMs,
-  });
+  const start = () =>
+    startBackend({
+      backend: backendName,
+      repoRoot,
+      ortresdPath,
+      verbose: options.verbose,
+      keep: options.keep,
+      startupTimeoutMs: options.startupTimeoutMs,
+    });
+  const backend = await start();
   const normalize = createNormalizer(replacementList(backend));
   const shared = new Map();
   const results = [];
@@ -145,7 +147,8 @@ async function runBackend(backendName, options, flowList) {
       const record = (step, value) => {
         steps.push({ step, value: normalize(value) });
       };
-      const context = { backend, client: backend.client, shared };
+      // `startPeer` is a second server of the same kind, for the flow to stop.
+      const context = { backend, client: backend.client, shared, repoRoot, startPeer: start };
       try {
         await flow.run(context, record);
         results.push({ name: flow.name, ok: true, steps });
