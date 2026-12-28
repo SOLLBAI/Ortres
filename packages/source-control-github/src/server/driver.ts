@@ -83,8 +83,14 @@ const makeSignIn = Effect.gen(function* () {
 });
 
 const makeAppToken = Effect.gen(function* () {
-  const { token, invalidate } = yield* GitHubAppSignIn.GitHubAppSignIn;
-  return { token, invalidate } satisfies SourceControlAppToken;
+  const appSignIn = yield* GitHubAppSignIn.GitHubAppSignIn;
+  const appAccess = yield* GitHubAppAccess.GitHubAppAccess;
+  return {
+    token: appSignIn.token,
+    invalidate: appSignIn.invalidate,
+    save: (host, session) =>
+      appSignIn.save(host, session).pipe(Effect.andThen(appAccess.forget(host))),
+  } satisfies SourceControlAppToken;
 });
 
 const starredPath = (repository: string) => {

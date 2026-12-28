@@ -1,9 +1,10 @@
 //! The `sourceControl.*` methods ortresd answers, as `apps/server/src/ws.ts` wires them.
-//! `signInStart`, `signInWait`, `signInCancel` and `signOut` stay in Node, which alone writes
-//! the sign-in session.
+//! `signInStart`, `signInWait`, `signInCancel` and `signOut` share the pending sign-ins, which
+//! live here; the Node server saves the session, since it owns the settings file.
 //!
 //! A payload the contract schema would reject, or would rewrite by trimming, goes back to Node,
-//! which answers with its own schema error.
+//! which answers with its own schema error. The sign-in methods trim as Node does instead, so
+//! that no sign-in starts in one process and is waited for in the other.
 #![allow(dead_code)]
 
 use std::sync::Arc;
@@ -12,6 +13,8 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use ortres_protocol::Failure;
 use ortres_protocol::message::error_defect;
+use ortres_shared::feature_flags;
+use ortres_shared::js_text::js_trim;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -45,12 +48,16 @@ use crate::vcs_branch::VcsState;
 use crate::vcs_write::{WriteLease, WriteLock};
 
 /// Each method with the scope its caller needs.
-pub const METHODS: [(&str, &str); 7] = [
+pub const METHODS: [(&str, &str); 11] = [
     ("sourceControl.appAccess", "orchestration:read"),
     ("sourceControl.appRepositories", "orchestration:read"),
     ("sourceControl.cloneRepository", "source-control:write"),
     ("sourceControl.lookupRepository", "orchestration:read"),
     ("sourceControl.publishRepository", "source-control:write"),
+    ("sourceControl.signInCancel", "settings:write"),
+    ("sourceControl.signInStart", "settings:write"),
+    ("sourceControl.signInWait", "settings:write"),
+    ("sourceControl.signOut", "settings:write"),
     ("sourceControl.star", "source-control:write"),
     ("sourceControl.starred", "orchestration:read"),
 ];
@@ -67,6 +74,9 @@ pub struct SourceControlRpc {
     pub node: Arc<NodeCalls>,
     /// Asked before a method runs, so that nothing has been done when it hands back.
     pub require_settings: RequireSettings,
+    /// The same for the sign-in methods, whose answer must not change between two of them:
+    /// they hand back only when ortresd was started without the app Node is set up with.
+    pub require_sign_in: RequireSettings,
     pub repositories: SourceControlRepositoryService,
     pub accounts: SourceControlSignInService,
     pub published: Published,
@@ -294,6 +304,43 @@ fn publish(payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
     })
 }
 
+/// `SourceControlSignInInput` as the schema decodes it, trimmed.
+fn sign_in_input(payload: &Value) -> Result<SourceControlSignInInput, Failure> {
+    let field = |name: &str| payload.get(name).and_then(Value::as_str).map(js_trim);
+    let provider = field("provider").filter(|provider| is_provider_kind(provider));
+    let host = field("host").filter(|host| !host.is_empty());
+    match (provider, host) {
+        (Some(provider), Some(host)) => Ok(SourceControlSignInInput {
+            provider: provider.to_owned(),
+            host: host.to_owned(),
+        }),
+        _ => Err(hand_back()),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SignIn {
+    Start,
+    Wait,
+    Cancel,
+    Out,
+}
+
+fn sign_in(step: SignIn, payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
+    Box::pin(async move {
+        (rpc.require_sign_in)()?;
+        let input = sign_in_input(&payload)?;
+        let accounts = &rpc.accounts;
+        let answer = match step {
+            SignIn::Start => accounts.start(input).await,
+            SignIn::Wait => accounts.wait(input).await,
+            SignIn::Cancel => accounts.cancel(input).await.map(|()| Value::Null),
+            SignIn::Out => accounts.sign_out(input).await.map(|()| Value::Null),
+        };
+        answer.map_err(Failure::Fail)
+    })
+}
+
 fn app_access(payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
     Box::pin(async move {
         let input: SourceControlRepositoryAccountInput = input(payload)?;
@@ -334,6 +381,14 @@ fn star(payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
 
 /// Answers one of [`METHODS`]; the caller has checked the scope.
 pub fn call<'a>(method: &str, payload: Value, rpc: &'a SourceControlRpc) -> Answer<'a> {
+    // Sign-in reads only the saved sessions, never a settings value ortresd cannot answer.
+    match method {
+        "sourceControl.signInStart" => return sign_in(SignIn::Start, payload, rpc),
+        "sourceControl.signInWait" => return sign_in(SignIn::Wait, payload, rpc),
+        "sourceControl.signInCancel" => return sign_in(SignIn::Cancel, payload, rpc),
+        "sourceControl.signOut" => return sign_in(SignIn::Out, payload, rpc),
+        _ => {}
+    }
     if let Err(failure) = (rpc.require_settings)() {
         return Box::pin(async { Err(failure) });
     }
@@ -381,6 +436,12 @@ async fn with_github(
         .into()
 }
 
+/// The GitHub app `driver` would sign in with, were it built now.
+fn github_app_client_id() -> Option<String> {
+    let environment = ortres_shared::host_process::environment();
+    feature_flags::layer(&environment).0.github_app_client_id
+}
+
 /// What `AppState` keeps for these methods and the project clone ones.
 pub struct SourceControlState {
     pub rpc: SourceControlRpc,
@@ -418,6 +479,15 @@ pub async fn production(
         .find(|host| host.definition().kind == "github")
         .map(|host| host.definition().clone())
         .ok_or("No source control definition for github.")?;
+    // Read before the driver reads it: Node may repair the flags after this process started.
+    let configured = github_app_client_id();
+    let require_sign_in: RequireSettings = Arc::new(move || {
+        if github_app_client_id() == configured {
+            Ok(())
+        } else {
+            Err(hand_back_because(HandBack::Unsupported))
+        }
+    });
     let drivers = Box::pin(with_github(
         &services.drivers,
         definition,
@@ -482,6 +552,7 @@ pub async fn production(
         rpc: SourceControlRpc {
             node,
             require_settings: Arc::new(move || settings.require_settings()),
+            require_sign_in,
             repositories,
             accounts: SourceControlSignInService::new(drivers),
             published,

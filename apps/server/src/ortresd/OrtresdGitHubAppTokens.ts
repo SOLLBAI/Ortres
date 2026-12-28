@@ -9,13 +9,18 @@ const decodeRequest = Schema.decodeUnknownEffect(
   Schema.Struct({ host: Schema.String, rejected: Schema.optionalKey(Schema.String) }),
 );
 
+const decodeSave = Schema.decodeUnknownEffect(
+  Schema.Struct({ host: Schema.String, session: Schema.NullOr(Schema.String) }),
+);
+
 /** All ortresd learns of a failure: a cause can quote the request, which holds the refresh token. */
 const FAILED = "Could not read the GitHub app sign-in";
+const NOT_SAVED = "Could not save the GitHub app sign-in";
 
 /**
- * Hands ortresd the GitHub app token. Only this server refreshes and saves the session, since a
- * refresh retires the old refresh token and a second writer would sign the user out. Sign-in start,
- * wait, cancel and sign-out stay here too.
+ * Hands ortresd the GitHub app token, and saves what its sign-in and sign-out got. Only this server
+ * refreshes and writes the session: a refresh retires the old refresh token, so a second writer
+ * would sign the user out.
  */
 export const makeHandlers = Effect.gen(function* () {
   const drivers = yield* SourceControlBuiltInDrivers.SourceControlDrivers;
@@ -35,6 +40,17 @@ export const makeHandlers = Effect.gen(function* () {
         return yield* Fiber.join(refresh);
       },
       Effect.catchCause(() => Effect.die(FAILED)),
+    ),
+    githubAppSaveSignIn: Effect.fn("OrtresdGitHubAppTokens.githubAppSaveSignIn")(
+      function* (payload: unknown) {
+        if (appToken === undefined) return yield* Effect.die(NOT_SAVED);
+        const { host, session } = yield* decodeSave(payload);
+        // In the server's scope: a dropped socket must not stop a write halfway.
+        const save = yield* appToken.save(host, session).pipe(Effect.forkIn(scope));
+        yield* Fiber.join(save);
+        return null;
+      },
+      Effect.catchCause(() => Effect.die(NOT_SAVED)),
     ),
   };
 });
