@@ -79,7 +79,7 @@ async fn refuses_without_touching_a_file_while_it_cannot_run_threads() {
     let takeover = Takeover::new(None);
     let answer = takeover.take_over(&home.request(3)).await.unwrap();
     assert_eq!(answer["owner"], json!("node"));
-    assert!(takeover.begin().await.is_err());
+    assert!(takeover.begin(Value::Null).await.is_err());
     assert_eq!(home.files(), before);
 }
 
@@ -88,7 +88,7 @@ async fn writes_only_after_node_confirmed_and_starts_once() {
     let home = home();
     let (run, held) = writing(Ok(()));
     let takeover = Takeover::new(Some(run));
-    assert!(takeover.begin().await.is_err());
+    assert!(takeover.begin(Value::Null).await.is_err());
     let answer = takeover.take_over(&home.request(3)).await.unwrap();
     assert_eq!(answer["owner"], json!("ortresd"));
     assert!(PathBuf::from(answer["backup"].as_str().unwrap()).is_file());
@@ -96,9 +96,9 @@ async fn writes_only_after_node_confirmed_and_starts_once() {
     assert_eq!(takeover.take_over(&home.request(3)).await.unwrap(), answer);
     assert_eq!(home.threads(), 0);
 
-    assert_eq!(takeover.begin().await.unwrap(), Value::Null);
+    assert_eq!(takeover.begin(Value::Null).await.unwrap(), Value::Null);
     assert_eq!((home.threads(), held.lock().unwrap().len()), (1, 1));
-    assert!(takeover.begin().await.is_err());
+    assert!(takeover.begin(Value::Null).await.is_err());
     assert!(takeover.take_over(&home.request(3)).await.is_err());
     assert_eq!(home.threads(), 1);
     held.lock().unwrap().clear();
@@ -113,7 +113,7 @@ async fn a_refusal_stands_for_the_whole_run() {
     assert_eq!(refused["owner"], json!("node"));
     // What was wrong is fixed, but Node writes by now.
     assert_eq!(takeover.take_over(&home.request(3)).await.unwrap(), refused);
-    assert!(takeover.begin().await.is_err());
+    assert!(takeover.begin(Value::Null).await.is_err());
     assert!(held.lock().unwrap().is_empty());
 }
 
@@ -123,7 +123,7 @@ async fn a_second_ortresd_is_refused_until_the_first_ended() {
     let (run, held) = writing(Ok(()));
     let first = Takeover::new(Some(run));
     first.take_over(&home.request(3)).await.unwrap();
-    first.begin().await.unwrap();
+    first.begin(Value::Null).await.unwrap();
     let (run, _) = writing(Ok(()));
     let second = Takeover::new(Some(Arc::clone(&run)));
     let refused = second.take_over(&home.request(3)).await.unwrap();
@@ -140,8 +140,8 @@ async fn a_failed_start_is_not_tried_again_nor_given_back() {
     let (run, held) = writing(Err("no agents".to_owned()));
     let takeover = Takeover::new(Some(run));
     takeover.take_over(&home.request(3)).await.unwrap();
-    assert!(takeover.begin().await.is_err());
-    assert!(takeover.begin().await.is_err());
+    assert!(takeover.begin(Value::Null).await.is_err());
+    assert!(takeover.begin(Value::Null).await.is_err());
     assert!(takeover.take_over(&home.request(3)).await.is_err());
     assert_eq!(home.threads(), 1);
     held.lock().unwrap().clear();

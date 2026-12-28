@@ -50,6 +50,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as OrtresdNodeRequests from "./OrtresdNodeRequests.ts";
@@ -460,6 +461,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
               OrtresdProviderInstances.layer,
             ),
             Layer.succeed(SourceControlBuiltInDrivers.SourceControlDrivers, []),
+            Layer.mock(UsageLimitSources.UsageLimitSources)({}),
             Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
               resolveLink: () => undefined,
             }),

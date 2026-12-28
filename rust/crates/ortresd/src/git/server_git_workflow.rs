@@ -183,6 +183,11 @@ impl ServerGitWorkflow {
             submodules: text("worktreeSubmodules"),
         }
     }
+
+    /// `projectSubmodules` of `GitManager.ts`.
+    pub async fn project_submodules(&self, cwd: &str) -> Option<String> {
+        self.creation_settings(cwd).await.submodules
+    }
 }
 
 impl GitWorkflow for ServerGitWorkflow {

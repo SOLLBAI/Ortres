@@ -99,31 +99,19 @@ struct Known {
     unavailable: Vec<Value>,
 }
 
-#[derive(Clone)]
-pub struct NodeInstances {
-    node: Arc<NodeCalls>,
-    /// By driver kind. An instance of any other driver refuses its sessions.
-    make_adapters: Arc<HashMap<String, MakeAdapter>>,
-    known: Arc<Mutex<Known>>,
-}
+/// What Node sent last. Node sends it before the threads run here, so it outlives no adapter.
+#[derive(Clone, Default)]
+pub struct KnownInstances(Arc<Mutex<Known>>);
 
-impl NodeInstances {
-    pub fn new(node: Arc<NodeCalls>, make_adapters: HashMap<String, MakeAdapter>) -> Self {
-        Self {
-            node,
-            make_adapters: Arc::new(make_adapters),
-            known: Arc::default(),
-        }
-    }
-
-    fn known(&self) -> MutexGuard<'_, Known> {
-        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+impl KnownInstances {
+    fn lock(&self) -> MutexGuard<'_, Known> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// `internal.orchestration.instances`. `None` for a payload that is not one.
     pub fn receive(&self, payload: Value) -> Option<()> {
         let sent: Sent = serde_json::from_value(payload).ok()?;
-        let mut known = self.known();
+        let mut known = self.lock();
         if known.revision.is_none_or(|known| known < sent.revision) {
             *known = Known {
                 revision: Some(sent.revision),
@@ -135,11 +123,42 @@ impl NodeInstances {
     }
 
     fn entry(&self, instance_id: &str) -> Option<Entry> {
-        let known = self.known();
+        let known = self.lock();
         let mut entries = known.instances.iter();
         entries
             .find(|entry| entry.instance_id == instance_id)
             .cloned()
+    }
+
+    /// The last status of an instance, as an encoded `ServerProvider`.
+    pub fn status(&self, instance_id: &str) -> Option<Value> {
+        self.entry(instance_id).map(|entry| entry.snapshot)
+    }
+}
+
+#[derive(Clone)]
+pub struct NodeInstances {
+    node: Arc<NodeCalls>,
+    /// By driver kind. An instance of any other driver refuses its sessions.
+    make_adapters: Arc<HashMap<String, MakeAdapter>>,
+    known: KnownInstances,
+}
+
+impl NodeInstances {
+    pub fn new(
+        node: Arc<NodeCalls>,
+        known: KnownInstances,
+        make_adapters: HashMap<String, MakeAdapter>,
+    ) -> Self {
+        Self {
+            node,
+            make_adapters: Arc::new(make_adapters),
+            known,
+        }
+    }
+
+    fn entry(&self, instance_id: &str) -> Option<Entry> {
+        self.known.entry(instance_id)
     }
 
     /// The access levels the instance's agent has. `None` when its status does not say.
@@ -244,7 +263,7 @@ impl ProviderAdapterInstances for NodeInstances {
     }
 
     fn list_instances(&self) -> BoxFuture<'static, Vec<RegisteredProviderInstance>> {
-        let (instances, entries) = (self.clone(), self.known().instances.clone());
+        let (instances, entries) = (self.clone(), self.known.lock().instances.clone());
         async move {
             let mut all = Vec::new();
             for entry in entries {
@@ -258,7 +277,7 @@ impl ProviderAdapterInstances for NodeInstances {
 
 impl ProviderTurnStartProviders for NodeInstances {
     fn get_providers(&self) -> BoxFuture<'_, Vec<Value>> {
-        let known = self.known();
+        let known = self.known.lock();
         let made = known.instances.iter().map(|entry| &entry.snapshot);
         let providers = made.chain(&known.unavailable).cloned().collect();
         ready(providers).boxed()

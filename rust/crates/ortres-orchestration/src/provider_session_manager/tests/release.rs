@@ -396,6 +396,9 @@ async fn a_release_goes_on_when_its_caller_goes_away() {
     world.clock.adjust(RELEASE_SCOPE_CLOSE_TIMEOUT_MS).await;
     let stored = &world.projection("thread-1").await["providerSessions"][0];
     assert_eq!(stored["status"], "stopped");
+    // Only this tells that the agent may still run.
+    assert!(world.manager.is_closing_late(&[INSTANCE.to_owned()]));
+    assert!(!world.manager.is_closing_late(&["another".to_owned()]));
     // The runtime a caller kept answers, but no longer reaches a provider.
     assert_eq!(runtime.provider_session()["status"], "ready");
 }
