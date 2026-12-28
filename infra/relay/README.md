@@ -119,10 +119,9 @@ one of those outputs changed, and `ORTRES_RELAY_CLIENT_CONFIG_ENV` redirects it 
 
 The relay is versioned separately from client releases. This fork has no workflow that deploys the
 shared Alchemy `prod` stage; upstream runs that relay. Stable and nightly release builds both
-resolve their static public config from the same `production` GitHub environment. Labeling a same-repository PR `relay:preview` deploys a `pr-<number>`
-stage, and the cleanup workflow tears it down; see
-[`relay-preview.yml`](../../.github/workflows/relay-preview.yml). Developers can
-deploy personal non-production stages locally with any stage name other than `prod`.
+resolve their static public config from the same `production` GitHub environment. This fork
+has no PR preview workflow for the relay. Developers can deploy personal non-production stages
+locally with any stage name other than `prod`.
 
 The repository must define these Actions variables shared by relay deployments:
 

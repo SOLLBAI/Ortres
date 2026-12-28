@@ -461,7 +461,7 @@ fn reset_credit_outcome(outcome: &Value) -> Result<ProviderConsumeResetCreditOut
 }
 
 /// The use of the reset credit by `codex app-server`.
-async fn consume_reset_credit(
+pub async fn consume_reset_credit(
     services: &CodexProviderServices,
     launch: &CodexAppServerLaunch,
     idempotency_key: String,
