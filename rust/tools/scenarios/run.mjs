@@ -14,9 +14,10 @@ import {
   NoTakeover,
   startBackend,
 } from "./harness.mjs";
+import { projectDoorsFlow } from "./project-doors-flow.mjs";
 import { threadFlows } from "./thread-flows.mjs";
 
-const flows = [...sharedFlows, codexFlow, acpImportFlow, ...threadFlows];
+const flows = [...sharedFlows, codexFlow, acpImportFlow, projectDoorsFlow, ...threadFlows];
 const scriptDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const repoRoot = NodePath.resolve(scriptDir, "../../..");
 
