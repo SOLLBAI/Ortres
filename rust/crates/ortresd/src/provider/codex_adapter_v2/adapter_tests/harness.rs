@@ -18,8 +18,8 @@ use ortres_provider::provider_adapter_input::{
     ProviderAdapterV2RuntimePolicy, ProviderAdapterV2TurnInput, ProviderInteractionMode,
     RuntimeMode,
 };
-use ortres_provider::provider_core::server_mcp_provider_sessions::{self, McpProviderSessions};
 use ortres_provider::provider_options::ModelSelection;
+use ortres_provider::server_mcp_provider_sessions::{self, McpProviderSessions};
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, DuplexStream};

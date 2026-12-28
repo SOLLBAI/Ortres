@@ -9,7 +9,7 @@ use ortres_provider::text_delta_coalescer::{ProviderTextDeltaCoalescer, Provider
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
-use super::super::{
+use super::super::params::{
     CodexCyberAccess, CodexTurnStartInput, build_codex_turn_start_params,
     can_reuse_codex_context_usage, codex_library_mcp_servers, codex_provider_turn_token_usage,
     normalize_codex_thread_load_model_selection,
