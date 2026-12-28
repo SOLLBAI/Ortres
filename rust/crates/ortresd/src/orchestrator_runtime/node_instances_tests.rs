@@ -7,8 +7,8 @@ use ortres_orchestration::provider_adapter_registry::{
 use ortres_protocol::message::Exit;
 use ortres_provider::provider_adapter_input::{
     ProviderAdapterV2EnsureThreadInput, ProviderAdapterV2InterruptInput,
-    ProviderAdapterV2ResumeThreadInput, ProviderAdapterV2RuntimeRequestResponseInput,
-    ProviderAdapterV2SteerInput, ProviderAdapterV2TurnInput,
+    ProviderAdapterV2RuntimeRequestResponseInput, ProviderAdapterV2SteerInput,
+    ProviderAdapterV2TurnInput,
 };
 use ortres_provider::provider_core::server_provider_adapter::*;
 use pretty_assertions::assert_eq;
