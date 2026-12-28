@@ -31,6 +31,7 @@ mod background {
 }
 mod acp_registry_catalog;
 mod acp_registry_host;
+mod acp_registry_management;
 mod acp_registry_routes;
 mod peer {
     pub mod link_thread_http;
@@ -39,6 +40,7 @@ mod peer {
     pub mod peer_links;
     pub mod peer_mcp_client;
     pub mod peer_thread_relay;
+    pub mod rpc;
 }
 mod server_probe;
 mod server_runtime_startup;
@@ -167,6 +169,8 @@ mod git_pull_run;
 mod git_ref_run;
 #[path = "git/git_resolve_pull_request.rs"]
 mod git_resolve_pull_request;
+#[path = "git/git_run_stacked_action.rs"]
+mod git_run_stacked_action;
 mod git_switch_ref;
 mod git_switch_ref_run;
 #[path = "git/git_workflow_service.rs"]

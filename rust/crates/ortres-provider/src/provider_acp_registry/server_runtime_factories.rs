@@ -36,11 +36,22 @@ pub struct AcpRegistryRuntimes {
 struct RegistryRuntime(SessionRuntime);
 
 fn registry_error(error: RuntimeError) -> AcpError {
+    let is_request_error = error.tag() == "AcpRequestError";
+    // The other operations fail here, before the agent has answered.
+    let answered = is_request_error && error.operation.as_deref() == Some("receive-response");
+    let reply = answered.then(|| {
+        let mut reply = json!({ "code": error.code, "message": error.error_message });
+        if let Some(data) = &error.data {
+            reply["data"] = data.clone();
+        }
+        reply
+    });
     AcpError {
         tag: error.tag().to_owned(),
-        code: (error.tag() == "AcpRequestError").then_some(error.code),
+        code: is_request_error.then_some(error.code),
         message: error.error_message,
         detail: error.details.detail,
+        reply,
     }
 }
 

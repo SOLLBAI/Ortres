@@ -4028,7 +4028,7 @@ export const layer = Layer.unwrap(
           e2eeRequested && currentSettings.e2eeMode !== "off" && Option.isSome(e2eeIdentity);
         // Under the E2EE wrap: ortresd reads this frame in plaintext and drops it.
         const rawUpgrade = isSidecarRequest(request.headers, sidecar.secret)
-          ? Effect.map(request.upgrade, (socket) => withSidecarSessionFrame(socket, session.scopes))
+          ? Effect.map(request.upgrade, (socket) => withSidecarSessionFrame(socket, session))
           : request.upgrade;
         const encryptedUpgrade = e2eeActive
           ? Effect.flatMap(rawUpgrade, (socket) =>

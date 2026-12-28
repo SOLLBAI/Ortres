@@ -1,0 +1,23 @@
+[
+  { "name": "an empty folder" },
+  {
+    "name": "profiles, and files that are not",
+    "files": {
+      "reviewer.json": "{\"name\":\"Reviewer\",\"instructions\":\"Review 🔎.\",\"icon\":\"🔎\",\"accentColor\":\"#ff0000\",\"description\":\"Reads diffs\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\",\"options\":[{\"id\":\"effort\",\"value\":\"high\"}]},\"runtimeMode\":\"full-access\",\"interactionMode\":\"plan\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-02T00:00:00.000Z\",\"archivedAt\":null}",
+      "archived.json": "{\"name\":\"Archived\",\"instructions\":\"\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-02T00:00:00.000Z\",\"archivedAt\":\"2026-01-03T00:00:00.000Z\"}",
+      "broken.json": "{",
+      "gone.json": "{\"name\":\"Gone\",\"instructions\":\"\",\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-02T00:00:00.000Z\",\"archivedAt\":null}",
+      ".retired-ids.json": "[\"gone\"]",
+      "Not An Id.json": "{}",
+      "notes.txt": "x"
+    }
+  },
+  { "name": "a session that may not read instructions", "visible": false },
+  {
+    "name": "a profile added while subscribed",
+    "during": {
+      "writer.json": "{\"name\":\"Writer\",\"instructions\":\"Write.\",\"createdAt\":\"2026-01-04T00:00:00.000Z\",\"updatedAt\":\"2026-01-04T00:00:00.000Z\",\"archivedAt\":null}"
+    }
+  },
+  { "name": "a profile removed by hand while subscribed", "during": { "writer.json": null } }
+]
