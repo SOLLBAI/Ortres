@@ -34,6 +34,7 @@ traces; `--keep` keeps the temporary data directories.
 | `switch-branch`              | `vcs.createRef` with `switchRef`, `vcs.switchRef` back to `main`, and `vcs.listRefs`, checking the repository's `HEAD` after each write.                                                                                                                 |
 | `terminal-command`           | Open a PTY in the first flow's thread, observe its snapshot, write a command that builds the marker from separate pieces so the PTY echo cannot satisfy the check, wait for the output, and close it. Runs on ortresd only: Node alone has no terminals. |
 | `preview-tabs`               | Follow the preview events while a desktop tab is opened, resized, zoomed, reported on and closed, and list the tabs through both servers.                                                                                                                |
+| `pull-request-refreshes`     | Follow the pull request refreshes, invalidate everything and wait for a new revision, then list the pull requests of a project without a remote. Asks no host.                                                                                           |
 
 ## Architecture
 

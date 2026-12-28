@@ -145,19 +145,25 @@ fn management_failure(
 }
 
 /// Runs one operation in a runtime of its own and closes it, also when the operation times out.
-async fn with_management_runtime<A>(
+///
+/// `run` gets the runtime owned: with an async closure over a borrowed one, no caller's future is
+/// `Send`.
+async fn with_management_runtime<A, Run>(
     services: &AcpRegistryProbeServices,
     input: &AcpRegistryManagementInput,
     operation: ManagementOperation,
     timeout: Duration,
-    run: impl AsyncFnOnce(&dyn AcpSessionRuntime) -> Result<A, AcpRegistryRuntimeFailure>,
-) -> Result<A, AcpRegistryOperationError> {
+    run: impl FnOnce(Arc<dyn AcpSessionRuntime>) -> Run,
+) -> Result<A, AcpRegistryOperationError>
+where
+    Run: Future<Output = Result<A, AcpRegistryRuntimeFailure>>,
+{
     let mut scope = AcpRuntimeScope::default();
     let result = timeout_or_else(
         timeout,
         async {
             let runtime = make_acp_registry_management_runtime(services, input, &mut scope).await?;
-            run(runtime.as_ref()).await
+            run(runtime).await
         },
         || {
             let (reason, message) = operation.timed_out();
@@ -235,7 +241,7 @@ pub async fn list_acp_registry_sessions(
         input,
         ManagementOperation::List,
         MANAGEMENT_TIMEOUT,
-        async |runtime| {
+        |runtime| async move {
             let initialized = runtime.initialize().await?;
             let listed = runtime.list_sessions(cursor).await?;
             Ok(AcpRegistryListSessionsResult {
@@ -271,7 +277,7 @@ pub async fn delete_acp_registry_session(
         input,
         ManagementOperation::Delete,
         MANAGEMENT_TIMEOUT,
-        async |runtime| Ok(runtime.delete_session(session_id).await?),
+        |runtime| async move { Ok(runtime.delete_session(session_id).await?) },
     )
     .await
 }
@@ -325,7 +331,7 @@ pub async fn list_acp_registry_providers(
         input,
         ManagementOperation::ProvidersList,
         MANAGEMENT_TIMEOUT,
-        async |runtime| {
+        |runtime| async move {
             let listed = runtime.list_providers().await?;
             Ok(AcpRegistryListProvidersResult {
                 providers: array(&listed, "providers")
@@ -350,7 +356,7 @@ pub async fn set_acp_registry_provider(
         input,
         ManagementOperation::ProvidersSet,
         MANAGEMENT_TIMEOUT,
-        async |runtime| Ok(runtime.set_provider(provider).await?),
+        |runtime| async move { Ok(runtime.set_provider(provider).await?) },
     )
     .await
 }
@@ -366,7 +372,7 @@ pub async fn disable_acp_registry_provider(
         input,
         ManagementOperation::ProvidersDisable,
         MANAGEMENT_TIMEOUT,
-        async |runtime| Ok(runtime.disable_provider(provider_id).await?),
+        |runtime| async move { Ok(runtime.disable_provider(provider_id).await?) },
     )
     .await
 }
@@ -381,7 +387,7 @@ pub async fn logout_acp_registry(
         input,
         ManagementOperation::Logout,
         MANAGEMENT_TIMEOUT,
-        async |runtime| Ok(runtime.logout().await?),
+        |runtime| async move { Ok(runtime.logout().await?) },
     )
     .await
 }
@@ -611,7 +617,7 @@ mod tests {
                 &probe_input(),
                 operation,
                 Duration::from_millis(20),
-                async |runtime| Ok(runtime.logout().await?),
+                |runtime| async move { Ok(runtime.logout().await?) },
             )
             .await
             .unwrap_err();

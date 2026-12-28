@@ -103,6 +103,7 @@ import {
   type PullRequestProviderApi,
   PullRequestProviderError,
 } from "@ortres/source-control-core/server/PullRequestProvider";
+import { pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as ViewedFiles from "./pullRequestViewedFiles.ts";
@@ -335,14 +336,42 @@ export class PullRequestService extends Context.Service<
         readonly instance: number;
         readonly reads: number;
         readonly filesViewed: number;
+        readonly listings: number;
         readonly everything: number;
       },
       PullRequestError
     >;
+    /**
+     * `readEpochs` of many canonical references, with the epoch of every listing and the newest
+     * epoch given out, which nothing read before it can outrun.
+     */
+    readonly readListingEpochs: (refs: ReadonlyArray<PullRequestRef>) => Effect.Effect<{
+      readonly instance: number;
+      readonly counter: number;
+      readonly listings: number;
+      readonly everything: number;
+      readonly pulls: ReadonlyArray<{ readonly reads: number; readonly filesViewed: number }>;
+    }>;
+    /** A detail that another process read, noted as one of this service's own would be. */
+    readonly noteExternalDetail: (
+      input: PullRequestRef,
+      reading: PullRequestSummary,
+    ) => Effect.Effect<void, PullRequestError>;
     /** A write to the host that another process made, as one of this service's own would. */
     readonly noteExternalWrite: (
       input: PullRequestRef,
       succeeded: boolean,
+    ) => Effect.Effect<void, PullRequestError>;
+    /** The same for an action, which is also what tells of a merge and re-reads linked threads. */
+    readonly noteExternalAction: (
+      input: PullRequestRef,
+      outcome: {
+        readonly succeeded: boolean;
+        /** Whether it acted on the stack. */
+        readonly stack: boolean;
+        /** Set once the host said that the pull request is merged. */
+        readonly mergedAt?: string | undefined;
+      },
     ) => Effect.Effect<void, PullRequestError>;
     /** A state another process saw change, for `subscribeStateChanges`. */
     readonly noteExternalStateChange: (key: ThreadPullRequestKey) => Effect.Effect<void>;
@@ -3699,21 +3728,31 @@ export const make = Effect.gen(function* () {
         }),
       ),
     );
+  const noteDetail = (input: CredentialRef, key: string, summary: PullRequestSummary) =>
+    Effect.suspend(() => {
+      if (summary.state === "merged") noteMerged(input);
+      return noteDetailReading(input, summary).pipe(
+        Effect.andThen(
+          shouldReplaceHeldSummary(key, summary)
+            ? lastGoodSummary.record(key, summary)
+            : Effect.void,
+        ),
+      );
+    });
+  const noteExternalDetail: PullRequestService["Service"]["noteExternalDetail"] = Effect.fn(
+    "PullRequestService.noteExternalDetail",
+  )(function* (input, reading) {
+    const ref = yield* canonicalRef(input);
+    const key = refCacheKey(ref);
+    yield* noteDetail(ref, key, { ...lastGoodSummary.peek(key), ...reading });
+  });
   const detail: PullRequestService["Service"]["detail"] = (input) => {
     const key = refCacheKey(input);
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
     const read = Cache.get(detailCache, key).pipe(
-      Effect.tap((value) => {
-        if (value.state === "merged") noteMerged(input);
-        const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
-        return noteDetailReading(input, summary).pipe(
-          Effect.andThen(
-            shouldReplaceHeldSummary(key, summary)
-              ? lastGoodSummary.record(key, summary)
-              : Effect.void,
-          ),
-        );
-      }),
+      Effect.tap((value) =>
+        noteDetail(input, key, summaryFromDetail(value, lastGoodSummary.peek(key))),
+      ),
     );
     return input.allowStale === false
       ? read.pipe(Effect.tap((value) => lastGoodDetail.record(key, value)))
@@ -4078,9 +4117,19 @@ export const make = Effect.gen(function* () {
         instance: epochInstance,
         reads: refEpoch(ref),
         filesViewed: filesViewedEpoch(ref),
+        listings: listingsEpoch,
         everything: everyFileRevisionEpoch,
       })),
     );
+
+  const readListingEpochs: PullRequestService["Service"]["readListingEpochs"] = (refs) =>
+    Effect.sync(() => ({
+      instance: epochInstance,
+      counter: epochCounter,
+      listings: listingsEpoch,
+      everything: everyFileRevisionEpoch,
+      pulls: refs.map((ref) => ({ reads: refEpoch(ref), filesViewed: filesViewedEpoch(ref) })),
+    }));
 
   const noteExternalWrite: PullRequestService["Service"]["noteExternalWrite"] = Effect.fn(
     "PullRequestService.noteExternalWrite",
@@ -4091,6 +4140,25 @@ export const make = Effect.gen(function* () {
     bumpRefEpoch(ref);
     listingsEpoch = ++epochCounter;
     yield* SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
+  });
+
+  const noteExternalAction: PullRequestService["Service"]["noteExternalAction"] = Effect.fn(
+    "PullRequestService.noteExternalAction",
+  )(function* (input, { succeeded, stack, mergedAt }) {
+    const ref = yield* canonicalRef(input);
+    if (stack) yield* refreshAfterTurn(ref.projectId);
+    // A refusal means readers hold stale state, as in `runActionAndInvalidate`.
+    yield* noteExternalWrite(ref, true);
+    if (mergedAt !== undefined) {
+      yield* PubSub.publish(mergedPullRequests, {
+        projectId: ref.projectId,
+        repository: ref.repository,
+        number: ref.number,
+        mergedAt,
+      });
+    }
+    const key = succeeded ? pullRequestSyncKey(ref) : null;
+    if (key !== null) yield* PubSub.publish(stateChanges, key);
   });
 
   const selectChecks = Effect.fn("PullRequestService.selectChecks")(function* (
@@ -4366,7 +4434,10 @@ export const make = Effect.gen(function* () {
 
   return PullRequestService.of({
     readEpochs,
+    readListingEpochs,
+    noteExternalDetail,
     noteExternalWrite,
+    noteExternalAction,
     noteExternalStateChange: Effect.fn("PullRequestService.noteExternalStateChange")(
       function* (key) {
         yield* PubSub.publish(stateChanges, key);

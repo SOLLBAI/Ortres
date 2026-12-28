@@ -1,0 +1,42 @@
+[
+  {
+    "name": "posts",
+    "method": "pullRequests.comment",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "body": "Looks **good**.\n"
+    }
+  },
+  {
+    "name": "blankBody",
+    "method": "pullRequests.comment",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "body": "  \n"
+    }
+  },
+  {
+    "name": "reader",
+    "method": "pullRequests.comment",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 8,
+      "body": "Hi"
+    }
+  },
+  {
+    "name": "noSuchPullRequest",
+    "method": "pullRequests.comment",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 9,
+      "body": "Hi"
+    }
+  }
+]

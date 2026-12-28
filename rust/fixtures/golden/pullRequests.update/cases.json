@@ -1,0 +1,53 @@
+[
+  {
+    "name": "title",
+    "method": "pullRequests.update",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "title": "New title"
+    }
+  },
+  {
+    "name": "clearsBody",
+    "method": "pullRequests.update",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "body": ""
+    }
+  },
+  {
+    "name": "everything",
+    "method": "pullRequests.update",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "title": "New title",
+      "body": "Text",
+      "maintainerCanModify": false
+    }
+  },
+  {
+    "name": "nothing",
+    "method": "pullRequests.update",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7
+    }
+  },
+  {
+    "name": "refusedByHost",
+    "method": "pullRequests.update",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 8,
+      "title": "New title"
+    }
+  }
+]

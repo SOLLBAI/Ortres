@@ -1,0 +1,70 @@
+[
+  {
+    "name": "asks",
+    "method": "pullRequests.requestReviewers",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "reviewers": [
+        {
+          "id": "mona",
+          "kind": "user"
+        },
+        {
+          "id": "acme/core",
+          "kind": "team"
+        }
+      ],
+      "requested": true
+    }
+  },
+  {
+    "name": "takesBack",
+    "method": "pullRequests.requestReviewers",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "reviewers": [
+        {
+          "id": "mona",
+          "kind": "user"
+        }
+      ],
+      "requested": false
+    }
+  },
+  {
+    "name": "readOnlyViewer",
+    "method": "pullRequests.requestReviewers",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 8,
+      "reviewers": [
+        {
+          "id": "mona",
+          "kind": "user"
+        }
+      ],
+      "requested": true
+    }
+  },
+  {
+    "name": "refusedByHost",
+    "method": "pullRequests.requestReviewers",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 12,
+      "reviewers": [
+        {
+          "id": "mona",
+          "kind": "user"
+        }
+      ],
+      "requested": true
+    }
+  }
+]

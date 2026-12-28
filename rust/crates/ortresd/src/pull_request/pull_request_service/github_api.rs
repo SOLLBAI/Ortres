@@ -11,6 +11,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::caller_context::verified_credential;
+use super::github_reads;
+use super::github_writes;
 use super::provider_api::{
     ProviderAnswer, ProviderMethod, PullRequestProviderApi, VerifiedCredential,
 };
@@ -40,7 +42,7 @@ impl GitHubApi {
     }
 }
 
-fn failed(method: ProviderMethod, detail: &str) -> PullRequestProviderError {
+pub(super) fn failed(method: ProviderMethod, detail: &str) -> PullRequestProviderError {
     PullRequestProviderError {
         provider: GitHubPullRequestProvider::KIND.to_owned(),
         operation: method.name().to_owned(),
@@ -53,7 +55,7 @@ fn failed(method: ProviderMethod, detail: &str) -> PullRequestProviderError {
 }
 
 #[allow(clippy::result_large_err)]
-fn encoded<T: Serialize>(
+pub(super) fn encoded<T: Serialize>(
     method: ProviderMethod,
     value: T,
 ) -> Result<Value, PullRequestProviderError> {
@@ -72,11 +74,11 @@ fn request_context() -> GitHubRequestContext {
     }
 }
 
-fn owned(input: &Value, key: &str) -> String {
+pub(super) fn owned(input: &Value, key: &str) -> String {
     input[key].as_str().unwrap_or_default().to_owned()
 }
 
-fn repository(input: &Value) -> ProviderRepositoryRef {
+pub(super) fn repository(input: &Value) -> ProviderRepositoryRef {
     ProviderRepositoryRef {
         cwd: owned(input, "cwd"),
         repository: owned(input, "repository"),
@@ -126,7 +128,7 @@ async fn answer(
             let activity = provider
                 .get_change_request_activity(&context, &at, number)
                 .await?;
-            encoded(method, activity)
+            encoded(method, activity).map(github_reads::activity_nulls)
         }
         M::GetViewerPermissions => {
             let update_branch = input["includeUpdateBranch"].as_bool();
@@ -210,7 +212,21 @@ async fn answer(
             )
             .await
             .map(|()| Value::Null),
-        _ => Err(failed(method, "ortresd does not ask GitHub this yet.")),
+        M::RunAction
+        | M::UpdateChangeRequest
+        | M::Comment
+        | M::UpdateComment
+        | M::SubmitReview
+        | M::ReplyToThread
+        | M::SetReaction
+        | M::SetReviewerRequest
+        | M::SetLabels => Box::pin(github_writes::answer(provider, context, method, input)).await,
+        _ => {
+            Box::pin(github_reads::answer(
+                &provider, &context, method, &at, &input,
+            ))
+            .await
+        }
     }
 }
 

@@ -31,6 +31,7 @@ mod background {
 }
 mod acp_registry_catalog;
 mod acp_registry_host;
+mod acp_registry_management;
 mod acp_registry_routes;
 mod peer {
     pub mod link_thread_http;
@@ -39,6 +40,7 @@ mod peer {
     pub mod peer_links;
     pub mod peer_mcp_client;
     pub mod peer_thread_relay;
+    pub mod rpc;
 }
 mod server_probe;
 mod server_runtime_startup;
@@ -429,7 +431,11 @@ mod pull_request {
         pub mod effect_cache;
         pub mod filter_options_limit;
         pub mod github_api;
+        pub mod github_reads;
+        pub mod github_writes;
         pub mod live;
+        pub mod live_listings;
+        pub mod live_writes;
         pub mod preview_uncached;
         pub mod provider_api;
         pub mod pull_request_merge_event;

@@ -51,11 +51,19 @@ pub struct AcpError {
     pub code: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// The JSON-RPC error the agent answered an `AcpRequestError` with.
+    #[serde(skip)]
+    pub reply: Option<Value>,
 }
 
 impl AcpError {
+    /// The error as `Schema.Defect` encodes it, which is how a client gets it.
     pub(super) fn cause(&self) -> Option<Value> {
-        serde_json::to_value(self).ok()
+        let mut cause = json!({ "name": self.tag, "message": self.message });
+        if let Some(reply) = &self.reply {
+            cause["cause"] = reply.clone();
+        }
+        Some(cause)
     }
 
     pub(super) fn is_request_error(&self, code: i64) -> bool {
@@ -1035,6 +1043,7 @@ pub(crate) mod test_support {
             message: message.to_owned(),
             code,
             detail: None,
+            reply: None,
         }
     }
 
@@ -1440,7 +1449,7 @@ mod tests {
                     "url": "https://example.com/login",
                     "message": "Sign in",
                 },
-                "cause": { "_tag": "AcpRequestError", "message": "nope", "code": -32000 },
+                "cause": { "name": "AcpRequestError", "message": "nope" },
             })
         );
         assert_eq!(

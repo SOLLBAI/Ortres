@@ -238,6 +238,9 @@ impl PeerClientPairingIssuer {
     }
 }
 
+/// The `client` this environment lists for a session, by its id.
+pub type ClientOf = Arc<dyn Fn(String) -> BoxFuture<'static, Option<Value>> + Send + Sync>;
+
 /// The client that asks, by its session here.
 #[derive(Debug, Clone, Copy)]
 pub struct PairingClient<'a> {
@@ -250,7 +253,7 @@ pub struct PairingClient<'a> {
 #[derive(Clone)]
 pub struct PeerClientPairing {
     pub links: Arc<dyn PeerLinks>,
-    pub auth: EnvironmentAuth,
+    pub client_of: ClientOf,
     pub http_client: Arc<dyn PeerHttp>,
     /// Epoch milliseconds.
     pub now: Arc<dyn Fn() -> i64 + Send + Sync>,
@@ -286,16 +289,8 @@ impl PeerClientPairing {
 
     /// What this environment's Connections calls the client that asked.
     async fn client_label_of(&self, session_id: &str) -> String {
-        let sessions = self
-            .auth
-            .list_client_sessions(session_id)
-            .await
-            .unwrap_or_default();
-        let client = sessions
-            .iter()
-            .find(|session| session.listed.session_id == session_id)
-            .map(|session| &session.listed.client);
-        let text = |name: &str| client?.get(name).and_then(Value::as_str);
+        let client = (self.client_of)(session_id.to_owned()).await;
+        let text = |name: &str| client.as_ref()?.get(name).and_then(Value::as_str);
         if let Some(label) = text("label") {
             return label.to_owned();
         }
@@ -318,7 +313,7 @@ impl PeerClientPairing {
         scopes: &[String],
         link: Option<LinkPairing>,
     ) -> Result<PeerLinkClientPairingResult, PeerLinkError> {
-        let failed = |reason, message: String| Err(PeerLinkError { reason, message });
+        let failed = |reason, message: String| Err(PeerLinkError::new(reason, message));
         if !self.links.enabled().await {
             return failed(
                 PeerLinkErrorReason::Disabled,
