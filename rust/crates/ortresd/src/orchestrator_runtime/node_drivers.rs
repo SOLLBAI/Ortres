@@ -12,6 +12,7 @@ use ortres_provider::provider_acp::server_adapter::acp_driver_services::AcpDrive
 use ortres_provider::provider_core::server_adapter_driver::decode_config;
 use ortres_provider::provider_core::server_compatibility::ProviderCompatibilityLookup;
 use ortres_provider::provider_core::server_driver::ProviderDriverCreateInput;
+use ortres_provider::provider_core::server_id_allocator::IdAllocatorV2;
 use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
 use ortres_provider::provider_grok::server_adapter::make_grok_acp_adapter_flavor::create_grok_adapter_v2;
@@ -33,7 +34,7 @@ use ortres_provider::provider_opencode::server_v2_open_code2_client::{
 use ortres_provider::provider_opencode::server_version_probe::{
     HttpGetFn, ProbedOpenCode, classify_open_code_cli_version, is_kilo_command_path,
 };
-use ortres_provider::provider_pi::server_status::{CommandResult, SpawnAndCollectFn};
+use ortres_provider::server_status::{CommandResult, SpawnAndCollectFn};
 use serde_json::Value;
 use tokio::sync::{Mutex, OnceCell};
 
@@ -53,6 +54,7 @@ pub struct NodeDriversInput {
     /// The queue that the continuation worker takes from.
     pub continuation_requests: ProviderContinuationRequests,
     pub compatibility: Arc<ProviderCompatibilityLookup>,
+    pub id_allocator: Arc<IdAllocatorV2>,
 }
 
 pub fn make_adapters(input: NodeDriversInput) -> [(String, MakeAdapter); 3] {
@@ -217,11 +219,11 @@ async fn open_code(shared: Arc<Shared>, input: Input) -> Result<Adapter, String>
         instances,
         continuation_requests,
         compatibility,
+        id_allocator,
     } = &shared.input;
     let (instances, id) = (instances.clone(), input.instance_id.clone());
     let is_kilo = is_kilo_command_path(&input.config.binary_path);
     let known_runtime = move || known_runtime(&instances.status(&id)?, is_kilo);
-    let id_allocator = Arc::clone(&acp.adapter.id_allocator);
     // The server is this machine's or the user's own, and the request carries its password.
     let client = reqwest::Client::builder().no_proxy().build();
     let client = client.map_err(|_| "OpenCode's HTTP client could not start.".to_owned())?;
@@ -231,7 +233,7 @@ async fn open_code(shared: Arc<Shared>, input: Input) -> Result<Adapter, String>
         OpenCodeSessionsEnv {
             adapter: OpenCodeAdapterV2DriverServices {
                 runtime: shared.runtime().await,
-                id_allocator: Arc::clone(&id_allocator),
+                id_allocator: Arc::clone(id_allocator),
                 host: OpenCodeProviderHost {
                     compatibility: Arc::clone(compatibility),
                     ..open_code_host(&acp.adapter.paths)
@@ -250,7 +252,7 @@ async fn open_code(shared: Arc<Shared>, input: Input) -> Result<Adapter, String>
             },
             http_get: http_get(client.clone()),
             open_code2_client: OpenCode2Client::make(reqwest_http(client)),
-            id_allocator,
+            id_allocator: Arc::clone(id_allocator),
             log_info: Arc::new(|message, annotations| {
                 tracing::info!(%annotations, "{message}");
             }),

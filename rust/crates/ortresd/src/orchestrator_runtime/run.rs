@@ -21,6 +21,7 @@ use ortres_orchestration::sql_client::SqlClient;
 use ortres_provider::provider_core::server_compatibility::{
     CompatibilityAdvisory, ProviderCompatibilityLookup,
 };
+use ortres_provider::provider_core::server_id_allocator::layer_with_legacy_subagent_threads;
 use ortres_provider::provider_core::server_provider_continuation_requests;
 use ortres_provider::server_acp_session_runtime::spawn::AcpProcessHost;
 use ortres_provider::server_mcp_provider_sessions::make as make_mcp_sessions;
@@ -205,7 +206,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         native_events: agents.native_event_logger(),
         mcp_sessions: mcp_sessions.clone(),
         continuation_requests: continuation_requests.clone(),
-        legacy_subagent_thread_ids,
+        legacy_subagent_thread_ids: legacy_subagent_thread_ids.clone(),
         host_environment,
         base_dir: base_dir.clone(),
         attachments_dir: attachments_dir.clone(),
@@ -241,6 +242,9 @@ async fn start(granted: Granted) -> Result<(), String> {
         instances: INSTANCES.clone(),
         continuation_requests: continuation_requests.clone(),
         compatibility: Arc::clone(&compatibility),
+        id_allocator: Arc::new(layer_with_legacy_subagent_threads(
+            legacy_subagent_thread_ids,
+        )),
     }));
     let instances = NodeInstances::new(Arc::clone(&node), INSTANCES.clone(), adapters);
     let workspace = workspace_ports(WorkspaceInputs {
