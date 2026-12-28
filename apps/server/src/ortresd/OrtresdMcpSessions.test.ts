@@ -26,7 +26,7 @@ const reference = {
   heights: [[320, 500]] as const,
 };
 const private_ = "private text";
-type Handlers = Parameters<typeof OrtresdInternalTestkit.serveFake>[0];
+type Handlers = Parameters<typeof OrtresdInternalTestkit.serveFake>[1];
 
 /** The store of a server whose threads `owner` runs, and all it sent to ortresd. */
 const storeOf = Effect.fn("storeOf")(function* (
@@ -41,13 +41,16 @@ const storeOf = Effect.fn("storeOf")(function* (
         calls.push([method, payload]);
         return answer;
       });
-  const ortresd = yield* OrtresdInternalTestkit.serveFake({
-    "internal.mcpSessions.recordHtmlRender": took("recordHtmlRender", null),
-    "internal.mcpSessions.takeHtmlRender": took("takeHtmlRender", true),
-    "internal.mcpSessions.toolResultEpoch": took("toolResultEpoch", 7),
-    "internal.mcpSessions.recordToolResult": took("recordToolResult", null),
-    ...handlers,
-  });
+  const ortresd = yield* OrtresdInternalTestkit.serveFake(
+    {},
+    {
+      "internal.mcpSessions.recordHtmlRender": took("recordHtmlRender", null),
+      "internal.mcpSessions.takeHtmlRender": took("takeHtmlRender", true),
+      "internal.mcpSessions.toolResultEpoch": took("toolResultEpoch", 7),
+      "internal.mcpSessions.recordToolResult": took("recordToolResult", null),
+      ...handlers,
+    },
+  );
   const services = yield* Layer.build(
     OrtresdMcpSessions.layer.pipe(
       Layer.provide(Layer.succeed(ThreadsOwner, owner)),

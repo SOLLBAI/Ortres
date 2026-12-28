@@ -24,7 +24,7 @@ const wellFormed = (reference: HtmlRenderReference) => ({
 });
 
 const make = Effect.gen(function* () {
-  const client = yield* OrtresdInternal.OrtresdInternal;
+  const client = yield* OrtresdInternal.OrtresdThreadCalls;
 
   const tell = <A, E>(threadId: ThreadId, action: string, send: Effect.Effect<A, E>) =>
     send.pipe(

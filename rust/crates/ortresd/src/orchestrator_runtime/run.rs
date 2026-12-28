@@ -261,7 +261,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         host: server.agents,
         mcp_sessions: mcp_sessions.clone(),
         continuation_requests: continuation_requests.clone(),
-        process,
+        process: process.clone(),
     });
     let codex = node_codex::make_adapter(NodeCodexInput {
         node: Arc::clone(&node),
@@ -279,7 +279,7 @@ async fn start(granted: Granted) -> Result<(), String> {
     });
     let claude = make_node_claude_adapter(NodeClaudeHost {
         node: Arc::clone(&node),
-        process: agent_process_host(),
+        process,
         mcp_sessions: mcp_sessions.clone(),
         continuation_requests: continuation_requests.clone(),
         base_dir: base_dir.clone(),

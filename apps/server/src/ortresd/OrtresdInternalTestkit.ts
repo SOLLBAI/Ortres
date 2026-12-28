@@ -72,10 +72,6 @@ export const tableDeferrals = {
   "internal.databaseStorage.activate": () => Effect.die(deferral),
   "internal.databaseStorage.status": () => Stream.die(deferral),
   "internal.databaseStorage.requestReclaim": () => Effect.die(deferral),
-  "internal.mcpSessions.recordHtmlRender": () => Effect.die("Unknown request tag"),
-  "internal.mcpSessions.takeHtmlRender": () => Effect.die("Unknown request tag"),
-  "internal.mcpSessions.toolResultEpoch": () => Effect.die("Unknown request tag"),
-  "internal.mcpSessions.recordToolResult": () => Effect.die("Unknown request tag"),
   "internal.peerLinks.activate": () => Effect.die(deferral),
   "internal.peerLinks.list": () => Effect.die(deferral),
   "internal.peerLinks.link": () => Effect.die(deferral),
@@ -250,6 +246,10 @@ export const vcsDeferrals = {
 };
 
 const threadsDeferrals = {
+  "internal.mcpSessions.recordHtmlRender": () => Effect.die("Unknown request tag"),
+  "internal.mcpSessions.takeHtmlRender": () => Effect.die("Unknown request tag"),
+  "internal.mcpSessions.toolResultEpoch": () => Effect.die("Unknown request tag"),
+  "internal.mcpSessions.recordToolResult": () => Effect.die("Unknown request tag"),
   "internal.orchestration.hostEvent": () => Effect.die(deferral),
   "internal.orchestration.begin": () => Effect.die(deferral),
   "internal.orchestration.instances": () => Effect.die(deferral),
