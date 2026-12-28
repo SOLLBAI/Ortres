@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! The task folders of a thread launch, over the server's one `TaskFolderService`.
 
 use std::sync::{Arc, OnceLock};

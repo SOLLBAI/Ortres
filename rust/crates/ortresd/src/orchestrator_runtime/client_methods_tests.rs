@@ -73,9 +73,10 @@ fn nothing_goes_back_to_node_once_it_began() {
 #[test]
 fn each_method_wants_the_scope_node_wants() {
     for (tag, payload) in payloads() {
-        let scope = match tag {
-            _ if UNARY.contains(&tag) => "orchestration:operate",
-            _ => "orchestration:read",
+        let scope = if UNARY.contains(&tag) {
+            "orchestration:operate"
+        } else {
+            "orchestration:read"
         };
         assert_eq!(authorize(&[], tag, &payload), Err(missing(scope)), "{tag}");
         assert_eq!(
