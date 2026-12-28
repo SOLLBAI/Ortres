@@ -37,7 +37,7 @@ function writeProgram(folder, script, root) {
  * Keeps the machine's own Codex out: the user's home is an empty folder, and the scenario program
  * is the first `codex` on PATH, because a server also asks that one for its version.
  */
-function isolate(tmp, repoRoot) {
+export function isolate(tmp, repoRoot) {
   const root = NodePath.join(tmp, "codex");
   const userHome = NodePath.join(tmp, "user");
   const userCodexHome = NodePath.join(userHome, ".codex");

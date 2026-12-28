@@ -1,7 +1,9 @@
 // Stands in for `codex app-server`. It answers from this file alone, and what a turn does follows
-// from the words of the message: "run" asks for approval, "wait" stays open until it is stopped.
+// from the words of the message: "run" asks for approval, "wait" stays open until it is stopped, and
+// "app" shows an MCP app of a server beside one that needs a sign-in, which ends the turn.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 
@@ -194,6 +196,70 @@ const onApproval = (requestId, result) => {
   }
 };
 
+const APP = { server: "weather", tool: "get_weather", uri: "ui://weather/dashboard" };
+const SIGN_IN_SERVER = "locked";
+const readOnly = (name, extra) => ({
+  name,
+  title: null,
+  description: `The scenario's ${name}`,
+  inputSchema: { type: "object" },
+  annotations: { readOnlyHint: true, title: `Title of ${name}` },
+  ...extra,
+});
+const mcpServer = (name, runtimeStatus, tools) => ({
+  name,
+  authStatus: "unsupported",
+  resources: [],
+  resourceTemplates: [],
+  runtimeStatus,
+  tools: Object.fromEntries(tools.map((tool) => [tool.name, tool])),
+});
+let signedIn = false;
+
+const showApp = (turn) => {
+  const call = {
+    type: "mcpToolCall",
+    id: `mcp-${NodeCrypto.randomUUID()}`,
+    server: APP.server,
+    tool: APP.tool,
+    arguments: { city: "Oslo" },
+    mcpAppResourceUri: APP.uri,
+  };
+  item(turn, "started", { ...call, status: "inProgress" });
+  item(turn, "completed", {
+    ...call,
+    status: "completed",
+    result: { content: [{ type: "text", text: "Sunny" }], structuredContent: { temp: 21 } },
+  });
+  notify("mcpServer/startupStatus/updated", {
+    threadId: turn.threadId,
+    name: SIGN_IN_SERVER,
+    status: "failed",
+    error: `The ${SIGN_IN_SERVER} MCP server is not logged in. Run \`codex mcp login ${SIGN_IN_SERVER}\`.`,
+    failureReason: null,
+  });
+};
+
+/** Codex waits for the browser at an address of its own. */
+const logIn = async ({ name, threadId }) => {
+  const callback = NodeHttp.createServer((request, response) => {
+    log({ callback: request.url });
+    response.end("Signed in.", () => {
+      callback.close();
+      signedIn = true;
+      notify("mcpServer/oauthLogin/completed", { name, threadId, success: true });
+      const turn = [...running.values()].find((one) => one.threadId === threadId);
+      if (turn !== undefined) answer(turn, "Signed in.");
+    });
+  });
+  await new Promise((resolve) => callback.listen(0, "127.0.0.1", resolve));
+  const page = new URL("https://locked.example/authorize");
+  const redirect = `http://127.0.0.1:${callback.address().port}/callback`;
+  page.searchParams.set("redirect_uri", redirect);
+  page.searchParams.set("state", "scenario-state");
+  return { authorizationUrl: page.href };
+};
+
 const requests = {
   initialize: () => ({
     userAgent: `ortres_scenarios/${VERSION} (scenario)`,
@@ -204,7 +270,30 @@ const requests = {
   "account/read": () => ({ account: { type: "apiKey" }, requiresOpenaiAuth: true }),
   "config/read": () => ({ config: {}, origins: {} }),
   "skills/list": () => ({ data: [] }),
-  "mcpServerStatus/list": () => ({ data: [], nextCursor: null }),
+  "mcpServerStatus/list": ({ serverName }) => ({
+    data: [
+      mcpServer(APP.server, "connected", [
+        readOnly(APP.tool, { _meta: { ui: { resourceUri: APP.uri } } }),
+        readOnly("model_only", { _meta: { ui: { visibility: ["model"] } } }),
+      ]),
+      mcpServer(SIGN_IN_SERVER, signedIn ? "connected" : "authenticationRequired", []),
+    ].filter(({ name }) => name === serverName),
+    nextCursor: null,
+  }),
+  "mcpServer/tool/call": ({ server, tool, arguments: input }) => ({
+    content: [{ type: "text", text: `${server} ran ${tool} for ${input.city}` }],
+    structuredContent: input,
+  }),
+  "mcpServer/resource/read": ({ uri }) => ({
+    contents: [
+      {
+        uri,
+        mimeType: "text/html;profile=mcp-app",
+        text: "<!doctype html><html><body><p>Weather</p></body></html>",
+      },
+    ],
+  }),
+  "mcpServer/oauth/login": logIn,
   "model/list": () => ({
     data: [
       {
@@ -269,11 +358,12 @@ const startTurn = (id, { threadId, input }) => {
   notify("turn/started", { threadId, turn: wireTurn(turn, "inProgress") });
   const text = input.map((part) => part.text ?? "").join("\n");
   if (/\brun\b/i.test(text)) askToRun(turn);
+  else if (/\bapp\b/i.test(text)) showApp(turn);
   else if (/\bwait\b/i.test(text)) sendMessage(turn, "Waiting.");
   else answer(turn, "Hello.");
 };
 
-NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
+NodeReadline.createInterface({ input: process.stdin }).on("line", async (line) => {
   const { id, method, params, result } = JSON.parse(line);
   if (method === undefined) {
     if (approvals.has(id)) onApproval(id, result);
@@ -283,8 +373,9 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
   if (id === undefined) return;
   try {
     if (method === "turn/start") startTurn(id, params);
-    else if (Object.hasOwn(requests, method)) write({ id, result: requests[method](params ?? {}) });
-    else write({ id, error: { code: -32601, message: `Method not found: ${method}` } });
+    else if (Object.hasOwn(requests, method)) {
+      write({ id, result: await requests[method](params ?? {}) });
+    } else write({ id, error: { code: -32601, message: `Method not found: ${method}` } });
   } catch (error) {
     write({ id, error: { code: -32600, message: error.message } });
   }
