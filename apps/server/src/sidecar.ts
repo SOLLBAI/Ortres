@@ -1,3 +1,4 @@
+import type { ServerSelfUpdateCapability } from "@ortres/contracts";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -16,14 +17,8 @@ export const SidecarConfig = Config.all({
 });
 
 /**
- * The stdout line that tells ortresd which public listener to open, the
- * paths its file methods need to answer like this server (home for `~`, and
- * the state folders whose files reads refuse), the database it may read
- * once it records this build's migrations (SOLLBAI/Ortres#1021), and the git
- * this server runs, or null when it runs git through a shell or finds none.
- * `managedPolicy` says an administrator's policy applies, whose settings
- * defaults and locks ortresd does not read.
- * The marketplace catalog is code, so ortresd takes it from here rather than keep a copy.
+ * The stdout line that tells ortresd which public listener to open and what its own methods need
+ * to answer like this server.
  */
 export const sidecarListenLine = (listen: {
   readonly host: string | null;
@@ -35,12 +30,20 @@ export const sidecarListenLine = (listen: {
   readonly secretsDir: string;
   readonly mtlsDir: string;
   readonly dbPath: string;
+  /** ortresd reads the database once it records this migration (SOLLBAI/Ortres#1021). */
   readonly migrationHead: number;
+  /** Null when this server runs git through a shell or finds none. */
   readonly gitCommand: string | null;
   readonly collationLocale: string;
+  /** An administrator's policy applies, whose defaults and locks ortresd does not read. */
   readonly managedPolicy: boolean;
   readonly marketplaceLibraryDir: string;
+  /** The catalog is code, so ortresd takes it from here rather than keep a copy. */
   readonly marketplaceCatalog: ReadonlyArray<unknown> | null;
+  /** Where this server runs its tools. */
+  readonly cwd: string;
+  /** Null when nothing can update this server, which ortresd then tells a client that asks. */
+  readonly serverSelfUpdate: ServerSelfUpdateCapability | null;
 }): string => `ORTRES_SIDECAR_LISTEN ${JSON.stringify(listen)}`;
 
 /** Marks a request forwarded by ortresd; clients cannot know its value. */

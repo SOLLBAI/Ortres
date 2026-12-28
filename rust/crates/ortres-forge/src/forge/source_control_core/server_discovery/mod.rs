@@ -19,6 +19,7 @@ use crate::server_source_control_host::{SourceControlProcessInput, SourceControl
 use crate::server_source_control_provider::{
     SourceControlProviderContext, SourceControlProviderInfo,
 };
+use crate::vcs_process;
 
 pub mod is_vcs_process_spawn_error;
 
@@ -233,7 +234,13 @@ pub fn first_non_empty_line(text: &str) -> Option<String> {
 }
 
 pub fn detail_from_cause(cause: &Value) -> Option<String> {
-    non_empty(cause.get("message").and_then(Value::as_str))
+    // A process error on the wire leaves out the message its class makes.
+    let made = cause
+        .get("_tag")
+        .and_then(Value::as_str)
+        .and_then(|tag| vcs_process::error_message(tag, cause));
+    let message = cause.get("message").and_then(Value::as_str);
+    non_empty(message.or(made.as_deref()))
 }
 
 fn non_empty(value: Option<&str>) -> Option<String> {

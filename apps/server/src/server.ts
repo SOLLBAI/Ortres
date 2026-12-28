@@ -447,6 +447,11 @@ const layerHttpServer = Layer.unwrap(
           managedPolicy: policy.summary !== undefined,
           marketplaceLibraryDir: marketplace.libraryDir,
           marketplaceCatalog: marketplace.catalog,
+          cwd: config.cwd,
+          serverSelfUpdate: ServerSelfUpdate.resolveServerSelfUpdateCapability({
+            desktopManaged: config.mode === "desktop",
+            launcherManaged: (yield* ServiceLauncherClient.resolveServiceLauncherMode()).managed,
+          }),
         }),
       );
     }

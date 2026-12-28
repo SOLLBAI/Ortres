@@ -419,6 +419,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                             )
                         })
                     }
+                    Some(tag) if crate::server_methods::handles(tag) => {
+                        payload.is_some_and(|payload| crate::server_methods::is_local(tag, payload))
+                    }
                     Some(
                         tag @ ("agentProfiles.create"
                         | "agentProfiles.update"
@@ -750,7 +753,9 @@ fn is_device_service_method(tag: &str) -> bool {
 
 /// Methods whose handler may hand its request back to Node.
 pub fn may_hand_back(tag: &str) -> bool {
-    if crate::resource_monitor::resource_monitor::methods::handles(tag) {
+    if crate::resource_monitor::resource_monitor::methods::handles(tag)
+        || crate::server_methods::handles(tag)
+    {
         return true;
     }
     if crate::marketplace::manager::rpc::UNARY.contains(&tag)
@@ -2866,6 +2871,12 @@ fn with_environment_tools(
     router = crate::resource_monitor::resource_monitor::methods::routes(
         router,
         Arc::new(move |scope| require_scope(&resource_scopes, scope)),
+    );
+    let server_scopes = scopes.clone();
+    router = crate::server_methods::routes(
+        router,
+        Arc::new(move |scope| require_scope(&server_scopes, scope)),
+        &state.server_methods,
     );
     let uninstall_scopes = scopes.clone();
     let (registry, vcs) = (state.acp_registry.clone(), state.vcs.clone());
