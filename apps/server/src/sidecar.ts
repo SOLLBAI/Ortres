@@ -62,13 +62,18 @@ export const isSidecarRequest = (
   return difference === 0;
 };
 
+interface SidecarSession {
+  readonly scopes: ReadonlyArray<string>;
+  readonly sessionId: string;
+}
+
 /**
  * First frame on an ortresd-forwarded `/ws` socket, before any encryption.
  * ortresd reads it to authorize the methods it answers itself and never
  * passes it to the client.
  */
-const sidecarSessionFrame = (scopes: ReadonlyArray<string>): string =>
-  JSON.stringify({ _tag: "OrtresdSession", scopes });
+const sidecarSessionFrame = ({ scopes, sessionId }: SidecarSession): string =>
+  JSON.stringify({ _tag: "OrtresdSession", scopes, sessionId });
 
 /**
  * Writes the session frame once the socket opens. A write waits for the open,
@@ -77,12 +82,12 @@ const sidecarSessionFrame = (scopes: ReadonlyArray<string>): string =>
  */
 export const withSidecarSessionFrame = (
   socket: Socket.Socket,
-  scopes: ReadonlyArray<string>,
+  session: SidecarSession,
 ): Socket.Socket =>
   Socket.make({
     reader: Effect.tap(socket.reader, () =>
       socket.writer.pipe(
-        Effect.flatMap((writer) => writer.write(sidecarSessionFrame(scopes))),
+        Effect.flatMap((writer) => writer.write(sidecarSessionFrame(session))),
         // A failed write means a dead socket; ortresd closes one with no session frame.
         Effect.ignore,
         Effect.forkScoped,

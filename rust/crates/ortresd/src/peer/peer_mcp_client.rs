@@ -782,7 +782,7 @@ pub(super) mod tests {
                     },
                     url: url.to_owned(),
                     token: "fixture".to_owned(),
-                            link_thread_stream,
+                    link_thread_stream,
                     link_client_pairing: false,
                     link_pairing_for_link: false,
                 }),

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use pretty_assertions::assert_eq;
@@ -181,7 +182,7 @@ impl World {
                 let cut = (mode == "cut").then(|| Err("reset".to_owned()));
                 PeerResponse {
                     status: 200,
-                    headers: Vec::new(),
+                    headers: HashMap::new(),
                     body: stream::iter([hello].into_iter().chain(cut)).boxed(),
                 }
             }

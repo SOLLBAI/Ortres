@@ -29,6 +29,7 @@ import * as OrtresdGitHubAppTokens from "./OrtresdGitHubAppTokens.ts";
 import * as OrtresdInstallation from "./OrtresdInstallation.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
+import * as OrtresdPeerLinks from "./OrtresdPeerLinks.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
@@ -88,6 +89,9 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "scheduledTaskProjectFolder",
   "scheduledTaskConsumeSecret",
   "scheduledTaskWebhookOrigin",
+  // A link request waits for these, and they wait for no other request of ortresd's.
+  "peerLinksEnabled",
+  "peerLinkProbeFailure",
 ]);
 const RETRY_BASE = Duration.seconds(1);
 const RETRY_MAX = Duration.seconds(30);
@@ -322,6 +326,7 @@ export const layer = Layer.effectDiscard(
     OrtresdTerminals.makeHandlers,
     OrtresdStorageCleanup.makeHandlers,
     OrtresdScheduledTasks.makeHandlers,
+    OrtresdPeerLinks.makeHandlers,
   ]).pipe(
     Effect.flatMap((groups) =>
       Effect.forkScoped(serve(Object.assign({}, ...groups) as NodeRequestHandlers)),
