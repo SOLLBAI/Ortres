@@ -178,6 +178,74 @@ async function waitForOrtresdExit(home) {
   }
 }
 
+/**
+ * What DesktopBackendManager.ts does: `ortresd --attach` first, then the server with ortresd's
+ * address in its environment and the desktop's bootstrap on fd 3, and the server's output goes to
+ * ortresd.
+ */
+async function spawnAsDesktop({ repoRoot, ortresdPath, env, home, port }) {
+  const options = { cwd: repoRoot, windowsHide: true, detached: NodePath.sep !== "\\" };
+  const ortresd = NodeChildProcess.spawn(ortresdPath, ["--attach"], {
+    ...options,
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  // It may end before the server's last output.
+  ortresd.stdin.on("error", () => {});
+  const attach = await new Promise((resolve, reject) => {
+    let text = "";
+    const onData = (data) => {
+      text += data;
+      const line = /^ORTRESD_ATTACH (.*)\n/m.exec(text);
+      if (line === null) return;
+      ortresd.stdout.off("data", onData);
+      resolve(JSON.parse(line[1]));
+    };
+    ortresd.stdout.on("data", onData);
+    ortresd.once("error", reject);
+    ortresd.once("exit", (code) => reject(new Error(`ortresd exited before attaching (${code})`)));
+  });
+  const server = NodeChildProcess.spawn(
+    process.execPath,
+    ["apps/server/src/bin.ts", "--bootstrap-fd", "3"],
+    {
+      ...options,
+      env: {
+        ...env,
+        ORTRES_SIDECAR_PORT: String(attach.internalPort),
+        ORTRES_SIDECAR_SECRET: attach.secret,
+        ORTRES_ORTRESD_URL: attach.ortresdUrl,
+      },
+      stdio: ["ignore", "pipe", "pipe", "pipe"],
+    },
+  );
+  server.stdout.pipe(ortresd.stdin);
+  const bootstrap = {
+    mode: "desktop",
+    noBrowser: true,
+    port,
+    t3Home: home,
+    host: "127.0.0.1",
+    desktopBootstrapToken: "scenario-desktop",
+    tailscaleServeEnabled: false,
+    tailscaleServePort: 443,
+  };
+  server.stdio[3].end(`${JSON.stringify(bootstrap)}\n`);
+  return { server, ortresd };
+}
+
+/** The address `t3 pair` puts in the link it prints for another device. */
+function pairingOrigin(repoRoot, home, env) {
+  const { stdout, stderr } = NodeChildProcess.spawnSync(
+    process.execPath,
+    ["apps/server/src/bin.ts", "pair", "--base-dir", home],
+    { cwd: repoRoot, env, encoding: "utf8", timeout: 60_000 },
+  );
+  const link = /https?:\/\/\S+\/pair\b/.exec(stdout ?? "")?.[0];
+  if (link === undefined) throw new Error(`t3 pair printed no link\n${stderr}`);
+  return new URL(link).origin;
+}
+
 export async function issueToken(repoRoot, home, env, timeoutMs) {
   const started = Date.now();
   let last = "";
@@ -312,7 +380,10 @@ export function createRpcClient(wsUrl) {
 export async function startBackend(options) {
   const { backend, repoRoot, ortresdPath } = options;
   const timeoutMs = options.startupTimeoutMs ?? 60_000;
-  const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), `ortres-scenarios-${backend}-`));
+  // Git answers with the long name of a Windows folder, which is the one to mask.
+  const tmp = NodeFS.realpathSync.native(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), `ortres-scenarios-${backend}-`)),
+  );
   const home = NodePath.join(tmp, "home");
   writeReplaySettings(home, repoRoot);
   const port = await reservePort();
@@ -322,6 +393,7 @@ export async function startBackend(options) {
     throw new Error(`ortresd binary not found at ${ortresdPath}`);
   }
   let child;
+  let ortresd;
   if (backend === "node" || backend === "t3") {
     child = NodeChildProcess.spawn(process.execPath, ["apps/server/src/bin.ts", ...flags], {
       cwd: repoRoot,
@@ -343,6 +415,8 @@ export async function startBackend(options) {
         detached: NodePath.sep !== "\\",
       },
     );
+  } else if (backend === "desktop") {
+    ({ server: child, ortresd } = await spawnAsDesktop({ repoRoot, ortresdPath, env, home, port }));
   } else {
     throw new Error(`Unknown backend: ${backend}`);
   }
@@ -355,10 +429,16 @@ export async function startBackend(options) {
   };
   child.stdout.on("data", (data) => append("", data));
   child.stderr.on("data", (data) => append("!", data));
+  ortresd?.stderr.on("data", (data) => append("!", data));
 
   const exited = new Promise((resolve) => {
     child.once("exit", (code, signal) => resolve({ code, signal }));
   });
+
+  const assertPublicPort = (published) => {
+    if (new URL(published).port === String(port)) return;
+    throw new Error(`${backend} published ${published}, not its public port ${port}\n${logs}`);
+  };
 
   try {
     const runtime = await Promise.race([
@@ -369,17 +449,13 @@ export async function startBackend(options) {
         );
       }),
     ]);
+    assertPublicPort(runtime.origin);
     if (backend === "t3") {
-      if (new URL(runtime.origin).port !== String(port)) {
-        throw new Error(
-          `t3 published ${runtime.origin} instead of ortresd's port ${port}\n${logs}`,
-        );
-      }
       if (logs.includes("Running without Ortres's Rust server")) {
         throw new Error(`t3 runs without ortresd\n${logs}`);
       }
     }
-    const origin = backend === "ortresd" ? `http://127.0.0.1:${port}` : runtime.origin;
+    const { origin } = runtime;
     const token = await issueToken(repoRoot, home, env, timeoutMs);
     const started = Date.now();
     let ticket;
@@ -406,6 +482,7 @@ export async function startBackend(options) {
     if (ticket === undefined) {
       throw new Error(`${backend} did not issue a WebSocket ticket: ${lastError}\n${logs}`);
     }
+    if (backend === "desktop") assertPublicPort(pairingOrigin(repoRoot, home, env));
     const wsUrl = new URL(origin);
     wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
     wsUrl.pathname = "/ws";
@@ -425,6 +502,7 @@ export async function startBackend(options) {
         client.close();
         killTree(child);
         await Promise.race([exited, sleep(5000)]);
+        killTree(ortresd);
         if (backend === "t3") await waitForOrtresdExit(home);
         if (!options.keep) {
           try {
@@ -435,6 +513,7 @@ export async function startBackend(options) {
     };
   } catch (error) {
     killTree(child);
+    killTree(ortresd);
     if (!options.keep) {
       try {
         NodeFS.rmSync(tmp, { recursive: true, force: true });

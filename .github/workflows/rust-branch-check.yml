@@ -131,7 +131,7 @@ jobs:
           ORTRESD: rust/target/debug/ortresd${{ runner.os == 'Windows' && '.exe' || '' }}
         run: |
           status=0
-          for backend in both t3; do
+          for backend in both t3 desktop; do
             node rust/tools/scenarios/run.mjs --backend "$backend" --ortresd "$ORTRESD" || status=1
           done
           exit "$status"
