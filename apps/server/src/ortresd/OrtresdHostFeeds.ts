@@ -7,11 +7,18 @@ import * as Stream from "effect/Stream";
 import { GitManager } from "../git/GitManager.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as Settings from "../serverSettings.ts";
+import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 
 const Feed = Schema.Union([
   Schema.Struct({
-    topic: Schema.Literals(["settings", "merges", "pullRequestStates", "gitPullRequestStates"]),
+    topic: Schema.Literals([
+      "settings",
+      "merges",
+      "pullRequestStates",
+      "gitPullRequestStates",
+      "branches",
+    ]),
   }),
   Schema.Struct({ topic: Schema.Literal("pullRequestChanges"), reference: PullRequestRef }),
 ]);
@@ -29,8 +36,9 @@ export const makeHandlers = Effect.gen(function* () {
   const settings = yield* Settings.ServerSettingsService;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const git = yield* GitManager;
+  const vcsStatus = yield* VcsStatusBroadcaster;
   const scope = yield* Effect.scope;
-  const followed = new Map<string, Fiber.Fiber<void | null>>();
+  const followed = new Map<string, Fiber.Fiber<boolean>>();
 
   const streamOf = (feed: typeof Feed.Type): Stream.Stream<unknown> => {
     switch (feed.topic) {
@@ -51,14 +59,19 @@ export const makeHandlers = Effect.gen(function* () {
         return Stream.unwrap(pullRequests.subscribeStateChanges);
       case "gitPullRequestStates":
         return Stream.unwrap(git.subscribePullRequestStateChanges);
+      case "branches":
+        return vcsStatus.streamBranchChanges;
       case "pullRequestChanges":
         return pullRequests.changes(feed.reference).pipe(Stream.map(() => null));
     }
   };
+  /** Whether ortresd still follows. It says no after a restart, which gave its feeds new ids. */
   const tell = (id: string, value: unknown, ended: boolean) =>
     ortresd["internal.orchestration.hostEvent"]({ id, value, ended }).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning("ortresd did not take a change it follows", { cause }),
+        Effect.logWarning("ortresd did not take a change it follows", { cause }).pipe(
+          Effect.as(true),
+        ),
       ),
     );
 
@@ -67,7 +80,9 @@ export const makeHandlers = Effect.gen(function* () {
       const { id, feed } = yield* decodeFollow(payload).pipe(Effect.orDie);
       if (followed.has(id)) return null;
       const fiber = yield* streamOf(feed).pipe(
-        Stream.runForEach((value) => tell(id, value, false)),
+        Stream.mapEffect((value) => tell(id, value, false)),
+        Stream.takeWhile((follows) => follows),
+        Stream.runDrain,
         Effect.andThen(Effect.suspend(() => tell(id, null, true))),
         Effect.ensuring(Effect.sync(() => followed.delete(id))),
         Effect.forkIn(scope),

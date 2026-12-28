@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 import { GitManager } from "../git/GitManager.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as Settings from "../serverSettings.ts";
+import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdHostFeeds from "./OrtresdHostFeeds.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 
@@ -17,10 +18,11 @@ it.effect("tells ortresd of the changes it follows, once for each id, until it s
     const key = { host: "github.com", repository: "o/r", number: 7 };
     let subscriptions = 0;
     let ends = 0;
+    let follows = true;
     const layerServices = Layer.mergeAll(
       Layer.mock(OrtresdInternal.OrtresdInternal)({
         "internal.orchestration.hostEvent": (event: unknown) =>
-          Queue.offer(told, event).pipe(Effect.as(null)),
+          Queue.offer(told, event).pipe(Effect.map(() => follows)),
       } as never),
       Layer.mock(PullRequestService.PullRequestService)({
         subscribeStateChanges: Effect.gen(function* () {
@@ -31,6 +33,12 @@ it.effect("tells ortresd of the changes it follows, once for each id, until it s
         changes: () => Stream.make(undefined),
       }),
       Layer.mock(GitManager)({}),
+      Layer.mock(VcsStatusBroadcaster)({
+        streamBranchChanges: Stream.make(
+          { cwd: "/one", refName: "main" },
+          { cwd: "/two", refName: null },
+        ),
+      }),
       Settings.layerTest(),
     );
     yield* Effect.gen(function* () {
@@ -49,6 +57,12 @@ it.effect("tells ortresd of the changes it follows, once for each id, until it s
       yield* handlers.orchestrationFollow({ id: "changes", feed });
       assert.deepEqual(yield* Queue.take(told), { id: "changes", value: null, ended: false });
       assert.deepEqual(yield* Queue.take(told), { id: "changes", value: null, ended: true });
+
+      follows = false;
+      yield* handlers.orchestrationFollow({ id: "old", feed: { topic: "branches" } });
+      const branch = { cwd: "/one", refName: "main" };
+      assert.deepEqual(yield* Queue.take(told), { id: "old", value: branch, ended: false });
+      assert.deepEqual(yield* Queue.take(told), { id: "old", value: null, ended: true });
     }).pipe(Effect.provide(layerServices));
   }).pipe(Effect.scoped),
 );

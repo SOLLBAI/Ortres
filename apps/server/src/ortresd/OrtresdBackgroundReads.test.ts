@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { PullRequestOperationError } from "@ortres/contracts";
+import { PullRequestOperationError, SourceControlProviderKind } from "@ortres/contracts";
 import { PullRequestProviderError } from "@ortres/source-control-core/server/PullRequestProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -29,7 +29,7 @@ it.effect("reads a pull request in the background and keeps why a read failed", 
                 operation: "detail",
                 detail: "Wait",
                 cause: new PullRequestProviderError({
-                  provider: "gitlab",
+                  provider: SourceControlProviderKind.make("gitlab"),
                   operation: "getDetail",
                   reason: "rate-limited",
                   detail: "Wait",

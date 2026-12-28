@@ -22,7 +22,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { VcsAutomaticFetchInterval } from "../vcs/VcsAutomaticFetchInterval.ts";
-import { VcsAutoPullPolicy } from "../vcs/VcsStatusBroadcaster.ts";
+import { VcsAutoPullPolicy, VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
 import * as OrtresdAcpManagement from "./OrtresdAcpManagement.ts";
@@ -460,6 +460,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             ),
             Layer.succeed(SourceControlBuiltInDrivers.SourceControlDrivers, []),
             Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+            Layer.mock(VcsStatusBroadcaster)({}),
             Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
               resolveLink: () => undefined,
             }),

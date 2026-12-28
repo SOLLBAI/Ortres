@@ -481,7 +481,8 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
   // A change of a feed that ortresd follows (OrtresdHostFeeds.ts), or its end.
   Rpc.make("internal.orchestration.hostEvent", {
     payload: { id: Schema.String, value: Schema.Unknown, ended: Schema.Boolean },
-    success: Schema.Null,
+    // Whether ortresd follows the feed.
+    success: Schema.Boolean,
   }),
   Rpc.make("internal.orchestration.scheduleEffectWork", {
     success: Schema.Struct({ id: Schema.Int }),
