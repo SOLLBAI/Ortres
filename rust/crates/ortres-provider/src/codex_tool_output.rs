@@ -394,6 +394,7 @@ mod tests {
         })
     }
 
+    // CodexAdapterV2.test.ts:14087
     #[test]
     fn dynamic_tool_output_cases() {
         let item = merge(
@@ -406,12 +407,13 @@ mod tests {
                     {"type": "inputImage", "imageUrl": "data:image/png;base64,"},
                     {"type": "inputImage", "imageUrl": "data:image/svg+xml;base64,PHN2Zz4="},
                     {"type": "inputImage", "imageUrl": "data:text/plain;base64,QQ=="},
+                    {"type": "inputAudio", "audioUrl": "data:audio/wav;base64,AAAA"},
                 ],
             }),
         );
         assert_eq!(
             show(codex_dynamic_tool_output(&item)),
-            r#"[{"type":"inputText","text":"x"},{"type":"image","mimeType":"image/png","data":"iVBOR="},{"type":"inputImage","imageUrl":"https://x/y.png"},{"type":"inputImage","imageUrl":"data:image/png;base64,"},{"type":"image","mimeType":"image/svg+xml","data":"PHN2Zz4="},{"type":"inputImage","imageUrl":"data:text/plain;base64,QQ=="}]"#
+            r#"[{"type":"inputText","text":"x"},{"type":"image","mimeType":"image/png","data":"iVBOR="},{"type":"inputImage","imageUrl":"https://x/y.png"},{"type":"inputImage","imageUrl":"data:image/png;base64,"},{"type":"image","mimeType":"image/svg+xml","data":"PHN2Zz4="},{"type":"inputImage","imageUrl":"data:text/plain;base64,QQ=="},{"type":"inputAudio","audioUrl":"data:audio/wav;base64,AAAA"}]"#
         );
 
         let cases: [(&str, &str); 4] = [

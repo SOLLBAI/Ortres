@@ -4,42 +4,50 @@
 //! `turnTerminalizationPermit`. Here one lock holds all of it and no handler waits while holding
 //! it, so a turn's events leave in one piece without a permit.
 
+mod failures;
+mod goals;
 mod items;
 mod requests;
+mod stops;
+mod subagents;
+mod turns;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
+use jiff::tz::TimeZone;
 use ortres_provider::adapter_event::{
-    FailedTurnStatus, MessageUpdated, NodeUpdated, ProviderAdapterV2Event, ProviderSessionUpdated,
-    ProviderTurnUpdated, SettledTurnStatus, ThreadDisposition, TurnItemUpdated, TurnTerminal,
-    TurnTerminalFailed, TurnTerminalSettled,
+    MessageUpdated, NodeUpdated, ProviderAdapterV2Event, ProviderSessionUpdated, TurnItemUpdated,
+    TurnTerminal,
 };
 use ortres_provider::codex_approvals::PatchChangeKind;
-use ortres_provider::codex_failure::{
-    codex_error_info_code, codex_terminal_failure_class, with_codex_managed_failure,
-};
-use ortres_provider::codex_items::{
-    codex_native_item_ref, map_codex_turn_status, provider_turn_status_to_terminal,
-};
+use ortres_provider::codex_items::{codex_native_item_ref, map_codex_turn_status};
 use ortres_provider::codex_turn_usage::{CodexThreadTokenUsage, CodexTurnTokenUsageState};
 use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
 use ortres_provider::provider_adapter_input::{
-    ProviderAdapterV2RuntimePolicy, ProviderAdapterV2TurnInput,
+    ProviderAdapterV2AppContextEntry, ProviderAdapterV2RuntimePolicy, ProviderAdapterV2TurnInput,
 };
-use ortres_provider::provider_core::server_id_allocator::derive;
-use ortres_provider::provider_failure_text::{ProviderFailureInput, make_provider_failure};
+use ortres_provider::provider_core::server_id_allocator::{IdAllocatorV2, derive};
+use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
 use ortres_provider::text_delta_coalescer::{ProviderTextDeltaCoalescer, ProviderTextDeltaUpdate};
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
 
-use super::params::{codex_provider_turn_token_usage, native_ref, native_thread_id_of};
-use super::{CODEX_PROVIDER, codex_timestamp, now_iso};
+use super::params::{codex_provider_turn_token_usage, native_thread_id_of};
+use super::{CODEX_PROVIDER, CodexAdapterV2Options, codex_timestamp, now_iso};
+pub(super) use failures::CapacityFailure;
+use failures::{CapacityContinuation, LimitedItem, NextAttempt, NoticedFailure, ProviderRetry};
+use goals::Goals;
+pub(super) use goals::{GoalHold, provider_goal};
 use items::ImageWork;
 pub(super) use items::{McpAppCapture, patch_change_kind};
 pub(super) use requests::{Allowance, Approval, McpSignIn};
 use requests::{PendingRequest, SessionApprovals};
+pub(super) use stops::Terminal;
+use subagents::{PendingChildTurn, Subagent, ThreadSelection};
+pub(super) use turns::{Signal, TurnContext};
 
 /// `CODEX_ASSISTANT_DELTA_FLUSH_INTERVAL_MS`.
 const DELTA_FLUSH_INTERVAL_MS: u64 = 50;
@@ -47,6 +55,74 @@ const DELTA_FLUSH_INTERVAL_MS: u64 = 50;
 const PLAN_DELTA_FLUSH_INTERVAL_MS: u64 = 400;
 
 pub(super) type EventResult = Result<ProviderAdapterV2Event, ProviderAdapterV2Error>;
+
+/// What the state needs from Codex. Handlers of notifications hold back the answers of Codex, so a
+/// task of its own does each.
+pub(super) enum Chore {
+    /// A child began a turn after its parent was stopped.
+    InterruptLateChild {
+        native_thread_id: String,
+        native_turn_id: String,
+    },
+    ReadChildModel {
+        native_thread_id: String,
+    },
+    /// A held run ends unless Codex continues it.
+    ExpireGoalHold {
+        native_thread_id: String,
+        hold_id: u64,
+    },
+    /// A delegated task will wake the thread, so its goal rests until then.
+    PauseGoalForWake {
+        native_thread_id: String,
+        hold: Box<GoalHold>,
+    },
+    StopOrphanGoalTurn {
+        native_thread_id: String,
+        native_turn_id: String,
+    },
+    /// A turn completed while its commands ran.
+    SettleExitedCommands {
+        native_thread_id: String,
+        native_turn_id: String,
+    },
+    /// Codex drops the client's context when it compacts a thread.
+    RestoreContext {
+        native_thread_id: String,
+        context: Value,
+    },
+    /// Codex still tries again by itself when the retry budget ends.
+    FailStalledRetry {
+        native_thread_id: String,
+        native_turn_id: String,
+        retry_id: u64,
+        after: Duration,
+    },
+    RetryAtCapacity {
+        failure: Box<CapacityFailure>,
+        after: Duration,
+    },
+    /// A usage limit ended a run and nothing said yet when it resets.
+    ReadUsageReset {
+        context: Arc<TurnContext>,
+        terminal: Box<TurnTerminal>,
+    },
+    SamplePromptSuggestion {
+        context: Arc<TurnContext>,
+    },
+}
+
+impl Chore {
+    /// How long the chore waits before it begins.
+    pub fn delay(&self) -> Option<Duration> {
+        match self {
+            Self::FailStalledRetry { after, .. } | Self::RetryAtCapacity { after, .. } => {
+                Some(*after)
+            }
+            _ => None,
+        }
+    }
+}
 
 /// Where events go; `None` once the stream has failed or closed.
 struct Events(Option<mpsc::UnboundedSender<EventResult>>);
@@ -65,15 +141,9 @@ impl Events {
     }
 }
 
-/// `ActiveCodexTurnContext` of a root turn, with what the TypeScript keeps per turn in maps of the
-/// session.
+/// `ActiveCodexTurnContext`, with what the TypeScript keeps per turn in maps of the session.
 struct ActiveTurn {
-    input: Arc<ProviderAdapterV2TurnInput>,
-    native_turn_id: String,
-    provider_turn_id: String,
-    started_at: String,
-    /// `itemPositions`: the ordinal and the start of each native item.
-    item_positions: HashMap<String, (u64, String)>,
+    context: Arc<TurnContext>,
     message_phases: HashMap<String, String>,
     async_message_ids: HashSet<String>,
     /// `fileChangeKindsByItem`.
@@ -90,121 +160,47 @@ struct ActiveTurn {
     hook_stop_reason: Option<String>,
     /// The commands that ended with their native thread; other tools can keep the turn after it.
     closed_command_ids: HashSet<String>,
-}
-
-/// What a native item's node and turn item have in common with every other's.
-struct ItemFrame<'a> {
-    native_item_id: &'a str,
-    node_id: &'a str,
-    turn_item_id: &'a str,
-    ordinal: u64,
-    kind: &'a str,
-    node_status: &'a str,
-    status: &'a str,
-    started_at: &'a str,
-    completed_at: Option<&'a str>,
-    updated_at: &'a str,
+    /// `unknownOutcomeCommandItemsByTurn`: commands shown as cancelled whose result may still come.
+    unknown_outcome_command_ids: HashSet<String>,
+    /// `offeredContinuationItemsByTurn`.
+    offered_command_ids: HashSet<String>,
+    /// `recoveredProviderRetries`.
+    recovered_retries: u64,
+    /// `latestProviderFailure`: what Codex said ends the turn.
+    latest_failure: Option<NoticedFailure>,
+    /// The turn's entry in `providerRetries`.
+    retry: Option<ProviderRetry>,
+    /// `capacityRetryAttempt`.
+    capacity_attempts: u64,
+    capacity_pending: Option<NextAttempt>,
+    applied_service_tier: Option<String>,
 }
 
 impl ActiveTurn {
-    /// `resolveItemPosition`.
-    fn position(&mut self, native_item_id: &str, started_at: Option<String>) -> (u64, String) {
-        if let Some(position) = self.item_positions.get(native_item_id) {
-            return position.clone();
+    fn new(context: Arc<TurnContext>) -> Self {
+        Self {
+            context,
+            message_phases: HashMap::new(),
+            async_message_ids: HashSet::new(),
+            file_change_kinds: HashMap::new(),
+            running_compactions: Vec::new(),
+            running_web_searches: Map::new(),
+            running_commands: Map::new(),
+            running_tools: Map::new(),
+            mcp_app_captures: Vec::new(),
+            images: ImageWork::default(),
+            plan_ids: HashMap::new(),
+            hook_stop_reason: None,
+            closed_command_ids: HashSet::new(),
+            unknown_outcome_command_ids: HashSet::new(),
+            offered_command_ids: HashSet::new(),
+            recovered_retries: 0,
+            latest_failure: None,
+            retry: None,
+            capacity_attempts: 0,
+            capacity_pending: None,
+            applied_service_tier: None,
         }
-        let ordinal = self.input.provider_turn_ordinal * 100 + self.item_positions.len() as u64 + 1;
-        let position = (ordinal, started_at.unwrap_or_else(now_iso));
-        self.item_positions
-            .insert(native_item_id.to_owned(), position.clone());
-        position
-    }
-
-    /// The `OrchestrationV2ProviderTurn` record, without its optional fields.
-    fn record(&self, status: &str, completed_at: Option<&str>) -> Value {
-        json!({
-            "id": self.provider_turn_id,
-            "providerThreadId": self.input.provider_thread["id"],
-            "nodeId": self.input.root_node_id,
-            "runAttemptId": self.input.attempt_id,
-            "nativeTurnRef": native_ref(&self.native_turn_id),
-            "ordinal": self.input.provider_turn_ordinal,
-            "status": status,
-            "startedAt": self.started_at,
-            "completedAt": completed_at,
-        })
-    }
-
-    fn updated(&self, provider_turn: Value) -> ProviderAdapterV2Event {
-        ProviderAdapterV2Event::ProviderTurnUpdated(ProviderTurnUpdated {
-            driver: CODEX_PROVIDER.to_owned(),
-            thread_id: Some(self.input.thread_id.clone()),
-            provider_turn,
-            retained_runtime_request_ids: None,
-        })
-    }
-
-    /// The node and the turn item of a native item, which its own type adds to.
-    fn frame(&self, frame: &ItemFrame<'_>) -> (Value, Value) {
-        let input = &self.input;
-        let provider_thread_id = &input.provider_thread["id"];
-        let node = json!({
-            "id": frame.node_id,
-            "threadId": input.thread_id,
-            "runId": input.run_id,
-            "parentNodeId": input.root_node_id,
-            "rootNodeId": input.root_node_id,
-            "kind": frame.kind,
-            "status": frame.node_status,
-            "countsForRun": false,
-            "providerThreadId": provider_thread_id,
-            "providerTurnId": self.provider_turn_id,
-            "nativeItemRef": codex_native_item_ref(frame.native_item_id),
-            "runtimeRequestId": null,
-            "checkpointScopeId": null,
-            "startedAt": frame.started_at,
-            "completedAt": frame.completed_at,
-        });
-        let turn_item = json!({
-            "id": frame.turn_item_id,
-            "threadId": input.thread_id,
-            "runId": input.run_id,
-            "nodeId": frame.node_id,
-            "providerThreadId": provider_thread_id,
-            "providerTurnId": self.provider_turn_id,
-            "nativeItemRef": codex_native_item_ref(frame.native_item_id),
-            "parentItemId": null,
-            "ordinal": frame.ordinal,
-            "status": frame.status,
-            "title": null,
-            "startedAt": frame.started_at,
-            "completedAt": frame.completed_at,
-            "updatedAt": frame.updated_at,
-        });
-        (node, turn_item)
-    }
-
-    /// [`Self::frame`] with the ids and the position the native item itself has.
-    fn item(
-        &mut self,
-        native_item_id: &str,
-        kind: &str,
-        (node_status, status): (&str, &str),
-        completed: bool,
-        updated_at: &str,
-    ) -> (Value, Value) {
-        let (ordinal, started_at) = self.position(native_item_id, None);
-        self.frame(&ItemFrame {
-            native_item_id,
-            node_id: &derive::node_from_provider_item(CODEX_PROVIDER, native_item_id),
-            turn_item_id: &derive::turn_item_from_provider_item(CODEX_PROVIDER, native_item_id),
-            ordinal,
-            kind,
-            node_status,
-            status,
-            started_at: &started_at,
-            completed_at: completed.then_some(updated_at),
-            updated_at,
-        })
     }
 
     /// `buildAgentMessageArtifacts`.
@@ -212,7 +208,7 @@ impl ActiveTurn {
         let updated_at = now_iso();
         let status = if completed { "completed" } else { "running" };
         let message_id = derive::message_from_provider_item(CODEX_PROVIDER, item_id);
-        let (node, mut turn_item) = self.item(
+        let (node, mut turn_item) = self.context.item(
             item_id,
             "assistant_message",
             (status, status),
@@ -223,8 +219,8 @@ impl ActiveTurn {
             "createdBy": "agent",
             "creationSource": "provider",
             "id": message_id,
-            "threadId": self.input.thread_id,
-            "runId": self.input.run_id,
+            "threadId": self.context.thread_id,
+            "runId": self.context.run_id,
             "nodeId": node["id"],
             "role": "assistant",
             "text": text,
@@ -327,6 +323,10 @@ impl Turns {
 
 pub(super) struct State {
     events: Events,
+    chores: mpsc::UnboundedSender<Chore>,
+    id_allocator: IdAllocatorV2,
+    /// Takes the wakes of idle threads; `None` when nobody handles them.
+    continuations: Option<ProviderContinuationRequests>,
     /// The session's record without its startup phase.
     session: Value,
     pub retired: bool,
@@ -344,13 +344,41 @@ pub(super) struct State {
     /// The turns `turn/start` was sent for and that Codex has not named yet, by native thread.
     pending_root_turns: HashMap<String, Arc<ProviderAdapterV2TurnInput>>,
     turns: Turns,
+    goals: Goals,
     terminalized_non_completed: HashSet<String>,
     usage_by_thread: HashMap<String, CodexTurnTokenUsageState>,
-    /// `subagentSelections`, of which only the model matters without subagents.
-    thread_models: HashMap<String, String>,
+    /// `rateLimitSnapshot`.
+    rate_limits: Option<Value>,
+    /// The zone Codex writes times in.
+    time_zone: TimeZone,
+    /// `limitedTurnItems`, by provider thread.
+    limited_items: HashMap<String, LimitedItem>,
+    last_retry_id: u64,
+    /// `capacityContinuations`, by native thread.
+    capacity_continuations: HashMap<String, CapacityContinuation>,
+    /// `subagentSelections`: what every native thread runs with, as far as Codex said.
+    thread_selections: HashMap<String, ThreadSelection>,
     /// A reroute names one turn; until new settings arrive, the thread's model is unknown.
     rerouted_turn_models: HashMap<String, String>,
     rerouted_threads: HashSet<String>,
+
+    /// `subagentThreads`, by native thread.
+    subagents: HashMap<String, Subagent>,
+    pending_child_turns: HashMap<String, Vec<PendingChildTurn>>,
+    /// `nextProviderTurnOrdinals`, by a child's native thread.
+    last_turn_ordinals: HashMap<String, u64>,
+    /// `interruptingNativeTurns`: the turns a Stop is under way for.
+    interrupting: HashSet<String>,
+    turn_waiters: HashMap<String, Signal>,
+    /// The commands of turns that a Stop ended, until it has stopped them too.
+    stopped_commands: HashMap<String, Map<String, Value>>,
+    /// `deferredRootTerminals`, oldest first.
+    deferred_terminals: Vec<(Arc<TurnContext>, TurnTerminal)>,
+    /// `userStoppedCommandItemIds`: commands the user is stopping without stopping the turn.
+    user_stopped_commands: HashSet<String>,
+    /// `additionalContextByThread`: the app context each native thread was sent.
+    additional_context: HashMap<String, Value>,
+    threads_awaiting_context: HashSet<String>,
 
     agent_message_deltas: ProviderTextDeltaCoalescer,
     reasoning_deltas: ProviderTextDeltaCoalescer,
@@ -376,9 +404,18 @@ pub(super) struct State {
 }
 
 impl State {
-    pub fn new(events: mpsc::UnboundedSender<EventResult>, session: Value) -> Self {
+    pub fn new(
+        events: mpsc::UnboundedSender<EventResult>,
+        chores: mpsc::UnboundedSender<Chore>,
+        options: &CodexAdapterV2Options,
+        time_zone: TimeZone,
+        session: Value,
+    ) -> Self {
         Self {
             events: Events(Some(events)),
+            chores,
+            id_allocator: options.id_allocator.clone(),
+            continuations: options.continuation_requests.clone(),
             session,
             retired: false,
             initialized: false,
@@ -389,9 +426,25 @@ impl State {
             reported_startup_phase: None,
             pending_root_turns: HashMap::new(),
             turns: Turns::default(),
+            goals: Goals::default(),
             terminalized_non_completed: HashSet::new(),
             usage_by_thread: HashMap::new(),
-            thread_models: HashMap::new(),
+            rate_limits: None,
+            time_zone,
+            limited_items: HashMap::new(),
+            last_retry_id: 0,
+            capacity_continuations: HashMap::new(),
+            thread_selections: HashMap::new(),
+            subagents: HashMap::new(),
+            pending_child_turns: HashMap::new(),
+            last_turn_ordinals: HashMap::new(),
+            interrupting: HashSet::new(),
+            turn_waiters: HashMap::new(),
+            stopped_commands: HashMap::new(),
+            deferred_terminals: Vec::new(),
+            user_stopped_commands: HashSet::new(),
+            additional_context: HashMap::new(),
+            threads_awaiting_context: HashSet::new(),
             rerouted_turn_models: HashMap::new(),
             rerouted_threads: HashSet::new(),
             agent_message_deltas: ProviderTextDeltaCoalescer::new(DELTA_FLUSH_INTERVAL_MS),
@@ -411,6 +464,10 @@ impl State {
 
     fn emit(&self, event: ProviderAdapterV2Event) {
         self.events.emit(event);
+    }
+
+    fn chore(&self, chore: Chore) {
+        let _ = self.chores.send(chore);
     }
 
     /// `Queue.fail`: readers take what is buffered before they see the failure.
@@ -579,10 +636,13 @@ impl State {
             return;
         };
         self.rerouted_threads.remove(native_thread_id);
-        if let Some(model) = payload["threadSettings"]["model"].as_str() {
-            self.thread_models
-                .insert(native_thread_id.to_owned(), model.to_owned());
-        }
+        let settings = &payload["threadSettings"];
+        self.update_selection(
+            native_thread_id,
+            text_of(settings, "model"),
+            settings.get("effort"),
+            settings.get("serviceTier"),
+        );
     }
 
     /// `model/rerouted`.
@@ -597,8 +657,7 @@ impl State {
         self.rerouted_turn_models
             .insert(turn_id.to_owned(), model.to_owned());
         self.rerouted_threads.insert(native_thread_id.to_owned());
-        self.thread_models
-            .insert(native_thread_id.to_owned(), model.to_owned());
+        self.update_selection(native_thread_id, Some(model), None, None);
     }
 
     /// `reportedTurnModel`.
@@ -609,7 +668,57 @@ impl State {
         if self.rerouted_threads.contains(native_thread_id) {
             return None;
         }
-        self.thread_models.get(native_thread_id).cloned()
+        self.thread_selections
+            .get(native_thread_id)
+            .map(|selection| selection.model.clone())
+    }
+
+    // The app context that `turn/start` carries.
+
+    pub fn set_additional_context(&mut self, native_thread_id: &str, context: Option<&Value>) {
+        match context {
+            Some(context) => self
+                .additional_context
+                .insert(native_thread_id.to_owned(), context.clone()),
+            None => self.additional_context.remove(native_thread_id),
+        };
+    }
+
+    /// The notes among `notes` that the thread has not been sent in this form.
+    pub fn unsent_notes<'a>(
+        &self,
+        native_thread_id: &str,
+        notes: &'a [ProviderAdapterV2AppContextEntry],
+    ) -> Vec<&'a ProviderAdapterV2AppContextEntry> {
+        let sent = self.additional_context.get(native_thread_id);
+        notes
+            .iter()
+            .filter(|note| {
+                sent.and_then(|sent| sent[&note.key]["value"].as_str()) != Some(note.text.as_str())
+            })
+            .collect()
+    }
+
+    pub fn notes_sent(
+        &mut self,
+        native_thread_id: &str,
+        notes: &[&ProviderAdapterV2AppContextEntry],
+    ) {
+        if notes.is_empty() {
+            return;
+        }
+        let sent = self
+            .additional_context
+            .entry(native_thread_id.to_owned())
+            .or_insert_with(|| json!({}));
+        for note in notes {
+            sent[&note.key] = json!({ "kind": "untrusted", "value": note.text });
+        }
+    }
+
+    /// Forgets what the thread's turns used, which a rollback takes back.
+    pub fn forget_usage(&mut self, native_thread_id: &str) {
+        self.usage_by_thread.remove(native_thread_id);
     }
 
     // Turns.
@@ -623,10 +732,24 @@ impl State {
         self.is_active(native_turn_id) || self.turns.settled.contains_key(native_turn_id)
     }
 
+    /// The native id of an active turn.
+    pub fn native_turn_of(&self, provider_turn_id: &str) -> Option<String> {
+        let mut turns = self.turns.active.values();
+        turns
+            .find(|turn| turn.context.provider_turn_id == provider_turn_id)
+            .map(|turn| turn.context.native_turn_id.clone())
+    }
+
+    /// The app thread of an active turn's input.
+    pub fn app_thread_of(&self, native_turn_id: &str) -> Option<String> {
+        let turn = self.turns.active.get(native_turn_id)?;
+        Some(turn.context.input.thread_id.clone())
+    }
+
     /// The policy an active turn runs under.
     pub fn runtime_policy(&self, native_turn_id: &str) -> Option<&ProviderAdapterV2RuntimePolicy> {
         let turn = self.turns.active.get(native_turn_id)?;
-        Some(&turn.input.runtime_policy)
+        Some(&turn.context.input.runtime_policy)
     }
 
     /// What an active turn's running file change does to each file.
@@ -648,19 +771,18 @@ impl State {
         self.turns
             .active
             .values()
-            .filter(|turn| {
-                native_thread_id_of(&turn.input.provider_thread) == Some(native_thread_id)
-            })
-            .min_by(|left, right| left.started_at.cmp(&right.started_at))
-            .map(|turn| turn.native_turn_id.clone())
+            .filter(|turn| turn.context.native_thread_id() == Some(native_thread_id))
+            .min_by(|left, right| left.context.started_at.cmp(&right.context.started_at))
+            .map(|turn| turn.context.native_turn_id.clone())
     }
 
-    /// The run attempt of every active turn, by native turn id.
-    pub fn active_attempts(&self) -> HashMap<String, String> {
+    /// The run attempt of every turn that still projects, by native turn id.
+    pub fn attempts(&self) -> HashMap<String, String> {
         self.turns
-            .active
+            .settled
             .iter()
-            .map(|(id, turn)| (id.clone(), turn.input.attempt_id.clone()))
+            .chain(&self.turns.active)
+            .map(|(id, turn)| (id.clone(), turn.context.input.attempt_id.clone()))
             .collect()
     }
 
@@ -694,57 +816,64 @@ impl State {
         pending
     }
 
-    /// `registerRootTurn`.
+    /// `registerRootTurn`. A `queued` turn has been accepted and does not run yet.
     pub fn register_root_turn(
         &mut self,
         input: Arc<ProviderAdapterV2TurnInput>,
         native_turn_id: &str,
         started_at: String,
+        queued: bool,
     ) {
         if self.is_active(native_turn_id) {
             return;
         }
-        if let Some(native_thread_id) = native_thread_id_of(&input.provider_thread) {
-            if self.forget_starting_servers(native_thread_id) {
-                self.report_startup_phase();
-            }
-            let usage = self
-                .usage_by_thread
-                .entry(native_thread_id.to_owned())
-                .or_default();
-            if usage.active_turn_id.as_deref() != Some(native_turn_id) {
-                usage.by_turn_id.clear();
-                usage.active_turn_id = Some(native_turn_id.to_owned());
-                usage.accumulator(native_turn_id);
-            }
-            self.end_session_approvals_on_mode_change(
-                native_thread_id,
-                input.runtime_policy.runtime_mode,
-            );
+        if let Some(native_thread_id) = native_thread_id_of(&input.provider_thread)
+            && self.forget_starting_servers(native_thread_id)
+        {
+            self.report_startup_phase();
         }
-        let turn = ActiveTurn {
+        let continuation = native_thread_id_of(&input.provider_thread)
+            .and_then(|native_thread_id| self.capacity_continuations.remove(native_thread_id));
+        let context = Arc::new(TurnContext::of_root(
             input,
-            native_turn_id: native_turn_id.to_owned(),
-            provider_turn_id: derive::provider_turn(CODEX_PROVIDER, native_turn_id),
+            native_turn_id,
             started_at,
-            item_positions: HashMap::new(),
-            message_phases: HashMap::new(),
-            async_message_ids: HashSet::new(),
-            file_change_kinds: HashMap::new(),
-            running_compactions: Vec::new(),
-            running_web_searches: Map::new(),
-            running_commands: Map::new(),
-            running_tools: Map::new(),
-            mcp_app_captures: Vec::new(),
-            images: ImageWork::default(),
-            plan_ids: HashMap::new(),
-            hook_stop_reason: None,
-            closed_command_ids: HashSet::new(),
-        };
-        let event = turn.updated(turn.record("running", None));
-        self.turns.active.insert(native_turn_id.to_owned(), turn);
-        self.emit(event);
+            self.continuations.is_some(),
+            queued.then(Signal::new),
+        ));
+        self.begin_turn(&context);
+        self.turns.active.insert(
+            native_turn_id.to_owned(),
+            ActiveTurn::new(Arc::clone(&context)),
+        );
+        self.limited_items.remove(context.provider_thread_id());
+        if let Some(continuation) = continuation {
+            self.adopt_capacity_retry(continuation, native_turn_id);
+        }
+        self.emit(context.updated(context.record("running", None)));
+        self.remember_root_thread(&context.provider_thread);
         self.emit_mcp_startup_failures(native_turn_id);
+    }
+
+    /// `beginTurnTokenUsage` and `endSessionApprovalsOnModeChange`.
+    fn begin_turn(&mut self, context: &TurnContext) {
+        let Some(native_thread_id) = context.native_thread_id() else {
+            return;
+        };
+        let native_turn_id = &context.native_turn_id;
+        let usage = self
+            .usage_by_thread
+            .entry(native_thread_id.to_owned())
+            .or_default();
+        if usage.active_turn_id.as_ref() != Some(native_turn_id) {
+            usage.by_turn_id.clear();
+            usage.active_turn_id = Some(native_turn_id.clone());
+            usage.accumulator(native_turn_id);
+        }
+        self.end_session_approvals_on_mode_change(
+            native_thread_id,
+            context.input.runtime_policy.runtime_mode,
+        );
     }
 
     /// `turn/started`. It can come before the answer to `turn/start`.
@@ -755,11 +884,18 @@ impl State {
         else {
             return;
         };
-        if self.is_active(native_turn_id) {
+        if let Some(turn) = self.turns.active.get(native_turn_id) {
+            if let Some(start) = &turn.context.native_start {
+                start.set();
+            }
             return;
         }
-        if let Some(input) = self.pending_root_turns.remove(native_thread_id) {
-            self.register_root_turn(input, native_turn_id, codex_timestamp(&turn["startedAt"]));
+        let started_at = &turn["startedAt"];
+        match self.pending_root_turns.remove(native_thread_id) {
+            Some(input) => {
+                self.register_root_turn(input, native_turn_id, codex_timestamp(started_at), false);
+            }
+            None => self.unrequested_turn_started(native_thread_id, native_turn_id, started_at),
         }
     }
 
@@ -785,33 +921,65 @@ impl State {
         let Some(turn) = self.turns.active.get(turn_id) else {
             return;
         };
-        let mut record = turn.record("running", None);
+        let mut record = turn.context.record("running", None);
         record["tokenUsage"] = codex_provider_turn_token_usage(token_usage, &now_iso());
-        self.emit(turn.updated(record));
+        self.emit(turn.context.updated(record));
     }
 
-    /// `turn/completed`.
-    pub fn turn_completed(&mut self, payload: &Value) {
+    /// `turn/completed`. `waits_for_wake` says whether a delegated task will wake the thread, for a
+    /// turn that is held for a goal.
+    pub fn turn_completed(&mut self, payload: &Value, waits_for_wake: bool) {
         let native_turn = &payload["turn"];
+        if let Some(native_thread_id) = text_of(payload, "threadId")
+            && self.threads_awaiting_context.remove(native_thread_id)
+            && let Some(context) = self.additional_context.get(native_thread_id)
+        {
+            self.chore(Chore::RestoreContext {
+                native_thread_id: native_thread_id.to_owned(),
+                context: context.clone(),
+            });
+        }
         let Some(turn_id) = text_of(native_turn, "id").filter(|id| self.is_active(id)) else {
             return;
         };
         let Some(status) = text_of(native_turn, "status").and_then(map_codex_turn_status) else {
             return;
         };
+        let stopped = status == "completed" && self.interrupting.contains(turn_id);
+        let completed_at = codex_timestamp(&native_turn["completedAt"]);
+        let error = &native_turn["error"];
+        if status == "failed" && self.retry_at_capacity(turn_id, &completed_at, error) {
+            return;
+        }
         self.finalize_turn(
             turn_id,
-            status,
-            &codex_timestamp(&native_turn["completedAt"]),
-            &native_turn["error"],
+            if stopped { "interrupted" } else { status },
+            &completed_at,
+            error,
+            waits_for_wake,
+            false,
         );
     }
 
-    /// `finalizeCodexTurn` and `emitRootTerminal`.
-    fn finalize_turn(&mut self, turn_id: &str, status: &str, completed_at: &str, error: &Value) {
-        if status != "completed" {
-            self.terminalized_non_completed.insert(turn_id.to_owned());
+    /// `finalizeCodexTurn`. With `continue_run` the turn ends and its run goes on in another.
+    fn finalize_turn(
+        &mut self,
+        turn_id: &str,
+        status: &str,
+        completed_at: &str,
+        error: &Value,
+        waits_for_wake: bool,
+        continue_run: bool,
+    ) {
+        if status != "completed"
+            && !continue_run
+            && let Some(turn) = self.turns.active.get(turn_id)
+        {
+            let run = self.run_turns(&turn.context);
+            self.terminalized_non_completed
+                .extend(run.iter().map(|turn| turn.native_turn_id.clone()));
         }
+        let holds_for_goal = status == "completed" && self.holds_for_goal(turn_id);
         for update in self.agent_message_deltas.flush_turn(turn_id) {
             self.emit_agent_message(&update);
         }
@@ -827,32 +995,78 @@ impl State {
             return;
         };
         turn.file_change_kinds.clear();
+        let retry = turn.retry.take();
+        if let Some(retry) = &retry
+            && !continue_run
+        {
+            self.end_retry(&turn, retry, status, completed_at);
+        }
         turn.settle_compactions(&self.events, status, completed_at);
         turn.settle_images(&self.events, status == "completed");
-        let native_thread_id = native_thread_id_of(&turn.input.provider_thread)
-            .unwrap_or_default()
-            .to_owned();
+        let context = Arc::clone(&turn.context);
+        let native_thread_id = context.native_thread_id().unwrap_or_default().to_owned();
         let model = self.reported_turn_model(&native_thread_id, turn_id);
         let usage = self
             .usage_by_thread
-            .entry(native_thread_id)
+            .entry(native_thread_id.clone())
             .or_default()
             .complete(turn_id, status == "completed", model.as_deref());
-        let mut record = turn.record(status, Some(completed_at));
+        let mut record = context.record(status, Some(completed_at));
         record["turnTokenUsage"] = json!(usage);
         if let Some(model) = model {
             record["model"] = json!(model);
         }
-        self.emit(turn.updated(record));
+        let held_record = if holds_for_goal {
+            Some(record)
+        } else {
+            self.emit(context.updated(record));
+            None
+        };
+        self.settle_child_turn(&context, status, completed_at);
+        let running_commands = turn.running_commands.clone();
         turn.settle_tools(&self.events, status, completed_at);
-        self.emit(ProviderAdapterV2Event::TurnTerminal(root_terminal(
-            &mut turn, status, error,
-        )));
+        let ends_run = context.subagent.is_none() && !continue_run;
+        // A held goal samples once its run settles.
+        let suggests = ends_run && status == "completed" && held_record.is_none();
+        if ends_run {
+            let terminal = self.root_terminal(&turn, status, completed_at, error, retry.as_ref());
+            match (terminal, held_record) {
+                (TurnTerminal::Settled(terminal), Some(record)) => {
+                    self.hold_run(&context, terminal, record, waits_for_wake);
+                }
+                (terminal, _) => self.end_root(&context, terminal),
+            }
+        }
+        if suggests {
+            self.chore(Chore::SamplePromptSuggestion {
+                context: Arc::clone(&context),
+            });
+        }
+        if !continue_run && let Some(next) = &turn.capacity_pending {
+            next.settle(None);
+        }
         if status == "completed" && turn.has_retained_work() {
             self.turns.settled.insert(turn_id.to_owned(), turn);
+            if !running_commands.is_empty() {
+                self.chore(Chore::SettleExitedCommands {
+                    native_thread_id,
+                    native_turn_id: turn_id.to_owned(),
+                });
+            }
         } else {
+            if self.interrupting.contains(turn_id) && !running_commands.is_empty() {
+                self.stopped_commands
+                    .insert(turn_id.to_owned(), running_commands);
+            }
             self.forget_turn(turn_id);
         }
+        if let Some(start) = &context.native_start {
+            start.set();
+        }
+        if let Some(waiter) = self.turn_waiters.get(turn_id) {
+            waiter.set();
+        }
+        self.flush_deferred_terminals();
     }
 
     fn forget_turn(&mut self, turn_id: &str) {
@@ -863,12 +1077,10 @@ impl State {
 
     /// `releaseSettledTurnIfIdle`.
     fn release_settled_turn_if_idle(&mut self, turn_id: &str) {
-        if self
-            .turns
-            .settled
-            .get(turn_id)
-            .is_some_and(|turn| !turn.has_retained_work())
-        {
+        // A command of unknown outcome is no pending work, but its result still needs the turn.
+        if self.turns.settled.get(turn_id).is_some_and(|turn| {
+            !turn.has_retained_work() && turn.unknown_outcome_command_ids.is_empty()
+        }) {
             self.forget_turn(turn_id);
         }
     }
@@ -878,12 +1090,25 @@ impl State {
         self.turns
             .all()
             .any(|turn| turn.has_retained_work() || !turn.running_tools.is_empty())
+            || !self.stopped_commands.is_empty()
+            || self
+                .subagents
+                .values()
+                .any(|subagent| subagent.task["status"] == "running")
     }
 
     /// `hasPendingBackgroundWorkForThread`.
     pub fn has_pending_background_work_for(&self, provider_thread_id: &Value) -> bool {
+        let roots: Vec<Arc<TurnContext>> = self
+            .turns
+            .all()
+            .filter(|turn| turn.context.provider_thread["id"] == *provider_thread_id)
+            .map(|turn| Arc::clone(&turn.context))
+            .collect();
         self.turns.all().any(|turn| {
-            turn.input.provider_thread["id"] == *provider_thread_id && turn.has_retained_work()
+            let context = &turn.context;
+            let child_runs = context.subagent.is_some() && self.is_active(&context.native_turn_id);
+            (child_runs || turn.has_retained_work()) && self.in_lineage(&roots, context)
         })
     }
 
@@ -917,6 +1142,7 @@ impl State {
             text_of(payload, "itemId"),
             text_of(payload, "delta"),
         ) {
+            self.recovered(turn_id);
             self.agent_message_deltas
                 .append(now_ms, turn_id, item_id, delta);
         }
@@ -1000,10 +1226,11 @@ impl State {
         if delta.is_empty() || !self.is_active(turn_id) {
             return;
         }
+        self.recovered(turn_id);
         let key = self.reasoning_part_key(turn_id, item_id, stream, index);
         // Reserve positions before delayed flushes so later tools stay after them.
         if let Some(turn) = self.turns.active.get_mut(turn_id) {
-            turn.position(&key, None);
+            turn.context.position(&key, None);
         }
         self.reasoning_deltas.append(now_ms, turn_id, &key, delta);
     }
@@ -1090,62 +1317,4 @@ impl State {
             self.emit_proposed_plan(&update);
         }
     }
-}
-
-/// `makeRootTerminalEvent`, from the turn's own error alone.
-fn root_terminal(turn: &mut ActiveTurn, status: &str, error: &Value) -> TurnTerminal {
-    let provider_thread_id = turn.input.provider_thread["id"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    let settled = match provider_turn_status_to_terminal(status) {
-        Some("completed") => SettledTurnStatus::Completed,
-        Some("interrupted") => SettledTurnStatus::Interrupted,
-        Some("cancelled") => SettledTurnStatus::Cancelled,
-        _ => {
-            let message = error["message"].as_str();
-            let error_info = error.get("codexErrorInfo").filter(|info| !info.is_null());
-            let code = codex_error_info_code(error_info);
-            let failure = with_codex_managed_failure(
-                &make_provider_failure(&ProviderFailureInput {
-                    cause: None,
-                    message,
-                    code: code.as_deref(),
-                    class: Some(codex_terminal_failure_class(error_info, code.as_deref())),
-                    retryable: None,
-                    reset_at: None,
-                }),
-                &json!(message),
-            );
-            let failure_item = format!("terminal-failure:{}", turn.provider_turn_id);
-            return TurnTerminal::Failed(TurnTerminalFailed {
-                driver: CODEX_PROVIDER.to_owned(),
-                provider_thread_id,
-                provider_turn_id: turn.provider_turn_id.clone(),
-                run_ordinal: turn.input.run_ordinal,
-                failure_item_ordinal: turn.position(&failure_item, None).0,
-                failure_item_id: None,
-                status: FailedTurnStatus::Failed,
-                failure,
-                retry: None,
-                retry_started_at: None,
-                thread_disposition: ThreadDisposition::Reusable,
-                prompt_dropped: None,
-                child_turns_continue: None,
-                retained_runtime_request_ids: None,
-            });
-        }
-    };
-    TurnTerminal::Settled(TurnTerminalSettled {
-        driver: CODEX_PROVIDER.to_owned(),
-        provider_thread_id,
-        provider_turn_id: turn.provider_turn_id.clone(),
-        run_ordinal: turn.input.run_ordinal,
-        status: settled,
-        failure: None,
-        reason: turn.hook_stop_reason.clone(),
-        thread_disposition: ThreadDisposition::Reusable,
-        prompt_dropped: None,
-        retained_runtime_request_ids: None,
-    })
 }

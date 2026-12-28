@@ -1,7 +1,15 @@
 //! One Codex app-server and the threads it runs.
 
+mod chores;
+mod failures;
+mod goals;
 mod mcp;
 mod requests;
+pub(super) mod runtime;
+mod stop;
+pub(super) mod threads;
+
+pub(super) use mcp::is_thread_not_found;
 
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -9,18 +17,20 @@ use std::time::Duration;
 
 use futures::FutureExt as _;
 use futures::StreamExt as _;
+use jiff::tz::TimeZone;
 use ortres_orchestration::attachment_claims::{ChatAttachment, resolve_attachment_path};
 use ortres_provider::codex_app_server::client::CodexAppServerClient;
 use ortres_provider::codex_app_server::errors::{CodexAppServerError, CodexAppServerRequestError};
+use ortres_provider::codex_app_server::protocol::OnResult;
 use ortres_provider::codex_developer_instructions::T3CodeToolAvailability;
 use ortres_provider::codex_tool_output::codex_skill_mention_text;
 use ortres_provider::provider_adapter_error::{
     ProviderAdapterFailureReason, ProviderAdapterV2Error,
 };
 use ortres_provider::provider_adapter_input::{
-    ProviderAdapterV2EnsureThreadInput, ProviderAdapterV2OpenSessionInput,
-    ProviderAdapterV2ResumeTurnInput, ProviderAdapterV2RuntimePolicy, ProviderAdapterV2TurnInput,
-    resume_turn_input,
+    PromptSuggestionsFlag, ProviderAdapterV2EnsureThreadInput, ProviderAdapterV2OpenSessionInput,
+    ProviderAdapterV2ResumeTurnInput, ProviderAdapterV2RuntimePolicy, ProviderAdapterV2SteerInput,
+    ProviderAdapterV2TurnInput, ProviderAdapterV2TurnMessage, resume_turn_input,
 };
 use ortres_provider::provider_core::server_id_allocator::is_delegated_task_thread;
 use ortres_provider::provider_core::server_library_assets::{
@@ -28,11 +38,12 @@ use ortres_provider::provider_core::server_library_assets::{
 };
 use ortres_provider::provider_core::server_mcp_scope::MarketplaceMcpSessionScope;
 use ortres_provider::provider_core::server_provider_adapter::{
-    ProviderAdapterV2ApplyThreadTitleInput, ProviderAdapterV2EventStream,
-    ProviderAdapterV2InjectHistoryInput, ProviderAdapterV2ResumeThreadInput,
-    ProviderAdapterV2UnloadThreadInput,
+    ProviderAdapterV2ApplyModelSelectionInput, ProviderAdapterV2ApplyThreadTitleInput,
+    ProviderAdapterV2EventStream, ProviderAdapterV2InjectHistoryInput,
+    ProviderAdapterV2ResumeThreadInput, ProviderAdapterV2UnloadThreadInput,
 };
 use ortres_provider::provider_core::server_provider_auth_flow::ProviderAuthScope;
+use ortres_provider::provider_core::server_snapshot::ProviderUsageLimitsReport;
 use ortres_provider::provider_options::ModelSelection;
 use ortres_provider::server_adapter_prompt_resolution::base64_encode;
 use ortres_provider::server_attachment_prompt::{
@@ -52,10 +63,13 @@ use super::params::{
 };
 use super::state::{EventResult, State};
 use super::{CODEX_PROVIDER, CodexAdapterV2Options, CodexFailure, codex_timestamp, now_iso};
+use crate::codex_model_options::get_codex_service_tier_option_value;
+use crate::preview::port_scanner::discovery::{AgentCommandStopWatcher, CommandStop, Registration};
 use crate::provider::codex_app_server_client_factory::CodexAppServerSession;
 use crate::provider::codex_provider::{build_codex_initialize_params, user_agent_version};
 use crate::provider::document_text::resolve_extracted_text_path;
 use crate::provider::provider_compatibility::broken_runtime_error;
+use goals::ResumedRoot;
 
 /// `CODEX_INITIALIZE_TIMEOUT`.
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -65,6 +79,8 @@ const RENAME_TIMEOUT: Duration = Duration::from_secs(10);
 const THREAD_CLOSING_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often `awaitRegisteredTurn` lets other tasks run before it gives up.
 const REGISTERED_TURN_ATTEMPTS: usize = 1_000;
+/// `CODEX_COMMAND_ITEM_ENV`: names the native item in the environment of its command.
+const COMMAND_ITEM_VARIABLE: &str = "CODEX_TOOL_CALL_ID";
 /// `CODEX_THREAD_IN_USE_MESSAGE`.
 const THREAD_IN_USE_MESSAGE: &str = "This conversation is open in another Codex client, such as the Codex app, the Codex CLI, or an IDE extension. Codex lets one client write to a conversation at a time. Quit that client, then send your message again.";
 
@@ -128,6 +144,35 @@ fn require_native_thread_id(provider_thread: &Value) -> Result<&str, ProviderAda
     })
 }
 
+fn turn_start_error(
+    input: &ProviderAdapterV2TurnInput,
+    failure: CodexFailure,
+) -> ProviderAdapterV2Error {
+    ProviderAdapterV2Error::TurnStart {
+        driver: CODEX_PROVIDER.to_owned(),
+        thread_id: input.thread_id.clone(),
+        provider_thread_id: provider_thread_id(&input.provider_thread),
+        run_id: input.run_id.clone(),
+        cause: Some(failure.into_cause()),
+        refused_before_prompt: None,
+    }
+}
+
+/// Learns of the commands the user stops without stopping their turn.
+fn command_stop_watcher(session: &Weak<CodexSession>) -> AgentCommandStopWatcher {
+    let session = Weak::clone(session);
+    AgentCommandStopWatcher {
+        variable: COMMAND_ITEM_VARIABLE.to_owned(),
+        on_event: Arc::new(move |event, item_id| {
+            if let Some(session) = session.upgrade() {
+                let abandoned = event == CommandStop::Abandoned;
+                session.state().user_stops_command(&item_id, abandoned);
+            }
+            futures::future::ready(()).boxed()
+        }),
+    }
+}
+
 /// Completes when the session closes or goes.
 async fn closed(mut closed: watch::Receiver<bool>) {
     let _ = closed.wait_for(|closed| *closed).await;
@@ -135,7 +180,9 @@ async fn closed(mut closed: watch::Receiver<bool>) {
 
 /// The runtime that `openSession` returns.
 pub struct CodexSession {
+    this: Weak<CodexSession>,
     options: Arc<CodexAdapterV2Options>,
+    prompt_suggestions: Option<PromptSuggestionsFlag>,
     provider_session_id: String,
     /// Empty once the session is closed.
     app_server: Arc<RwLock<Option<CodexAppServerSession>>>,
@@ -150,6 +197,8 @@ pub struct CodexSession {
     state: Mutex<State>,
     /// Whether a task waits for the next flush of streamed text.
     flush_scheduled: Mutex<bool>,
+    /// `watchCommandStops`, for as long as the session lives.
+    command_stops: Option<Registration>,
 }
 
 impl Drop for CodexSession {
@@ -204,10 +253,12 @@ impl CodexSession {
         options: Arc<CodexAdapterV2Options>,
         app_server: CodexAppServerSession,
         scope: ProviderAuthScope,
+        time_zone: TimeZone,
         capabilities: &Value,
         input: &ProviderAdapterV2OpenSessionInput,
     ) -> Arc<Self> {
         let (sender, receiver) = mpsc::unbounded_channel();
+        let (chores, received_chores) = mpsc::unbounded_channel();
         let record = params::provider_session(
             &input.provider_session_id,
             &options.instance_id,
@@ -219,7 +270,14 @@ impl CodexSession {
         let session = Arc::new_cyclic(|session| {
             handle_notifications(&app_server.client, session);
             requests::handle_requests(&app_server.client, session);
+            let command_stops = options
+                .watch_command_stops
+                .as_ref()
+                .map(|watch| watch(command_stop_watcher(session)));
+            let state = State::new(sender, chores, &options, time_zone, record);
             Self {
+                this: Weak::clone(session),
+                prompt_suggestions: input.prompt_suggestions.clone(),
                 options,
                 provider_session_id: input.provider_session_id.clone(),
                 app_server: Arc::new(RwLock::new(Some(app_server))),
@@ -228,13 +286,19 @@ impl CodexSession {
                 initialize_permit: tokio::sync::Mutex::new(()),
                 events: Arc::new(tokio::sync::Mutex::new(receiver)),
                 started: Instant::now(),
-                state: Mutex::new(State::new(sender, record)),
+                state: Mutex::new(state),
                 flush_scheduled: Mutex::new(false),
+                command_stops,
             }
         });
         tokio::spawn(retire_at_termination(
             Arc::downgrade(&session),
             Arc::clone(&session.app_server),
+            session.closed.subscribe(),
+        ));
+        tokio::spawn(chores::run_chores(
+            Arc::downgrade(&session),
+            received_chores,
             session.closed.subscribe(),
         ));
         session
@@ -298,12 +362,24 @@ impl CodexSession {
     }
 
     async fn request(&self, method: &str, params: &Value) -> Result<Value, CodexFailure> {
+        self.request_then(method, params, Box::new(|_| {})).await
+    }
+
+    /// [`Self::request`], with something to do on the result before Codex's next notification is
+    /// handled.
+    async fn request_then(
+        &self,
+        method: &str,
+        params: &Value,
+        on_result: OnResult,
+    ) -> Result<Value, CodexFailure> {
         let app_server = self.app_server.read().await;
         let Some(app_server) = app_server.as_ref() else {
             return Err(CodexAppServerError::InputStreamEnded.into());
         };
+        let client = &app_server.client;
         tokio::select! {
-            answer = app_server.client.request(method, Some(params)) => Ok(answer?.unwrap_or_default()),
+            answer = client.request_then(method, Some(params), on_result) => Ok(answer?.unwrap_or_default()),
             () = closed(self.closed.subscribe()) => Err(CodexAppServerError::InputStreamEnded.into()),
         }
     }
@@ -595,6 +671,7 @@ impl CodexSession {
             .await?,
         );
         let params = Value::Object(params);
+        let root = ResumedRoot::expect(self, native_thread_id, &input.provider_thread);
         let answer = self
             .with_deadline("thread/resume", async {
                 self.ensure_initialized().await?;
@@ -613,7 +690,7 @@ impl CodexSession {
         resumed["status"] = json!("idle");
         resumed["nativeThreadRef"] = native_ref(resumed_id);
         resumed["updatedAt"] = json!(codex_timestamp(&thread["updatedAt"]));
-        Ok(resumed)
+        Ok(root.resumed(resumed))
     }
 
     /// `injectHistory`: false when this Codex has no way to take history.
@@ -674,22 +751,154 @@ impl CodexSession {
         }
     }
 
-    /// `startTurn`, for a message that is not a `/goal` command.
+    /// `applyServiceTier`: `turn/steer` carries no settings, and the turns Codex starts by itself
+    /// reuse the thread's.
+    async fn apply_service_tier(
+        &self,
+        native_thread_id: &str,
+        model_selection: Option<&ModelSelection>,
+    ) {
+        if self.options.resolve_runtime.is_some() {
+            return;
+        }
+        let selection = model_selection.and_then(|selection| serde_json::to_value(selection).ok());
+        let Some(service_tier) = get_codex_service_tier_option_value(selection.as_ref()) else {
+            return;
+        };
+        let params = json!({ "threadId": native_thread_id, "serviceTier": service_tier });
+        match self.request("thread/settings/update", &params).await {
+            Ok(_) => self
+                .state()
+                .service_tier_applied(native_thread_id, &service_tier),
+            Err(failure) => {
+                tracing::warn!(cause = %failure.into_cause(), "Codex did not take a new service tier.");
+            }
+        }
+    }
+
+    /// `applyModelSelection`.
+    pub async fn apply_model_selection(&self, input: ProviderAdapterV2ApplyModelSelectionInput) {
+        if let Some(native_thread_id) = native_thread_id_of(&input.provider_thread) {
+            self.apply_service_tier(native_thread_id, Some(&input.model_selection))
+                .await;
+        }
+    }
+
+    /// `steerTurn`.
+    pub async fn steer_turn(
+        &self,
+        input: ProviderAdapterV2SteerInput,
+    ) -> Result<(), ProviderAdapterV2Error> {
+        self.steer_turn_unmapped(&input)
+            .await
+            .map_err(|failure| ProviderAdapterV2Error::SteerRun {
+                driver: CODEX_PROVIDER.to_owned(),
+                provider_thread_id: provider_thread_id(&input.provider_thread),
+                provider_turn_id: input.provider_turn_id.clone(),
+                cause: Some(failure.into_cause()),
+            })
+    }
+
+    async fn steer_turn_unmapped(
+        &self,
+        input: &ProviderAdapterV2SteerInput,
+    ) -> Result<(), CodexFailure> {
+        let native_thread_id = require_native_thread_id(&input.provider_thread)?;
+        let (latest_turn_id, held) = {
+            let state = self.state();
+            let latest = state.latest_run_turn_id(&input.provider_turn_id);
+            let held = state.held_run(native_thread_id, &latest);
+            (latest, held)
+        };
+        // Between two turns of a goal there is nothing to steer until the next one starts.
+        let continued = match held {
+            Some(mut next) => next
+                .wait_for(Option::is_some)
+                .await
+                .ok()
+                .and_then(|next| next.clone()),
+            None => None,
+        };
+        let not_active = || {
+            protocol_error(format!(
+                "Provider turn {} is not active and cannot be steered.",
+                input.provider_turn_id
+            ))
+        };
+        let mut provider_turn_id = continued.unwrap_or(latest_turn_id);
+        loop {
+            let next = self
+                .state()
+                .next_attempt(native_thread_id, &provider_turn_id);
+            let Some(next) = next else {
+                break;
+            };
+            provider_turn_id = next.wait().await.ok_or_else(not_active)?;
+        }
+        let native_turn_id = self
+            .state()
+            .native_turn_of(&provider_turn_id)
+            .ok_or_else(not_active)?;
+        self.apply_service_tier(native_thread_id, input.model_selection.as_ref())
+            .await;
+        let codex_input = self.to_codex_input(&input.message).await?;
+        // `turn/steer` takes no additional context, so notes the thread has not been sent go as
+        // quoted user input.
+        let notes = input.app_context.as_deref().unwrap_or_default();
+        let unsent = self.state().unsent_notes(native_thread_id, notes);
+        let mut items: Vec<Value> = unsent
+            .iter()
+            .map(|note| {
+                let text = format!("<external_{0}>{1}</external_{0}>", note.key, note.text);
+                json!({ "type": "text", "text": text })
+            })
+            .collect();
+        items.extend(codex_input);
+        let params = json!({
+            "expectedTurnId": native_turn_id,
+            "input": items,
+            "threadId": native_thread_id,
+        });
+        self.request("turn/steer", &params).await?;
+        self.state().notes_sent(native_thread_id, &unsent);
+        Ok(())
+    }
+
+    /// `compactThread`.
+    pub async fn compact_thread(
+        &self,
+        input: ProviderAdapterV2TurnInput,
+    ) -> Result<(), ProviderAdapterV2Error> {
+        let input = Arc::new(input);
+        let compact = async {
+            let native_thread_id = require_native_thread_id(&input.provider_thread)?;
+            let pending = PendingTurn {
+                session: self,
+                native_thread_id,
+                input: &input,
+            };
+            self.state()
+                .set_pending_root_turn(native_thread_id, Arc::clone(&input));
+            let params = json!({ "threadId": native_thread_id });
+            self.request("thread/compact/start", &params).await?;
+            // Codex names the turn only in `turn/started`, which may still come.
+            std::mem::forget(pending);
+            Ok::<(), CodexFailure>(())
+        };
+        compact
+            .await
+            .map_err(|failure| turn_start_error(&input, failure))
+    }
+
+    /// `startTurn`.
     pub async fn start_turn(
         &self,
         input: ProviderAdapterV2TurnInput,
     ) -> Result<(), ProviderAdapterV2Error> {
         let input = Arc::new(input);
-        self.start_turn_unmapped(&input).await.map_err(|failure| {
-            ProviderAdapterV2Error::TurnStart {
-                driver: CODEX_PROVIDER.to_owned(),
-                thread_id: input.thread_id.clone(),
-                provider_thread_id: provider_thread_id(&input.provider_thread),
-                run_id: input.run_id.clone(),
-                cause: Some(failure.into_cause()),
-                refused_before_prompt: None,
-            }
-        })
+        self.start_turn_unmapped(&input)
+            .await
+            .map_err(|failure| turn_start_error(&input, failure))
     }
 
     /// `resumeTurn`.
@@ -704,6 +913,11 @@ impl CodexSession {
         &self,
         input: &Arc<ProviderAdapterV2TurnInput>,
     ) -> Result<(), CodexFailure> {
+        let continuation =
+            input.restart_continuation_of_run_id.is_some() || input.resume == Some(true);
+        if !continuation && self.start_goal_turn(input).await? {
+            return Ok(());
+        }
         self.reject_if_retired()?;
         if let (Some(native_thread_id), Some(title)) = (
             native_thread_id_of(&input.provider_thread),
@@ -711,12 +925,10 @@ impl CodexSession {
         ) {
             self.apply_thread_name(native_thread_id, title).await;
         }
-        let continuation =
-            input.restart_continuation_of_run_id.is_some() || input.resume == Some(true);
         let codex_input = if continuation {
             Vec::new()
         } else {
-            self.to_codex_input(input).await?
+            self.to_codex_input(&input.message).await?
         };
         self.start_native_turn(input, &codex_input).await
     }
@@ -724,13 +936,12 @@ impl CodexSession {
     /// `toCodexInput`.
     async fn to_codex_input(
         &self,
-        input: &ProviderAdapterV2TurnInput,
+        message: &ProviderAdapterV2TurnMessage,
     ) -> Result<Vec<Value>, ProviderAdapterV2Error> {
         let attachment_path = |attachment: &Value| {
             let attachment: ChatAttachment = serde_json::from_value(attachment.clone()).ok()?;
             resolve_attachment_path(&self.options.attachments_dir, &attachment)
         };
-        let message = &input.message;
         let mut items = Vec::new();
         let text = provider_message_text_with_attachment_paths(
             &codex_skill_mention_text(&message.text),
@@ -831,7 +1042,8 @@ impl CodexSession {
         let previous_attempts = {
             let mut state = self.state();
             state.set_pending_root_turn(native_thread_id, Arc::clone(input));
-            state.active_attempts()
+            state.set_additional_context(native_thread_id, params.get("additionalContext"));
+            state.attempts()
         };
         let answer = self
             .with_deadline("turn/start", self.request("turn/start", &params))
@@ -845,7 +1057,7 @@ impl CodexSession {
             let attempt = previous_attempts
                 .get(native_turn_id)
                 .cloned()
-                .or_else(|| state.active_attempts().remove(native_turn_id));
+                .or_else(|| state.attempts().remove(native_turn_id));
             if attempt.is_some_and(|attempt| attempt != input.attempt_id) {
                 return Err(protocol_error(
                     "Codex returned a turn belonging to an earlier run. Stop the existing turn before retrying this message.".to_owned(),
@@ -858,6 +1070,7 @@ impl CodexSession {
                     Arc::clone(input),
                     native_turn_id,
                     codex_timestamp(&turn["startedAt"]),
+                    turn.get("startedAt").is_some_and(Value::is_null),
                 );
             }
         }
@@ -872,6 +1085,7 @@ impl CodexSession {
         input: ProviderAdapterV2UnloadThreadInput,
     ) -> Result<(), ProviderAdapterV2Error> {
         let native_thread_id = require_native_thread_id(&input.provider_thread)?;
+        self.state().forget_session_approvals(native_thread_id);
         // Archive also unloads, inline and without thread/closed; the next resume unarchives it.
         let method = if input.archive == Some(true) {
             "thread/archive"
@@ -890,6 +1104,8 @@ impl CodexSession {
                     failure,
                 )
             })?;
+        self.state()
+            .thread_unloaded(&provider_thread_id(&input.provider_thread));
         Ok(())
     }
 
@@ -1030,7 +1246,7 @@ fn on_turn(
 }
 
 fn handle_notifications(client: &CodexAppServerClient, session: &Weak<CodexSession>) {
-    let simple: [(&str, fn(&mut State, &Value)); 8] = [
+    let simple: [(&str, fn(&mut State, &Value)); 10] = [
         ("thread/settings/updated", State::thread_settings),
         ("model/rerouted", State::model_rerouted),
         ("mcpServer/startupStatus/updated", State::mcp_startup_status),
@@ -1040,6 +1256,8 @@ fn handle_notifications(client: &CodexAppServerClient, session: &Weak<CodexSessi
         ),
         ("turn/started", State::turn_started),
         ("thread/closed", State::thread_closed),
+        ("thread/goal/updated", State::goal_updated),
+        ("thread/goal/cleared", State::goal_cleared),
         ("hook/completed", State::hook_completed),
         (
             "item/commandExecution/outputDelta",
@@ -1066,10 +1284,31 @@ fn handle_notifications(client: &CodexAppServerClient, session: &Weak<CodexSessi
             let starting = payload["threadId"]
                 .as_str()
                 .is_some_and(|thread_id| session.state().has_pending_root_turn(thread_id));
-            if starting && let Some(turn_id) = payload["turn"]["id"].as_str() {
+            let turn_id = payload["turn"]["id"].as_str().unwrap_or_default();
+            if starting {
                 session.await_active_turn(turn_id).await;
             }
-            session.state().turn_completed(&payload);
+            // Asked before the run is held, so that no continuation can adopt it first.
+            let waits_for_wake = payload["turn"]["status"] == "completed"
+                && session.goal_waits_for_wake(turn_id).await;
+            session.state().turn_completed(&payload, waits_for_wake);
+        },
+    );
+    on(
+        client,
+        session,
+        "account/rateLimits/updated",
+        |session, payload| async move {
+            let update = session.state().rate_limits_updated(&payload["rateLimits"]);
+            if let (Some(update), Some(report)) = (update, &session.options.on_usage_limits) {
+                report(ProviderUsageLimitsReport {
+                    windows: update.windows,
+                    checked_at: now_iso(),
+                    auth_label: None,
+                    complete: None,
+                })
+                .await;
+            }
         },
     );
     // Text can come before its turn registers; the flush looks the turn up.
@@ -1103,11 +1342,18 @@ fn handle_notifications(client: &CodexAppServerClient, session: &Weak<CodexSessi
         session,
         "item/completed",
         |session, payload| async move {
+            // What happens to a child outlives the turn that started it.
+            if session.state().child_lifecycle(&payload) {
+                return;
+            }
             session.await_turn_of(&payload).await;
             session.item_completed(&payload);
             session.schedule_flush();
         },
     );
+    on_turn(client, session, "error", |state, _, payload| {
+        state.error_noticed(payload);
+    });
     on_turn(client, session, "item/plan/delta", State::plan_delta);
     on_turn(client, session, "turn/plan/updated", |state, _, payload| {
         state.turn_plan_updated(payload);

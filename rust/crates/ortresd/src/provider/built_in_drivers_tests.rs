@@ -200,7 +200,7 @@ pub(crate) fn no_name(fixture: &Fixture) -> (Arc<dyn AnyProviderDriver>, Arc<Ato
     (Arc::new(no_name_driver(&env)), up)
 }
 
-async fn registry(
+pub(crate) async fn registry(
     driver: Arc<dyn AnyProviderDriver>,
     entry: Value,
 ) -> (ProviderInstanceRegistryServices, Scope) {
@@ -212,6 +212,10 @@ async fn registry(
     };
     let services = make_provider_instance_registry(input, Arc::new(NoSecrets), scope.clone()).await;
     (services, scope)
+}
+
+pub(crate) fn antigravity(fixture: &Fixture) -> Arc<dyn AnyProviderDriver> {
+    Arc::new(antigravity_driver(&fixture.env()))
 }
 
 #[tokio::test]

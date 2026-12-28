@@ -159,6 +159,10 @@ impl ProviderAuthSessions for Empty {
     ) -> BoxFuture<'static, ProviderSessionManagerV2Result<()>> {
         std::future::ready(Ok(())).boxed()
     }
+
+    fn close_instance(&self, _: &str) -> BoxFuture<'static, ProviderSessionManagerV2Result<()>> {
+        std::future::ready(Ok(())).boxed()
+    }
 }
 
 fn service() -> (ProviderAuthService, Arc<Calls>, Arc<World>) {

@@ -18,7 +18,11 @@ pub struct AcpRuntimePolicy {
         deserialize_with = "deserialize_present"
     )]
     pub approval_policy: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present"
+    )]
     pub sandbox_policy: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<Value>,

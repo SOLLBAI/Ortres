@@ -366,6 +366,7 @@ mod provider {
     pub mod antigravity_auth;
     pub mod antigravity_installation;
     pub mod antigravity_provider;
+    pub mod built_in_auth;
     pub mod built_in_drivers;
     pub mod claude_adapter_v2;
     pub mod claude_code_model_routes;
@@ -411,6 +412,7 @@ mod provider {
     pub mod provider_registry;
     #[path = "provider_status_cache.rs"]
     pub mod provider_status_cache;
+    pub mod provider_turn_start_auth;
     #[path = "provider_workspace_id.rs"]
     pub mod provider_workspace_id;
     pub mod runtime_hold;

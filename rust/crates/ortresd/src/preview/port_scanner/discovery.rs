@@ -291,7 +291,7 @@ pub struct PortDiscovery {
 pub struct Registration(Option<Box<dyn FnOnce() + Send + Sync>>);
 
 impl Registration {
-    fn new(undo: impl FnOnce() + Send + Sync + 'static) -> Self {
+    pub fn new(undo: impl FnOnce() + Send + Sync + 'static) -> Self {
         Self(Some(Box::new(undo)))
     }
 }

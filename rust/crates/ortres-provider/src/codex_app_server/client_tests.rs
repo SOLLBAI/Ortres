@@ -187,6 +187,43 @@ async fn drains_stderr_so_large_diagnostics_cannot_block_protocol_responses() {
     );
 }
 
+#[tokio::test]
+async fn uses_a_result_before_the_notification_that_follows_it() {
+    let (client, mut peer) = client();
+    let order = Arc::new(Mutex::new(Vec::new()));
+    client.handle_server_notification("thread/goal/updated", {
+        let order = Arc::clone(&order);
+        Arc::new(move |_| {
+            order.lock().unwrap().push("notification");
+            ready(Ok(())).boxed()
+        })
+    });
+    let on_result: OnResult = Box::new({
+        let order = Arc::clone(&order);
+        move |result| {
+            assert_eq!(result, &json!({ "goal": null }));
+            order.lock().unwrap().push("result");
+        }
+    });
+    let params = json!({});
+    let (response, ()) = tokio::join!(
+        client.request_then("thread/goal/set", Some(&params), on_result),
+        async {
+            peer.take().await;
+            peer.send(&json!({ "id": 1, "result": { "goal": null } }))
+                .await;
+            peer.send(&json!({ "method": "thread/goal/updated", "params": {} }))
+                .await;
+            peer.send(&json!({ "id": 9, "method": "currentTime/read", "params": {} }))
+                .await;
+            // The reader is past the notification once it answers what came after it.
+            peer.take().await;
+        }
+    );
+    assert_eq!(response.unwrap(), Some(json!({ "goal": null })));
+    assert_eq!(*order.lock().unwrap(), ["result", "notification"]);
+}
+
 // :214
 #[tokio::test]
 async fn a_dying_notification_handler_leaves_no_request_waiting_on_a_live_app_server() {
