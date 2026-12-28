@@ -21,9 +21,11 @@ use ortres_provider::provider_core::server_driver as core;
 use ortres_provider::provider_core::server_driver_snapshot::DriverSnapshot;
 use ortres_provider::provider_core::server_errors as core_errors;
 use ortres_provider::provider_core::server_managed_provider::MadeManagedServerProvider;
+use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
 use ortres_provider::provider_core::server_snapshot::{
     ManagedServerProvider as _, ServerSettingsError,
 };
+use ortres_provider::provider_core::server_text_generation_operations::ProviderTextGeneration;
 use ortres_provider::provider_cursor::server_adapter::CURSOR_DRIVER_KIND;
 use ortres_provider::provider_cursor::server_driver::{
     CursorDriverEnv, create_cursor_provider_instance,
@@ -213,8 +215,8 @@ pub type ConsumeResetCredit = Arc<
 /// `ProviderInstance` that the registry does not read.
 pub struct BuiltInDriverMembers {
     pub continuation_identity: core::ProviderContinuationIdentity,
-    pub orchestration_adapter: Box<dyn Any + Send + Sync>,
-    pub text_generation: Box<dyn Any + Send + Sync>,
+    pub orchestration_adapter: Arc<dyn ProviderAdapterV2>,
+    pub text_generation: Arc<ProviderTextGeneration>,
     pub auth: Option<Box<dyn Any + Send + Sync>>,
     pub acp_session_management: Option<AcpRegistrySessionManagementService>,
     pub consume_reset_credit: Option<ConsumeResetCredit>,

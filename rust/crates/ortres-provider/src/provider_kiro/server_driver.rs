@@ -118,8 +118,8 @@ pub async fn create_kiro_provider_instance(
         invalidate_caches: None,
         after_update: None,
         consume_reset_credit: None,
-        orchestration_adapter: Box::new(orchestration_adapter),
-        text_generation: Box::new(unsupported_text_generation(
+        orchestration_adapter: Arc::new(orchestration_adapter),
+        text_generation: Arc::new(unsupported_text_generation(
             "Kiro does not provide application text generation.",
         )),
         auth: None,
@@ -155,7 +155,6 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
-    use crate::provider_acp::server_adapter::make_acp_adapter_v2::AcpAdapterV2;
     use crate::provider_core::server_driver_snapshot_test_support::{
         acp_services, create_input, joined, recorded, recording_spawner, snapshot_services,
     };
@@ -194,7 +193,7 @@ mod tests {
         assert_eq!(refreshed["installed"], true);
         assert_eq!(refreshed["version"], "2.32.0");
         assert_eq!(refreshed["instanceId"], "kiro-home");
-        assert!(instance.orchestration_adapter.is::<AcpAdapterV2>());
+        assert_eq!(instance.orchestration_adapter.driver(), KIRO_PROVIDER);
         assert!(instance.snapshot_for_cwd.is_none());
     }
 

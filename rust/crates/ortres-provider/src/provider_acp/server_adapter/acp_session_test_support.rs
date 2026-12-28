@@ -742,6 +742,10 @@ pub struct RecordingRuntime {
     pub exited: AcpDeferred,
     /// When set, `terminate_process_group` waits for it.
     pub teardown_gate: Mutex<Option<AcpDeferred>>,
+    /// When set, `cancel` waits for it, as it does for the open prompt with `wait-for-prompt`.
+    pub cancel_gate: Mutex<Option<AcpDeferred>>,
+    /// When set, `close_session` waits for it.
+    pub close_gate: Mutex<Option<AcpDeferred>>,
     /// The `onOutgoingResponse` of the runtime's input.
     pub on_outgoing_response: Mutex<Option<AcpCallback<String>>>,
     pub calls: RecordingParts,
@@ -760,6 +764,16 @@ impl RecordingRuntime {
             .get("handle_session_update")
             .cloned()
     }
+}
+
+fn gated<T: Send + 'static>(gate: &Mutex<Option<AcpDeferred>>, answer: T) -> BoxFuture<'static, T> {
+    let gate = lock(gate).clone();
+    Box::pin(async move {
+        if let Some(gate) = gate {
+            gate.wait().await;
+        }
+        answer
+    })
 }
 
 impl AcpRuntime for RecordingRuntime {
@@ -905,16 +919,18 @@ impl AcpRuntime for RecordingRuntime {
     }
     fn fork_session(
         &self,
-        _session_id: &str,
-        _options: AcpSessionActivationOptions,
+        session_id: &str,
+        options: AcpSessionActivationOptions,
         _meta: Option<Value>,
     ) -> BoxFuture<'static, Result<AcpSessionRuntimeStartResult, AcpError>> {
+        let fork = json!({"sessionId": session_id, "mcpServers": options.mcp_servers});
+        lock(&self.sent).push(("fork_session", fork));
         let answer = self.calls.answer("fork_session");
         Box::pin(ready(answer))
     }
     fn close_session(&self) -> BoxFuture<'static, Result<Value, AcpError>> {
         let answer = self.calls.answer("close_session");
-        Box::pin(ready(answer))
+        gated(&self.close_gate, answer)
     }
     fn prompt(
         &self,
@@ -970,7 +986,7 @@ impl AcpRuntime for RecordingRuntime {
     }
     fn cancel(&self) -> BoxFuture<'static, Result<(), AcpError>> {
         let answer = self.calls.answer("cancel");
-        Box::pin(ready(answer))
+        gated(&self.cancel_gate, answer)
     }
     fn terminate_process_group(
         &self,

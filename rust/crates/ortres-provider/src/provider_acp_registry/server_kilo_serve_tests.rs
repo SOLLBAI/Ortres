@@ -10,7 +10,6 @@ use crate::provider_adapter_input::{
     ProviderAdapterV2EnsureThreadInput, ProviderAdapterV2OpenSessionInput,
 };
 use crate::provider_core::server_driver_snapshot_test_support::create_input;
-use crate::provider_core::server_provider_adapter::ProviderAdapterV2;
 use crate::provider_opencode::server_driver::tests::{Cli, Reply, Setup, serve};
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -137,10 +136,7 @@ async fn resumes_threads_started_over_acp_on_one_server_as_the_same_driver() {
         "cwd": "/one/shared/folder",
     });
     let selection = json!({ "instanceId": "kilo-code", "model": "free/coder" });
-    let adapter = instance
-        .orchestration_adapter
-        .downcast_ref::<Arc<dyn ProviderAdapterV2>>()
-        .expect("adapter");
+    let adapter = &instance.orchestration_adapter;
     let mut drivers = Vec::new();
     for native in ["ses_first", "ses_second"] {
         let thread = format!("thread-{native}");

@@ -46,6 +46,7 @@ pub(super) struct Started {
     pub session_meta: Option<Value>,
     pub extra_roots: Option<Vec<String>>,
     pub on_termination: Option<AcpCallback<AcpError>>,
+    pub on_outgoing_response: Option<AcpCallback<String>>,
 }
 
 #[derive(Default)]
@@ -109,6 +110,18 @@ impl Agent {
         })
     }
 
+    /// The layer a driver launches its CLI with: every launch is an agent of its own.
+    pub fn layer(prompt: PromptFn) -> AcpSessionRuntimeLayer {
+        Arc::new(move |options| {
+            let agent = Self::new(Script {
+                version: Some("1.5.12"),
+                prompt: Some(Arc::clone(&prompt)),
+                ..Script::default()
+            });
+            async move { Ok(agent.attach(options)) }.boxed()
+        })
+    }
+
     /// `makeAntigravityAcpRuntime` over this agent.
     pub fn make_runtime(&self) -> MakeAntigravityRuntime {
         let agent = self.clone();
@@ -157,6 +170,7 @@ impl Agent {
             session_meta: session_meta.map(Value::Object),
             extra_roots: options.extra_roots,
             on_termination: options.on_termination,
+            on_outgoing_response: options.on_outgoing_response,
         };
         Arc::new(self.clone())
     }
@@ -248,14 +262,17 @@ impl Agent {
             .get(name)
             .cloned()
             .unwrap_or_else(|| panic!("the adapter must handle {method}"));
-        handler(
-            params,
-            AcpRequestContext {
-                request_id: format!("test-{method}"),
-                method: method.to_owned(),
-            },
-        )
-        .await
+        let request_id = format!("test-{method}");
+        let context = AcpRequestContext {
+            request_id: request_id.clone(),
+            method: method.to_owned(),
+        };
+        let answer = handler(params, context).await;
+        let responded = lock(&self.0.started).on_outgoing_response.clone();
+        if let Some(responded) = responded {
+            responded(request_id).await;
+        }
+        answer
     }
 
     pub async fn request_permission(&self, request: Value) -> Result<Value, AcpError> {
