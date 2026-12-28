@@ -1,5 +1,7 @@
 //! Automatic settlement beside a queued wake.
 
+use pretty_assertions::assert_eq;
+
 use super::*;
 use crate::orchestrator::helpers::QUEUED_TURN_START_GRACE_MS;
 

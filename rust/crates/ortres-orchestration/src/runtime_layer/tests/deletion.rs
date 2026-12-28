@@ -2,6 +2,7 @@
 
 use futures::future::join3;
 use ortres_provider::provider_core::server_random_uuid::random_uuid_v4;
+use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::resource_cleanup_service::DeviceSession;

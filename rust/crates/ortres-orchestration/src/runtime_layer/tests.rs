@@ -211,6 +211,17 @@ impl World {
         events: Vec<Value>,
         effects: Vec<PendingOrchestrationEffectV2>,
     ) {
+        self.store(command_id, events, effects).await;
+        turns().await;
+    }
+
+    /// [`World::write_by`] before the runtime reacts to it.
+    async fn store(
+        &self,
+        command_id: Option<&str>,
+        events: Vec<Value>,
+        effects: Vec<PendingOrchestrationEffectV2>,
+    ) {
         let events = events.into_iter().map(|event| {
             let id = self.seeded.fetch_add(1, Ordering::SeqCst);
             let seeded = json!({"id": format!("event:seeded:{id}"), "occurredAt": self.iso()});
@@ -224,7 +235,6 @@ impl World {
         };
         let sink = &self.runtime.stores.event_sink;
         sink.write_with_effects(input).await.unwrap();
-        turns().await;
     }
 
     async fn effects(&self, command_id: &str) -> Vec<OrchestrationEffectV2> {

@@ -1,5 +1,7 @@
 //! What a restart of the server does with the messages that it cut.
 
+use pretty_assertions::assert_eq;
+
 use super::*;
 use crate::effect_outbox::OrchestrationEffectRequestV2;
 use crate::provider_runtime_recovery_service::RecoveryTrigger;

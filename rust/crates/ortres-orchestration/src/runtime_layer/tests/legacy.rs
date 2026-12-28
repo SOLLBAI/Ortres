@@ -1,5 +1,7 @@
 //! Threads of the first version, whose transcripts are read when something needs them.
 
+use pretty_assertions::assert_eq;
+
 use super::*;
 use crate::orchestrator::OrchestratorError;
 use crate::thread_management_service::ThreadManagementFailure;

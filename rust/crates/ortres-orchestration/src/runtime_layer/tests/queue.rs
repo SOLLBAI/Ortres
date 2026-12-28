@@ -1,5 +1,7 @@
 //! Queued and steered messages, from the command to the provider.
 
+use pretty_assertions::assert_eq;
+
 use super::*;
 
 // apps/server/src/orchestration-v2/runtimeLayer.test.ts:8838
@@ -121,4 +123,68 @@ async fn a_message_that_restarts_the_running_turn_stops_it_and_is_sent_once() {
     assert_eq!(answers(&projection), ["Answer to Text of 2"]);
     let mut runs = list(&projection, "runs").iter();
     assert!(runs.all(|run| run["status"] != "running" && run["status"] != "starting"));
+}
+
+// apps/server/src/orchestration-v2/runtimeLayer.test.ts:11146
+#[tokio::test]
+async fn the_queue_starts_before_a_send_that_arrives_as_the_active_run_ends() {
+    for worktree_failed in [false, true] {
+        let world = World::new().await;
+        let tree = world.folder.directory("tree");
+        world
+            .dispatch(create("a", json!({"worktreePath": tree})))
+            .await;
+        let server = json!({"createdBy": "agent", "creationSource": "server"});
+        world.dispatch(message("a", "1", server.clone())).await;
+        world.dispatch(queue("a", "2", server.clone())).await;
+        let active = world.run_of("a", "1").await;
+        assert_eq!(world.run_of("a", "2").await["status"], "queued");
+
+        let now = world.iso();
+        let mut events = Vec::new();
+        let ended = if worktree_failed {
+            // A failed worktree setup leaves the thread without its worktree.
+            let thread = world.projection("a").await["thread"].clone();
+            events.push(json!({
+                "type": "thread.metadata-updated",
+                "threadId": "a",
+                "payload": spread(&thread, json!({"worktreePath": null})),
+            }));
+            json!({
+                "status": "failed",
+                "workspacePreparation": {"type": "worktree", "baseRef": "main"},
+                "startedAt": null,
+                "completedAt": now,
+            })
+        } else {
+            json!({"status": "completed", "startedAt": now, "completedAt": now})
+        };
+        events.push(json!({
+            "type": "run.updated",
+            "threadId": "a",
+            "runId": active["id"],
+            "nodeId": active["rootNodeId"],
+            "providerInstanceId": active["providerInstanceId"],
+            "payload": spread(&active, ended),
+        }));
+        // The send takes the thread before the reaction to the end of the run does.
+        world.store(None, events, Vec::new()).await;
+        let newer = if worktree_failed {
+            queue("a", "3", server)
+        } else {
+            message("a", "3", server)
+        };
+        world.dispatch(newer).await;
+        assert_eq!(world.run_of("a", "3").await["status"], "queued");
+
+        turns().await;
+        let queued = world.run_of("a", "2").await;
+        if worktree_failed {
+            // Without a worktree the queue stays held instead of running in the project checkout.
+            assert_eq!(queued["status"], "queued");
+            assert_eq!(queued["queueHeld"], true);
+        } else {
+            assert_eq!(queued["status"], "starting");
+        }
+    }
 }

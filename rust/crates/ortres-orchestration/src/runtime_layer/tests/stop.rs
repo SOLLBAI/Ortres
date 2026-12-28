@@ -1,5 +1,7 @@
 //! Stop, from the command to the provider.
 
+use pretty_assertions::assert_eq;
+
 use super::*;
 use crate::thread_management_service::{
     ThreadManagementInterruptInput, ThreadManagementInterruptResult,

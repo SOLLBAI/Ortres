@@ -1,6 +1,7 @@
 //! "Edit from here", from the command to the provider.
 
 use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2RollbackTarget;
+use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::checkpoint_rollback_service::ROLLBACK_FAILED_MESSAGE;

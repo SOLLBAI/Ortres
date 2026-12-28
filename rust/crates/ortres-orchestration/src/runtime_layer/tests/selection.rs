@@ -1,5 +1,7 @@
 //! The model of a queued scheduled delivery when the thread moves while it waits.
 
+use pretty_assertions::assert_eq;
+
 use super::provider::ALTERNATE;
 use super::*;
 use crate::orchestrator::world::commands::codex;
