@@ -368,9 +368,11 @@ mod tests {
     use ortres_shared::node_runtime::SelfInvocation;
 
     mod background;
+    mod grok;
     mod instructions;
     mod messages;
     mod session_config;
+    mod session_lifecycle;
     mod steering;
 
     type Started = Result<AcpSessionRuntimeStartResult, AcpError>;
@@ -2101,7 +2103,8 @@ mod tests {
         assert_eq!(open.agents.count(), 2);
     }
 
-    // 6027
+    // 6027. 6055 has no Rust case: there the outcome check dies, and an outcome check here returns
+    // `Option<AcpPromptOutcomeFailure>`, which has no such answer.
     #[tokio::test]
     async fn fails_a_silent_prompt_with_the_failure_its_outcome_check_recorded() {
         let bad_gateway = json!({
@@ -2594,21 +2597,11 @@ mod tests {
             },
         )
         .await;
-        harness.mcp_sessions.set(McpProviderSessionConfig {
-            environment_id: "environment".to_owned(),
-            thread_id: "rollback-target".to_owned(),
-            provider_session_id: "mcp-session".to_owned(),
-            provider_instance_id: "instance".to_owned(),
-            project_id: None,
-            agent_profile_id: None,
-            endpoint: "http://127.0.0.1:43124/mcp".to_owned(),
-            authorization_header: "Bearer rollback-target-token".to_owned(),
-            browser_tools_available: false,
-            capabilities: None,
-            agent_device_environment: None,
-            inference_gateway: None,
-            has_pending_wake: None,
-        });
+        harness.mcp_sessions.set(mcp_session(
+            "rollback-target",
+            "http://127.0.0.1:43124/mcp",
+            "Bearer rollback-target-token",
+        ));
         let mut open = harness.open(None).await;
         assert_eq!(
             open.runtime.provider_session()["capabilities"]["threads"]["canRollbackThread"],
@@ -2661,6 +2654,24 @@ mod tests {
         // The agent reuses its session id, so only the rollback reset resends these notes.
         let last = prompts[1]["prompt"].as_array().unwrap().last().unwrap();
         assert!(last["text"].as_str().unwrap().contains("<runtime_info>"));
+    }
+
+    fn mcp_session(thread: &str, endpoint: &str, authorization: &str) -> McpProviderSessionConfig {
+        McpProviderSessionConfig {
+            environment_id: "environment".to_owned(),
+            thread_id: thread.to_owned(),
+            provider_session_id: "mcp-session".to_owned(),
+            provider_instance_id: "instance".to_owned(),
+            project_id: None,
+            agent_profile_id: None,
+            endpoint: endpoint.to_owned(),
+            authorization_header: authorization.to_owned(),
+            browser_tools_available: false,
+            capabilities: None,
+            agent_device_environment: None,
+            inference_gateway: None,
+            has_pending_wake: None,
+        }
     }
 
     fn server_variable(server: &AcpMcpServer, name: &str) -> Value {

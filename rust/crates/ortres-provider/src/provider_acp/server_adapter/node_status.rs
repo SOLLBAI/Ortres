@@ -677,6 +677,7 @@ mod tests {
         })
     }
 
+    // AcpAdapterV2.test.ts:13740
     #[test]
     fn does_not_offer_on_a_normalized_monitor_start_ack() {
         let ack = json!({
@@ -709,6 +710,7 @@ mod tests {
         ));
     }
 
+    // AcpAdapterV2.test.ts:13766
     #[test]
     fn offers_on_a_reply_that_only_mentions_monitor_markup() {
         let offers = |text: &str| {
