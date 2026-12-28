@@ -135,6 +135,11 @@ class OpenThread {
         ? current
         : undefined;
     });
+    if (run.status === "failed" && status !== "failed") {
+      const { turnItems } = await this.projection();
+      const items = turnItems.filter((item) => item.runId === run.id);
+      throw new Error(`The run of ${message} failed: ${JSON.stringify(items)}`);
+    }
     expectEqual(run.status, status, `The run of ${message}`);
     return run;
   }
@@ -188,6 +193,10 @@ class OpenThread {
 
   async decide(name, decision) {
     const request = await this.pending();
+    // An answer that comes before the item is stored leaves the item open for good.
+    await this.until("the item of the request", () =>
+      [...this.records.values()].some((record) => record.requestId === request.id),
+    );
     await this.command("runtime-request.respond", name, { requestId: request.id, decision });
   }
 
@@ -549,11 +558,22 @@ export const threadFlows = [
     await first.command("thread.delete", "delete");
     await flow.mutate("project.delete", { force: true });
     await flow.quiet();
-    const shown = readRows(flow.home, [first.id, second.id]).filter(
-      ({ kind, value }) =>
-        kind === "orchestration_v2_projection_threads" && value.deleted_at === null,
+    // The server sweeps by itself too, but nobody can tell when.
+    const swept = await flow.client.request("server.runStorageCleanup", {});
+    unwrapExit(swept, "server.runStorageCleanup");
+    const rows = readRows(flow.home, [first.id, second.id]);
+    const of = (table) =>
+      rows.filter(({ kind }) => kind === `orchestration_v2_projection_${table}`);
+    expectEqual(
+      of("threads").filter(({ value }) => value.deleted_at === null),
+      [],
+      "The threads that are left",
     );
-    expectEqual(shown, [], "The threads that are left");
+    expectEqual(
+      [...of("messages"), ...of("turn_items")],
+      [],
+      "What is left of the text of deleted threads",
+    );
   }),
   threadFlow("thread-restart", async (flow) => {
     await cutAndGoOn(flow, "a");

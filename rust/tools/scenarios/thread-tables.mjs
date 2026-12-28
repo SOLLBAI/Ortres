@@ -35,6 +35,8 @@ function withDatabase(home, read) {
   const path = NodePath.join(home, "userdata", "statev2.sqlite");
   const database = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
   try {
+    // All reads see one state, though the server goes on writing.
+    database.exec("BEGIN");
     return read(database);
   } finally {
     database.close();
@@ -152,7 +154,7 @@ export function histories(items) {
   );
 }
 
-const TIME = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g;
+const TIME = /\d{4}-\d{2}-\d{2}T\d{2}(:|%(?:25)*3A)\d{2}\1\d{2}(?:\.\d+)?Z/g;
 /** Generated ids, and the hashes of commits, which hold the time. */
 const GENERATED =
   /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])/gi;
@@ -216,15 +218,24 @@ export function evenOut(rows, maskPaths) {
   const sorted = texts
     .map((row) => ({ ...row, key: sortKey(row) }))
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-  // Short names in the order of the sorted rows, so that one difference does not rename them all.
+  // An id of one row alone links nothing. The others are numbered from the records on, and only then
+  // from the events, so that one event more or less does not rename them all.
   const labels = new Map();
+  const isEvent = ({ kind }) => kind.endsWith("events");
+  for (const { text } of [
+    ...sorted.filter((row) => !isEvent(row)),
+    ...sorted.filter((row) => isEvent(row)),
+  ]) {
+    for (const id of text.match(GENERATED) ?? []) {
+      const name = names.get(id);
+      if (uses.get(id).length > 1 && !labels.has(name)) {
+        labels.set(name, `<ID:${labels.size + 1}>`);
+      }
+    }
+  }
   const result = {};
   for (const { kind, text } of sorted) {
-    const row = text.replace(GENERATED, (id) => {
-      const name = names.get(id);
-      if (!labels.has(name)) labels.set(name, `<ID:${labels.size + 1}>`);
-      return labels.get(name);
-    });
+    const row = text.replace(GENERATED, (id) => labels.get(names.get(id)) ?? "<ID>");
     (result[kind] ??= []).push(JSON.parse(row));
   }
   return result;

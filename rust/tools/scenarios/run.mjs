@@ -107,7 +107,8 @@ function describeMismatch(left, right, trail = "") {
     right !== null &&
     typeof left === "object" &&
     typeof right === "object" &&
-    !Array.isArray(left) !== !Array.isArray(right)
+    !Array.isArray(left) &&
+    !Array.isArray(right)
   ) {
     const lines = [];
     const leftKeys = Object.keys(left);
@@ -125,11 +126,17 @@ function describeMismatch(left, right, trail = "") {
     return lines;
   }
   if (Array.isArray(left) && Array.isArray(right)) {
+    const [onNode, onOrtresd] = [withoutEqual(left, right), withoutEqual(right, left)];
+    if (left.length === right.length && onNode.length > 0 && onNode.length < left.length) {
+      return onNode.flatMap((value, index) =>
+        describeMismatch(value, onOrtresd[index], `${trail}[${left.indexOf(value)}]`),
+      );
+    }
     if (left.length !== right.length) {
       return [
         `${trail}: array length ${left.length} on Node vs ${right.length} on ortresd`,
-        `${trail}: only on Node ${formatJson(withoutEqual(left, right)).slice(0, 1200)}`,
-        `${trail}: only on ortresd ${formatJson(withoutEqual(right, left)).slice(0, 1200)}`,
+        `${trail}: only on Node ${formatJson(onNode).slice(0, 1200)}`,
+        `${trail}: only on ortresd ${formatJson(onOrtresd).slice(0, 1200)}`,
       ];
     }
     const lines = [];
