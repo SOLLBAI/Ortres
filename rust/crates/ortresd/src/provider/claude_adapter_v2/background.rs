@@ -311,9 +311,17 @@ impl SessionInner {
         let outcome = tokio::time::timeout(SUBAGENT_STOP_TIMEOUT, waiting)
             .await
             .unwrap_or_else(|elapsed| Err(failure("TimeoutError", &elapsed)));
+        drop(confirmed);
         let unchanged = self.with_runtime(|runtime| {
-            runtime.end_subagent_stop(task_id);
-            lock(&self.background.awaited_stops).remove(task_id);
+            let mut stops = lock(&self.background.awaited_stops);
+            if stops
+                .get(task_id)
+                .is_none_or(|waiting| waiting.receiver_count() == 0)
+            {
+                stops.remove(task_id);
+                runtime.end_subagent_stop(task_id);
+            }
+            drop(stops);
             runtime.subagent_started_at(task_id) == started_at
         });
         match outcome {
