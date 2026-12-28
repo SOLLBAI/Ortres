@@ -162,3 +162,87 @@ pub fn routes(
         })
     })
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::project::project_service::test_fixture::database;
+
+    const HEAD: i64 = 999_999;
+
+    /// The projects of `agentSessions.import/node.ndjson`, on a host that runs no threads.
+    fn sessions(directory: &Path, settings: &str) -> Sessions {
+        let path = directory.join("userdata").join("settings.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, settings).unwrap();
+        let state = directory.join("statev2.sqlite");
+        let connection = database();
+        connection
+            .execute_batch(&format!(
+                "CREATE TABLE IF NOT EXISTS effect_sql_migrations
+                       (migration_id INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL);
+                     INSERT INTO effect_sql_migrations (migration_id, name) VALUES ({HEAD}, 'head');
+                     INSERT INTO projection_projects
+                       (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+                     VALUES
+                       ('p-import', 'P', '<root>/repos/import', '[]', '2026-01-01', '2026-01-01'),
+                       ('p-none', 'P', '<root>/repos/empty', '[]', '2026-01-01', '2026-01-01');"
+            ))
+            .unwrap();
+        connection
+            .execute("VACUUM INTO ?1", [state.to_str().unwrap()])
+            .unwrap();
+        Sessions {
+            settings: Arc::new(SettingsSource {
+                path,
+                managed_policy: false,
+            }),
+            db: Arc::new(Store::new(state, HEAD)),
+            node: Arc::new(NodeCalls::default()),
+        }
+    }
+
+    #[tokio::test]
+    async fn answers_an_import_as_node_does_while_import_is_off() {
+        let directory = tempfile::tempdir().unwrap();
+        let sessions = sessions(directory.path(), "{}");
+        let recorded = include_str!("../../../../fixtures/golden/agentSessions.import/node.ndjson");
+        for line in recorded.lines() {
+            let case: Value = serde_json::from_str(line).unwrap();
+            let exit = &case["exit"];
+            let expected = match exit.get("err") {
+                Some(cause) => Err(Failure::Fail(cause["reasons"][0]["error"].clone())),
+                // Recorded with import on; off, no session is found.
+                None => Ok(json!({ "importedCount": 0, "skippedCount": 0 })),
+            };
+            let answer = sessions.clone().import(case["payload"].clone()).await;
+            assert_eq!(answer, expected, "{line}");
+        }
+        let nothing = sessions.scan().await.unwrap();
+        assert_eq!(nothing["candidates"], json!([]));
+    }
+
+    /// The import would write threads, and what it reads comes from the scan.
+    #[tokio::test]
+    async fn leaves_both_to_node_while_node_runs_the_threads() {
+        let directory = tempfile::tempdir().unwrap();
+        let on = sessions(directory.path(), r#"{"enableAgentHistoryImport":true}"#);
+        let gate = || Err(hand_back_because(HandBack::Gate));
+        assert_eq!(on.clone().scan().await, gate());
+        assert_eq!(on.import(json!({ "projectId": "p-none" })).await, gate());
+    }
+
+    #[tokio::test]
+    async fn leaves_an_import_to_node_without_the_database() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut off = sessions(directory.path(), "{}");
+        off.db = Arc::new(Store::new(directory.path().join("no.sqlite"), HEAD));
+        assert_eq!(
+            off.import(json!({ "projectId": "p-none" })).await,
+            Err(hand_back_because(HandBack::Db))
+        );
+    }
+}
