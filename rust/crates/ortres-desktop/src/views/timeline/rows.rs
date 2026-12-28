@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use ortres_client::store::{Row, Rows as Table, ThreadProjection, VisibleRow};
 use ortres_client::timeline::{
-    Activity, Entry, EntryState, Fold, FoldLabel, ToolCallVisibility, entry_states,
+    Activity, Entry, EntryState, Fold, FoldLabel, LiveRow, ToolCallVisibility, entry_states,
+    live_row,
 };
 use serde_json::Value;
 
@@ -17,7 +18,7 @@ use super::subagents::{Agent, AgentGroup};
 use super::tool_activity::text;
 use super::tool_detail;
 use super::tool_draw::StepRow;
-use super::tool_groups::{Group, Scene, Step, entry_key};
+use super::tool_groups::{Group, Scene, Step, entry_key, exact_plural};
 use super::tool_labels::{self, Tool};
 use super::turn_changes::{ChangedTurns, TurnChanges};
 use crate::i18n::{I18n, msg};
@@ -63,6 +64,8 @@ pub enum RowKind {
     Agent(Box<Agent>),
     /// What the turn above changed; a click shows the diff.
     Changes(TurnChanges),
+    /// What the agent does while no step shows it.
+    Live(String),
 }
 
 #[derive(Clone, Debug)]
@@ -423,7 +426,31 @@ impl Rows {
             }
             self.ends.push(self.items.len());
         }
+        self.push_live(projection, i18n);
         true
+    }
+
+    /// The row after the last item's; the next sync drops it with what follows the kept rows.
+    fn push_live(&mut self, projection: &ThreadProjection, i18n: &I18n) {
+        let has_activity = self
+            .steps
+            .iter()
+            .any(|step| step.group.as_ref().is_some_and(|group| group.tail));
+        let Some(live) = live_row(&self.entries, projection, has_activity) else {
+            return;
+        };
+        let label = match live {
+            LiveRow::Thinking => i18n.t("Thinking"),
+            LiveRow::WaitingOnSubagents(count) => {
+                let form = msg(
+                    "{count, plural, =1 {Waiting on a subagent} other {Waiting on {count} subagents}}",
+                );
+                exact_plural(form, count as u64, i18n)
+            }
+        };
+        let kind = RowKind::Live(label);
+        self.items
+            .push(headed("live-activity-row", &projection.thread, kind));
     }
 
     pub fn position(&self, key: &RowKey, near: usize) -> Option<usize> {
@@ -524,6 +551,7 @@ impl Shown<'_> {
             fetch: is_open.then(fetch).flatten(),
             body,
             thread: tool.opens.clone(),
+            reads: self.step.title.clone().zip(tool.reads.clone()),
         }
     }
 }
