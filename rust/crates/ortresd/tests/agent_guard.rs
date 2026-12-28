@@ -115,7 +115,8 @@ async fn start_ortresd() -> (Child, Client) {
     (ortresd, client)
 }
 
-/// Opens a session and gives the pids of its agent and of the job that this one started. The connection lasts as long as the stream.
+/// Opens a session and gives the pids of its agent and of the job that this one started. The
+/// connection lasts as long as the stream.
 async fn open_session(client: &Client, folder: &Path) -> (Subscription, [Pid; 2]) {
     let agent = write_agent(folder);
     let mut asked = client.subscribe(

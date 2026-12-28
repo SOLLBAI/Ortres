@@ -103,12 +103,13 @@ fn driver_env(host: NodeClaudeHost) -> ClaudeAdapterV2DriverEnv {
         track_agent: track_agent(),
     });
     let library = Path::new(&host.base_dir).join("library");
+    let installation_gate = NodeInstallationGate(Arc::clone(&host.node));
     let settings = Arc::new(NodeServerSettings(host.node));
     ClaudeAdapterV2DriverEnv {
         query_runner: Arc::new(query_runner),
         continuation_requests: host.continuation_requests,
         mcp_sessions: host.mcp_sessions,
-        installation_gate: Some(Arc::new(NodeInstallationGate(Arc::clone(&host.node)))),
+        installation_gate: Some(Arc::new(installation_gate)),
         resolve_settings: resolve_claude_settings(history, host_environment.clone()),
         host_environment,
         home_directory: process.home_directory,
