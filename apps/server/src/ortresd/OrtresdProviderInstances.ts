@@ -27,6 +27,9 @@ const RUNNABLE_DRIVERS: ReadonlySet<DriverKind> = new Set([
   ProviderDriverKind.make("acpRegistry"),
   ProviderDriverKind.make("codex"),
   ProviderDriverKind.make("claudeAgent"),
+  ProviderDriverKind.make("opencode"),
+  ProviderDriverKind.make("kiro"),
+  ProviderDriverKind.make("grok"),
 ]);
 
 export const isRunnable = (driver: DriverKind) => RUNNABLE_DRIVERS.has(driver);

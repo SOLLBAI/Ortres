@@ -1,0 +1,323 @@
+//! OpenCode, Kiro and Grok for the threads ortresd runs. Node keeps their instances, statuses and
+//! text generation, so only their sessions start here (`OrtresdProviderInstances.ts`).
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::Arc;
+
+use futures::FutureExt as _;
+use futures::future::ready;
+use ortres_provider::kiro_cli::kiro_default_model_id;
+use ortres_provider::provider_acp::server_adapter::acp_driver_services::AcpDriverServices;
+use ortres_provider::provider_core::server_adapter_driver::decode_config;
+use ortres_provider::provider_core::server_compatibility::ProviderCompatibilityLookup;
+use ortres_provider::provider_core::server_driver::ProviderDriverCreateInput;
+use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
+use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
+use ortres_provider::provider_grok::server_adapter::make_grok_acp_adapter_flavor::create_grok_adapter_v2;
+use ortres_provider::provider_grok::settings::GrokSettings;
+use ortres_provider::provider_kiro::server_adapter::apply_kiro_agent::create_kiro_adapter_v2;
+use ortres_provider::provider_kiro::settings::KiroSettings;
+use ortres_provider::provider_opencode::server_adapter::active_open_code_turn::OPENCODE_FLAVOR;
+use ortres_provider::provider_opencode::server_adapter::input_provider_session_id::OpenCodeAdapterV2DriverServices;
+use ortres_provider::provider_opencode::server_adapter::task_session_id::OpenCodeProviderHost;
+use ortres_provider::provider_opencode::server_driver::{
+    OpenCodeSessionsEnv, make_open_code_sessions,
+};
+use ortres_provider::provider_opencode::server_open_code_runtime::resolve_open_code_variant::{
+    OpenCodeRuntime, RunOpenCodeCommandInput,
+};
+use ortres_provider::provider_opencode::server_v2_open_code2_client::{
+    OpenCode2Client, reqwest_http,
+};
+use ortres_provider::provider_opencode::server_version_probe::{
+    HttpGetFn, ProbedOpenCode, classify_open_code_cli_version, is_kilo_command_path,
+};
+use ortres_provider::provider_pi::server_status::{CommandResult, SpawnAndCollectFn};
+use serde_json::Value;
+use tokio::sync::{Mutex, OnceCell};
+
+use super::node_instances::{KnownInstances, MakeAdapter};
+use crate::acp_registry_host::kilo_serve_host::{KiloProcess, close_at_exit, open_code_logger};
+use crate::acp_registry_host::open_code_host;
+use crate::provider::built_in_drivers::open_code_settings_from_decoded;
+
+/// `MAX_PROBE_OUTPUT_BYTES` of `snapshotProbe.ts`.
+const MAX_COMMAND_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
+
+pub struct NodeDriversInput {
+    /// The services of the ACP Registry's agents, which run in this process too.
+    pub acp: AcpDriverServices,
+    pub process: KiloProcess,
+    pub instances: KnownInstances,
+    /// The queue that the continuation worker takes from.
+    pub continuation_requests: ProviderContinuationRequests,
+    pub compatibility: Arc<ProviderCompatibilityLookup>,
+}
+
+pub fn make_adapters(input: NodeDriversInput) -> [(String, MakeAdapter); 3] {
+    let shared = Arc::new(Shared {
+        input,
+        runtime: OnceCell::new(),
+    });
+    let (kiro, grok) = (Arc::clone(&shared), Arc::clone(&shared));
+    [
+        (
+            "opencode".to_owned(),
+            kept(move |input| open_code(Arc::clone(&shared), input)),
+        ),
+        (
+            "kiro".to_owned(),
+            kept(move |input| make_kiro(Arc::clone(&kiro), input)),
+        ),
+        (
+            "grok".to_owned(),
+            kept(move |input| make_grok(Arc::clone(&grok), input)),
+        ),
+    ]
+}
+
+struct Shared {
+    input: NodeDriversInput,
+    runtime: OnceCell<Arc<OpenCodeRuntime>>,
+}
+
+impl Shared {
+    /// One for all instances: it only starts processes and records them.
+    async fn runtime(&self) -> Arc<OpenCodeRuntime> {
+        let state_dir = self.input.acp.adapter.paths.state_dir.clone();
+        let made = self
+            .runtime
+            .get_or_init(|| self.input.process.runtime(state_dir));
+        made.await.clone()
+    }
+}
+
+type Input = ProviderDriverCreateInput<Value>;
+type Adapter = Arc<dyn ProviderAdapterV2>;
+
+/// Keeps each adapter for as long as its input is the same.
+fn kept<Making>(make: impl Fn(Input) -> Making + Send + Sync + 'static) -> MakeAdapter
+where
+    Making: Future<Output = Result<Adapter, String>> + Send + 'static,
+{
+    let make = Arc::new(make);
+    let kept = Arc::<Mutex<HashMap<String, (Input, Adapter)>>>::default();
+    Arc::new(move |input| {
+        let (make, kept) = (Arc::clone(&make), Arc::clone(&kept));
+        async move {
+            let mut kept = kept.lock().await;
+            if let Some((made_from, adapter)) = kept.get(&input.instance_id)
+                && *made_from == input
+            {
+                return Ok(Arc::clone(adapter));
+            }
+            let adapter = make(input.clone()).await?;
+            kept.insert(input.instance_id.clone(), (input, Arc::clone(&adapter)));
+            Ok(adapter)
+        }
+        .boxed()
+    })
+}
+
+/// The parse error is dropped: it can quote the settings.
+fn with_config<Config>(
+    input: Input,
+    decode: impl FnOnce(&Value) -> Result<Config, String>,
+) -> Result<ProviderDriverCreateInput<Config>, String> {
+    let config = decode(&input.config)
+        .map_err(|_| "The settings of this provider cannot be read.".to_owned())?;
+    Ok(ProviderDriverCreateInput {
+        instance_id: input.instance_id,
+        display_name: input.display_name,
+        accent_color: input.accent_color,
+        environment: input.environment,
+        enabled: input.enabled,
+        config,
+        inference_server_id: input.inference_server_id,
+    })
+}
+
+async fn make_kiro(shared: Arc<Shared>, input: Input) -> Result<Adapter, String> {
+    let services = &shared.input.acp;
+    let mut input = with_config::<KiroSettings>(input, decode_config)?;
+    input.config.binary_path =
+        ortres_paths::expand_home_path(&input.config.binary_path, &services.home);
+    // "Kiro default" is the default that Node's status check read from Kiro's model list.
+    let (instances, id) = (shared.input.instances.clone(), input.instance_id.clone());
+    let default_model = Arc::new(move || {
+        let status = instances.status(&id).unwrap_or_default();
+        let models = status["models"].as_array().map_or(&[][..], Vec::as_slice);
+        ready(kiro_default_model_id(models)).boxed()
+    });
+    Ok(Arc::new(
+        create_kiro_adapter_v2(&input, default_model, services).await,
+    ))
+}
+
+async fn make_grok(shared: Arc<Shared>, input: Input) -> Result<Adapter, String> {
+    let services = &shared.input.acp;
+    let mut input = with_config::<GrokSettings>(input, decode_config)?;
+    input.config.binary_path =
+        ortres_paths::expand_home_path(&input.config.binary_path, &services.home);
+    let continuation_requests = shared.input.continuation_requests.clone();
+    let offer = Arc::new(move |request| {
+        continuation_requests.offer(request);
+        ready(()).boxed()
+    });
+    let commands = commands(shared.runtime().await);
+    Ok(Arc::new(
+        create_grok_adapter_v2(&input, services, offer, commands).await,
+    ))
+}
+
+/// `spawnAndCollect` over `resolveSpawnCommand`, as OpenCode's own commands run.
+fn commands(runtime: Arc<OpenCodeRuntime>) -> SpawnAndCollectFn {
+    Arc::new(move |binary_path, args, environment, cwd| {
+        let runtime = Arc::clone(&runtime);
+        async move {
+            let environment = environment.into_iter();
+            let command = RunOpenCodeCommandInput {
+                binary_path,
+                args,
+                environment: Some(
+                    environment
+                        .map(|(name, value)| (name, Some(value)))
+                        .collect(),
+                ),
+                cwd,
+            };
+            let ended = runtime.run_open_code_command(&command).await;
+            let ended = ended.map_err(|error| error.detail)?;
+            if ended.stdout.len().max(ended.stderr.len()) > MAX_COMMAND_OUTPUT_BYTES {
+                return Err("The command printed too much.".to_owned());
+            }
+            Ok(CommandResult {
+                stdout: ended.stdout,
+                stderr: ended.stderr,
+                code: ended.code,
+            })
+        }
+        .boxed()
+    })
+}
+
+async fn open_code(shared: Arc<Shared>, input: Input) -> Result<Adapter, String> {
+    // Node keeps the threads when an instance is linked at its start (`OrtresdOrchestration.ts`).
+    if input.inference_server_id.is_some() {
+        return Err(
+            "This provider was linked to a model server while Ortres was running. Restart Ortres to use it."
+                .to_owned(),
+        );
+    }
+    let input = with_config(input, open_code_settings_from_decoded)?;
+    let NodeDriversInput {
+        acp,
+        process,
+        instances,
+        continuation_requests,
+        compatibility,
+    } = &shared.input;
+    let (instances, id) = (instances.clone(), input.instance_id.clone());
+    let is_kilo = is_kilo_command_path(&input.config.binary_path);
+    let known_runtime = move || known_runtime(&instances.status(&id)?, is_kilo);
+    let id_allocator = Arc::clone(&acp.adapter.id_allocator);
+    // The server is this machine's or the user's own, and the request carries its password.
+    let client = reqwest::Client::builder().no_proxy().build();
+    let client = client.map_err(|_| "OpenCode's HTTP client could not start.".to_owned())?;
+    let sessions = make_open_code_sessions(
+        &OPENCODE_FLAVOR,
+        &input,
+        OpenCodeSessionsEnv {
+            adapter: OpenCodeAdapterV2DriverServices {
+                runtime: shared.runtime().await,
+                id_allocator: Arc::clone(&id_allocator),
+                host: OpenCodeProviderHost {
+                    compatibility: Arc::clone(compatibility),
+                    ..open_code_host(&acp.adapter.paths)
+                },
+                mcp_sessions: acp.adapter.mcp_sessions.clone(),
+                continuation_requests: continuation_requests.clone(),
+                log_warning: Arc::new(|message, annotations| {
+                    tracing::warn!(%annotations, "{message}");
+                }),
+                native_event_logger: acp.native_events.clone().map(open_code_logger),
+                gateway_access: None,
+                server_owner: None,
+                host_environment: process.environment.clone(),
+                home: process.home_directory.clone(),
+                platform: process.platform.clone(),
+            },
+            http_get: http_get(client.clone()),
+            open_code2_client: OpenCode2Client::make(reqwest_http(client)),
+            id_allocator,
+            log_info: Arc::new(|message, annotations| {
+                tracing::info!(%annotations, "{message}");
+            }),
+            open_code2_adapter: None,
+            known_runtime: Some(Arc::new(known_runtime)),
+        },
+    );
+    close_at_exit(&sessions.server_owner);
+    if let Some(owner) = sessions.open_code2.owner() {
+        close_at_exit(owner);
+    }
+    Ok(sessions.adapter)
+}
+
+/// The version of Node's last status check, which reads it the way the probe here does.
+fn known_runtime(status: &Value, is_kilo: bool) -> Option<ProbedOpenCode> {
+    let mut probed = classify_open_code_cli_version(status["version"].as_str()?)?;
+    if is_kilo {
+        probed.generation = "v1".to_owned();
+    }
+    Some(probed)
+}
+
+fn http_get(client: reqwest::Client) -> HttpGetFn {
+    Arc::new(move |url, authorization| {
+        let mut request = client.get(url);
+        if let Some(authorization) = authorization {
+            request = request.header("authorization", authorization);
+        }
+        Box::pin(async move {
+            let failed = |error: reqwest::Error| error.without_url().to_string();
+            let response = request.send().await.map_err(failed)?;
+            let status = response.status().as_u16();
+            let content_type = response.headers().get("content-type");
+            let content_type = content_type.and_then(|value| Some(value.to_str().ok()?.to_owned()));
+            let body = response.text().await.map_err(failed)?;
+            Ok((status, content_type, body))
+        })
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod tests {
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+
+    use super::*;
+
+    fn generation(status: Value, is_kilo: bool) -> Option<String> {
+        known_runtime(&status, is_kilo).map(|probed| probed.generation)
+    }
+
+    #[test]
+    fn reads_the_opencode_generation_from_nodes_status() {
+        assert_eq!(generation(json!({ "version": null }), false), None);
+        assert_eq!(
+            generation(json!({ "version": "1.18.32" }), false).as_deref(),
+            Some("v1")
+        );
+        assert_eq!(
+            generation(json!({ "version": "2.2.5" }), false).as_deref(),
+            Some("v2")
+        );
+        assert_eq!(
+            generation(json!({ "version": "7.1.0" }), true).as_deref(),
+            Some("v1")
+        );
+    }
+}

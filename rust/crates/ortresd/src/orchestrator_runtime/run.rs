@@ -18,7 +18,9 @@ use ortres_orchestration::runtime_layer::{
     HostPorts, OrchestrationRuntime, RunningWorkers, RuntimeStores, layer,
 };
 use ortres_orchestration::sql_client::SqlClient;
-use ortres_provider::provider_core::server_compatibility::CompatibilityAdvisory;
+use ortres_provider::provider_core::server_compatibility::{
+    CompatibilityAdvisory, ProviderCompatibilityLookup,
+};
 use ortres_provider::provider_core::server_provider_continuation_requests;
 use ortres_provider::server_acp_session_runtime::spawn::AcpProcessHost;
 use ortres_provider::server_mcp_provider_sessions::make as make_mcp_sessions;
@@ -34,6 +36,7 @@ use super::node_agents::{ThreadAgents, ThreadAgentsInput};
 use super::node_cleanup::NodeCleanup;
 use super::node_codex::{self, NodeCodexInput};
 use super::node_credentials::{NodeCredentials, routes_alike};
+use super::node_drivers::{self, NodeDriversInput};
 use super::node_instances::{KnownInstances, NodeInstances};
 use super::node_launches::NodeLaunches;
 use super::node_settings::NodeServerSettings;
@@ -42,6 +45,7 @@ use super::runtime_sources::{ModelServers, PolicySources, Teams};
 use super::takeover::Ownership;
 use super::takeover_rpc::{Granted, RunThreads};
 use crate::acp_registry_host::agent_process_host;
+use crate::acp_registry_host::kilo_serve_host::KiloProcess;
 use crate::acp_registry_routes::ConnectPayload;
 use crate::agent_profiles::agent_profile_service::rpc::AgentProfilesHost;
 use crate::device::local_device_host::scope::SystemClock;
@@ -217,15 +221,28 @@ async fn start(granted: Granted) -> Result<(), String> {
         native_events: agents.native_event_logger(),
         ports: Arc::clone(&services.ports),
     });
-    let instances = NodeInstances::new(
-        Arc::clone(&node),
-        INSTANCES.clone(),
-        HashMap::from([
-            ("acpRegistry".to_owned(), agents.make_adapter()),
-            ("codex".to_owned(), codex),
-            ("claudeAgent".to_owned(), claude),
-        ]),
-    );
+    let compatibility: Arc<ProviderCompatibilityLookup> = Arc::new(|driver, version| {
+        let manifest = BUNDLED_MODEL_MANIFEST.as_ref().ok()?;
+        let advisory = provider_compatibility(manifest, driver, Some(version))?;
+        Some(CompatibilityAdvisory {
+            status: advisory.status,
+            recommended_version: advisory.recommended_version,
+            recommended_range: advisory.recommended_range,
+        })
+    });
+    let mut adapters = HashMap::from([
+        ("acpRegistry".to_owned(), agents.make_adapter()),
+        ("codex".to_owned(), codex),
+        ("claudeAgent".to_owned(), claude),
+    ]);
+    adapters.extend(node_drivers::make_adapters(NodeDriversInput {
+        acp: agents.driver_services().clone(),
+        process: KiloProcess::live(&process_host()),
+        instances: INSTANCES.clone(),
+        continuation_requests: continuation_requests.clone(),
+        compatibility: Arc::clone(&compatibility),
+    }));
+    let instances = NodeInstances::new(Arc::clone(&node), INSTANCES.clone(), adapters);
     let workspace = workspace_ports(WorkspaceInputs {
         vcs: Arc::clone(&services.vcs),
         source_control: Arc::clone(&services.source_control),
@@ -248,15 +265,7 @@ async fn start(granted: Granted) -> Result<(), String> {
     let ports = HostPorts {
         provider_adapters: from_provider_instance_registry(
             Arc::new(instances.clone()),
-            Arc::new(|driver, version| {
-                let manifest = BUNDLED_MODEL_MANIFEST.as_ref().ok()?;
-                let advisory = provider_compatibility(manifest, driver, Some(version))?;
-                Some(CompatibilityAdvisory {
-                    status: advisory.status,
-                    recommended_version: advisory.recommended_version,
-                    recommended_range: advisory.recommended_range,
-                })
-            }),
+            compatibility,
         ),
         get_provider_instance: instances.get_instance_snapshot(),
         provider_registry: Arc::new(instances.clone()),

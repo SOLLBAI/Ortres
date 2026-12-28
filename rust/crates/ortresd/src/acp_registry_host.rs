@@ -5,7 +5,7 @@
 //! `kilo serve` gets the OpenCode adapter of `kilo_serve_host` instead.
 
 #[path = "kilo_serve_host.rs"]
-mod kilo_serve_host;
+pub(crate) mod kilo_serve_host;
 
 use self::kilo_serve_host::{KiloProcess, KiloServeHost, KiloServeHostInput};
 use std::collections::HashMap;
@@ -169,7 +169,7 @@ enum Opener {
     Kilo(Arc<dyn ProviderAdapterV2>),
 }
 
-fn open_code_host(paths: &ProviderHostPaths) -> OpenCodeProviderHost {
+pub(crate) fn open_code_host(paths: &ProviderHostPaths) -> OpenCodeProviderHost {
     let attachments = SessionHost {
         attachments_dir: paths.attachments_dir.clone(),
     };
@@ -261,12 +261,7 @@ impl AcpRegistryHost {
             continuation_requests: Arc::clone(&input.continuation_requests),
             native_events: input.native_events.clone(),
             host: open_code_host(&input.paths),
-            process: KiloProcess::live(
-                input.process.process_watch.clone(),
-                input.process.platform.clone(),
-                input.process.home_directory.clone(),
-                input.process.environment.clone(),
-            ),
+            process: KiloProcess::live(&input.process),
         });
         Self {
             kilo,
@@ -296,6 +291,11 @@ impl AcpRegistryHost {
             adapters: tokio::sync::Mutex::default(),
             sessions,
         }
+    }
+
+    /// What the other ACP drivers of this process make their adapters from.
+    pub fn driver_services(&self) -> &AcpDriverServices {
+        &self.driver
     }
 
     /// The adapter of a provider instance. Other settings make a new one; the sessions of the old

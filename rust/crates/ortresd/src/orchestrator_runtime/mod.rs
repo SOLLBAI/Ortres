@@ -7,6 +7,7 @@ pub mod node_agents;
 pub mod node_cleanup;
 pub mod node_codex;
 pub mod node_credentials;
+pub mod node_drivers;
 pub mod node_instances;
 pub mod node_launches;
 pub mod node_limit;
