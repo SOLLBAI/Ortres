@@ -54,6 +54,7 @@ use crate::orchestrator_host_ports::workspace::{WorkspaceInputs, workspace_ports
 use crate::owned_tables::{OwnedTables, now_millis};
 use crate::preview::port_scanner::discovery::PortDiscovery;
 use crate::project::project_enrichment_service::ProjectEnrichmentService;
+use crate::project::project_service::ProjectService;
 use crate::provider::model_manifest::{BUNDLED_MODEL_MANIFEST, provider_compatibility};
 use crate::resource_monitor::host_resources::{self, HostResourcesInput};
 use crate::source_control::source_control_services::SourceControlServices;
@@ -113,6 +114,7 @@ pub struct RunningThreads {
     pub agents: Arc<ThreadAgents>,
     pub project_enrichment: Arc<ProjectEnrichmentService>,
     pub launches: NodeLaunches,
+    pub projects: Arc<ProjectService>,
     /// Empty once the threads were stopped.
     work: Mutex<Option<Work>>,
     /// Held for the life of the process, as `runtime` can write that long. Its connection is not
@@ -317,6 +319,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         agents,
         project_enrichment,
         launches,
+        projects: workspace.projects,
         work: Mutex::new(Some(Work {
             workers,
             _continuations: continuations,
