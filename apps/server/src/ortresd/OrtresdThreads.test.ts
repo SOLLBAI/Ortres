@@ -384,7 +384,7 @@ it.live("launches in ortresd once it began, and reads the thread here after its 
     assert.strictEqual((yield* Queue.take(fake.published)).length, 1);
     assert.deepStrictEqual(
       fake.order.filter((step) => step !== "instances"),
-      ["begin", "launch"],
+      ["begin", "launch", "publish"],
     );
     assert.deepStrictEqual(fake.calls[0]?.input, launchInput);
   }).pipe(Effect.scoped),
