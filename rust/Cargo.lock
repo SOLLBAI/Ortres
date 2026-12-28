@@ -3705,6 +3705,7 @@ name = "ortres-desktop"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "egui",
  "egui-winit",
  "egui_commonmark",
  "egui_extras",

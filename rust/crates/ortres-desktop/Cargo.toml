@@ -6,6 +6,9 @@ license.workspace = true
 
 [dependencies]
 egui_commonmark = { version = "0.27", default-features = false, features = ["pulldown_cmark"] }
+# For the embedded emoji fonts alone: eframe has no switch for them, and without them the
+# symbols the views and `egui_commonmark` draw are empty boxes with Windows' own fonts.
+egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
 egui_extras = { version = "0.38", default-features = false, features = ["image", "gif", "webp"] }
 eframe = { version = "0.38", default-features = false, features = [
   "glow",

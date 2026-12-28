@@ -126,6 +126,7 @@ impl Painter<'_> {
                 RowKind::Agent(agent) => self.agent(ui, agent),
                 RowKind::Changes(changes) => self.turn_changes(ui, changes),
                 RowKind::MoreWork { count } => self.more_work(ui, &row.key.item, *count),
+                RowKind::Live(label) => self.live(ui, label),
             }
         });
     }
