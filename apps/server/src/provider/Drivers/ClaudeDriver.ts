@@ -412,38 +412,42 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         yield* confirmResetCredit("noCredit");
         return "noCredit" as const;
       }
-      const outcome = Option.isSome(ortresdClaims)
-        ? yield* ortresdClaims.value(instanceId, claim)
-        : yield* resetCreditCoordinator
-            .redeem(
-              claim.accountKey,
-              (requestId) =>
-                ClaudeResetCredits.consumeClaudeResetCredit({
-                  configDir,
-                  accountConfigPath,
-                  version: claim.version,
-                  grantId: claim.grantId,
-                  requestId,
-                }),
-              ClaudeResetCredits.isSettledClaudeResetCreditFailure,
-            )
-            .pipe(
-              Effect.provideService(HttpClient.HttpClient, httpClient),
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
-              Effect.mapError(
-                (cause) =>
-                  new ProviderDriverError({
-                    driver: DRIVER_KIND,
-                    instanceId,
-                    detail:
-                      cause._tag === "ClaudeResetCreditError"
-                        ? cause.message
-                        : "Claude could not redeem the reset.",
-                    cause,
-                  }),
-              ),
-            );
+      if (Option.isSome(ortresdClaims)) {
+        return yield* OrtresdResetCredits.claimAndConfirm(
+          ortresdClaims.value(instanceId, claim),
+          confirmResetCredit,
+        );
+      }
+      const outcome = yield* resetCreditCoordinator
+        .redeem(
+          claim.accountKey,
+          (requestId) =>
+            ClaudeResetCredits.consumeClaudeResetCredit({
+              configDir,
+              accountConfigPath,
+              version: claim.version,
+              grantId: claim.grantId,
+              requestId,
+            }),
+          ClaudeResetCredits.isSettledClaudeResetCreditFailure,
+        )
+        .pipe(
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.mapError(
+            (cause) =>
+              new ProviderDriverError({
+                driver: DRIVER_KIND,
+                instanceId,
+                detail:
+                  cause._tag === "ClaudeResetCreditError"
+                    ? cause.message
+                    : "Claude could not redeem the reset.",
+                cause,
+              }),
+          ),
+        );
       yield* confirmResetCredit(outcome);
       return outcome;
     });

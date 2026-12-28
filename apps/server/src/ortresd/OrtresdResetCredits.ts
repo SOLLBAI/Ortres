@@ -10,6 +10,7 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -64,6 +65,15 @@ export const layerClaims = OrtresdInternal.whenOrtresd(
   ).pipe(Layer.provide(OrtresdInternal.layerFromConfig)),
   Layer.succeed(OrtresdResetCreditClaims, Option.none()),
 );
+
+/**
+ * A claim through ortresd, then the refresh of the limits, on a fiber of their own: ortresd
+ * finishes a claim whose caller went away, and the limits still have to be read.
+ */
+export const claimAndConfirm = <E>(
+  claim: Effect.Effect<ProviderConsumeResetCreditOutcome, E>,
+  confirm: (outcome: ProviderConsumeResetCreditOutcome) => Effect.Effect<void, E>,
+) => claim.pipe(Effect.tap(confirm), Effect.forkDetach, Effect.flatMap(Fiber.join));
 
 type Instance = Pick<ProviderInstance, "enabled" | "consumeResetCredit" | "resetCredit">;
 

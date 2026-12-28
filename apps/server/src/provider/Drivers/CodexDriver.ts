@@ -376,18 +376,20 @@ export const CodexDriver: ProviderDriver<
     // Auth overlays use effectiveHomePath; the continuation key would conflate them with shared homes.
     const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
     const ortresdClaims = yield* OrtresdResetCredits.OrtresdResetCreditClaims;
-    const resetCreditClaim = {
-      driver: "codex",
-      accountKey,
-      binaryPath: effectiveConfig.binaryPath,
-      homePath: effectiveConfig.homePath,
-      launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
-      environment: Object.fromEntries(
-        Object.entries(processEnv).filter(
-          (entry): entry is [string, string] => entry[1] !== undefined,
+    // Built at each call: `processEnv` can be the live environment, whose PATH changes later.
+    const resetCreditClaim = () =>
+      ({
+        driver: "codex",
+        accountKey,
+        binaryPath: effectiveConfig.binaryPath,
+        homePath: effectiveConfig.homePath,
+        launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+        environment: Object.fromEntries(
+          Object.entries(processEnv).filter(
+            (entry): entry is [string, string] => entry[1] !== undefined,
+          ),
         ),
-      ),
-    } as const;
+      }) as const;
     const confirmResetCredit = (outcome: ProviderConsumeResetCreditOutcome) =>
       ResetCreditCoordinator.refreshAfterRedemption({
         outcome,
@@ -410,9 +412,9 @@ export const CodexDriver: ProviderDriver<
       .redeem(accountKey, (idempotencyKey) =>
         Effect.gen(function* () {
           const { client } = yield* withCodexAppServerClient({
-            binaryPath: resetCreditClaim.binaryPath,
-            homePath: resetCreditClaim.homePath,
-            launchArgs: resetCreditClaim.launchArgs,
+            binaryPath: effectiveConfig.binaryPath,
+            homePath: effectiveConfig.homePath,
+            launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
             cwd: process.cwd(),
             environment: processEnv,
           });
@@ -435,10 +437,14 @@ export const CodexDriver: ProviderDriver<
         ),
       );
     const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = () =>
-      (Option.isSome(ortresdClaims)
-        ? ortresdClaims.value(instanceId, resetCreditClaim)
-        : claimHere
-      ).pipe(Effect.tap(confirmResetCredit));
+      Effect.suspend(() =>
+        Option.isSome(ortresdClaims)
+          ? OrtresdResetCredits.claimAndConfirm(
+              ortresdClaims.value(instanceId, resetCreditClaim()),
+              confirmResetCredit,
+            )
+          : claimHere.pipe(Effect.tap(confirmResetCredit)),
+      );
 
     // `codex login` and `codex logout` rewrite auth.json outside T3.
     if (effectiveConfig.enabled) {
@@ -462,7 +468,7 @@ export const CodexDriver: ProviderDriver<
       snapshotForCwd,
       consumeResetCredit,
       resetCredit: {
-        claim: () => Effect.succeed(resetCreditClaim),
+        claim: () => Effect.sync(resetCreditClaim),
         confirm: confirmResetCredit,
       },
       orchestrationAdapter,

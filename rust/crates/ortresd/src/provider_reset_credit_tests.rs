@@ -123,6 +123,7 @@ fn fixture(
         http,
         platform: "linux".to_owned(),
         codex: codex_services(),
+        in_flight: Flights::default(),
     });
     Fixture {
         host,
@@ -188,6 +189,7 @@ async fn hands_back_only_while_nothing_was_sent() {
         http: http.clone(),
         platform: "linux".to_owned(),
         codex: codex_services(),
+        in_flight: Flights::default(),
     };
     assert!(hands_back(&Arc::new(gone).answer(&payload()).await));
     assert!(http.request_ids().is_empty());
@@ -246,6 +248,36 @@ async fn a_client_that_goes_away_does_not_cut_a_claim() {
 }
 
 #[tokio::test]
+async fn a_click_while_a_claim_is_on_its_way_sends_no_second_claim() {
+    let http = Arc::new(FakeHttp {
+        result: Some("reset"),
+        requests: Mutex::new(Vec::new()),
+        gate: Arc::new(Semaphore::new(0)),
+    });
+    let fixture = fixture(http.clone(), planned, Some(json!({})));
+    let claim = claude_claim(fixture._home.path());
+    let from_node = json!({ "instanceId": "claudeAgent", "claim": claim });
+    let (host, first) = (fixture.host.clone(), from_node.clone());
+    let gone = tokio::spawn(async move { host.answer_node(&first).await });
+    while lock(&http.requests).is_empty() {
+        tokio::task::yield_now().await;
+    }
+    gone.abort();
+    assert!(gone.await.is_err());
+    let host = fixture.host.clone();
+    let again = tokio::spawn(async move { host.answer_node(&from_node).await });
+    // The second click joins before the answer comes.
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    http.gate.add_permits(2);
+    let answer = tokio::time::timeout(Duration::from_secs(30), again).await;
+    let answer = answer.expect("in time").expect("joined");
+    assert_eq!(answer.ok(), Some(json!({ "outcome": "reset" })));
+    assert_eq!(http.request_ids().len(), 1);
+}
+
+#[tokio::test]
 async fn says_so_when_a_reset_s_new_limits_are_not_confirmed() {
     let applied =
         "The reset was applied, but Claude could not confirm the new limits. Refresh to check.";
@@ -281,6 +313,7 @@ async fn starts_the_codex_node_named_for_a_codex_claim() {
         http: fixture.host.http.clone(),
         platform: "linux".to_owned(),
         codex,
+        in_flight: Flights::default(),
     });
     let claim = json!({
         "driver": "codex",

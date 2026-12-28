@@ -4,8 +4,9 @@
 //! (`apps/server/src/ortresd/OrtresdResetCredits.ts`).
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use futures::future::FutureExt as _;
@@ -16,6 +17,7 @@ use ortres_shared::host_process;
 use ortres_shared::js_text::js_trim;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
 use crate::methods::{HandBack, hand_back_because, setup_failure};
 use crate::node_calls::NodeCalls;
@@ -73,6 +75,42 @@ pub struct ResetCredits {
     http: Arc<dyn ClaudeHttpClient>,
     platform: String,
     codex: CodexProviderServices,
+    in_flight: Flights,
+}
+
+type Redeemed = Result<ProviderConsumeResetCreditOutcome, String>;
+
+/// The claims on their way, by login and grant. The coordinator alone would send a second request
+/// after the first, with a new key: a click repeated by a client that went away.
+type Flight = (String, String);
+type Flights = Mutex<HashMap<Flight, watch::Receiver<Option<Redeemed>>>>;
+
+fn flights(
+    flights: &Flights,
+) -> MutexGuard<'_, HashMap<Flight, watch::Receiver<Option<Redeemed>>>> {
+    flights.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Takes the claim off the list, also when it panics.
+struct Landed<'a>(&'a Flights, Flight);
+
+impl Drop for Landed<'_> {
+    fn drop(&mut self) {
+        flights(self.0).remove(&self.1);
+    }
+}
+
+impl Claim {
+    fn flight(&self) -> Flight {
+        match self {
+            Claim::ClaudeAgent {
+                account_key,
+                grant_id,
+                ..
+            } => (account_key.clone(), grant_id.clone()),
+            Claim::Codex { account_key, .. } => (account_key.clone(), String::new()),
+        }
+    }
 }
 
 static HOST: OnceLock<Arc<ResetCredits>> = OnceLock::new();
@@ -101,6 +139,7 @@ pub fn serve(node: Arc<NodeCalls>) {
             http: Arc::new(ReqwestClaudeHttpClient),
             platform: host_process::platform().to_owned(),
             codex: codex_services(),
+            in_flight: Flights::default(),
         })
     });
 }
@@ -132,8 +171,35 @@ fn refused(instance_id: &str, detail: &str) -> Failure {
 }
 
 impl ResetCredits {
-    /// Sends the claim. The error is what the client reads.
-    async fn redeem(&self, claim: &Claim) -> Result<ProviderConsumeResetCreditOutcome, String> {
+    /// Sends the claim, or waits for the same one already on its way. The error is what the
+    /// client reads.
+    async fn redeem(&self, claim: &Claim) -> Redeemed {
+        let key = claim.flight();
+        let joined = match flights(&self.in_flight).entry(key.clone()) {
+            Entry::Occupied(flight) => Err(flight.get().clone()),
+            Entry::Vacant(free) => {
+                let (landing, flight) = watch::channel(None);
+                free.insert(flight);
+                Ok(landing)
+            }
+        };
+        match joined {
+            Err(mut flight) => {
+                let landed = flight.wait_for(Option::is_some).await.ok();
+                landed
+                    .and_then(|outcome| outcome.clone())
+                    .unwrap_or_else(|| Err(UNANSWERED.to_owned()))
+            }
+            Ok(landing) => {
+                let _landed = Landed(&self.in_flight, key);
+                let outcome = self.send(claim).await;
+                landing.send_replace(Some(outcome.clone()));
+                outcome
+            }
+        }
+    }
+
+    async fn send(&self, claim: &Claim) -> Redeemed {
         match claim {
             Claim::ClaudeAgent {
                 account_key,
@@ -160,7 +226,12 @@ impl ResetCredits {
                     Some(&is_settled_claude_reset_credit_failure),
                 )
                 .await
-                .map_err(|error| error.message()),
+                .map_err(|error| {
+                    let message = error.message();
+                    // Not the cause: a decoding error can quote the login file.
+                    tracing::warn!("Claude reset credit claim failed: {message}");
+                    message
+                }),
             Claim::Codex {
                 account_key,
                 binary_path,
@@ -181,7 +252,10 @@ impl ResetCredits {
                         None,
                     )
                     .await
-                    .map_err(|_| "Codex could not redeem the reset credit.".to_owned())
+                    .map_err(|reason| {
+                        tracing::warn!("Codex reset credit claim failed: {reason}");
+                        "Codex could not redeem the reset credit.".to_owned()
+                    })
             }
         }
     }

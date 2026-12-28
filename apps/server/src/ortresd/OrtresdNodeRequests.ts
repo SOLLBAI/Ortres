@@ -169,6 +169,7 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   // They wait for ortresd or for an agent.
   "orchestrationPromptCommand",
   "orchestrationProviderRefresh",
+  "providerResetCreditConfirm",
   // A sweep makes many at once, which must not keep a user's request waiting. They wait for no
   // other request of ortresd's.
   "orchestrationPullRequestRead",

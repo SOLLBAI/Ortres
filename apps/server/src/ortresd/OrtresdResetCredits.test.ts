@@ -1,7 +1,9 @@
 import { assert, it } from "@effect/vitest";
 import { ProviderDriverKind, ProviderInstanceId, ProviderSetupError } from "@ortres/contracts";
 import { ProviderDriverError } from "@ortres/provider-core/server/errors";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 
 import type * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdResetCredits from "./OrtresdResetCredits.ts";
@@ -110,5 +112,23 @@ it.effect("asks ortresd once and never claims elsewhere when it does not answer"
       "The server did not say whether the credit was redeemed. Check your limits before you try again.",
     );
     assert.strictEqual(asked, 2);
+  }),
+);
+
+it.effect("refreshes the limits although the caller went away during the claim", () =>
+  Effect.gen(function* () {
+    const sent = yield* Deferred.make<void>();
+    const answered = yield* Deferred.make<"reset">();
+    const confirmed = yield* Deferred.make<string>();
+    const caller = yield* Effect.forkChild(
+      OrtresdResetCredits.claimAndConfirm(
+        Effect.andThen(Deferred.succeed(sent, undefined), Deferred.await(answered)),
+        (outcome) => Effect.asVoid(Deferred.succeed(confirmed, outcome)),
+      ),
+    );
+    yield* Deferred.await(sent);
+    yield* Fiber.interrupt(caller);
+    yield* Deferred.succeed(answered, "reset");
+    assert.strictEqual(yield* Deferred.await(confirmed), "reset");
   }),
 );
