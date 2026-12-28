@@ -29,6 +29,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
 import { formatElapsedDurationLabel, formatExpiresInLabel } from "../../timestampFormat";
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
+import { PairingPageNote } from "../cloud/RemoteOperatorNote";
 import {
   canRevokeOtherClients,
   isQrShareableEndpoint,
@@ -831,6 +832,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
                 </p>
               ) : null}
             </section>
+            <PairingPageNote />
           </DialogPanel>
           <DialogFooter variant="bare">
             <Button

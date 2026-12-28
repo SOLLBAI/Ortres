@@ -14162,5 +14162,9 @@
   "27d76249d09eb69f": "Guía de revisión lista",
   "faa3bb26abb39c93": "Falló la guía de revisión",
   "b7df38b7d8792d78": "Abrir guía",
-  "9e91e9a77b664e4e": "No se pudo iniciar una guía de revisión"
+  "9e91e9a77b664e4e": "No se pudo iniciar una guía de revisión",
+  "2c99d0383f8c2476": "Ortres Connect usa un relay y túneles gestionados por T3 Tools, Inc. Las conexiones por red local, Tailscale y SSH no los usan.",
+  "4d9e7e0a5c3c1c06": "Ortres Connect usa el relay en {host}. Las conexiones por red local, Tailscale y SSH no lo usan.",
+  "b5a1a38887c46ecf": "Los enlaces de emparejamiento HTTPS abren una página en {host}, gestionada por T3 Tools, Inc. Los enlaces HTTP simples, como los de la red local, y SSH no la usan.",
+  "d63877d62d5b7547": "Los enlaces de emparejamiento HTTPS abren una página en {host}. Los enlaces HTTP simples, como los de la red local, y SSH no la usan."
 }
