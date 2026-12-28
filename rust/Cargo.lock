@@ -3946,6 +3946,7 @@ dependencies = [
  "pretty_assertions",
  "regex",
  "reqwest",
+ "ring",
  "rusqlite",
  "rustix 1.1.6",
  "ruzstd",

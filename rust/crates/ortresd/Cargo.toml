@@ -23,6 +23,8 @@ icu_locale_core = "2"
 indexmap = { version = "2", features = ["serde"] }
 jiff.workspace = true
 regex = "1"
+# Only Ed25519: the public half of the E2EE identity seed (server_config_parts.rs).
+ring = "0.17"
 fff-search = { version = "=0.11.0", default-features = false, features = ["ripgrep"] }
 notify = "=9.0.0-rc.4"
 ortres-db = { path = "../ortres-db" }
