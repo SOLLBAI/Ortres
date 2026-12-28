@@ -48,7 +48,7 @@ pub fn back_up(
     fs::create_dir_all(folder)?;
     let unfinished = folder.join(UNFINISHED);
     remove_unfinished(&unfinished)?;
-    let copied = copy(&database, source, &unfinished)
+    let copied = copy(&database, source, expected_head, &unfinished)
         .and_then(|()| Ok(fs::rename(&unfinished, &finished)?))
         .and_then(|()| Ok(sync_folder(folder)?));
     if let Err(error) = copied {
@@ -59,7 +59,12 @@ pub fn back_up(
     Ok(finished)
 }
 
-fn copy(database: &Database, source: &Path, to: &Path) -> Result<(), BackupError> {
+fn copy(
+    database: &Database,
+    source: &Path,
+    expected_head: i64,
+    to: &Path,
+) -> Result<(), BackupError> {
     fs::File::create_new(to)?;
     fs::set_permissions(to, fs::metadata(source)?.permissions())?;
     let mut target = Connection::open_with_flags(
