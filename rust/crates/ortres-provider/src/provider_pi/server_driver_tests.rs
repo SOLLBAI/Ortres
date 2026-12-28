@@ -391,7 +391,8 @@ async fn runs_a_whole_turn(
         environment: vec![json!({
             "name": "PI_CODING_AGENT_DIR", "value": "/isolated-pi", "sensitive": false,
         })],
-        enabled: true,
+        // An enabled instance also probes Pi, and the fake serves one process.
+        enabled: false,
         config,
         inference_server_id: None,
     };

@@ -15,6 +15,7 @@ use crate::provider_acp::server_adapter::compact_tool_output::html_render_from_t
 use crate::provider_acp::server_adapter::node_status::AcpDeferred;
 use crate::provider_adapter_error::ProviderAdapterV2Error;
 use crate::provider_adapter_input::ProviderAdapterV2RuntimeRequestResponseInput;
+use crate::provider_core::server_driver::ProviderDriverCreateInput;
 use crate::provider_core::server_driver_snapshot_test_support::{
     acp_services, create_input, recording_spawner, snapshot_services,
 };
@@ -1275,10 +1276,11 @@ async fn runs_a_whole_turn_through_the_adapter_of_a_driver_instance() {
         binary_path: "/opt/kiro-cli".to_owned(),
         ..KiroSettings::default()
     };
-    let (instance, _snapshot) =
-        create_kiro_provider_instance(create_input("instance", settings), env)
-            .await
-            .unwrap();
+    let input = ProviderDriverCreateInput {
+        enabled: false,
+        ..create_input("instance", settings)
+    };
+    let (instance, _snapshot) = create_kiro_provider_instance(input, env).await.unwrap();
     let adapter = &*instance.orchestration_adapter;
     let failure = run_whole_turn(adapter, &script, "default").await;
     assert_eq!(failure["code"], "-32000");

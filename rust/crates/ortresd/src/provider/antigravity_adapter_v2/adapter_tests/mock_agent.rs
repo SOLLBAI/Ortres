@@ -112,7 +112,11 @@ impl Agent {
     /// The layer a driver launches its CLI with: every launch is an agent of its own.
     pub fn layer(prompt: PromptFn) -> AcpSessionRuntimeLayer {
         Arc::new(move |options| {
-            let agent = Self::with_prompt(Arc::clone(&prompt));
+            let agent = Self::new(Script {
+                version: Some("1.5.12"),
+                prompt: Some(Arc::clone(&prompt)),
+                ..Script::default()
+            });
             async move { Ok(agent.attach(options)) }.boxed()
         })
     }

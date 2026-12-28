@@ -142,6 +142,7 @@ struct WireState {
     session_id: String,
     initialize_result: Value,
     mode_state: Option<AcpSessionModeState>,
+    started: Option<AcpSessionRuntimeStartResult>,
 }
 
 struct WireShared {
@@ -255,14 +256,16 @@ impl WireShared {
     }
 
     async fn request(self: Arc<Self>, method: String, params: Value, expected: Value) {
-        let handler = if method == "session/request_permission" {
-            lock(&self.handlers.request_handlers)
-                .get("handle_request_permission")
-                .cloned()
-        } else {
-            lock(&self.handlers.ext_request_handlers)
+        let core = match method.as_str() {
+            "session/request_permission" => Some("handle_request_permission"),
+            "elicitation/create" => Some("handle_elicitation"),
+            _ => None,
+        };
+        let handler = match core {
+            Some(name) => lock(&self.handlers.request_handlers).get(name).cloned(),
+            None => lock(&self.handlers.ext_request_handlers)
                 .get(&method)
-                .cloned()
+                .cloned(),
         };
         let handler = handler.unwrap_or_else(|| panic!("no handler for {method}"));
         let context = AcpRequestContext {
@@ -440,6 +443,11 @@ impl AcpRuntime for WireRuntime {
     fn start(&self) -> BoxFuture<'static, Result<AcpSessionRuntimeStartResult, AcpError>> {
         let runtime = self.clone_ref();
         async move {
+            // A started runtime answers what it started with.
+            let started = lock(&runtime.shared.state).started.clone();
+            if let Some(started) = started {
+                return Ok(started);
+            }
             runtime.initialize().await?;
             let resume = runtime.resume_session_id.clone();
             let method = if resume.is_some() {
@@ -447,7 +455,10 @@ impl AcpRuntime for WireRuntime {
             } else {
                 "session/new"
             };
-            runtime.open(method, resume).await
+            let shared = Arc::clone(&runtime.shared);
+            let started = runtime.open(method, resume).await?;
+            lock(&shared.state).started = Some(started.clone());
+            Ok(started)
         }
         .boxed()
     }
@@ -1132,9 +1143,10 @@ pub async fn run_whole_turn(
     let command = last_item(&events, "command_execution");
     assert_eq!(command["status"], "completed");
     assert_eq!(command["input"], "echo hello");
+    // The orchestrator settles the row of an answered approval.
     assert_eq!(
-        last_item(&events, "approval_request")["status"],
-        "completed"
+        last_item(&events, "approval_request")["requestKind"],
+        "command"
     );
     assert_eq!(last_item(&events, "assistant_message")["text"], "Done.");
     let context = events

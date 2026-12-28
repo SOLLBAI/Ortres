@@ -337,6 +337,7 @@ async fn runs_a_whole_turn_through_the_adapter_of_the_instance() {
         })
     };
     let input = ProviderDriverCreateInput {
+        enabled: false,
         environment: vec![json!({ "name": "GROK_HOME", "value": "/own", "sensitive": false })],
         ..create_input(
             "instance",
