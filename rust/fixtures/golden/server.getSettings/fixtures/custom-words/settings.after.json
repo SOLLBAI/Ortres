@@ -1,0 +1,8 @@
+{
+  "projectSettingsFolded": true,
+  "speechProjectCustomWords": [
+    { "aliases": ["or tress", " ổ trẻ "], "term": " Ortres ", "later": 1 },
+    { "term": "ΟΔΟΣ", "aliases": ["İstanbul"] },
+    { "term": "WebSocket", "aliases": [] }
+  ]
+}
