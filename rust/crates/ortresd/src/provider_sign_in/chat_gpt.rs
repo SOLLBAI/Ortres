@@ -18,12 +18,22 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::{Gate, Link, Registration, RemoteSessionsAuth, SignIns, decode, failed};
+use super::{
+    Gate, Link, Registration, RemoteSessionsAuth, SIGN_INS, SignIns, decode, failed, lock,
+};
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::methods::setup_failure;
 use crate::provider::codex_chat_gpt_auth::address::{ChatGptAuth, make_codex_chat_gpt_auth_at};
 use crate::provider::codex_chat_gpt_auth::{ChatGptAuthClient, CodexChatGptAuthOptions};
+use crate::provider::codex_managed_token_broker::CodexChatGptAuthAccess;
 use crate::provider_chatgpt_handoff_subscribe::live_client;
+
+#[cfg(feature = "fake-openai")]
+#[path = "fake_openai.rs"]
+mod fake_openai;
+
+#[cfg(all(feature = "fake-openai", not(debug_assertions)))]
+compile_error!("fake-openai sends the tokens of users to another server: no release may have it");
 
 const REGISTER: &str = "internal.providerAuth.registerChatGpt";
 const PROFILE: &str = "internal.providerAuth.chatGptProfile";
@@ -56,10 +66,29 @@ struct Endpoints {
     resource: Option<String>,
 }
 
+#[cfg(not(feature = "fake-openai"))]
+fn endpoints() -> Result<Endpoints, Failure> {
+    Ok(Endpoints::default())
+}
+
+#[cfg(feature = "fake-openai")]
+fn endpoints() -> Result<Endpoints, Failure> {
+    let origin = std::env::var(fake_openai::ORIGIN_ENV).ok();
+    let discovery_url = origin.as_deref().and_then(fake_openai::discovery_url);
+    let refused = || Failure::Die(json!("This build signs in only at a fake OpenAI"));
+    Ok(Endpoints {
+        discovery_url: Some(discovery_url.ok_or_else(refused)?),
+        resource: None,
+    })
+}
+
 fn register(sign_ins: &SignIns, payload: Value) -> ChunkStream {
-    match live_client(std::env::var_os("NODE_EXTRA_CA_CERTS").as_deref()) {
-        Some(client) => register_with(sign_ins, payload, client, Endpoints::default()),
-        None => failed(Failure::Die(json!("Only Node trusts these certificates"))),
+    let Some(client) = live_client(std::env::var_os("NODE_EXTRA_CA_CERTS").as_deref()) else {
+        return failed(Failure::Die(json!("Only Node trusts these certificates")));
+    };
+    match endpoints() {
+        Ok(endpoints) => register_with(sign_ins, payload, client, endpoints),
+        Err(failure) => failed(failure),
     }
 }
 
@@ -126,6 +155,40 @@ async fn registration(
         controller: auth.controller.clone(),
         chat_gpt: Some(auth),
         scope,
+    })
+}
+
+/// Finds who keeps the ChatGPT connection of an instance, if anybody does. Ask it for each use:
+/// Node registers an instance again when its settings change.
+pub type ChatGptOwners = Arc<dyn Fn(&str) -> Option<ChatGptAuth> + Send + Sync>;
+
+fn owners_among(sign_ins: &SignIns) -> ChatGptOwners {
+    let sign_ins = sign_ins.clone();
+    Arc::new(move |instance_id| {
+        let table = lock(&sign_ins.instances.table);
+        table.of_instance(instance_id)?.chat_gpt.clone()
+    })
+}
+
+// ortresd runs no managed Codex yet.
+#[allow(dead_code)]
+pub fn chat_gpt_owners() -> ChatGptOwners {
+    owners_among(&SIGN_INS)
+}
+
+/// What `CodexManagedTokenBroker` does for each request: the token of the connection the session
+/// was started with, from whoever keeps it.
+#[allow(dead_code)]
+pub fn owned_chat_gpt_access(owners: ChatGptOwners) -> CodexChatGptAuthAccess {
+    Arc::new(move |input| {
+        let owner = owners(&input.instance_id);
+        async move {
+            let owner = owner.ok_or_else(|| "Nothing keeps this ChatGPT connection.".to_owned())?;
+            let credentials = owner.access_for(input.expected_profile_key).await;
+            let credentials = credentials.map_err(|error| error.detail)?;
+            Ok(credentials.access_token)
+        }
+        .boxed()
     })
 }
 
