@@ -479,8 +479,8 @@ mod server_get_thread_inference_stop;
 #[path = "git/server_git_workflow.rs"]
 mod server_git_workflow;
 mod server_lifecycle_events;
-mod server_methods;
 mod server_list_text_generator_models;
+mod server_methods;
 mod server_refresh_usage_rates;
 mod server_run_storage_cleanup;
 mod server_settings;
