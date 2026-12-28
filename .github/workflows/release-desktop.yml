@@ -229,13 +229,24 @@ jobs:
           path: native/sqlite-worker/target/${{ inputs.rust_target }}/release/${{ inputs.platform == 'win' && 'ortres_sqlite_worker.dll' || inputs.platform == 'mac' && 'libortres_sqlite_worker.dylib' || 'libortres_sqlite_worker.so' }}
           key: sqlite-worker-${{ inputs.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/sqlite-worker/Cargo.lock', 'native/sqlite-worker/Cargo.toml', 'native/sqlite-worker/build.rs', 'native/sqlite-worker/src/**') }}
 
+      # The crate version stays the same between releases, so ortresd also carries the version it is
+      # released in, which it compiles in, and a hash of what it is built from. The cache key, the binary and ortresd-version.json take it from here, and
+      # the desktop app and `t3` refuse a binary whose version differs from that file.
+      - name: Identify ortresd's sources
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          SOURCES: ${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml', 'rust/crates/**/Cargo.toml', 'rust/crates/**/src/**', 'rust/crates/**/build.rs', 'rust/schema/**', '.github/triage/PLAYBOOK.md', '.cargo/config.toml') }}
+        run: echo "ORTRESD_GIT_SHA=$VERSION.${SOURCES:0:16}" >> "$GITHUB_ENV"
+
       # ortresd is in the separate rust/ workspace, so its output is rust/target.
       - name: Cache ortresd
         id: ortresd_cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: rust/target/${{ inputs.rust_target }}/release/ortresd${{ inputs.platform == 'win' && '.exe' || '' }}
-          key: ortresd-${{ inputs.rust_target }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml', 'rust/crates/**/Cargo.toml', 'rust/crates/**/src/**', 'rust/crates/**/build.rs', '.cargo/config.toml') }}
+          # v2: the binaries cached before carry no hash.
+          key: ortresd-v2-${{ inputs.rust_target }}-${{ env.ORTRESD_GIT_SHA }}
 
       - name: Cache Linux capture helpers
         if: inputs.platform == 'linux'
@@ -320,8 +331,6 @@ jobs:
         run: cargo ${{ inputs.platform == 'win' && 'xwin build' || 'build' }} --locked --release --manifest-path native/sqlite-worker/Cargo.toml --target "${{ inputs.rust_target }}"
 
       # The Rust backend, staged at resources/ortresd/ with ortresd-version.json.
-      # ORTRESD_GIT_SHA stays unset: the desktop compares that file, written from
-      # the crate version, with the version on the binary's attach line.
       - name: Build ortresd
         if: steps.ortresd_cache.outputs.cache-hit != 'true'
         shell: bash

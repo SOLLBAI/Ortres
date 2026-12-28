@@ -662,11 +662,12 @@ impl GitHubPullRequestApi {
         checks: &[ProviderCheckReference],
         tail_lines: usize,
     ) -> Result<Vec<ProviderCheckLog>, GitHubPullRequestApiError> {
-        stream::iter(checks)
+        // Collected first: a stream over the references gives a future that is not `Send`.
+        let reads: Vec<_> = checks
+            .iter()
             .map(|check| self.read_check_log(context, input, check, tail_lines))
-            .buffered(4)
-            .try_collect()
-            .await
+            .collect();
+        stream::iter(reads).buffered(4).try_collect().await
     }
 
     async fn locate_check_job(
@@ -790,11 +791,11 @@ impl GitHubPullRequestApi {
     ) -> Result<Vec<ProviderCheckRerun>, GitHubPullRequestApiError> {
         let (owner, name) = parse_repository_selector(&input.repository);
         let root = format!("repos/{owner}/{name}/actions");
-        let located: Vec<LocatedCheckJob> = stream::iter(checks)
+        let lookups: Vec<_> = checks
+            .iter()
             .map(|check| self.locate_check_job(context, input, check))
-            .buffered(4)
-            .try_collect()
-            .await?;
+            .collect();
+        let located: Vec<LocatedCheckJob> = stream::iter(lookups).buffered(4).try_collect().await?;
         // GitHub refuses a second job re-run while the run re-runs, so a run's jobs go together.
         let mut by_run: IndexMap<u64, Vec<String>> = IndexMap::new();
         for entry in &located {

@@ -39,6 +39,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
 import * as OrtresdThreads from "./OrtresdThreads.ts";
 
@@ -128,6 +129,10 @@ const setup = Effect.fn("setup")(function* (
             listInstances: Effect.succeed([]),
             listUnavailable: Effect.succeed([]),
             subscribeChanges: PubSub.subscribe(changes),
+          }),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([]),
+            streamChanges: Stream.never,
           }),
           ConfigProvider.layer(ConfigProvider.fromEnv({ env: environment })),
         ),

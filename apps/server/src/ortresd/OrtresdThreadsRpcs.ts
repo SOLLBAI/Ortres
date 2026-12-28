@@ -84,7 +84,7 @@ export class OrtresdThreadsRpcs extends RpcGroup.make(
     payload: {
       revision: Schema.Int,
       instances: Schema.Array(Schema.Unknown),
-      unavailable: Schema.Array(Schema.Unknown),
+      providers: Schema.Array(Schema.Unknown),
     },
     success: Schema.Null,
   }),

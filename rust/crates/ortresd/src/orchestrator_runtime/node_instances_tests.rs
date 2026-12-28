@@ -184,7 +184,7 @@ fn fixture() -> Fixture {
 
 impl Fixture {
     fn send(&self, revision: u64, instances: &[Value]) {
-        let sent = json!({ "revision": revision, "instances": instances, "unavailable": [] });
+        let sent = json!({ "revision": revision, "instances": instances, "providers": [] });
         self.known.receive(sent).unwrap();
     }
 
@@ -292,6 +292,12 @@ async fn follows_the_settings() {
     fixture.send(3, &[]);
     assert!(fixture.registry.get("replay").await.is_err());
     assert!(fixture.instances.get_providers().await.is_empty());
+
+    // The models come from what Node shows, not from the instance's own snapshot.
+    let shown = json!({ "instanceId": "replay", "models": [{ "slug": "multi-turn" }] });
+    let sent = json!({ "revision": 4, "instances": [replay("new")], "providers": [&shown] });
+    fixture.known.receive(sent).unwrap();
+    assert_eq!(fixture.instances.get_providers().await, [shown]);
 }
 
 #[tokio::test]
@@ -305,4 +311,27 @@ async fn a_provider_it_cannot_run_asks_for_a_restart() {
         error.to_string().contains("Restart Ortres to use it."),
         "{error}"
     );
+}
+
+/// The race after a start: the instance's own first check is done and names only the default
+/// model, while Node still shows the models of the last start. The turn start asks this list
+/// (`a_queued_run_starts_after_a_restart_if_the_registry_lists_its_model`).
+#[tokio::test]
+async fn the_models_of_a_run_are_those_node_shows_and_not_the_instances_own() {
+    let fixture = fixture();
+    let provider = |models: &[&str]| {
+        let models = models.iter().map(|model| json!({ "slug": model }));
+        let models: Vec<Value> = models.collect();
+        json!({ "instanceId": "replay", "status": "ready", "models": models })
+    };
+    let mut replay = instance("replay", "acpRegistry", &json!({}));
+    replay["snapshot"] = provider(&["default"]);
+    for (revision, shown) in [
+        (1, provider(&["default", "multi-turn"])),
+        (2, provider(&["default"])),
+    ] {
+        let sent = json!({ "revision": revision, "instances": [&replay], "providers": [&shown] });
+        fixture.known.receive(sent).unwrap();
+        assert_eq!(fixture.instances.get_providers().await, [shown]);
+    }
 }

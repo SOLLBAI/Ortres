@@ -14,12 +14,14 @@ use serde_json::{Value, json};
 use tokio::sync::{OnceCell, watch};
 
 use super::inputs::{Answer, CleanupLease, CleanupProject, StorageCleanupInputs};
+use super::records::clean_thread_records;
 use super::service::{CleanupConfig, StorageCleanup};
 use super::{BranchPullRequest, CleanupError, Report, Trigger};
 use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
 use crate::git_execute::{GitFailure, GitResult, GitRun};
 use crate::git_worktree_remove::{listed_worktree_paths, normalize_fallback_list};
 use crate::node_calls::NodeCalls;
+use crate::orchestrator_runtime::run::running;
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::project_shells;
 use crate::server_get_storage_cleanup_report::encode_report;
@@ -373,6 +375,10 @@ impl StorageCleanupInputs for LiveInputs {
 
     fn clean_thread_records(&self) -> Answer<'_, ()> {
         Box::pin(async {
+            // Only the owner of the threads writes their tables.
+            if let Ok(threads) = running() {
+                return clean_thread_records(&threads.runtime.stores.sql, self).await;
+            }
             ask(self.vcs.node(), THREAD_RECORDS, json!({}), RECORDS_TIMEOUT).await?;
             Ok(())
         })
