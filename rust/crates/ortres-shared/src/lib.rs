@@ -42,6 +42,7 @@ pub mod error_tag;
 pub mod feature_flags;
 pub mod file_links;
 pub mod file_preview;
+pub mod generated_image_markdown;
 pub mod git_config;
 pub mod git_patch_path;
 pub mod git_remote;

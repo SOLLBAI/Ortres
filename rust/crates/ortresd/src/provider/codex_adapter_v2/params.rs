@@ -22,7 +22,7 @@ use ortres_shared::host_process::working_directory;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use super::{CODEX_PROVIDER, codex_timestamp};
+use super::{CODEX_PROVIDER, CodexFailure, codex_timestamp};
 use crate::codex_model_options::get_codex_service_tier_option_value;
 
 /// `CODEX_CLIENT_CAPABILITIES`.
@@ -258,15 +258,111 @@ pub struct CodexTurnStartInput<'a> {
     pub configured_reasoning_summary: Option<&'a Value>,
 }
 
-/// `buildCodexTurnStartParams`. The TypeScript also checks the policies against the app-server's
-/// schema; here Codex does.
-pub fn build_codex_turn_start_params(input: &CodexTurnStartInput<'_>) -> Value {
+/// `Schema.Struct` with only boolean fields: the known ones, or `None` when one is not a boolean or
+/// a required one is missing.
+fn boolean_fields(
+    source: &Value,
+    required: &[&str],
+    optional: &[&str],
+) -> Option<Map<String, Value>> {
+    let source = source.as_object()?;
+    if required.iter().any(|key| !source.contains_key(*key)) {
+        return None;
+    }
+    let mut fields = Map::new();
+    for key in required.iter().chain(optional) {
+        if let Some(value) = source.get(*key) {
+            fields.insert((*key).to_owned(), json!(value.as_bool()?));
+        }
+    }
+    Some(fields)
+}
+
+/// `decodeTurnApprovalPolicy`: `None` for a policy the app-server's schema refuses.
+fn decode_approval_policy(policy: &Value) -> Option<Value> {
+    match policy {
+        Value::Null => Some(Value::Null),
+        Value::String(name) => {
+            matches!(name.as_str(), "untrusted" | "on-request" | "never").then(|| policy.clone())
+        }
+        _ => {
+            let granular = boolean_fields(
+                policy.get("granular")?,
+                &["mcp_elicitations", "rules", "sandbox_approval"],
+                &["request_permissions", "skill_approval"],
+            )?;
+            Some(json!({ "granular": granular }))
+        }
+    }
+}
+
+/// `decodeTurnSandboxPolicy`: `None` for a policy the app-server's schema refuses.
+fn decode_sandbox_policy(policy: &Value) -> Option<Value> {
+    if policy.is_null() {
+        return Some(Value::Null);
+    }
+    let kind = policy.get("type")?.as_str()?;
+    let mut fields = match kind {
+        "dangerFullAccess" => Map::new(),
+        "readOnly" => boolean_fields(policy, &[], &["networkAccess"])?,
+        "externalSandbox" => {
+            let mut fields = Map::new();
+            if let Some(access) = policy.get("networkAccess") {
+                if !matches!(access.as_str(), Some("restricted" | "enabled")) {
+                    return None;
+                }
+                fields.insert("networkAccess".to_owned(), access.clone());
+            }
+            fields
+        }
+        "workspaceWrite" => {
+            let mut fields = boolean_fields(
+                policy,
+                &[],
+                &["excludeSlashTmp", "excludeTmpdirEnvVar", "networkAccess"],
+            )?;
+            if let Some(roots) = policy.get("writableRoots") {
+                if !roots.as_array()?.iter().all(Value::is_string) {
+                    return None;
+                }
+                fields.insert("writableRoots".to_owned(), roots.clone());
+            }
+            fields
+        }
+        _ => return None,
+    };
+    fields.insert("type".to_owned(), json!(kind));
+    Some(Value::Object(fields))
+}
+
+/// The `model_reasoning_summary` of a `config/read` answer, when the schema knows it.
+pub(super) fn configured_reasoning_summary(answer: &Value) -> Option<Value> {
+    let summary = &answer["config"]["model_reasoning_summary"];
+    matches!(
+        summary.as_str(),
+        Some("auto" | "concise" | "detailed" | "none")
+    )
+    .then(|| summary.clone())
+}
+
+/// `buildCodexTurnStartParams`. A policy the app-server's schema refuses must not reach Codex.
+pub fn build_codex_turn_start_params(
+    input: &CodexTurnStartInput<'_>,
+) -> Result<Value, CodexFailure> {
     let policy = input.runtime_policy;
     let defaults = codex_runtime_mode_turn_defaults(policy.runtime_mode);
-    let mut sandbox_policy = policy
-        .sandbox_policy
-        .clone()
-        .unwrap_or(defaults.sandbox_policy);
+    let approval_policy = match &policy.approval_policy {
+        None => defaults.approval_policy,
+        Some(policy) => {
+            decode_approval_policy(policy).ok_or(CodexFailure::InvalidPolicy("approval policy"))?
+        }
+    };
+    let mut sandbox_policy = match &policy.sandbox_policy {
+        None => defaults.sandbox_policy,
+        Some(policy) => {
+            decode_sandbox_policy(policy).ok_or(CodexFailure::InvalidPolicy("sandbox policy"))?
+        }
+    };
     let extra_roots = policy
         .workspace
         .as_ref()
@@ -362,13 +458,7 @@ pub fn build_codex_turn_start_params(input: &CodexTurnStartInput<'_>) -> Value {
     );
     // Omitting the reviewer on resume preserves the previous Auto reviewer.
     set("approvalsReviewer", json!(defaults.approvals_reviewer));
-    set(
-        "approvalPolicy",
-        policy
-            .approval_policy
-            .clone()
-            .unwrap_or(defaults.approval_policy),
-    );
+    set("approvalPolicy", approval_policy);
     set("sandboxPolicy", sandbox_policy);
     let mut settings = json!({ "model": model });
     if let Some(effort) = effort {
@@ -387,7 +477,7 @@ pub fn build_codex_turn_start_params(input: &CodexTurnStartInput<'_>) -> Value {
         "collaborationMode",
         json!({ "mode": policy.interaction_mode, "settings": settings }),
     );
-    Value::Object(params)
+    Ok(Value::Object(params))
 }
 
 /// `request_secret` can wait an hour; keep Codex's MCP timeout above that.

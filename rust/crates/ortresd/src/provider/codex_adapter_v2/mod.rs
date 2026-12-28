@@ -1,10 +1,10 @@
 #![allow(dead_code, clippy::result_large_err, clippy::type_complexity)]
-//! Port of `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`, part 1: the app-server
-//! session, starting and resuming threads, starting and ending turns, and assistant text and
-//! reasoning.
+//! Port of `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`, parts 1 and 2: the
+//! app-server session, starting and resuming threads, starting and ending turns, everything a root
+//! turn shows, and what Codex asks the user.
 //!
 //! Nothing uses this adapter yet, and it does not implement `ProviderAdapterV2`: that trait needs
-//! steering, interrupts, approvals, snapshots, rollback and forks, which are not ported.
+//! subagents, steering, interrupts, snapshots, rollback and forks, which are not ported.
 
 mod params;
 mod session;
@@ -72,6 +72,8 @@ enum CodexFailure {
     Retired,
     /// An answer that lacks what the TypeScript decodes from it.
     InvalidResponse(&'static str),
+    /// A runtime policy Codex's schema refuses.
+    InvalidPolicy(&'static str),
 }
 
 impl From<CodexAppServerError> for CodexFailure {
@@ -110,6 +112,10 @@ impl CodexFailure {
             Self::InvalidResponse(method) => {
                 json!({ "message": format!("Codex answered {method} without a thread or turn.") })
             }
+            Self::InvalidPolicy(policy) => json!({
+                "_tag": "SchemaError",
+                "message": format!("Codex does not accept this {policy}."),
+            }),
         })
     }
 }
@@ -190,6 +196,18 @@ impl CodexAdapterV2 {
             capabilities: codex_capabilities(options.linked_to_inference_server),
             options: Arc::new(options),
         }
+    }
+
+    /// The only way this adapter may reach a driver or the registry. It refuses while `/goal` is not
+    /// ported, because a `/goal` message would go to Codex as ordinary text.
+    pub fn for_registration(_: CodexAdapterV2Options) -> Result<Self, ProviderAdapterV2Error> {
+        Err(ProviderAdapterV2Error::Protocol {
+            driver: CODEX_PROVIDER.to_owned(),
+            detail: "This Codex adapter can't run yet: it does not handle /goal.".to_owned(),
+            reason: None,
+            payload: None,
+            cause: None,
+        })
     }
 
     /// `getCapabilities`.

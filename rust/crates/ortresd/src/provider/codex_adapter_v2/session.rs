@@ -1,5 +1,8 @@
 //! One Codex app-server and the threads it runs.
 
+mod mcp;
+mod requests;
+
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
@@ -215,6 +218,7 @@ impl CodexSession {
         );
         let session = Arc::new_cyclic(|session| {
             handle_notifications(&app_server.client, session);
+            requests::handle_requests(&app_server.client, session);
             Self {
                 options,
                 provider_session_id: input.provider_session_id.clone(),
@@ -285,7 +289,7 @@ impl CodexSession {
     /// managed runtime acquired is released.
     pub async fn close(&self) {
         self.closed.send_replace(true);
-        self.state().end_events();
+        self.state().close();
         let app_server = self.app_server.write().await.take();
         if let Some(app_server) = app_server {
             app_server.close().await;
@@ -797,8 +801,7 @@ impl CodexSession {
         let configured_reasoning_summary = self
             .with_deadline("config/read", async {
                 Ok(match self.request("config/read", &config_params).await {
-                    Ok(mut answer) => Some(answer["config"]["model_reasoning_summary"].take())
-                        .filter(|summary| !summary.is_null()),
+                    Ok(answer) => params::configured_reasoning_summary(&answer),
                     Err(_) => {
                         tracing::debug!("Codex config read failed.");
                         None
@@ -817,7 +820,7 @@ impl CodexSession {
             app_context: input.app_context.as_deref().unwrap_or_default(),
             cyber_access: cyber_access.as_ref(),
             configured_reasoning_summary: configured_reasoning_summary.as_ref(),
-        });
+        })?;
 
         let pending = PendingTurn {
             session: self,
@@ -893,13 +896,40 @@ impl CodexSession {
     /// `awaitActiveTurn`. Native events can arrive before their turn registers, so lookups retry
     /// briefly.
     async fn await_active_turn(&self, native_turn_id: &str) -> bool {
+        self.await_registered(|state| state.is_active(native_turn_id).then_some(()))
+            .await
+            .is_some()
+    }
+
+    /// `awaitRegisteredTurn`.
+    async fn await_registered<T>(&self, find: impl Fn(&State) -> Option<T>) -> Option<T> {
         for _ in 0..REGISTERED_TURN_ATTEMPTS {
-            if self.state().is_active(native_turn_id) {
-                return true;
+            let found = find(&self.state());
+            if found.is_some() {
+                return found;
             }
             tokio::task::yield_now().await;
         }
-        self.state().is_active(native_turn_id)
+        find(&self.state())
+    }
+
+    /// Waits until the turn that `payload` names is registered; a settled turn is too.
+    async fn await_turn_of(&self, payload: &Value) {
+        if let Some(turn_id) = payload["turnId"].as_str() {
+            self.await_registered(|state| state.knows_turn(turn_id).then_some(()))
+                .await;
+        }
+    }
+
+    /// `hasPendingBackgroundWork`.
+    pub fn has_pending_background_work(&self) -> bool {
+        self.state().has_pending_background_work()
+    }
+
+    /// `hasPendingBackgroundWorkForThread`.
+    pub fn has_pending_background_work_for_thread(&self, provider_thread: &Value) -> bool {
+        self.state()
+            .has_pending_background_work_for(&provider_thread["id"])
     }
 
     /// Flushes streamed text when it is due.
@@ -991,9 +1021,7 @@ fn on_turn(
         session,
         method,
         move |session, payload| async move {
-            if let Some(turn_id) = payload["turnId"].as_str() {
-                session.await_active_turn(turn_id).await;
-            }
+            session.await_turn_of(&payload).await;
             let now_ms = session.now_ms();
             apply(&mut session.state(), now_ms, &payload);
             session.schedule_flush();
@@ -1002,12 +1030,17 @@ fn on_turn(
 }
 
 fn handle_notifications(client: &CodexAppServerClient, session: &Weak<CodexSession>) {
-    let simple: [(&str, fn(&mut State, &Value)); 5] = [
+    let simple: [(&str, fn(&mut State, &Value)); 7] = [
         ("thread/settings/updated", State::thread_settings),
         ("model/rerouted", State::model_rerouted),
         ("mcpServer/startupStatus/updated", State::mcp_startup_status),
+        (
+            "mcpServer/oauthLogin/completed",
+            State::mcp_sign_in_completed,
+        ),
         ("turn/started", State::turn_started),
         ("thread/closed", State::thread_closed),
+        ("hook/completed", State::hook_completed),
     ];
     for (method, apply) in simple {
         on(
@@ -1061,8 +1094,25 @@ fn handle_notifications(client: &CodexAppServerClient, session: &Weak<CodexSessi
     on_turn(client, session, "item/started", |state, _, payload| {
         state.item_started(payload);
     });
-    on_turn(client, session, "item/completed", |state, _, payload| {
-        state.item_completed(payload);
+    on(
+        client,
+        session,
+        "item/completed",
+        |session, payload| async move {
+            session.await_turn_of(&payload).await;
+            session.item_completed(&payload);
+            session.schedule_flush();
+        },
+    );
+    on_turn(
+        client,
+        session,
+        "item/commandExecution/outputDelta",
+        |state, _, payload| state.command_output_delta(payload),
+    );
+    on_turn(client, session, "item/plan/delta", State::plan_delta);
+    on_turn(client, session, "turn/plan/updated", |state, _, payload| {
+        state.turn_plan_updated(payload);
     });
     on(
         client,
