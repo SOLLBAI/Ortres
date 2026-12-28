@@ -1478,3 +1478,54 @@ mod attach_serve_tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod runtime_tests {
+    use std::process::Stdio;
+    use std::time::Duration;
+
+    use tokio::io::AsyncReadExt as _;
+
+    /// Says nothing and ends with its input.
+    fn silent_child() -> tokio::process::Child {
+        let mut command = if cfg!(windows) {
+            let mut command = tokio::process::Command::new("findstr.exe");
+            command.arg("x");
+            command
+        } else {
+            tokio::process::Command::new("cat")
+        };
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap()
+    }
+
+    #[test]
+    fn silent_children_leave_room_for_blocking_work() {
+        let runtime = super::runtime().unwrap();
+        let finished = runtime.block_on(async {
+            let mut children: Vec<_> = (0..12).map(|_| silent_child()).collect();
+            let mut reads = tokio::task::JoinSet::new();
+            for child in &mut children {
+                let (mut stdout, mut stderr) =
+                    (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+                reads.spawn(async move { stdout.read_to_end(&mut Vec::new()).await });
+                reads.spawn(async move { stderr.read_to_end(&mut Vec::new()).await });
+            }
+            // Every read waits by now.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let work = tokio::task::spawn_blocking(|| ());
+            let finished = tokio::time::timeout(Duration::from_secs(10), work).await;
+            // The children end first: the runtime waits for blocking work when it is dropped.
+            drop(children);
+            while reads.join_next().await.is_some() {}
+            finished
+        });
+        assert!(finished.is_ok(), "blocking work waited for the children");
+    }
+}
