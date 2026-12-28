@@ -569,6 +569,10 @@ async fn a_reused_process_keeps_its_settings_directory() {
 #[tokio::test(start_paused = true)]
 async fn native_compaction_is_not_billed_as_context() {
     let harness = Harness::new().await;
+    let billed = json!({ "modelUsage": { "gateway-model": {
+        "inputTokens": 1,
+        "outputTokens": 1,
+    } } });
     let turn = on_gateway(harness.turn("card", 1, " /COMPACT "));
     let compacting = harness.session.compact_thread(decode(turn)).unwrap();
     compacting.await.unwrap();
@@ -577,7 +581,7 @@ async fn native_compaction_is_not_billed_as_context() {
     harness
         .offer(with(
             result_frame("compacted", "Compacted conversation."),
-            reported_window(200_000),
+            with(reported_window(200_000), billed),
         ))
         .await;
     assert_eq!(harness.offered()[0]["message"]["content"], "/compact");
@@ -622,9 +626,9 @@ fn assert_next_item(later: &Value, earlier: &Value) {
 #[tokio::test(start_paused = true)]
 async fn automatic_compaction_is_one_item() {
     let harness = start_with(Options::default(), "Continue working.").await;
-    let compacting = || status(json!({ "status": "compacting" }));
-    harness.offer(compacting()).await;
-    harness.offer(compacting()).await;
+    let compacting = |uuid: &str| system_frame("status", uuid, json!({ "status": "compacting" }));
+    harness.offer(compacting("first")).await;
+    harness.offer(compacting("repeated")).await;
     let items = harness.items("compaction");
     assert_eq!(items.len(), 1);
     let running = &items[0];
@@ -655,7 +659,7 @@ async fn automatic_compaction_is_one_item() {
     assert_eq!(completed["completedAt"], reported["completedAt"]);
 
     harness.offer(boundary("manual", 2000, 500)).await;
-    harness.offer(compacting()).await;
+    harness.offer(compacting("next")).await;
     let items = harness.items("compaction");
     assert_eq!(items.len(), 5);
     let boundary_only = &items[3];
@@ -694,7 +698,7 @@ async fn automatic_compaction_is_one_item() {
         assert_eq!(settled["title"], title);
         assert!(!settled["completedAt"].is_null());
         assert_eq!(harness.terminals(), Vec::<Value>::new());
-        harness.offer(compacting()).await;
+        harness.offer(compacting(&format!("after-{settles}"))).await;
         let retried = harness.items("compaction");
         assert_eq!(retried.len(), count + 1);
         running = retried.last().unwrap().clone();

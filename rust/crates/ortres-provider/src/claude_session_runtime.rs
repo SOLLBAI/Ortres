@@ -2396,6 +2396,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         } else {
             None
         };
+        let compaction_limited = limited_compaction.is_some();
         let result_failure = if interrupted {
             None
         } else if let Some(compaction_error) = limited_compaction {
@@ -2465,6 +2466,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         });
         let status = if interrupted {
             RuntimeTurnState::Interrupted
+        } else if compaction_limited {
+            RuntimeTurnState::Failed
         } else {
             match terminal_status_from_result(message, failure_hint.as_deref()) {
                 ClaudeTerminalStatus::Completed => RuntimeTurnState::Completed,

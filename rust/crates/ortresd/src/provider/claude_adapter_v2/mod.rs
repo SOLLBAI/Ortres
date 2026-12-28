@@ -3,7 +3,8 @@
 //! `ClaudeSessionRuntime` (what the CLI's messages mean) and the query runner (how to talk to the
 //! CLI). It owns which process serves a turn, with which options, and when one is replaced.
 //!
-//! No registry opens it yet, so nothing uses it.
+//! [`create::create_claude_adapter_v2`] is the Claude driver's hook. No registry of ortresd's own
+//! runs yet, so nothing uses it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -43,6 +44,7 @@ use crate::provider_installation_gate::ProviderInstallationGate;
 
 mod background;
 mod callbacks;
+pub mod create;
 mod history;
 pub mod mcp;
 mod mcp_apps;
@@ -445,6 +447,9 @@ mod adapter_tests;
 mod background_tests;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+mod create_tests;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod failure_tests;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
@@ -457,7 +462,7 @@ mod steer_tests;
 mod subagent_tests;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-mod test_harness;
+pub(crate) mod test_harness;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tool_tests;

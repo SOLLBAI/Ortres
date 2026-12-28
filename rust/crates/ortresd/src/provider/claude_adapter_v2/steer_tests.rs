@@ -243,7 +243,8 @@ async fn a_prompt_cancelled_after_delivery_keeps_its_reservation() {
     }
 }
 
-// The answer to a move, which 4668 only delays: a moved subagent is not asked for again.
+// The answer to a move, which 4668 only delays: each steer asks while the subagent runs, whatever
+// the CLI answered before.
 #[tokio::test(start_paused = true)]
 async fn a_steer_moves_foreground_subagents_to_the_background_first() {
     for backgrounded in [true, false] {
@@ -255,7 +256,7 @@ async fn a_steer_moves_foreground_subagents_to_the_background_first() {
         steer(&harness, "first").await;
         steer(&harness, "second").await;
         let asked = harness.requested("background_tasks");
-        assert_eq!(asked.len(), if backgrounded { 1 } else { 2 });
+        assert_eq!(asked.len(), 2);
         assert_eq!(asked[0]["tool_use_id"], "compacting-tool");
         assert_eq!(harness.offered().len(), 3);
         assert_eq!(harness.offered()[1]["priority"], "next");

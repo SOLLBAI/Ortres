@@ -40,6 +40,7 @@ use ortres_shared::agent_scope::AgentScope;
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
+use super::create::ClaudeAdapterV2DriverEnv;
 use super::{ClaudeAdapterV2, ClaudeAdapterV2Input, ClaudeQueryRunner, DRIVER, RunnerResult, lock};
 use crate::claude_model_options::bundled_claude_model_catalog;
 use crate::provider::claude_code_model_routes::{
@@ -322,7 +323,7 @@ impl Default for Options {
 
 pub struct Harness {
     pub seen: Arc<Mutex<Seen>>,
-    pub adapter: ClaudeAdapterV2,
+    pub adapter: Arc<dyn ProviderAdapterV2>,
     pub session: Arc<dyn ProviderAdapterV2SessionRuntime>,
     pub thread: Value,
     pub attachments: tempfile::TempDir,
@@ -368,7 +369,6 @@ impl Harness {
         }));
         let attachments = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
-        let started = tokio::time::Instant::now();
         let adapter = ClaudeAdapterV2::make(adapter_input(
             &seen,
             options,
@@ -376,6 +376,17 @@ impl Harness {
             home.path().to_string_lossy().into_owned(),
         ))
         .await;
+        Self::over(seen, Arc::new(adapter), attachments, home).await
+    }
+
+    /// The first session of an adapter whose CLI is recorded in `seen`.
+    pub async fn over(
+        seen: Arc<Mutex<Seen>>,
+        adapter: Arc<dyn ProviderAdapterV2>,
+        attachments: tempfile::TempDir,
+        home: tempfile::TempDir,
+    ) -> Self {
+        let started = tokio::time::Instant::now();
         let (session, thread) = open_session(&adapter, &seen, "provider-session-1").await;
         Self {
             seen,
@@ -703,7 +714,7 @@ pub fn with(mut value: Value, changes: Value) -> Value {
 }
 
 pub async fn open_session(
-    adapter: &ClaudeAdapterV2,
+    adapter: &Arc<dyn ProviderAdapterV2>,
     seen: &Arc<Mutex<Seen>>,
     provider_session_id: &str,
 ) -> (Arc<dyn ProviderAdapterV2SessionRuntime>, Value) {
@@ -854,6 +865,33 @@ fn adapter_input(
             route_model_catalog: options.route_model_catalog,
         },
         clock: Arc::new(move || STARTED_AT + i64::try_from(started.elapsed().as_millis()).unwrap()),
+    }
+}
+
+/// The services of an adapter that a driver makes; `options.settings` and what the driver hands
+/// over itself are not used.
+pub fn driver_env(
+    seen: &Arc<Mutex<Seen>>,
+    options: Options,
+    attachments_dir: String,
+    home_directory: String,
+) -> ClaudeAdapterV2DriverEnv {
+    let input = adapter_input(seen, options, attachments_dir, home_directory);
+    ClaudeAdapterV2DriverEnv {
+        query_runner: input.query_runner,
+        continuation_requests: input.continuation_requests,
+        mcp_sessions: input.mcp_sessions,
+        installation_gate: input.installation_gate,
+        resolve_settings: input.resolve_settings,
+        host_environment: input.host_environment,
+        home_directory: input.home_directory,
+        platform: input.platform,
+        attachments_dir: input.attachments_dir,
+        library_directory: input.library_directory,
+        resolve_executable: Arc::new(|_, _, _| None),
+        is_executable_file: Arc::new(Box::new(|_| false)),
+        get_settings: Arc::new(|| Ok(json!({}))),
+        clock: input.clock,
     }
 }
 
