@@ -13,14 +13,9 @@ use ortres_provider::provider_core::server_provider_auth_flow::{
     ProviderAuthScope, ProviderSetupError,
 };
 use ortres_shared::node_runtime::{HostProcess, resolve_self_invocation, self_invocation_args};
-use reqwest::Url;
 use serde_json::json;
 
-use crate::net::resolve_local_origin;
-use crate::provider::codex_chat_gpt_auth::CodexChatGptAuthOptions;
-use crate::provider::codex_chat_gpt_auth::address::{
-    ChatGptAuth, CodexChatGptAuthServices, make_codex_chat_gpt_auth,
-};
+use crate::provider::codex_chat_gpt_auth::address::ChatGptAuth;
 use crate::provider::codex_installation::{
     CodexExecutable, CodexInstallation, CodexInstallationError,
 };
@@ -33,11 +28,13 @@ use crate::provider::drivers::codex_home_layout::{
     CodexHomeLayout, CodexSettings as CodexHomeSettings,
 };
 use crate::provider::drivers::codex_managed_provider::{
-    CodexEffectiveRuntime, CodexManagedRuntime, CodexManagedRuntimeOptions,
-    MakeCodexManagedRuntime, Scoped,
+    CodexChatGptAuth, CodexEffectiveRuntime, CodexManagedRuntime, CodexManagedRuntimeOptions,
+    MakeCodexManagedRuntime,
 };
+use crate::provider_sign_in::chat_gpt::ChatGptOwners;
 
 const DRIVER_KIND: &str = "codex";
+const UNPREPARED: &str = "Could not prepare managed Codex.";
 /// Ambient CLI overrides cannot redirect a T3-owned token to a different provider.
 const AMBIENT_OVERRIDES: [&str; 4] = [
     "ACCESS_TOKEN",
@@ -77,17 +74,17 @@ impl ManagedCodexInstallation for Arc<CodexInstallation> {
 #[derive(Clone)]
 pub struct CodexManagedRuntimeServices {
     pub installation: Arc<dyn ManagedCodexInstallation>,
-    /// Its `access` is `chat_gpt_auth_access` over the same `auth`.
+    /// Its `access` is `owned_chat_gpt_access` over the same `auth`.
     pub broker: Arc<CodexManagedTokenBroker>,
-    pub auth: CodexChatGptAuthServices,
+    /// A refresh token works once, so the runtime never makes a connection of its own.
+    pub auth: ChatGptOwners,
+    /// `ServerEnvironmentIdentity.getEnvironmentId`.
+    pub environment_id: String,
     pub host_process: HostProcess,
     /// `HostProcess.HomeDirectory`.
     pub home: String,
-    /// The next four are fields of `ServerConfig`.
+    /// `ServerConfig.stateDir`.
     pub state_dir: String,
-    pub dev_url: Option<String>,
-    pub host: Option<String>,
-    pub port: u16,
 }
 
 fn json_text(value: serde_json::Value) -> String {
@@ -114,11 +111,8 @@ fn managed_codex_launch_args(command: &str, args: &[String]) -> String {
 struct Runtime {
     services: CodexManagedRuntimeServices,
     options: CodexManagedRuntimeOptions,
-    auth: ChatGptAuth,
     home_layout: CodexHomeLayout,
     home_path: String,
-    /// Ends a running sign-in when the provider instance goes away.
-    _scope: Scoped,
 }
 
 impl Runtime {
@@ -129,6 +123,11 @@ impl Runtime {
             detail: detail.to_owned(),
             cause: None,
         }
+    }
+
+    fn owner(&self) -> Result<ChatGptAuth, ProviderSetupError> {
+        let owner = (self.services.auth)(&self.options.instance_id);
+        owner.ok_or_else(|| self.failure("runtime", UNPREPARED))
     }
 
     async fn resolve(
@@ -147,8 +146,9 @@ impl Runtime {
         let executable = acquired.map_err(|_| {
             self.failure("install", "Set up managed Codex before starting a session.")
         })?;
-        let credentials = self.auth.access().await?;
-        let profile_key = self.auth.profile_key(&credentials);
+        let auth = self.owner()?;
+        let credentials = auth.access().await?;
+        let profile_key = auth.profile_key(&credentials);
         let invocation = resolve_self_invocation(&self.services.host_process);
         let auth_args = self_invocation_args(
             &invocation,
@@ -156,11 +156,7 @@ impl Runtime {
                 "__managed-chatgpt-token".to_owned(),
                 endpoint,
                 self.options.instance_id.clone(),
-                self.services
-                    .auth
-                    .environment
-                    .get_environment_id()
-                    .to_owned(),
+                self.services.environment_id.clone(),
                 profile_key.clone(),
             ],
         );
@@ -188,38 +184,33 @@ impl Runtime {
     }
 }
 
+/// The sign-in that `CodexManagedProvider` reads. Its credentials come from whoever keeps the
+/// connection at that moment.
+fn auth_of(runtime: &Arc<Runtime>, owner: &ChatGptAuth) -> CodexChatGptAuth {
+    let (reading, accessing) = (Arc::clone(runtime), Arc::clone(runtime));
+    CodexChatGptAuth {
+        read: Arc::new(move || {
+            let runtime = Arc::clone(&reading);
+            async move { runtime.owner()?.read().await }.boxed()
+        }),
+        access: Arc::new(move || {
+            let runtime = Arc::clone(&accessing);
+            async move { runtime.owner()?.access().await }.boxed()
+        }),
+        ..owner.into()
+    }
+}
+
 async fn make_runtime(
     services: CodexManagedRuntimeServices,
     options: CodexManagedRuntimeOptions,
 ) -> Result<CodexManagedRuntime, ProviderDriverError> {
-    let failure = |detail: &str, cause: String| ProviderDriverError {
+    let owner = (services.auth)(&options.instance_id).ok_or_else(|| ProviderDriverError {
         driver: DRIVER_KIND.to_owned(),
         instance_id: options.instance_id.clone(),
-        detail: detail.to_owned(),
-        cause: Some(cause),
-    };
-    let origin = services
-        .dev_url
-        .clone()
-        .unwrap_or_else(|| resolve_local_origin(services.host.as_deref(), services.port));
-    let welcome = Url::parse(&origin).and_then(|origin| origin.join("/welcome"));
-    let welcome = welcome
-        .map_err(|cause| failure("The server's own address is invalid.", cause.to_string()))?;
-    let scope = Scoped::make();
-    let auth = make_codex_chat_gpt_auth(
-        CodexChatGptAuthOptions {
-            instance_id: options.instance_id.clone(),
-            discovery_url: None,
-            resource: None,
-            default_return_url: Some(welcome.into()),
-            reconnect_profile: None,
-            expected_profile_key: None,
-        },
-        services.auth.clone(),
-        &scope.0,
-    )
-    .await
-    .map_err(|cause| failure("Could not prepare managed Codex.", cause.detail))?;
+        detail: UNPREPARED.to_owned(),
+        cause: Some("Nothing keeps the ChatGPT connection of this instance.".to_owned()),
+    })?;
     let home_layout = resolve_managed_codex_home_layout(
         &services.state_dir,
         &options.instance_id,
@@ -237,13 +228,11 @@ async fn make_runtime(
     let runtime = Arc::new(Runtime {
         services,
         options,
-        auth,
         home_layout: home_layout.clone(),
         home_path: home_path.clone(),
-        _scope: scope,
     });
     Ok(CodexManagedRuntime {
-        auth: (&runtime.auth).into(),
+        auth: auth_of(&runtime, &owner),
         resolve: Arc::new(move |scope| {
             let runtime = Arc::clone(&runtime);
             async move { runtime.resolve(scope).await }.boxed()

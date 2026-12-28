@@ -10,7 +10,7 @@
 //!
 //! A request for any other instance is handed back to Node before anything starts.
 
-mod chat_gpt;
+pub(crate) mod chat_gpt;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};

@@ -14,16 +14,14 @@ use crate::provider::codex_adapter_v2::adapter_tests::create_tests::{
     RecordingFactory, adapter_env,
 };
 use crate::provider::codex_adapter_v2::adapter_tests::harness::Setup;
-use crate::provider::codex_chat_gpt_auth::ChatGptAuthClient;
-use crate::provider::codex_chat_gpt_auth::address::test_harness::Storage;
-use crate::provider::codex_chat_gpt_auth::address::{
-    CodexChatGptAuthServices, chat_gpt_auth_access,
-};
 use crate::provider::codex_installation::{CodexExecutable, CodexInstallationError};
 use crate::provider::codex_managed_runtime::ManagedCodexInstallation;
 use crate::provider::codex_managed_token_broker::CodexManagedTokenBroker;
 use crate::provider::codex_provider::CodexSettings;
 use crate::provider::codex_provider::tests::{harness, output};
+use crate::provider_sign_in::chat_gpt::{ChatGptOwners, owned_chat_gpt_access};
+
+const ENVIRONMENT: &str = "environment";
 
 struct NotInstalled;
 
@@ -40,20 +38,16 @@ impl ManagedCodexInstallation for NotInstalled {
     }
 }
 
-async fn managed_runtime() -> CodexManagedRuntimeServices {
-    let storage = Storage::new().await;
-    let auth = CodexChatGptAuthServices {
-        client: ChatGptAuthClient::live(),
-        secrets: Arc::clone(&storage.secrets),
-        environment: storage.environment.clone(),
-    };
+fn managed_runtime() -> CodexManagedRuntimeServices {
+    let owners: ChatGptOwners = Arc::new(|_| None);
     CodexManagedRuntimeServices {
         installation: Arc::new(NotInstalled),
         broker: Arc::new(CodexManagedTokenBroker::make(
-            storage.environment.get_environment_id(),
-            chat_gpt_auth_access(auth.clone()),
+            ENVIRONMENT,
+            owned_chat_gpt_access(Arc::clone(&owners)),
         )),
-        auth,
+        auth: owners,
+        environment_id: ENVIRONMENT.to_owned(),
         host_process: HostProcess {
             executable_path: "/ortres/bin/node".to_owned(),
             is_executable: false,
@@ -63,9 +57,6 @@ async fn managed_runtime() -> CodexManagedRuntimeServices {
         },
         home: String::new(),
         state_dir: String::new(),
-        dev_url: None,
-        host: None,
-        port: 3773,
     }
 }
 
@@ -83,7 +74,7 @@ async fn the_driver_hands_out_the_adapter_that_opens_codex_sessions() {
         reset_credits: shared.reset_credits,
         compatibility: shared.compatibility,
         text_generation: shared.text_generation,
-        managed_runtime: managed_runtime().await,
+        managed_runtime: managed_runtime(),
     });
     let home = directory.path().join("home").to_string_lossy().into_owned();
     let config = CodexSettings {
