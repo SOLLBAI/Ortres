@@ -156,3 +156,15 @@ async fn keeps_settings_it_cannot_read_out_of_the_error() {
     let error = made.err().unwrap();
     assert_eq!(error, "The settings of this provider cannot be read.");
 }
+
+#[tokio::test]
+async fn the_native_log_of_another_provider_goes_to_node() {
+    let fixture = fixture();
+    let log = fixture.agents.native_event_logger().unwrap();
+    log.write(json!({ "provider": "codex" }), Some("thread".to_owned()))
+        .await;
+    let told = soon(fixture.node_until(Value::Null, "NativeEvent")).await;
+    let event =
+        json!({ "_tag": "NativeEvent", "event": { "provider": "codex" }, "threadId": "thread" });
+    assert_eq!(told, [event]);
+}

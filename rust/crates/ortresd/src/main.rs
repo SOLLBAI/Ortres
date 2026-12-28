@@ -1073,6 +1073,12 @@ async fn serve(
             Some(vcs.node().clone()),
         ),
     );
+    let ports = preview::port_scanner::rpc::PORT_DISCOVERY.get_or_init(|| {
+        preview::port_scanner::live::port_discovery(
+            vcs.node().clone(),
+            prepared.background.should_run_opportunistic_work(),
+        )
+    });
     let of_threads = source_control.clone().zip(listen.git_command.clone());
     orchestrator_runtime::run::set_services(of_threads.map(|(source_control, git)| {
         orchestrator_runtime::run::ServerServices {
@@ -1081,6 +1087,7 @@ async fn serve(
             source_control,
             git,
             agent_profiles: Arc::clone(&agent_profiles),
+            ports: Arc::clone(ports),
         }
     }));
     let marketplace = Arc::new(listen.marketplace.clone());
@@ -1196,12 +1203,6 @@ async fn serve(
         background: prepared.background.clone(),
         project_folders: Arc::default(),
         thread_search: Arc::default(),
-    });
-    preview::port_scanner::rpc::PORT_DISCOVERY.get_or_init(|| {
-        preview::port_scanner::live::port_discovery(
-            state.vcs.node().clone(),
-            state.background.should_run_opportunistic_work(),
-        )
     });
     let app = Router::new()
         .fallback(proxy::handle)
