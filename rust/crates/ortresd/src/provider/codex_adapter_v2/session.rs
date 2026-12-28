@@ -3,9 +3,9 @@
 mod chores;
 mod mcp;
 mod requests;
-mod runtime;
+pub(super) mod runtime;
 mod stop;
-mod threads;
+pub(super) mod threads;
 
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
