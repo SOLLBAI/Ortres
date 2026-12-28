@@ -207,17 +207,17 @@ type PendingData = (
     HashMap<String, Vec<PendingTurnItem>>,
 );
 
-fn setup(cause: rusqlite::Error) -> ProjectionStoreSetupError {
+pub(crate) fn setup(cause: rusqlite::Error) -> ProjectionStoreSetupError {
     ProjectionStoreSetupError { cause: Some(cause) }
 }
 
 /// A stored row that does not decode, or a read that has already lost its SQLite error.
-fn rejected() -> ProjectionStoreSetupError {
+pub(crate) fn rejected() -> ProjectionStoreSetupError {
     ProjectionStoreSetupError { cause: None }
 }
 
 /// Half an emoji, which serde_json cannot read and Node can, becomes U+FFFD.
-fn readable(payload: String) -> String {
+pub(crate) fn readable(payload: String) -> String {
     if (payload.contains(r"\ud") || payload.contains(r"\uD"))
         && let Some(value) = js_json::parse(&payload)
     {
@@ -226,11 +226,11 @@ fn readable(payload: String) -> String {
     payload
 }
 
-fn decode_thread(payload: String) -> Result<Value, ProjectionStoreSetupError> {
+pub(crate) fn decode_thread(payload: String) -> Result<Value, ProjectionStoreSetupError> {
     decode_thread_payload(&readable(payload)).ok_or_else(rejected)
 }
 
-fn encoded_time(stored: Option<String>) -> Result<Value, ProjectionStoreSetupError> {
+pub(crate) fn encoded_time(stored: Option<String>) -> Result<Value, ProjectionStoreSetupError> {
     match stored {
         None => Ok(Value::Null),
         Some(text) => iso_time(&Value::String(text))

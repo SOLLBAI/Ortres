@@ -114,7 +114,7 @@ fn validate_status(status: &str) -> bool {
     )
 }
 
-fn decode_failure(value: &Value) -> Option<ProviderFailure> {
+pub(crate) fn decode_failure(value: &Value) -> Option<ProviderFailure> {
     let object = value.as_object()?;
     let class = object.get("class")?.as_str()?;
     if !matches!(

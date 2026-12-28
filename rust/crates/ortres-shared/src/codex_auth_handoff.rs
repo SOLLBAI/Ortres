@@ -248,7 +248,8 @@ fn hex_value(byte: u8) -> Option<u8> {
     }
 }
 
-fn decode_uri_component(value: &str) -> Option<String> {
+/// `decodeURIComponent`; `None` where it throws.
+pub(crate) fn decode_uri_component(value: &str) -> Option<String> {
     let bytes = value.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;

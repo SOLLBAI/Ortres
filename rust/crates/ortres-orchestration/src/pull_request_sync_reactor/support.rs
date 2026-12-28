@@ -60,6 +60,17 @@ pub(crate) async fn caught<T>(
         .unwrap_or_else(|_| Err(Failure::Defect("the work panicked".to_owned())))
 }
 
+/// `Effect.catchCause(logSkipped(message, { threadId }))`.
+pub(crate) async fn log_skipped(
+    message: &'static str,
+    thread_id: Option<&str>,
+    work: impl Future<Output = Result<(), Failure>> + Send,
+) {
+    if let Err(cause) = caught(work).await {
+        tracing::warn!(thread_id, %cause, "{message}");
+    }
+}
+
 /// `Effect.forEach(work, { concurrency })`. The results have the order of `work`.
 pub(crate) fn for_each<'a, T: Send + 'a>(
     concurrency: usize,
