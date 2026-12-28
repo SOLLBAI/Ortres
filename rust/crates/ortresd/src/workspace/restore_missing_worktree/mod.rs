@@ -173,6 +173,20 @@ pub struct WorktreeThread {
     pub link_origin: Option<Value>,
 }
 
+impl WorktreeThread {
+    /// From a thread or its shell, as JSON.
+    pub fn of_shell(thread: &Value) -> Self {
+        let text = |key: &str| thread[key].as_str().map(str::to_owned);
+        Self {
+            id: text("id").unwrap_or_default(),
+            project_id: text("projectId").unwrap_or_default(),
+            worktree_path: text("worktreePath"),
+            branch: text("branch"),
+            link_origin: thread.get("linkOrigin").filter(|it| !it.is_null()).cloned(),
+        }
+    }
+}
+
 /// What `makeRestoreMissingWorktree` takes from its context.
 pub struct RestoreMissingWorktreeDeps {
     pub git_workflow: Arc<dyn GitWorkflow>,

@@ -30,14 +30,18 @@ import * as OrtresdDatabaseStorage from "./OrtresdDatabaseStorage.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
 import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 import * as OrtresdGitHubAppTokens from "./OrtresdGitHubAppTokens.ts";
+import * as OrtresdCodexInstances from "./OrtresdCodexInstances.ts";
 import * as OrtresdInstallation from "./OrtresdInstallation.ts";
 import * as OrtresdInference from "./OrtresdInference.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
+import * as OrtresdOrchestration from "./OrtresdOrchestration.ts";
+import * as OrtresdOrchestrationHost from "./OrtresdOrchestrationHost.ts";
 import * as OrtresdPeerLinks from "./OrtresdPeerLinks.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
+import * as OrtresdProviderInstances from "./OrtresdProviderInstances.ts";
 import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
 import * as OrtresdReviewGuides from "./OrtresdReviewGuides.ts";
 import * as OrtresdSecrets from "./OrtresdSecrets.ts";
@@ -45,6 +49,9 @@ import * as OrtresdSourceControlDiscovery from "./OrtresdSourceControlDiscovery.
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
+import * as OrtresdThreadCleanup from "./OrtresdThreadCleanup.ts";
+import * as OrtresdThreadCredentials from "./OrtresdThreadCredentials.ts";
+import * as OrtresdThreadTitles from "./OrtresdThreadTitles.ts";
 import * as OrtresdTriage from "./OrtresdTriage.ts";
 import * as OrtresdUsageLimits from "./OrtresdUsageLimits.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
@@ -72,6 +79,11 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "storageCleanupThreadRecords",
   // The model has its own limit, of many minutes.
   "reviewGuideWrite",
+  "orchestrationTitle",
+  // It stops the agents that ortresd runs, which can take longer.
+  "orchestrationPromptCommand",
+  // A probe may first install the agent.
+  "orchestrationProviderRefresh",
   // A user is reading what the page asks for; it ends when its operation closes.
   "acpManagementUrlAuth",
   // The provider has changed by then, and a probe may first install the agent.
@@ -124,9 +136,18 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "applySecret",
   // It would hold its slot while a model writes.
   "reviewGuideWrite",
+  "orchestrationTitle",
   // A link request waits for these, and they wait for no other request of ortresd's.
   "peerLinksEnabled",
   "peerLinkProbeFailure",
+  // Opening and closing a session waits for them, and they wait for nothing of ortresd's.
+  "orchestrationCodex",
+  "orchestrationCredentials",
+  "orchestrationSettings",
+  "orchestrationSignInChanging",
+  // They wait for ortresd or for an agent.
+  "orchestrationPromptCommand",
+  "orchestrationProviderRefresh",
 ]);
 const RETRY_BASE = Duration.seconds(1);
 const RETRY_MAX = Duration.seconds(30);
@@ -355,6 +376,7 @@ export const layer = Layer.effectDiscard(
     OrtresdWorkflowCheck.makeHandlers,
     OrtresdAcpRegistry.makeHandlers,
     OrtresdAcpManagement.makeHandlers,
+    OrtresdCodexInstances.makeHandlers,
     OrtresdInstallation.makeHandlers,
     OrtresdGitHubAppTokens.makeHandlers,
     OrtresdProjectClones.makeHandlers,
@@ -373,6 +395,12 @@ export const layer = Layer.effectDiscard(
     OrtresdStorageCleanup.makeHandlers,
     OrtresdScheduledTasks.makeHandlers,
     OrtresdDatabaseStorage.makeHandlers,
+    OrtresdOrchestration.makeHandlers,
+    OrtresdOrchestrationHost.makeHandlers,
+    OrtresdThreadCleanup.makeHandlers,
+    OrtresdThreadCredentials.makeHandlers,
+    OrtresdThreadTitles.makeHandlers,
+    OrtresdProviderInstances.makeHandlers,
     OrtresdTriage.makeHandlers,
     OrtresdPeerLinks.makeHandlers,
     OrtresdSourceControlDiscovery.makeHandlers,

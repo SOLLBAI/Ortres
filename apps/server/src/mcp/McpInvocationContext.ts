@@ -17,7 +17,7 @@ import * as Fiber from "effect/Fiber";
 import { TEAM_AUTO_HANDOUT } from "@ortres/shared/teamWork";
 import { formatThreadLink, hostedThreadLink } from "@ortres/shared/threadLinks";
 
-const ALL_MCP_CAPABILITIES = [
+export const ALL_MCP_CAPABILITIES = [
   "preview",
   "orchestration",
   "worktree",

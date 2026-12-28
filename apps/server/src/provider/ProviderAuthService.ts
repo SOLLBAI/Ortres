@@ -31,6 +31,8 @@ interface ProviderAuthTarget {
 export class ProviderAuthService extends Context.Service<
   ProviderAuthService,
   {
+    /** How often a credential change began to stop this instance's sessions. */
+    readonly sessionStops: (instanceId: ProviderInstanceId) => Effect.Effect<number>;
     readonly reconnectProfile: (
       input: ProviderAuthTarget & { methodId: string },
     ) => Effect.Effect<ChatGptReconnectProfile | null, ProviderSetupError>;
@@ -97,6 +99,8 @@ export const makeProviderAuthService = Effect.gen(function* () {
     return instance.auth;
   });
 
+  const sessionStops = new Map<ProviderInstanceId, number>();
+
   // Invalidate credentials using session bindings; model selection may already point to another provider.
   const stopSessions = Effect.fn("ProviderAuthService.stopSessions")(function* (
     instanceId: ProviderInstanceId,
@@ -116,6 +120,7 @@ export const makeProviderAuthService = Effect.gen(function* () {
             )
             .map((instance) => instance.instanceId)),
     ]);
+    for (const id of affectedIds) sessionStops.set(id, (sessionStops.get(id) ?? 0) + 1);
     const threadIds = yield* projections
       .getRecoveryThreadIds("runtime")
       .pipe(
@@ -232,6 +237,9 @@ export const makeProviderAuthService = Effect.gen(function* () {
   });
 
   return ProviderAuthService.of({
+    sessionStops: Effect.fn("ProviderAuthService.sessionStops")((instanceId) =>
+      Effect.sync(() => sessionStops.get(instanceId) ?? 0),
+    ),
     reconnectProfile: Effect.fnUntraced(function* (input) {
       const auth = yield* getController(input.instanceId, "export");
       if (!auth.reconnectProfile)

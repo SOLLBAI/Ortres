@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 
+pub mod backup;
+
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
     #[error("database not found: {0}")]

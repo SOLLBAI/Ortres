@@ -467,6 +467,25 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     payload: ThreadCreatePlanInput,
     success: OrchestrationV2DomainEventJson,
   }),
+  // Answered before this server builds an orchestrator (OrtresdOrchestration.ts).
+  Rpc.make("internal.orchestration.takeOver", {
+    payload: { databasePath: Schema.String, migrationHead: Schema.Int },
+    success: Schema.Union([
+      Schema.Struct({ owner: Schema.Literal("node"), reason: Schema.String }),
+      Schema.Struct({ owner: Schema.Literal("ortresd"), backup: Schema.String }),
+    ]),
+  }),
+  // Confirms the answer above: only then does ortresd write.
+  Rpc.make("internal.orchestration.begin", { success: Schema.Null }),
+  // Before `begin` and after each change (node_instances.rs).
+  Rpc.make("internal.orchestration.instances", {
+    payload: {
+      revision: Schema.Int,
+      instances: Schema.Array(Schema.Unknown),
+      unavailable: Schema.Array(Schema.Unknown),
+    },
+    success: Schema.Null,
+  }),
   Rpc.make("internal.orchestration.scheduleEffectWork", {
     success: Schema.Struct({ id: Schema.Int }),
     stream: true,

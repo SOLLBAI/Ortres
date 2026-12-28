@@ -6,6 +6,7 @@
 //! `ThreadPullRequestLink` and thread payloads are JSON values.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 use ortres_shared::js_text::js_trim;
@@ -54,7 +55,8 @@ fn lower(text: &str) -> String {
     js_trim(text).to_lowercase()
 }
 
-struct Hosts(SourceControlDefinitionRegistry);
+/// The source control hosts as the stored threads read them.
+pub struct Hosts(pub Arc<SourceControlDefinitionRegistry>);
 
 impl ChangeRequestHosts for Hosts {
     fn parse_change_request_url(&self, url: &str) -> Option<ChangeRequestLink> {
@@ -82,7 +84,7 @@ pub struct ThreadPullRequests(Hosts);
 
 /// `makeThreadPullRequests`.
 pub fn make_thread_pull_requests(registry: SourceControlDefinitionRegistry) -> ThreadPullRequests {
-    ThreadPullRequests(Hosts(registry))
+    ThreadPullRequests(Hosts(Arc::new(registry)))
 }
 
 /// `makeThreadPullRequests(sourceControlDefinitions)`.

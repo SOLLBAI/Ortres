@@ -7,6 +7,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -194,6 +195,40 @@ describe("server ownership", () => {
       assert.isFalse(yield* fs.exists(statePath));
       yield* Effect.scoped(ServerOwnership.acquireServerOwnership(statePath));
     }).pipe(Effect.provide(layerOwnership)),
+  );
+
+  it.effect(
+    "waits for an ortresd that still runs the threads, and refuses beside one that stays",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-threads-" });
+        const statePath = path.join(root, "server-runtime.json");
+        const lockPath = path.join(root, "orchestration-owner.sqlite");
+        yield* Effect.scoped(ServerOwnership.acquireServerOwnership(statePath));
+        assert.isFalse(yield* fs.exists(lockPath));
+
+        const ortresd = new NodeSqlite.DatabaseSync(lockPath);
+        ortresd.exec("BEGIN EXCLUSIVE;");
+        for (const start of [
+          ServerOwnership.acquireServerOwnership(statePath),
+          ServerOwnership.holdServerOwnershipLock(statePath),
+        ]) {
+          const refused = yield* Effect.scoped(start).pipe(Effect.flip, Effect.forkChild);
+          yield* TestClock.adjust("20 seconds");
+          assert.equal((yield* Fiber.join(refused))._tag, "ServerAlreadyRunningError");
+        }
+
+        const waiting = yield* Effect.scoped(
+          ServerOwnership.acquireServerOwnership(statePath),
+        ).pipe(Effect.forkChild);
+        yield* TestClock.adjust("5 seconds");
+        assert.isUndefined(waiting.pollUnsafe());
+        ortresd.close();
+        yield* TestClock.adjust("1 second");
+        yield* Fiber.join(waiting);
+      }).pipe(Effect.provide(layerOwnership)),
   );
 
   describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("lock file checks", () => {

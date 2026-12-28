@@ -1560,7 +1560,8 @@ impl<T: Clone + PartialEq> LiveValue<T> {
     }
 }
 
-/// `sessionRuntime`. TypeScript's caller closes the session's scope; here dropping this does.
+/// `sessionRuntime`. TypeScript's caller closes the session's scope; here `close` does, or else
+/// dropping this.
 pub struct AcpSessionRuntime {
     session: Arc<AcpSession>,
     events: Option<Arc<AsyncMutex<mpsc::UnboundedReceiver<ProviderAdapterV2Event>>>>,
@@ -1647,6 +1648,11 @@ impl ProviderAdapterV2SessionRuntime for AcpSessionRuntime {
             self.live_shared_process_key()
                 .is_some_and(|key| shared_processes.can_join(&key, cwd)),
         )
+    }
+
+    fn close(&self) -> Option<BoxFuture<'static, ()>> {
+        let scope = self.session.session_scope.clone();
+        Some(Box::pin(async move { scope.close().await }))
     }
 
     fn events(&self) -> ProviderAdapterV2EventStream {
@@ -3181,8 +3187,7 @@ mod tests {
             .unwrap();
         assert!(runtime.events().next().await.unwrap().is_ok());
 
-        drop(runtime);
-        test.settle().await;
+        runtime.close().unwrap().await;
         assert!(session.session_scope.is_closed());
     }
 }

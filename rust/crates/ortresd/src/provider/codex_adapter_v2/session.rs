@@ -476,11 +476,10 @@ impl CodexSession {
             }
         };
         if let Some(version) = answer["userAgent"].as_str().and_then(user_agent_version) {
-            let advisory = self
-                .options
-                .compatibility
-                .as_ref()
-                .and_then(|compatibility| compatibility(&version));
+            let advisory = match &self.options.compatibility {
+                None => None,
+                Some(check) => check(version.clone()).await.map_err(CodexFailure::Setup)?,
+            };
             if let Some(refused) = broken_runtime_error(
                 &self.options.instance_id,
                 "Codex",

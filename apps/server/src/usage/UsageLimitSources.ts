@@ -349,26 +349,29 @@ export class UsageLimitResetFallback extends Context.Reference<{
   defaultValue: () => ({ resetAt: () => Effect.succeed(null) }),
 }) {}
 
-export const layerResetFallback = Layer.effect(
-  UsageLimitResetFallback,
-  Effect.gen(function* () {
-    const sources = yield* UsageLimitSources;
-    return {
-      resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function* (driver, endpoint, model) {
-        // Only the hub at the instance's endpoint serves its turns.
-        const atEndpoint = Effect.map(sources.current, (current) =>
-          current.filter((source) => source.origin === endpoint),
-        );
-        if ((yield* atEndpoint).length === 0) return null;
-        // The pool usually ran out after the last poll, so the cached accounts still show room.
-        yield* sources.refresh.pipe(Effect.timeout("5 seconds"), Effect.ignore);
-        return hubPoolResetAt(
-          yield* atEndpoint,
-          driver,
-          model,
-          DateTime.toEpochMillis(yield* DateTime.now),
-        );
-      }),
-    };
-  }),
-);
+export const makeResetFallback = Effect.gen(function* () {
+  const sources = yield* UsageLimitSources;
+  return {
+    resetAt: Effect.fn("UsageLimitResetFallback.resetAt")(function* (
+      driver: ProviderDriverKind,
+      endpoint: string,
+      model: string | null,
+    ) {
+      // Only the hub at the instance's endpoint serves its turns.
+      const atEndpoint = Effect.map(sources.current, (current) =>
+        current.filter((source) => source.origin === endpoint),
+      );
+      if ((yield* atEndpoint).length === 0) return null;
+      // The pool usually ran out after the last poll, so the cached accounts still show room.
+      yield* sources.refresh.pipe(Effect.timeout("5 seconds"), Effect.ignore);
+      return hubPoolResetAt(
+        yield* atEndpoint,
+        driver,
+        model,
+        DateTime.toEpochMillis(yield* DateTime.now),
+      );
+    }),
+  };
+});
+
+export const layerResetFallback = Layer.effect(UsageLimitResetFallback, makeResetFallback);

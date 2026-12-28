@@ -24,35 +24,12 @@ use ortres_orchestration::event_sink::write_effect::{
     WriteWithEffectsInput,
 };
 use ortres_orchestration::sql_client::SqlClient;
-use ortres_store::thread_pull_requests::{ChangeRequestHosts, ChangeRequestLink};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::forge::source_control_core::shared_definition::http_url::SourceControlDefinitionRegistry;
 use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
-
-struct Hosts(SourceControlDefinitionRegistry);
-
-impl ChangeRequestHosts for Hosts {
-    fn parse_change_request_url(&self, url: &str) -> Option<ChangeRequestLink> {
-        let link = self.0.parse_change_request_url(url)?.link;
-        Some(ChangeRequestLink {
-            host: link.host,
-            repository: link.repository,
-            number: link.number,
-            authority: link.authority,
-        })
-    }
-
-    fn canonical_repository_key(&self, key: &str) -> String {
-        self.0.canonical_repository_key(key)
-    }
-
-    fn has_repository_key(&self, key: &str) -> bool {
-        self.0.find_by_repository_key(key).is_some()
-    }
-}
+use crate::source_control::thread_pull_requests::Hosts;
 
 fn fixture(name: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -684,7 +661,7 @@ fn expand(value: &mut Value, bases: &[Map<String, Value>]) {
 async fn dispatch_thread_creation_commits_and_replays_one_receipt() -> Result<(), WriteCause> {
     let schema: Value = serde_json::from_str(&fixture("schema.json"))?;
     let (connection, _) = migrated(&schema);
-    let hosts = Arc::new(Hosts(built_in_source_control_definitions()?));
+    let hosts = Arc::new(Hosts(Arc::new(built_in_source_control_definitions()?)));
     let replay = Replay::new(connection, hosts, 1_777_593_600_000);
     let recorded: Value = serde_json::from_str(&fixture("thread-create-acp.json"))?;
     let command = &recorded["command"];
@@ -770,7 +747,9 @@ async fn dispatch_thread_creation_commits_and_replays_one_receipt() -> Result<()
 #[tokio::test]
 async fn writes_the_rows_node_writes() {
     let schema: Value = serde_json::from_str(&fixture("schema.json")).unwrap();
-    let hosts = Arc::new(Hosts(built_in_source_control_definitions().unwrap()));
+    let hosts = Arc::new(Hosts(Arc::new(
+        built_in_source_control_definitions().unwrap(),
+    )));
     let start = 1_777_593_600_000; // 2026-05-01T00:00:00.000Z, the recorder's START.
     let mut bases = Vec::new();
     let mut scenario = String::new();
