@@ -20,6 +20,18 @@ pub enum RuntimeMode {
 }
 
 impl RuntimeMode {
+    /// `None` for a literal that this version does not know.
+    pub fn parse(literal: &str) -> Option<Self> {
+        let mut modes = [
+            Self::ApprovalRequired,
+            Self::AutoAcceptEdits,
+            Self::Auto,
+            Self::FullAccess,
+        ]
+        .into_iter();
+        modes.find(|mode| mode.as_str() == literal)
+    }
+
     /// The contract literal (`packages/contracts/src/providerPolicy.ts`).
     pub fn as_str(self) -> &'static str {
         match self {
@@ -52,6 +64,12 @@ pub enum ProviderInteractionMode {
 }
 
 impl ProviderInteractionMode {
+    /// `None` for a literal that this version does not know.
+    pub fn parse(literal: &str) -> Option<Self> {
+        let mut modes = [Self::Plan, Self::Default].into_iter();
+        modes.find(|mode| mode.as_str() == literal)
+    }
+
     /// The contract literal (`packages/contracts/src/providerPolicy.ts`).
     pub fn as_str(self) -> &'static str {
         match self {
