@@ -81,6 +81,8 @@ struct Harness {
     released: Vec<String>,
     thread_ids: Vec<String>,
     sessions: Vec<(String, Vec<Value>)>,
+    /// `closeInstance` calls.
+    closed_instances: Vec<String>,
     instances: Vec<ProviderAuthInstance>,
     state: Option<ProviderAuthState>,
     flow_owner: Option<String>,
@@ -92,6 +94,7 @@ struct World {
     harness: Mutex<Harness>,
     shell_error: AtomicBool,
     stop_error: AtomicBool,
+    close_error: AtomicBool,
     /// The projection still lists a released session.
     stale_projection: bool,
     before_logout: Option<Arc<Gate>>,
@@ -402,6 +405,28 @@ impl ProviderAuthSessions for Sessions {
             harness
                 .sessions
                 .retain(|(_, sessions)| !sessions.is_empty());
+            Ok(())
+        }
+        .boxed()
+    }
+
+    fn close_instance(
+        &self,
+        instance_id: &str,
+    ) -> BoxFuture<'static, ProviderSessionManagerV2Result<()>> {
+        let world = Arc::clone(&self.0);
+        let instance_id = instance_id.to_owned();
+        async move {
+            assert!(!world.actions().contains(&"native-logout".to_owned()));
+            if world.close_error.load(Ordering::SeqCst) {
+                return Err(ProviderSessionManagerV2Error::Close {
+                    provider_session_id: format!(
+                        "provider-session:provider-instance:{instance_id}"
+                    ),
+                    cause: None,
+                });
+            }
+            lock(&world.harness).closed_instances.push(instance_id);
             Ok(())
         }
         .boxed()
@@ -1323,6 +1348,32 @@ async fn releases_a_session_once_while_the_projection_still_lists_it() {
         lock(&made.world.harness).released,
         ["shared-native-session"]
     );
+}
+
+#[tokio::test]
+async fn closes_live_sessions_that_no_thread_lists_before_logout() {
+    let made = make_harness(HarnessInput {
+        shared_credentials: true,
+        ..Default::default()
+    });
+    within(made.logout()).await.unwrap().unwrap();
+    assert_eq!(
+        lock(&made.world.harness).closed_instances,
+        [INSTANCE_ID, OTHER_INSTANCE_ID]
+    );
+}
+
+#[tokio::test]
+async fn does_not_log_out_when_an_unlisted_session_cannot_be_closed() {
+    let made = make_harness(HarnessInput::default());
+    made.world.close_error.store(true, Ordering::SeqCst);
+    let error = within(made.logout()).await.unwrap().unwrap_err();
+    assert_eq!(
+        error.detail,
+        "Could not stop all sessions for this provider. Try again."
+    );
+    let actions = made.world.actions();
+    assert!(!actions.contains(&"native-logout".to_owned()));
 }
 
 #[tokio::test]
