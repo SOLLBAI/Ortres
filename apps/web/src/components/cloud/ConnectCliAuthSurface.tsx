@@ -7,6 +7,7 @@ import {
   buildConnectCliClerkAuthorizeUrl,
   connectCliSignInRedirectUrl,
 } from "../../cloud/connectCliAuth";
+import { ConnectOperatorNote } from "./RemoteOperatorNote";
 import { isElectron } from "../../env";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 import { resolveClerkSignInProps } from "../clerk/authRedirect";
@@ -87,6 +88,7 @@ export function ConnectCliAuthorizeSurface() {
             : gt("Sign in to continue authorizing Ortres Connect for your CLI.")
         }
       />
+      <ConnectOperatorNote className="mt-4" />
       {loadFailed ? (
         <div className="mt-6">
           <Button type="button" onClick={retryClerkLoad}>
