@@ -1030,7 +1030,7 @@ fn on_turn(
 }
 
 fn handle_notifications(client: &CodexAppServerClient, session: &Weak<CodexSession>) {
-    let simple: [(&str, fn(&mut State, &Value)); 7] = [
+    let simple: [(&str, fn(&mut State, &Value)); 8] = [
         ("thread/settings/updated", State::thread_settings),
         ("model/rerouted", State::model_rerouted),
         ("mcpServer/startupStatus/updated", State::mcp_startup_status),
@@ -1041,6 +1041,10 @@ fn handle_notifications(client: &CodexAppServerClient, session: &Weak<CodexSessi
         ("turn/started", State::turn_started),
         ("thread/closed", State::thread_closed),
         ("hook/completed", State::hook_completed),
+        (
+            "item/commandExecution/outputDelta",
+            State::command_output_delta,
+        ),
     ];
     for (method, apply) in simple {
         on(
@@ -1103,12 +1107,6 @@ fn handle_notifications(client: &CodexAppServerClient, session: &Weak<CodexSessi
             session.item_completed(&payload);
             session.schedule_flush();
         },
-    );
-    on_turn(
-        client,
-        session,
-        "item/commandExecution/outputDelta",
-        |state, _, payload| state.command_output_delta(payload),
     );
     on_turn(client, session, "item/plan/delta", State::plan_delta);
     on_turn(client, session, "turn/plan/updated", |state, _, payload| {
