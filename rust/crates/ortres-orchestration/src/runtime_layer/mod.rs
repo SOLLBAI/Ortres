@@ -84,10 +84,14 @@ use crate::thread_title_regeneration_service::{
 use crate::thread_viewers::{self, ThreadViewers};
 
 mod adapters;
+mod client_commands;
+mod client_thread;
 mod lifecycle;
 #[cfg(test)]
 mod tests;
 
+pub use client_commands::{ClientCommandError, is_client_command, sends_provider_sign_out_prompt};
+pub use client_thread::{ThreadItems, ThreadSubscription};
 pub use lifecycle::{RunningWorkers, StartError};
 
 /// What sits directly on the database. One value of this owns the orchestration tables: every

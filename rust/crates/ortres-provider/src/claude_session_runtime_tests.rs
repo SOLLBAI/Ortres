@@ -2337,6 +2337,9 @@ fn an_idle_peer_turn_asks_for_a_continuation_that_replays_it() {
             thread_id: "thread:1".to_owned(),
             provider_thread_id: "provider-thread:1".to_owned(),
             detail: None,
+            notification: None,
+            native_thread_id: "native-1".to_owned(),
+            token: requests[0].token,
         }]
     );
     runtime.handle_message(&root_text("a-2", "PEER_ACK"));

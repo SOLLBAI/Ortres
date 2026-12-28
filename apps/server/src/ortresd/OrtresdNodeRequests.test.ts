@@ -34,6 +34,7 @@ import * as OrtresdInstallation from "./OrtresdInstallation.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
+import * as OrtresdSecrets from "./OrtresdSecrets.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
 import * as OrtresdThreadCleanup from "./OrtresdThreadCleanup.ts";
@@ -442,6 +443,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
               Layer.provideMerge(NodeServices.layer),
             ),
             OrtresdAcpManagement.layer,
+            OrtresdSecrets.layer,
             OrtresdAcpRegistry.layer,
             OrtresdInstallation.layer,
             OrtresdCheckoutGuard.layer,
@@ -517,5 +519,26 @@ it.effect("file leases hold the library permit, the agent profile folder and the
     assert.deepStrictEqual(settings, ["locked", "free"]);
     yield* handlers.vcsWriteRelease({ leaseId: "a" });
     assert.strictEqual(yield* Fiber.join(install), "installed");
+  }).pipe(Effect.scoped),
+);
+
+it.effect("lets the rebuild of providers after a secret check take its time", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const fake = yield* serving({
+      applySecret: () =>
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Effect.sleep("2 minutes")),
+          Effect.as(null),
+        ),
+    });
+    const requests = yield* Queue.take(fake.subscriptions);
+    yield* Queue.offer(requests, { id: 1, tag: "applySecret", payload: null });
+    yield* Deferred.await(started);
+    yield* TestClock.adjust("2 minutes");
+    assert.deepStrictEqual(yield* Queue.take(fake.answers), {
+      id: 1,
+      exit: { _tag: "Success", value: null },
+    });
   }).pipe(Effect.scoped),
 );

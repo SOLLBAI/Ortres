@@ -1,0 +1,149 @@
+{
+  "port": 38991,
+  "key": "made-up-key",
+  "settings": {
+    "usageLimitSources": {
+      "hub": {
+        "kind": "cliproxy",
+        "label": "Team hub",
+        "url": "http://127.0.0.1:38991/team/management.html",
+        "managementKey": "made-up-key",
+        "enabled": true
+      },
+      "refused": {
+        "kind": "cliproxy",
+        "url": "http://127.0.0.1:38991/team",
+        "managementKey": "another-key",
+        "enabled": true
+      },
+      "keyless": {
+        "kind": "cliproxy",
+        "url": "http://127.0.0.1:38991",
+        "managementKey": "",
+        "enabled": true
+      },
+      "off": {
+        "kind": "cliproxy",
+        "url": "http://127.0.0.1:38991/team",
+        "managementKey": "made-up-key",
+        "enabled": false
+      },
+      "quota": {
+        "kind": "http",
+        "url": "http://127.0.0.1:38991/quota",
+        "managementKey": "made-up-key",
+        "enabled": true
+      }
+    }
+  },
+  "files": [
+    {
+      "id": "codex one.json",
+      "auth_index": "a",
+      "provider": "codex",
+      "email": "codex@example.com",
+      "id_token": { "chatgpt_account_id": "made-up-account", "chatgpt_plan_type": "plus" }
+    },
+    {
+      "id": "cooling.json",
+      "auth_index": "b",
+      "provider": "codex",
+      "email": "cooling@example.com"
+    },
+    { "id": "claude.json", "auth_index": "c", "provider": "claude", "email": "claude@example.com" },
+    { "id": "xai.json", "auth_index": "x", "provider": "xai" },
+    { "id": "off.json", "auth_index": "d", "provider": "codex", "disabled": true },
+    { "id": "kiro.json", "auth_index": "k", "provider": "kiro" }
+  ],
+  "models": { "codex one.json": [{ "id": "gpt-5.6-sol" }, { "id": " " }], "claude.json": [] },
+  "cooldownFails": ["b"],
+  "usage": {
+    "a": {
+      "rate_limit": {
+        "primary_window": {
+          "used_percent": 12.5,
+          "reset_at": 4070908800,
+          "limit_window_seconds": 18000
+        },
+        "secondary_window": {
+          "used_percent": 100,
+          "reset_at": null,
+          "limit_window_seconds": 604800
+        }
+      }
+    },
+    "b": { "plan_type": "team", "rate_limit": null },
+    "c": {
+      "five_hour": { "utilization": 10, "resets_at": "2099-01-01T00:00:00+07:00" },
+      "seven_day": { "utilization": 50.5, "resets_at": null },
+      "limits": [
+        {
+          "kind": "weekly_scoped",
+          "percent": 80,
+          "resets_at": "2099-01-01T00:00:00Z",
+          "scope": { "model": { "display_name": "Fable" } }
+        }
+      ],
+      "extra_usage": {
+        "is_enabled": true,
+        "monthly_limit": 50000,
+        "used_credits": 4631,
+        "utilization": 9
+      }
+    },
+    "x": {
+      "config": {
+        "creditUsagePercent": 40,
+        "currentPeriod": { "type": "USAGE_PERIOD_TYPE_WEEKLY", "end": "2099-01-01T00:00:00Z" }
+      }
+    }
+  },
+  "credits": {
+    "credits": [
+      {
+        "id": "late",
+        "status": "available",
+        "reset_type": "codex_rate_limits",
+        "expires_at": "2099-02-01T00:00:00Z"
+      },
+      {
+        "id": "soon",
+        "status": "available",
+        "reset_type": "codex_rate_limits",
+        "expires_at": "2099-01-01T00:00:00Z"
+      },
+      {
+        "id": "gone",
+        "status": "available",
+        "reset_type": "codex_rate_limits",
+        "expires_at": "2000-01-01T00:00:00Z"
+      }
+    ]
+  },
+  "quota": {
+    "version": 1,
+    "accounts": [
+      {
+        "id": "plan",
+        "label": "External plan",
+        "windows": [
+          {
+            "id": "monthly",
+            "kind": "monthly",
+            "label": "Monthly",
+            "usedPercent": 30,
+            "extra": true
+          }
+        ]
+      }
+    ]
+  },
+  "consume": {
+    "soon": { "status": 200, "body": { "code": "reset" } },
+    "again": { "status": 200, "body": { "code": "already_redeemed" } },
+    "idle": { "status": 200, "body": { "code": "nothing_to_reset" } },
+    "none": { "status": 200, "body": { "code": "no_credit" } },
+    "odd": { "status": 200, "body": { "code": "something_new" } },
+    "down": { "status": 503, "body": { "secret": "do-not-publish" } }
+  }
+}

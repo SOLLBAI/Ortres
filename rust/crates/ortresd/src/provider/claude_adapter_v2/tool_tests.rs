@@ -1293,3 +1293,64 @@ async fn drops_a_goal_cleared_after_an_unrecoverable_error() {
     assert_eq!(field(&harness.terminals(), "status"), ["failed"]);
     assert_eq!(harness.latest_thread()["goal"], Value::Null);
 }
+
+// 26499 "defers goal completion until an ambient subagent finishes and Claude checks again"
+#[tokio::test(start_paused = true)]
+async fn a_running_subagent_defers_the_goals_completion() {
+    let condition = "the review finds no bugs";
+    let (task, launch) = ("task-goal-review", "toolu-goal-review");
+    let harness = started(&format!("/goal {condition}")).await;
+    let ambient = json!({ "ambient": true, "skip_transcript": true });
+    for frame in [
+        synthetic("goal-set", &format!("Goal set: {condition}")),
+        with(super::wake_tests::subagent_started(task, launch), ambient),
+        assistant_frame("goal-wait", "Waiting for the review."),
+    ] {
+        harness.offer(frame).await;
+    }
+    assert_eq!(harness.finish("goal-result").await, "completed");
+    let goal = |status: &str| json!({ "objective": condition, "status": status, "checks": 0 });
+    assert_eq!(goals(&harness).pop(), Some(goal("active")));
+    harness
+        .offer(super::wake_tests::ended(task, launch, "No bugs found."))
+        .await;
+    harness
+        .offer(super::background_tests::init("wake-init"))
+        .await;
+    assert_eq!(harness.continuations().len(), 1);
+    assert_eq!(goals(&harness).pop().unwrap()["status"], "active");
+    harness.continue_turn("goal-wake", 2).await;
+    harness
+        .offer(assistant_frame("goal-wake-work", "No bugs found."))
+        .await;
+    let result = result_frame("goal-wake-result", "No bugs found.");
+    harness
+        .offer(super::background_tests::notified(result))
+        .await;
+    assert_eq!(
+        field(&harness.terminals(), "status"),
+        ["completed", "completed"]
+    );
+    assert_eq!(goals(&harness).pop(), Some(goal("complete")));
+}
+
+// 26593 "leaves the goal $status with a running $taskType task"
+#[tokio::test(start_paused = true)]
+async fn only_model_work_keeps_a_goal_active() {
+    for (task_type, status) in [(Some("mcp_task"), "complete"), (None, "active")] {
+        let harness = started("/goal the docs build").await;
+        let mut task = json!({ "task_id": "task-goal-docs", "description": "Watch the docs" });
+        if let Some(task_type) = task_type {
+            task["task_type"] = json!(task_type);
+        }
+        for frame in [
+            synthetic("goal-set", "Goal set: the docs build"),
+            system_frame("task_started", "goal-start", task),
+            assistant_frame("goal-work", "The docs build."),
+        ] {
+            harness.offer(frame).await;
+        }
+        assert_eq!(harness.finish("goal-result").await, "completed");
+        assert_eq!(goals(&harness).pop().unwrap()["status"], status);
+    }
+}
