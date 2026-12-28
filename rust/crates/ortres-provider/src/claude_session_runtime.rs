@@ -420,6 +420,10 @@ struct TurnContext {
     compact_prompt: bool,
     /// `nativeWakeStarted`: a continuation turn saw a root frame of its wake.
     native_wake_started: bool,
+    /// `appContextOffered`: the app context the native session holds once this turn completes.
+    app_context_offered: Option<session::ClaudeAppContext>,
+    /// `autoCompactWindow`.
+    auto_compact_window: String,
 }
 
 impl TurnContext {
@@ -486,7 +490,7 @@ pub struct ClaudeSessionRuntime<H: ClaudeSessionHost> {
     /// The session record (`providerSession(...)` in `openSession`), for startup-phase updates.
     provider_session: Option<Value>,
     /// `reportedStartupPhase`.
-    reported_startup_phase: Option<&'static str>,
+    reported_startup_phase: Option<String>,
     /// `connectingTurn`: the provider turn whose first API request is still unanswered.
     connecting_turn: Option<String>,
     /// `requestedTurns`: provider turns that already reported their first request.
@@ -511,6 +515,10 @@ pub struct ClaudeSessionRuntime<H: ClaudeSessionHost> {
     /// The attachment budget committed when a compaction started (`budget.compacting`).
     compacting_budgets: HashMap<String, AttachmentBudget>,
     wakes: wake::SessionWakes,
+    /// `deliveredAppContext`: app context in each native session's history, until it compacts.
+    delivered_app_context: HashMap<String, session::ClaudeAppContext>,
+    /// The auto-compact window of the next turn.
+    auto_compact_window: String,
 }
 
 impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
@@ -550,6 +558,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             last_finalized: None,
             compacting_budgets: HashMap::new(),
             wakes: wake::SessionWakes::default(),
+            delivered_app_context: HashMap::new(),
+            auto_compact_window: String::new(),
         }
     }
 
@@ -744,16 +754,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     pub fn start_turn(&mut self, start: ClaudeTurnStart) -> Result<(), ClaudeSessionRuntimeError> {
         let input = start.input;
         let started_at = self.now();
+        let native_thread_id = self.prepare_turn(&input)?;
         let provider_thread = input
             .get("providerThread")
             .cloned()
             .ok_or_else(|| ClaudeSessionRuntimeError::InvalidInput("providerThread".into()))?;
         let provider_thread_id = required_str(&provider_thread, "id")?;
-        let native_thread_id = native_thread_id_of(&provider_thread).ok_or_else(|| {
-            protocol(format!(
-                "Provider thread {provider_thread_id} is missing a native Claude session id."
-            ))
-        })?;
         let continuation = is_claude_provider_continuation_turn(&input);
         let resume = input.get("resume") == Some(&Value::Bool(true));
         let attempt_id = required_str(&input, "attemptId")?;
@@ -765,49 +771,6 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             "native-turn",
             &native_turn_id,
         ]);
-        if let Some(current) = &self.active {
-            return Err(ClaudeSessionRuntimeError::Protocol {
-                detail: format!(
-                    "Claude provider turn {} is still active.",
-                    current.provider_turn_id
-                ),
-                reason: Some("previous_turn_active"),
-            });
-        }
-        // TODO(#967): owed wake tasks join the remembered thread's pending background tasks.
-        self.remember_provider_thread(&provider_thread);
-        if !self.goals.contains_key(&native_thread_id) {
-            let goal = provider_thread
-                .get("goal")
-                .filter(|goal| !goal.is_null())
-                .and_then(|goal| serde_json::from_value::<ProviderGoal>(goal.clone()).ok());
-            self.goals.insert(native_thread_id.clone(), goal);
-        }
-        if !self.budgets.contains_key(&native_thread_id) {
-            let used = provider_thread
-                .get("nativeMetadata")
-                .and_then(|metadata| metadata.get("claudeAttachmentBudget"));
-            let count = |key: &str| {
-                used.and_then(|used| used.get(key))
-                    .and_then(Value::as_f64)
-                    .map_or(0, |value| value.max(0.0) as u64)
-            };
-            self.budgets.insert(
-                native_thread_id.clone(),
-                AttachmentBudget {
-                    pages: count("pagesUsed"),
-                    bytes: count("bytesUsed"),
-                },
-            );
-        }
-        if !self.applied_titles.contains_key(&native_thread_id)
-            && let Some(Value::String(recorded)) = provider_thread
-                .get("nativeMetadata")
-                .and_then(|metadata| metadata.get("title"))
-        {
-            self.applied_titles
-                .insert(native_thread_id.clone(), recorded.clone());
-        }
         // applySessionTitle
         if let Some(title) = input
             .get("appThread")
@@ -900,6 +863,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             compaction_failure: None,
             compact_prompt: compaction::is_compaction_command_message(input.get("message")),
             native_wake_started: false,
+            app_context_offered: None,
+            auto_compact_window: self.auto_compact_window.clone(),
         };
 
         // attachTurn
@@ -2163,8 +2128,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     fn emit_context_usage(&mut self, context: &mut TurnContext, usage: ContextUsage<'_>) {
         let now = self.now();
         let max_tokens = self.context_window(&context.model_selection);
-        // TODO(#967): the auto-compact window from settings; "" leaves no threshold.
-        let auto_compact_window = "";
+        let auto_compact_window = context.auto_compact_window.as_str();
         let token_usage = match usage {
             ContextUsage::Tokens(tokens) => {
                 let mut object = Map::new();
@@ -2417,6 +2381,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             (status, _) => (status, failure),
         };
         self.finish_streams(&mut context, status == RuntimeTurnState::Completed);
+        if status == RuntimeTurnState::Completed
+            && let Some(offered) = context.app_context_offered.clone()
+        {
+            self.delivered_app_context
+                .insert(context.native_thread_id.clone(), offered);
+        }
         let dropped_steers = self.settle_dropped_steers(&mut context, status);
         self.end_running_compaction(
             &mut context,
@@ -2751,7 +2721,7 @@ fn format_claude_usage_limit_wait(wait_ms: f64) -> String {
 }
 
 /// `isClaudeProviderContinuationTurn`.
-fn is_claude_provider_continuation_turn(input: &Value) -> bool {
+pub fn is_claude_provider_continuation_turn(input: &Value) -> bool {
     let message = input.get("message");
     message.and_then(|message| str_field(message, "createdBy")) == Some("agent")
         && message.and_then(|message| str_field(message, "creationSource")) == Some("provider")
@@ -3239,6 +3209,8 @@ mod plans;
 mod requests;
 #[path = "claude_session_runtime_retry.rs"]
 mod retry;
+#[path = "claude_session_runtime_session.rs"]
+mod session;
 #[path = "claude_session_runtime_steers.rs"]
 mod steers;
 #[path = "claude_session_runtime_stream.rs"]
@@ -3249,7 +3221,9 @@ mod subagents;
 mod wake;
 #[path = "claude_session_runtime_watch.rs"]
 mod watch;
+pub use compaction::is_compaction_command_message;
 pub use requests::{ClaudePermissionAnswer, ClaudeToolPermissionOutcome};
+pub use session::ClaudeAppContext;
 pub use steers::ClaudeSteerStart;
 pub use wake::ClaudeContinuationRequest;
 pub use watch::{CLAUDE_STOP_CONFIRM_TIMEOUT_MS, ClaudeStallKind, ClaudeStalledTurn};
