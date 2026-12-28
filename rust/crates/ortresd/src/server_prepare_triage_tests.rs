@@ -8,6 +8,7 @@ use pretty_assertions::assert_eq;
 use super::*;
 use crate::git_execute::GitResult;
 use crate::methods::is_local;
+use crate::triage_prompt::TRIAGE_PLAYBOOK;
 
 const GOLDEN: &str = include_str!("../../../fixtures/golden/server.prepareTriage/node.ndjson");
 const VERSION: &str = "1.1.0";
@@ -140,6 +141,9 @@ async fn answers_and_writes_like_node_in_the_recorded_cases() {
         assert_eq!(answer.as_object().unwrap().len(), 1, "{name}");
         let written = std::fs::read_to_string(session.path().join("context.md")).unwrap();
         assert_eq!(redacted(&written, base, &folder), context, "{name}");
+        let playbook = std::fs::read_to_string(session.path().join("triage-playbook.md")).unwrap();
+        let header = playbook.strip_suffix(TRIAGE_PLAYBOOK).unwrap();
+        assert_eq!(redacted(header, base, &folder), case["playbook"], "{name}");
         names.push(name);
     }
     assert_eq!(names.len(), 3);

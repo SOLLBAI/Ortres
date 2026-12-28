@@ -107,5 +107,6 @@ first rewritten with `PRAGMA auto_vacuum = 0; VACUUM`.
 
 Recorded in this order on one server, with a Git configuration whose `url.<folder>.insteadOf` turns
 the source repository into a local one with a single commit, so nothing is cloned from the network.
-The release tag was added before the last case. `context` is the `context.md` the case wrote. Paths
-use `/`, and the time, process id, OS and Node version are masked.
+The release tag was added before the last case. `context` is the `context.md` the case wrote, and
+`playbook` its `triage-playbook.md` up to the text of `.github/triage/PLAYBOOK.md`. Paths use
+`/`, and the time, process id, OS and Node version are masked.

@@ -222,6 +222,8 @@ fn prune(
     between_pages: &BetweenPages,
 ) -> Result<PruneEventStoreResult, String> {
     let connection = connection.lock().unwrap_or_else(PoisonError::into_inner);
+    // The pause's timer belongs to the runtime, which this thread is not part of.
+    let _entered = runtime.enter();
     let mut pause = || runtime.block_on(between_pages());
     let pruned = ProjectionMaintenanceV2::new(&connection)
         .prune_event_store(&mut pause)
