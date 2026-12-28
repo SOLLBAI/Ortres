@@ -596,7 +596,10 @@ async fn a_subagents_send_message_ends_with_its_result_after_an_exit() {
         .await;
     assert_eq!(harness.continuations().len(), 1);
     let running = ("dynamic_tool:running".to_owned(), input.clone());
-    assert_eq!(calls_with_input(&harness, send), [running.clone()]);
+    assert_eq!(
+        calls_with_input(&harness, send),
+        std::slice::from_ref(&running)
+    );
 
     harness.offer(Value::Null).await;
     harness.continue_turn("resume-2", 2).await;

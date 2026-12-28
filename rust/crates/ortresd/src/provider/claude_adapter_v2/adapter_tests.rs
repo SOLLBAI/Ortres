@@ -31,7 +31,7 @@ fn appended_prompt(harness: &Harness) -> String {
         .to_owned()
 }
 
-fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
+pub(super) fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) {
     std::fs::create_dir_all(path.as_ref().parent().unwrap()).unwrap();
     std::fs::write(path, contents).unwrap();
 }
@@ -837,7 +837,7 @@ async fn full_access_follows_the_bypass_policy_across_turns() {
     assert_eq!(notices(), 1);
 }
 
-fn custom_home(home: &Path) -> ClaudeDriverSettings {
+pub(super) fn custom_home(home: &Path) -> ClaudeDriverSettings {
     ClaudeDriverSettings {
         home_path: text(home),
         ..ClaudeDriverSettings::default()
@@ -2070,7 +2070,7 @@ async fn shows_only_stop_hook_notices_that_matter() {
     }
 }
 
-fn pdf(pages: usize, size: usize) -> Vec<u8> {
+pub(super) fn pdf(pages: usize, size: usize) -> Vec<u8> {
     let mut text = format!(
         "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Count {pages} >> endobj\n"
     );
@@ -2087,7 +2087,7 @@ fn pdf(pages: usize, size: usize) -> Vec<u8> {
     bytes
 }
 
-fn document(id: &str, size: usize) -> Value {
+pub(super) fn document(id: &str, size: usize) -> Value {
     json!({
         "type": "file", "id": id, "name": "requirements.pdf",
         "mimeType": "application/pdf", "sizeBytes": size,
@@ -2101,22 +2101,22 @@ fn image(id: &str, size: usize) -> Value {
     })
 }
 
-fn blocks(content: &Value, kind: &str) -> usize {
+pub(super) fn blocks(content: &Value, kind: &str) -> usize {
     content.as_array().map_or(0, |blocks| {
         blocks.iter().filter(|block| block["type"] == kind).count()
     })
 }
 
-const MIB: usize = 1024 * 1024;
-const DOCUMENT: &str = "budget-12345678-1234-1234-1234-123456789abc";
+pub(super) const MIB: usize = 1024 * 1024;
+pub(super) const DOCUMENT: &str = "budget-12345678-1234-1234-1234-123456789abc";
 const IMAGE: &str = "budget-abcdefab-1234-1234-1234-123456789abc";
 
 /// A turn or steer message with these attachments.
-fn attached(text: &str, attachments: &[Value]) -> Value {
+pub(super) fn attached(text: &str, attachments: &[Value]) -> Value {
     json!({ "message": { "text": text, "attachments": attachments } })
 }
 
-fn write_attachments(harness: &Harness, document: &[u8], image: &[u8]) {
+pub(super) fn write_attachments(harness: &Harness, document: &[u8], image: &[u8]) {
     write(
         harness.attachments.path().join(format!("{DOCUMENT}.pdf")),
         document,
@@ -2127,7 +2127,7 @@ fn write_attachments(harness: &Harness, document: &[u8], image: &[u8]) {
     );
 }
 
-fn last_content(harness: &Harness) -> Value {
+pub(super) fn last_content(harness: &Harness) -> Value {
     harness.offered().pop().unwrap()["message"]["content"].clone()
 }
 
