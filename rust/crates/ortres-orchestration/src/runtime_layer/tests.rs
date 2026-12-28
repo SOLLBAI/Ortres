@@ -24,10 +24,13 @@ use crate::provider_session_manager::RuntimeClock;
 
 mod deletion;
 mod host;
+mod legacy;
 mod provider;
 mod queue;
 mod restart;
 mod rollback;
+mod selection;
+mod settle;
 mod stop;
 
 use host::Host;
@@ -198,12 +201,23 @@ impl World {
 
     /// Stores events as another part of the server does. `id` and `occurredAt` are filled in.
     async fn write(&self, events: Vec<Value>, effects: Vec<PendingOrchestrationEffectV2>) {
+        self.write_by(None, events, effects).await;
+    }
+
+    /// [`World::write`] of the command `command_id`.
+    async fn write_by(
+        &self,
+        command_id: Option<&str>,
+        events: Vec<Value>,
+        effects: Vec<PendingOrchestrationEffectV2>,
+    ) {
         let events = events.into_iter().map(|event| {
             let id = self.seeded.fetch_add(1, Ordering::SeqCst);
             let seeded = json!({"id": format!("event:seeded:{id}"), "occurredAt": self.iso()});
             spread(&seeded, event)
         });
         let input = WriteWithEffectsInput {
+            command_id: command_id.map(str::to_owned),
             events: events.collect(),
             effects,
             ..WriteWithEffectsInput::default()

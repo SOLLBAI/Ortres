@@ -42,7 +42,7 @@ use crate::resource_cleanup_service::{DeviceCloseInput, DeviceSession, TerminalC
 use crate::run_execution_service::{CaptureBaselineInput, RunExecutionCause};
 use crate::session_admission::HostMemory;
 
-use super::provider::{AnsweringAdapter, Seen};
+use super::provider::{ALTERNATE, Seen, adapters};
 
 type Called<'a, T> = BoxFuture<'a, Result<T, RunExecutionCause>>;
 
@@ -157,10 +157,9 @@ impl Host {
     }
 
     pub(super) fn ports(self: &Arc<Self>, sql: &SqlClient, provider: &Arc<Seen>) -> HostPorts {
-        let adapter = AnsweringAdapter(Arc::clone(provider));
         let auth = Arc::clone(self);
         HostPorts {
-            provider_adapters: provider_adapter_registry::single(Arc::new(adapter)),
+            provider_adapters: provider_adapter_registry::from_adapters(adapters(provider)),
             get_provider_instance: Arc::new(|_| Box::pin(async { None })),
             provider_registry: self.clone(),
             make_provider_auth: Box::new(move |_| auth),
@@ -262,7 +261,10 @@ impl ProviderTurnStartInferenceServers for Host {
 impl RunExecutionServerSettings for Host {
     fn get_settings(&self) -> BoxFuture<'_, Result<ServerSettings, BoxError>> {
         let settings = json!({
-            "providerInstances": { "codex": { "driver": "codex", "enabled": true } },
+            "providerInstances": {
+                "codex": { "driver": "codex", "enabled": true },
+                ALTERNATE: { "driver": "codex", "enabled": true },
+            },
             "continueThreadsAfterServerUpdate": self.continues_threads.load(Ordering::SeqCst),
         });
         Box::pin(async move { Ok(settings.as_object().unwrap().clone()) })

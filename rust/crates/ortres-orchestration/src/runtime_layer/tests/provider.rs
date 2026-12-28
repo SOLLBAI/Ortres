@@ -22,6 +22,8 @@ use crate::orchestrator::helpers::spread;
 use crate::orchestrator::world::services::provider;
 
 const INSTANCE: &str = "codex";
+/// Another account of the same provider.
+pub(super) const ALTERNATE: &str = "codex_alternate";
 const DRIVER: &str = "codex";
 
 type Answer<T> = BoxFuture<'static, Result<T, ProviderAdapterV2Error>>;
@@ -74,11 +76,24 @@ struct Turn {
     events: UnboundedSender<ProviderAdapterV2Event>,
 }
 
-pub(super) struct AnsweringAdapter(pub(super) Arc<Seen>);
+struct AnsweringAdapter {
+    instance_id: &'static str,
+    seen: Arc<Seen>,
+}
+
+/// The adapters of both instances.
+pub(super) fn adapters(seen: &Arc<Seen>) -> Vec<Arc<dyn ProviderAdapterV2>> {
+    let instances = [INSTANCE, ALTERNATE].into_iter();
+    let adapters = instances.map(|instance_id| -> Arc<dyn ProviderAdapterV2> {
+        let seen = Arc::clone(seen);
+        Arc::new(AnsweringAdapter { instance_id, seen })
+    });
+    adapters.collect()
+}
 
 impl ProviderAdapterV2 for AnsweringAdapter {
     fn instance_id(&self) -> &str {
-        INSTANCE
+        self.instance_id
     }
 
     fn driver(&self) -> &str {
@@ -98,14 +113,15 @@ impl ProviderAdapterV2 for AnsweringAdapter {
         &self,
         input: ProviderAdapterV2OpenSessionInput,
     ) -> Answer<Arc<dyn ProviderAdapterV2SessionRuntime>> {
-        *self.0.opened.lock().unwrap() += 1;
+        *self.seen.opened.lock().unwrap() += 1;
         let (events, received) = unbounded();
         let session: Arc<dyn ProviderAdapterV2SessionRuntime> = Arc::new(AnsweringSession {
-            seen: Arc::clone(&self.0),
+            seen: Arc::clone(&self.seen),
+            instance_id: self.instance_id,
             session: json!({
                 "id": input.provider_session_id,
                 "driver": DRIVER,
-                "providerInstanceId": INSTANCE,
+                "providerInstanceId": self.instance_id,
                 "status": "ready",
                 "cwd": input.runtime_policy.cwd,
                 "model": "gpt-5.4",
@@ -122,13 +138,14 @@ impl ProviderAdapterV2 for AnsweringAdapter {
     }
 
     fn delete_native_thread(&self, native_thread_id: String) -> Option<Answer<()>> {
-        self.0.deleted.lock().unwrap().push(native_thread_id);
+        self.seen.deleted.lock().unwrap().push(native_thread_id);
         Some(Box::pin(async { Ok(()) }))
     }
 }
 
 struct AnsweringSession {
     seen: Arc<Seen>,
+    instance_id: &'static str,
     id: String,
     session: Value,
     events: UnboundedSender<ProviderAdapterV2Event>,
@@ -226,7 +243,7 @@ fn not_used<T>(name: &str) -> Answer<T> {
 
 impl ProviderAdapterV2SessionRuntime for AnsweringSession {
     fn instance_id(&self) -> &str {
-        INSTANCE
+        self.instance_id
     }
 
     fn driver(&self) -> &str {
@@ -255,7 +272,7 @@ impl ProviderAdapterV2SessionRuntime for AnsweringSession {
         let created = json!({
             "id": format!("provider-thread:{native}"),
             "driver": DRIVER,
-            "providerInstanceId": INSTANCE,
+            "providerInstanceId": self.instance_id,
             "providerSessionId": self.id,
             "appThreadId": input.thread_id,
             "ownerNodeId": null,
