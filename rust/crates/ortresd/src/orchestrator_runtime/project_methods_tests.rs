@@ -1,5 +1,6 @@
 //! The mutations over a project service on a migrated database and the clones ortresd has in
 //! production. No test here lets ortresd run the threads.
+#![allow(clippy::result_large_err)]
 
 use std::path::{MAIN_SEPARATOR_STR, Path};
 use std::time::Duration;
