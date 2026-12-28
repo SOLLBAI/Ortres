@@ -33,7 +33,7 @@ use crate::provider::drivers::claude_home::{
 };
 use crate::provider::event_ndjson_logger::summarize_provider_event::bound_provider_event_for_logging;
 use crate::provider::event_ndjson_logger::{EventNdjsonStream, should_persist_provider_event};
-use crate::provider_installation_gate::ProviderInstallationGate;
+use crate::provider_installation_gate::ExecutionGate;
 
 pub type ReadServerSettings =
     Arc<dyn Fn() -> BoxFuture<'static, Result<Value, String>> + Send + Sync>;
@@ -44,7 +44,7 @@ pub struct ClaudeAdapterV2DriverEnv {
     pub query_runner: Arc<dyn ClaudeQueryRunner>,
     pub continuation_requests: ProviderContinuationRequests,
     pub mcp_sessions: McpProviderSessions,
-    pub installation_gate: Option<Arc<ProviderInstallationGate>>,
+    pub installation_gate: Option<Arc<dyn ExecutionGate>>,
     pub resolve_settings: ResolveClaudeSettings,
     /// `HostProcess.Environment`.
     pub host_environment: Vec<(String, String)>,

@@ -40,7 +40,7 @@ use crate::provider::drivers::claude_skill_dispatch::ClaudeSkillTarget;
 use crate::provider::drivers::claude_skills::resolve_claude_config_dir_path::{
     ClaudeSkillsConfig, SkillHost, discover_claude_skills,
 };
-use crate::provider_installation_gate::ProviderInstallationGate;
+use crate::provider_installation_gate::ExecutionGate;
 
 mod background;
 mod callbacks;
@@ -150,7 +150,7 @@ pub struct ClaudeAdapterV2Input {
     pub query_runner: Arc<dyn ClaudeQueryRunner>,
     pub continuation_requests: ProviderContinuationRequests,
     pub mcp_sessions: McpProviderSessions,
-    pub installation_gate: Option<Arc<ProviderInstallationGate>>,
+    pub installation_gate: Option<Arc<dyn ExecutionGate>>,
     pub resolve_settings: ResolveClaudeSettings,
     /// `claudeProgramReader`: the program the binary path leads to now.
     pub read_program: Arc<dyn Fn() -> Option<String> + Send + Sync>,
@@ -322,7 +322,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 fn protocol(detail: impl Into<String>) -> Box<ProviderAdapterV2Error> {
     Box::new(ProviderAdapterV2Error::Protocol {
         driver: DRIVER.to_owned(),
-        detail: detail.into(),
+        // The error ends its text with a full stop of its own.
+        detail: detail.into().trim_end_matches('.').to_owned(),
         reason: None,
         payload: None,
         cause: None,

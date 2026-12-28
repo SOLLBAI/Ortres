@@ -50,12 +50,13 @@ use crate::orchestrator_host_ports::reads::{
 use crate::orchestrator_host_ports::settings::NodeSettings;
 use crate::orchestrator_host_ports::workspace::{WorkspaceInputs, workspace_ports};
 use crate::owned_tables::{OwnedTables, now_millis};
+use crate::preview_agent_activity;
 use crate::provider::model_manifest::{BUNDLED_MODEL_MANIFEST, provider_compatibility};
+use crate::provider_installation_gate::NodeInstallationGate;
 use crate::resource_monitor::host_resources::{self, HostResourcesInput};
 use crate::source_control::source_control_services::SourceControlServices;
 use crate::source_control::thread_pull_requests;
 use crate::vcs_branch::VcsState;
-use crate::{preview_agent_activity, provider_installation_gate};
 
 /// How long `begin` waits for the services that ortresd makes once Node listens.
 const SERVICES_TIMEOUT: Duration = Duration::from_secs(60);
@@ -210,9 +211,9 @@ async fn start(granted: Granted) -> Result<(), String> {
         get_provider_instance: instances.get_instance_snapshot(),
         provider_registry: Arc::new(instances.clone()),
         make_provider_auth: Box::new(move |_| auth),
-        installation_gate: Arc::new(InstallationGate(Arc::new(
-            provider_installation_gate::layer(),
-        ))),
+        installation_gate: Arc::new(InstallationGate(Arc::new(NodeInstallationGate(
+            Arc::clone(&node),
+        )))),
         usage_limit_reset_at: usage_limit_reset_at(Arc::clone(&node)),
         inference_servers: Arc::new(ModelServers),
         routes_alike,

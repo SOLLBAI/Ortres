@@ -50,7 +50,7 @@ use crate::provider::claude_usage_limits::make_claude_scoped_limit_names;
 use crate::provider::drivers::claude_driver::{
     ClaudeAdapterV2Options, ClaudeDriverSettings, always_routed,
 };
-use crate::provider_installation_gate::ProviderInstallationGate;
+use crate::provider_installation_gate::ExecutionGate;
 use crate::text_generation::claude_text_generation::RouteClaudeModelCatalog;
 
 pub const THREAD: &str = "thread-claude-wake";
@@ -281,7 +281,7 @@ pub struct Options {
     pub answer: Answer,
     pub resolve: Resolve,
     pub read_program: Arc<dyn Fn() -> Option<String> + Send + Sync>,
-    pub installation_gate: Option<Arc<ProviderInstallationGate>>,
+    pub installation_gate: Option<Arc<dyn ExecutionGate>>,
     pub idle_compaction: Option<&'static str>,
     pub mcp_sessions: McpProviderSessions,
     /// How long a closed process takes to end.

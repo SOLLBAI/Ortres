@@ -25,6 +25,7 @@ use ortres_orchestration::session_admission::HostMemory;
 use ortres_orchestration::sql_client::SqlClient;
 use ortres_orchestration::thread_management_service::ThreadWorktreeRestore as RestoreBeforeSend;
 use ortres_protocol::message::error_defect;
+use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
 use ortres_provider::provider_adapter_input::ProviderAdapterV2AppContextEntry;
 use serde_json::{Value, json};
 
@@ -37,7 +38,7 @@ use crate::project::project_setup_script_runner::{
     ObserveCompletion, ProjectSetupScriptProject, ProjectSetupScriptRunner,
     ProjectSetupScriptRunnerInput, ProjectSetupScriptRunnerResult, ProjectSetupScriptTrigger,
 };
-use crate::provider_installation_gate::ProviderInstallationGate;
+use crate::provider_installation_gate::ExecutionGate;
 use crate::resource_monitor::host_resources::HostResources;
 use crate::vcs_branch::VcsState;
 use crate::vcs_status::owner;
@@ -101,7 +102,7 @@ impl ProviderTurnStartProjects for Projects {
     }
 }
 
-pub struct InstallationGate(pub Arc<ProviderInstallationGate>);
+pub struct InstallationGate(pub Arc<dyn ExecutionGate>);
 
 impl ProviderSessionInstallationGate for InstallationGate {
     fn execute(
@@ -110,7 +111,19 @@ impl ProviderSessionInstallationGate for InstallationGate {
         effect: BoxFuture<'static, OpenedSession>,
     ) -> BoxFuture<'static, OpenedSession> {
         let (gate, instance_id) = (Arc::clone(&self.0), instance_id.to_owned());
-        Box::pin(async move { gate.execute(&instance_id, effect).await })
+        Box::pin(async move {
+            let _pass = gate.enter(&instance_id).await.map_err(|detail| {
+                ProviderAdapterV2Error::Protocol {
+                    driver: instance_id.clone(),
+                    // The error ends its text with a full stop of its own.
+                    detail: detail.trim_end_matches('.').to_owned(),
+                    reason: None,
+                    payload: None,
+                    cause: None,
+                }
+            })?;
+            effect.await
+        })
     }
 }
 

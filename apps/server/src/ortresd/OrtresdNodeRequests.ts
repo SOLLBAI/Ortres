@@ -86,6 +86,8 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "orchestrationPromptCommand",
   // A probe may first install the agent.
   "orchestrationProviderRefresh",
+  // It waits for a running update.
+  "providerExecutionHold",
   // It waits up to two minutes for the first probe.
   "orchestrationClaudeModels",
   // It may first install the agent.
@@ -117,6 +119,10 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "acpManagementUrlAuth",
   "providerInstallHoldRenew",
   "providerInstallHoldRelease",
+  // It waits for an update, and what the update waits for must still be answered.
+  "providerExecutionHold",
+  "providerExecutionHoldRenew",
+  "providerExecutionHoldRelease",
   // They wait for nothing, and a user is waiting for them to stop a server.
   "previewServerState",
   "previewCommandStop",

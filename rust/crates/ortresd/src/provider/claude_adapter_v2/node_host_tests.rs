@@ -230,6 +230,18 @@ async fn refuses_a_session_and_a_turn_without_an_answer() {
     assert!(refused.to_cause().to_string().contains(UNANSWERED));
 }
 
+#[tokio::test(start_paused = true)]
+async fn starts_no_cli_when_node_does_not_say_whether_it_is_updated() {
+    let harness = Harness::with(Options {
+        installation_gate: Some(Arc::new(NodeInstallationGate(away()))),
+        ..Options::default()
+    })
+    .await;
+    let refused = harness.start(harness.turn("gate", 1, "hello")).await;
+    assert!(refused.is_err());
+    assert_eq!(harness.processes(), 0);
+}
+
 #[tokio::test]
 async fn launch_settings_that_pick_the_model_keep_the_catalog_and_stay_here() {
     let node = Node::serving();

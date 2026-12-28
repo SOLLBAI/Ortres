@@ -51,7 +51,7 @@ use crate::provider::drivers::claude_driver::{
     ClaudeAdapterV2Options, OnClaudeUsageLimits, ReadClaudeModelCatalog, TryRouteClaudeModelCatalog,
 };
 use crate::provider::drivers::claude_executable::is_existing_file;
-use crate::provider_installation_gate::ProviderInstallationGate;
+use crate::provider_installation_gate::NodeInstallationGate;
 
 const ORCHESTRATION_CLAUDE: &str = "orchestrationClaude";
 const ORCHESTRATION_CLAUDE_MODELS: &str = "orchestrationClaudeModels";
@@ -71,7 +71,6 @@ pub struct NodeClaudeHost {
     pub mcp_sessions: McpProviderSessions,
     /// The queue that the continuation worker takes from.
     pub continuation_requests: ProviderContinuationRequests,
-    pub installation_gate: Arc<ProviderInstallationGate>,
     pub base_dir: String,
     pub attachments_dir: String,
     /// `ProviderEventLoggers.native`, when Node logs native events.
@@ -110,7 +109,7 @@ fn driver_env(host: NodeClaudeHost) -> ClaudeAdapterV2DriverEnv {
         query_runner: Arc::new(query_runner),
         continuation_requests: host.continuation_requests,
         mcp_sessions: host.mcp_sessions,
-        installation_gate: Some(host.installation_gate),
+        installation_gate: Some(Arc::new(NodeInstallationGate(Arc::clone(&host.node)))),
         resolve_settings: resolve_claude_settings(history, host_environment.clone()),
         host_environment,
         home_directory: process.home_directory,

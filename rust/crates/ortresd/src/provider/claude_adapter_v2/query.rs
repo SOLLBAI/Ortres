@@ -623,16 +623,18 @@ impl SessionInner {
         input: ClaudeAgentSdkQueryOpenInput,
     ) -> Result<(Option<String>, ClaudeAgentSdkQuerySession), ClaudeAgentSdkQueryRunnerError> {
         let adapter = &self.state.input;
-        let open = async {
-            let program = (adapter.read_program)();
-            let opened = Arc::clone(&adapter.query_runner).open(input).await;
-            self.with_runtime(|runtime| runtime.note_startup_phase(None));
-            Ok((program, opened?))
+        let _pass = match &adapter.installation_gate {
+            Some(gate) => {
+                let entered = gate.enter(&adapter.instance_id).await;
+                let refused = |detail| ClaudeAgentSdkQueryRunnerError::message("query", detail);
+                Some(entered.map_err(refused)?)
+            }
+            None => None,
         };
-        match &adapter.installation_gate {
-            Some(gate) => gate.execute(&adapter.instance_id, open).await,
-            None => open.await,
-        }
+        let program = (adapter.read_program)();
+        let opened = Arc::clone(&adapter.query_runner).open(input).await;
+        self.with_runtime(|runtime| runtime.note_startup_phase(None));
+        Ok((program, opened?))
     }
 
     /// Ends the live process and settles what it leaves. One that does not confirm its end in
