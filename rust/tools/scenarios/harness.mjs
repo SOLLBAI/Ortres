@@ -380,7 +380,10 @@ export function createRpcClient(wsUrl) {
 export async function startBackend(options) {
   const { backend, repoRoot, ortresdPath } = options;
   const timeoutMs = options.startupTimeoutMs ?? 60_000;
-  const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), `ortres-scenarios-${backend}-`));
+  // Git answers with the long name of a Windows folder, which is the one to mask.
+  const tmp = NodeFS.realpathSync.native(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), `ortres-scenarios-${backend}-`)),
+  );
   const home = NodePath.join(tmp, "home");
   writeReplaySettings(home, repoRoot);
   const port = await reservePort();
