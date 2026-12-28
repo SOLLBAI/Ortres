@@ -153,6 +153,31 @@ export function nextFreeMemberName(label: string, taken: Iterable<string>): stri
   return `${base} ${number}`;
 }
 
+/** Short names that are easy to tell apart and to type after "@". */
+const SUGGESTED_MEMBER_NAMES = [
+  "Alex",
+  "Sam",
+  "Robin",
+  "Kim",
+  "Jordan",
+  "Casey",
+  "Morgan",
+  "Riley",
+  "Taylor",
+  "Jamie",
+  "Avery",
+  "Quinn",
+];
+
+/** A first name nobody holds; once they run out, the harness label with a number. */
+export function suggestMemberName(label: string, taken: Iterable<string>): string {
+  const used = [...taken];
+  return (
+    SUGGESTED_MEMBER_NAMES.find((name) => !memberNameTaken(name, used)) ??
+    nextFreeMemberName(label, used)
+  );
+}
+
 /** `name` when it is free, otherwise `name 2`, `name 3`, ... so a typed name never clashes. */
 export function uniqueMemberName(name: string, taken: Iterable<string>): string {
   const trimmed = name.trim();

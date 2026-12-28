@@ -103,6 +103,7 @@ import {
 } from "./otherProjectRows";
 import { buildMembersForTeam } from "./teamDraft";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
+import { useWaitingThreadIds } from "./waitingThreads";
 import {
   type AgentStatus,
   type AgentsWorkspaceState,
@@ -605,6 +606,13 @@ function AgentsWorkspaceLayout({
     : agent === null || agent === undefined
       ? "idle"
       : shownAgentStatus(agent, state.groupRequests);
+  const waitingThreadIds = useWaitingThreadIds();
+  const waitingMembers = members.flatMap((member) =>
+    member.threadId !== undefined && waitingThreadIds.has(member.threadId)
+      ? [{ agentId: member.id, threadId: member.threadId, name: member.name }]
+      : [],
+  );
+  const waitingAgentIds = new Set(waitingMembers.map((member) => member.agentId));
   const teamFailed = isGroup
     ? members.filter((member) => shownAgentStatus(member, state.groupRequests) === "failed").length
     : 0;
@@ -1213,11 +1221,16 @@ function AgentsWorkspaceLayout({
                 <StatusPill
                   status={status}
                   failedCount={teamFailed}
-                  ariaLabel={gt("Show failed members")}
+                  waitingForYou={isGroup ? waitingMembers.length > 0 : agentWaiting}
+                  ariaLabel={
+                    waitingMembers.length > 0
+                      ? gt("Show who is waiting for you")
+                      : gt("Show failed members")
+                  }
                   onClick={
-                    isGroup && teamFailed > 0
+                    isGroup && (teamFailed > 0 || waitingMembers.length > 0)
                       ? () => {
-                          setFailedMembersOnly(true);
+                          setFailedMembersOnly(waitingMembers.length === 0);
                           setOverviewOpen(true);
                           setPanelView("team");
                         }
@@ -1469,10 +1482,19 @@ function AgentsWorkspaceLayout({
                           }
                         : undefined
                     }
-                    waitingAgent={
-                      agent !== null && agent.threadId !== undefined && agentWaiting && !readOnly
-                        ? { threadId: agent.threadId, name: agent.name }
-                        : undefined
+                    waitingAgents={
+                      readOnly
+                        ? undefined
+                        : isGroup && activeGroup !== null
+                          ? // Running members already ask from the chat's working list.
+                            waitingMembers.filter((member) =>
+                              workingMembers(workspace.state, activeGroup).every(
+                                (working) => working.agent.threadId !== member.threadId,
+                              ),
+                            )
+                          : agent !== null && agent.threadId !== undefined && agentWaiting
+                            ? [{ threadId: agent.threadId, name: agent.name }]
+                            : undefined
                     }
                     working={
                       isGroup && activeGroup !== null && !readOnly
@@ -1618,6 +1640,7 @@ function AgentsWorkspaceLayout({
                 members={overviewMembers}
                 leader={leader}
                 teams={state.groups}
+                waitingAgentIds={waitingAgentIds}
                 tasks={conversationTasks}
                 events={conversationEvents}
                 environmentId={project.environmentId}

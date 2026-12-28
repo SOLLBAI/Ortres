@@ -5592,5 +5592,7 @@
   "ad208e3e32c85029": "Hide all",
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "a340a02fdce7dbbb": "The app connects straight to the address you enter. Local network and Tailscale addresses don't use T3 Tools' servers.",
+  "988aa861f1b7241d": "More info"
 }

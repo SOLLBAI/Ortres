@@ -14,6 +14,7 @@ import { InstallT3Commands } from "./InstallT3Commands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
 import { useT3ConnectAuthPrompt } from "./clerk/useT3ConnectAuthPrompt";
 import { CloudEnvironmentConnectRows } from "./cloud/CloudEnvironmentConnectList";
+import { ConnectOperatorNote } from "./cloud/RemoteOperatorNote";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
@@ -91,9 +92,12 @@ function T3ConnectSteps() {
             <T>Signed in</T>
           </p>
         ) : (
-          <Button size="sm" disabled={!isLoaded} onClick={openAuthPrompt}>
-            <T>Sign in</T>
-          </Button>
+          <>
+            <Button size="sm" disabled={!isLoaded} onClick={openAuthPrompt}>
+              <T>Sign in</T>
+            </Button>
+            <ConnectOperatorNote className="mt-2" />
+          </>
         )}
       </SetupStep>
       <SetupStep number={2}>

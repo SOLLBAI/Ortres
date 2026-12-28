@@ -510,12 +510,12 @@ export interface AgentsWorkspaceState {
 export const AGENT_STATUS_LABELS: Record<AgentStatus, string> = {
   idle: msg("Idle"),
   planning: msg("Planning"),
-  running: msg("Running"),
+  running: msg("Working"),
   waiting: msg("Waiting"),
-  blocked: msg("Blocked"),
-  attention: msg("Needs attention"),
-  completed: msg("Completed"),
-  failed: msg("Failed"),
+  blocked: msg("Stuck"),
+  attention: msg("Stuck"),
+  completed: msg("Done"),
+  failed: msg("Stuck"),
   paused: msg("Paused"),
 };
 

@@ -317,6 +317,7 @@ mod preview {
 mod provider_install;
 #[path = "provider/provider_installation_gate.rs"]
 mod provider_installation_gate;
+mod provider_reset_credit;
 mod provider_sign_in;
 mod provider {
     mod acp {
@@ -1002,6 +1003,7 @@ async fn serve(
         let base_dir = state_dir.parent().unwrap_or(state_dir);
         provider_install::serve(Arc::clone(vcs.node()), base_dir.to_owned());
     }
+    provider_reset_credit::serve(Arc::clone(vcs.node()));
     let secrets = secrets::secret_host::SECRETS.get_or_init(|| {
         Arc::new(secrets::secret_host::SecretHost::production(
             Arc::clone(vcs.node()),

@@ -467,24 +467,16 @@ export function CreateWorkspaceFrame({
                 editingAgent !== null ? (
                   <T>Update this specialist's settings.</T>
                 ) : kind === "team" ? (
-                  <T>You lead the team; one AI manager coordinates the members.</T>
+                  <T>You and your AI members.</T>
                 ) : (
                   <T>One specialist, set up step by step.</T>
                 )
               }
             />
             {kind === "team" ? (
-              <ul className="mt-4 space-y-2 px-1 text-3xs leading-relaxed text-muted-foreground">
-                <li>
-                  <T>Pick agents you already have, or add a harness with just a name.</T>
-                </li>
-                <li>
-                  <T>One AI member is your manager: it receives team messages and delegates.</T>
-                </li>
-                <li>
-                  <T>Roles, skills and MCP servers can be set later.</T>
-                </li>
-              </ul>
+              <p className="mt-4 px-1 text-3xs leading-relaxed text-muted-foreground">
+                <T>Start from a template or pick your own members. You can change them later.</T>
+              </p>
             ) : (
               <ol className="mt-4 space-y-0.5">
                 {STEPS.map((entry, index) => {

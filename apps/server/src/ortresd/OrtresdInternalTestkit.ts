@@ -130,6 +130,7 @@ export const tableDeferrals = {
   "internal.usageLimits.refresh": () => Effect.die(deferral),
   "internal.usageLimits.changes": () => Stream.die(deferral),
   "internal.usageLimits.consume": () => Effect.die(deferral),
+  "internal.providerResetCredit.redeem": () => Effect.die(deferral),
   "internal.inference.settings": () => Effect.die(deferral),
   "internal.inference.current": () => Effect.die(deferral),
   "internal.inference.refresh": () => Effect.die(deferral),
