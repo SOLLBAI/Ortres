@@ -111,9 +111,10 @@ jobs:
             cargo test --locked --workspace --exclude ortres-types $FEATURES --no-fail-fast
           fi
 
-      # The tests of ortresd leave this binary behind; a check of other crates has none yet.
+      # The tests of ortresd leave this binary behind. Without their development dependencies Cargo
+      # would build most of it again, for five minutes on Windows.
       - name: Build ortresd
-        if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios }}
+        if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios && env.FEATURES == '' }}
         working-directory: rust
         run: cargo build --locked -p ortresd --features ortresd/fake-openai
 
