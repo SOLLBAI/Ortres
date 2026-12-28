@@ -1,5 +1,6 @@
 //! A host for the runtime. What no case reaches panics.
 
+use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,16 +16,18 @@ use ortres_provider::server_mcp_provider_sessions;
 use ortres_provider::server_mcp_session::McpProviderSessionConfig;
 use ortres_shared::agent_scope::AgentScope;
 use ortres_shared::server_settings::{ModelSelection, ServerSettings};
-use ortres_store::thread_records::records::get_thread_records;
-use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::{Value, json};
 
 use super::super::*;
-use crate::checkpoint_capture_service::{CaptureExecuteInput, CheckpointCaptureExecutionError};
+use crate::checkpoint_capture_service::{
+    self, CaptureCheckpoints, CaptureExecuteInput, CaptureInput, CaptureRepositoryInput,
+    CaptureServices, CapturedRepository, CheckpointCaptureExecutionError,
+    CheckpointCaptureServiceV2, MaterializeBaselineInput,
+};
 use crate::checkpoint_rollback_service::RollbackTaskFolder;
 use crate::checkpoint_rollback_service::service::{RecreateCheckout, Rollback};
-use crate::event_sink::write_effect::{WriteCause, WriteWithEffectsInput};
-use crate::orchestrator::helpers::{find, spread, text};
+use crate::event_sink::write_effect::WriteCause;
+use crate::orchestrator::helpers::{spread, text};
 use crate::orchestrator::world::services::{
     WorldOutputSchemas, WorldProjects, canonicalize_git_cafe_pull_request_url,
 };
@@ -50,13 +53,11 @@ type Called<'a, T> = BoxFuture<'a, Result<T, RunExecutionCause>>;
 pub(super) struct Host {
     pub(super) workspace_root: String,
     pub(super) attachments_dir: String,
-    sql: SqlClient,
-    event_sink: Arc<SqlEventSink>,
-    now: Clock,
+    capture: CheckpointCaptureServiceV2,
     pub(super) baselines: Mutex<Vec<String>>,
     pub(super) captures: Mutex<Vec<CaptureExecuteInput>>,
     /// The folders are no Git repositories, so their checkpoints hold no files.
-    pub(super) without_git: AtomicBool,
+    pub(super) without_git: Arc<AtomicBool>,
     /// `continueThreadsAfterServerUpdate`.
     pub(super) continues_threads: AtomicBool,
     /// The threads whose scheduled tasks were deleted.
@@ -65,95 +66,107 @@ pub(super) struct Host {
     pub(super) devices: Mutex<Vec<(String, DeviceSession)>>,
 }
 
+/// The checkpoints that Git would take, without files.
+struct Snapshots(Arc<AtomicBool>);
+
+impl Snapshots {
+    fn checkpoint(&self, scope: &Value, ordinal: i64, fields: Value) -> Value {
+        let id = format!("checkpoint:{}:{ordinal}", text(scope, "id").unwrap());
+        let without_git = self.0.load(Ordering::SeqCst);
+        let checkpoint = json!({
+            "id": id,
+            "threadId": scope["threadId"],
+            "scopeId": scope["id"],
+            "parentCheckpointId": null,
+            "ordinalWithinScope": ordinal,
+            "ref": format!("refs/{id}"),
+            "status": if without_git { "missing" } else { "ready" },
+            "files": [],
+        });
+        spread(&checkpoint, fields)
+    }
+}
+
+impl CaptureCheckpoints for Snapshots {
+    fn repository_scopes(
+        &self,
+        _root_scope: Value,
+        _project_id: String,
+        _worktree_path: Option<String>,
+    ) -> BoxFuture<'_, Vec<Value>> {
+        Box::pin(async { Vec::new() })
+    }
+
+    fn nested_scope_paths(
+        &self,
+        _scopes: Vec<Value>,
+    ) -> BoxFuture<'_, HashMap<String, Vec<String>>> {
+        panic!("the threads have no repositories")
+    }
+
+    fn captures_so_far(&self, _cwd: &str) -> u64 {
+        0
+    }
+
+    fn materialize_baseline_checkpoint(
+        &self,
+        input: MaterializeBaselineInput,
+    ) -> BoxFuture<'_, Value> {
+        let fields = json!({
+            "runId": null,
+            "nodeId": input.node_id,
+            "appRunOrdinal": null,
+            "capturedAt": input.captured_at,
+        });
+        let checkpoint = self.checkpoint(&input.scope, input.ordinal_within_scope, fields);
+        Box::pin(async { checkpoint })
+    }
+
+    fn capture(&self, input: CaptureInput) -> BoxFuture<'_, Value> {
+        let fields = json!({
+            "runId": input.run_id,
+            "nodeId": input.node_id,
+            "appRunOrdinal": input.app_run_ordinal,
+            "capturedAt": input.captured_at,
+        });
+        let checkpoint = self.checkpoint(&input.scope, input.ordinal_within_scope, fields);
+        Box::pin(async { checkpoint })
+    }
+
+    fn capture_repository(
+        &self,
+        _input: CaptureRepositoryInput,
+    ) -> BoxFuture<'_, Option<CapturedRepository>> {
+        panic!("the threads have no repositories")
+    }
+}
+
 impl Host {
     pub(super) fn new(
         workspace_root: String,
         attachments_dir: String,
         stores: &RuntimeStores,
     ) -> Self {
+        let without_git = Arc::new(AtomicBool::default());
+        let events: Arc<SqlEventSink> = Arc::clone(&stores.event_sink);
+        let capture = checkpoint_capture_service::layer(CaptureServices {
+            sql: stores.sql.clone(),
+            events,
+            checkpoints: Arc::new(Snapshots(Arc::clone(&without_git))),
+            thread_commands: Arc::clone(&stores.thread_commands),
+            now: clock_now(&stores.clock),
+        });
         Self {
             workspace_root,
             attachments_dir,
-            sql: stores.sql.clone(),
-            event_sink: Arc::clone(&stores.event_sink),
-            now: clock_now(&stores.clock),
+            capture,
             baselines: Mutex::default(),
             captures: Mutex::default(),
-            without_git: AtomicBool::default(),
+            without_git,
             continues_threads: AtomicBool::default(),
             unscheduled: Mutex::default(),
             devices: Mutex::default(),
         }
-    }
-
-    /// What `CheckpointCaptureService` commits for a run that is over: its checkpoint, the one
-    /// before the thread's first run, and the run with its checkpoint, which lets the queue go on.
-    async fn commit_capture(&self, input: &CaptureExecuteInput) {
-        use ProjectionRecordField as Field;
-        let read = self.sql.read(|connection| {
-            get_thread_records(
-                connection,
-                &input.thread_id,
-                &[Field::Runs, Field::Checkpoints],
-                &ProjectionRecordFilter::default(),
-            )
-        });
-        let records = read.await.unwrap();
-        let run = find(&records.runs, Some(&input.run_id)).unwrap();
-        let is_over = matches!(
-            text(run, "status"),
-            Some("completed" | "interrupted" | "cancelled")
-        );
-        if !is_over || !run["checkpointId"].is_null() {
-            return;
-        }
-        let now = format_iso_millis((self.now)());
-        let without_git = self.without_git.load(Ordering::SeqCst);
-        let checkpoint = |id: String, ordinal: &Value| {
-            json!({
-                "id": id,
-                "threadId": input.thread_id,
-                "scopeId": input.scope_id,
-                "runId": null,
-                "nodeId": run["rootNodeId"],
-                "parentCheckpointId": null,
-                "ordinalWithinScope": ordinal,
-                "appRunOrdinal": null,
-                "ref": format!("refs/{id}"),
-                "status": if without_git { "missing" } else { "ready" },
-                "files": [],
-                "capturedAt": now,
-            })
-        };
-        let event = |event_type: &str, payload: Value| {
-            json!({
-                "id": format!("event:{event_type}:{}", text(&payload, "id").unwrap()),
-                "type": event_type,
-                "threadId": input.thread_id,
-                "runId": run["id"],
-                "nodeId": run["rootNodeId"],
-                "providerInstanceId": run["providerInstanceId"],
-                "occurredAt": now,
-                "payload": payload,
-            })
-        };
-        let mut events = Vec::new();
-        let is_baseline = |checkpoint: &Value| checkpoint["ordinalWithinScope"] == 0;
-        if !records.checkpoints.iter().any(is_baseline) {
-            let baseline = checkpoint(format!("baseline:{}", input.thread_id), &json!(0));
-            events.push(event("checkpoint.captured", baseline));
-        }
-        let checkpoint_id = format!("checkpoint:{}", input.run_id);
-        let of_run = json!({ "runId": run["id"], "appRunOrdinal": run["ordinal"] });
-        let captured = checkpoint(checkpoint_id.clone(), &run["ordinal"]);
-        events.push(event("checkpoint.captured", spread(&captured, of_run)));
-        let captured = spread(run, json!({ "checkpointId": checkpoint_id }));
-        events.push(event("run.updated", captured));
-        let input = WriteWithEffectsInput {
-            events,
-            ..WriteWithEffectsInput::default()
-        };
-        self.event_sink.write(input).await.unwrap();
     }
 
     pub(super) fn ports(self: &Arc<Self>, sql: &SqlClient, provider: &Arc<Seen>) -> HostPorts {
@@ -371,10 +384,7 @@ impl CheckpointCaptureServiceV2Shape for Host {
     ) -> Pin<Box<dyn Future<Output = Result<(), CheckpointCaptureExecutionError>> + Send + 'a>>
     {
         Self::lock(&self.captures).push(input.clone());
-        Box::pin(async {
-            self.commit_capture(input).await;
-            Ok(())
-        })
+        self.capture.execute(input)
     }
 }
 
