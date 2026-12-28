@@ -156,7 +156,10 @@ impl ProviderTurnStartInferenceServers for Host {
 
 impl RunExecutionServerSettings for Host {
     fn get_settings(&self) -> BoxFuture<'_, Result<ServerSettings, BoxError>> {
-        Box::pin(async { Ok(ServerSettings::default()) })
+        let settings = json!({
+            "providerInstances": { "codex": { "driver": "codex", "enabled": true } },
+        });
+        Box::pin(async move { Ok(settings.as_object().unwrap().clone()) })
     }
 }
 
