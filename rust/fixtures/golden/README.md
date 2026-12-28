@@ -107,6 +107,21 @@ folder with `<root>`, the server's base folder with `<base>` and the hash that e
 folder name with `<hash>`. `git_prepare_pull_request_golden_tests.rs` runs the same script and
 replays the cases.
 
+## `server.getDatabaseStorage` and `server.reclaimDatabaseSpace`
+
+The status stream never ends, so each recording stops at its first status. `*.byHand` ran a server
+started by hand. The others ran one started as the desktop app does (`--bootstrap-fd`), which can
+restart itself; for `status.noAutomaticShrinking` and `reclaim.accepted` its stopped database was
+first rewritten with `PRAGMA auto_vacuum = 0; VACUUM`.
+
+## `server.prepareTriage`
+
+Recorded in this order on one server, with a Git configuration whose `url.<folder>.insteadOf` turns
+the source repository into a local one with a single commit, so nothing is cloned from the network.
+The release tag was added before the last case. `context` is the `context.md` the case wrote, and
+`playbook` its `triage-playbook.md` up to the text of `.github/triage/PLAYBOOK.md`. Paths use
+`/`, and the time, process id, OS and Node version are masked.
+
 ## `agentProfiles.subscribe`
 
 One sequence over an empty throwaway home: `files` go into its `userdata/agent-profiles` before the

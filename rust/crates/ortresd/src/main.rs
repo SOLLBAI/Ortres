@@ -42,6 +42,7 @@ mod peer {
     pub mod peer_thread_relay;
     pub mod rpc;
 }
+mod server_prepare_triage;
 mod server_probe;
 mod server_runtime_startup;
 mod server_runtime_state;
@@ -144,6 +145,7 @@ mod codex_chat_gpt_session_lock;
 mod codex_mcp_elicitation;
 mod codex_model_options;
 mod compile_cache;
+mod database_storage_host;
 mod db;
 mod desktop_update {
     pub mod desktop_app_update;

@@ -1,4 +1,4 @@
-#![allow(dead_code, clippy::result_large_err, clippy::type_complexity)]
+#![allow(clippy::result_large_err, clippy::type_complexity)]
 
 //! Port of `apps/server/src/triage/TriageService.ts` (217 lines).
 //!
@@ -71,6 +71,8 @@ pub struct TriageServiceHost {
     pub execute_git: GitExecuteFn,
     pub server_version: String,
     pub node_version: String,
+    /// The server process that runs the agents.
+    pub pid: u32,
 }
 
 /// The `{ ref, commit }` returned by `pickSourceRef`.
@@ -245,7 +247,8 @@ async fn clone_source(state: &TriageServiceState, commit: &str) -> Result<(), St
         }
     }
     .await;
-    let _ = std::fs::remove_dir_all(&staging);
+    // Gone after a successful rename; otherwise a failed or losing clone, which can be large.
+    let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(staging)).await;
     result
 }
 
@@ -383,7 +386,7 @@ impl TriageService {
             },
         };
         let client = describe_client(&input.client);
-        let pid = std::process::id();
+        let pid = self.state.host.pid;
         let server_version = &self.state.host.server_version;
         let server =
             format!("running (pid {pid}, version {server_version}); this session runs inside it");
@@ -410,8 +413,8 @@ impl TriageService {
 /// `make`.
 pub async fn make(config: ServerConfig, host: TriageServiceHost) -> TriageService {
     let source_dir = triage_source_cache_dir(&config.base_dir);
+    // Node removes the clones an earlier process left half done here, when it starts.
     let staging_dir = format!("{source_dir}-staging");
-    let _ = std::fs::remove_dir_all(&staging_dir);
     TriageService {
         state: Arc::new(TriageServiceState {
             config,
@@ -539,6 +542,7 @@ mod tests {
             execute_git,
             server_version: SERVER_VERSION.to_owned(),
             node_version: "v26.8.2".to_owned(),
+            pid: 4242,
         };
         (make(config.clone(), host).await, commands)
     }

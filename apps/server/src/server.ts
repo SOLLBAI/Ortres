@@ -166,6 +166,7 @@ import * as OrtresdAcpRegistry from "./ortresd/OrtresdAcpRegistry.ts";
 import * as OrtresdAcpSessions from "./ortresd/OrtresdAcpSessions.ts";
 import * as OrtresdBackgroundPolicy from "./ortresd/OrtresdBackgroundPolicy.ts";
 import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
+import * as OrtresdDatabaseStorage from "./ortresd/OrtresdDatabaseStorage.ts";
 import * as OrtresdDevices from "./ortresd/OrtresdDevices.ts";
 import * as OrtresdDispatch from "./ortresd/OrtresdDispatch.ts";
 import * as OrtresdInstallation from "./ortresd/OrtresdInstallation.ts";
@@ -182,6 +183,7 @@ import * as OrtresdTables from "./ortresd/OrtresdTables.ts";
 import * as OrtresdStorageCleanup from "./ortresd/OrtresdStorageCleanup.ts";
 import * as OrtresdPreviews from "./ortresd/OrtresdPreviews.ts";
 import * as OrtresdTerminals from "./ortresd/OrtresdTerminals.ts";
+import * as OrtresdTriage from "./ortresd/OrtresdTriage.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
@@ -855,7 +857,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
   StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
-  DatabaseStorage.layer.pipe(
+  OrtresdDatabaseStorage.layerDatabaseStorage.pipe(
     Layer.provide(ProjectionMaintenance.layer),
     Layer.provide(layerServerRestart),
   ),
@@ -1054,7 +1056,12 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.
   Layer.provideMerge(ThreadViewers.layer),
   Layer.provideMerge(layerResourceDiagnostics),
-  Layer.provideMerge(TriageService.layer.pipe(Layer.provide(GitVcsDriver.layer))),
+  // Tells ortresd what a triage session's context file says about this server.
+  Layer.provideMerge(
+    OrtresdTriage.layerRegister.pipe(
+      Layer.provideMerge(TriageService.layer.pipe(Layer.provide(GitVcsDriver.layer))),
+    ),
+  ),
   // Layers memoize by reference, so this is the same policy the settings layer reads.
   Layer.provideMerge(ExternalLauncher.layer),
   Layer.provideMerge(RemoteOpenTargets.layer),

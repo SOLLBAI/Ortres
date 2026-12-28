@@ -1,0 +1,3 @@
+{"name":"reclaim.byHand","method":"server.reclaimDatabaseSpace","payload":{},"exit":{"err":{"_id":"Cause","reasons":[{"_tag":"Fail","error":{"_tag":"DatabaseReclaimError","reason":"Stop Ortres on this machine, then run: t3 doctor \"--base-dir\" \"<base>\""}}]}}}
+{"name":"reclaim.shrinksOnItsOwn","method":"server.reclaimDatabaseSpace","payload":{},"exit":{"err":{"_id":"Cause","reasons":[{"_tag":"Fail","error":{"_tag":"DatabaseReclaimError","reason":"This database already shrinks on its own. Nothing to reclaim."}}]}}}
+{"name":"reclaim.accepted","method":"server.reclaimDatabaseSpace","payload":{},"exit":{}}
