@@ -17,6 +17,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use futures::future::BoxFuture;
 use ortres_orchestration::checkpoint_rollback_service::RollbackTaskFolder;
@@ -93,6 +94,9 @@ struct HalfMade {
     kept: AtomicBool,
 }
 
+const RELEASE_LIMIT: Duration = Duration::from_secs(3);
+const RELEASE_POLL: Duration = Duration::from_millis(50);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Before {
     Absent,
@@ -152,13 +156,30 @@ impl HalfMade {
         }
         Ok(())
     }
+
+    /// Windows can still hold a file for a moment after the process that had it open was ended.
+    fn take_away_when_released(&self) -> std::io::Result<()> {
+        let deadline = Instant::now() + RELEASE_LIMIT;
+        loop {
+            match self.take_away() {
+                Err(error)
+                    if cfg!(windows)
+                        && error.kind() != ErrorKind::NotFound
+                        && Instant::now() < deadline =>
+                {
+                    std::thread::sleep(RELEASE_POLL);
+                }
+                taken => return taken,
+            }
+        }
+    }
 }
 
 impl Drop for HalfMade {
     fn drop(&mut self) {
         if !*self.kept.get_mut()
             && !self.is_at_the_hook()
-            && let Err(error) = self.take_away()
+            && let Err(error) = self.take_away_when_released()
             && error.kind() != ErrorKind::NotFound
         {
             tracing::warn!(path = %self.path.display(), %error, "A half-made worktree is left");
