@@ -661,7 +661,6 @@ mod tests {
         assert!(rows.contains(&(CLOCK, "sleep/nap".into(), json!(1700000000000_i64))));
 
         // Exporting again replaces the same rows instead of duplicating them.
-        let mut next_id = next_id;
         export_run(&connection, run_id, "flow@1", &entries, &mut next_id).unwrap();
         let messages: i64 = connection
             .query_row("SELECT COUNT(*) FROM cluster_messages", [], |row| {
