@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@ortres/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -8,9 +9,12 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -62,6 +66,11 @@ const run = Effect.fn("run")(function* (
           Layer.mergeAll(
             ortresd,
             Layer.mock(WorkflowForge)({}),
+            Layer.mock(PeerMcpClient.PeerMcpClient)({}),
+            Layer.mock(PeerLinks.PeerLinks)({}),
+            Layer.mock(ServerEnvironment.ServerEnvironment)({
+              getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-test")),
+            }),
             Layer.mock(ThreadManagement.ThreadManagementService)({}),
             Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
             Layer.mock(ProjectService.ProjectService)({}),
