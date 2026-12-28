@@ -20,7 +20,7 @@ it.effect("tells ortresd of the changes it follows, once for each id, until it s
     let ends = 0;
     let follows = true;
     const layerServices = Layer.mergeAll(
-      Layer.mock(OrtresdInternal.OrtresdInternal)({
+      Layer.mock(OrtresdInternal.OrtresdThreadCalls)({
         "internal.orchestration.hostEvent": (event: unknown) =>
           Queue.offer(told, event).pipe(Effect.map(() => follows)),
       } as never),

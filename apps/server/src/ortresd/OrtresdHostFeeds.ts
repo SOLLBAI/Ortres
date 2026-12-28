@@ -32,7 +32,7 @@ const encodeSettings = Schema.encodeEffect(ServerSettings);
  * server (host_events.rs).
  */
 export const makeHandlers = Effect.gen(function* () {
-  const ortresd = yield* OrtresdInternal.OrtresdInternal;
+  const ortresd = yield* OrtresdInternal.OrtresdThreadCalls;
   const settings = yield* Settings.ServerSettingsService;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const git = yield* GitManager;

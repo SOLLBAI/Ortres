@@ -469,6 +469,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
               resolveLink: () => undefined,
             }),
             Layer.succeed(OrtresdInternal.OrtresdInternal, fake.client),
+            Layer.mock(OrtresdInternal.OrtresdThreadCalls)({}),
           ),
         ),
       ),

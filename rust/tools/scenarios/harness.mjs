@@ -91,10 +91,8 @@ export function makeGitRepository(root, files = {}) {
   return root;
 }
 
-export function writeReplaySettings(home, repoRoot) {
-  const userdata = NodePath.join(home, "userdata");
-  NodeFS.mkdirSync(userdata, { recursive: true });
-  const settings = {
+function replaySettings(repoRoot) {
+  return {
     // As Node leaves the file at the first start with a project. Until then ortresd leaves the
     // settings to Node.
     projectSettingsFolded: true,
@@ -111,6 +109,11 @@ export function writeReplaySettings(home, repoRoot) {
       },
     },
   };
+}
+
+function writeSettings(home, settings) {
+  const userdata = NodePath.join(home, "userdata");
+  NodeFS.mkdirSync(userdata, { recursive: true });
   NodeFS.writeFileSync(
     NodePath.join(userdata, "settings.json"),
     `${JSON.stringify(settings, null, 2)}\n`,
@@ -292,11 +295,16 @@ export function createRpcClient(wsUrl) {
 export async function startBackend(options) {
   const { backend, repoRoot, ortresdPath } = options;
   const timeoutMs = options.startupTimeoutMs ?? 60_000;
-  const tmp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), `ortres-scenarios-${backend}-`));
+  const tmp =
+    options.tmp ??
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), `ortres-scenarios-${backend}-`));
   const home = NodePath.join(tmp, "home");
-  writeReplaySettings(home, repoRoot);
+  const prepared = options.prepare?.(tmp);
+  writeSettings(home, prepared?.settings ?? replaySettings(repoRoot));
+  // A server that was stopped by force leaves its address behind.
+  NodeFS.rmSync(NodePath.join(home, "userdata", "server-runtime.json"), { force: true });
   const port = await reservePort();
-  const env = sanitizedEnv(offlineEnv(tmp));
+  const env = sanitizedEnv({ ...offlineEnv(tmp), ...prepared?.env });
   const flags = ["--base-dir", home, "--port", String(port), "--host", "127.0.0.1", "--no-browser"];
   let child;
   if (backend === "node") {
@@ -395,11 +403,11 @@ export async function startBackend(options) {
       port,
       client,
       logs: () => logs,
-      async stop() {
+      async stop({ keep = options.keep } = {}) {
         client.close();
         killTree(child);
         await Promise.race([exited, sleep(5000)]);
-        if (!options.keep) {
+        if (!keep) {
           try {
             NodeFS.rmSync(tmp, { recursive: true, force: true });
           } catch {}

@@ -54,7 +54,7 @@ fn answered(request: &HttpRequest) -> (String, String) {
                 "filesViewed",
                 pull(json!({ "pullRequest": { "files": files } })),
             )
-        } else if body.contains("PullRequestWatchFingerprint") {
+        } else if body.contains("query PullRequestWatchFingerprint") {
             let watched = json!({
                 "state": "OPEN",
                 "mergeable": "MERGEABLE",
@@ -65,9 +65,9 @@ fn answered(request: &HttpRequest) -> (String, String) {
                 "mergeQueueRemovals": { "filteredCount": 0 },
                 "commits": { "nodes": [] },
             });
-            // The query goes out in a batch, whose slices have a prefix.
-            let slice = json!({ "_0_repository": { "pullRequest": watched } });
-            ("watched", json!({ "data": slice }).to_string())
+            // The reads of one moment go out as one query, each under a name of its own.
+            let answer = json!({ "data": { "_0_repository": { "pullRequest": watched } } });
+            ("watched", answer.to_string())
         } else if body.contains("query PullRequestSubject") {
             let answer = json!({ "data": {
                 "repository": { "pullRequest": { "id": "PR_7" } },

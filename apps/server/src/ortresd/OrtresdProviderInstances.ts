@@ -92,7 +92,7 @@ const wireInstance = Effect.fnUntraced(function* (instance: ProviderInstance) {
 /** Sends every instance as it is now. ortresd ignores an older revision that arrives late. */
 const makeSend = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
-  const ortresd = yield* OrtresdInternal.OrtresdInternal;
+  const ortresd = yield* OrtresdInternal.OrtresdThreadCalls;
   let revision = 0;
   return Effect.gen(function* () {
     const current = ++revision;
