@@ -34,6 +34,7 @@ mod prepare_run;
 mod provision;
 mod schedule;
 mod setup_script;
+mod wire;
 mod worktree_base;
 
 #[cfg(test)]
@@ -150,7 +151,8 @@ struct PreparationInput {
 }
 
 /// `ThreadLaunchPreparationInput`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ThreadLaunchPreparationInput {
     pub command_id: String,
     pub thread_id: String,
@@ -169,7 +171,8 @@ pub struct ThreadLaunchResult {
 }
 
 /// What `checkWorktreeBase` takes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CheckWorktreeBaseInput {
     pub project_id: String,
     pub workspace_strategy: ThreadLaunchWorkspaceStrategy,

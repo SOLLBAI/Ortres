@@ -4,6 +4,10 @@ import {
   OrchestrationV2ForceStopThreadResult,
   OrchestrationV2StopWorkflowError,
   OrchestrationV2StoredEvent,
+  ProviderInteractionMode,
+  RuntimeMode,
+  TaskFolderError,
+  ThreadId,
 } from "@ortres/contracts";
 import * as ProviderEventLoggers from "@ortres/provider-core/server/ProviderEventLoggers";
 import * as HostProcess from "@ortres/shared/HostProcess";
@@ -15,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -25,13 +30,16 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import { DispatchModeLimit } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderRuntimeRecoveryService from "../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { readLegacySubagentThreadIds } from "../provider/legacySubagentThreadIds.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -60,6 +68,12 @@ type Method =
   | "forceStopThread"
   | "stopWorkflow"
   | "ensureTranscript"
+  | "launch"
+  | "checkWorktreeBase"
+  | "isNonGitProject"
+  | "retryPreparation"
+  | "prepareRun"
+  | "cancelSetup"
   | "sessions.isLive"
   | "sessions.close"
   | "sessions.closeInstance"
@@ -75,6 +89,18 @@ class NoAnswerError extends Schema.TaggedError<NoAnswerError, { readonly brand: 
     return "ortresd did not do what this server asked of the threads it runs.";
   }
 }
+
+/** Beside ortresd's error, when a thread's modes are above the caller's DispatchModeLimit. */
+const decodeModeRefusal = Schema.decodeUnknownOption(
+  Schema.Struct({
+    dispatchModeRefusal: Schema.Struct({
+      threadId: ThreadId,
+      mode: Schema.Literals(["runtime", "interaction"]),
+      runtimeMode: RuntimeMode,
+      interactionMode: ProviderInteractionMode,
+    }),
+  }),
+);
 
 type Ortresd = OrtresdInternal.OrtresdThreadCalls["Service"];
 
@@ -154,17 +180,32 @@ const makeLink = Effect.gen(function* () {
         Effect.onExit((exit) => Deferred.done(begun, exit)),
       ),
     ),
-    call: Effect.fn("OrtresdThreads.call")((method, input) =>
-      Effect.flatMap(started, (ortresd) =>
-        ortresd["internal.orchestration.call"]({ method, input: wireJson(input) }),
-      ).pipe(
+    call: Effect.fn("OrtresdThreads.call")(function* (method, input) {
+      const ortresd = yield* started;
+      const limit = yield* DispatchModeLimit;
+      const payload = {
+        method,
+        input: wireJson(input),
+        ...(limit === undefined
+          ? {}
+          : {
+              limit: { runtimeMode: limit.runtimeMode, interactionMode: limit.interactionMode },
+            }),
+      };
+      return yield* ortresd["internal.orchestration.call"](payload).pipe(
         Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.interrupt
-            : Effect.fail(new NoAnswerError({ answered: Cause.squash(cause) })),
+          Effect.gen(function* () {
+            if (Cause.hasInterruptsOnly(cause)) return yield* Effect.interrupt;
+            const answered = Cause.squash(cause);
+            const refusal = decodeModeRefusal(answered);
+            if (limit?.refused !== undefined && Option.isSome(refusal)) {
+              yield* Ref.set(limit.refused, refusal.value.dispatchModeRefusal);
+            }
+            return yield* new NoAnswerError({ answered });
+          }),
         ),
-      ),
-    ),
+      );
+    }),
     started,
     // Before it began ortresd runs nothing.
     stop: Effect.flatMap(Deferred.isDone(begun), (isBegun) =>
@@ -212,6 +253,17 @@ const Dispatched = Schema.Struct({
   storedEvents: StoredEvents,
   replayed: Schema.Boolean,
 });
+/** A dispatch in ortresd, once readers here know its events. */
+const dispatched =
+  (threads: OrtresdThreads["Service"]) =>
+  <E, R>(called: Effect.Effect<unknown, E, R>) =>
+    called.pipe(
+      answer(Dispatched),
+      Effect.tap(({ sequence }) => threads.publishThrough(sequence)),
+      Effect.map(({ replayed, ...result }) =>
+        replayed ? { ...result, replayed: true as const } : result,
+      ),
+    );
 const ImportSummary = Schema.Struct({
   importedThreadCount: Schema.Int,
   importedMessageCount: Schema.Int,
@@ -297,14 +349,9 @@ export const layerOrchestrator = Layer.effect(
         (cause) => new Orchestrator.OrchestratorProjectionError({ threadId, cause }),
       );
     const dispatch: Orchestrator.OrchestratorV2Shape["dispatch"] = (command) =>
-      threads.call("dispatch", command).pipe(
-        Effect.catch(refused(command.commandId, command.type)),
-        answer(Dispatched),
-        Effect.tap(({ sequence }) => threads.publishThrough(sequence)),
-        Effect.map(({ replayed, ...result }) =>
-          replayed ? { ...result, replayed: true as const } : result,
-        ),
-      );
+      threads
+        .call("dispatch", command)
+        .pipe(Effect.catch(refused(command.commandId, command.type)), dispatched(threads));
     return Orchestrator.OrchestratorV2.of({
       ...local,
       dispatch,
@@ -388,6 +435,172 @@ export const layerThreadManagement = Layer.effect(
           Effect.asVoid,
         ),
       ),
+    });
+  }),
+).pipe(Layer.provide(layerLink));
+
+const Launched = Schema.Struct({
+  threadId: ThreadId,
+  resumed: Schema.Boolean,
+  sequence: Schema.optionalKey(Schema.Int),
+  publishThrough: Schema.Int,
+});
+const LaunchRefusal = Schema.Union([
+  ThreadLaunchService.ThreadLaunchError,
+  ThreadManagementService.ThreadManagementProviderInstanceDisabledError,
+]);
+const WorktreeBaseRefusal = Schema.Union([
+  ThreadLaunchService.ThreadLaunchBaseRefError,
+  ThreadLaunchService.ThreadLaunchBranchExistsError,
+  ThreadLaunchService.ThreadLaunchBranchConflictError,
+  ThreadLaunchService.ThreadLaunchNotRepositoryError,
+  TaskFolderError,
+]);
+const PreparationRefusal = Schema.Union([
+  Orchestrator.OrchestratorV2Error,
+  ThreadManagementService.ThreadManagementProviderInstanceDisabledError,
+]);
+/** ThreadMessageIntake reads from the cause's class whether a refused launch stored its message. */
+const decodeLaunchCause = Schema.decodeUnknownOption(
+  Schema.Struct({
+    cause: Schema.toCodecJson(
+      Schema.Union([
+        Orchestrator.OrchestratorV2Error,
+        ThreadManagementService.ThreadManagementError,
+      ]),
+    ),
+  }),
+);
+
+/**
+ * Every launch, also of this server's scheduled tasks and MCP tools. ortresd carries it on when the
+ * connection to it ends, and a repeat of the command answers the first launch.
+ */
+export const layerThreadLaunch = Layer.effect(
+  ThreadLaunchService.ThreadLaunchService,
+  Effect.gen(function* () {
+    const threads = yield* OrtresdThreads;
+    const management = yield* ThreadManagementService.ThreadManagementService;
+    return ThreadLaunchService.ThreadLaunchService.of({
+      launch: Effect.fn("OrtresdThreads.launch")(function* (input) {
+        // The message may be stored: this operation says that nobody knows.
+        const lost = (cause: unknown) =>
+          new ThreadLaunchService.ThreadLaunchError({
+            operation: "update-thread",
+            commandId: input.commandId,
+            projectId: input.projectId,
+            ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+            cause,
+          });
+        const { publishThrough, ...launched } = yield* threads.call("launch", input).pipe(
+          Effect.catch((unanswered) =>
+            failure(
+              LaunchRefusal,
+              lost,
+            )(unanswered).pipe(
+              Effect.mapError((error) => {
+                const typed = decodeLaunchCause(unanswered.answered);
+                return error._tag === "ThreadLaunchError" && Option.isSome(typed)
+                  ? new ThreadLaunchService.ThreadLaunchError({
+                      operation: error.operation,
+                      commandId: error.commandId,
+                      projectId: error.projectId,
+                      ...(error.threadId === undefined ? {} : { threadId: error.threadId }),
+                      cause: typed.value.cause,
+                    })
+                  : error;
+              }),
+            ),
+          ),
+          answer(Launched),
+        );
+        yield* threads.publishThrough(publishThrough);
+        const projection = yield* management
+          .getThreadProjection(launched.threadId)
+          .pipe(Effect.mapError(lost));
+        return { ...launched, projection };
+      }),
+      checkWorktreeBase: Effect.fn("OrtresdThreads.checkWorktreeBase")((input) =>
+        threads.call("checkWorktreeBase", input).pipe(
+          Effect.catch(
+            failure(
+              WorktreeBaseRefusal,
+              (cause) =>
+                new TaskFolderError({
+                  operation: "plan",
+                  detail: "Could not check the base of the new worktree. Try again.",
+                  cause,
+                }),
+            ),
+          ),
+          Effect.asVoid,
+        ),
+      ),
+      // Only a known answer is true.
+      isNonGitProject: Effect.fn("OrtresdThreads.isNonGitProject")((projectId) =>
+        threads.call("isNonGitProject", projectId).pipe(
+          Effect.orElseSucceed(() => false),
+          answer(Schema.Boolean),
+        ),
+      ),
+      retryPreparation: Effect.fn("OrtresdThreads.retryPreparation")(
+        ({ commandId, runId, threadId }) =>
+          threads.call("retryPreparation", { commandId, runId, threadId }).pipe(
+            Effect.catch(
+              failure(
+                PreparationRefusal,
+                (cause) =>
+                  new Orchestrator.OrchestratorDispatchError({
+                    commandId,
+                    commandType: "prepared-run.retry",
+                    cause,
+                  }),
+              ),
+            ),
+            dispatched(threads),
+          ),
+      ),
+      // ortresd fails the run itself. If it stopped, its recovery does.
+      prepareRun: Effect.fn("OrtresdThreads.prepareRun")(({ commandId, runId, threadId }) =>
+        threads.call("prepareRun", { commandId, runId, threadId }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("ortresd did not prepare the workspace of a run", {
+              threadId,
+              runId,
+              cause,
+            }),
+          ),
+          Effect.asVoid,
+        ),
+      ),
+    });
+  }),
+).pipe(Layer.provide(layerLink));
+
+/** The setups of ortresd's launches. This server starts none. */
+export const layerWorktreeSetupTracker = Layer.effect(
+  WorktreeSetupTracker.WorktreeSetupTracker,
+  Effect.gen(function* () {
+    const threads = yield* OrtresdThreads;
+    const stream: WorktreeSetupTracker.WorktreeSetupTracker["Service"]["stream"] = (threadId) =>
+      threads.started.pipe(
+        Effect.map((ortresd) => ortresd["internal.orchestration.worktreeSetup"]({ threadId })),
+        Stream.unwrap,
+        Stream.orDie,
+      );
+    return WorktreeSetupTracker.WorktreeSetupTracker.of({
+      stream,
+      cancel: Effect.fn("OrtresdThreads.cancelSetup")((threadId) =>
+        threads.call("cancelSetup", { threadId }).pipe(Effect.orDie, answer(Schema.Boolean)),
+      ),
+      get: dies("WorktreeSetupTracker.get"),
+      begin: dies("WorktreeSetupTracker.begin"),
+      update: dies("WorktreeSetupTracker.update"),
+      stage: dies("WorktreeSetupTracker.stage"),
+      stageStatus: dies("WorktreeSetupTracker.stageStatus"),
+      appendTail: dies("WorktreeSetupTracker.appendTail"),
+      finish: dies("WorktreeSetupTracker.finish"),
+      markUncancellable: dies("WorktreeSetupTracker.markUncancellable"),
     });
   }),
 ).pipe(Layer.provide(layerLink));
