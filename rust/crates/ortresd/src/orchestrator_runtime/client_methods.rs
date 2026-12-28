@@ -3,15 +3,17 @@
 //!
 //! Once a write began here it is never handed back to Node, which would run it a second time.
 //! Node keeps `launchThread`, `subscribeWorktreeSetup` and `worktreeSetup.cancel`, as the launch
-//! and its setup live there, and `subscribeShell`.
+//! and its setup live there.
 
 use std::sync::Arc;
 
+use futures::stream::BoxStream;
 use futures::{FutureExt as _, StreamExt as _, stream};
 use ortres_orchestration::command_output_hub::CommandOutputTarget;
 use ortres_orchestration::provider_session_manager::ProviderSessionManagerV2Shape as _;
 use ortres_orchestration::runtime_layer::{
-    ClientCommandError, ThreadSubscription, is_client_command, sends_provider_sign_out_prompt,
+    ClientCommandError, ProjectIdentity, ShellProjects, ShellSubscription, ThreadSubscription,
+    is_client_command, sends_provider_sign_out_prompt,
 };
 use ortres_protocol::server::{ChunkStream, UnaryResult};
 use ortres_protocol::{Failure, Router};
@@ -21,17 +23,20 @@ use super::run::{self, RunningThreads};
 use crate::methods::{is_untrimmed, require_scope};
 use crate::orchestration_subscribe_prompt_suggestion as prompt_suggestion;
 use crate::orchestration_thread_stop::{self as thread_stop, read_force_stop, read_stop_workflow};
+use crate::project::project_enrichment_service::{ProjectEnrichment, ProjectEnrichmentService};
 use crate::rpc_scopes::required_scope;
 
 const DISPATCH_COMMAND: &str = "orchestration.dispatchCommand";
 const FORCE_STOP_THREAD: &str = "orchestration.forceStopThread";
 const STOP_WORKFLOW: &str = "orchestration.stopWorkflow";
+const SUBSCRIBE_SHELL: &str = "orchestration.subscribeShell";
 const SUBSCRIBE_THREAD: &str = "orchestration.subscribeThread";
 const SUBSCRIBE_COMMAND_OUTPUT: &str = "orchestration.subscribeCommandOutput";
 const SUBSCRIBE_PROMPT_SUGGESTION: &str = "orchestration.subscribePromptSuggestion";
 
 const UNARY: [&str; 3] = [DISPATCH_COMMAND, FORCE_STOP_THREAD, STOP_WORKFLOW];
-const STREAMS: [&str; 3] = [
+const STREAMS: [&str; 4] = [
+    SUBSCRIBE_SHELL,
     SUBSCRIBE_THREAD,
     SUBSCRIBE_COMMAND_OUTPUT,
     SUBSCRIBE_PROMPT_SUGGESTION,
@@ -58,6 +63,7 @@ fn is_valid_input(tag: &str, payload: &Value) -> bool {
         DISPATCH_COMMAND => is_client_command(payload),
         FORCE_STOP_THREAD => read_force_stop(payload).is_some(),
         STOP_WORKFLOW => read_stop_workflow(payload).is_some(),
+        SUBSCRIBE_SHELL => ShellSubscription::read(payload).is_some(),
         SUBSCRIBE_THREAD => ThreadSubscription::read(payload).is_some(),
         SUBSCRIBE_COMMAND_OUTPUT => command_output_target(payload).is_some(),
         SUBSCRIBE_PROMPT_SUGGESTION => prompt_suggestion::is_valid_input(payload),
@@ -110,9 +116,45 @@ async fn answer(threads: &RunningThreads, tag: &str, payload: Value) -> Result<V
     }
 }
 
+struct Projects(Arc<ProjectEnrichmentService>);
+
+fn identity(workspace_root: String, enrichment: ProjectEnrichment) -> ProjectIdentity {
+    ProjectIdentity {
+        workspace_root,
+        identity: json!(enrichment.repository_identity),
+        resolved: enrichment.repository_identity_resolved,
+    }
+}
+
+impl ShellProjects for Projects {
+    fn available(&self, workspace_root: &str) -> ProjectIdentity {
+        identity(
+            workspace_root.to_owned(),
+            self.0.get_available(workspace_root),
+        )
+    }
+
+    fn changes(&self) -> BoxStream<'static, ProjectIdentity> {
+        let changes = self.0.subscribe_changes();
+        let changes = stream::unfold(changes, |mut changes| async move {
+            let change = changes.take().await?;
+            let resolved = change.repository_identity_resolved;
+            let mut identity = identity(change.workspace_root, change.enrichment);
+            identity.resolved = resolved;
+            Some((identity, changes))
+        });
+        changes.boxed()
+    }
+}
+
 fn follow(threads: &RunningThreads, tag: &str, payload: &Value) -> Option<ChunkStream> {
     let runtime = &threads.runtime;
     match tag {
+        SUBSCRIBE_SHELL => {
+            let projects = Arc::new(Projects(Arc::clone(&threads.project_enrichment)));
+            let items = runtime.subscribe_shell(ShellSubscription::read(payload)?, projects);
+            Some(items.map(|items| items.map_err(Failure::Fail)).boxed())
+        }
         SUBSCRIBE_THREAD => {
             let items = runtime.subscribe_thread(ThreadSubscription::read(payload)?);
             Some(items.map(|items| items.map_err(Failure::Fail)).boxed())

@@ -50,6 +50,7 @@ use crate::orchestrator_host_ports::reads::{
 use crate::orchestrator_host_ports::settings::NodeSettings;
 use crate::orchestrator_host_ports::workspace::{WorkspaceInputs, workspace_ports};
 use crate::owned_tables::{OwnedTables, now_millis};
+use crate::project::project_enrichment_service::ProjectEnrichmentService;
 use crate::provider::model_manifest::{BUNDLED_MODEL_MANIFEST, provider_compatibility};
 use crate::resource_monitor::host_resources::{self, HostResourcesInput};
 use crate::source_control::source_control_services::SourceControlServices;
@@ -106,6 +107,7 @@ struct Work {
 pub struct RunningThreads {
     pub runtime: OrchestrationRuntime,
     pub agents: Arc<ThreadAgents>,
+    pub project_enrichment: Arc<ProjectEnrichmentService>,
     /// Empty once the threads were stopped.
     work: Mutex<Option<Work>>,
     /// Held for the life of the process, as `runtime` can write that long. Its connection is not
@@ -189,6 +191,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         worktrees_dir: server.worktrees_dir,
         home_directory: server.home_directory,
     });
+    let project_enrichment = Arc::clone(&workspace.enrichment);
     let profiles = services.agent_profiles.service().await;
     let profiles = profiles.map_err(|error| format!("The agent profiles: {error}"))?;
     let credentials = Arc::new(NodeCredentials(Arc::clone(&node)));
@@ -283,6 +286,7 @@ async fn start(granted: Granted) -> Result<(), String> {
     let running = Arc::new(RunningThreads {
         runtime,
         agents,
+        project_enrichment,
         work: Mutex::new(Some(Work {
             workers,
             _continuations: continuations,

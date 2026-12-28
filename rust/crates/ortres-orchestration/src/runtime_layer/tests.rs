@@ -16,6 +16,7 @@ use crate::orchestrator::world::commands::{PROJECT, create, message, on};
 use crate::provider_session_manager::RuntimeClock;
 
 mod client;
+mod client_shell;
 mod host;
 mod provider;
 

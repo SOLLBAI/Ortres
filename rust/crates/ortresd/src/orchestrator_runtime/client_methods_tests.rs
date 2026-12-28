@@ -14,6 +14,7 @@ fn payloads() -> Vec<(&'static str, Value)> {
         (DISPATCH_COMMAND, archive),
         (FORCE_STOP_THREAD, json!({ "threadId": "t" })),
         (STOP_WORKFLOW, json!({ "threadId": "t", "subagentId": "s" })),
+        (SUBSCRIBE_SHELL, json!({ "afterSequence": 1 })),
         (SUBSCRIBE_THREAD, json!({ "threadId": "t" })),
         (
             SUBSCRIBE_COMMAND_OUTPUT,
@@ -47,10 +48,9 @@ fn node_answers_every_method_while_it_runs_the_threads() {
 }
 
 #[test]
-fn node_keeps_the_launch_its_setup_and_the_shell() {
+fn node_keeps_the_launch_and_its_setup() {
     for tag in [
         "orchestration.launchThread",
-        "orchestration.subscribeShell",
         "orchestration.subscribeWorktreeSetup",
         "worktreeSetup.cancel",
     ] {
