@@ -17,6 +17,11 @@ on:
 permissions:
   contents: read
 
+# Only the newest commit of a branch is worth half an hour of a macOS machine.
+concurrency:
+  group: rust-macos-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   rust-workspace:
     name: Rust workspace (macos-latest)

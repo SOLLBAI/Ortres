@@ -27,6 +27,7 @@ pub struct FakeNode {
     pub library: Arc<Mutex<()>>,
     pub agent_profiles: Arc<Mutex<()>>,
     pub keybindings: Arc<Mutex<()>>,
+    pub settings: Arc<Mutex<()>>,
     refuses: Arc<AtomicBool>,
     guards: Guards,
     requests: UnboundedReceiver<String>,
@@ -38,11 +39,12 @@ impl FakeNode {
         let calls = Arc::new(NodeCalls::default());
         let (library, agent_profiles) = (Arc::new(Mutex::new(())), Arc::new(Mutex::new(())));
         let keybindings = Arc::new(Mutex::new(()));
+        let settings = Arc::new(Mutex::new(()));
         let refuses = Arc::new(AtomicBool::new(false));
         let (sender, requests) = unbounded_channel();
         let mut incoming = calls.subscribe();
         let answering = Arc::clone(&calls);
-        let locks = [&library, &agent_profiles, &keybindings].map(Arc::clone);
+        let locks = [&library, &agent_profiles, &keybindings, &settings].map(Arc::clone);
         let refusing = Arc::clone(&refuses);
         let guards = Guards::default();
         let slots = Arc::new(tokio::sync::Semaphore::new(SLOTS));
@@ -69,6 +71,7 @@ impl FakeNode {
                                 "library" => Arc::clone(&locks[0]),
                                 "agentProfiles" => Arc::clone(&locks[1]),
                                 "keybindings" => Arc::clone(&locks[2]),
+                                "settings" => Arc::clone(&locks[3]),
                                 other => panic!("{other}"),
                             };
                             let (guards, answering) = (Arc::clone(&guards), Arc::clone(&answering));
@@ -101,6 +104,7 @@ impl FakeNode {
             library,
             agent_profiles,
             keybindings,
+            settings,
             refuses,
             guards,
             requests,
@@ -136,12 +140,14 @@ async fn waits_for_nodes_write_and_makes_node_wait_for_its_own() {
         (SharedFiles::Library, "library"),
         (SharedFiles::AgentProfiles, "agentProfiles"),
         (SharedFiles::Keybindings, "keybindings"),
+        (SharedFiles::Settings, "settings"),
     ] {
         let mut node = FakeNode::new();
         let nodes = match files {
             SharedFiles::Library => Arc::clone(&node.library),
             SharedFiles::AgentProfiles => Arc::clone(&node.agent_profiles),
             SharedFiles::Keybindings => Arc::clone(&node.keybindings),
+            SharedFiles::Settings => Arc::clone(&node.settings),
         };
         let nodes_write = Arc::clone(&nodes).lock_owned().await;
         let calls = Arc::clone(&node.calls);
