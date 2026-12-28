@@ -1,0 +1,68 @@
+[
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "mutation UpdatePullRequest($pullRequestId:ID!$title:String$body:String$maintainerCanModify:Boolean){updatePullRequest(input:{pullRequestId:$pullRequestId title:$title body:$body maintainerCanModify:$maintainerCanModify}){pullRequest{id}}}",
+      "operationName": "UpdatePullRequest",
+      "variables": {
+        "pullRequestId": "PR_7",
+        "title": "New title"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"updatePullRequest\":{\"pullRequest\":{\"id\":\"PR_7\"}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "mutation UpdatePullRequest($pullRequestId:ID!$title:String$body:String$maintainerCanModify:Boolean){updatePullRequest(input:{pullRequestId:$pullRequestId title:$title body:$body maintainerCanModify:$maintainerCanModify}){pullRequest{id}}}",
+      "operationName": "UpdatePullRequest",
+      "variables": {
+        "pullRequestId": "PR_7",
+        "body": ""
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"updatePullRequest\":{\"pullRequest\":{\"id\":\"PR_7\"}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "mutation UpdatePullRequest($pullRequestId:ID!$title:String$body:String$maintainerCanModify:Boolean){updatePullRequest(input:{pullRequestId:$pullRequestId title:$title body:$body maintainerCanModify:$maintainerCanModify}){pullRequest{id}}}",
+      "operationName": "UpdatePullRequest",
+      "variables": {
+        "pullRequestId": "PR_7",
+        "title": "New title",
+        "body": "Text",
+        "maintainerCanModify": false
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"updatePullRequest\":{\"pullRequest\":{\"id\":\"PR_7\"}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "mutation UpdatePullRequest($pullRequestId:ID!$title:String$body:String$maintainerCanModify:Boolean){updatePullRequest(input:{pullRequestId:$pullRequestId title:$title body:$body maintainerCanModify:$maintainerCanModify}){pullRequest{id}}}",
+      "operationName": "UpdatePullRequest",
+      "variables": {
+        "pullRequestId": "PR_8",
+        "title": "New title"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":null,\"errors\":[{\"message\":\"mona does not have permission to update this pull request.\",\"type\":\"FORBIDDEN\"}]}"
+    }
+  }
+]

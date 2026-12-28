@@ -1,0 +1,46 @@
+[
+  {
+    "name": "replies",
+    "method": "pullRequests.replyToThread",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "threadId": "T7",
+      "body": "Done"
+    }
+  },
+  {
+    "name": "blankBody",
+    "method": "pullRequests.replyToThread",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "threadId": "T7",
+      "body": " "
+    }
+  },
+  {
+    "name": "ofAnotherPullRequest",
+    "method": "pullRequests.replyToThread",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "threadId": "T8",
+      "body": "Done"
+    }
+  },
+  {
+    "name": "reader",
+    "method": "pullRequests.replyToThread",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 8,
+      "threadId": "T8",
+      "body": "Done"
+    }
+  }
+]

@@ -527,7 +527,7 @@ impl PullRequestRpc {
     }
 
     /// `resolvePullRequestSyncKey`.
-    async fn resolve_sync_key(&self, reference: &Value) -> Option<ThreadPullRequestKey> {
+    pub(super) async fn resolve_sync_key(&self, reference: &Value) -> Option<ThreadPullRequestKey> {
         let text = |key: &str| reference[key].as_str().map(str::to_owned);
         let wanted = PullRequestRef {
             project_id: text("projectId")?,
@@ -557,7 +557,7 @@ impl PullRequestRpc {
         pull_request_sync_key(&dependencies.definitions, &wanted, identity.as_ref())
     }
 
-    pub(super) async fn request_sync(&self, reference: &Value) {
+    async fn request_sync(&self, reference: &Value) {
         if let Some(sync) = &self.sync
             && let Some(key) = self.resolve_sync_key(reference).await
         {

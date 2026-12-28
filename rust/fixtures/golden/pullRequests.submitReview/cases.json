@@ -1,0 +1,100 @@
+[
+  {
+    "name": "approves",
+    "method": "pullRequests.submitReview",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "verdict": "approve",
+      "body": "",
+      "comments": []
+    }
+  },
+  {
+    "name": "commentsOnLines",
+    "method": "pullRequests.submitReview",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "verdict": "request-changes",
+      "body": "See below",
+      "comments": [
+        {
+          "path": "src/a.ts",
+          "position": {
+            "kind": "added",
+            "newLine": 1
+          },
+          "body": "Why two?"
+        },
+        {
+          "path": "src/a.ts",
+          "oldPath": "src/old.ts",
+          "startPosition": {
+            "kind": "context",
+            "oldLine": 1,
+            "newLine": 1,
+            "side": "right"
+          },
+          "position": {
+            "kind": "deleted",
+            "oldLine": 2
+          },
+          "body": "Both lines."
+        }
+      ],
+      "expectedHeadSha": "222222222222"
+    }
+  },
+  {
+    "name": "headMoved",
+    "method": "pullRequests.submitReview",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "verdict": "approve",
+      "body": "",
+      "comments": [],
+      "expectedHeadSha": "1111111111111111111111111111111111111111"
+    }
+  },
+  {
+    "name": "emptyComment",
+    "method": "pullRequests.submitReview",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "verdict": "comment",
+      "body": " ",
+      "comments": []
+    }
+  },
+  {
+    "name": "reader",
+    "method": "pullRequests.submitReview",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 8,
+      "verdict": "approve",
+      "body": "",
+      "comments": []
+    }
+  },
+  {
+    "name": "refusedByHost",
+    "method": "pullRequests.submitReview",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 12,
+      "verdict": "approve",
+      "body": "",
+      "comments": []
+    }
+  }
+]

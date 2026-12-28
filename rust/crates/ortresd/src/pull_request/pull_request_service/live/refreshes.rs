@@ -6,15 +6,12 @@
 
 use std::sync::{Arc, LazyLock};
 
-use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream};
 use futures::{FutureExt, StreamExt};
 use ortres_protocol::{Failure, Router};
-use ortres_store::pull_request_review_guides::ThreadPullRequestKey;
 use serde_json::{Value, json};
 
 use super::super::pull_request_merge_event::Revisions;
-use super::super::pull_request_rpc::PullRequestSyncReactor;
 use super::{NODE_TIMEOUT, PullRequestLive};
 use crate::methods::hand_back;
 use crate::node_calls::NodeCalls;
@@ -45,11 +42,11 @@ fn raise(revisions: &Revisions, revision: i64) {
 
 impl Refreshes {
     /// A write Node could not be told of.
-    pub(super) fn raise_unreported(&self) {
+    pub fn raise_unreported(&self) {
         raise(&self.pull_requests, 0);
     }
 
-    fn receive(&self, payload: &Value) -> Option<()> {
+    pub(super) fn receive(&self, payload: &Value) -> Option<()> {
         let revision = payload["revision"].as_i64()?;
         let revisions = match payload["readers"].as_str()? {
             "pullRequests" => &self.pull_requests,
@@ -92,18 +89,9 @@ async fn tell_state_changed(node: &NodeCalls, key: Value) {
         .await;
 }
 
-/// Node's `PullRequestSyncReactor`, which reads each pull request whose state is said to change.
-pub(super) struct NodeSync(pub(super) Arc<NodeCalls>);
-
-impl PullRequestSyncReactor for NodeSync {
-    fn request_sync(&self, key: ThreadPullRequestKey) -> BoxFuture<'_, ()> {
-        let key = json!({ "host": key.host, "repository": key.repository, "number": key.number });
-        tell_state_changed(&self.0, key).boxed()
-    }
-}
-
 impl PullRequestLive {
-    /// Passes the states that differ from the last ones seen on to Node, whose reactor syncs them.
+    /// Passes the states clients report on to Node, whose reactor syncs them. Node finds the
+    /// changes itself in the details it is told of.
     pub(super) fn forward_state_changes(&self) {
         let mut changes = self.rpc.pull_requests.subscribe_state_changes();
         let node = Arc::clone(&self.node);
@@ -124,28 +112,13 @@ impl PullRequestLive {
         // Last, so the sync cannot be answered with what Node has just forgotten.
         if let Some(reference) = input.get("reference")
             && input["filesViewedOnly"] != true
+            && let Some(key) = self.rpc.resolve_sync_key(reference).await
         {
-            self.rpc.request_sync(reference).await;
+            let key = json!({
+                "host": key.host, "repository": key.repository, "number": key.number,
+            });
+            tell_state_changed(&self.node, key).await;
         }
         Ok(Value::Null)
-    }
-
-    /// Tells Node of a write made here. The write stands either way; reads Node still holds run
-    /// out on their own.
-    pub(super) async fn report_write(&self, method: &str, mut reference: Value, succeeded: bool) {
-        let (tag, payload) = if method == "pullRequests.setFilesViewed" {
-            // Says nothing about the pull request itself, whose readers are left alone.
-            (
-                "pullRequestsInvalidated",
-                json!({ "reference": reference, "filesViewedOnly": true }),
-            )
-        } else {
-            reference["succeeded"] = json!(succeeded);
-            ("pullRequestWritten", reference)
-        };
-        let told = self.node.call(tag, payload, NODE_TIMEOUT).await;
-        if told.is_err() && succeeded && tag == "pullRequestWritten" {
-            self.refreshes.raise_unreported();
-        }
     }
 }

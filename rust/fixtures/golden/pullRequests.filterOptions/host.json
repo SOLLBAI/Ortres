@@ -1,0 +1,163 @@
+[
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query RepositoryLabels($owner:String!$name:String!$query:String){repository(owner:$owner name:$name){labels(first:100 query:$query orderBy:{field:NAME direction:ASC}){pageInfo{hasNextPage}nodes{name color}}}}",
+      "operationName": "RepositoryLabels",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "query": null
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"labels\":{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[{\"name\":\"bug\",\"color\":\"d73a4a\"},{\"name\":\"docs\",\"color\":\"0075ca\"},{\"name\":\"enhancement\",\"color\":\"a2eeef\"}]}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query RepositoryLabels($owner:String!$name:String!$query:String){repository(owner:$owner name:$name){labels(first:100 query:$query orderBy:{field:NAME direction:ASC}){pageInfo{hasNextPage}nodes{name color}}}}",
+      "operationName": "RepositoryLabels",
+      "variables": {
+        "owner": "acme",
+        "name": "api",
+        "query": null
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"labels\":{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[{\"name\":\"bug\",\"color\":\"d73a4a\"},{\"name\":\"docs\",\"color\":\"0075ca\"},{\"name\":\"enhancement\",\"color\":\"a2eeef\"}]}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query RepositoryLabels($owner:String!$name:String!$query:String){repository(owner:$owner name:$name){labels(first:100 query:$query orderBy:{field:NAME direction:ASC}){pageInfo{hasNextPage}nodes{name color}}}}",
+      "operationName": "RepositoryLabels",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "query": "doc"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"labels\":{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[{\"name\":\"docs\",\"color\":\"0075ca\"}]}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query RepositoryAuthors($owner:String!$name:String!$query:String){repository(owner:$owner name:$name){mentionableUsers(first:50 query:$query){pageInfo{hasNextPage}nodes{login name avatarUrl}}}}",
+      "operationName": "RepositoryAuthors",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "query": "a"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mentionableUsers\":{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[{\"login\":\"ada\",\"name\":\"Ada\",\"avatarUrl\":\"https://avatars.example.test/ada\"},{\"login\":\"octocat\",\"name\":\"Octo Cat\",\"avatarUrl\":\"https://avatars.example.test/octocat\"},{\"login\":\"grace\",\"name\":\"Grace\",\"avatarUrl\":\"https://avatars.example.test/grace\"}]}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query RepositoryAuthors($owner:String!$name:String!$query:String){repository(owner:$owner name:$name){mentionableUsers(first:50 query:$query){pageInfo{hasNextPage}nodes{login name avatarUrl}}}}",
+      "operationName": "RepositoryAuthors",
+      "variables": {
+        "owner": "acme",
+        "name": "api",
+        "query": "a"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mentionableUsers\":{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[{\"login\":\"ada\",\"name\":\"Ada\",\"avatarUrl\":\"https://avatars.example.test/ada\"},{\"login\":\"octocat\",\"name\":\"Octo Cat\",\"avatarUrl\":\"https://avatars.example.test/octocat\"},{\"login\":\"grace\",\"name\":\"Grace\",\"avatarUrl\":\"https://avatars.example.test/grace\"}]}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query RepositoryReferences($owner:String!$name:String!$q:String!$number:Int!$exact:Boolean!){search(query:$q type:ISSUE first:20){pageInfo{hasNextPage}nodes{__typename...ReferenceCandidate}}repository(owner:$owner name:$name)@include(if:$exact){issueOrPullRequest(number:$number){__typename...ReferenceCandidate}}}fragment ReferenceCandidate on IssueOrPullRequest{__typename...on Issue{number title issueState:state}...on PullRequest{number title pullRequestState:state}}",
+      "operationName": "RepositoryReferences",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "q": "repo:acme/web sort:updated-desc",
+        "number": 7,
+        "exact": true
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"search\":{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[{\"__typename\":\"PullRequest\",\"number\":12,\"title\":\"Change 12\",\"pullRequestState\":\"OPEN\"},{\"__typename\":\"PullRequest\",\"number\":10,\"title\":\"From a fork\",\"pullRequestState\":\"OPEN\"},{\"__typename\":\"PullRequest\",\"number\":8,\"title\":\"Old change\",\"pullRequestState\":\"MERGED\"},{\"__typename\":\"PullRequest\",\"number\":7,\"title\":\"Speed up the list\",\"pullRequestState\":\"OPEN\"},{\"__typename\":\"Issue\",\"number\":5,\"title\":\"The list is slow\",\"issueState\":\"OPEN\"}]},\"repository\":{\"issueOrPullRequest\":{\"__typename\":\"PullRequest\",\"number\":7,\"title\":\"Speed up the list\",\"pullRequestState\":\"OPEN\"}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query RepositoryReferences($owner:String!$name:String!$q:String!$number:Int!$exact:Boolean!){search(query:$q type:ISSUE first:20){pageInfo{hasNextPage}nodes{__typename...ReferenceCandidate}}repository(owner:$owner name:$name)@include(if:$exact){issueOrPullRequest(number:$number){__typename...ReferenceCandidate}}}fragment ReferenceCandidate on IssueOrPullRequest{__typename...on Issue{number title issueState:state}...on PullRequest{number title pullRequestState:state}}",
+      "operationName": "RepositoryReferences",
+      "variables": {
+        "owner": "acme",
+        "name": "api",
+        "q": "repo:acme/api sort:updated-desc",
+        "number": 7,
+        "exact": true
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"search\":{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[{\"__typename\":\"Issue\",\"number\":5,\"title\":\"The list is slow\",\"issueState\":\"OPEN\"}]},\"repository\":{\"issueOrPullRequest\":null}},\"errors\":[{\"type\":\"NOT_FOUND\",\"path\":[\"repository\",\"issueOrPullRequest\"],\"message\":\"Could not resolve to a PullRequest with the number of 7.\"}]}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query RepositoryReferences($owner:String!$name:String!$q:String!$number:Int!$exact:Boolean!){search(query:$q type:ISSUE first:20){pageInfo{hasNextPage}nodes{__typename...ReferenceCandidate}}repository(owner:$owner name:$name)@include(if:$exact){issueOrPullRequest(number:$number){__typename...ReferenceCandidate}}}fragment ReferenceCandidate on IssueOrPullRequest{__typename...on Issue{number title issueState:state}...on PullRequest{number title pullRequestState:state}}",
+      "operationName": "RepositoryReferences",
+      "variables": {
+        "owner": "acme",
+        "name": "api",
+        "q": "repo:acme/api sort:updated-desc",
+        "number": 0,
+        "exact": false
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"search\":{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[{\"__typename\":\"Issue\",\"number\":5,\"title\":\"The list is slow\",\"issueState\":\"OPEN\"}]}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query RepositoryReferences($owner:String!$name:String!$q:String!$number:Int!$exact:Boolean!){search(query:$q type:ISSUE first:20){pageInfo{hasNextPage}nodes{__typename...ReferenceCandidate}}repository(owner:$owner name:$name)@include(if:$exact){issueOrPullRequest(number:$number){__typename...ReferenceCandidate}}}fragment ReferenceCandidate on IssueOrPullRequest{__typename...on Issue{number title issueState:state}...on PullRequest{number title pullRequestState:state}}",
+      "operationName": "RepositoryReferences",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "q": "repo:acme/web in:title \"list\" sort:updated-desc",
+        "number": 0,
+        "exact": false
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"search\":{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[{\"__typename\":\"PullRequest\",\"number\":7,\"title\":\"Speed up the list\",\"pullRequestState\":\"OPEN\"},{\"__typename\":\"Issue\",\"number\":5,\"title\":\"The list is slow\",\"issueState\":\"OPEN\"}]}}}"
+    }
+  }
+]

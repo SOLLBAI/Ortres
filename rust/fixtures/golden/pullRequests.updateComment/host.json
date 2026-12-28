@@ -1,0 +1,122 @@
+[
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestSubject($owner:String!$name:String!$number:Int!$subjectId:ID!){repository(owner:$owner name:$name){pullRequest(number:$number){id}}node(id:$subjectId){__typename id...on IssueComment{pullRequest{id}}...on PullRequestReviewComment{reviewCommentPullRequest:pullRequest{id}}...on PullRequestReview{reviewPullRequest:pullRequest{id}}...on PullRequestReviewThread{threadPullRequest:pullRequest{id}}}}",
+      "operationName": "PullRequestSubject",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7,
+        "subjectId": "IC_7"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"pullRequest\":{\"id\":\"PR_7\"}},\"node\":{\"id\":\"IC_7\",\"__typename\":\"IssueComment\",\"pullRequest\":{\"id\":\"PR_7\"}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "mutation UpdateIssueComment($commentId:ID!$body:String!){updateIssueComment(input:{id:$commentId body:$body}){issueComment{id}}}",
+      "operationName": "UpdateIssueComment",
+      "variables": {
+        "commentId": "IC_7",
+        "body": "Edited"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"updateIssueComment\":{\"issueComment\":{\"id\":\"IC_7\"}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestSubject($owner:String!$name:String!$number:Int!$subjectId:ID!){repository(owner:$owner name:$name){pullRequest(number:$number){id}}node(id:$subjectId){__typename id...on IssueComment{pullRequest{id}}...on PullRequestReviewComment{reviewCommentPullRequest:pullRequest{id}}...on PullRequestReview{reviewPullRequest:pullRequest{id}}...on PullRequestReviewThread{threadPullRequest:pullRequest{id}}}}",
+      "operationName": "PullRequestSubject",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7,
+        "subjectId": "RC_7"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"pullRequest\":{\"id\":\"PR_7\"}},\"node\":{\"id\":\"RC_7\",\"__typename\":\"PullRequestReviewComment\",\"reviewCommentPullRequest\":{\"id\":\"PR_7\"}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "mutation UpdateReviewComment($commentId:ID!$body:String!){updatePullRequestReviewComment(input:{pullRequestReviewCommentId:$commentId body:$body}){pullRequestReviewComment{id}}}",
+      "operationName": "UpdateReviewComment",
+      "variables": {
+        "commentId": "RC_7",
+        "body": "Edited"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"updatePullRequestReviewComment\":{\"pullRequestReviewComment\":{\"id\":\"RC_7\"}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestSubject($owner:String!$name:String!$number:Int!$subjectId:ID!){repository(owner:$owner name:$name){pullRequest(number:$number){id}}node(id:$subjectId){__typename id...on IssueComment{pullRequest{id}}...on PullRequestReviewComment{reviewCommentPullRequest:pullRequest{id}}...on PullRequestReview{reviewPullRequest:pullRequest{id}}...on PullRequestReviewThread{threadPullRequest:pullRequest{id}}}}",
+      "operationName": "PullRequestSubject",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7,
+        "subjectId": "IC_8"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"pullRequest\":{\"id\":\"PR_7\"}},\"node\":{\"id\":\"IC_8\",\"__typename\":\"IssueComment\",\"pullRequest\":{\"id\":\"PR_8\"}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestSubject($owner:String!$name:String!$number:Int!$subjectId:ID!){repository(owner:$owner name:$name){pullRequest(number:$number){id}}node(id:$subjectId){__typename id...on IssueComment{pullRequest{id}}...on PullRequestReviewComment{reviewCommentPullRequest:pullRequest{id}}...on PullRequestReview{reviewPullRequest:pullRequest{id}}...on PullRequestReviewThread{threadPullRequest:pullRequest{id}}}}",
+      "operationName": "PullRequestSubject",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7,
+        "subjectId": "IC_7_locked"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"pullRequest\":{\"id\":\"PR_7\"}},\"node\":{\"id\":\"IC_7_locked\",\"__typename\":\"IssueComment\",\"pullRequest\":{\"id\":\"PR_7\"}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "mutation UpdateIssueComment($commentId:ID!$body:String!){updateIssueComment(input:{id:$commentId body:$body}){issueComment{id}}}",
+      "operationName": "UpdateIssueComment",
+      "variables": {
+        "commentId": "IC_7_locked",
+        "body": "Edited"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":null,\"errors\":[{\"message\":\"You cannot edit this comment.\",\"type\":\"FORBIDDEN\"}]}"
+    }
+  }
+]
