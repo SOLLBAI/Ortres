@@ -6,6 +6,7 @@ use std::path::Path;
 use ortres_orchestration::checkpoint_capture_service::{
     CaptureExecuteInput, CheckpointCaptureServiceV2, CheckpointCaptureServiceV2Shape,
 };
+use pretty_assertions::assert_eq;
 
 use super::golden::{AppliedEvents, apply, capture_service};
 use super::*;

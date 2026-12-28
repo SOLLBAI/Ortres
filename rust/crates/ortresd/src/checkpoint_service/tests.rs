@@ -13,14 +13,13 @@ use futures::FutureExt;
 use ortres_orchestration::checkpoint_capture_service::{
     CaptureCheckpoints, CaptureInput, CaptureRepositoryInput, MaterializeBaselineInput,
 };
+use ortres_orchestration::project_commands::ProjectTrackedFolder;
 use pretty_assertions::assert_eq;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::sleep;
 
 use super::*;
-use crate::workspace::workspace_folders::{
-    ProjectFolders, ProjectTrackedFolder, WorkspaceFoldersDeps,
-};
+use crate::workspace::workspace_folders::{ProjectFolders, WorkspaceFoldersDeps};
 
 type Reply<I, T> = Box<dyn Fn(I) -> BoxFuture<'static, Result<T, Value>> + Send + Sync>;
 

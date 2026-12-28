@@ -13,6 +13,7 @@ use ortres_orchestration::sql_client::SqlClient;
 use ortres_orchestration::thread_command_executor;
 use ortres_store::control_reads::capture_context::get_checkpoint_capture_context;
 use ortres_store::projection_apply::ProjectionWriter;
+use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::project::project_service::test_fixture::{Fixture, NoHosts};
