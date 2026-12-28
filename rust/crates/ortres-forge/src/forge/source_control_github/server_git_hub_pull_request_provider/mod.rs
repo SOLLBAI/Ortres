@@ -625,21 +625,22 @@ impl GitHubPullRequestProvider {
             .iter()
             .map(|item| normalized(&item.repository))
             .collect();
-        let silent: Vec<&String> = input
+        let silent: Vec<String> = input
             .repositories
             .iter()
             .filter(|repository| !answered.contains(&normalized(repository)))
+            .cloned()
             .collect();
         // A truncated first slice can be silent about a covered repository whose rows are just
         // older than the cut, so it vouches for none. Past the first slice silence from a covered
         // repository means its rows are older rather than absent.
         if input.cursor.is_none() && batch.truncated {
-            return silent.into_iter().cloned().collect();
+            return silent;
         }
         stream::iter(silent)
             .map(|repository| async move {
-                let covered = self.search_covers(context, input, repository).await;
-                (!covered.unwrap_or(false)).then(|| repository.clone())
+                let covered = self.search_covers(context, input, &repository).await;
+                (!covered.unwrap_or(false)).then_some(repository)
             })
             .buffered(SEARCH_COVERAGE_CONCURRENCY)
             .filter_map(std::future::ready)

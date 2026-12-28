@@ -1,0 +1,116 @@
+[
+  {
+    "name": "open",
+    "method": "pullRequests.list",
+    "payload": {
+      "state": "open"
+    }
+  },
+  {
+    "name": "held",
+    "method": "pullRequests.list",
+    "payload": {
+      "state": "open"
+    }
+  },
+  {
+    "name": "one that is old",
+    "method": "pullRequests.list",
+    "payload": {
+      "state": "open",
+      "since": 1
+    }
+  },
+  {
+    "name": "drafts with a label",
+    "method": "pullRequests.list",
+    "payload": {
+      "state": "open",
+      "filters": {
+        "draft": "only",
+        "labels": [
+          [
+            "enhancement"
+          ]
+        ]
+      }
+    }
+  },
+  {
+    "name": "failing, without drafts",
+    "method": "pullRequests.list",
+    "payload": {
+      "state": "open",
+      "filters": {
+        "draft": "hide",
+        "checks": "failing"
+      }
+    }
+  },
+  {
+    "name": "a filter this version does not know",
+    "method": "pullRequests.list",
+    "payload": {
+      "state": "open",
+      "filters": {
+        "checks": "pending"
+      }
+    }
+  },
+  {
+    "name": "asked for a review",
+    "method": "pullRequests.list",
+    "payload": {
+      "state": "open",
+      "involvement": "reviewing",
+      "projectId": "p1"
+    }
+  },
+  {
+    "name": "merged",
+    "method": "pullRequests.list",
+    "payload": {
+      "state": "merged",
+      "projectIds": [
+        "p1"
+      ]
+    }
+  },
+  {
+    "name": "searched",
+    "method": "pullRequests.list",
+    "payload": {
+      "state": "all",
+      "query": "speed"
+    }
+  },
+  {
+    "name": "the first of a project",
+    "method": "pullRequests.list",
+    "payload": {
+      "state": "open",
+      "projectId": "p1",
+      "limit": 1
+    }
+  },
+  {
+    "name": "the rest of it",
+    "method": "pullRequests.list",
+    "payload": {
+      "state": "open",
+      "projectId": "p1",
+      "limit": 1,
+      "cursors": {
+        "github.com acme/web": "2026-07-13T08:00:00Z|1|12"
+      }
+    }
+  },
+  {
+    "name": "a host without projects",
+    "method": "pullRequests.list",
+    "payload": {
+      "state": "open",
+      "host": "git.example.com"
+    }
+  }
+]

@@ -86,6 +86,8 @@ export class GitHubAppSignIn extends Context.Service<
     readonly token: (host: string) => Effect.Effect<Option.Option<string>, GitHubAppSessionError>;
     /** Refreshes on the next `token` when `rejected` is the token GitHub just refused. */
     readonly invalidate: (host: string, rejected: string) => Effect.Effect<void>;
+    /** Saves a session another process signed in to, as `wait` would; null drops it. */
+    readonly save: (host: string, session: string | null) => Effect.Effect<void, Error>;
     readonly start: (
       host: string,
     ) => Effect.Effect<SourceControlSignInPrompt, SourceControlSignInError>;
@@ -308,6 +310,18 @@ export const make = Effect.gen(function* () {
     yield* Ref.update(refused, (current) => new Set([...current, rejected]));
   });
 
+  const save: GitHubAppSignIn["Service"]["save"] = Effect.fn("GitHubAppSignIn.save")(
+    function* (rawHost, encoded) {
+      const session = encoded === null ? null : Option.getOrNull(decodeSession(encoded));
+      // Never the value: it holds tokens.
+      if (encoded !== null && session === null) {
+        return yield* signInError(rawHost, "failed", "The app sign-in session did not decode.");
+      }
+      yield* writeSession(rawHost.trim().toLowerCase(), session);
+      if (session !== null) yield* Ref.set(refused, new Set());
+    },
+  );
+
   const poll = Effect.fn("GitHubAppSignIn.poll")(function* (
     host: string,
     deviceCode: string,
@@ -488,7 +502,7 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  return GitHubAppSignIn.of({ enabled, token, invalidate, start, wait, cancel, signOut });
+  return GitHubAppSignIn.of({ enabled, token, invalidate, save, start, wait, cancel, signOut });
 });
 
 export const layer = Layer.effect(GitHubAppSignIn, make);

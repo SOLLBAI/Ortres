@@ -1,0 +1,35 @@
+[
+  {
+    "name": "the rest of a thread",
+    "method": "pullRequests.threadComments",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "threadId": "T1",
+      "cursor": "C10"
+    }
+  },
+  {
+    "name": "a thread of another pull request",
+    "method": "pullRequests.threadComments",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 8,
+      "threadId": "T1",
+      "cursor": "C10"
+    }
+  },
+  {
+    "name": "no such thread",
+    "method": "pullRequests.threadComments",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "threadId": "T9",
+      "cursor": "C10"
+    }
+  }
+]

@@ -115,6 +115,8 @@ mod cloud {
     pub mod published_archive;
     #[path = "relay_client_ledger.rs"]
     pub mod relay_client_ledger;
+    #[path = "relay_client_rpc.rs"]
+    pub mod relay_client_rpc;
     pub mod self_update;
     pub mod service_launcher_client;
     pub mod service_preflight;
@@ -425,7 +427,11 @@ mod pull_request {
         pub mod effect_cache;
         pub mod filter_options_limit;
         pub mod github_api;
+        pub mod github_reads;
+        pub mod github_writes;
         pub mod live;
+        pub mod live_listings;
+        pub mod live_writes;
         pub mod preview_uncached;
         pub mod provider_api;
         pub mod pull_request_merge_event;

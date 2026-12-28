@@ -1,0 +1,36 @@
+[
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestPreview($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){pullRequest(number:$number){number title url state isDraft createdAt author{__typename login avatarUrl...on User{name}}}}}",
+      "operationName": "PullRequestPreview",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 12
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"pullRequest\":{\"number\":12,\"title\":\"Change 12\",\"url\":\"https://github.com/acme/web/pull/12\",\"state\":\"OPEN\",\"isDraft\":false,\"createdAt\":\"2026-07-01T08:00:00Z\",\"author\":{\"__typename\":\"User\",\"login\":\"ada\",\"avatarUrl\":\"https://avatars.example.test/ada\",\"name\":\"Ada\"}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestPreview($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){pullRequest(number:$number){number title url state isDraft createdAt author{__typename login avatarUrl...on User{name}}}}}",
+      "operationName": "PullRequestPreview",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 9
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"pullRequest\":null}},\"errors\":[{\"type\":\"NOT_FOUND\",\"path\":[\"repository\",\"pullRequest\"],\"message\":\"Could not resolve to a PullRequest with the number of 9.\"}]}"
+    }
+  }
+]

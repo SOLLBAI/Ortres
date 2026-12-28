@@ -1,0 +1,49 @@
+[
+  {
+    "name": "onPullRequest",
+    "method": "pullRequests.setReaction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "content": "thumbs-up",
+      "reacted": true
+    }
+  },
+  {
+    "name": "onComment",
+    "method": "pullRequests.setReaction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "subjectId": "IC_7",
+      "content": "heart",
+      "reacted": true
+    }
+  },
+  {
+    "name": "takenBack",
+    "method": "pullRequests.setReaction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "subjectId": "RC_7",
+      "content": "rocket",
+      "reacted": false
+    }
+  },
+  {
+    "name": "ofAnotherPullRequest",
+    "method": "pullRequests.setReaction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "subjectId": "IC_8",
+      "content": "eyes",
+      "reacted": true
+    }
+  }
+]

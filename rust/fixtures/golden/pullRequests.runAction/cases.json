@@ -1,0 +1,227 @@
+[
+  {
+    "name": "closes",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "action": "close"
+    }
+  },
+  {
+    "name": "reopensWithSummary",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 11,
+      "action": "reopen",
+      "replyWithSummary": true
+    }
+  },
+  {
+    "name": "mergeWithSummary",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "action": "merge",
+      "mergeMethod": "squash",
+      "expectedHeadSha": "2222222222222222222222222222222222222222",
+      "replyWithSummary": true
+    }
+  },
+  {
+    "name": "mergeWithoutAgentCredits",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 14,
+      "action": "merge",
+      "mergeMethod": "merge",
+      "replyWithSummary": true
+    }
+  },
+  {
+    "name": "mergeConfirmedByReading",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 13,
+      "action": "merge",
+      "mergeMethod": "rebase",
+      "replyWithSummary": true
+    }
+  },
+  {
+    "name": "mergeOnlyQueued",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 12,
+      "action": "merge",
+      "mergeMethod": "squash",
+      "replyWithSummary": true
+    }
+  },
+  {
+    "name": "mergeRefusedByHost",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 15,
+      "action": "merge",
+      "mergeMethod": "merge"
+    }
+  },
+  {
+    "name": "mergeHeadMoved",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "action": "merge",
+      "expectedHeadSha": "1111111111111111111111111111111111111111"
+    }
+  },
+  {
+    "name": "mergeReadOnlyViewer",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 8,
+      "action": "merge"
+    }
+  },
+  {
+    "name": "autoMerge",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 16,
+      "action": "enable-auto-merge",
+      "mergeMethod": "squash",
+      "replyWithSummary": true
+    }
+  },
+  {
+    "name": "updatesBranch",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 16,
+      "action": "update-branch",
+      "updateMethod": "rebase",
+      "replyWithSummary": true
+    }
+  },
+  {
+    "name": "updatesBranchNotBehind",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "action": "update-branch",
+      "updateMethod": "rebase",
+      "replyWithSummary": true
+    }
+  },
+  {
+    "name": "deletesBranch",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 10,
+      "action": "delete-branch"
+    }
+  },
+  {
+    "name": "deletesBranchOfOpen",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "action": "delete-branch"
+    }
+  },
+  {
+    "name": "reverts",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 10,
+      "action": "revert"
+    }
+  },
+  {
+    "name": "mergesStack",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "action": "merge",
+      "stackNumber": 3,
+      "expectedStackHeads": [
+        {
+          "number": 7,
+          "headSha": "2222222222222222222222222222222222222222"
+        }
+      ],
+      "mergeMethod": "squash",
+      "replyWithSummary": true
+    }
+  },
+  {
+    "name": "stackChanged",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "action": "merge",
+      "stackNumber": 3,
+      "expectedStackHeads": [
+        {
+          "number": 7,
+          "headSha": "1111111111111111111111111111111111111111"
+        }
+      ]
+    }
+  },
+  {
+    "name": "stackWithoutHeads",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "action": "merge",
+      "stackNumber": 3
+    }
+  },
+  {
+    "name": "noSuchPullRequest",
+    "method": "pullRequests.runAction",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 9,
+      "action": "close"
+    }
+  }
+]

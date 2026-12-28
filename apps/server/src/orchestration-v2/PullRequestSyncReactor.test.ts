@@ -1097,6 +1097,45 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
+  it.effect("syncs a merge once when both the action and the details tell of it", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const merged = yield* Ref.make(false);
+      const fixture: Harness = yield* makeHarness({
+        snapshot: makeSnapshot([
+          makeThread("agent", { pullRequests: [makeLink(7, { state: "open" })] }),
+        ]),
+        summary: (input) =>
+          Ref.get(merged).pipe(
+            Effect.map((done) =>
+              makeSummary(input, done ? { state: "merged", mergedAt: NOW } : {}),
+            ),
+          ),
+        onSync: (command): Effect.Effect<void> =>
+          Ref.set(
+            fixture.snapshots,
+            makeSnapshot([makeThread("agent", { pullRequests: [makeLink(7, command.snapshot)] })]),
+          ),
+      });
+
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+        yield* Ref.set(merged, true);
+        const key = { host: "github.com", repository: "owner/repository", number: 7 };
+        for (const change of [key, key]) {
+          yield* Queue.offer(fixture.stateChanges, change);
+          yield* Queue.take(fixture.snapshotReads);
+          yield* reactor.drain;
+        }
+
+        assert.deepStrictEqual(
+          (yield* Ref.get(fixture.syncCommands)).map((command) => command.snapshot.state),
+          ["merged"],
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("syncs a pull request a reader saw merge without waiting for the sweep", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));

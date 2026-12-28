@@ -1,7 +1,8 @@
 //! Port of `packages/source-control-github/src/server/GitHubAppSignIn.ts`.
 //!
 //! `layer` is `GitHubAppSignIn::make`. HTTP, clock and sleep are passed in.
-//! `through_node` leaves the refresh to the Node server, as ortresd must.
+//! `through_node` leaves the refresh, and every write of a session, to the Node server, as ortresd
+//! must.
 #![allow(dead_code)]
 
 use super::server_git_hub_rest::{self, HttpRequest};
@@ -9,7 +10,7 @@ use crate::node_calls::{NodeCallError, NodeCalls};
 use futures::TryStreamExt;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use ortres_shared::js_text::js_trim;
@@ -41,6 +42,11 @@ fn whole_as_integer<S: Serializer>(value: &Option<f64>, serializer: S) -> Result
         }
         other => other.serialize(serializer),
     }
+}
+
+/// Milliseconds as Node prints them, without a fraction.
+fn whole_number<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+    whole_as_integer(&Some(*value), serializer)
 }
 
 /// `Schema.optional`: the key may be absent but not `null`.
@@ -173,6 +179,7 @@ pub struct SourceControlSignInError {
 pub struct SourceControlSignInPrompt {
     pub user_code: String,
     pub verification_uri: String,
+    #[serde(serialize_with = "whole_number")]
     pub expires_at: f64,
 }
 
@@ -360,7 +367,36 @@ impl ThroughNode {
     }
 }
 
+/// Saves a session through the Node server, which owns the settings file.
+struct NodeWriter {
+    calls: Arc<NodeCalls>,
+    timeout: Duration,
+    /// One save at a time, so that a sign-out cannot overtake a sign-in still being written.
+    order: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl NodeWriter {
+    /// `session` is `None` to sign out. The failure quotes nothing that was sent or answered.
+    async fn save(&self, host: &str, session: Option<String>) -> Result<(), Value> {
+        let turn = Arc::clone(&self.order).lock_owned().await;
+        let (calls, timeout) = (Arc::clone(&self.calls), self.timeout);
+        let payload = json!({ "host": host, "session": session });
+        // A task of its own: a cancelled poll must not give up its turn with the write in the air.
+        let call = tokio::spawn(async move {
+            let _turn = turn;
+            calls.call("githubAppSaveSignIn", payload, timeout).await
+        });
+        match call.await {
+            Ok(Ok(_)) => Ok(()),
+            _ => Err(
+                json!({ "name": "Error", "message": "The Node server could not save the sign-in." }),
+            ),
+        }
+    }
+}
+
 struct Make {
+    node: OnceLock<NodeWriter>,
     dependencies: Dependencies,
     client_id: String,
     refresh_lock: tokio::sync::Mutex<()>,
@@ -391,6 +427,9 @@ impl Make {
         host: &str,
         session: Option<&GitHubAppSession>,
     ) -> Result<(), Value> {
+        if let Some(node) = self.node.get() {
+            return node.save(host, session.map(encode_session)).await;
+        }
         let mut sign_ins = self.read_sign_ins().await;
         match session {
             None => sign_ins.remove(host),
@@ -629,6 +668,7 @@ impl GitHubAppSignIn {
         let client_id = dependencies.client_id.clone().unwrap_or_default();
         Self {
             make: Arc::new(Make {
+                node: OnceLock::new(),
                 dependencies,
                 client_id,
                 refresh_lock: tokio::sync::Mutex::new(()),
@@ -639,9 +679,15 @@ impl GitHubAppSignIn {
         }
     }
 
-    /// Leaves every refresh, and so every write of a session, to the Node server: a refresh
+    /// Leaves every refresh and every write of a session to the Node server: a refresh
     /// retires the old refresh token, so a second process doing it would sign the user out.
     pub fn through_node(mut self, calls: Arc<NodeCalls>, timeout: Duration) -> Self {
+        // Set once, here, before anything can write.
+        let _ = self.make.node.set(NodeWriter {
+            calls: Arc::clone(&calls),
+            timeout,
+            order: Arc::default(),
+        });
         self.node = Some(ThroughNode {
             calls,
             timeout,
@@ -1209,6 +1255,61 @@ mod tests {
         })
         .through_node(calls.clone(), NODE_WAIT);
         assert!(sign_in.token("github.com").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn through_node_a_sign_out_is_saved_by_node() {
+        let node = through_node(Some(session(8.0 * HOUR)), NODE_WAIT);
+        let mut requests = node.calls.subscribe();
+        let (signed_out, request) = tokio::join!(
+            node.sign_in.sign_out(" GitHub.com "),
+            serve(&mut requests, &node.calls, Exit::Success(Value::Null)),
+        );
+        signed_out.unwrap();
+        assert_eq!(
+            request,
+            json!(["githubAppSaveSignIn", { "host": "github.com", "session": null }])
+        );
+
+        let (refused, _) = tokio::join!(
+            node.sign_in.sign_out("github.com"),
+            serve(&mut requests, &node.calls, Exit::die("ghr_current")),
+        );
+        let refused = refused.unwrap_err();
+        assert_eq!(
+            refused.detail,
+            "The server could not drop the saved sign-in."
+        );
+        assert!(!format!("{refused:?}").contains("ghr_"));
+    }
+
+    #[tokio::test]
+    async fn through_node_a_finished_sign_in_is_saved_by_node() {
+        let harness = harness(Options::default(), |path| {
+            if path == "/login/device/code" {
+                (200, device_code(900))
+            } else {
+                (200, refreshed())
+            }
+        });
+        let calls = Arc::new(NodeCalls::default());
+        let settings = Arc::clone(&harness.settings);
+        let sign_in = harness.sign_in.through_node(calls.clone(), NODE_WAIT);
+        let mut requests = calls.subscribe();
+        sign_in.start("github.com").await.unwrap();
+        let (waited, request) = tokio::join!(
+            sign_in.wait("github.com"),
+            serve(&mut requests, &calls, Exit::Success(Value::Null)),
+        );
+        waited.unwrap();
+        assert_eq!(request[0], "githubAppSaveSignIn");
+        let saved = decode_session(request[1]["session"].as_str().unwrap()).unwrap();
+        assert_eq!(saved.access_token, "ghu_refreshed");
+        // ortresd wrote nothing itself.
+        assert_eq!(
+            lock(&settings.value)["sourceControlHosts"]["github"]["signIns"],
+            json!({})
+        );
     }
 
     #[tokio::test]
