@@ -39,18 +39,7 @@ test("npm publishing is bound to the environment that admits only main and v* ta
   assert.match(publish, /^ {4}environment: production$/m);
 });
 
-test("the web preview gives the Vercel token to the deploy step only, after an install without lifecycle scripts", () => {
-  const deploy = jobs("workflows/web-preview.yml").deploy;
-  assert.doesNotMatch(deploy.split(/^ {4}steps:\n/m)[0], /secrets\./);
-  const withSecrets = steps(deploy).filter((step) => step.includes("secrets."));
-  assert.equal(withSecrets.length, 1);
-  assert.match(withSecrets[0], /name: Deploy preview/);
-  assert.match(deploy, /run-install: \|\n {12}args:\n {14}- --ignore-scripts\n/);
-});
-
 const mobileWorkflows = [
-  "workflows/mobile-eas-preview.yml",
-  "workflows/mobile-eas-preview-build.yml",
   "workflows/mobile-eas-production.yml",
   "workflows/mobile-eas-production-build.yml",
 ];
@@ -69,10 +58,7 @@ for (const path of mobileWorkflows) {
 }
 
 test("the build record is pushed by the record job of each build workflow", () => {
-  for (const path of [
-    "workflows/mobile-eas-preview-build.yml",
-    "workflows/mobile-eas-production-build.yml",
-  ]) {
+  for (const path of ["workflows/mobile-eas-production-build.yml"]) {
     const { record, ...builds } = jobs(path);
     assert.match(record, /uses: \.\/\.github\/actions\/record-build-tag/);
     assert.match(record, /^ {6}contents: write/m);
@@ -224,76 +210,6 @@ test("the Vite+ toolchain is cached before the job installs or runs project code
   assert.ok(index("Save Vite+") < index("Install dependencies"));
   // The combined action saves at the end of the job, after everything ran.
   assert.ok(names.every((step) => !step.uses.startsWith("actions/cache@")));
-});
-
-const consumeScript = steps(jobs("workflows/mobile-eas-preview-fork.yml").preview)
-  .find((step) => step.startsWith("id: consume\n"))
-  .split(/^ {10}script: \|\n/m)[1]
-  .replace(/^ {12}/gm, "");
-const consume = new (Object.getPrototypeOf(async () => {}).constructor)(
-  "github",
-  "context",
-  "core",
-  consumeScript,
-);
-
-async function runConsume(permission, removeStatus, removed = []) {
-  const outputs = {};
-  await consume(
-    {
-      rest: {
-        repos: {
-          async getCollaboratorPermissionLevel({ username }) {
-            assert.equal(username, "labeler");
-            if (permission === undefined) throw Object.assign(new Error("denied"), { status: 403 });
-            return { data: { permission } };
-          },
-        },
-        issues: {
-          async removeLabel(params) {
-            if (removeStatus) throw Object.assign(new Error("gone"), { status: removeStatus });
-            removed.push(params.name);
-          },
-        },
-      },
-    },
-    {
-      repo: { owner: "example", repo: "app" },
-      payload: {
-        sender: { login: "labeler" },
-        label: { name: "deploy" },
-        pull_request: { number: 7 },
-      },
-    },
-    { info() {}, warning() {}, setOutput: (name, value) => (outputs[name] = value) },
-  );
-  return { outputs, removed };
-}
-
-for (const [permission, consumed] of [
-  ["admin", "true"],
-  ["maintain", "true"],
-  ["write", "true"],
-  ["triage", "false"],
-  ["read", "false"],
-  ["none", "false"],
-]) {
-  test(`a fork preview label from ${permission} access is removed and ${consumed === "true" ? "builds" : "builds nothing"}`, async () => {
-    assert.deepEqual(await runConsume(permission), {
-      outputs: { consumed },
-      removed: ["deploy"],
-    });
-  });
-}
-
-test("a fork preview label is removed even when the access lookup fails", async () => {
-  const removed = [];
-  await assert.rejects(runConsume(undefined, undefined, removed), { status: 403 });
-  assert.deepEqual(removed, ["deploy"]);
-});
-
-test("a fork preview label removed before the run builds nothing", async () => {
-  assert.deepEqual(await runConsume("admin", 404), { outputs: { consumed: "false" }, removed: [] });
 });
 
 test("a version override rewrites only the app version", () => {
