@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Port of `apps/server/src/peer/PeerLinkRequests.ts`.
 //!
 //! Links an agent asks the user to make. The user picks the machine and access in a card, and
@@ -12,23 +10,33 @@ use std::fmt;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
-use ortres_orchestration::orchestrator::OrchestratorError;
+use ortres_protocol::message::error_defect;
 use ortres_shared::keyed_lock::{self, KeyedLock};
+use ortres_store::thread_records::records::ThreadRecords;
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use super::peer_links::PeerLinkCreateInput;
 use super::peer_mcp_client::{
     LINKED_ENVIRONMENTS_OFF, PeerLink, PeerLinkError, PeerLinkErrorReason, PeerLinks,
     encode_uri_component,
 };
-use crate::mcp::mcp_invocation_context::{
-    McpInvocationScope, OrchestratorMcpFailure, require_thread_scope,
-};
-use crate::thread_management_input::{ThreadManagement, latest_active_run};
+use crate::mcp::mcp_invocation_context::OrchestratorMcpFailure;
+use crate::thread_management_input::latest_active_run;
+
+/// The agent that asks. The card is shown in, and answered from, its own thread.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkAsker {
+    pub thread_id: String,
+    pub provider_instance_id: String,
+    pub request_namespace: String,
+}
 
 /// `OrchestratorMcpEnvironmentLinkInput`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct EnvironmentLinkInput {
     pub environment_id: Option<String>,
     pub url: Option<String>,
@@ -62,22 +70,50 @@ pub enum EnvironmentLinkResult {
     },
 }
 
-/// `PeerLinkCreateInput` as an answer fills it in.
-#[derive(Clone)]
-pub struct AnsweredLink {
-    pub url: String,
-    pub alternate_urls: Vec<String>,
-    pub pairing_code: String,
-    /// An `AuthMcpClientAccess`.
-    pub access: String,
-    /// Only an address that answers as this machine receives the pairing code.
-    pub expected_environment_id: Option<String>,
-    pub expected_label: Option<String>,
+/// Node's error from a thread read or command.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThreadFailure {
+    pub message: String,
+    /// The error as `Schema.Defect` sends it. Boxed to keep the error small.
+    pub defect: Box<Value>,
+}
+
+impl ThreadFailure {
+    /// `OrchestratorProjectionError`.
+    pub fn unread(thread_id: &str) -> Self {
+        let message = format!("Failed to load orchestration projection for thread {thread_id}.");
+        Self {
+            defect: Box::new(error_defect("OrchestratorProjectionError", &message)),
+            message,
+        }
+    }
+}
+
+impl fmt::Display for ThreadFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl Error for ThreadFailure {}
+
+/// What a card needs of `ThreadManagementService`.
+pub trait CardThreads: Send + Sync {
+    /// `getThreadRecords`. The records are in their encoded form.
+    fn records<'a>(
+        &'a self,
+        thread_id: &'a str,
+        field: ProjectionRecordField,
+        filter: ProjectionRecordFilter,
+    ) -> BoxFuture<'a, Result<ThreadRecords, ThreadFailure>>;
+
+    /// `dispatch` of a `link_request.record` command.
+    fn record(&self, command: Value) -> BoxFuture<'_, Result<(), ThreadFailure>>;
 }
 
 /// `PeerLinks.link`.
 pub trait LinkPeer: Send + Sync {
-    fn link(&self, input: AnsweredLink) -> BoxFuture<'_, Result<PeerLink, PeerLinkError>>;
+    fn link(&self, input: PeerLinkCreateInput) -> BoxFuture<'_, Result<PeerLink, PeerLinkError>>;
 }
 
 /// `PeerLinkRequestAnswerInput["answer"]`. Its `Debug` names the kind of answer and no more.
@@ -85,7 +121,7 @@ pub trait LinkPeer: Send + Sync {
 pub enum PeerLinkRequestAnswer {
     /// `expected_environment_id` and `expected_label` are the answer's `environmentId` and `label`;
     /// `url` and `alternate_urls` are its `urls`.
-    Link(AnsweredLink),
+    Link(PeerLinkCreateInput),
     UseExisting {
         environment_id: String,
     },
@@ -132,15 +168,23 @@ impl PeerLinkRequestFailureReason {
 #[derive(Debug)]
 pub struct PeerLinkRequestError {
     pub reason: PeerLinkRequestFailureReason,
-    pub cause: Option<OrchestratorError>,
+    pub cause: Option<ThreadFailure>,
 }
 
 impl PeerLinkRequestError {
-    fn caused_by(reason: PeerLinkRequestFailureReason, cause: OrchestratorError) -> Self {
+    fn caused_by(reason: PeerLinkRequestFailureReason, cause: ThreadFailure) -> Self {
         Self {
             reason,
             cause: Some(cause),
         }
+    }
+
+    pub fn encode(&self) -> Value {
+        let mut error = json!({ "_tag": "PeerLinkRequestError", "reason": self.reason.as_str() });
+        if let Some(cause) = &self.cause {
+            error["cause"] = (*cause.defect).clone();
+        }
+        error
     }
 }
 
@@ -344,7 +388,7 @@ fn failure(code: &'static str, message: impl Into<String>) -> OrchestratorMcpFai
     }
 }
 
-fn unreadable(error: OrchestratorError) -> OrchestratorMcpFailure {
+fn unreadable(error: ThreadFailure) -> OrchestratorMcpFailure {
     failure(
         "orchestration_error",
         format!("Unable to read the link request: {error}"),
@@ -352,7 +396,7 @@ fn unreadable(error: OrchestratorError) -> OrchestratorMcpFailure {
 }
 
 pub struct PeerLinkRequestsDependencies {
-    pub thread_management: Arc<dyn ThreadManagement>,
+    pub threads: Arc<dyn CardThreads>,
     pub peer_links: Arc<dyn PeerLinks>,
     pub link_peer: Arc<dyn LinkPeer>,
     /// Epoch milliseconds.
@@ -385,13 +429,13 @@ impl PeerLinkRequests {
         &self,
         thread_id: &str,
         turn_item_id: &str,
-    ) -> Result<Option<Value>, OrchestratorError> {
+    ) -> Result<Option<Value>, ThreadFailure> {
         let records = self
             .dependencies
-            .thread_management
-            .get_thread_records(
+            .threads
+            .records(
                 thread_id,
-                &[ProjectionRecordField::TurnItems],
+                ProjectionRecordField::TurnItems,
                 ProjectionRecordFilter {
                     turn_item_types: Some(vec!["link_request".to_owned()]),
                     message_roles: Some(Vec::new()),
@@ -423,7 +467,7 @@ impl PeerLinkRequests {
         command_id: String,
         wake: Option<Value>,
         answering_turn_item_ids: Option<Vec<String>>,
-    ) -> Result<(), OrchestratorError> {
+    ) -> Result<(), ThreadFailure> {
         let mut command = Map::new();
         let mut set = |key: &str, value: Option<Value>| {
             if let Some(value) = value {
@@ -467,10 +511,9 @@ impl PeerLinkRequests {
             answering_turn_item_ids.map(|ids| json!(ids)),
         );
         self.dependencies
-            .thread_management
-            .dispatch(&Value::Object(command))
+            .threads
+            .record(Value::Object(command))
             .await
-            .map(|_| ())
     }
 
     /// Closes a card still waiting when its agent retries naming a machine linked meanwhile.
@@ -480,7 +523,7 @@ impl PeerLinkRequests {
         thread_id: &str,
         turn_item_id: &str,
         linked: PeerLink,
-    ) -> Result<(), OrchestratorError> {
+    ) -> Result<(), ThreadFailure> {
         let _answering = self.answer_locks.lock(turn_item_id.to_owned()).await;
         let _lifecycle = self.lifecycle_locks.lock(thread_id.to_owned()).await;
         let card = self
@@ -501,15 +544,14 @@ impl PeerLinkRequests {
     }
 
     /// Shows a link card in the calling thread and returns at once. A retry with the same
-    /// clientRequestId and MCP credential returns the card's current outcome.
+    /// clientRequestId and MCP credential returns the card's current outcome. The caller checked
+    /// that `asker` is an agent of its own thread (`requireThreadScope`).
     pub async fn request(
         &self,
-        scope: &McpInvocationScope,
+        asker: &LinkAsker,
         input: EnvironmentLinkInput,
     ) -> Result<EnvironmentLinkResult, OrchestratorMcpFailure> {
-        // The card is shown in, and answered from, the caller's own thread.
-        let caller = require_thread_scope(scope, "t3_environment_link")?.thread;
-        let thread_id = caller.thread_id.as_str();
+        let thread_id = asker.thread_id.as_str();
         if !self.dependencies.peer_links.enabled().await {
             return Err(failure("capability_denied", LINKED_ENVIRONMENTS_OFF));
         }
@@ -519,7 +561,7 @@ impl PeerLinkRequests {
                 "Pass either environmentId or url, not both. Pass neither to let the user pick the machine.",
             ));
         }
-        let namespace = scope.request_namespace.as_str();
+        let namespace = asker.request_namespace.as_str();
         // A machine already linked needs no card: the agent can use it now.
         if let Some(environment_id) = &input.environment_id {
             let linked = self
@@ -562,10 +604,10 @@ impl PeerLinkRequests {
         }
         let parent = self
             .dependencies
-            .thread_management
-            .get_thread_records(
+            .threads
+            .records(
                 thread_id,
-                &[ProjectionRecordField::Runs],
+                ProjectionRecordField::Runs,
                 ProjectionRecordFilter {
                     message_roles: Some(Vec::new()),
                     ..ProjectionRecordFilter::default()
@@ -574,7 +616,7 @@ impl PeerLinkRequests {
             .await
             .map_err(unreadable)?;
         let run = latest_active_run(&parent.runs).filter(|run| {
-            text(run, "providerInstanceId") == Some(caller.provider_instance_id.as_str())
+            text(run, "providerInstanceId") == Some(asker.provider_instance_id.as_str())
         });
         let ids = run.and_then(|run| Some((owned(run, "id")?, owned(run, "rootNodeId")?)));
         let Some((run_id, node_id)) = ids else {
@@ -587,7 +629,7 @@ impl PeerLinkRequests {
         // client names it from addresses it already has.
         let card = LinkRequestAsk {
             id: turn_item_id,
-            thread_id: caller.thread_id.clone(),
+            thread_id: asker.thread_id.clone(),
             run_id,
             node_id,
             url: input.url,
@@ -620,10 +662,7 @@ impl PeerLinkRequests {
             PeerLinkRequestAnswer::Decline => return LinkRequestOutcome::Declined,
             PeerLinkRequestAnswer::UseExisting { environment_id } => {
                 self.usable_link(&environment_id).await.and_then(|linked| {
-                    linked.ok_or_else(|| PeerLinkError {
-                        reason: PeerLinkErrorReason::UnknownLink,
-                        message: "That environment is no longer linked here, or its link expired. Link it again.".to_owned(),
-                    })
+                    linked.ok_or_else(|| PeerLinkError::new(PeerLinkErrorReason::UnknownLink, "That environment is no longer linked here, or its link expired. Link it again.".to_owned()))
                 })
             }
             PeerLinkRequestAnswer::Link(link) => self.dependencies.link_peer.link(link).await,

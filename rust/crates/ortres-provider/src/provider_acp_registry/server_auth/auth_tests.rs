@@ -418,6 +418,7 @@ fn request_error(message: &str) -> AcpError {
         message: message.to_owned(),
         code: Some(-32000),
         detail: None,
+        reply: None,
     }
 }
 
@@ -493,6 +494,7 @@ async fn keeps_the_agents_refusal_as_the_cause_of_a_failed_sign_out() {
         message: "logout is not supported".to_owned(),
         code: Some(-32601),
         detail: None,
+        reply: None,
     });
     let error = h
         .controller

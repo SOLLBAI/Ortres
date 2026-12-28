@@ -31,6 +31,7 @@ mod background {
 }
 mod acp_registry_catalog;
 mod acp_registry_host;
+mod acp_registry_management;
 mod acp_registry_routes;
 mod peer {
     pub mod link_thread_http;
@@ -39,6 +40,7 @@ mod peer {
     pub mod peer_links;
     pub mod peer_mcp_client;
     pub mod peer_thread_relay;
+    pub mod rpc;
 }
 mod server_prepare_triage;
 mod server_probe;

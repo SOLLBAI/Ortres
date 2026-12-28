@@ -117,6 +117,7 @@ import { environmentRefreshes, readRepairedEnvironment } from "../os-jank.ts";
 import { OrtresdResourceRpcs } from "./OrtresdResourceRpcs.ts";
 import { OrtresdDatabaseStorageRpcs } from "./OrtresdDatabaseStorageRpcs.ts";
 import { OrtresdDevicesRpcs } from "./OrtresdDevicesRpcs.ts";
+import { OrtresdPeerLinksRpcs } from "./OrtresdPeerLinksRpcs.ts";
 import { OrtresdPreviewsRpcs } from "./OrtresdPreviewsRpcs.ts";
 import { OrtresdProjectClonesRpcs } from "./OrtresdProjectClonesRpcs.ts";
 import { OrtresdProviderInstallRpcs } from "./OrtresdProviderInstallRpcs.ts";
@@ -794,6 +795,7 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
   OrtresdAcpRegistryRpcs,
   OrtresdResourceRpcs,
   OrtresdDevicesRpcs,
+  OrtresdPeerLinksRpcs,
   OrtresdPreviewsRpcs,
   OrtresdProjectClonesRpcs,
   OrtresdProviderInstallRpcs,

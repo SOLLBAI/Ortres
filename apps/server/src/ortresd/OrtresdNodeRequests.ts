@@ -21,6 +21,7 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { VcsAutomaticFetchInterval } from "../vcs/VcsAutomaticFetchInterval.ts";
 import { VcsAutoPullPolicy } from "../vcs/VcsStatusBroadcaster.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
+import * as OrtresdAcpManagement from "./OrtresdAcpManagement.ts";
 import * as OrtresdAcpRegistry from "./OrtresdAcpRegistry.ts";
 import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
 import * as OrtresdDatabaseStorage from "./OrtresdDatabaseStorage.ts";
@@ -30,6 +31,7 @@ import * as OrtresdGitHubAppTokens from "./OrtresdGitHubAppTokens.ts";
 import * as OrtresdInstallation from "./OrtresdInstallation.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
+import * as OrtresdPeerLinks from "./OrtresdPeerLinks.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
@@ -62,6 +64,10 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "terminalRestoreWorktree",
   "orchestrationDispatch",
   "storageCleanupThreadRecords",
+  // A user is reading what the page asks for; it ends when its operation closes.
+  "acpManagementUrlAuth",
+  // The provider has changed by then, and a probe may first install the agent.
+  "acpManagementConfigured",
 ]);
 /**
  * Answered beside the slots. Requests that wait for a lock may fill all of them, and the holder
@@ -74,6 +80,12 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "acpRegistryUninstallLeaseRelease",
   "acpRegistryPrepareLeaseRenew",
   "acpRegistryPrepareLeaseRelease",
+  // It only waits for the session mutation permit, whose holder still asks for slots.
+  "acpManagementDeleteLease",
+  "acpManagementDeleteLeaseRenew",
+  "acpManagementDeleteLeaseRelease",
+  "acpManagementClose",
+  "acpManagementUrlAuth",
   "providerInstallHoldRenew",
   "providerInstallHoldRelease",
   // They wait for nothing, and a user is waiting for them to stop a server.
@@ -94,6 +106,9 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "scheduledTaskProjectFolder",
   "scheduledTaskConsumeSecret",
   "scheduledTaskWebhookOrigin",
+  // A link request waits for these, and they wait for no other request of ortresd's.
+  "peerLinksEnabled",
+  "peerLinkProbeFailure",
 ]);
 const RETRY_BASE = Duration.seconds(1);
 const RETRY_MAX = Duration.seconds(30);
@@ -316,6 +331,7 @@ export const layer = Layer.effectDiscard(
     OrtresdUsagePlan.makeHandlers,
     OrtresdWorkflowCheck.makeHandlers,
     OrtresdAcpRegistry.makeHandlers,
+    OrtresdAcpManagement.makeHandlers,
     OrtresdInstallation.makeHandlers,
     OrtresdGitHubAppTokens.makeHandlers,
     OrtresdProjectClones.makeHandlers,
@@ -331,6 +347,7 @@ export const layer = Layer.effectDiscard(
     OrtresdScheduledTasks.makeHandlers,
     OrtresdDatabaseStorage.makeHandlers,
     OrtresdTriage.makeHandlers,
+    OrtresdPeerLinks.makeHandlers,
     OrtresdSourceControlDiscovery.makeHandlers,
   ]).pipe(
     Effect.flatMap((groups) =>

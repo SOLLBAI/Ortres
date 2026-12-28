@@ -218,10 +218,10 @@ impl PeerLinks for Enabled {
     }
 
     fn resolve<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<ResolvedPeerLink, PeerLinkError>> {
-        std::future::ready(Err(PeerLinkError {
-            reason: PeerLinkErrorReason::UnknownLink,
-            message: String::new(),
-        }))
+        std::future::ready(Err(PeerLinkError::new(
+            PeerLinkErrorReason::UnknownLink,
+            String::new(),
+        )))
         .boxed()
     }
 
