@@ -36,7 +36,7 @@ const answer: PeerLinkRequestAnswerInput = {
 const unlinked = { removed: true, endedThere: true };
 
 /** Which side did each thing asked of the two services. */
-const run = Effect.fn("run")(function* (ortresdOwns: boolean) {
+const run = Effect.fn("run")(function* (ortresdOwns: boolean, env: NodeJS.ProcessEnv = {}) {
   const calls: Array<string> = [];
   const did = <A>(call: string, value: A) =>
     Effect.sync(() => {
@@ -48,6 +48,8 @@ const run = Effect.fn("run")(function* (ortresdOwns: boolean) {
     get: () => did("get here", Option.none()),
     list: did("list here", []),
     unlink: () => did("unlink here", unlinked),
+    resolve: () =>
+      Effect.fail(new PeerLinkError({ reason: "unknown_link", message: "Not linked here." })),
     recordOutcome: () => did("recordOutcome here", undefined),
     recordExpiry: () => did("recordExpiry here", undefined),
   });
@@ -75,7 +77,7 @@ const run = Effect.fn("run")(function* (ortresdOwns: boolean) {
     ),
   );
   const layerShared = Layer.merge(
-    OrtresdPeerLinks.layerOwner,
+    OrtresdPeerLinks.makeLayerOwner(env),
     Layer.succeed(OrtresdInternal.OrtresdInternal, client),
   ).pipe(
     Layer.provideMerge(Layer.succeed(OrtresdInternal.OrtresdInternal, client)),
@@ -103,7 +105,7 @@ const run = Effect.fn("run")(function* (ortresdOwns: boolean) {
     yield* peerLinks.recordOutcome(box, { error: null });
     yield* peerLinks.recordExpiry(box, at);
     yield* (yield* PeerLinkRequests.PeerLinkRequests).answer(answer);
-    return ortresdOwns ? yield* Effect.flip(peerLinks.resolve(box)) : undefined;
+    return yield* Effect.flip(peerLinks.resolve(box));
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -129,14 +131,28 @@ it.effect("leaves the links and the answers to ortresd once it takes over", () =
       calls.filter((call) => !call.startsWith("activate")),
       ["names here", "get here", ...WRITES.map((call) => `${call} in ortresd`)],
     );
-    assert.equal(refused?.reason, "expired");
-    assert.equal(refused?.message, "The link expired.");
+    assert.equal(refused.reason, "expired");
+    assert.equal(refused.message, "The link expired.");
   }),
 );
 
 it.effect("keeps them here when ortresd defers", () =>
   Effect.gen(function* () {
-    const { calls } = yield* run(false);
+    const { calls, refused } = yield* run(false);
     assert.deepEqual(calls, ["names here", "get here", ...WRITES.map((call) => `${call} here`)]);
+    assert.equal(refused.reason, "unknown_link");
+  }),
+);
+
+it.effect("keeps them here when this server trusts certificates ortresd does not", () =>
+  Effect.gen(function* () {
+    for (const env of [
+      { NODE_EXTRA_CA_CERTS: "/etc/company.pem" },
+      { NODE_USE_SYSTEM_CA: "1" },
+      { NODE_OPTIONS: "--max-old-space-size=4096 --use-system-ca" },
+    ]) {
+      const { calls } = yield* run(true, env);
+      assert.deepEqual(calls, ["names here", "get here", ...WRITES.map((call) => `${call} here`)]);
+    }
   }),
 );

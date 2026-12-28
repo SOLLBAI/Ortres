@@ -77,7 +77,7 @@ const makeCollaboratorHandlers = Effect.gen(function* () {
   } satisfies Record<(typeof REQUESTS)[number], Handlers[string]>;
 });
 
-/** ortresd trusts only the certificate authorities it ships and the system's own. */
+/** ortresd trusts only the certificate authorities it ships, so such a server keeps its links. */
 const trustsOtherAuthorities = (env: NodeJS.ProcessEnv) =>
   Boolean(env.NODE_EXTRA_CA_CERTS) ||
   env.NODE_USE_SYSTEM_CA === "1" ||
@@ -122,25 +122,26 @@ const activate = Effect.fn("OrtresdPeerLinks.activate")(function* () {
   }
 });
 
-export const layerOwner = Layer.effect(
-  LinkOwner,
-  Effect.gen(function* () {
-    // Built once the database is migrated, which ortresd's first look at it relies on.
-    yield* SqlClient.SqlClient;
-    const owned = yield* Deferred.make<boolean>();
-    const collaborators = yield* Collaborators;
-    collaborators.handlers = yield* makeCollaboratorHandlers;
-    yield* trustsOtherAuthorities(process.env)
-      ? Deferred.succeed(owned, false)
-      : activate().pipe(
-          Effect.flatMap((owns) => Deferred.succeed(owned, owns)),
-          Effect.forkScoped,
-        );
-    return LinkOwner.of({
-      ortresdOwns: Deferred.await(owned).pipe(Effect.timeoutOption(DECISION_TIMEOUT)),
-    });
-  }),
-);
+export const makeLayerOwner = (env: NodeJS.ProcessEnv) =>
+  Layer.effect(
+    LinkOwner,
+    Effect.gen(function* () {
+      // Built once the database is migrated, which ortresd's first look at it relies on.
+      yield* SqlClient.SqlClient;
+      const owned = yield* Deferred.make<boolean>();
+      const collaborators = yield* Collaborators;
+      collaborators.handlers = yield* makeCollaboratorHandlers;
+      yield* trustsOtherAuthorities(env)
+        ? Deferred.succeed(owned, false)
+        : activate().pipe(
+            Effect.flatMap((owns) => Deferred.succeed(owned, owns)),
+            Effect.forkScoped,
+          );
+      return LinkOwner.of({
+        ortresdOwns: Deferred.await(owned).pipe(Effect.timeoutOption(DECISION_TIMEOUT)),
+      });
+    }),
+  );
 
 const isUnanswered = Schema.is(RpcClientError.RpcClientError);
 
@@ -273,7 +274,9 @@ export const layerRequestsOver = <E, R>(
     }),
   ).pipe(Layer.provide(local));
 
-const layerSharedOwner = layerOwner.pipe(Layer.provide(OrtresdInternal.layerFromConfig));
+const layerSharedOwner = makeLayerOwner(process.env).pipe(
+  Layer.provide(OrtresdInternal.layerFromConfig),
+);
 const layerBehindOrtresd = Layer.merge(layerSharedOwner, OrtresdInternal.layerFromConfig);
 
 /** `PeerLinks`, kept by ortresd when it started this server. */
