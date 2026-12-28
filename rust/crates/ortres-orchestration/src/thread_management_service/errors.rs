@@ -507,8 +507,23 @@ pub(crate) fn encoded(mut fields: Value, cause: Option<&WriteCause>) -> Value {
     fields
 }
 
+/// A cause that is only a text in TypeScript, and stays one for clients.
+#[derive(Debug)]
+pub(crate) struct TextCause(pub &'static str);
+
+impl fmt::Display for TextCause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl Error for TextCause {}
+
 /// `Schema.Defect` of an error: its name, message and cause.
 pub(crate) fn defect(error: &(dyn Error + 'static)) -> Value {
+    if let Some(TextCause(text)) = error.downcast_ref() {
+        return json!(text);
+    }
     let name = if let Some(error) = error.downcast_ref::<OrchestratorError>() {
         error.tag()
     } else if let Some(error) = error.downcast_ref::<ThreadManagementError>() {

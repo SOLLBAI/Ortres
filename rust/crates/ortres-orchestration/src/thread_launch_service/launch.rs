@@ -18,6 +18,7 @@ use crate::orchestrator::OrchestratorV2DispatchResult;
 use crate::orchestrator::mode_limit::with_dispatch_mode_limit;
 use crate::orchestrator::prelude::{find, spread, text};
 use crate::provider_session_manager::fibers::Interrupt;
+use crate::thread_management_service::errors::TextCause;
 
 type Launched<T> = Result<T, ThreadLaunchFailure>;
 
@@ -195,7 +196,7 @@ impl ThreadLaunch {
         let shell = self.services.threads.get_thread_shell(thread_id).await;
         let shell = shell.map_err(|error| failing.rejected(creating, error))?;
         let Some(shell) = shell else {
-            return Err(failing.during(creating, "Thread not found."));
+            return Err(failing.during(creating, TextCause("Thread not found.")));
         };
         if text(&shell, "projectId") != Some(&input.project_id) {
             return Err(failing.during(
@@ -395,12 +396,12 @@ impl ThreadLaunch {
         let project = services.projects.get_by_id(&input.project_id).await;
         let project = project.map_err(|cause| unnamed.during(resolving, cause))?;
         let Some(project) = project else {
-            return Err(unnamed.during(resolving, "Project not found."));
+            return Err(unnamed.during(resolving, TextCause("Project not found.")));
         };
         if input.reuse_existing_thread && input.thread_id.is_none() {
             return Err(unnamed.during(
                 ThreadLaunchOperation::UpdateThread,
-                "Reusing an existing thread requires a thread id.",
+                TextCause("Reusing an existing thread requires a thread id."),
             ));
         }
         let launch_receipt = self.read_receipt(request, &input.command_id).await?;

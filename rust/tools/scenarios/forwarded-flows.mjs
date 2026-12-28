@@ -262,7 +262,9 @@ const forwardedFlow = threadFlow("thread-forwarded", async (flow, record) => {
       retryable: true,
     },
   });
+  await thread.over("deferred", "failed");
   await on("a retry", "prepared-run.retry", { runId: deferred.id });
+  await thread.until("the retried run", () => thread.records.get(deferred.id)?.status !== "failed");
   await thread.over("deferred");
   await on("a release of no run", "prepared-run.release", { runId: flow.id("nowhere") });
   await flow.quiet();

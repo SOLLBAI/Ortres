@@ -219,6 +219,7 @@ const GENERATED =
 const COUNTERS = new Set([
   "sequence",
   "snapshotSequence",
+  "promptSequence",
   "stream_version",
   "result_sequence",
   "last_sequence",
