@@ -681,12 +681,26 @@ pub async fn consume_claude_reset_credit_with(
             ResetCreditFailureReason::MalformedCredit,
         ));
     }
-    let token = read_access_token(config_dir, platform).map_err(|cause| {
-        ClaudeResetCreditError::with_cause(ResetCreditFailureReason::LoginUnreadable, cause)
-    })?;
-    let config: Config = read_json(account_config_path).map_err(|cause| {
-        ClaudeResetCreditError::with_cause(ResetCreditFailureReason::AccountUnreadable, cause)
-    })?;
+    let (config_dir, account_config_path, platform) = (
+        config_dir.to_owned(),
+        account_config_path.to_owned(),
+        platform.to_owned(),
+    );
+    let read = tokio::task::spawn_blocking(move || {
+        let token = read_access_token(&config_dir, &platform).map_err(|cause| {
+            ClaudeResetCreditError::with_cause(ResetCreditFailureReason::LoginUnreadable, cause)
+        })?;
+        let config: Config = read_json(&account_config_path).map_err(|cause| {
+            ClaudeResetCreditError::with_cause(ResetCreditFailureReason::AccountUnreadable, cause)
+        })?;
+        Ok((token, config))
+    });
+    let (token, config) = read.await.map_err(|error| {
+        ClaudeResetCreditError::with_cause(
+            ResetCreditFailureReason::LoginUnreadable,
+            error.to_string(),
+        )
+    })??;
     let organization = config
         .oauth_account
         .and_then(|account| account.organization_uuid)
