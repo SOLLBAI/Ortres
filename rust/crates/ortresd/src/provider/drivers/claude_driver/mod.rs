@@ -211,8 +211,27 @@ pub struct ClaudeAdapterV2Options {
     pub scoped_limit_names: Arc<Mutex<ClaudeScopedLimitNames>>,
     pub on_usage_limits: OnClaudeUsageLimits,
     pub on_session_init: Arc<dyn Fn(String) + Send + Sync>,
-    pub model_catalog: ClaudeModelCatalogSource,
-    pub route_model_catalog: RouteClaudeModelCatalog,
+    /// An error refuses the session or the turn that needs the catalog; it reaches the user.
+    pub model_catalog: ReadClaudeModelCatalog,
+    pub route_model_catalog: TryRouteClaudeModelCatalog,
+}
+
+pub type ReadClaudeModelCatalog =
+    Arc<dyn Fn() -> BoxFuture<'static, Result<ClaudeModelCatalog, String>> + Send + Sync>;
+
+/// [`RouteClaudeModelCatalog`] for a catalog whose routes may be out of reach.
+pub type TryRouteClaudeModelCatalog = Arc<
+    dyn Fn(
+            ClaudeModelCatalog,
+            Option<String>,
+            Option<Value>,
+        ) -> BoxFuture<'static, Result<ClaudeModelCatalog, String>>
+        + Send
+        + Sync,
+>;
+
+pub fn always_routed(route: RouteClaudeModelCatalog) -> TryRouteClaudeModelCatalog {
+    Arc::new(move |catalog, cwd, settings| route(catalog, cwd, settings).map(Ok).boxed())
 }
 
 /// `createClaudeAdapterV2`; the error text is its cause.
@@ -616,8 +635,11 @@ pub async fn create_claude_provider_instance(
                 // Closed only once the instance is torn down.
                 let _ = rescans.unbounded_send(cwd);
             }),
-            model_catalog: Arc::clone(&model_catalog),
-            route_model_catalog: Arc::clone(&route_model_catalog),
+            model_catalog: {
+                let model_catalog = Arc::clone(&model_catalog);
+                Arc::new(move || model_catalog().map(Ok).boxed())
+            },
+            route_model_catalog: always_routed(Arc::clone(&route_model_catalog)),
         },
     )
     .await

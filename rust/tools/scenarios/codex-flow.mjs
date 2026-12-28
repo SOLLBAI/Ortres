@@ -78,7 +78,7 @@ function isolate(tmp, repoRoot) {
   };
 }
 
-function dispatch(client, command) {
+export function dispatch(client, command) {
   return client
     .request("orchestration.dispatchCommand", command)
     .then((exit) => unwrapExit(exit, `orchestration.dispatchCommand(${command.type})`));

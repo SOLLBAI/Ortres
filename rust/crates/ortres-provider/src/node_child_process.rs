@@ -334,7 +334,7 @@ async fn await_group_exit(pid: Option<u32>) {
 }
 
 /// `taskkill /pid <pid> /T /F`.
-async fn taskkill(pid: Option<u32>) -> bool {
+pub(crate) async fn taskkill(pid: Option<u32>) -> bool {
     let Some(pid) = pid else { return false };
     let taskkill = ortres_shared::windows_system::windows_system32_path(
         &|name| std::env::var(name).ok(),

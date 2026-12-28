@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import { claudeFlow } from "./claude-flow.mjs";
 import { codexFlow } from "./codex-flow.mjs";
 import { flows as sharedFlows } from "./flows.mjs";
 import {
@@ -15,7 +16,7 @@ import {
 } from "./harness.mjs";
 import { threadFlows } from "./thread-flows.mjs";
 
-const flows = [...sharedFlows, codexFlow, ...threadFlows];
+const flows = [...sharedFlows, codexFlow, claudeFlow, ...threadFlows];
 const scriptDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const repoRoot = NodePath.resolve(scriptDir, "../../..");
 

@@ -47,8 +47,10 @@ use crate::provider::claude_code_model_routes::{
     ClaudeModelSettingsReadError, ResolveSettingsOptions, ResolvedSettings,
 };
 use crate::provider::claude_usage_limits::make_claude_scoped_limit_names;
-use crate::provider::drivers::claude_driver::{ClaudeAdapterV2Options, ClaudeDriverSettings};
-use crate::provider_installation_gate::ProviderInstallationGate;
+use crate::provider::drivers::claude_driver::{
+    ClaudeAdapterV2Options, ClaudeDriverSettings, always_routed,
+};
+use crate::provider_installation_gate::ExecutionGate;
 use crate::text_generation::claude_text_generation::RouteClaudeModelCatalog;
 
 pub const THREAD: &str = "thread-claude-wake";
@@ -279,7 +281,7 @@ pub struct Options {
     pub answer: Answer,
     pub resolve: Resolve,
     pub read_program: Arc<dyn Fn() -> Option<String> + Send + Sync>,
-    pub installation_gate: Option<Arc<ProviderInstallationGate>>,
+    pub installation_gate: Option<Arc<dyn ExecutionGate>>,
     pub idle_compaction: Option<&'static str>,
     pub mcp_sessions: McpProviderSessions,
     /// How long a closed process takes to end.
@@ -375,7 +377,8 @@ impl Harness {
             attachments.path().to_string_lossy().into_owned(),
             home.path().to_string_lossy().into_owned(),
         ))
-        .await;
+        .await
+        .unwrap();
         Self::over(seen, Arc::new(adapter), attachments, home).await
     }
 
@@ -768,11 +771,11 @@ fn query_runner(seen: &Arc<Mutex<Seen>>, options: &Options) -> ClaudeAgentSdkQue
             };
             async move { Ok(cli) }.boxed()
         }),
-        history_worker: ClaudeHistoryWorkerHost {
+        history: Arc::new(ClaudeHistoryWorkerHost {
             executable_path: "/nowhere/ortres-node".to_owned(),
             is_executable: false,
             entry: "/nowhere/claude-history-worker.mjs".to_owned(),
-        },
+        }),
         host_environment: Vec::new(),
         agent_scope: Arc::new(AgentScope),
         protocol_logger_for: None,
@@ -861,8 +864,8 @@ fn adapter_input(
                 async {}.boxed()
             }),
             on_session_init: Arc::new(move |cwd| lock(&inits).inits.push(cwd)),
-            model_catalog: Arc::new(move || std::future::ready(catalog.clone()).boxed()),
-            route_model_catalog: options.route_model_catalog,
+            model_catalog: Arc::new(move || std::future::ready(Ok(catalog.clone())).boxed()),
+            route_model_catalog: always_routed(options.route_model_catalog),
         },
         clock: Arc::new(move || STARTED_AT + i64::try_from(started.elapsed().as_millis()).unwrap()),
     }
@@ -890,7 +893,7 @@ pub fn driver_env(
         library_directory: input.library_directory,
         resolve_executable: Arc::new(|_, _, _| None),
         is_executable_file: Arc::new(Box::new(|_| false)),
-        get_settings: Arc::new(|| Ok(json!({}))),
+        get_settings: Arc::new(|| std::future::ready(Ok(json!({}))).boxed()),
         clock: input.clock,
     }
 }

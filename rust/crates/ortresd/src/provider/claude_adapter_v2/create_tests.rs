@@ -16,7 +16,9 @@ use super::{DRIVER, lock};
 use crate::claude_model_options::bundled_claude_model_catalog;
 use crate::provider::claude_code_model_routes::ResolveSettingsOptions;
 use crate::provider::claude_usage_limits::make_claude_scoped_limit_names;
-use crate::provider::drivers::claude_driver::{ClaudeAdapterV2Options, ClaudeDriverSettings};
+use crate::provider::drivers::claude_driver::{
+    ClaudeAdapterV2Options, ClaudeDriverSettings, always_routed,
+};
 
 fn text(path: &std::path::Path) -> String {
     path.to_string_lossy().into_owned()
@@ -38,9 +40,9 @@ async fn first_turn(
         on_session_init: Arc::new(|_| {}),
         model_catalog: Arc::new(|| {
             let bundled: ClaudeModelCatalog = decode(bundled_claude_model_catalog());
-            std::future::ready(bundled).boxed()
+            std::future::ready(Ok(bundled)).boxed()
         }),
-        route_model_catalog: Arc::clone(&options.route_model_catalog),
+        route_model_catalog: always_routed(Arc::clone(&options.route_model_catalog)),
     };
     let mut env = driver_env(&seen, options, text(attachments.path()), text(home.path()));
     change(&mut env);
@@ -148,11 +150,11 @@ async fn logs_the_protocol_of_a_session() {
 #[tokio::test]
 async fn a_worker_that_does_not_start_leaves_the_settings_unread() {
     let resolve = resolve_claude_settings(
-        ClaudeHistoryWorkerHost {
+        Arc::new(ClaudeHistoryWorkerHost {
             executable_path: "/nowhere/ortres-node".to_owned(),
             is_executable: true,
             entry: String::new(),
-        },
+        }),
         Vec::new(),
     );
     let asked = ResolveSettingsOptions {

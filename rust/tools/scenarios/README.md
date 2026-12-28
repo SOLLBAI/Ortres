@@ -51,6 +51,7 @@ traces; `--keep` keeps the temporary data directories.
 | `relay-and-sign-in`          | `cloud.getRelayClientStatus`, and `sourceControl.signInCancel` and `signOut` with nobody signed in. Nothing is installed or signed in.                                                                                                                                  |
 | `pull-request-refreshes`     | Follow the pull request refreshes, invalidate everything and wait for a new revision, then list the pull requests of a project without a remote. Asks no host.                                                                                                          |
 | `codex-turns`                | On a server of its own with a Codex instance: a message, a command that is approved, one that is refused, a stop in a running turn, a message in the same native thread after the server restarts, and a launch in a new worktree, sent twice.                          |
+| `claude-turns`               | On a server of its own with a Claude instance: a message, a command that is approved, one that is refused, a stop in a running turn, and a message in the same native session after the server restarts.                                                                |
 | `thread-queue`               | Queue two messages behind a running turn, edit one, answer the question, and see all three run in order.                                                                                                                                                                |
 | `thread-steer`               | Steer a turn that waits for an answer, then answer the question of the new one.                                                                                                                                                                                         |
 | `thread-stop`                | Stop a turn that waits for an answer, resume the queue and send another message.                                                                                                                                                                                        |
@@ -114,6 +115,9 @@ The scenario makes the lock that old instead of waiting.
 - `codex-flow.mjs` drives `fake-codex.mjs`, which stands in for `codex app-server`. Its server gets an
   empty user home and has that program first on `PATH`, and the flow fails when Codex starts with any
   other `CODEX_HOME`.
+- `claude-flow.mjs` does the same with `fake-claude.mjs`, which stands in for the stream-json mode of
+  the Claude CLI and keeps its transcripts where the SDK looks for them. No Claude or Anthropic
+  variable of the machine reaches the server.
 - `thread-flows.mjs` drives the threads and `thread-tables.mjs` reads and evens out what they leave.
   The two restart flows come last, since they also check the threads of the flows before them.
 - Volatile values (temporary paths, timestamps, PIDs, generated IDs) are masked by

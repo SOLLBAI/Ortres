@@ -78,10 +78,61 @@ pub fn node_hold(node: Arc<NodeCalls>, driver: &'static str) -> RuntimeHold {
     Arc::new(move || acquire(Arc::clone(&node), driver).boxed())
 }
 
-struct NodeLease {
+/// The requests of one kind of lease that Node gives.
+pub struct LeaseTags {
+    pub acquire: &'static str,
+    pub renew: &'static str,
+    pub release: &'static str,
+}
+
+const INSTALL_HOLD: LeaseTags = LeaseTags {
+    acquire: HOLD,
+    renew: HOLD_RENEW,
+    release: HOLD_RELEASE,
+};
+
+/// A lease that Node gave, renewed until it is dropped.
+pub struct NodeLease {
     node: Arc<NodeCalls>,
+    tags: &'static LeaseTags,
     id: String,
+    held: Arc<Held>,
     renewer: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl NodeLease {
+    /// The lease and Node's answer. `None` when Node did not give it; nothing is held then.
+    pub async fn acquire(
+        node: Arc<NodeCalls>,
+        tags: &'static LeaseTags,
+        mut payload: Value,
+        timeout: Duration,
+    ) -> Option<(Self, Value)> {
+        let mut lease = Self {
+            node,
+            tags,
+            id: uuid::Uuid::new_v4().to_string(),
+            held: Arc::default(),
+            renewer: None,
+        };
+        payload["leaseId"] = json!(lease.id);
+        let answer = lease.node.call(tags.acquire, payload, timeout).await.ok()?;
+        // The wait may have used up the lease's time, so it counts from a renewal.
+        if renew(&lease.node, tags, &lease.id, &lease.held).await != Some(true) {
+            return None;
+        }
+        let (node, id) = (Arc::clone(&lease.node), lease.id.clone());
+        let held = Arc::clone(&lease.held);
+        lease.renewer = Some(tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(RENEW_EVERY).await;
+                if renew(&node, tags, &id, &held).await == Some(false) {
+                    return;
+                }
+            }
+        }));
+        Some((lease, answer))
+    }
 }
 
 /// Also cancels an acquisition Node is still waiting on.
@@ -90,62 +141,41 @@ impl Drop for NodeLease {
         if let Some(renewer) = self.renewer.take() {
             renewer.abort();
         }
-        // Without a runtime the process is ending, and the hold lapses in Node.
+        // Without a runtime the process is ending, and the lease lapses in Node.
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
         let (node, payload) = (Arc::clone(&self.node), json!({ "leaseId": self.id }));
+        let release = self.tags.release;
         runtime.spawn(async move {
-            if node
-                .call(HOLD_RELEASE, payload, CALL_TIMEOUT)
-                .await
-                .is_err()
-            {
-                tracing::debug!("Node did not take back an install hold; it lapses on its own");
+            if node.call(release, payload, CALL_TIMEOUT).await.is_err() {
+                tracing::debug!(
+                    release,
+                    "Node did not take back a lease; it lapses on its own"
+                );
             }
         });
     }
 }
 
 async fn acquire(node: Arc<NodeCalls>, driver: &str) -> Option<HeldRuntime> {
-    let id = uuid::Uuid::new_v4().to_string();
-    let mut lease = NodeLease {
-        node: Arc::clone(&node),
-        id: id.clone(),
-        renewer: None,
-    };
-    let payload = json!({ "leaseId": id, "driver": driver });
-    let answer = node.call(HOLD, payload, ACQUIRE_TIMEOUT).await.ok()?;
+    let payload = json!({ "driver": driver });
+    let (lease, answer) = NodeLease::acquire(node, &INSTALL_HOLD, payload, ACQUIRE_TIMEOUT).await?;
     let leased = answer
         .get("leased")?
         .as_array()?
         .iter()
         .map(|key| key.as_str().map(str::to_owned))
         .collect::<Option<Vec<_>>>()?;
-    let held = Arc::new(Held::default());
-    // The wait may have used up the hold's time, so it counts from a renewal.
-    if renew(&node, &id, &held).await != Some(true) {
-        return None;
-    }
-    lease.renewer = Some(tokio::spawn({
-        let held = Arc::clone(&held);
-        async move {
-            loop {
-                tokio::time::sleep(RENEW_EVERY).await;
-                if renew(&node, &id, &held).await == Some(false) {
-                    return;
-                }
-            }
-        }
-    }));
+    let held = Arc::clone(&lease.held);
     Some(HeldRuntime::new(leased, move || held.is_held(), lease))
 }
 
-/// Whether Node still has the hold; `None` when it did not say, and the last answer then ages.
-async fn renew(node: &NodeCalls, id: &str, held: &Held) -> Option<bool> {
+/// Whether Node still has the lease; `None` when it did not say, and the last answer then ages.
+async fn renew(node: &NodeCalls, tags: &LeaseTags, id: &str, held: &Held) -> Option<bool> {
     let sent_at = SystemTime::now();
     let answer = node
-        .call(HOLD_RENEW, json!({ "leaseId": id }), CALL_TIMEOUT)
+        .call(tags.renew, json!({ "leaseId": id }), CALL_TIMEOUT)
         .await
         .ok()?;
     let renewed = answer == Value::Bool(true);
