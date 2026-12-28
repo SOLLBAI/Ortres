@@ -1,5 +1,5 @@
 {
-  "name": "v* tags",
+  "name": "Protect release tags",
   "target": "tag",
   "enforcement": "active",
   "conditions": {
