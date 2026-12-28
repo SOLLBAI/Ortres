@@ -14,13 +14,13 @@ use tokio::sync::Notify;
 
 use super::*;
 use crate::checkpoint_capture_service::CheckpointCaptureExecutionError;
-use crate::run_execution_service::RunExecutionCause;
 use crate::effect_outbox::sql::SqlEffectOutbox;
 use crate::effect_outbox::{
     EffectOutboxV2Shape, OrchestrationEffectRequestV2, OrchestrationEffectStatusV2,
     OrchestrationEffectV2, PendingOrchestrationEffectV2,
 };
 use crate::effect_worker::{EffectExecutionError, EffectExecutor, EffectWorker};
+use crate::run_execution_service::RunExecutionCause;
 use crate::sql_client::{Clock, SqlClient};
 
 type Steps = Arc<Mutex<Vec<String>>>;

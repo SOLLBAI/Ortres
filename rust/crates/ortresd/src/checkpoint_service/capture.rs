@@ -362,7 +362,7 @@ impl Service {
     /// `thread` holds `projectId` and `worktreePath`. With it, the tracked repositories it reaches
     /// get a baseline too, a few at a time and all within one budget, so many repositories delay a
     /// turn no longer than one. A repository that misses the budget has no baseline this turn.
-    async fn capture_baseline(
+    pub(super) async fn capture_baseline(
         self: &Arc<Self>,
         scope: Value,
         ordinal: i64,
@@ -757,7 +757,9 @@ impl RunExecutionCheckpoints for CheckpointService {
                 .await
         });
         captured
-            .map(|captured| captured.map_err(|cause| Arc::new(RunExecutionCause(cause)) as BoxError))
+            .map(|captured| {
+                captured.map_err(|cause| Arc::new(RunExecutionCause(cause)) as BoxError)
+            })
             .boxed()
     }
 }
@@ -795,7 +797,8 @@ impl CaptureCheckpoints for CheckpointService {
         input: MaterializeBaselineInput,
     ) -> BoxFuture<'_, Value> {
         let service = Arc::clone(&self.0);
-        ended_off_thread(async move { service.materialize_baseline_checkpoint(input).await }).boxed()
+        ended_off_thread(async move { service.materialize_baseline_checkpoint(input).await })
+            .boxed()
     }
 
     fn capture(&self, input: CaptureInput) -> BoxFuture<'_, Value> {

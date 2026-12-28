@@ -171,3 +171,10 @@ with the events `subscribePreviewEvents` sent meanwhile as the last line. `recor
 <token file>` writes `node.ndjson` with the replies as they are on the wire. No case opens a tab with
 `"runtime": "server"`, which would start a browser. Times, the server's id and the tab ids are masked
 when compared.
+
+## `checkpoint_capture`
+
+Not an RPC method: what Node's `CheckpointService` and `CheckpointCaptureService` ask of Git, commit
+and read back over a run's life. `record.mts` runs both on an in-memory database over a scripted
+`CheckpointStore`, so no Git repository is involved, and writes `node.jsonl`. Every id and time in
+it is made up; the random ids of the committed events are left out.

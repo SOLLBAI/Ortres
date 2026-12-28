@@ -158,11 +158,7 @@ impl CaptureEvents for SqlEventSink {
         &self,
         input: CommitCommandInput,
     ) -> BoxFuture<'_, Result<(), EventSinkWriteError>> {
-        Box::pin(async move {
-            SqlEventSink::commit_command(self, input)
-                .await
-                .map(|_| ())
-        })
+        Box::pin(async move { SqlEventSink::commit_command(self, input).await.map(|_| ()) })
     }
 }
 
@@ -228,7 +224,10 @@ fn owned(value: &Value) -> String {
 
 /// Runs settle before capture; `waiting` is a run persisted before captures ran after settling.
 fn is_settled(run: &Value) -> bool {
-    matches!(text(&run["status"]), "completed" | "interrupted" | "cancelled")
+    matches!(
+        text(&run["status"]),
+        "completed" | "interrupted" | "cancelled"
+    )
 }
 
 /// `None` when there is nothing to capture.
@@ -529,12 +528,13 @@ impl CaptureServices {
     ) -> Result<(), RunExecutionCause> {
         let Recording {
             input,
-            target: Target {
-                run,
-                root_node,
-                scope,
-                ..
-            },
+            target:
+                Target {
+                    run,
+                    root_node,
+                    scope,
+                    ..
+                },
             command_id,
             captured_at,
         } = *recording;
