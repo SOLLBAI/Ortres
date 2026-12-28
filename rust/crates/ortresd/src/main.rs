@@ -358,6 +358,7 @@ mod provider {
         pub mod antigravity_usage;
         pub mod claude_maintenance;
         pub mod codex_driver;
+        pub mod codex_driver_env;
         pub mod codex_managed_provider;
         pub mod codex_usage;
         #[cfg(test)]

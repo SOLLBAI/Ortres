@@ -164,6 +164,7 @@ import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
 import * as OrtresdDatabaseStorage from "./ortresd/OrtresdDatabaseStorage.ts";
 import * as OrtresdDevices from "./ortresd/OrtresdDevices.ts";
 import * as OrtresdDispatch from "./ortresd/OrtresdDispatch.ts";
+import * as OrtresdCodexInstances from "./ortresd/OrtresdCodexInstances.ts";
 import * as OrtresdInstallation from "./ortresd/OrtresdInstallation.ts";
 import * as OrtresdInference from "./ortresd/OrtresdInference.ts";
 import * as OrtresdLocalEngines from "./ortresd/OrtresdLocalEngines.ts";
@@ -670,6 +671,7 @@ const layerVcs = Layer.empty.pipe(
     Layer.mergeAll(
       OrtresdAcpManagement.layer,
       OrtresdAcpRegistry.layer,
+      OrtresdCodexInstances.layer,
       OrtresdInstallation.layer,
       OrtresdSecrets.layer,
     ),
@@ -956,6 +958,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   // Gives ortresd the restore of a thread's missing worktree, for the terminals it opens.
   OrtresdTerminals.layerRegister,
   ProviderInstallation.layer,
+  // Gives ortresd what its Codex adapter needs of the provider instances here.
+  OrtresdCodexInstances.layerRegister,
   // Gives ortresd the checks, holds and refreshes around its runtime installs.
   OrtresdInstallation.layerRegister.pipe(Layer.provide(ProviderInstallation.layer)),
   ReplayMarkers.layer,

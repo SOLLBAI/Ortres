@@ -31,6 +31,7 @@ import * as OrtresdDatabaseStorage from "./OrtresdDatabaseStorage.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
 import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 import * as OrtresdGitHubAppTokens from "./OrtresdGitHubAppTokens.ts";
+import * as OrtresdCodexInstances from "./OrtresdCodexInstances.ts";
 import * as OrtresdHostFeeds from "./OrtresdHostFeeds.ts";
 import * as OrtresdInstallation from "./OrtresdInstallation.ts";
 import * as OrtresdInference from "./OrtresdInference.ts";
@@ -147,6 +148,7 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "peerLinksEnabled",
   "peerLinkProbeFailure",
   // Opening and closing a session waits for them, and they wait for nothing of ortresd's.
+  "orchestrationCodex",
   "orchestrationCredentials",
   "orchestrationSettings",
   "orchestrationSignInChanging",
@@ -388,6 +390,7 @@ export const layer = Layer.effectDiscard(
     OrtresdWorkflowCheck.makeHandlers,
     OrtresdAcpRegistry.makeHandlers,
     OrtresdAcpManagement.makeHandlers,
+    OrtresdCodexInstances.makeHandlers,
     OrtresdInstallation.makeHandlers,
     OrtresdGitHubAppTokens.makeHandlers,
     OrtresdProjectClones.makeHandlers,

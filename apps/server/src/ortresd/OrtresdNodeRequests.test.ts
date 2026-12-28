@@ -28,6 +28,7 @@ import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
 import * as OrtresdAcpManagement from "./OrtresdAcpManagement.ts";
 import * as OrtresdAcpRegistry from "./OrtresdAcpRegistry.ts";
 import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
+import * as OrtresdCodexInstances from "./OrtresdCodexInstances.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
 import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 import * as OrtresdInstallation from "./OrtresdInstallation.ts";
@@ -445,6 +446,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             OrtresdAcpManagement.layer,
             OrtresdSecrets.layer,
             OrtresdAcpRegistry.layer,
+            OrtresdCodexInstances.layer,
             OrtresdInstallation.layer,
             OrtresdCheckoutGuard.layer,
             OrtresdUsagePlan.layer,

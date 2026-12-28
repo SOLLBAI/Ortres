@@ -27,7 +27,7 @@ use super::harness::{
 
 const THREAD: &str = "failure-thread";
 const TURN: &str = "failure-turn";
-const PROMPT: &str = "Continue.";
+pub const PROMPT: &str = "Continue.";
 const RESET_AT: &str = "2033-05-19T07:20:00.000Z";
 
 pub fn failed(thread: &str, turn: &str, error: &Value) -> Entry {
@@ -152,7 +152,7 @@ fn capacity_delay(attempt: u32) -> u64 {
 }
 
 /// The script of one row of the capacity table.
-fn capacity_script(outcome: &str) -> Vec<Entry> {
+pub fn capacity_script(outcome: &str) -> Vec<Entry> {
     let native = |attempt: u32| format!("{THREAD}-{attempt}");
     let failure = |attempt: u32| {
         [
