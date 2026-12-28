@@ -256,12 +256,12 @@ const startTask = (toolUseId, type, description, fields = {}, onStop = () => {})
 };
 
 let announcedTasks = "[]";
-// Adapters only keep opaque background Bash in the roster; announcing subagent or workflow
-// tasks made both emit a no-op provider-thread update whose persistence raced run teardown.
+// The workflow task is not part of the background roster; announcing it made both adapters emit
+// a no-op provider-thread update whose persistence raced run teardown.
 const tellTasks = () => {
   const next = JSON.stringify(
     [...tasks.values()]
-      .filter(({ frame }) => frame.task_type === "local_bash")
+      .filter(({ frame }) => frame.task_type !== "local_workflow")
       .map(({ frame }) => frame),
   );
   if (next === announcedTasks) return;
