@@ -65,7 +65,8 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import { makeRelayEnvironmentClient } from "../relay/relayEnvironmentClient.ts";
-import { loopbackUrlHostForAddress } from "../startupAccess.ts";
+import { SidecarHost } from "../sidecar.ts";
+import { localListener } from "../startupAccess.ts";
 import {
   type CliDesiredLinkMode,
   dropRevokedCloudLink,
@@ -538,6 +539,7 @@ const make = Effect.gen(function* () {
   const cliTokenManager = yield* CliTokenManager.CloudCliTokenManager;
   const httpClient = yield* HttpClient.HttpClient;
   const httpServer = yield* HttpServer.HttpServer;
+  const sidecarHost = yield* SidecarHost;
   const awarenessRelay = yield* AgentAwarenessRelay.AgentAwarenessRelay;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
@@ -603,12 +605,12 @@ const make = Effect.gen(function* () {
 
   // The tunnel must reach this server, so the signed origin is its own loopback address, never the caller's.
   const serverLoopbackOrigin = Effect.gen(function* () {
-    const address = httpServer.address;
-    if (typeof address === "string" || !("port" in address)) {
+    const listener = yield* localListener(sidecarHost, httpServer.address);
+    if (listener === undefined) {
       return yield* new CloudLinkInternalError({ operation: "resolve-server-origin" });
     }
     const { origin } = parseManagedEndpointLocalOrigin(
-      `http://${loopbackUrlHostForAddress(address)}:${address.port}`,
+      `http://${listener.urlHost}:${listener.port}`,
     );
     if (!isLoopbackEndpointOrigin(origin)) {
       return yield* new CloudLinkOriginInvalidError({ origin: "local" });
@@ -1210,12 +1212,12 @@ const make = Effect.gen(function* () {
     function* (payload: RelayEnvironmentConfigRequest) {
       const result = yield* applyCloudRelayConfig(payload, { replaceRevokedLink: true });
       if (payload.endpointRuntime?.providerKind === "cloudflare_tunnel") {
-        const address = httpServer.address;
-        if (typeof address === "string" || !("port" in address)) {
+        const listener = yield* localListener(sidecarHost, httpServer.address);
+        if (listener === undefined) {
           return yield* new CloudLinkInternalError({ operation: "resolve-server-origin" });
         }
         const registration = yield* registerManagedTunnelRecovery(
-          `http://${loopbackUrlHostForAddress(address)}:${address.port}`,
+          `http://${listener.urlHost}:${listener.port}`,
         ).pipe(
           Effect.retry({
             times: 2,

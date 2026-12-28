@@ -168,7 +168,7 @@ async function runBackend(backendName, options, flowList) {
   }
   const start = (extra = {}) =>
     startBackend({
-      backend: backendName === "node" ? "node" : "ortresd",
+      backend: backendName === THREADS_BACKEND ? "ortresd" : backendName,
       rustOrchestrator: options.rustOrchestrator || backendName === THREADS_BACKEND,
       repoRoot,
       ortresdPath,
@@ -229,7 +229,7 @@ async function main() {
         "Usage: node rust/tools/scenarios/run.mjs [options]",
         "",
         "Options:",
-        "  --backend both|node|ortresd   Servers to run (default: both)",
+        "  --backend both|node|ortresd|t3  Servers to run (default: both, node and ortresd)",
         "  --ortresd <path>              Path to the ortresd binary",
         "  --flows a,b                   Run only the named flows",
         "  --out <file>                  Write the normalized results as JSON",
@@ -240,8 +240,8 @@ async function main() {
     );
     return 0;
   }
-  if (!["both", "node", "ortresd"].includes(options.backend)) {
-    throw new Error(`--backend must be both, node, or ortresd (got ${options.backend})`);
+  if (!["both", "node", "ortresd", "t3"].includes(options.backend)) {
+    throw new Error(`--backend must be both, node, ortresd, or t3 (got ${options.backend})`);
   }
   const flowList = selectedFlows(options.flows);
   const backendNames = options.backend === "both" ? ["node", "ortresd"] : [options.backend];

@@ -167,15 +167,19 @@ jobs:
           FLOWS: ${{ inputs.flows }}
           SWITCH: ${{ inputs.rust-orchestrator && '--rust-orchestrator' || '' }}
         run: |
-          node rust/tools/scenarios/run.mjs --backend both $SWITCH --verbose \
-            --ortresd rust/target/debug/ortresd ${FLOWS:+--flows "$FLOWS"} \
-            --out "$RUNNER_TEMP/scenario-results.json"
+          status=0
+          for backend in both t3; do
+            node rust/tools/scenarios/run.mjs --backend "$backend" $SWITCH --verbose \
+              --ortresd rust/target/debug/ortresd ${FLOWS:+--flows "$FLOWS"} \
+              --out "$RUNNER_TEMP/scenario-results-$backend.json" || status=1
+          done
+          exit "$status"
 
       - name: Upload scenario results
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scenario-results
-          path: ${{ runner.temp }}/scenario-results.json
+          path: ${{ runner.temp }}/scenario-results-*.json
           if-no-files-found: ignore
           retention-days: 7

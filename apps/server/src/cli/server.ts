@@ -8,6 +8,7 @@ import * as CliError from "effect/cli/CliError";
 
 import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
+import * as OrtresdProcess from "../ortresd/OrtresdProcess.ts";
 import { stopOnLauncherLoss } from "../launcherWatch.ts";
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -39,9 +40,14 @@ const runServerCommand = Effect.fn("server.runServerCommand")(function* (
   );
   // Settings' Reclaim stops the server; repair once the database is closed, before the restart.
   // ortresd still has it open then, and opens it only after this server starts listening.
-  const run = Option.isSome((yield* SidecarConfig).port)
-    ? Effect.andThen(repair, serve)
-    : serve.pipe(Effect.ensuring(repair));
+  const run = OrtresdProcess.run(
+    config,
+    Effect.gen(function* () {
+      return yield* Option.isSome((yield* SidecarConfig).port)
+        ? Effect.andThen(repair, serve)
+        : serve.pipe(Effect.ensuring(repair));
+    }),
+  );
   if (config.mode !== "desktop" || config.desktopBootstrapToken === undefined) return yield* run;
   return yield* stopOnLauncherLoss(run);
 });
