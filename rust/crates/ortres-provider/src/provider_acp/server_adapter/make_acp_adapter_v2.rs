@@ -672,6 +672,9 @@ mod tests {
             .expect("the session did not get there")
     }
 
+    /// Lets tasks go on until they wait. Not enough before `advance` when a spawned step reads
+    /// files, as loading a session does: the disk decides when it goes on. See
+    /// [`Open::sleeps_for`].
     async fn settle() {
         for _ in 0..200 {
             tokio::task::yield_now().await;
@@ -777,6 +780,16 @@ mod tests {
                 left -= step;
                 settle().await;
             }
+        }
+
+        /// Waits until the session has begun to sleep for `duration`.
+        async fn sleeps_for(&self, duration: Duration) {
+            soon(async {
+                while !lock(&self.host.sleeps).contains(&duration) {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
         }
 
         async fn next(&mut self) -> Value {

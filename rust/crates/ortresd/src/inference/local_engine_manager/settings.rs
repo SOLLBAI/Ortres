@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
-//! What the manager needs of `ServerSettingsService` and the live `InferenceServerRegistry`. Both
-//! are Node's, which answers `localEngineSettings`
+//! What the manager needs of `ServerSettingsService` and the live `InferenceServerRegistry`. The
+//! settings are Node's, which answers `localEngineSettings`
 //! (apps/server/src/ortresd/OrtresdLocalEngines.ts) without sending any server's key.
 
 use std::sync::Arc;
@@ -109,9 +109,11 @@ impl LocalEngineSettings for NodeLocalEngineSettings {
     }
 
     fn refresh(&self, id: String) -> BoxFuture<'static, ()> {
-        let answer = self.call(json!({ "op": "refresh", "id": id }));
+        let refreshed =
+            tokio::time::timeout(TIMEOUT, crate::inference::inference_host::refresh(id));
         Box::pin(async move {
-            answer.await;
+            // A slow server shows as such in the list, and the engine runs either way.
+            let _ = refreshed.await;
         })
     }
 }
@@ -156,12 +158,10 @@ mod tests {
             .await;
         let id = "mine".to_owned();
         settings.update_settings(ServerUpdate::Enable { id }).await;
-        settings.refresh("mine".to_owned()).await;
         let asked = [
             json!({ "op": "get" }),
             json!({ "op": "add", "id": "local-vllm", "server": { "enabled": true } }),
             json!({ "op": "enable", "id": "mine" }),
-            json!({ "op": "refresh", "id": "mine" }),
         ];
         assert_eq!(
             node.asked(),
@@ -175,7 +175,6 @@ mod tests {
         for node in [Arc::clone(&node.node), Arc::default()] {
             let settings = NodeLocalEngineSettings::new(node);
             assert_eq!(settings.get_settings().await.inference_servers, None);
-            settings.refresh("mine".to_owned()).await;
         }
         let none = json!({ "environment": {}, "inferenceServers": [] });
         assert_eq!(read_settings(&none).inference_servers, Some(Vec::new()));

@@ -8,6 +8,7 @@ use ortres_provider::claude_catalog_effort::{
 use ortres_provider::claude_model_catalog::{
     ClaudeModelCatalog, resolve_claude_model_slug, resolve_claude_reported_model_slug,
 };
+use ortres_provider::claude_plan_steps::ClaudeTaskList;
 use ortres_provider::claude_query_options::CompiledClaudeSelection;
 use ortres_provider::claude_session_runtime::ClaudeSessionHost;
 use ortres_provider::provider_core::server_random_uuid::random_uuid_v4;
@@ -17,7 +18,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::lock;
-use super::settings::subagent_transcript_effort;
+use super::settings::{read_claude_task_list, subagent_transcript_effort};
 use crate::claude_model_options::{CompiledClaudeModelSelection, compile_claude_model_selection};
 use crate::provider::claude_usage_limits::ClaudeScopedLimitNames;
 
@@ -103,6 +104,8 @@ pub(super) struct ClaudeHost {
     pub catalog: SharedCatalog,
     pub scoped_limit_names: Arc<Mutex<ClaudeScopedLimitNames>>,
     pub claude_config_dir: Option<String>,
+    /// `CLAUDE_CODE_TASK_LIST_ID`.
+    pub task_list_id: Option<String>,
     pub home_directory: String,
 }
 
@@ -178,6 +181,20 @@ impl ClaudeSessionHost for ClaudeHost {
             cwd?,
             native_thread_id,
             task_id,
+        )
+    }
+
+    fn read_task_list(
+        &mut self,
+        cwd: Option<&str>,
+        native_thread_id: &str,
+    ) -> Option<ClaudeTaskList> {
+        read_claude_task_list(
+            self.claude_config_dir.as_deref(),
+            self.task_list_id.as_deref(),
+            &self.home_directory,
+            cwd,
+            native_thread_id,
         )
     }
 }

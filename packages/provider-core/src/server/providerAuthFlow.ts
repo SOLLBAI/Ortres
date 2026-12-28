@@ -57,6 +57,59 @@ interface Flow {
     | undefined;
 }
 
+/** The sessions that run on a credential: a change of it admits none and stops those that run. */
+export const makeSessionAccess = (options: {
+  readonly instanceId: ProviderInstanceId;
+  /** Held while a session is admitted. */
+  readonly lock: Semaphore.Semaphore;
+  readonly isChanging: () => boolean;
+}) => {
+  const sessions = new Set<Scope.Closeable>();
+  const stopOwnedSessions = Effect.suspend(() =>
+    Effect.forEach(Array.from(sessions), (session) => Scope.close(session, Exit.void), {
+      discard: true,
+      concurrency: "unbounded",
+    }),
+  );
+  const withAccess: NonNullable<ProviderAuth.ProviderAuthController["withAccess"]> = (task) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const parent = yield* Scope.Scope;
+        const child = yield* options.lock.withPermit(
+          Effect.gen(function* () {
+            if (options.isChanging())
+              return yield* new ProviderSetupError({
+                instanceId: options.instanceId,
+                operation: "session",
+                detail: "Provider sign-in is changing. Try again after it finishes.",
+              });
+            const child = yield* Scope.make();
+            sessions.add(child);
+            yield* Scope.addFinalizer(
+              child,
+              Effect.sync(() => {
+                sessions.delete(child);
+              }),
+            );
+            yield* Scope.addFinalizer(parent, Scope.close(child, Exit.void));
+            return child;
+          }),
+        );
+        const fiber = yield* restore(task).pipe(
+          Effect.provideService(Scope.Scope, child),
+          Effect.forkIn(child),
+        );
+        return yield* restore(Fiber.await(fiber)).pipe(
+          Effect.flatten,
+          Effect.onExit((result) =>
+            Exit.isFailure(result) ? Scope.close(child, Exit.void) : Effect.void,
+          ),
+        );
+      }),
+    );
+  return { stopOwnedSessions, withAccess };
+};
+
 export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
   readonly instanceId: ProviderInstanceId;
   readonly credentialBinding: NonNullable<ProviderAuth.ProviderAuthController["credentialBinding"]>;
@@ -89,13 +142,12 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
   const snapshot = yield* SubscriptionRef.make({ owner: null as string | null, state: empty });
   let active: Flow | undefined;
   let operation: "idle" | "auth" | "stopping" | "closed" = "idle";
-  const sessions = new Set<Scope.Closeable>();
-  const stopOwnedSessions = Effect.suspend(() =>
-    Effect.forEach(Array.from(sessions), (session) => Scope.close(session, Exit.void), {
-      discard: true,
-      concurrency: "unbounded",
-    }),
-  );
+  const access = makeSessionAccess({
+    instanceId: options.instanceId,
+    lock,
+    isChanging: () => operation !== "idle",
+  });
+  const { stopOwnedSessions } = access;
   const publish = (flow: Flow, patch: Partial<ProviderAuthState>) =>
     Effect.suspend(() =>
       active === flow
@@ -214,42 +266,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
       }),
     ),
     isChangingCredentials: Effect.sync(() => operation !== "idle"),
-    withAccess: (task) =>
-      Effect.uninterruptibleMask((restore) =>
-        Effect.gen(function* () {
-          const parent = yield* Scope.Scope;
-          const child = yield* lock.withPermit(
-            Effect.gen(function* () {
-              if (operation !== "idle")
-                return yield* new ProviderSetupError({
-                  instanceId: options.instanceId,
-                  operation: "session",
-                  detail: "Provider sign-in is changing. Try again after it finishes.",
-                });
-              const child = yield* Scope.make();
-              sessions.add(child);
-              yield* Scope.addFinalizer(
-                child,
-                Effect.sync(() => {
-                  sessions.delete(child);
-                }),
-              );
-              yield* Scope.addFinalizer(parent, Scope.close(child, Exit.void));
-              return child;
-            }),
-          );
-          const fiber = yield* restore(task).pipe(
-            Effect.provideService(Scope.Scope, child),
-            Effect.forkIn(child),
-          );
-          return yield* restore(Fiber.await(fiber)).pipe(
-            Effect.flatten,
-            Effect.onExit((result) =>
-              Exit.isFailure(result) ? Scope.close(child, Exit.void) : Effect.void,
-            ),
-          );
-        }),
-      ),
+    withAccess: access.withAccess,
     start: (owner, stopSessions = Effect.void, selectedMethodId, returnUrl, callbackMode) =>
       lock.withPermit(
         Effect.gen(function* () {

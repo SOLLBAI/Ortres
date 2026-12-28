@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::future::{BoxFuture, FutureExt as _};
 use ortres_provider::provider_core::server_snapshot_probe::{Sleep, timeout_option};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
@@ -40,7 +40,7 @@ pub struct InferenceAdmissionError {
 }
 
 /// `InferenceRequestPurpose` (`packages/contracts`), by rank.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum InferenceRequestPurpose {
     Interactive,
@@ -49,7 +49,8 @@ pub enum InferenceRequestPurpose {
 }
 
 /// `AdmissionTicket`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AdmissionTicket {
     pub server_id: String,
     pub purpose: InferenceRequestPurpose,
