@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use futures::FutureExt as _;
 use ortres_db::Database;
-use ortres_orchestration::provider_adapter_registry::from_provider_instance_registry;
+use ortres_orchestration::provider_adapter_registry::{
+    ProviderAdapterRegistryV2, from_provider_instance_registry,
+};
 use ortres_orchestration::provider_commit_batch;
 use ortres_orchestration::provider_continuation_service::ProviderContinuationService;
 use ortres_orchestration::provider_session_manager::{
@@ -115,6 +117,7 @@ pub struct RunningThreads {
     pub project_enrichment: Arc<ProjectEnrichmentService>,
     pub launches: NodeLaunches,
     pub projects: Arc<ProjectService>,
+    pub provider_adapters: Arc<dyn ProviderAdapterRegistryV2>,
     /// Empty once the threads were stopped.
     work: Mutex<Option<Work>>,
     /// Held for the life of the process, as `runtime` can write that long. Its connection is not
@@ -302,6 +305,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         cwd,
         worker_id: format!("orchestration-v2:ortresd:{}", std::process::id()),
     };
+    let provider_adapters = Arc::clone(&ports.provider_adapters);
     let runtime = layer(stores, ports).await;
     let runtime = runtime.map_err(|error| format!("The orchestrator did not start: {error}"))?;
     let (workers, recovered) = runtime.start().await.map_err(|error| error.to_string())?;
@@ -320,6 +324,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         project_enrichment,
         launches,
         projects: workspace.projects,
+        provider_adapters,
         work: Mutex::new(Some(Work {
             workers,
             _continuations: continuations,
