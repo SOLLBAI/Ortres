@@ -44,6 +44,7 @@ import * as OrtresdSourceControlDiscovery from "./OrtresdSourceControlDiscovery.
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
+import * as OrtresdThreadCredentials from "./OrtresdThreadCredentials.ts";
 import * as OrtresdTriage from "./OrtresdTriage.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
@@ -117,6 +118,9 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   // A link request waits for these, and they wait for no other request of ortresd's.
   "peerLinksEnabled",
   "peerLinkProbeFailure",
+  // Opening and closing a session waits for them, and they wait for nothing of ortresd's.
+  "orchestrationCredentials",
+  "orchestrationSettings",
 ]);
 const RETRY_BASE = Duration.seconds(1);
 const RETRY_MAX = Duration.seconds(30);
@@ -362,6 +366,7 @@ export const layer = Layer.effectDiscard(
     OrtresdScheduledTasks.makeHandlers,
     OrtresdDatabaseStorage.makeHandlers,
     OrtresdOrchestration.makeHandlers,
+    OrtresdThreadCredentials.makeHandlers,
     OrtresdTriage.makeHandlers,
     OrtresdPeerLinks.makeHandlers,
     OrtresdSourceControlDiscovery.makeHandlers,
