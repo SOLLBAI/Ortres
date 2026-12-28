@@ -78,6 +78,50 @@ fn transcript_path(host: &Host, relative: &str) -> String {
     at(host, &format!("home/{relative}"))
 }
 
+fn base_provider_instances(host: &Host) -> serde_json::Map<String, Value> {
+    let claude = at(host, "home/.claude");
+    let codex = at(host, "home/.codex");
+    let pi_agent = path_join(&claude, "pi-agent");
+    let mut instances = serde_json::Map::new();
+    instances.insert(
+        "claudeAgent".to_owned(),
+        json!({
+            "driver": "claudeAgent",
+            "enabled": true,
+            "config": { "homePath": claude },
+        }),
+    );
+    instances.insert(
+        "codex".to_owned(),
+        json!({
+            "driver": "codex",
+            "enabled": true,
+            "config": { "homePath": codex },
+        }),
+    );
+    instances.insert(
+        "pi".to_owned(),
+        json!({
+            "driver": "pi",
+            "enabled": true,
+            "environment": [
+                {
+                    "name": "PI_CODING_AGENT_DIR",
+                    "value": pi_agent,
+                    "sensitive": false,
+                },
+                {
+                    "name": "PI_CODING_AGENT_SESSION_DIR",
+                    "value": "",
+                    "sensitive": false,
+                },
+            ],
+            "config": {},
+        }),
+    );
+    instances
+}
+
 fn write_transcript(host: &Host, relative: &str, contents: &str, mtime_ms: i64) {
     write_file(
         Path::new(&host.root),
@@ -336,7 +380,10 @@ async fn keeps_codex_rollout_cwds_when_the_codex_state_database_is_unreadable() 
             json!({ "path": candidate["path"], "threadCount": candidate["threadCount"] })
         })
         .collect();
-    assert_eq!(candidates, vec![json!({ "path": workspace, "threadCount": 1 })]);
+    assert_eq!(
+        candidates,
+        vec![json!({ "path": workspace, "threadCount": 1 })]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -378,9 +425,10 @@ async fn skips_a_rewound_codex_rollout_whose_inherited_history_is_unavailable() 
 async fn skips_excessive_records_without_blocking_an_older_valid_transcript() {
     let host = empty_host().await;
     let workspace = workspace(&host, "workspace");
-    for (session_id, record_count, mtime_ms) in
-        [("excessive", 100_001, NOW_MS), ("older", 100_000, NOW_MS - 1_000)]
-    {
+    for (session_id, record_count, mtime_ms) in [
+        ("excessive", 100_001, NOW_MS),
+        ("older", 100_000, NOW_MS - 1_000),
+    ] {
         write_transcript(
             &host,
             &format!(".claude/pi-agent/sessions/--workspace--/{session_id}.jsonl"),
@@ -513,7 +561,11 @@ async fn ignores_sessions_without_visible_messages_without_spending_the_import_b
                 ],
             )
         };
-        let contents = records.iter().map(|record| record.to_string()).collect::<Vec<_>>().join("\n");
+        let contents = records
+            .iter()
+            .map(|record| record.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
         transcripts.push((path, contents));
     }
     transcripts.push((
@@ -579,11 +631,7 @@ async fn repeated_imports_reach_older_transcripts_behind_already_imported_ones()
             "timestamp": "2026-08-23T12:00:00.000Z",
             "message": { "role": "user", "content": format!("Prompt {index}") },
         });
-        let contents = format!(
-            "{}{}\n",
-            "{}\n".repeat(999),
-            record
-        );
+        let contents = format!("{}{}\n", "{}\n".repeat(999), record);
         write_transcript(
             &host,
             &format!(".claude/projects/p/{session_id}.jsonl"),
@@ -630,7 +678,7 @@ async fn lists_projects_whose_transcripts_sit_behind_already_imported_ones() {
             &host,
             &format!(".claude/projects/p/{session_id}.jsonl"),
             &contents,
-            NOW_MS - i64::try_from(index + 1).unwrap() * 60_000,
+            NOW_MS - i64::from(index + 1) * 60_000,
         );
     }
 
@@ -823,10 +871,7 @@ async fn imports_long_claude_history_beyond_the_selected_history_and_record_limi
 
     let outcomes = recent(&host, &workspace, Vec::new()).await;
     assert_eq!(
-        outcomes
-            .iter()
-            .map(tag)
-            .collect::<Vec<_>>(),
+        outcomes.iter().map(tag).collect::<Vec<_>>(),
         vec!["Importable"]
     );
     let [AgentSessionRecentThread::Importable { thread, .. }] = outcomes.as_slice() else {
@@ -898,7 +943,7 @@ async fn finds_the_newest_claude_sessions_in_a_large_home_beside_empty_ones() {
             &older_workspace
         };
         let relative = format!(".claude/projects/-slug-{index}/session-{index}.jsonl");
-        let mtime_ms = newest_ms - i64::try_from(age).unwrap() * 60_000;
+        let mtime_ms = newest_ms - i64::from(age) * 60_000;
         write_transcript(&host, &relative, &claude_session_line(cwd), mtime_ms);
         set_folder_mtime(
             &host,
@@ -906,7 +951,7 @@ async fn finds_the_newest_claude_sessions_in_a_large_home_beside_empty_ones() {
             mtime_ms,
         );
     }
-    let mut extras = serde_json::Map::new();
+    let mut extras = base_provider_instances(&host);
     for index in 0..40 {
         let home_path = at(&host, &format!("home/claude-empty-{index}"));
         fs::create_dir_all(&home_path).unwrap();
@@ -946,37 +991,42 @@ async fn passes_budget_a_home_frees_while_rescanning_to_the_homes_still_short() 
         fs::create_dir_all(&directory).unwrap();
         let mtime_ms = newest_ms - age_ms;
         for index in 0..count {
-            let path = path_resolve(&[&path_join(
-                &directory,
-                &format!("session-{index}.jsonl"),
-            )]);
+            let path = path_resolve(&[&path_join(&directory, &format!("session-{index}.jsonl"))]);
             fs::write(&path, claude_session_line(cwd)).unwrap();
             let written = File::options().write(true).open(&path).unwrap();
             written
-                .set_modified(UNIX_EPOCH + Duration::from_millis(u64::try_from(mtime_ms).unwrap()))
+                .set_modified(
+                    UNIX_EPOCH + Duration::from_millis(u64::try_from(mtime_ms).unwrap()),
+                )
                 .unwrap();
         }
     };
-    write_sessions("home/claude-medium", "projects/-medium", 8_000, &older_workspace, 60_000);
-    write_sessions("home/claude-large", "projects/-bulk", 11_000, &older_workspace, 60_000);
-    write_sessions("home/claude-large", "projects/-last", 1, &last_workspace, 0);
+    write_sessions(&medium_home, "projects/-medium", 8_000, &older_workspace, 60_000);
+    write_sessions(&large_home, "projects/-bulk", 11_000, &older_workspace, 60_000);
+    write_sessions(&large_home, "projects/-last", 1, &last_workspace, 0);
     let old_seconds = newest_ms - 3_600_000;
     set_folder_mtime(&host, "home/claude-large/projects/-last", old_seconds);
 
-    host.fixture.settings.update(json!({
-        "providerInstances": {
-            "claude-large": {
-                "driver": "claudeAgent",
-                "enabled": true,
-                "config": { "homePath": large_home },
-            },
-            "claude-medium": {
-                "driver": "claudeAgent",
-                "enabled": true,
-                "config": { "homePath": medium_home },
-            },
-        },
-    }));
+    let mut instances = base_provider_instances(&host);
+    instances.insert(
+        "claude-large".to_owned(),
+        json!({
+            "driver": "claudeAgent",
+            "enabled": true,
+            "config": { "homePath": large_home },
+        }),
+    );
+    instances.insert(
+        "claude-medium".to_owned(),
+        json!({
+            "driver": "claudeAgent",
+            "enabled": true,
+            "config": { "homePath": medium_home },
+        }),
+    );
+    host.fixture
+        .settings
+        .update(json!({ "providerInstances": instances }));
 
     let result = host.scanner.scan().await.unwrap().unwrap();
     let candidate = result["candidates"]
@@ -1143,9 +1193,7 @@ async fn skips_growth_during_reading_without_exceeding_reserved_bytes() {
         let outcomes = recent(&host, &workspace, Vec::new()).await;
         stop.store(true, Ordering::SeqCst);
         let written = writer.join().unwrap();
-        if written > 0
-            && matches!(outcomes.as_slice(), [AgentSessionRecentThread::Skipped])
-        {
+        if written > 0 && matches!(outcomes.as_slice(), [AgentSessionRecentThread::Skipped]) {
             skipped = true;
             break;
         }
