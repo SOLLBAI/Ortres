@@ -253,6 +253,7 @@ mod orchestration_thread_stop;
 mod orchestration_worker_schedule;
 #[cfg(test)]
 mod orchestration_writes;
+mod orchestrator_host_ports;
 mod orchestrator_runtime;
 mod owned_tables;
 #[path = "auth/payload_signer.rs"]
@@ -357,6 +358,7 @@ mod provider {
         pub mod antigravity_usage;
         pub mod claude_maintenance;
         pub mod codex_driver;
+        pub mod codex_driver_env;
         pub mod codex_managed_provider;
         pub mod codex_usage;
         #[cfg(test)]
@@ -783,7 +785,11 @@ async fn close_agents() {
         let engines = inference::local_engine_manager::LOCAL_ENGINES.get();
         let devices = device::device_service::live::DEVICES.get();
         tokio::join!(
-            acp_registry_host::close_all(),
+            async {
+                // The threads settle before their agents are taken away.
+                orchestrator_runtime::run::stop().await;
+                acp_registry_host::close_all().await;
+            },
             provider_sign_in::close_all(),
             project::project_clone_host::PROJECT_CLONES.close(),
             review_guides::REVIEW_GUIDES.close(),
@@ -1074,6 +1080,23 @@ async fn serve(
             Some(vcs.node().clone()),
         ),
     );
+    let ports = preview::port_scanner::rpc::PORT_DISCOVERY.get_or_init(|| {
+        preview::port_scanner::live::port_discovery(
+            vcs.node().clone(),
+            prepared.background.should_run_opportunistic_work(),
+        )
+    });
+    let of_threads = source_control.clone().zip(listen.git_command.clone());
+    orchestrator_runtime::run::set_services(of_threads.map(|(source_control, git)| {
+        orchestrator_runtime::run::ServerServices {
+            vcs: Arc::clone(&vcs),
+            tables: Arc::clone(&prepared.tables),
+            source_control,
+            git,
+            agent_profiles: Arc::clone(&agent_profiles),
+            ports: Arc::clone(ports),
+        }
+    }));
     let marketplace = Arc::new(listen.marketplace.clone());
     let marketplace_profiles = Arc::clone(&agent_profiles);
     let marketplace_manager =
@@ -1187,12 +1210,6 @@ async fn serve(
         background: prepared.background.clone(),
         project_folders: Arc::default(),
         thread_search: Arc::default(),
-    });
-    preview::port_scanner::rpc::PORT_DISCOVERY.get_or_init(|| {
-        preview::port_scanner::live::port_discovery(
-            state.vcs.node().clone(),
-            state.background.should_run_opportunistic_work(),
-        )
     });
     let app = Router::new()
         .fallback(proxy::handle)

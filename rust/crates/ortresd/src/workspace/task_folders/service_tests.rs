@@ -1487,6 +1487,7 @@ async fn a_dropped_creation_leaves_no_folder_worktree_branch_or_record() {
         base_branch: None,
         start_from_origin: false,
         project_commands: permitted(),
+        project_progress: None,
         on_claimed: None,
         on_repository: None,
     };
@@ -1744,6 +1745,7 @@ async fn a_project_folder_that_is_gone_is_named_in_the_error() {
         base_branch: None,
         start_from_origin: false,
         project_commands: ProjectCommands::Permitted.into(),
+        project_progress: None,
         on_claimed: None,
         on_repository: None,
     };

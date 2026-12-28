@@ -6,7 +6,10 @@ name: Rust branch check
 #   gh workflow run rust-branch-check.yml --ref <branch> -f package=<crate>  one crate, much sooner
 #   … -f package="<crate> <crate>"                                        several in one build
 # With -f os=windows-latest it runs the tests on Windows instead of Linux, without lint.
-# With -f scenarios=true the test job also runs the scenario suite, with a debug ortresd.
+# With -f scenarios=true it also builds ortresd and runs the scenario suite on the same system, with
+# the threads in ortresd (rust/tools/scenarios, --rust-orchestrator), then the ChatGPT sign-in.
+# -f flows=<a,b> picks the flows and leaves the sign-in out. Add -f rust-orchestrator=false to run
+# the suite as rust-workspace.yml does, first without the switch.
 # A pull request still needs every job of rust-workspace.yml.
 
 on:
@@ -22,9 +25,18 @@ on:
         options: [ubuntu-24.04, windows-latest]
         default: ubuntu-24.04
       scenarios:
-        description: Run the scenario suite too.
+        description: Also run the scenario suite with the threads in ortresd.
         type: boolean
         default: false
+      flows:
+        description: Flows of the scenario suite, with commas between them. Empty runs all.
+        type: string
+        default: ""
+
+      rust-orchestrator:
+        description: In the scenario suite, run the threads of all flows in ortresd.
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -47,7 +59,8 @@ jobs:
         check: ${{ fromJSON(inputs.os == 'windows-latest' && '["test"]' || '["lint", "test"]') }}
     env:
       PACKAGE: ${{ inputs.package }}
-      FEATURES: ${{ inputs.scenarios && matrix.check == 'test' && (inputs.package == '' || contains(format(' {0} ', inputs.package), ' ortresd ')) && '--features=ortresd/fake-openai' || '' }}
+      # As rust-workspace.yml tests ortresd.
+      FEATURES: ${{ matrix.check == 'test' && (inputs.package == '' || contains(format(' {0} ', inputs.package), ' ortresd ')) && '--features=ortresd/fake-openai' || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -91,10 +104,16 @@ jobs:
           fi
 
       - name: Build unit tests
-        if: ${{ matrix.check == 'test' && inputs.package == '' }}
+        if: ${{ matrix.check == 'test' && (inputs.package == '' || contains(format(' {0} ', inputs.package), ' ortresd ')) }}
         working-directory: rust
         shell: bash
-        run: cargo test --locked --workspace --exclude ortres-types $FEATURES --bins --no-run
+        run: |
+          if [ -n "$PACKAGE" ]; then
+            read -ra names <<< "$PACKAGE"
+            cargo test --locked "${names[@]/#/-p=}" $FEATURES --bins --no-run
+          else
+            cargo test --locked --workspace --exclude ortres-types $FEATURES --bins --no-run
+          fi
 
       - name: Test
         if: ${{ !cancelled() && matrix.check == 'test' }}
@@ -111,36 +130,69 @@ jobs:
             cargo test --locked --workspace --exclude ortres-types $FEATURES --no-fail-fast
           fi
 
-      # The tests of ortresd leave this binary behind. Without their development dependencies Cargo
-      # would build most of it again, for five minutes on Windows.
+  scenarios:
+    name: Rust branch check (scenarios)
+    if: ${{ inputs.scenarios }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 60
+    env:
+      ORTRESD: rust/target/debug/ortresd${{ inputs.os == 'windows-latest' && '.exe' || '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Cache rust/target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          key: ortresd
+          save-if: false
+
       - name: Build ortresd
-        if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios && env.FEATURES == '' }}
         working-directory: rust
         run: cargo build --locked -p ortresd --features ortresd/fake-openai
 
       - name: Setup Vite+
-        if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios }}
         uses: ./.github/actions/setup-ci-deps
-        with:
-          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
-      - name: Scenario suite
-        if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios }}
+      - name: Scenario suite (Node vs ortresd with the threads)
         shell: bash
         env:
-          ORTRESD: rust/target/debug/ortresd${{ runner.os == 'Windows' && '.exe' || '' }}
+          FLOWS: ${{ inputs.flows }}
+          SWITCH: ${{ inputs.rust-orchestrator && '--rust-orchestrator' || '' }}
         run: |
           status=0
           for backend in both t3 desktop; do
-            node rust/tools/scenarios/run.mjs --backend "$backend" --ortresd "$ORTRESD" || status=1
+            node rust/tools/scenarios/run.mjs --backend "$backend" $SWITCH --verbose \
+              --ortresd "$ORTRESD" ${FLOWS:+--flows "$FLOWS"} \
+              --out "$RUNNER_TEMP/scenario-results-$backend.json" || status=1
           done
           exit "$status"
 
       - name: ChatGPT sign-in (Node and ortresd on one home)
-        if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios }}
+        if: ${{ !cancelled() && inputs.flows == '' }}
         shell: bash
         env:
-          ORTRESD: rust/target/debug/ortresd${{ runner.os == 'Windows' && '.exe' || '' }}
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
         run: node rust/tools/scenarios/chatgpt.mjs --ortresd "$ORTRESD"
+
+      - name: Upload scenario results
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scenario-results
+          path: ${{ runner.temp }}/scenario-results-*.json
+          if-no-files-found: ignore
+          retention-days: 7

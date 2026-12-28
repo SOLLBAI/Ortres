@@ -10,7 +10,7 @@ use ortres_provider::provider_core::server_provider_auth_flow::ProviderSetupErro
 use ortres_shared::js_text::{is_js_space, js_trim};
 use ortres_shared::semver::satisfies_semver_range;
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,7 +32,7 @@ pub struct ProviderCompatibilityPolicy {
 }
 
 /// `ServerProviderCompatibilityAdvisory`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompatibilityAdvisory {
     pub status: String,

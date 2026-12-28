@@ -26,7 +26,7 @@ use crate::thread_command_executor::ThreadCommandExecutor;
 mod background_work;
 mod delegated_tasks;
 mod dispatch;
-mod errors;
+pub(crate) mod errors;
 mod force_stop;
 mod inputs;
 mod interrupt;
@@ -151,6 +151,13 @@ pub fn layer<O: ThreadManagementOrchestrator>(
             transcript_export_permits: Semaphore::new(2),
         }),
         layer_scope: FiberScope::new(),
+    }
+}
+
+impl<O> ThreadManagementService<O> {
+    /// For a worker that outlives a borrow. It holds the service's calls, not its lifetime.
+    pub fn management(&self) -> Arc<ThreadManagement<O>> {
+        Arc::clone(&self.management)
     }
 }
 

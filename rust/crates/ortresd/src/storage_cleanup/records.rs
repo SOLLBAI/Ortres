@@ -113,6 +113,17 @@ const PURGEABLE: &str = "
           )
       ";
 
+/// `cleanThreadRecords`, for the process that owns the threads.
+pub async fn clean_thread_records(
+    sql: &SqlClient,
+    inputs: &dyn StorageCleanupInputs,
+) -> Result<(), CleanupError> {
+    if let Err(error) = clean_deleted_thread_harness_state(sql, inputs).await {
+        tracing::warn!(%error, "deleted thread harness cleanup failed");
+    }
+    purge_deleted_thread_content(sql).await
+}
+
 /// `purgeDeletedThreadContent`.
 pub async fn purge_deleted_thread_content(sql: &SqlClient) -> Result<(), CleanupError> {
     // Each statement is safe to repeat; the title changes last, so a failed sweep retries.

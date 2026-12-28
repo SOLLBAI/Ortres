@@ -91,6 +91,51 @@ async fn holds_the_queue_of_a_cut_turn_until_it_is_resumed() {
     }
 }
 
+/// Just after a start an instance's own snapshot can be ready with nothing but its default model,
+/// while the `ProviderRegistry` list still has the models of the last start.
+#[tokio::test]
+async fn a_queued_run_starts_after_a_restart_if_the_registry_lists_its_model() {
+    let provider = |models: &[&str]| {
+        let models = models
+            .iter()
+            .map(|model| json!({"slug": model, "name": model}));
+        let models: Vec<Value> = models.collect();
+        json!({"instanceId": "codex", "driver": "codex", "status": "ready", "models": models})
+    };
+    for listed in [true, false] {
+        let world = World::new().await;
+        world.provider.hold_turns();
+        world.dispatch(create("a", json!({}))).await;
+        world.dispatch(message("a", "1", json!({}))).await;
+        world.work().await;
+        let other = json!({"modelSelection": {"instanceId": "codex", "model": "gpt-5.5"}});
+        world.dispatch(queue("a", "2", other)).await;
+
+        let world = restarted_by(world, RecoveryTrigger::Startup).await;
+        *world.host.own_snapshot.lock().unwrap() = Some(provider(&["gpt-5.4"]));
+        let models: &[&str] = if listed {
+            &["gpt-5.4", "gpt-5.5"]
+        } else {
+            &["gpt-5.4"]
+        };
+        *world.host.providers.lock().unwrap() = vec![provider(models)];
+        world.dispatch(on("a", "queue.resume", json!({}))).await;
+        world.work().await;
+
+        let status = world.run_of("a", "2").await["status"].clone();
+        let projection = world.projection("a").await;
+        let mut items = list(&projection, "turnItems").iter();
+        let refused = items.any(|item| item["title"] == "Model is no longer available");
+        if listed {
+            assert_eq!(world.provider.prompts(), ["Text of 1", "Text of 2"]);
+            assert_eq!((status, refused), (json!("running"), false));
+        } else {
+            assert_eq!(world.provider.prompts(), ["Text of 1"]);
+            assert_eq!((status, refused), (json!("failed"), true));
+        }
+    }
+}
+
 // apps/server/src/orchestration-v2/runtimeLayer.test.ts:11460
 #[tokio::test]
 async fn puts_a_message_that_no_provider_took_back_in_front_of_the_queue() {

@@ -21,7 +21,7 @@ restarts never depend on npm cache eviction or a moving tag.
    SQLite (main, WAL, SHM) once per update so failed trial migrations are reversible without down
    migrations. Never overwrite that snapshot on retry. Files outside SQLite (such as attachments)
    are outside this rollback boundary. An ortresd that `t3` started can outlive a server the
-   launcher had to kill, so both the snapshot and the restore first wait for its lock file.
+   launcher had to kill, so both the snapshot and the restore first wait for its lock files.
 3. Start the new runtime as a trial. It must finish migrations, acquire fallible dependencies, bind
    HTTP, and hold long-running roots at the activation gate before reporting `prepared`.
 4. Only after the launcher commits the new version durably and replies `committed` may the child

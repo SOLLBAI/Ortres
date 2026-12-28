@@ -130,16 +130,16 @@ type Requests = mpsc::UnboundedSender<Value>;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ConnectPaths {
-    cwd: String,
-    base_dir: String,
+pub(crate) struct ConnectPaths {
+    pub(crate) cwd: String,
+    pub(crate) base_dir: String,
     state_dir: String,
-    provider_status_cache_dir: String,
-    attachments_dir: String,
+    pub(crate) provider_status_cache_dir: String,
+    pub(crate) attachments_dir: String,
 }
 
 #[derive(Deserialize)]
-struct ConnectSelfInvocation {
+pub(crate) struct ConnectSelfInvocation {
     command: String,
     #[serde(default)]
     entrypoint: Option<String>,
@@ -147,13 +147,34 @@ struct ConnectSelfInvocation {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ConnectPayload {
-    paths: ConnectPaths,
-    self_invocation: ConnectSelfInvocation,
+pub(crate) struct ConnectPayload {
+    pub(crate) paths: ConnectPaths,
+    pub(crate) self_invocation: ConnectSelfInvocation,
     /// Subagent threads stored before short ids, which keep their stored id.
-    legacy_subagent_thread_ids: HashSet<String>,
+    pub(crate) legacy_subagent_thread_ids: HashSet<String>,
     /// Whether Node logs native events.
-    native_events: bool,
+    pub(crate) native_events: bool,
+}
+
+impl From<ConnectPaths> for ProviderHostPaths {
+    fn from(paths: ConnectPaths) -> Self {
+        Self {
+            cwd: paths.cwd,
+            base_dir: paths.base_dir,
+            state_dir: paths.state_dir,
+            provider_status_cache_dir: paths.provider_status_cache_dir,
+            attachments_dir: paths.attachments_dir,
+        }
+    }
+}
+
+impl From<ConnectSelfInvocation> for SelfInvocation {
+    fn from(invocation: ConnectSelfInvocation) -> Self {
+        Self {
+            command: invocation.command,
+            entrypoint: invocation.entrypoint,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -477,6 +498,45 @@ impl AcpRegistryCatalog for Asked {
     }
 }
 
+/// Sends what the agents of an instance publish: their commands, options and sign-in links.
+pub(crate) fn watch_instance(
+    coordinator: &AcpRegistryRuntimeCoordinator,
+    instance_id: &str,
+    watches: &mut JoinSet<()>,
+    send: impl Fn(Value) + Clone + Send + Sync + 'static,
+) {
+    let publish = |tag: &'static str, name: &'static str| {
+        let (send, id) = (send.clone(), instance_id.to_owned());
+        move |value: Value| {
+            let mut update = Map::new();
+            update.insert("_tag".to_owned(), json!(tag));
+            update.insert("instanceId".to_owned(), json!(id));
+            update.insert(name.to_owned(), value);
+            send(Value::Object(update));
+            ready(())
+        }
+    };
+    let (commands_of, id) = (coordinator.clone(), instance_id.to_owned());
+    let commands = publish("AvailableCommands", "commands");
+    watches.spawn(async move { commands_of.watch_available_commands(&id, commands).await });
+    let (configuration_of, id) = (coordinator.clone(), instance_id.to_owned());
+    let configuration = publish("LiveConfiguration", "configuration");
+    watches.spawn(async move {
+        configuration_of
+            .watch_live_configuration(&id, configuration)
+            .await;
+    });
+    let (action_of, id) = (coordinator.clone(), instance_id.to_owned());
+    let action = publish("UrlAuthAction", "action");
+    watches.spawn(async move {
+        action_of
+            .watch_url_auth_action(&id, move |update: Option<Value>| {
+                action(update.unwrap_or_default())
+            })
+            .await;
+    });
+}
+
 /// One `connect`: the adapters and sessions that live as long as its stream.
 struct Connection {
     host: AcpRegistryHost,
@@ -512,16 +572,9 @@ impl Connection {
             write
         });
         let offers = Arc::clone(&asked);
-        let paths = payload.paths;
         let sign_in_process = process.clone();
         let host = AcpRegistryHost::new(AcpRegistryHostInput {
-            paths: ProviderHostPaths {
-                cwd: paths.cwd,
-                base_dir: paths.base_dir,
-                state_dir: paths.state_dir,
-                provider_status_cache_dir: paths.provider_status_cache_dir,
-                attachments_dir: paths.attachments_dir,
-            },
+            paths: payload.paths.into(),
             id_allocator: layer_with_legacy_subagent_threads(payload.legacy_subagent_thread_ids),
             mcp_sessions: mcp_sessions.clone(),
             continuation_requests: Arc::new(move |request| {
@@ -531,10 +584,7 @@ impl Connection {
             catalog: asked.clone(),
             runtime_coordinator: coordinator.clone(),
             native_events,
-            self_invocation: SelfInvocation {
-                command: payload.self_invocation.command,
-                entrypoint: payload.self_invocation.entrypoint,
-            },
+            self_invocation: payload.self_invocation.into(),
             process,
         });
         Self {
@@ -566,38 +616,15 @@ impl Connection {
         if !watched.0.insert(instance_id.to_owned()) {
             return;
         }
-        let publish = |tag: &'static str, name: &'static str| {
-            let (requests, id) = (self.asked.requests.clone(), instance_id.to_owned());
-            move |value: Value| {
-                let mut update = Map::new();
-                update.insert("_tag".to_owned(), json!(tag));
-                update.insert("instanceId".to_owned(), json!(id));
-                update.insert(name.to_owned(), value);
-                let _ = requests.send(Value::Object(update));
-                ready(())
-            }
-        };
-        let (coordinator, id) = (self.coordinator.clone(), instance_id.to_owned());
-        let commands = publish("AvailableCommands", "commands");
-        watched
-            .1
-            .spawn(async move { coordinator.watch_available_commands(&id, commands).await });
-        let (coordinator, id) = (self.coordinator.clone(), instance_id.to_owned());
-        let configuration = publish("LiveConfiguration", "configuration");
-        watched.1.spawn(async move {
-            coordinator
-                .watch_live_configuration(&id, configuration)
-                .await
-        });
-        let (coordinator, id) = (self.coordinator.clone(), instance_id.to_owned());
-        let action = publish("UrlAuthAction", "action");
-        watched.1.spawn(async move {
-            coordinator
-                .watch_url_auth_action(&id, move |update: Option<Value>| {
-                    action(update.unwrap_or_default())
-                })
-                .await;
-        });
+        let requests = self.asked.requests.clone();
+        watch_instance(
+            &self.coordinator,
+            instance_id,
+            &mut watched.1,
+            move |update| {
+                let _ = requests.send(update);
+            },
+        );
     }
 
     fn session(&self, payload: &Value) -> Result<AcpRegistrySession, Failure> {

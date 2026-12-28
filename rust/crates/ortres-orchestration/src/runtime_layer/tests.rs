@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
+use futures::StreamExt as _;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -23,6 +24,8 @@ use crate::orchestrator::world::commands::{PROJECT, create, message, on, queue};
 use crate::projection_replay;
 use crate::provider_session_manager::RuntimeClock;
 
+mod client;
+mod client_shell;
 mod deletion;
 mod host;
 mod legacy;
@@ -353,5 +356,33 @@ async fn recovery_finds_nothing_to_do_after_a_finished_turn() {
     world.work().await;
 
     assert_eq!(world.projection("a").await["runs"], before["runs"]);
+    assert_eq!(world.provider.prompts(), ["Text of 1"]);
+}
+
+#[tokio::test]
+async fn runs_a_turn_by_itself_once_started_and_none_after_the_stop() {
+    let world = World::new().await;
+    let (workers, recovered) = world.runtime.start().await.unwrap();
+    assert_eq!(recovered.skipped_threads, Vec::<String>::new());
+    let mut stored = world.runtime.threads.stream_stored_events();
+    world.dispatch(create("a", json!({}))).await;
+    world.dispatch(message("a", "1", json!({}))).await;
+    let completed = async {
+        while let Some(event) = stored.next().await {
+            let event = &event.unwrap()["event"];
+            if event["type"] == "run.updated" && event["payload"]["status"] == "completed" {
+                return;
+            }
+        }
+        panic!("the events ended before the run did");
+    };
+    let limit = std::time::Duration::from_secs(30);
+    tokio::time::timeout(limit, completed).await.unwrap();
+
+    world.runtime.stop(workers).await;
+    world.dispatch(message("a", "2", json!({}))).await;
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
     assert_eq!(world.provider.prompts(), ["Text of 1"]);
 }

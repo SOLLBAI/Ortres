@@ -22,12 +22,13 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import { VcsAutomaticFetchInterval } from "../vcs/VcsAutomaticFetchInterval.ts";
-import { VcsAutoPullPolicy } from "../vcs/VcsStatusBroadcaster.ts";
+import { VcsAutoPullPolicy, VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
 import * as OrtresdAcpManagement from "./OrtresdAcpManagement.ts";
 import * as OrtresdAcpRegistry from "./OrtresdAcpRegistry.ts";
 import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
+import * as OrtresdCodexInstances from "./OrtresdCodexInstances.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
 import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 import * as OrtresdInstallation from "./OrtresdInstallation.ts";
@@ -37,6 +38,11 @@ import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdSecrets from "./OrtresdSecrets.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
+import * as OrtresdThreadCleanup from "./OrtresdThreadCleanup.ts";
+import * as OrtresdThreadCredentials from "./OrtresdThreadCredentials.ts";
+import * as OrtresdProviderInstances from "./OrtresdProviderInstances.ts";
+import * as OrtresdThreadAgents from "./OrtresdThreadAgents.ts";
+import * as OrtresdThreadTitles from "./OrtresdThreadTitles.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -46,6 +52,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as OrtresdNodeRequests from "./OrtresdNodeRequests.ts";
@@ -439,6 +446,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             OrtresdAcpManagement.layer,
             OrtresdSecrets.layer,
             OrtresdAcpRegistry.layer,
+            OrtresdCodexInstances.layer,
             OrtresdInstallation.layer,
             OrtresdCheckoutGuard.layer,
             OrtresdUsagePlan.layer,
@@ -448,12 +456,22 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             OrtresdDevices.layer,
             OrtresdDispatch.layer,
             OrtresdTerminals.layer,
-            OrtresdStorageCleanup.layer,
+            Layer.mergeAll(
+              OrtresdStorageCleanup.layer,
+              OrtresdThreadCleanup.layer,
+              OrtresdThreadCredentials.layer,
+              OrtresdThreadAgents.layer,
+              OrtresdThreadTitles.layer,
+              OrtresdProviderInstances.layer,
+            ),
             Layer.succeed(SourceControlBuiltInDrivers.SourceControlDrivers, []),
+            Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+            Layer.mock(VcsStatusBroadcaster)({}),
             Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
               resolveLink: () => undefined,
             }),
             Layer.succeed(OrtresdInternal.OrtresdInternal, fake.client),
+            Layer.mock(OrtresdInternal.OrtresdThreadCalls)({}),
           ),
         ),
       ),

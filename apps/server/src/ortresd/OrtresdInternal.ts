@@ -122,6 +122,7 @@ import { OrtresdDevicesRpcs } from "./OrtresdDevicesRpcs.ts";
 import { OrtresdInferenceRpcs } from "./OrtresdInferenceRpcs.ts";
 import { OrtresdPeerLinksRpcs } from "./OrtresdPeerLinksRpcs.ts";
 import { OrtresdSecretsRpcs } from "./OrtresdSecretsRpcs.ts";
+import { AcpAgentsHost, OrtresdThreadsRpcs } from "./OrtresdThreadsRpcs.ts";
 import { OrtresdUsageLimitsRpcs } from "./OrtresdUsageLimitsRpcs.ts";
 import { OrtresdPreviewsRpcs } from "./OrtresdPreviewsRpcs.ts";
 import { OrtresdProjectClonesRpcs } from "./OrtresdProjectClonesRpcs.ts";
@@ -217,6 +218,43 @@ const AcpThreadSnapshot = Schema.Struct({
   providerPayload: Schema.optionalKey(Schema.Unknown),
 });
 
+/** What an ACP agent in ortresd tells this server. */
+export const OrchestrationAgentEvent = Schema.Union([
+  Schema.TaggedStruct("NativeEvent", {
+    event: Schema.Unknown,
+    threadId: Schema.NullOr(ThreadId),
+  }),
+  Schema.TaggedStruct("AvailableCommands", {
+    instanceId: ProviderInstanceId,
+    commands: Schema.Struct({
+      slashCommands: Schema.Array(ServerProviderSlashCommand),
+      skills: Schema.Array(ServerProviderSkill),
+    }),
+  }),
+  Schema.TaggedStruct("LiveConfiguration", {
+    instanceId: ProviderInstanceId,
+    configuration: Schema.Struct({
+      models: Schema.Array(AcpRegistryProbeModel),
+      currentModelId: Schema.NullOr(Schema.String),
+      configOptions: Schema.Array(ProviderOptionDescriptor),
+      modelOptionIds: Schema.optionalKey(Schema.Array(Schema.String)),
+      modelsFromModelSelect: Schema.optionalKey(Schema.Boolean),
+    }),
+  }),
+  Schema.TaggedStruct("UrlAuthAction", {
+    instanceId: ProviderInstanceId,
+    action: Schema.NullOr(AcpRegistryUrlAuthAction),
+  }),
+]);
+export type OrchestrationAgentEvent = typeof OrchestrationAgentEvent.Type;
+
+/** How to start an ACP agent, which this server's catalog knows. */
+export const OrchestrationAgentResolve = Schema.Struct({
+  settings: AcpRegistrySettings,
+  cwd: Schema.String,
+  environment: Schema.Record(Schema.String, Schema.String),
+});
+
 /** What ortresd needs of this server while it runs ACP agents. */
 export const AcpRegistryMessage = Schema.Union([
   Schema.TaggedStruct("Connected", {}),
@@ -245,31 +283,7 @@ export const AcpRegistryMessage = Schema.Union([
     delivery: Schema.optionalKey(Schema.Literals(["adapter_buffered", "message_text"])),
     messageId: Schema.optionalKey(MessageId),
   }),
-  Schema.TaggedStruct("NativeEvent", {
-    event: Schema.Unknown,
-    threadId: Schema.NullOr(ThreadId),
-  }),
-  Schema.TaggedStruct("AvailableCommands", {
-    instanceId: ProviderInstanceId,
-    commands: Schema.Struct({
-      slashCommands: Schema.Array(ServerProviderSlashCommand),
-      skills: Schema.Array(ServerProviderSkill),
-    }),
-  }),
-  Schema.TaggedStruct("LiveConfiguration", {
-    instanceId: ProviderInstanceId,
-    configuration: Schema.Struct({
-      models: Schema.Array(AcpRegistryProbeModel),
-      currentModelId: Schema.NullOr(Schema.String),
-      configOptions: Schema.Array(ProviderOptionDescriptor),
-      modelOptionIds: Schema.optionalKey(Schema.Array(Schema.String)),
-      modelsFromModelSelect: Schema.optionalKey(Schema.Boolean),
-    }),
-  }),
-  Schema.TaggedStruct("UrlAuthAction", {
-    instanceId: ProviderInstanceId,
-    action: Schema.NullOr(AcpRegistryUrlAuthAction),
-  }),
+  ...OrchestrationAgentEvent.members,
 ]);
 export type AcpRegistryMessage = typeof AcpRegistryMessage.Type;
 
@@ -289,21 +303,7 @@ const sessionCall = <const Name extends string, Success extends Schema.Top>(
  */
 class OrtresdAcpRegistryRpcs extends RpcGroup.make(
   Rpc.make("internal.acpRegistry.connect", {
-    payload: {
-      paths: Schema.Struct({
-        cwd: Schema.String,
-        baseDir: Schema.String,
-        stateDir: Schema.String,
-        providerStatusCacheDir: Schema.String,
-        attachmentsDir: Schema.String,
-      }),
-      selfInvocation: Schema.Struct({
-        command: Schema.String,
-        entrypoint: Schema.optionalKey(Schema.String),
-      }),
-      legacySubagentThreadIds: Schema.Array(Schema.String),
-      nativeEvents: Schema.Boolean,
-    },
+    payload: AcpAgentsHost,
     success: AcpRegistryMessage,
     stream: true,
   }),
@@ -466,6 +466,14 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
   Rpc.make("internal.orchestration.planThreadCreate", {
     payload: ThreadCreatePlanInput,
     success: OrchestrationV2DomainEventJson,
+  }),
+  // Answered before this server builds an orchestrator (OrtresdOrchestration.ts).
+  Rpc.make("internal.orchestration.takeOver", {
+    payload: { databasePath: Schema.String, migrationHead: Schema.Int },
+    success: Schema.Union([
+      Schema.Struct({ owner: Schema.Literal("node"), reason: Schema.String }),
+      Schema.Struct({ owner: Schema.Literal("ortresd"), backup: Schema.String }),
+    ]),
   }),
   Rpc.make("internal.orchestration.scheduleEffectWork", {
     success: Schema.Struct({ id: Schema.Int }),
@@ -856,12 +864,23 @@ export const OrtresdInternalConfig = Config.all({
   secret: Config.Redacted("ORTRES_SIDECAR_SECRET"),
 }).pipe(Config.option);
 
+/** All that ortresd serves here. `toLayer` of the two groups in one is too much for TypeScript. */
+export class OrtresdServedRpcs extends OrtresdInternalRpcs.merge(OrtresdThreadsRpcs) {}
+
 const makeClient = RpcClient.make(OrtresdInternalRpcs);
 
 export class OrtresdInternal extends Context.Service<
   OrtresdInternal,
   Effect.Success<typeof makeClient>
 >()("ortres/ortresd/OrtresdInternal") {}
+
+const makeThreadCalls = RpcClient.make(OrtresdThreadsRpcs);
+
+/** The other half of the client in `OrtresdInternal`. */
+export class OrtresdThreadCalls extends Context.Service<
+  OrtresdThreadCalls,
+  Effect.Success<typeof makeThreadCalls>
+>()("ortres/ortresd/OrtresdInternal/OrtresdThreadCalls") {}
 
 /** Same header as ortresd's forwarded requests (see `isSidecarRequest`). */
 const SIDECAR_HEADER = "x-ortres-sidecar";
@@ -908,10 +927,9 @@ export const layer = (options: {
   readonly url: string;
   readonly secret: Redacted.Redacted<string>;
 }) =>
-  Layer.effect(
-    OrtresdInternal,
+  Layer.effectContext(
     Effect.gen(function* () {
-      const client = yield* makeClient;
+      const client = yield* RpcClient.make(OrtresdServedRpcs);
       const env = yield* HostProcess.Environment;
       // Subscribed before the first send, so a refresh during it is not missed.
       const refreshes = yield* PubSub.subscribe(environmentRefreshes);
@@ -941,7 +959,7 @@ export const layer = (options: {
         }),
         Effect.forkScoped,
       );
-      return client;
+      return Context.make(OrtresdInternal, client).pipe(Context.add(OrtresdThreadCalls, client));
     }),
   ).pipe(
     Layer.provide(Layer.effect(RpcClient.Protocol, RpcClient.makeProtocolSocket())),
@@ -963,7 +981,12 @@ export const layerFromConfig = Layer.unwrap(
   Effect.map(
     OrtresdInternalConfig,
     Option.match({
-      onNone: () => Layer.effect(OrtresdInternal, Effect.die("ortresd did not start this server")),
+      onNone: () =>
+        Layer.effectContext(
+          Effect.die("ortresd did not start this server") as Effect.Effect<
+            Context.Context<OrtresdInternal | OrtresdThreadCalls>
+          >,
+        ),
       onSome: layer,
     }),
   ),

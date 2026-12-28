@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import {
@@ -21,6 +22,8 @@ import {
 } from "./cloud/bootService.ts";
 import { ServiceLauncherHostProcess } from "./cloud/serviceLauncherClient.ts";
 import {
+  ORCHESTRATION_LOCK_FILE,
+  ORTRESD_LOCK_FILE,
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_RESTART_PENDING_FILE,
   SERVICE_STATE_FILE,
@@ -207,6 +210,38 @@ const openOwnershipLock = (stateDir: string) =>
         : new ServerOwnershipError({ stateDir, cause }),
   });
 
+/**
+ * The server lock ends with the Node server, but its ortresd can take some seconds more to stop.
+ * Without the file no such ortresd ever ran here.
+ */
+const awaitOrtresdRelease = Effect.fn("awaitOrtresdRelease")(function* (
+  stateDir: string,
+  lockFile: string,
+) {
+  const lockPath = NodePath.join(stateDir, lockFile);
+  if (!NodeFS.existsSync(lockPath)) return;
+  yield* Effect.try({
+    try: () => {
+      const db = new NodeSqlite.DatabaseSync(lockPath, { timeout: 0 });
+      try {
+        db.exec("BEGIN EXCLUSIVE;");
+      } finally {
+        db.close();
+      }
+    },
+    catch: (cause) =>
+      isSqliteBusy(cause)
+        ? new ServerAlreadyRunningError({ stateDir })
+        : new ServerOwnershipError({ stateDir, cause }),
+  }).pipe(
+    Effect.retry({
+      while: (error) => error._tag === "ServerAlreadyRunningError",
+      schedule: Schedule.spaced("250 millis"),
+      times: 60,
+    }),
+  );
+});
+
 /** Whether a running server holds the ownership lock. */
 export const isServerOwnershipHeld = (statePath: string): boolean =>
   isLockHeld(ownershipLockPath(NodePath.dirname(statePath)));
@@ -229,9 +264,13 @@ export const isLockHeld = (lockPath: string): boolean => {
 export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(function* (
   statePath: string,
 ) {
-  yield* Effect.acquireRelease(openOwnershipLock(NodePath.dirname(statePath)), ({ db }) =>
+  const stateDir = NodePath.dirname(statePath);
+  yield* Effect.acquireRelease(openOwnershipLock(stateDir), ({ db }) =>
     Effect.sync(() => db.close()),
   );
+  // No server runs in this process, so neither lock is one of an ortresd of its own.
+  yield* awaitOrtresdRelease(stateDir, ORTRESD_LOCK_FILE);
+  yield* awaitOrtresdRelease(stateDir, ORCHESTRATION_LOCK_FILE);
 });
 
 /** Hold an exclusive lock on the state directory until the scope closes. */
@@ -256,6 +295,9 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
     ),
   );
 
+  // Not ORTRESD_LOCK_FILE: this server's own ortresd holds that by now, and OrtresdProcess waited
+  // for the last one. Its own takes this lock only once it gets the threads.
+  yield* awaitOrtresdRelease(stateDir, ORCHESTRATION_LOCK_FILE);
   const previous = yield* readPersistedServerRuntimeState(statePath).pipe(
     Effect.orElseSucceed(() => Option.none<PersistedServerRuntimeState>()),
   );

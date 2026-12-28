@@ -163,10 +163,12 @@ import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
 import * as OrtresdDatabaseStorage from "./ortresd/OrtresdDatabaseStorage.ts";
 import * as OrtresdDevices from "./ortresd/OrtresdDevices.ts";
 import * as OrtresdDispatch from "./ortresd/OrtresdDispatch.ts";
+import * as OrtresdCodexInstances from "./ortresd/OrtresdCodexInstances.ts";
 import * as OrtresdInstallation from "./ortresd/OrtresdInstallation.ts";
 import * as OrtresdInference from "./ortresd/OrtresdInference.ts";
 import * as OrtresdLocalEngines from "./ortresd/OrtresdLocalEngines.ts";
 import * as OrtresdInstallOwner from "./ortresd/OrtresdInstallOwner.ts";
+import * as OrtresdOrchestration from "./ortresd/OrtresdOrchestration.ts";
 import * as OrtresdPortDiscovery from "./ortresd/OrtresdPortDiscovery.ts";
 import * as OrtresdPeerLinks from "./ortresd/OrtresdPeerLinks.ts";
 import * as OrtresdProjectClones from "./ortresd/OrtresdProjectClones.ts";
@@ -180,7 +182,12 @@ import * as OrtresdTables from "./ortresd/OrtresdTables.ts";
 import * as OrtresdSecrets from "./ortresd/OrtresdSecrets.ts";
 import * as OrtresdStorageCleanup from "./ortresd/OrtresdStorageCleanup.ts";
 import * as OrtresdPreviews from "./ortresd/OrtresdPreviews.ts";
+import * as OrtresdProviderInstances from "./ortresd/OrtresdProviderInstances.ts";
 import * as OrtresdTerminals from "./ortresd/OrtresdTerminals.ts";
+import * as OrtresdThreadCleanup from "./ortresd/OrtresdThreadCleanup.ts";
+import * as OrtresdThreadCredentials from "./ortresd/OrtresdThreadCredentials.ts";
+import * as OrtresdThreadAgents from "./ortresd/OrtresdThreadAgents.ts";
+import * as OrtresdThreadTitles from "./ortresd/OrtresdThreadTitles.ts";
 import * as OrtresdTriage from "./ortresd/OrtresdTriage.ts";
 import * as OrtresdUsageLimits from "./ortresd/OrtresdUsageLimits.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
@@ -189,7 +196,6 @@ import * as SourceControlProviderRegistry from "./sourceControl/SourceControlPro
 import * as PullRequestReadCache from "./pullRequest/PullRequestReadCache.ts";
 import * as SourceControlRateLimit from "@ortres/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
-import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as HeapSnapshot from "./observability/HeapSnapshot.ts";
 import * as HeapTrim from "./observability/HeapTrim.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
@@ -257,6 +263,7 @@ import * as CursorAccountReader from "@ortres/provider-cursor/server/CursorAccou
 import * as CursorUsageAccounts from "@ortres/provider-cursor/server/CursorUsageAccounts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
+import * as ResourceCleanupService from "./orchestration-v2/ResourceCleanupService.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
@@ -508,7 +515,10 @@ const layerPlatformServices = DocumentText.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerSpawner)),
 );
 
-const layerPersistence = Layer.empty.pipe(Layer.provideMerge(SqlitePersistence.layerConfig));
+// Settles who owns the threads after the migrations and before anything else can use the database.
+const layerPersistence = OrtresdOrchestration.layerOwner(layerServerSettings).pipe(
+  Layer.provideMerge(SqlitePersistence.layerConfig),
+);
 
 const layerVcsDriverRegistry = VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer));
 
@@ -561,7 +571,7 @@ const layerGitManager = GitManager.layer.pipe(
   Layer.provide(Layer.merge(ProjectionStoreV2.layer, ProjectStore.layer)),
   Layer.provide(layerPullRequestService.pipe(Layer.provide(RuntimeLayer.layerProjectService))),
   Layer.provideMerge(RuntimeLayer.layerProjectSetupScriptRunner),
-  Layer.provideMerge(WorktreeSetupTracker.layer),
+  Layer.provideMerge(RuntimeLayer.layerWorktreeSetupTracker),
   // Remote status reads go through ortresd when it started this server.
   Layer.provideMerge(GitVcsDriver.layerFromEnvironment),
   Layer.provideMerge(layerSourceControlProviderRegistry),
@@ -657,8 +667,19 @@ const layerVcs = Layer.empty.pipe(
     Layer.mergeAll(
       OrtresdAcpManagement.layer,
       OrtresdAcpRegistry.layer,
+      OrtresdCodexInstances.layer,
       OrtresdInstallation.layer,
       OrtresdSecrets.layer,
+    ),
+  ),
+  // Empty until the `layerRegister` of each, next to the runtime, fills it.
+  Layer.provideMerge(
+    Layer.mergeAll(
+      OrtresdThreadAgents.layer,
+      OrtresdThreadCleanup.layer,
+      OrtresdThreadCredentials.layer,
+      OrtresdThreadTitles.layer,
+      OrtresdProviderInstances.layer,
     ),
   ),
   // Empty until `OrtresdPortDiscovery.layerPortDiscovery` and `OrtresdPreviews.layerManager` fill it.
@@ -920,9 +941,21 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   OrtresdProjectClones.layerRegister,
   // Gives ortresd the commands it has this server dispatch.
   OrtresdDispatch.layerRegister,
+  // Gives ortresd the credentials of the threads it runs.
+  OrtresdThreadCredentials.layerRegister,
+  // Gives ortresd the catalog that starts the ACP agents of its threads.
+  OrtresdThreadAgents.layerRegister,
+  // Gives ortresd the providers that write the titles of its threads.
+  OrtresdThreadTitles.layerRegister,
+  // Gives ortresd the provider instances and their sign-ins.
+  OrtresdProviderInstances.layerRegister,
+  // Gives ortresd what closes the terminals, tabs, devices and tasks of a deleted thread.
+  OrtresdThreadCleanup.layerRegister.pipe(Layer.provide(ResourceCleanupService.layer)),
   // Gives ortresd the restore of a thread's missing worktree, for the terminals it opens.
   OrtresdTerminals.layerRegister,
   ProviderInstallation.layer,
+  // Gives ortresd what its Codex adapter needs of the provider instances here.
+  OrtresdCodexInstances.layerRegister,
   // Gives ortresd the checks, holds and refreshes around its runtime installs.
   OrtresdInstallation.layerRegister.pipe(Layer.provide(ProviderInstallation.layer)),
   ReplayMarkers.layer,

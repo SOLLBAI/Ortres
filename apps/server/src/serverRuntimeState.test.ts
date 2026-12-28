@@ -7,6 +7,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -21,6 +22,7 @@ import { renderBootServicePlist, renderBootServiceUnit } from "./cloud/bootServi
 import { ServiceLauncherHostProcess } from "./cloud/serviceLauncherClient.ts";
 import { SERVICE_LAUNCHER_CONTEXT_ENV } from "./cloud/serviceProtocol.ts";
 import * as ProcessRunner from "./processRunner.ts";
+import { ORCHESTRATION_LOCK_FILE, ORTRESD_LOCK_FILE } from "./cloud/serviceProtocol.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as ServerRuntimeState from "./serverRuntimeState.ts";
 
@@ -193,6 +195,60 @@ describe("server ownership", () => {
       );
       assert.isFalse(yield* fs.exists(statePath));
       yield* Effect.scoped(ServerOwnership.acquireServerOwnership(statePath));
+    }).pipe(Effect.provide(layerOwnership)),
+  );
+
+  it.effect(
+    "waits for an ortresd that still runs the threads, and refuses beside one that stays",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-threads-" });
+        const statePath = path.join(root, "server-runtime.json");
+        const lockPath = path.join(root, ORCHESTRATION_LOCK_FILE);
+        yield* Effect.scoped(ServerOwnership.acquireServerOwnership(statePath));
+        assert.isFalse(yield* fs.exists(lockPath));
+
+        const ortresd = new NodeSqlite.DatabaseSync(lockPath);
+        ortresd.exec("BEGIN EXCLUSIVE;");
+        for (const start of [
+          ServerOwnership.acquireServerOwnership(statePath),
+          ServerOwnership.holdServerOwnershipLock(statePath),
+        ]) {
+          const refused = yield* Effect.scoped(start).pipe(Effect.flip, Effect.forkChild);
+          yield* TestClock.adjust("20 seconds");
+          assert.equal((yield* Fiber.join(refused))._tag, "ServerAlreadyRunningError");
+        }
+
+        const waiting = yield* Effect.scoped(
+          ServerOwnership.acquireServerOwnership(statePath),
+        ).pipe(Effect.forkChild);
+        yield* TestClock.adjust("5 seconds");
+        assert.isUndefined(waiting.pollUnsafe());
+        ortresd.close();
+        yield* TestClock.adjust("1 second");
+        yield* Fiber.join(waiting);
+      }).pipe(Effect.provide(layerOwnership)),
+  );
+
+  it.effect("waits for the ortresd that t3 started only where no server runs", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-ortresd-" });
+      const statePath = path.join(root, "server-runtime.json");
+      using ortresd = new NodeSqlite.DatabaseSync(path.join(root, ORTRESD_LOCK_FILE));
+      ortresd.exec("BEGIN EXCLUSIVE;");
+      // A server's own ortresd holds the lock while the server starts.
+      yield* Effect.scoped(ServerOwnership.acquireServerOwnership(statePath));
+
+      const refused = yield* Effect.scoped(ServerOwnership.holdServerOwnershipLock(statePath)).pipe(
+        Effect.flip,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("20 seconds");
+      assert.equal((yield* Fiber.join(refused))._tag, "ServerAlreadyRunningError");
     }).pipe(Effect.provide(layerOwnership)),
   );
 

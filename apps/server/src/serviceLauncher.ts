@@ -32,6 +32,7 @@ import {
   serviceTaskIsDisabled,
   serviceUnitBaseDirOf,
   serviceUnitLogPathOf,
+  ORCHESTRATION_LOCK_FILE,
   ORTRESD_LOCK_FILE,
   SERVICE_ENV_FILE,
   SERVICE_LAUNCHER_LOCK_FILE,
@@ -328,9 +329,13 @@ export async function waitForOrtresdExit(
   dbPath: string,
   limitMs = ORTRESD_STOP_LIMIT_MS,
 ): Promise<void> {
-  const lockPath = NodePath.join(NodePath.dirname(dbPath), ORTRESD_LOCK_FILE);
+  const lockPaths = [ORTRESD_LOCK_FILE, ORCHESTRATION_LOCK_FILE].map((file) =>
+    NodePath.join(NodePath.dirname(dbPath), file),
+  );
+  const isHeld = async () =>
+    (await Promise.all(lockPaths.map(serviceLauncherIsRunning))).includes(true);
   const deadline = performance.now() + limitMs;
-  while (await serviceLauncherIsRunning(lockPath)) {
+  while (await isHeld()) {
     if (performance.now() >= deadline) {
       throw new Error("The Rust server of the stopped Ortres server still uses the database.");
     }

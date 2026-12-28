@@ -1,0 +1,334 @@
+//! Builds the orchestrator over ortresd's own services and runs it, once Node left the threads to
+//! ortresd (`takeover_rpc.rs`).
+
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, OnceLock};
+use std::time::Duration;
+
+use futures::FutureExt as _;
+use ortres_db::Database;
+use ortres_orchestration::provider_adapter_registry::from_provider_instance_registry;
+use ortres_orchestration::provider_commit_batch;
+use ortres_orchestration::provider_continuation_service::ProviderContinuationService;
+use ortres_orchestration::provider_session_manager::{
+    ProviderSessionManagerV2LayerOptions, RuntimeClock,
+};
+use ortres_orchestration::run_output_schemas::JsonOutputSchemas;
+use ortres_orchestration::runtime_layer::{
+    HostPorts, OrchestrationRuntime, RunningWorkers, RuntimeStores, layer,
+};
+use ortres_orchestration::sql_client::SqlClient;
+use ortres_provider::provider_core::server_compatibility::CompatibilityAdvisory;
+use ortres_provider::provider_core::server_provider_continuation_requests;
+use ortres_provider::server_mcp_provider_sessions::make as make_mcp_sessions;
+use ortres_shared::agent_scope::AgentScope;
+use ortres_shared::composer_context_references::project_composer_context_for_provider;
+use ortres_shared::host_process;
+use serde::Deserialize;
+use tokio::sync::{Mutex, watch};
+
+use super::host_ports::{
+    AgentProfiles, AgentTurns, AppModelContext, InstallationGate, Memory, VcsStatus,
+};
+use super::node_agents::{ThreadAgents, ThreadAgentsInput};
+use super::node_cleanup::NodeCleanup;
+use super::node_codex::{self, NodeCodexInput};
+use super::node_credentials::{NodeCredentials, routes_alike};
+use super::node_instances::{KnownInstances, NodeInstances};
+use super::node_launches::NodeLaunches;
+use super::node_settings::NodeServerSettings;
+use super::node_work::{NodeCaches, NodeTitles};
+use super::runtime_sources::{ModelServers, PolicySources, Teams};
+use super::takeover::Ownership;
+use super::takeover_rpc::{Granted, RunThreads};
+use crate::acp_registry_host::agent_process_host;
+use crate::acp_registry_routes::ConnectPayload;
+use crate::agent_profiles::agent_profile_service::rpc::AgentProfilesHost;
+use crate::device::local_device_host::scope::SystemClock;
+use crate::forge::source_control_definitions::registry::canonicalize_git_cafe_pull_request_url;
+use crate::orchestrator_host_ports::reads::{
+    read_timeline_index, resolve_branch_name, usage_limit_reset_at,
+};
+use crate::orchestrator_host_ports::settings::NodeSettings;
+use crate::orchestrator_host_ports::workspace::{WorkspaceInputs, workspace_ports};
+use crate::owned_tables::{OwnedTables, now_millis};
+use crate::preview::port_scanner::discovery::PortDiscovery;
+use crate::project::project_enrichment_service::ProjectEnrichmentService;
+use crate::provider::model_manifest::{BUNDLED_MODEL_MANIFEST, provider_compatibility};
+use crate::resource_monitor::host_resources::{self, HostResourcesInput};
+use crate::source_control::source_control_services::SourceControlServices;
+use crate::source_control::thread_pull_requests;
+use crate::vcs_branch::VcsState;
+use crate::{preview_agent_activity, provider_installation_gate};
+
+/// How long `begin` waits for the services that ortresd makes once Node listens.
+const SERVICES_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// ortresd's own services, made in `main.rs` after Node's listen line.
+#[derive(Clone)]
+pub struct ServerServices {
+    pub vcs: Arc<VcsState>,
+    pub tables: Arc<OwnedTables>,
+    pub source_control: Arc<SourceControlServices>,
+    pub git: String,
+    pub agent_profiles: Arc<AgentProfilesHost>,
+    pub ports: Arc<PortDiscovery>,
+}
+
+/// `None` inside when this server has no Git that ortresd can run.
+static SERVICES: LazyLock<watch::Sender<Option<Option<ServerServices>>>> =
+    LazyLock::new(|| watch::channel(None).0);
+
+pub fn set_services(services: Option<ServerServices>) {
+    SERVICES.send_replace(Some(services));
+}
+
+async fn services() -> Result<ServerServices, String> {
+    let mut made = SERVICES.subscribe();
+    let made = tokio::time::timeout(SERVICES_TIMEOUT, made.wait_for(Option::is_some)).await;
+    let made = made.ok().and_then(|it| it.ok()?.clone().flatten());
+    made.ok_or_else(|| "ortresd has no source control to run threads with".to_owned())
+}
+
+/// Filled before `begin`, and after each change.
+pub static INSTANCES: LazyLock<KnownInstances> = LazyLock::new(KnownInstances::default);
+
+/// What `begin` says of Node's server.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Server {
+    agents: ConnectPayload,
+    worktrees_dir: String,
+    home_directory: String,
+}
+
+struct Work {
+    workers: RunningWorkers,
+    _continuations: ProviderContinuationService,
+}
+
+/// The threads that run in this process.
+pub struct RunningThreads {
+    pub runtime: OrchestrationRuntime,
+    pub agents: Arc<ThreadAgents>,
+    pub project_enrichment: Arc<ProjectEnrichmentService>,
+    pub launches: NodeLaunches,
+    /// Empty once the threads were stopped.
+    work: Mutex<Option<Work>>,
+    /// Held for the life of the process, as `runtime` can write that long. Its connection is not
+    /// `Sync`; nobody locks it.
+    _ownership: std::sync::Mutex<Ownership>,
+}
+
+static RUNNING: OnceLock<Arc<RunningThreads>> = OnceLock::new();
+
+pub fn running() -> Result<Arc<RunningThreads>, String> {
+    let running = RUNNING.get().cloned();
+    running.ok_or_else(|| "ortresd does not run the threads".to_owned())
+}
+
+/// Leaves each live run its continuation and ends every agent. It runs once: Node asks for it
+/// while it still answers, and `main.rs` on every way out of ortresd.
+pub async fn stop() {
+    let Some(threads) = RUNNING.get() else {
+        return;
+    };
+    // Held until the end, so that a second caller waits for the first.
+    let mut work = threads.work.lock().await;
+    if let Some(Work {
+        workers,
+        _continuations: continuations,
+    }) = work.take()
+    {
+        drop(continuations);
+        threads.launches.stop().await;
+        threads.runtime.stop(workers).await;
+    }
+}
+
+pub fn run_threads() -> RunThreads {
+    Arc::new(|granted| start(granted).boxed())
+}
+
+async fn start(granted: Granted) -> Result<(), String> {
+    let server: Server = serde_json::from_value(granted.server)
+        .map_err(|error| format!("Node's description of its server cannot be read: {error}"))?;
+    let services = services().await?;
+    let node = Arc::clone(services.vcs.node());
+
+    let mut sql = SqlClient::new(granted.database.into_connection());
+    match Database::open(&granted.database_path, granted.migration_head) {
+        Ok(reader) => sql = sql.with_reader(reader.into_connection()),
+        Err(error) => tracing::warn!(%error, "ortresd reads the threads on their writer"),
+    }
+    let clock = Arc::new(RuntimeClock(Arc::new(now_millis)));
+    let batches = provider_commit_batch::enabled().map_err(|error| error.to_string())?;
+    let definitions = Arc::clone(&services.source_control.definitions);
+    let hosts = Arc::new(thread_pull_requests::Hosts(definitions));
+    let stores = RuntimeStores::open(sql.clone(), hosts, clock.clone(), batches);
+
+    let mcp_sessions = make_mcp_sessions();
+    let continuation_requests = server_provider_continuation_requests::layer();
+    let (cwd, base_dir) = (
+        server.agents.paths.cwd.clone(),
+        server.agents.paths.base_dir.clone(),
+    );
+    let attachments_dir = server.agents.paths.attachments_dir.clone();
+    let provider_status_cache_dir = server.agents.paths.provider_status_cache_dir.clone();
+    let legacy_subagent_thread_ids = server.agents.legacy_subagent_thread_ids.clone();
+    let process = agent_process_host();
+    let host_environment = process.environment.clone();
+    let agents = ThreadAgents::new(ThreadAgentsInput {
+        node: Arc::clone(&node),
+        host: server.agents,
+        mcp_sessions: mcp_sessions.clone(),
+        continuation_requests: continuation_requests.clone(),
+        process,
+    });
+    let codex = node_codex::make_adapter(NodeCodexInput {
+        node: Arc::clone(&node),
+        instances: INSTANCES.clone(),
+        ports: Arc::clone(&services.ports),
+        native_events: agents.native_event_logger(),
+        mcp_sessions: mcp_sessions.clone(),
+        continuation_requests: continuation_requests.clone(),
+        legacy_subagent_thread_ids,
+        host_environment,
+        base_dir: base_dir.clone(),
+        attachments_dir: attachments_dir.clone(),
+        provider_status_cache_dir: provider_status_cache_dir.into(),
+    });
+    let instances = NodeInstances::new(
+        Arc::clone(&node),
+        INSTANCES.clone(),
+        HashMap::from([
+            ("acpRegistry".to_owned(), agents.make_adapter()),
+            ("codex".to_owned(), codex),
+        ]),
+    );
+    let workspace = workspace_ports(WorkspaceInputs {
+        vcs: Arc::clone(&services.vcs),
+        source_control: Arc::clone(&services.source_control),
+        tables: Arc::clone(&services.tables),
+        stores: stores.clone(),
+        settings: Arc::new(NodeSettings(Arc::clone(&node))),
+        git: services.git.clone(),
+        base_dir,
+        worktrees_dir: server.worktrees_dir,
+        home_directory: server.home_directory,
+    });
+    let project_enrichment = Arc::clone(&workspace.enrichment);
+    let profiles = services.agent_profiles.service().await;
+    let profiles = profiles.map_err(|error| format!("The agent profiles: {error}"))?;
+    let credentials = Arc::new(NodeCredentials(Arc::clone(&node)));
+    let auth = Arc::new(instances.clone());
+    let (launch_ports, launch_providers) = (workspace.launch, instances.clone());
+    let launch_node = Arc::clone(&node);
+
+    let ports = HostPorts {
+        provider_adapters: from_provider_instance_registry(
+            Arc::new(instances.clone()),
+            Arc::new(|driver, version| {
+                let manifest = BUNDLED_MODEL_MANIFEST.as_ref().ok()?;
+                let advisory = provider_compatibility(manifest, driver, Some(version))?;
+                Some(CompatibilityAdvisory {
+                    status: advisory.status,
+                    recommended_version: advisory.recommended_version,
+                    recommended_range: advisory.recommended_range,
+                })
+            }),
+        ),
+        get_provider_instance: instances.get_instance_snapshot(),
+        provider_registry: Arc::new(instances.clone()),
+        make_provider_auth: Box::new(move |_| auth),
+        installation_gate: Arc::new(InstallationGate(Arc::new(
+            provider_installation_gate::layer(),
+        ))),
+        usage_limit_reset_at: usage_limit_reset_at(Arc::clone(&node)),
+        inference_servers: Arc::new(ModelServers),
+        routes_alike,
+        server_settings: Arc::new(NodeServerSettings(Arc::clone(&node))),
+        // Node keeps the threads under a policy (OrtresdOrchestration.ts).
+        managed_policy: None,
+        runtime_policy_sources: Arc::new(PolicySources {
+            sql: sql.clone(),
+            instances,
+            folders: workspace.folders,
+        }),
+        output_schemas: Arc::new(JsonOutputSchemas),
+        mcp_session_registry: credentials.clone(),
+        mcp_provider_sessions: mcp_sessions,
+        active_mcp_threads: credentials,
+        mcp_app_model_context: Arc::new(AppModelContext(sql.clone())),
+        agent_scope: Arc::new(AgentScope),
+        agent_profiles: Arc::new(AgentProfiles(profiles)),
+        preview_agent_activity: Arc::new(AgentTurns(preview_agent_activity::layer())),
+        host_resources: Arc::new(Memory(Arc::new(host_resources::make(HostResourcesInput {
+            platform: host_process::platform().to_owned(),
+            os: host_resources::node_os(),
+            read_file: host_resources::read_file(),
+            vm_stat: host_resources::vm_stat(),
+            clock: Arc::new(SystemClock),
+        })))),
+        session_projects: workspace.session_projects,
+        team_workspaces: Arc::new(Teams(sql.clone())),
+        session_options: ProviderSessionManagerV2LayerOptions::default(),
+        continuation_requests: continuation_requests.clone(),
+        baseline_checkpoints: workspace.baseline_checkpoints,
+        checkpoint_capture: workspace.checkpoint_capture,
+        rollback_checkpoints: workspace.rollback_checkpoints,
+        rollback_git: workspace.rollback_git,
+        rollback_task_folders: workspace.rollback_task_folders,
+        rollback_workspace: workspace.rollback_workspace,
+        is_managed_worktree_path: workspace.is_managed_worktree_path,
+        turn_start_leases: workspace.turn_start_leases,
+        turn_start_projects: workspace.turn_start_projects,
+        turn_start_worktrees: workspace.turn_start_worktrees,
+        setup_scripts: workspace.setup_scripts,
+        worktree_restore: workspace.worktree_restore,
+        task_folders: workspace.task_folders,
+        finalization_caches: Arc::new(NodeCaches(Arc::clone(&node))),
+        vcs_status: Arc::new(VcsStatus(Arc::clone(&services.vcs))),
+        finalization_projects: workspace.finalization_projects,
+        resolve_branch_name: resolve_branch_name(services.git),
+        canonicalize_git_cafe_pull_request_url: Arc::new(canonicalize_git_cafe_pull_request_url),
+        title_generation: Arc::new(NodeTitles(Arc::clone(&node))),
+        resource_owners: Arc::new(NodeCleanup(node)),
+        attachments_dir,
+        project_composer_context_for_provider: Arc::new(project_composer_context_for_provider),
+        read_timeline_index: read_timeline_index(),
+        cwd,
+        worker_id: format!("orchestration-v2:ortresd:{}", std::process::id()),
+    };
+    let runtime = layer(stores, ports).await;
+    let runtime = runtime.map_err(|error| format!("The orchestrator did not start: {error}"))?;
+    let (workers, recovered) = runtime.start().await.map_err(|error| error.to_string())?;
+    if !recovered.skipped_threads.is_empty() {
+        tracing::error!(
+            threads = ?recovered.skipped_threads,
+            "Some threads could not be recovered; their last runs may show as running"
+        );
+    }
+    let launches = NodeLaunches::new(&runtime, launch_ports, launch_providers, launch_node);
+    let threads = runtime.threads.management();
+    let continuations = ProviderContinuationService::new(continuation_requests, threads, clock);
+    let running = Arc::new(RunningThreads {
+        runtime,
+        agents,
+        project_enrichment,
+        launches,
+        work: Mutex::new(Some(Work {
+            workers,
+            _continuations: continuations,
+        })),
+        _ownership: std::sync::Mutex::new(granted.ownership),
+    });
+    if RUNNING.set(running).is_err() {
+        return Err("ortresd already runs the threads".to_owned());
+    }
+    tracing::info!(
+        database = %granted.database_path.display(),
+        "ortresd runs the threads"
+    );
+    Ok(())
+}

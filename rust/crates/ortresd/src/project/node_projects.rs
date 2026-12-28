@@ -193,7 +193,7 @@ impl RepositoryRoot for DetectedRoot {
 }
 
 /// `GitVcsDriver` over the server's Git.
-struct ServerGit(String);
+pub struct ServerGit(pub String);
 
 impl ProjectRepositoryGit for ServerGit {
     fn read_config_value<'a>(

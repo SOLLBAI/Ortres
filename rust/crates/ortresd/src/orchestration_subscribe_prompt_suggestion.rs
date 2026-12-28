@@ -1,8 +1,7 @@
-#![allow(dead_code)]
 //! `orchestration.subscribePromptSuggestion` of `apps/server/src/ws.ts`.
 //!
-//! Not routed yet. The suggestions live in the memory of the `ProviderSessionManager` that runs the
-//! provider sessions, and that is still Node's: answered here, a thread would never have one.
+//! The suggestions live in the memory of the `ProviderSessionManager` that runs the provider
+//! sessions, so ortresd answers only while it runs the threads.
 
 use futures::StreamExt as _;
 use futures::stream::BoxStream;

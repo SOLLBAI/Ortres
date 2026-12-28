@@ -4,9 +4,18 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { flows } from "./flows.mjs";
-import { createNormalizer, deepEqual, startBackend } from "./harness.mjs";
+import { codexFlow } from "./codex-flow.mjs";
+import { flows as sharedFlows } from "./flows.mjs";
+import {
+  createNormalizer,
+  createPathMask,
+  deepEqual,
+  NoTakeover,
+  startBackend,
+} from "./harness.mjs";
+import { threadFlows } from "./thread-flows.mjs";
 
+const flows = [...sharedFlows, codexFlow, ...threadFlows];
 const scriptDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const repoRoot = NodePath.resolve(scriptDir, "../../..");
 
@@ -17,6 +26,7 @@ function parseArgs(argv) {
     flows: undefined,
     verbose: false,
     keep: false,
+    rustOrchestrator: false,
     out: undefined,
     startupTimeoutMs: 60_000,
   };
@@ -37,6 +47,8 @@ function parseArgs(argv) {
       options.startupTimeoutMs = Number(argv[++index]);
     } else if (arg === "--verbose") {
       options.verbose = true;
+    } else if (arg === "--rust-orchestrator") {
+      options.rustOrchestrator = true;
     } else if (arg === "--keep") {
       options.keep = true;
     } else if (arg === "--help" || arg === "-h") {
@@ -78,6 +90,16 @@ function formatJson(value) {
   return JSON.stringify(value, null, 2);
 }
 
+/** The entries of `left` that `right` lacks, however often each comes. */
+function withoutEqual(left, right) {
+  const rest = right.map((value) => JSON.stringify(value));
+  return left.filter((value) => {
+    const index = rest.indexOf(JSON.stringify(value));
+    if (index !== -1) rest.splice(index, 1);
+    return index === -1;
+  });
+}
+
 function describeMismatch(left, right, trail = "") {
   if (deepEqual(left, right)) return [];
   if (
@@ -85,7 +107,8 @@ function describeMismatch(left, right, trail = "") {
     right !== null &&
     typeof left === "object" &&
     typeof right === "object" &&
-    !Array.isArray(left) !== !Array.isArray(right)
+    !Array.isArray(left) &&
+    !Array.isArray(right)
   ) {
     const lines = [];
     const leftKeys = Object.keys(left);
@@ -103,11 +126,17 @@ function describeMismatch(left, right, trail = "") {
     return lines;
   }
   if (Array.isArray(left) && Array.isArray(right)) {
+    const [onNode, onOrtresd] = [withoutEqual(left, right), withoutEqual(right, left)];
+    if (left.length === right.length && onNode.length > 0 && onNode.length < left.length) {
+      return onNode.flatMap((value, index) =>
+        describeMismatch(value, onOrtresd[index], `${trail}[${left.indexOf(value)}]`),
+      );
+    }
     if (left.length !== right.length) {
       return [
         `${trail}: array length ${left.length} on Node vs ${right.length} on ortresd`,
-        `${trail}: Node ${formatJson(left).slice(0, 400)}`,
-        `${trail}: ortresd ${formatJson(right).slice(0, 400)}`,
+        `${trail}: only on Node ${formatJson(onNode).slice(0, 1200)}`,
+        `${trail}: only on ortresd ${formatJson(onOrtresd).slice(0, 1200)}`,
       ];
     }
     const lines = [];
@@ -119,7 +148,13 @@ function describeMismatch(left, right, trail = "") {
   return [`${trail || "<root>"}: Node ${formatJson(left)} vs ortresd ${formatJson(right)}`];
 }
 
-const runsOn = (flow, backendName) => backendName !== "node" || flow.ortresdOnly !== true;
+/** ortresd with `ORTRES_RUST_ORCHESTRATOR`, beside the ortresd that leaves the threads to Node. */
+const THREADS_BACKEND = "ortresd-threads";
+
+function runsOn(flow, backendName) {
+  if (backendName === "node") return flow.ortresdOnly !== true;
+  return backendName !== THREADS_BACKEND || flow.threads === true || flow === codexFlow;
+}
 
 async function runBackend(backendName, options, flowList) {
   const ortresdPath = options.ortresd ?? defaultOrtresdPath();
@@ -128,27 +163,46 @@ async function runBackend(backendName, options, flowList) {
       `ortresd binary not found at ${ortresdPath}. Build it with "cargo build --release -p ortresd" in rust/ or pass --ortresd <path>.`,
     );
   }
-  const start = () =>
+  const start = (extra = {}) =>
     startBackend({
-      backend: backendName,
+      backend: backendName === THREADS_BACKEND ? "ortresd" : backendName,
+      rustOrchestrator: options.rustOrchestrator || backendName === THREADS_BACKEND,
       repoRoot,
       ortresdPath,
       verbose: options.verbose,
       keep: options.keep,
       startupTimeoutMs: options.startupTimeoutMs,
+      ...extra,
     });
-  const backend = await start();
-  const normalize = createNormalizer(replacementList(backend));
+  let backend = await start();
+  const replacements = replacementList(backend);
+  const maskPaths = createPathMask(replacements);
   const shared = new Map();
   const results = [];
   try {
     for (const flow of flowList) {
       const steps = [];
+      // It numbers the ids, and not every backend runs the same flows before this one.
+      const normalize = createNormalizer(replacements);
       const record = (step, value) => {
         steps.push({ step, value: normalize(value) });
       };
       // `startPeer` is a second server of the same kind, for the flow to stop.
-      const context = { backend, client: backend.client, shared, repoRoot, startPeer: start };
+      const context = {
+        backend,
+        client: backend.client,
+        home: backend.home,
+        shared,
+        repoRoot,
+        maskPaths,
+        startPeer: start,
+        async restart({ nodeAlone }) {
+          const { tmp, token } = backend;
+          await backend.stop({ keep: true });
+          backend = await start({ tmp, token, ...(nodeAlone ? { backend: "node" } : {}) });
+          Object.assign(context, { backend, client: backend.client });
+        },
+      };
       try {
         await flow.run(context, record);
         results.push({ name: flow.name, ok: true, steps });
@@ -178,6 +232,7 @@ async function main() {
         "  --ortresd <path>              Path to the ortresd binary",
         "  --flows a,b                   Run only the named flows",
         "  --out <file>                  Write the normalized results as JSON",
+        "  --rust-orchestrator           Let ortresd run the threads of all flows, or fail",
         "  --verbose                     Print server logs and stack traces",
         "  --keep                        Keep temporary data directories",
       ].join("\n"),
@@ -198,43 +253,45 @@ async function main() {
     console.log(`Running ${runnable.length} scenario flow(s) against ${backendName}...`);
     results[backendName] = await runBackend(backendName, options, runnable);
   }
+  const threadFlowList = flowList.filter((flow) => runsOn(flow, THREADS_BACKEND));
+  if (backendNames.includes("ortresd") && !options.rustOrchestrator && threadFlowList.length > 0) {
+    console.log(`Running ${threadFlowList.length} scenario flow(s) against ${THREADS_BACKEND}...`);
+    try {
+      results[THREADS_BACKEND] = await runBackend(THREADS_BACKEND, options, threadFlowList);
+    } catch (error) {
+      if (!(error instanceof NoTakeover)) throw error;
+      const reason = error.reason ?? "this ortresd does not know ORTRES_RUST_ORCHESTRATOR";
+      console.log(
+        `[${THREADS_BACKEND}] SKIPPED, not tested: ortresd did not take over the threads (${reason}).`,
+      );
+    }
+  }
 
   const comparisons = [];
-  let failed = false;
-  for (const flow of flowList) {
-    const flowBackends = backendNames.filter((backendName) => runsOn(flow, backendName));
-    for (const backendName of flowBackends) {
-      const result = results[backendName].find((entry) => entry.name === flow.name);
-      if (result === undefined || !result.ok) failed = true;
-    }
-    if (flowBackends.length === 2) {
-      const node = results.node.find((entry) => entry.name === flow.name);
-      const rust = results.ortresd.find((entry) => entry.name === flow.name);
-      const comparable = node?.ok === true && rust?.ok === true;
+  let failed = Object.values(results).some((flowResults) => flowResults.some(({ ok }) => !ok));
+  for (const [backendName, flowResults] of Object.entries(results)) {
+    if (backendName === "node" || results.node === undefined) continue;
+    for (const rust of flowResults) {
+      const node = results.node.find((entry) => entry.name === rust.name);
+      if (node === undefined) continue;
+      const comparable = node.ok && rust.ok;
       const equal = comparable && deepEqual(node.steps, rust.steps);
       if (!equal) failed = true;
-      let differences = [];
+      const differences = [];
       if (comparable && !equal) {
         const nodeSteps = new Map(node.steps.map((entry) => [entry.step, entry.value]));
         const rustSteps = new Map(rust.steps.map((entry) => [entry.step, entry.value]));
         for (const step of new Set([...nodeSteps.keys(), ...rustSteps.keys()])) {
-          if (!deepEqual(nodeSteps.get(step), rustSteps.get(step))) {
-            differences.push(...describeMismatch(nodeSteps.get(step), rustSteps.get(step), step));
-          }
+          differences.push(...describeMismatch(nodeSteps.get(step), rustSteps.get(step), step));
         }
       }
-      comparisons.push({
-        flow: flow.name,
-        comparable,
-        equal,
-        differences,
-      });
+      comparisons.push({ flow: rust.name, backend: backendName, comparable, equal, differences });
     }
   }
 
-  if (backendNames.length === 2) {
-    console.log("\nComparison (Node vs ortresd):");
-    for (const comparison of comparisons) {
+  for (const backendName of new Set(comparisons.map((comparison) => comparison.backend))) {
+    console.log(`\nComparison (Node vs ${backendName}):`);
+    for (const comparison of comparisons.filter((entry) => entry.backend === backendName)) {
       if (comparison.equal) {
         console.log(`  PASS ${comparison.flow}: outputs match`);
         continue;

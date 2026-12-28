@@ -391,6 +391,8 @@ fn router(
     let router = crate::scheduled_tasks::host::routes(router, &tables, vcs.node());
     let router = crate::database_storage_host::routes(router, &tables, vcs.node());
     let router = crate::peer::rpc::internal_routes(router, &tables, vcs.node());
+    let router = crate::orchestrator_runtime::takeover_rpc::routes(router);
+    let router = crate::orchestrator_host_ports::host_events::routes(router);
     router
         .stream(SCHEDULE_EFFECT_WORK, move |_, _| attempts.start())
         .unary(FINISH_EFFECT_ATTEMPT, move |payload, _| {
@@ -759,6 +761,32 @@ mod tests {
             vec![Err(CallError::Die(json!(
                 "Expected a non-negative integer\n  at [\"count\"]"
             )))]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn leaves_the_threads_to_node_without_touching_its_database() -> Result<(), String> {
+        let home = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let url = listen().await.map_err(|e| e.to_string())?;
+        let client = connect(&url, Some("secret")).await?;
+        let answer = client
+            .call(
+                "internal.orchestration.takeOver",
+                json!({ "databasePath": home.path().join("statev2.sqlite"), "migrationHead": 1 }),
+            )
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+        assert_eq!(answer["owner"], json!("node"));
+        assert!(answer["reason"].is_string());
+        // The lock comes before the first look at the database. Nothing else may appear.
+        let files = std::fs::read_dir(home.path()).map_err(|e| e.to_string())?;
+        let names: Result<Vec<_>, _> = files
+            .map(|file| file.map(|file| file.file_name()))
+            .collect();
+        assert_eq!(
+            names.map_err(|e| e.to_string())?,
+            ["orchestration-owner.sqlite"]
         );
         Ok(())
     }

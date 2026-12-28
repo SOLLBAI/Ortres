@@ -64,6 +64,11 @@ pub fn decode_turn_item(body: Value) -> Result<Value, String> {
     decode("turn_item", &body)
 }
 
+/// Encodes an item of the thread subscription: a snapshot that asked for an ID table gets it.
+pub fn encode_stream_item(item: &mut Value) {
+    intern_ids(item, stream_item_records);
+}
+
 fn is_id_key(key: &str) -> bool {
     key == "id" || key.ends_with("Id")
 }

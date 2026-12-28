@@ -1,6 +1,7 @@
 //! A host for the runtime. What no case reaches panics.
 
 use std::collections::HashMap;
+use std::future::ready;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -33,7 +34,7 @@ use crate::orchestrator::world::services::{
 };
 use crate::provider_adapter_registry;
 use crate::provider_commit_batch::BoxError;
-use crate::provider_event_ingestor::normalize::no_usage_limit_reset;
+use crate::provider_event_ingestor::normalize::{ProviderInstanceSnapshot, no_usage_limit_reset};
 use crate::provider_session_manager::{
     InferenceCaller, IssueMcpCredentialInput, OpenedSession, ResolvedMcpCredential,
 };
@@ -64,6 +65,10 @@ pub(super) struct Host {
     pub(super) unscheduled: Mutex<Vec<String>>,
     /// The booted devices, each with the thread that uses it.
     pub(super) devices: Mutex<Vec<(String, DeviceSession)>>,
+    /// The `ProviderRegistry` list.
+    pub(super) providers: Mutex<Vec<Value>>,
+    /// What an instance says of itself, which can be behind that list.
+    pub(super) own_snapshot: Arc<Mutex<Option<Value>>>,
 }
 
 /// The checkpoints that Git would take, without files.
@@ -166,14 +171,24 @@ impl Host {
             continues_threads: AtomicBool::default(),
             unscheduled: Mutex::default(),
             devices: Mutex::default(),
+            providers: Mutex::default(),
+            own_snapshot: Arc::default(),
         }
     }
 
     pub(super) fn ports(self: &Arc<Self>, sql: &SqlClient, provider: &Arc<Seen>) -> HostPorts {
         let auth = Arc::clone(self);
+        let own_snapshot = Arc::clone(&self.own_snapshot);
         HostPorts {
             provider_adapters: provider_adapter_registry::from_adapters(adapters(provider)),
-            get_provider_instance: Arc::new(|_| Box::pin(async { None })),
+            get_provider_instance: Arc::new(move |_| {
+                let own = Self::lock(&own_snapshot).clone();
+                let instance = own.map(|own| ProviderInstanceSnapshot {
+                    get_snapshot: Arc::new(move || Box::pin(ready(own.clone()))),
+                    refresh_usage: None,
+                });
+                Box::pin(ready(instance))
+            }),
             provider_registry: self.clone(),
             make_provider_auth: Box::new(move |_| auth),
             installation_gate: self.clone(),
@@ -238,7 +253,7 @@ impl Host {
 
 impl ProviderTurnStartProviders for Host {
     fn get_providers(&self) -> BoxFuture<'_, Vec<Value>> {
-        Box::pin(async { Vec::new() })
+        Box::pin(ready(Self::lock(&self.providers).clone()))
     }
 }
 

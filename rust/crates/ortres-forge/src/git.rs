@@ -650,6 +650,8 @@ pub(crate) struct Watch<'a> {
     pub on_spawn: Option<&'a (dyn Fn() + Send + Sync)>,
     /// Every chunk of stdout, also what is over `max_output` when the first bytes are kept.
     pub on_stdout_chunk: Option<OnChunk<'a>>,
+    /// As [`Self::on_stdout_chunk`].
+    pub on_stderr_chunk: Option<OnChunk<'a>>,
 }
 
 /// What a stream held, and whether it was cut.
@@ -704,11 +706,30 @@ pub async fn collect(
     max_output: usize,
     keep_first: bool,
 ) -> Collect {
+    let watch = Watch::default();
+    collect_watched(
+        git, args, cwd, env, stdin, timeout, max_output, keep_first, watch,
+    )
+    .await
+}
+
+/// [`collect`] with `watch`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn collect_watched(
+    git: &str,
+    args: &[&str],
+    cwd: &str,
+    env: &[(&str, &str)],
+    stdin: Option<Vec<u8>>,
+    timeout: Option<Duration>,
+    max_output: usize,
+    keep_first: bool,
+    watch: Watch<'_>,
+) -> Collect {
     let Some(command) = configured(git, args, cwd, env, stdin.is_some()) else {
         return Collect::SpawnFailed;
     };
     let stdin = stdin.as_deref();
-    let watch = Watch::default();
     match collect_command(command, stdin, timeout, max_output, keep_first, watch).await {
         Ok(collected) => Collect::Done(collected),
         Err(RunFailure::Spawn(_)) => Collect::SpawnFailed,
@@ -735,8 +756,8 @@ pub(crate) async fn collect_command(
     let leader = child.id().filter(|_| is_ended_on_drop());
     let mut running = Running { child, leader };
     let collected = {
-        let on_chunk = watch.on_stdout_chunk;
-        let work = collect_output(&mut running.child, stdin, max_output, keep_first, on_chunk);
+        let on_chunks = (watch.on_stdout_chunk, watch.on_stderr_chunk);
+        let work = collect_output(&mut running.child, stdin, max_output, keep_first, on_chunks);
         match timeout {
             // A zero deadline expires before the work is polled (Node kills on
             // timeoutMs: 0 immediately); racing it lets fast commands win.
@@ -767,7 +788,7 @@ async fn collect_output(
     stdin: Option<&[u8]>,
     max_output: usize,
     keep_first: bool,
-    on_stdout_chunk: Option<OnChunk<'_>>,
+    (on_stdout_chunk, on_stderr_chunk): (Option<OnChunk<'_>>, Option<OnChunk<'_>>),
 ) -> Result<Collected, RunFailure> {
     let input = child.stdin.take();
     let (Some(stdout), Some(stderr)) = (child.stdout.as_mut(), child.stderr.as_mut()) else {
@@ -786,7 +807,7 @@ async fn collect_output(
     let (stdin_error, (stdout, stdout_truncated), (stderr, stderr_truncated)) = tokio::try_join!(
         write,
         read_stream("stdout", stdout, max_output, keep_first, on_stdout_chunk),
-        read_stream("stderr", stderr, max_output, keep_first, None),
+        read_stream("stderr", stderr, max_output, keep_first, on_stderr_chunk),
     )?;
     let status = child.wait().await.map_err(|error| RunFailure::Read {
         stream: "exitCode",

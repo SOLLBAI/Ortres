@@ -41,6 +41,7 @@ import {
   isExactServiceVersion,
   decodeServiceUnit,
   disabledServiceTask,
+  ORCHESTRATION_LOCK_FILE,
   ORTRESD_LOCK_FILE,
   SERVICE_ENV_FILE,
   SERVICE_LAUNCHER_PROTOCOL,
@@ -1652,18 +1653,22 @@ if (context.update?.status === "pending") {
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-wait-" });
       const databasePath = path.join(root, "state.sqlite");
-      const lockPath = path.join(root, ORTRESD_LOCK_FILE);
       yield* Effect.promise(() => waitForOrtresdExit(databasePath));
-      assert.isFalse(yield* fs.exists(lockPath));
+      assert.deepEqual(yield* fs.readDirectory(root), []);
 
-      using ortresd = new NodeSqlite.DatabaseSync(lockPath);
-      ortresd.exec("BEGIN EXCLUSIVE;");
-      yield* Effect.promise(() =>
-        expect(waitForOrtresdExit(databasePath, 1)).rejects.toThrow("still uses the database"),
-      );
-      const waiting = waitForOrtresdExit(databasePath);
-      ortresd.close();
-      yield* Effect.promise(() => waiting);
+      const held = [ORTRESD_LOCK_FILE, ORCHESTRATION_LOCK_FILE].map((file) => {
+        const lock = new NodeSqlite.DatabaseSync(path.join(root, file));
+        lock.exec("BEGIN EXCLUSIVE;");
+        return lock;
+      });
+      // An ortresd that runs the threads holds both, one of the desktop app only the second.
+      for (const lock of held) {
+        yield* Effect.promise(() =>
+          expect(waitForOrtresdExit(databasePath, 1)).rejects.toThrow("still uses the database"),
+        );
+        lock.close();
+      }
+      yield* Effect.promise(() => waitForOrtresdExit(databasePath));
     }),
   );
 

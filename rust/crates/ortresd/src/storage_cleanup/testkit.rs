@@ -23,7 +23,7 @@ use tempfile::TempDir;
 
 use super::inputs::{Answer, CleanupLease, CleanupProject, StorageCleanupInputs};
 use super::live::{is_live_of, node_lease, pull_request_of};
-use super::records::{clean_deleted_thread_harness_state, purge_deleted_thread_content};
+use super::records::clean_thread_records;
 use super::service::{CleanupConfig, StorageCleanup};
 use super::{BranchPullRequest, CleanupError, DAY_MS, Report, ReportEntry};
 use crate::git_execute::{GitFailure, GitResult, GitRun, execute_git};
@@ -327,12 +327,7 @@ impl StorageCleanupInputs for Fake {
         })
     }
     fn clean_thread_records(&self) -> Answer<'_, ()> {
-        Box::pin(async {
-            if let Err(error) = clean_deleted_thread_harness_state(&self.sql, self).await {
-                tracing::warn!(%error, "deleted thread harness cleanup failed");
-            }
-            purge_deleted_thread_content(&self.sql).await
-        })
+        Box::pin(clean_thread_records(&self.sql, self))
     }
     fn get_settings(&self) -> Answer<'_, ServerSettings> {
         Box::pin(async { Ok(locked(&self.state).settings.clone()) })

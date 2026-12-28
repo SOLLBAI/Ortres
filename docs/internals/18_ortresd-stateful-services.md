@@ -98,6 +98,34 @@ change; Node's services read the file themselves but send every write to ortresd
 settled once per run: a database ortresd cannot use is Node's until both restart. A write whose
 answer is lost fails and is never repeated, since it may already be stored.
 
+The orchestration tables cannot be shared that way: their writers also run the agents, so ortresd
+takes all of them or none. `ORTRES_RUST_ORCHESTRATOR` asks for it and is off by default. Node asks
+once per run, after its migrations and before it builds anything that uses the database, so there is
+never a running writer to stop
+([OrtresdOrchestration.ts](../../apps/server/src/ortresd/OrtresdOrchestration.ts)). Two rules keep
+one owner when a process dies
+([takeover.rs](../../rust/crates/ortresd/src/orchestrator_runtime/takeover.rs)):
+
+- ortresd holds a lock of its own from before its answer until its process ends, because Node's
+  `server-owner.sqlite` is free as soon as Node is gone. Everything that takes that lock then waits
+  for ortresd's.
+- ortresd writes only after Node confirmed the answer, and a Node that lost the answer ends instead
+  of guessing.
+
+An Ortres release from before this lock does not look at it. Started on the same home after Node
+ended and before its ortresd did, it runs beside that ortresd. ortresd gives its agents, engines and
+terminals 10 seconds to stop, so the gap is normally that long at most, but nothing ends an ortresd
+that hangs or is suspended. SQLite keeps the file itself intact. The older release, though, takes the
+runs still in progress for interrupted and may continue them while ortresd's agents still work in
+the same folders, an effect may run twice, and the history can mix what both wrote. It takes an older
+release, the switch and a restart within the gap, such as a downgrade; waiting until no `ortresd`
+process is left avoids it.
+
+Before ortresd takes over it copies the database to `orchestration-backups` beside it. Without a
+checked copy it refuses, and Node goes on. To go back, stop Ortres, unset the variable, move the
+database and its `-wal` and `-shm` files away, and put the copy in its place; what was done since the
+copy is then missing. No version of ortresd takes over yet: it refuses until it can run every part.
+
 ## State that outlives a process
 
 Terminal history logs and the preview profile catalog are files in the server state directory.

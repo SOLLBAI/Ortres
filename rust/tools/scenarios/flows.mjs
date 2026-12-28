@@ -36,7 +36,7 @@ export function makeIds() {
   };
 }
 
-function summarizeProjection(projection) {
+export function summarizeProjection(projection) {
   const thread = projection.thread ?? {};
   return {
     thread: {
@@ -143,7 +143,7 @@ export function waitForThread(client, threadId, condition, timeoutMs = 120_000) 
   });
 }
 
-function waitForRun(client, threadId, ordinal, timeoutMs = 120_000) {
+export function waitForRun(client, threadId, ordinal, timeoutMs = 120_000) {
   return waitForThread(
     client,
     threadId,
@@ -164,7 +164,7 @@ function waitForRun(client, threadId, ordinal, timeoutMs = 120_000) {
   );
 }
 
-function waitForPendingRequest(client, threadId, timeoutMs = 120_000) {
+export function waitForPendingRequest(client, threadId, timeoutMs = 120_000) {
   return waitForThread(
     client,
     threadId,

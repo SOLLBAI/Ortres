@@ -9,14 +9,14 @@ use super::harness::{
 };
 use crate::preview::port_scanner::discovery::CommandStop;
 
-const THREAD: &str = "native-codex-bg-thread";
+pub const THREAD: &str = "native-codex-bg-thread";
 const TURN: &str = "native-codex-bg-turn";
 const COMMAND: &str = "call-codex-bg-command";
 const OTHER: &str = "call-codex-bg-other";
-const PROMPT: &str = "Start the sleep in the background and reply STARTED.";
+pub const PROMPT: &str = "Start the sleep in the background and reply STARTED.";
 
 /// `backgroundCommandItem`.
-fn command(status: &str) -> Value {
+pub fn command(status: &str) -> Value {
     let completed = status == "completed";
     json!({
         "type": "commandExecution",
@@ -48,12 +48,12 @@ fn item(label: &str, phase: &str, item: Value) -> Entry {
     )
 }
 
-fn late(result: Value) -> Entry {
+pub fn late(result: Value) -> Entry {
     item("late", "completed", result)
 }
 
 /// A turn that starts `commands` and completes while they run.
-fn turn_with(commands: impl IntoIterator<Item = Value>) -> Vec<Entry> {
+pub fn turn_with(commands: impl IntoIterator<Item = Value>) -> Vec<Entry> {
     let mut entries = preamble(THREAD, TURN, PROMPT);
     entries.extend(
         commands
@@ -69,7 +69,7 @@ fn turn_with(commands: impl IntoIterator<Item = Value>) -> Vec<Entry> {
 }
 
 /// A completed turn asks Codex which of its commands still have a live terminal.
-fn list(id: u64, live: &[&str]) -> [Entry; 2] {
+pub fn list(id: u64, live: &[&str]) -> [Entry; 2] {
     let data: Vec<Value> = live.iter().map(|id| json!({ "processId": id })).collect();
     exchange(
         id,

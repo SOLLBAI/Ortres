@@ -302,9 +302,6 @@ export const run = Effect.fn("OrtresdProcess.run")(function* <A, E, R>(
   serve: Effect.Effect<A, E, R>,
   options?: { readonly exit?: () => void },
 ) {
-  // The desktop app decides for the servers it starts, also when it wants none.
-  if (Option.isSome((yield* SidecarConfig).port)) return yield* serveBehindParent(serve);
-  if (config.mode === "desktop") return yield* serve;
   // `serve` says who owns this home; that server's ortresd is not ours to wait for.
   if (isServerOwnershipHeld(config.serverRuntimeStatePath)) return yield* serve;
 
@@ -312,6 +309,10 @@ export const run = Effect.fn("OrtresdProcess.run")(function* <A, E, R>(
   const path = yield* Path.Path;
   const lockPath = path.join(config.stateDir, ORTRESD_LOCK_FILE);
   yield* awaitPreviousOrtresd(lockPath, config.stateDir);
+  // The desktop app decides for the servers it starts, also when it wants none. Its ortresd takes
+  // no ORTRESD_LOCK_FILE, so the wait above is never for that one.
+  if (Option.isSome((yield* SidecarConfig).port)) return yield* serveBehindParent(serve);
+  if (config.mode === "desktop") return yield* serve;
 
   const recordPath = path.join(config.stateDir, RECORD_FILE);
   if (!(yield* switchedOn)) {

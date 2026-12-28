@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Another process's lock is taken with SQLite itself.
 import * as NodeSqlite from "node:sqlite";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@ortres/shared/HostProcess";
@@ -27,10 +28,13 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import packageJson from "../../package.json" with { type: "json" };
 import { ServiceLauncherHostProcess } from "../cloud/serviceLauncherClient.ts";
 import {
+  ORCHESTRATION_LOCK_FILE,
   ORTRESD_LOCK_FILE,
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
 } from "../cloud/serviceProtocol.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import * as ServerOwnership from "../serverOwnership.ts";
 import { SidecarConfig, SidecarHost, type SidecarListen } from "../sidecar.ts";
 import * as OrtresdProcess from "./OrtresdProcess.ts";
 
@@ -499,6 +503,54 @@ describe("OrtresdProcess.run", () => {
           assert.isFalse(served);
           stuck.close();
         }
+      }),
+    );
+
+    it.effect("waits for both locks of the last ortresd, and for none of its own", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const path = yield* Path.Path;
+        const ortresdLock = path.join(harness.stateDir, ORTRESD_LOCK_FILE);
+        const threadsLock = path.join(harness.stateDir, ORCHESTRATION_LOCK_FILE);
+        const steps: Array<string> = [];
+        const last = [holdLock(ortresdLock), holdLock(threadsLock)] as const;
+        const run = yield* harness
+          .run(
+            Effect.gen(function* () {
+              // As the ortresd of this server does from its start on.
+              const own = holdLock(ortresdLock);
+              steps.push("started");
+              yield* Effect.scoped(
+                ServerOwnership.acquireServerOwnership(harness.config.serverRuntimeStatePath),
+              );
+              steps.push("owned");
+              own.close();
+            }).pipe(Effect.provide([ProcessRunner.layer, NodeCrypto.layer])),
+          )
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("2 seconds");
+        assert.deepStrictEqual(steps, []);
+        last[0].close();
+        while (steps.length === 0) yield* TestClock.adjust("250 millis");
+        yield* TestClock.adjust("2 seconds");
+        assert.deepStrictEqual(steps, ["started"]);
+        last[1].close();
+        yield* joinWithTime(run);
+        assert.deepStrictEqual(steps, ["started", "owned"]);
+      }),
+    );
+
+    it.effect("lets a server of the desktop app wait for the ortresd of a last t3", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const path = yield* Path.Path;
+        const last = holdLock(path.join(harness.stateDir, ORTRESD_LOCK_FILE));
+        const run = yield* harness.run(seen, { mode: "desktop" }).pipe(Effect.forkChild);
+        yield* TestClock.adjust("2 seconds");
+        assert.isUndefined(run.pollUnsafe());
+        last.close();
+        assert.deepStrictEqual(yield* joinWithTime(run), alone);
+        assert.strictEqual(harness.started.length, 0);
       }),
     );
 

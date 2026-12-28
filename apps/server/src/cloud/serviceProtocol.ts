@@ -16,6 +16,8 @@ export const SERVICE_ENV_FILE = "service.env";
 export const SERVICE_STATE_FILE = "service-state.json";
 /** Beside the database, locked by an ortresd that `t3` started until that process is gone. */
 export const ORTRESD_LOCK_FILE = "ortresd-owner.sqlite";
+/** Beside the database, locked by any ortresd that writes the threads until its process ends (takeover.rs). */
+export const ORCHESTRATION_LOCK_FILE = "orchestration-owner.sqlite";
 /** Set by the unit or launch agent to its own file name, so the launcher can
     find the definition that started it. */
 export const SERVICE_UNIT_ENV = "T3_BOOT_SERVICE_UNIT";
