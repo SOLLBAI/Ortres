@@ -14,7 +14,7 @@ import {
 
 let flowCounter = 0;
 
-function makeIds() {
+export function makeIds() {
   flowCounter += 1;
   const prefix = flowCounter.toString(16).padStart(8, "0");
   const id = (n) =>
@@ -86,7 +86,7 @@ function summarizeProjection(projection) {
   };
 }
 
-function waitForThread(client, threadId, condition, timeoutMs = 120_000) {
+export function waitForThread(client, threadId, condition, timeoutMs = 120_000) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let subscription;
@@ -229,7 +229,7 @@ function waitForTerminalMarker(client, threadId, terminalId, marker, timeoutMs =
   });
 }
 
-async function createProject(client, ids, workspace, title) {
+export async function createProject(client, ids, workspace, title) {
   const created = unwrapExit(
     await client.request("projects.mutate", {
       type: "project.create",
@@ -249,7 +249,7 @@ async function createProject(client, ids, workspace, title) {
   };
 }
 
-async function launchThread(client, input) {
+export async function launchThread(client, input) {
   return unwrapExit(
     await client.request("orchestration.launchThread", {
       creationSource: "web",
@@ -263,7 +263,7 @@ async function launchThread(client, input) {
   );
 }
 
-async function getProjection(client, threadId) {
+export async function getProjection(client, threadId) {
   return unwrapExit(
     await client.request("orchestration.getThreadProjection", { threadId }),
     "orchestration.getThreadProjection",

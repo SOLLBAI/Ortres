@@ -25,7 +25,7 @@ export function sanitizedEnv(extra = {}) {
 }
 
 /** No signed-in CLI and no way out but loopback, so that no server reaches a real account. */
-function offlineEnv(tmp) {
+export function offlineEnv(tmp) {
   const closed = "http://127.0.0.1:9";
   return {
     HTTP_PROXY: closed,
@@ -117,7 +117,7 @@ export function writeReplaySettings(home, repoRoot) {
   );
 }
 
-function killTree(child) {
+export function killTree(child) {
   if (child === undefined || child.exitCode !== null) return;
   if (NodePath.sep === "\\") {
     try {
@@ -140,7 +140,7 @@ function killTree(child) {
   }
 }
 
-async function waitForRuntime(home, timeoutMs) {
+export async function waitForRuntime(home, timeoutMs) {
   const file = NodePath.join(home, "userdata", "server-runtime.json");
   const started = Date.now();
   let lastError;
@@ -158,7 +158,7 @@ async function waitForRuntime(home, timeoutMs) {
   throw new Error(`Timed out waiting for ${file}${lastError ? `: ${lastError}` : ""}`);
 }
 
-async function issueToken(repoRoot, home, env, timeoutMs) {
+export async function issueToken(repoRoot, home, env, timeoutMs) {
   const started = Date.now();
   let last = "";
   while (Date.now() - started < timeoutMs) {

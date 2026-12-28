@@ -39,9 +39,12 @@ jobs:
             part: workspace
             lint: true
             packages: --workspace --exclude ortresd --exclude ortres-types
+          # The feature lets the ortresd that the tests build sign in at a fake OpenAI, for the last
+          # step of this part. It does not compile in a release build.
           - os: ubuntu-24.04
             part: ortresd
-            packages: -p ortresd
+            packages: -p ortresd --features fake-openai
+            chatgpt: true
           - os: ubuntu-24.04
             part: release
             scenarios: true
@@ -116,6 +119,17 @@ jobs:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
         run: cargo test --locked --no-fail-fast ${{ matrix.packages }}
+
+      # The release part saves the package store of the same install.
+      - name: Setup Vite+ for the ChatGPT scenario
+        if: ${{ matrix.chatgpt }}
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+
+      - name: ChatGPT sign-in (Node and ortresd on one home)
+        if: ${{ matrix.chatgpt }}
+        run: node rust/tools/scenarios/chatgpt.mjs --ortresd rust/target/debug/ortresd
 
       # main builds with the settings we ship. A pull request leaves link-time optimization out, which
       # alone takes five minutes: a fault that only shows with it is found on main.
