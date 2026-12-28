@@ -489,3 +489,44 @@ async fn clears_a_deleted_projects_settings_overrides_keeping_its_off_worktree_c
 async fn clears_a_deleted_projects_settings_overrides_keeping_its_legacy_worktree_cleanup_policy() {
     clears_a_deleted_projects_settings_overrides(Some(Value::Null)).await;
 }
+
+// apps/server/src/orchestration-v2/runtimeLayer.test.ts:862
+#[tokio::test]
+async fn waits_for_an_in_flight_thread_update_before_planning_deletion() {
+    let fixture = fixture();
+    let (project_id, thread_id) = ("project:concurrent", "thread:concurrent");
+    seed_project(&fixture, project_id).await;
+    write_threads(&fixture, project_id, &[thread_id]).await;
+    let service = fixture.service();
+    let deletion = service.delete(delete("command:delete", project_id, Some(true)));
+
+    // The update holds the thread first, and commits only after the deletion had its chance.
+    let update = async {
+        for _ in 0..200 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!is_deleted(&fixture, thread_id).await);
+        let mut thread = projection(&fixture, thread_id).await["thread"].clone();
+        thread["title"] = json!("Updated before deletion");
+        let event = json!({
+            "id": "updated",
+            "type": "thread.metadata-updated",
+            "threadId": thread_id,
+            "occurredAt": "2026-01-02T00:00:00.000Z",
+            "payload": thread,
+        });
+        let update = WriteWithEffectsInput {
+            events: vec![event],
+            ..Default::default()
+        };
+        fixture.sink.write(update).await.unwrap();
+    };
+    let commands = &fixture.deps.thread_commands;
+    let update = commands.with_lock(thread_id.to_owned(), update);
+    let ((), deleted) = futures::join!(update, deletion);
+
+    assert!(deleted.unwrap().deleted_at.is_some());
+    let thread = &projection(&fixture, thread_id).await["thread"];
+    assert!(!thread["deletedAt"].is_null());
+    assert_eq!(thread["title"], "Updated before deletion");
+}
