@@ -824,10 +824,13 @@ async fn close_agents() {
 }
 
 fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .max_blocking_threads(8)
-        .build()
+    let mut builder = tokio::runtime::Builder::new_current_thread();
+    let builder = builder.enable_all();
+    // On Windows tokio reads a child's pipes on blocking threads; each agent holds two, so the
+    // default pool leaves room for SQLite and file work.
+    #[cfg(not(windows))]
+    let builder = builder.max_blocking_threads(8);
+    builder.build()
 }
 
 /// What ortresd sets up before the Node server reports its listener: the
