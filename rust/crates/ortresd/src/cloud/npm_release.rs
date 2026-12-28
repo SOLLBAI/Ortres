@@ -1,18 +1,21 @@
-#![allow(dead_code)]
 //! Port of `apps/server/src/cloud/npmRelease.ts`.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures::future::BoxFuture;
 use ortres_shared::cli_release::{CLI_RELEASE_NPM_PACKAGE, npm_release_database_migration};
-use ortres_shared::shell::{CommandResolutionCache, resolve_command_path};
+use ortres_shared::host_process;
+use ortres_shared::shell::resolve_command_path_on;
 use regex::Regex;
 use serde_json::Value;
 use tokio::sync::{OnceCell, Semaphore};
 
-use crate::process_runner::{ProcessRunError, ProcessRunInput, ProcessRunOutput, ProcessRunner};
+use crate::forge::source_control_core::server_discovery::is_vcs_process_spawn_error::HostServices;
+use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
+use crate::process_runner::{self, ProcessRunError, ProcessRunInput, ProcessRunOutput};
 
 const CACHE_CAPACITY: usize = 32;
 const CACHE_TIME_TO_LIVE: Duration = Duration::from_secs(60);
@@ -66,7 +69,7 @@ fn is_version(text: &str) -> bool {
 }
 
 /// `decodeInput`: whether `spec` is a valid `ServerNpmReleaseInput`.
-fn decode_input(spec: &str) -> bool {
+pub fn is_valid_spec(spec: &str) -> bool {
     spec.len() <= 64 && (spec == "latest" || spec == "nightly" || is_version(spec))
 }
 
@@ -150,11 +153,26 @@ pub fn make(services: NpmReleaseServices) -> NpmRelease {
     }
 }
 
+/// The server's environment, read per lookup: Node sends the `PATH` it repaired later.
+fn environment() -> HashMap<String, String> {
+    HostServices::process().environment
+}
+
 /// `layer`.
-pub fn layer(runner: Arc<ProcessRunner>, http: reqwest::Client) -> NpmRelease {
+pub fn layer(http: reqwest::Client) -> NpmRelease {
     make(NpmReleaseServices {
-        run: Arc::new(move |input| {
-            let runner = Arc::clone(&runner);
+        run: Arc::new(|input| {
+            let environment = environment();
+            let runner = process_runner::make(
+                Arc::new(NodeChildProcessSpawner::default()),
+                host_process::platform(),
+                environment.clone(),
+                None,
+            );
+            let input = ProcessRunInput {
+                env: Some(environment),
+                ..input
+            };
             Box::pin(async move { runner.run(input).await })
         }),
         http: Arc::new(move |url| {
@@ -167,7 +185,7 @@ pub fn layer(runner: Arc<ProcessRunner>, http: reqwest::Client) -> NpmRelease {
             })
         }),
         npm_path: Arc::new(|| {
-            resolve_command_path("npm", None, &mut CommandResolutionCache::default())
+            resolve_command_path_on(host_process::platform(), "npm", &environment())
         }),
         now: Arc::new(Instant::now),
     })
@@ -284,7 +302,7 @@ impl NpmRelease {
     }
 
     pub async fn get(&self, spec: &str) -> Lookup {
-        if !decode_input(spec) {
+        if !is_valid_spec(spec) {
             return Err(ServerNpmReleaseError::new(
                 "Invalid release version or track.",
             ));

@@ -1,5 +1,7 @@
-#![allow(dead_code)]
 //! Port of `apps/server/src/resourceMonitor/HostResources.ts`.
+
+// Linux reads `/proc`; what the others read through `sysinfo` runs only in its tests there.
+#![cfg_attr(target_os = "linux", allow(dead_code))]
 
 use std::collections::HashSet;
 use std::process::Stdio;

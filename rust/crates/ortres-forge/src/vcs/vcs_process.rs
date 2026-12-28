@@ -112,6 +112,46 @@ pub fn git_config_env(
     added
 }
 
+/// The `message` of a `VcsProcess…Error`, which only its class knows. `None` for another tag.
+pub fn error_message(tag: &str, error: &Value) -> Option<String> {
+    let field = |name: &str| error[name].as_str().unwrap_or_default();
+    let place = format!(
+        "{}: {} ({})",
+        field("operation"),
+        field("command"),
+        field("cwd")
+    );
+    Some(match tag {
+        "VcsProcessSpawnError" => format!("VCS process failed to spawn in {place}"),
+        "VcsProcessExitError" => format!(
+            "VCS process failed in {place} exited with {} - {}",
+            error["exitCode"],
+            field("detail")
+        ),
+        "VcsProcessTimeoutError" => format!(
+            "VCS process timed out in {place} after {}ms",
+            error["timeoutMs"]
+        ),
+        "VcsProcessStdinWriteError" => format!(
+            "VCS process failed to write {} bytes to stdin in {place}",
+            error["stdinBytes"]
+        ),
+        "VcsProcessOutputReadError" => {
+            format!("VCS process failed to read {} in {place}", field("stream"))
+        }
+        "VcsProcessOutputLimitError" => format!(
+            "VCS process {} produced {} bytes in {place}, exceeding the {} byte limit",
+            field("stream"),
+            error["observedBytes"],
+            error["maxBytes"]
+        ),
+        "VcsProcessMissingExitCodeError" => {
+            format!("VCS process completed without an exit code in {place}")
+        }
+        _ => return None,
+    })
+}
+
 /// Sets `added` in `env`, over what has the same name.
 pub fn set_all(env: &mut Vec<(OsString, OsString)>, added: Vec<(OsString, OsString)>) {
     for (name, value) in added {

@@ -26,7 +26,14 @@ methods to Rust while Node still runs the service creates two independent states
   `localEngines.*` with an error.
 - `ResourceMonitor` merges the native monitor child with the desktop host channel and is read by
   terminal subprocess inspection, diagnostics, provider attribution and background power policy. It
-  exists only in ortresd: a Node server running alone reports it as unavailable.
+  exists only in ortresd: a Node server running alone reports it as unavailable. Node holds the
+  desktop's control descriptor, so ortresd tells it over `internal.resources.run` while anybody
+  streams the monitor, and Node asks the desktop for samples.
+- Server updates stay in Node. It alone holds the service launcher's channel and the desktop's
+  control descriptor, and an update ends both processes, so a lost reply could not be told from a
+  refused one. ortresd answers the update methods only where neither exists and nothing can start.
+- Node owns the repaired `PATH`. Source control discovery in ortresd has Node read the login shell
+  again and takes the result, so both processes keep resolving the same tools.
 - `PeerLinks`, `PeerThreadRelay`, `PeerLinkRequests` and the pairing issuer depend on the secret
   store, auth sessions, orchestration turn items/notifications and the MCP OAuth endpoint.
 - `RelayClient` status/install is part of the same lifecycle as `CloudLink` and

@@ -77,6 +77,17 @@ repository. Each adds `extra.txt`, the pattern file `sparse` (`/a.txt`) and a `t
 it, with a comment, with a trailing comma, or with `"defaultThreadEnvMode": 1`, which makes the file
 invalid. Node's worktrees of the first two held `a.txt` alone, the third every file.
 
+## `server.getNpmRelease`, `server.discoverSourceControl` and `server.updateServer`
+
+The first two were recorded on Windows with only fake command-line tools (and `System32`) on the
+server's `PATH`, an empty home and no tokens in its environment, so nothing reached a network.
+`tools.json` describes the tools: `argument` is the position of the argument a tool answers by. For
+discovery it holds one set of tools per case; wait 30 seconds after changing them, since the server
+keeps what it resolved that long. The server's folder is redacted to `<cwd>`.
+
+`server.updateServer` holds the refusals of all three update methods from a plain `web` server.
+Never record them on one that a service launcher or the desktop app started: that would update it.
+
 ## `agentSessions.import`
 
 Recorded with `enableAgentHistoryImport` on and one session of the project in a throwaway home.
