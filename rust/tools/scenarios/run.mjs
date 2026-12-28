@@ -4,11 +4,12 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import { claudeFlow } from "./claude-flow.mjs";
 import { codexFlow } from "./codex-flow.mjs";
 import { flows as sharedFlows } from "./flows.mjs";
 import { createNormalizer, deepEqual, startBackend } from "./harness.mjs";
 
-const flows = [...sharedFlows, codexFlow];
+const flows = [...sharedFlows, codexFlow, claudeFlow];
 const scriptDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const repoRoot = NodePath.resolve(scriptDir, "../../..");
 
