@@ -95,8 +95,6 @@ import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerClientPairingHttp from "./peer/http.ts";
-import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
-import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
@@ -173,6 +171,7 @@ import * as OrtresdInstallation from "./ortresd/OrtresdInstallation.ts";
 import * as OrtresdLocalEngines from "./ortresd/OrtresdLocalEngines.ts";
 import * as OrtresdInstallOwner from "./ortresd/OrtresdInstallOwner.ts";
 import * as OrtresdPortDiscovery from "./ortresd/OrtresdPortDiscovery.ts";
+import * as OrtresdPeerLinks from "./ortresd/OrtresdPeerLinks.ts";
 import * as OrtresdProjectClones from "./ortresd/OrtresdProjectClones.ts";
 import * as OrtresdResourceMonitor from "./ortresd/OrtresdResourceMonitor.ts";
 import * as OrtresdUsagePlan from "./ortresd/OrtresdUsagePlan.ts";
@@ -1119,7 +1118,7 @@ const layerMakeRoutes = Layer.mergeAll(
   // delegate_task to a linked environment, from /mcp and the follower above.
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
-  Layer.provide(PeerLinkRequests.layer),
+  Layer.provide(OrtresdPeerLinks.layerPeerLinkRequests),
   // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.
   Layer.provide(layerPullRequestService),
   Layer.provide(layerThreadIssueService),
@@ -1135,7 +1134,7 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(
     Layer.mergeAll(PeerForwarding.layer, PeerThreadRelay.layer, PeerClientPairing.layer).pipe(
       Layer.provideMerge(PeerMcpClient.layer),
-      Layer.provideMerge(PeerLinks.layer),
+      Layer.provideMerge(OrtresdPeerLinks.layerPeerLinks),
     ),
   ),
   Layer.provide(

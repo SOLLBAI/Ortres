@@ -17,16 +17,8 @@ export const SidecarConfig = Config.all({
 });
 
 /**
- * The stdout line that tells ortresd which public listener to open, the
- * paths its file methods need to answer like this server (home for `~`, and
- * the state folders whose files reads refuse), the database it may read
- * once it records this build's migrations (SOLLBAI/Ortres#1021), and the git
- * this server runs, or null when it runs git through a shell or finds none.
- * `managedPolicy` says an administrator's policy applies, whose settings
- * defaults and locks ortresd does not read.
- * The marketplace catalog is code, so ortresd takes it from here rather than keep a copy.
- * `cwd` is where this server runs its tools. Without a `serverSelfUpdate` nothing can update this
- * server, which ortresd then tells a client that asks.
+ * The stdout line that tells ortresd which public listener to open and what its own methods need
+ * to answer like this server.
  */
 export const sidecarListenLine = (listen: {
   readonly host: string | null;
@@ -38,13 +30,19 @@ export const sidecarListenLine = (listen: {
   readonly secretsDir: string;
   readonly mtlsDir: string;
   readonly dbPath: string;
+  /** ortresd reads the database once it records this migration (SOLLBAI/Ortres#1021). */
   readonly migrationHead: number;
+  /** Null when this server runs git through a shell or finds none. */
   readonly gitCommand: string | null;
   readonly collationLocale: string;
+  /** An administrator's policy applies, whose defaults and locks ortresd does not read. */
   readonly managedPolicy: boolean;
   readonly marketplaceLibraryDir: string;
+  /** The catalog is code, so ortresd takes it from here rather than keep a copy. */
   readonly marketplaceCatalog: ReadonlyArray<unknown> | null;
+  /** Where this server runs its tools. */
   readonly cwd: string;
+  /** Null when nothing can update this server, which ortresd then tells a client that asks. */
   readonly serverSelfUpdate: ServerSelfUpdateCapability | null;
 }): string => `ORTRES_SIDECAR_LISTEN ${JSON.stringify(listen)}`;
 
@@ -67,13 +65,18 @@ export const isSidecarRequest = (
   return difference === 0;
 };
 
+interface SidecarSession {
+  readonly scopes: ReadonlyArray<string>;
+  readonly sessionId: string;
+}
+
 /**
  * First frame on an ortresd-forwarded `/ws` socket, before any encryption.
  * ortresd reads it to authorize the methods it answers itself and never
  * passes it to the client.
  */
-const sidecarSessionFrame = (scopes: ReadonlyArray<string>): string =>
-  JSON.stringify({ _tag: "OrtresdSession", scopes });
+const sidecarSessionFrame = ({ scopes, sessionId }: SidecarSession): string =>
+  JSON.stringify({ _tag: "OrtresdSession", scopes, sessionId });
 
 /**
  * Writes the session frame once the socket opens. A write waits for the open,
@@ -82,12 +85,12 @@ const sidecarSessionFrame = (scopes: ReadonlyArray<string>): string =>
  */
 export const withSidecarSessionFrame = (
   socket: Socket.Socket,
-  scopes: ReadonlyArray<string>,
+  session: SidecarSession,
 ): Socket.Socket =>
   Socket.make({
     reader: Effect.tap(socket.reader, () =>
       socket.writer.pipe(
-        Effect.flatMap((writer) => writer.write(sidecarSessionFrame(scopes))),
+        Effect.flatMap((writer) => writer.write(sidecarSessionFrame(session))),
         // A failed write means a dead socket; ortresd closes one with no session frame.
         Effect.ignore,
         Effect.forkScoped,
