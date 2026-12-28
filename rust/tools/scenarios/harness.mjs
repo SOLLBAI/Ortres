@@ -336,6 +336,8 @@ export function createRpcClient(wsUrl) {
   });
 
   function send(message) {
+    // A closed socket drops what is sent, and the answer would be awaited for ever.
+    if (ws.readyState !== WebSocket.OPEN) throw new Error("The server is gone");
     ws.send(JSON.stringify(message));
   }
 
