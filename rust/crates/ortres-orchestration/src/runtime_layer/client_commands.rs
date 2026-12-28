@@ -18,6 +18,7 @@ use crate::thread_management_service::{
 };
 use crate::user_facing_errors::user_facing_dispatch_error_message;
 
+const MAX_TAG: usize = 64;
 const MAX_SEARCH_QUERY: usize = 200;
 const MAX_SLUG: usize = 64;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -27,6 +28,7 @@ const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 enum Field {
     /// `TrimmedNonEmptyString`, which ids, titles, branches and paths are.
     Name,
+    Tag,
     Text,
     SearchQuery,
     Flag,
@@ -145,6 +147,15 @@ fn known_fields(command_type: &str) -> Option<&'static [Known]> {
         "thread.unsnooze" => const { &[THREAD, required("reason", Field::OneOf(&["user"]))] },
         "thread.auto-settle.set" => const { &[THREAD, required("enabled", Field::Flag)] },
         "thread.pin" => const { &[THREAD, optional("orderKey", Field::Name)] },
+        "thread.tag.set" => {
+            const {
+                &[
+                    THREAD,
+                    required("tag", Field::Tag),
+                    required("tagged", Field::Flag),
+                ]
+            }
+        }
         "thread.pin.reorder" | "thread.active.reorder" => const { &[THREAD, ORDER_KEY] },
         "thread.visit" => {
             const {
@@ -358,6 +369,12 @@ impl Field {
     fn takes(&self, value: &Value) -> bool {
         match self {
             Self::Name => is_name(value),
+            Self::Tag => {
+                is_name(value)
+                    && value.as_str().is_some_and(|text| {
+                        text.encode_utf16().count() <= MAX_TAG && !text.contains(char::is_control)
+                    })
+            }
             Self::Text => value.is_string(),
             Self::SearchQuery => value
                 .as_str()
@@ -541,6 +558,11 @@ mod tests {
             on("a", "thread.archive", json!({})),
             on(
                 "a",
+                "thread.tag.set",
+                json!({ "tag": "to do", "tagged": true }),
+            ),
+            on(
+                "a",
                 "thread.settle",
                 json!({ "settledAt": "2026-05-01T00:00:00.000Z" }),
             ),
@@ -593,6 +615,16 @@ mod tests {
                 json!({ "agentProfileId": "reviewer" }),
             ),
             on("a", "prepared-run.retry", json!({ "runId": "run" })),
+            on(
+                "a",
+                "thread.tag.set",
+                json!({ "tag": "two\nlines", "tagged": true }),
+            ),
+            on(
+                "a",
+                "thread.tag.set",
+                json!({ "tag": "x".repeat(65), "tagged": true }),
+            ),
             on(
                 "a",
                 "runtime-request.respond",
