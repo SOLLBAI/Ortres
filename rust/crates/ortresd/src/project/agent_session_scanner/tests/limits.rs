@@ -136,8 +136,9 @@ fn write_transcript(host: &Host, relative: &str, contents: &str, mtime_ms: i64) 
 #[cfg(windows)]
 fn set_mtime(path: &Path, mtime_ms: u64) {
     use std::os::windows::fs::OpenOptionsExt as _;
+    const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
     let file = fs::OpenOptions::new()
-        .read(true)
+        .access_mode(FILE_WRITE_ATTRIBUTES)
         .custom_flags(0x0200_0000)
         .open(path)
         .unwrap();
