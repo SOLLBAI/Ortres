@@ -622,6 +622,66 @@ INSERT INTO orchestration_v2_projection_checkpoints VALUES ('k1','t1','s-repo',N
         assert_eq!(answer_for(&connection, &turn(1, 2)).await, None);
     }
 
+    /// The pathspecs of 500 such files are over `MAX_PATHSPEC_CHARS`, so the patch takes two runs.
+    #[tokio::test]
+    async fn preserves_an_exact_fit_filtered_patch_across_batches_without_a_marker() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cwd = dir.path();
+        let h1 = init_repo(cwd);
+        let base = git(cwd, &["write-tree"]);
+        let base = git(cwd, &["commit-tree", &base, "-p", &h1, "-m", "checkpoint"]);
+        git(cwd, &["update-ref", "refs/t3/x/1", &base]);
+        // A pull after the baseline: a commit dated before it, which the patch must leave out.
+        std::fs::write(cwd.join("upstream.ts"), "imported\n").expect("write");
+        git(cwd, &["add", "upstream.ts"]);
+        let imported = Command::new("git")
+            .args(["commit", "-q", "-m", "imported"])
+            .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
+            .current_dir(cwd)
+            .status()
+            .expect("run git");
+        assert!(imported.success());
+        let own = cwd.join("source-folder-of-the-turns-own-modules");
+        std::fs::create_dir(&own).expect("mkdir");
+        for index in 0..500 {
+            std::fs::write(own.join(format!("module-{index:04}.ts")), "é\n").expect("write");
+        }
+        git(cwd, &["add", "-A"]);
+        let tree = git(cwd, &["write-tree"]);
+        let after = git(
+            cwd,
+            &["commit-tree", &tree, "-p", "HEAD", "-m", "checkpoint"],
+        );
+        git(cwd, &["update-ref", "refs/t3/x/2", &after]);
+
+        let folder = cwd.to_string_lossy();
+        let patch_within = |max_bytes| {
+            patch(
+                "git",
+                &folder,
+                "refs/t3/x/1",
+                "refs/t3/x/2",
+                true,
+                &[],
+                max_bytes,
+            )
+        };
+        let full = patch_within(CHECKPOINT_DIFF_MAX_OUTPUT_BYTES)
+            .await
+            .expect("answered")
+            .expect("patch");
+        assert_eq!(full.matches("diff --git ").count(), 500);
+        assert!(!full.contains("upstream.ts"));
+        assert_eq!(patch_within(full.len()).await, Some(Some(full.clone())));
+        // One byte less overflows in the second batch: the marker fits in the budget.
+        let cut = patch_within(full.len() - 1)
+            .await
+            .expect("answered")
+            .expect("patch");
+        assert!(cut.ends_with("\n\n[truncated]"));
+        assert!(cut.len() < full.len());
+    }
+
     /// Commits `files` as one tree (parent `parent`) and points `reference` at it.
     fn tree_commit(cwd: &Path, files: &[(&str, &str)], parent: &str, reference: &str) {
         let index = cwd.join(".git").join("ortres-test-index");
