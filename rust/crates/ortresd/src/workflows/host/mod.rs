@@ -515,7 +515,7 @@ mod tests {
             }
         }
         let target = tempfile::tempdir().unwrap();
-        let node = fake_node(|tag, payload| match tag {
+        let node = fake_node(|tag, _payload| match tag {
             "workflowBuild" => Some(json!({})),
             "workflowLoad" => Some(json!({ "definitions": [] })),
             "workflowCall" => Some(json!({ "value": null })),
