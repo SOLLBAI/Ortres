@@ -20,7 +20,7 @@ fn second_started() -> Value {
     task_started(SECOND_TASK, SECOND_TOOL_USE, "Second sleep", true)
 }
 
-fn ended(task: &str, tool_use: &str, summary: &str) -> Value {
+pub(super) fn ended(task: &str, tool_use: &str, summary: &str) -> Value {
     with(
         build_notification(),
         json!({
@@ -37,11 +37,11 @@ fn second_ended() -> Value {
     ended(SECOND_TASK, SECOND_TOOL_USE, "Second sleep completed")
 }
 
-fn wake_assistant() -> Value {
+pub(super) fn wake_assistant() -> Value {
     assistant_frame("a-wake", WAKE_TEXT)
 }
 
-fn wake_result() -> Value {
+pub(super) fn wake_result() -> Value {
     notified(result_frame("r-wake", WAKE_TEXT))
 }
 
@@ -49,7 +49,7 @@ fn first_result() -> Value {
     result_frame("r-1", "Kicked off the build in the background.")
 }
 
-fn subagent_started(task: &str, tool_use: &str) -> Value {
+pub(super) fn subagent_started(task: &str, tool_use: &str) -> Value {
     system_frame(
         "task_started",
         &format!("started-{task}"),
@@ -66,7 +66,7 @@ fn subagent_started(task: &str, tool_use: &str) -> Value {
 }
 
 /// A turn that started these tasks and completed.
-async fn idle_with(frames: impl IntoIterator<Item = Value>) -> Harness {
+pub(super) async fn idle_with(frames: impl IntoIterator<Item = Value>) -> Harness {
     let harness = start_with(Options::default(), "Run the builds in the background.").await;
     let mut frames: Vec<Value> = frames.into_iter().collect();
     frames.push(first_result());
@@ -75,14 +75,14 @@ async fn idle_with(frames: impl IntoIterator<Item = Value>) -> Harness {
     harness
 }
 
-async fn offer_each(harness: &Harness, frames: impl IntoIterator<Item = Value>) {
+pub(super) async fn offer_each(harness: &Harness, frames: impl IntoIterator<Item = Value>) {
     for frame in frames {
         harness.offer(frame).await;
     }
 }
 
 /// The continuation run ended before it started.
-async fn retire(harness: &Harness, index: usize) {
+pub(super) async fn retire(harness: &Harness, index: usize) {
     let request = harness.continuations().swap_remove(index);
     (request.on_run_ended_without_starting.unwrap())().await;
     harness.settle().await;
@@ -96,7 +96,7 @@ fn shows(harness: &Harness, text: &str) -> bool {
     harness.assistant_texts().contains(&json!(text))
 }
 
-fn subagent_statuses(harness: &Harness, task: &str) -> Vec<Value> {
+pub(super) fn subagent_statuses(harness: &Harness, task: &str) -> Vec<Value> {
     harness
         .events_of("subagent.updated")
         .iter()
@@ -459,7 +459,7 @@ async fn an_exited_command_stays_listed_until_its_wake_run_starts() {
     }
 }
 
-fn error_frame(uuid: &str, error: &str, params: Value) -> Value {
+pub(super) fn error_frame(uuid: &str, error: &str, params: Value) -> Value {
     let mut frame = with(
         assistant_frame(uuid, "Claude could not complete this request."),
         json!({ "error": error }),
@@ -1001,7 +1001,7 @@ async fn a_replaced_process_ends_its_subagent() {
     );
 }
 
-async fn stop_subagent(harness: &Harness, task: &str) -> Result<Option<Value>, String> {
+pub(super) async fn stop_subagent(harness: &Harness, task: &str) -> Result<Option<Value>, String> {
     let input = decode(json!({
         "providerThread": with(harness.latest_thread(), json!({ "status": "active" })),
         "nativeTaskId": task,
@@ -1035,4 +1035,152 @@ async fn each_process_ends_only_its_own_subagents() {
     harness.user_turn("d", 4, "Carry on.").await;
     harness.offer(result_frame("r-4", "Done.")).await;
     assert_eq!(harness.terminals().len(), 4);
+}
+
+/// A turn whose thinking option only a new process can take.
+fn restart_turn(harness: &Harness, attempt: &str, ordinal: u64) -> Value {
+    with(
+        harness.turn(attempt, ordinal, "Continue on another model."),
+        json!({
+            "modelSelection": {
+                "model": "claude-haiku-4-5-20251001",
+                "options": [{ "id": "thinking", "value": false }],
+            },
+            "providerThread": { "status": "active" },
+        }),
+    )
+}
+
+// 23226: "resets Waiting roster and wake eligibility when the CLI process is replaced"
+#[tokio::test(start_paused = true)]
+async fn a_new_process_owes_no_wake_of_the_old_one() {
+    let harness = idle_with([build_started(), roster_frame("empty", &[])]).await;
+    assert!(!harness.has_background_work().await);
+    harness
+        .start(restart_turn(&harness, "reset-b", 2))
+        .await
+        .unwrap();
+    harness.settle().await;
+    assert_eq!(harness.processes(), 2);
+    assert!(!harness.has_background_work().await);
+    let shown = harness.latest_thread();
+    assert_eq!(shown["status"], "active");
+    assert_eq!(marks(&harness.roster()), []);
+    harness.offer(build_notification()).await;
+    assert_continuations(&harness, 0);
+    assert_eq!(harness.finish("r-2").await, "completed");
+}
+
+// 23405: "preserves buffered local_bash notification classification across model/policy query
+// replacement"
+#[tokio::test(start_paused = true)]
+async fn a_buffered_notification_survives_a_new_process() {
+    let harness = idle_with([build_started()]).await;
+    assert!(harness.has_background_work().await);
+    harness.offer(build_notification()).await;
+    assert_continuations(&harness, 0);
+    harness
+        .start(restart_turn(&harness, "replace-user", 2))
+        .await
+        .unwrap();
+    assert_eq!(harness.processes(), 2);
+    assert_eq!(harness.finish("r-2").await, "completed");
+    assert!(!harness.has_background_work().await);
+    assert_continuations(&harness, 0);
+    harness.offer(wake_result()).await;
+    assert_continuations(&harness, 1);
+    assert_eq!(harness.continuations()[0].detail.as_deref(), Some(SUMMARY));
+    let continuation = with(
+        restart_turn(&harness, "replace-wake", 3),
+        json!({ "message": { "createdBy": "agent", "creationSource": "provider" } }),
+    );
+    harness.start(continuation).await.unwrap();
+    harness.settle().await;
+    assert_eq!(harness.terminals().len(), 3);
+    assert!(shows(&harness, WAKE_TEXT));
+    assert_eq!(harness.events_of("subagent.updated"), Vec::<Value>::new());
+    for event in harness.events() {
+        assert!(event["type"] != "node.updated" || event["node"]["kind"] != "subagent");
+        let is_roster = event["type"] == "provider_thread.updated";
+        assert!(is_roster || !event.to_string().contains(TASK));
+    }
+    assert!(!harness.has_background_work().await);
+}
+
+// 23593: "refuses a thinking change that would kill a running background subagent"
+#[tokio::test(start_paused = true)]
+async fn refuses_a_change_that_would_end_a_running_subagent() {
+    let harness = idle_with([subagent_started("task-running", "toolu-running")]).await;
+    let pending = async |thread: Value, include_subagents: bool| {
+        let options = decode(json!({ "includeSubagents": include_subagents }));
+        let pending = harness
+            .session
+            .has_pending_background_work_for_thread(thread, Some(options));
+        pending.unwrap().await
+    };
+    assert!(!pending(harness.thread.clone(), false).await);
+    assert!(pending(harness.thread.clone(), true).await);
+    let sibling = with(
+        harness.thread.clone(),
+        json!({ "nativeThreadRef": { "nativeId": "sibling-native-session" } }),
+    );
+    assert!(!pending(sibling, true).await);
+
+    let refused = harness
+        .start(restart_turn(&harness, "switch-b", 2))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        shown_failure(&refused),
+        "Claude is still running background agents or commands, and this model or setting change would end them. Wait for them to finish, or press Stop, then send the message again."
+    );
+    assert_eq!(harness.processes(), 1);
+    harness.interrupt("card", true).await.unwrap();
+    harness
+        .start(restart_turn(&harness, "switch-c", 2))
+        .await
+        .unwrap();
+    assert_eq!(harness.processes(), 2);
+    assert_eq!(harness.finish("r-2").await, "completed");
+    harness.user_turn("switch-d", 3, "Switch back.").await;
+    assert_eq!(harness.processes(), 3);
+}
+
+// 23791: "keeps the live process when its replacement cannot read the append file"
+#[tokio::test(start_paused = true)]
+async fn an_unreadable_append_file_leaves_the_live_process() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("rules.md");
+    std::fs::write(&path, "File sentinel\n").unwrap();
+    let mut options = Options::default();
+    options.settings.launch_args = "--append-system-prompt-file rules.md".to_owned();
+    let harness = Harness::with(options).await;
+    let cwd = directory.path().to_string_lossy().into_owned();
+    let in_folder = |turn: Value| with(turn, json!({ "runtimePolicy": { "cwd": cwd } }));
+    let turn = harness.turn("append-a", 1, "What is the sentinel?");
+    harness.start(in_folder(turn)).await.unwrap();
+    assert_eq!(harness.finish("r-1").await, "completed");
+    std::fs::remove_file(&path).unwrap();
+    // A thinking change cannot apply live, so this turn must replace the process.
+    let refused = harness
+        .start(in_folder(restart_turn(&harness, "append-b", 2)))
+        .await
+        .unwrap_err();
+    let message = shown_failure(&refused);
+    assert!(message.contains("rules.md"), "{message}");
+    assert_eq!(harness.processes(), 1);
+    assert_eq!(lock(&harness.seen).closes, 0);
+}
+
+// 23933: "keeps the process and its roster when a model change meets a running background shell"
+#[tokio::test(start_paused = true)]
+async fn a_refused_model_change_keeps_the_background_shell() {
+    let harness = idle_with([build_started()]).await;
+    assert!(harness.has_background_work().await);
+    let refused = harness.start(restart_turn(&harness, "refused-b", 2)).await;
+    assert!(refused.is_err());
+    assert_eq!(harness.processes(), 1);
+    assert_eq!(lock(&harness.seen).closes, 0);
+    assert_eq!(marks(&harness.roster()), [(TASK, false)]);
+    assert!(harness.has_background_work().await);
 }
