@@ -185,6 +185,7 @@ import * as OrtresdProviderInstances from "./ortresd/OrtresdProviderInstances.ts
 import * as OrtresdTerminals from "./ortresd/OrtresdTerminals.ts";
 import * as OrtresdThreadCleanup from "./ortresd/OrtresdThreadCleanup.ts";
 import * as OrtresdThreadCredentials from "./ortresd/OrtresdThreadCredentials.ts";
+import * as OrtresdThreadAgents from "./ortresd/OrtresdThreadAgents.ts";
 import * as OrtresdThreadTitles from "./ortresd/OrtresdThreadTitles.ts";
 import * as OrtresdTriage from "./ortresd/OrtresdTriage.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
@@ -516,7 +517,7 @@ const layerPlatformServices = DocumentText.layer.pipe(
 );
 
 // Settles who owns the threads after the migrations and before anything else can use the database.
-const layerPersistence = OrtresdOrchestration.layerOwner.pipe(
+const layerPersistence = OrtresdOrchestration.layerOwner(layerServerSettings).pipe(
   Layer.provideMerge(SqlitePersistence.layerConfig),
 );
 
@@ -669,6 +670,7 @@ const layerVcs = Layer.empty.pipe(
   // Empty until the `layerRegister` of each, next to the runtime, fills it.
   Layer.provideMerge(
     Layer.mergeAll(
+      OrtresdThreadAgents.layer,
       OrtresdThreadCleanup.layer,
       OrtresdThreadCredentials.layer,
       OrtresdThreadTitles.layer,
@@ -934,6 +936,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   OrtresdDispatch.layerRegister,
   // Gives ortresd the credentials of the threads it runs.
   OrtresdThreadCredentials.layerRegister,
+  // Gives ortresd the catalog that starts the ACP agents of its threads.
+  OrtresdThreadAgents.layerRegister,
   // Gives ortresd the providers that write the titles of its threads.
   OrtresdThreadTitles.layerRegister,
   // Gives ortresd the provider instances and their sign-ins.

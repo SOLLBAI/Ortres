@@ -168,6 +168,9 @@ export const makeProviderAuthService = Effect.gen(function* () {
         ),
       { discard: true },
     );
+    if (yield* providerSessions.stillClosing?.([...affectedIds]) ?? Effect.succeed(false)) {
+      return yield* failure("Could not stop all sessions for this provider. Try again.");
+    }
     if (binding) {
       yield* Effect.forEach(
         (yield* registry.listInstances).filter(
