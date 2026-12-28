@@ -162,7 +162,7 @@ import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
-import { EventSinkV2 } from "./EventSink.ts";
+import { EventSinkV2, type EventSinkV2Shape } from "./EventSink.ts";
 import {
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
@@ -226,6 +226,7 @@ import {
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
+import { ThreadsOwner } from "./ThreadsOwner.ts";
 import type * as ProviderAdapter from "@ortres/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -13153,12 +13154,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (Option.isNone(session) || session.value.hasPendingBackgroundWorkForThread === undefined) {
         return false;
       }
-      return yield* (
-        session.value
-          .hasPendingBackgroundWorkForThread(providerThread)
-          // A failed probe cannot confirm that the work ended.
-          .pipe(Effect.catchCause(() => Effect.succeed(true)))
-      );
+      return yield* session.value
+        .hasPendingBackgroundWorkForThread(providerThread)
+        // A failed probe cannot confirm that the work ended.
+        .pipe(Effect.catchCause(() => Effect.succeed(true)));
     });
     for (const item of pendingBackgroundTurnItems({
       turnItems: input.projection.turnItems,
@@ -16957,92 +16956,94 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // Projections already contain historical terminals; replaying them delays startup queue promotion with database size.
   const terminalEventsAfterSequence = yield* eventSink.latestSequence().pipe(Effect.orDie);
+  // Only the process that writes the threads reacts to them.
+  const reactTo: EventSinkV2Shape["stream"] =
+    (yield* ThreadsOwner) === "node" ? eventSink.stream : () => Stream.empty;
   // Filter run updates before buffering so blocked queue promotion does not retain unrelated tool bodies.
-  yield* eventSink
-    .stream({ afterSequence: terminalEventsAfterSequence, eventType: "run.updated" })
-    .pipe(
-      Stream.filter(
-        (stored) =>
-          stored.event.type === "run.updated" &&
-          (!String(stored.commandId).startsWith("command:runtime-reconcile:") ||
-            (stored.event.payload.delegatedTaskId !== undefined &&
-              stored.event.payload.status === "queued" &&
-              stored.event.payload.queueHeld === true)) &&
-          ((stored.event.payload.delegatedTaskId !== undefined &&
-            (stored.event.payload.status === "queued" ||
-              stored.event.payload.status === "starting" ||
-              stored.event.payload.status === "waiting")) ||
-            stored.event.payload.status === "completed" ||
-            stored.event.payload.status === "interrupted" ||
-            stored.event.payload.status === "failed" ||
-            stored.event.payload.status === "cancelled" ||
-            stored.event.payload.status === "rolled_back"),
-      ),
-      Stream.runForEach((stored) =>
-        threadReactions.run(stored.event.threadId, handleRunUpdate(stored)),
-      ),
-      Effect.forkScoped,
-    );
+  yield* reactTo({
+    afterSequence: terminalEventsAfterSequence,
+    eventType: "run.updated",
+  }).pipe(
+    Stream.filter(
+      (stored) =>
+        stored.event.type === "run.updated" &&
+        (!String(stored.commandId).startsWith("command:runtime-reconcile:") ||
+          (stored.event.payload.delegatedTaskId !== undefined &&
+            stored.event.payload.status === "queued" &&
+            stored.event.payload.queueHeld === true)) &&
+        ((stored.event.payload.delegatedTaskId !== undefined &&
+          (stored.event.payload.status === "queued" ||
+            stored.event.payload.status === "starting" ||
+            stored.event.payload.status === "waiting")) ||
+          stored.event.payload.status === "completed" ||
+          stored.event.payload.status === "interrupted" ||
+          stored.event.payload.status === "failed" ||
+          stored.event.payload.status === "cancelled" ||
+          stored.event.payload.status === "rolled_back"),
+    ),
+    Stream.runForEach((stored) =>
+      threadReactions.run(stored.event.threadId, handleRunUpdate(stored)),
+    ),
+    Effect.forkScoped,
+  );
 
-  yield* eventSink
-    .stream({ afterSequence: terminalEventsAfterSequence, eventType: "provider-turn.updated" })
-    .pipe(
-      Stream.filter(
-        (stored) =>
-          stored.event.type === "provider-turn.updated" &&
-          stored.event.payload.status === "running",
-      ),
-      Stream.runForEach(
-        Effect.fn("Orchestrator.deliverDeferredSteers")(
-          function* (stored) {
-            if (stored.event.type !== "provider-turn.updated") return;
-            const threadId = stored.event.threadId;
-            const turn = stored.event.payload;
-            const projection = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
-              runStatuses: ["queued", "running"],
-            });
-            const run = projection.runs.find(
-              (candidate) =>
-                candidate.activeAttemptId === turn.runAttemptId && candidate.status === "running",
+  yield* reactTo({
+    afterSequence: terminalEventsAfterSequence,
+    eventType: "provider-turn.updated",
+  }).pipe(
+    Stream.filter(
+      (stored) =>
+        stored.event.type === "provider-turn.updated" && stored.event.payload.status === "running",
+    ),
+    Stream.runForEach(
+      Effect.fn("Orchestrator.deliverDeferredSteers")(
+        function* (stored) {
+          if (stored.event.type !== "provider-turn.updated") return;
+          const threadId = stored.event.threadId;
+          const turn = stored.event.payload;
+          const projection = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+            runStatuses: ["queued", "running"],
+          });
+          const run = projection.runs.find(
+            (candidate) =>
+              candidate.activeAttemptId === turn.runAttemptId && candidate.status === "running",
+          );
+          if (run === undefined) return;
+          const pending = projection.runs
+            .filter((queued) => queued.status === "queued" && queued.steerWhenReadyRunId === run.id)
+            .toSorted(
+              (left, right) =>
+                (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
             );
-            if (run === undefined) return;
-            const pending = projection.runs
-              .filter(
-                (queued) => queued.status === "queued" && queued.steerWhenReadyRunId === run.id,
-              )
-              .toSorted(
-                (left, right) =>
-                  (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
-              );
-            for (const queued of pending) {
-              yield* dispatchWithReceiptEffect({
-                type: "queued-message.promote-to-steer",
-                commandId: CommandId.make(
-                  `command:deferred-steer:${queued.id}:${run.id}:${turn.runAttemptId}`,
-                ),
-                threadId,
-                queuedRunId: queued.id,
-                targetRunId: run.id,
-              }).pipe(
-                Effect.catchCause((cause) =>
-                  Effect.logWarning("Failed to deliver a deferred steer", {
-                    threadId,
-                    runId: queued.id,
-                    cause,
-                  }),
-                ),
-              );
-            }
-          },
-          (effect, stored) => threadDispatch.withLock(stored.event.threadId, effect),
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Failed to deliver deferred steering", { cause }),
-          ),
-          (effect, stored) => threadReactions.run(stored.event.threadId, effect),
+          for (const queued of pending) {
+            yield* dispatchWithReceiptEffect({
+              type: "queued-message.promote-to-steer",
+              commandId: CommandId.make(
+                `command:deferred-steer:${queued.id}:${run.id}:${turn.runAttemptId}`,
+              ),
+              threadId,
+              queuedRunId: queued.id,
+              targetRunId: run.id,
+            }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to deliver a deferred steer", {
+                  threadId,
+                  runId: queued.id,
+                  cause,
+                }),
+              ),
+            );
+          }
+        },
+        (effect, stored) => threadDispatch.withLock(stored.event.threadId, effect),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to deliver deferred steering", { cause }),
         ),
+        (effect, stored) => threadReactions.run(stored.event.threadId, effect),
       ),
-      Effect.forkScoped,
-    );
+    ),
+    Effect.forkScoped,
+  );
 
   // A child whose run ends while its background tasks or its own subagents still run has no
   // result yet. When that work settles there is no run update to finalize it, so these events
@@ -17064,11 +17065,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return previous !== undefined && [...previous].some((taskId) => !holding.has(taskId));
   };
   yield* Stream.merge(
-    eventSink.stream({
+    reactTo({
       afterSequence: terminalEventsAfterSequence,
       eventType: "provider-thread.updated",
     }),
-    eventSink.stream({ afterSequence: terminalEventsAfterSequence, eventType: "subagent.updated" }),
+    reactTo({ afterSequence: terminalEventsAfterSequence, eventType: "subagent.updated" }),
   ).pipe(
     Stream.filter(settlesChildWork),
     Stream.runForEach((stored) =>

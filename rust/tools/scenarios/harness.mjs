@@ -316,7 +316,7 @@ export async function startBackend(options) {
       ["--node", process.execPath, "--node-entry", "apps/server/src/bin.ts", ...flags],
       {
         cwd: repoRoot,
-        env,
+        env: options.rustOrchestrator ? { ...env, ORTRES_RUST_ORCHESTRATOR: "1" } : env,
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
         detached: NodePath.sep !== "\\",
@@ -348,6 +348,11 @@ export async function startBackend(options) {
         );
       }),
     ]);
+    // Node keeps the threads when ortresd cannot run them, and every flow would pass all the same.
+    const taken = NodePath.join(home, "userdata", "orchestration-backups", "current.json");
+    if (backend === "ortresd" && options.rustOrchestrator && !NodeFS.existsSync(taken)) {
+      throw new Error(`ortresd did not take over the threads\n${logs}`);
+    }
     const origin = backend === "ortresd" ? `http://127.0.0.1:${port}` : runtime.origin;
     const token = await issueToken(repoRoot, home, env, timeoutMs);
     const started = Date.now();

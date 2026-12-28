@@ -25,6 +25,7 @@ import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { ThreadsOwner } from "./ThreadsOwner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as OrtresdInternal from "../ortresd/OrtresdInternal.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -1206,6 +1207,7 @@ export const runOrtresdDaemon = Effect.scoped(
 );
 
 export const runDaemonFromEnvironment = Effect.gen(function* () {
+  if ((yield* ThreadsOwner) === "ortresd") return;
   const config = yield* OrtresdInternal.OrtresdInternalConfig.pipe(
     Effect.orElseSucceed(Option.none),
   );
