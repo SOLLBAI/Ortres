@@ -89,6 +89,7 @@ export const tableDeferrals = {
   "internal.orchestration.cleanupAttachments": () => Effect.die(deferral),
   "internal.orchestration.takeOver": () => Effect.die(deferral),
   "internal.orchestration.begin": () => Effect.die(deferral),
+  "internal.orchestration.instances": () => Effect.die(deferral),
   "internal.orchestration.scheduleEffectWork": () => Stream.die(deferral),
   "internal.orchestration.finishEffectAttempt": () => Effect.succeed(null),
   "internal.orchestration.wakeEffectWork": () => Effect.succeed(null),

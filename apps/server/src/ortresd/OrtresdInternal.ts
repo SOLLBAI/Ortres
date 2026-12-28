@@ -469,6 +469,15 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
   }),
   // Confirms the answer above: only then does ortresd write.
   Rpc.make("internal.orchestration.begin", { success: Schema.Null }),
+  // Before `begin` and after each change (node_instances.rs).
+  Rpc.make("internal.orchestration.instances", {
+    payload: {
+      revision: Schema.Int,
+      instances: Schema.Array(Schema.Unknown),
+      unavailable: Schema.Array(Schema.Unknown),
+    },
+    success: Schema.Null,
+  }),
   Rpc.make("internal.orchestration.scheduleEffectWork", {
     success: Schema.Struct({ id: Schema.Int }),
     stream: true,

@@ -39,6 +39,7 @@ import * as OrtresdPeerLinks from "./OrtresdPeerLinks.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
+import * as OrtresdProviderInstances from "./OrtresdProviderInstances.ts";
 import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
 import * as OrtresdReviewGuides from "./OrtresdReviewGuides.ts";
 import * as OrtresdSourceControlDiscovery from "./OrtresdSourceControlDiscovery.ts";
@@ -75,6 +76,10 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   // The model has its own limit, of many minutes.
   "reviewGuideWrite",
   "orchestrationTitle",
+  // It stops the agents that ortresd runs, which can take longer.
+  "orchestrationPromptCommand",
+  // A probe may first install the agent.
+  "orchestrationProviderRefresh",
   // A user is reading what the page asks for; it ends when its operation closes.
   "acpManagementUrlAuth",
   // The provider has changed by then, and a probe may first install the agent.
@@ -129,6 +134,10 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   // Opening and closing a session waits for them, and they wait for nothing of ortresd's.
   "orchestrationCredentials",
   "orchestrationSettings",
+  "orchestrationSignInChanging",
+  // They wait for ortresd or for an agent.
+  "orchestrationPromptCommand",
+  "orchestrationProviderRefresh",
 ]);
 const RETRY_BASE = Duration.seconds(1);
 const RETRY_MAX = Duration.seconds(30);
@@ -378,6 +387,7 @@ export const layer = Layer.effectDiscard(
     OrtresdThreadCleanup.makeHandlers,
     OrtresdThreadCredentials.makeHandlers,
     OrtresdThreadTitles.makeHandlers,
+    OrtresdProviderInstances.makeHandlers,
     OrtresdTriage.makeHandlers,
     OrtresdPeerLinks.makeHandlers,
     OrtresdSourceControlDiscovery.makeHandlers,

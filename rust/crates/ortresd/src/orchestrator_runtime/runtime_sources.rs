@@ -1,14 +1,14 @@
 #![allow(dead_code)]
 
-//! What the orchestrator reads of the providers, the model servers, the teams and the folders.
+//! What the orchestrator reads of the model servers, the teams and the folders.
 
 use std::sync::Arc;
 
-use futures::future::{BoxFuture, FutureExt as _, join_all};
+use futures::future::{BoxFuture, FutureExt as _};
 use ortres_orchestration::provider_commit_batch::BoxError;
 use ortres_orchestration::provider_session_manager::ProviderSessionTeams;
 use ortres_orchestration::provider_turn_start_service::{
-    ProviderTurnStartInferenceServers, ProviderTurnStartProviders, ServedContextWindow,
+    ProviderTurnStartInferenceServers, ServedContextWindow,
 };
 use ortres_orchestration::runtime_policy::RuntimePolicySources;
 use ortres_orchestration::sql_client::SqlClient;
@@ -19,30 +19,13 @@ use ortres_store::project_store::get_project;
 use rusqlite::{Connection, OptionalExtension as _};
 use serde_json::Value;
 
+use super::node_instances::NodeInstances;
 use crate::inference::inference_host::INFERENCE;
 use crate::inference::inference_server_registry::served_context_window_for_model::{
     ServedContextWindowInput, served_context_window_for_model,
 };
-use crate::provider::provider_instance_registry::ProviderInstanceRegistry;
 use crate::team_document::{member_for_thread, parse_team_document};
 use crate::workspace::workspace_folders::WorkspaceFolders;
-
-pub struct Providers(pub Arc<dyn ProviderInstanceRegistry>);
-
-impl ProviderTurnStartProviders for Providers {
-    fn get_providers(&self) -> BoxFuture<'_, Vec<Value>> {
-        async move {
-            let instances = self.0.list_instances();
-            let snapshots = instances
-                .iter()
-                .map(|instance| (instance.snapshot.get_snapshot)());
-            let mut providers = join_all(snapshots).await;
-            providers.extend(self.0.list_unavailable());
-            providers
-        }
-        .boxed()
-    }
-}
 
 /// The model servers this process watches. Before the first look at them nothing is known.
 pub struct ModelServers;
@@ -110,7 +93,7 @@ impl ProviderSessionTeams for Teams {
 
 pub struct PolicySources {
     pub sql: SqlClient,
-    pub instances: Arc<dyn ProviderInstanceRegistry>,
+    pub instances: NodeInstances,
     pub folders: WorkspaceFolders,
 }
 
@@ -132,12 +115,8 @@ impl RuntimePolicySources for PolicySources {
         &self,
         instance_id: &str,
     ) -> BoxFuture<'static, Option<Vec<RuntimeMode>>> {
-        let instance = self.instances.get_instance(instance_id);
-        async move {
-            let snapshot = (instance?.snapshot.get_snapshot)().await;
-            serde_json::from_value(snapshot.get("supportedRuntimeModes")?.clone()).ok()
-        }
-        .boxed()
+        let modes = self.instances.supported_runtime_modes(instance_id);
+        std::future::ready(modes).boxed()
     }
 
     fn workspace_for_thread(

@@ -3,6 +3,7 @@
 pub mod host_ports;
 pub mod node_cleanup;
 pub mod node_credentials;
+pub mod node_instances;
 pub mod node_settings;
 pub mod node_work;
 pub mod provider_adapters;
