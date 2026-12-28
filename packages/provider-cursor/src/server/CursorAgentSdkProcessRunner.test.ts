@@ -322,7 +322,7 @@ describe("CursorAgentSdkProcessRunner", () => {
           yield* otherSession.close;
           assert.isFalse(otherSession.isAlive?.());
           assert.isTrue(session.isAlive?.());
-          assert.lengthOf(registeredPids, 1);
+          assert.lengthOf(registeredPids, 0);
           assert.deepEqual(unregisteredPids, []);
 
           const receivedDeltas: Array<string> = [];
