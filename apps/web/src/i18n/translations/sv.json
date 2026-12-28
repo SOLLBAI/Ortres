@@ -3536,7 +3536,6 @@
   "7a8ec4ce7cf50dc7": "Nyligen raderad",
   "237bda686939f8fc": "Väntar på permanent radering",
   "f510356291976f4f": "Ångra",
-  "1b7c524fccf06537": "Behöver dig",
   "c0126ad89176ae69": "Sessioner för {name}",
   "29b99b6828ed8295": "Ny session",
   "31e3e8d137ca1b40": "Visa {count} till",
@@ -4050,7 +4049,6 @@
   "b9a547b1936fb658": "Tvångsstoppa",
   "0be6b2546df12f66": "Stoppa",
   "97ead8fcd0b6e8ba": "Teamchatt",
-  "cd9bb3224ae1f62f": "Behöver ditt svar",
   "0a1ab3194d17d5de": "Pausad",
   "a85dbfc918a7b880": "Ingen session ännu",
   "4c2425d2b31ae20e": "Visa session",
@@ -4135,7 +4133,6 @@
   "b0a12e8801c0e2d6": "@{name} ändrade en regel: {rule} (tidigare: {before})",
   "7bed7d3fbf638c3e": "Planering",
   "7342bfc328008926": "Körs",
-  "4dccb48528cb04d2": "Blockerad",
   "0e56ea6a22e303ca": "Behöver åtgärdas",
   "0f0836572a384fa6": "Din ändring av arbetsflödet ångrades",
   "961e31db2024de6d": "Slutade innan det började.",
@@ -14178,5 +14175,10 @@
   "2c99d0383f8c2476": "Ortres Connect använder ett relä och tunnlar som drivs av T3 Tools, Inc. Anslutningar via lokalt nätverk, Tailscale och SSH använder dem inte.",
   "4d9e7e0a5c3c1c06": "Ortres Connect använder reläet på {host}. Anslutningar via lokalt nätverk, Tailscale och SSH använder det inte.",
   "b5a1a38887c46ecf": "HTTPS-länkar för parkoppling öppnar en sida på {host}, som drivs av T3 Tools, Inc. Vanliga HTTP-länkar, till exempel i det lokala nätverket, och SSH använder den inte.",
-  "d63877d62d5b7547": "HTTPS-länkar för parkoppling öppnar en sida på {host}. Vanliga HTTP-länkar, till exempel i det lokala nätverket, och SSH använder den inte."
+  "d63877d62d5b7547": "HTTPS-länkar för parkoppling öppnar en sida på {host}. Vanliga HTTP-länkar, till exempel i det lokala nätverket, och SSH använder den inte.",
+  "b74e4f34a4726ca7": "Väntar på dig",
+  "19c55069e299132a": "Har kört fast",
+  "2ae55cea9f80a984": "Visa vem som väntar på dig",
+  "9dde9bab778ed74b": "Väntar på dig",
+  "70dfac8b3a92e367": "Har kört fast"
 }

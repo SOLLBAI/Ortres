@@ -13,7 +13,7 @@ import { AgentAvatar } from "./WorkspaceChrome";
 import { ProviderModelLabel } from "./ProviderModelLabel";
 import {
   newHarnessMember,
-  nextFreeMemberName,
+  suggestMemberName,
   uniqueMemberName,
   type TeamMemberEntry,
 } from "./teamDraft";
@@ -103,7 +103,10 @@ export function TeamMemberPicker({
         name:
           typedName.length > 0
             ? uniqueMemberName(typedName, usedNames)
-            : nextFreeMemberName(harness.label, usedNames),
+            : suggestMemberName(harness.label, [
+                ...usedNames,
+                ...agents.map((agent) => agent.name),
+              ]),
         providerInstanceId: harness.id,
         providerLabel: harness.label,
         model: harnessModel,

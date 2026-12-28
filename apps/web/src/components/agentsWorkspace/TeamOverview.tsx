@@ -48,6 +48,9 @@ export type TeamPanelView = "team" | "add" | "rules" | { readonly editRule: stri
 /** How many rules the panel lists before its Rules page has to show the rest. */
 const RULE_PREVIEW_COUNT = 3;
 
+/** Roles a new member gets by itself; the badges already say who manages. */
+const DEFAULT_ROLES: ReadonlySet<string> = new Set(["", "Member", "Manager"]);
+
 function QuickAction({
   icon: Icon,
   label,
@@ -137,6 +140,7 @@ function MemberRow({
   model,
   isLeader,
   isDeputy = false,
+  waitingForYou = false,
   onOpen,
   onEdit,
   onRetry,
@@ -153,6 +157,8 @@ function MemberRow({
   model: string;
   isLeader: boolean;
   isDeputy?: boolean;
+  /** The member has a question or approval open. */
+  waitingForYou?: boolean;
   onOpen: () => void;
   /** Opens the agent editor; omitted in read-only mode. */
   onEdit?: (() => void) | undefined;
@@ -194,11 +200,16 @@ function MemberRow({
                 </span>
               ) : null}
             </span>
-            <span className="block truncate text-3xs text-muted-foreground">
+            <span className="flex min-w-0 items-center gap-1.5 text-3xs text-muted-foreground">
+              <StatusPill status={member.status} waitingForYou={waitingForYou} />
+              {DEFAULT_ROLES.has(member.role) ? null : (
+                <span className="min-w-0 truncate">{member.role}</span>
+              )}
+            </span>
+            <span className="block truncate text-4xs text-muted-foreground">
               <ProviderModelLabel provider={provider} model={model} />
             </span>
           </span>
-          <StatusPill status={member.status} />
         </button>
         {onEdit === undefined && onRemove === undefined && onMakeManager === undefined ? null : (
           <Menu>
@@ -291,6 +302,7 @@ export function TeamOverview({
   onRetryAgent,
   onChangeModel,
   retryableAgentIds,
+  waitingAgentIds,
   readOnly = false,
   onUndoDelete,
   view: controlledView,
@@ -345,6 +357,8 @@ export function TeamOverview({
   onChangeModel?: ((id: string, model: string) => void) | undefined;
   /** Members whose latest request failed and can be retried. */
   retryableAgentIds?: ReadonlySet<string> | undefined;
+  /** Members with a question or approval open. */
+  waitingAgentIds?: ReadonlySet<string> | undefined;
   /** A soft-deleted team's snapshot is strictly read-only until it is restored. */
   readOnly?: boolean;
   onUndoDelete?: (() => void) | undefined;
@@ -373,10 +387,12 @@ export function TeamOverview({
   const failedOnly = controlledFailedOnly ?? localFailedOnly;
   const setFailedOnly = onFailedOnlyChange ?? setLocalFailedOnly;
   const failedMembers = members.filter((member) => member.status === "failed");
-  // A failed member waits for the user, so it comes first.
+  // What waits for the user comes first: open questions and approvals, then failures.
+  const urgency = (member: WorkspaceAgent) =>
+    waitingAgentIds?.has(member.id) === true ? 0 : member.status === "failed" ? 1 : 2;
   const visibleMembers = failedOnly
     ? failedMembers
-    : [...failedMembers, ...members.filter((member) => member.status !== "failed")];
+    : members.toSorted((left, right) => urgency(left) - urgency(right));
   const [teamDialog, setTeamDialog] = useState<{ readonly selectName: boolean } | null>(null);
   const [teamEditSession, setTeamEditSession] = useState(0);
   const openTeamDialog = (selectName: boolean) => {
@@ -446,7 +462,10 @@ export function TeamOverview({
                   {agent.description || agent.specialization || gt("Specialist agent")}
                 </p>
               </div>
-              <StatusPill status={agent.status} />
+              <StatusPill
+                status={agent.status}
+                waitingForYou={waitingAgentIds?.has(agent.id) === true}
+              />
             </div>
             <div className="mt-3 flex items-center gap-2 text-3xs text-muted-foreground">
               <span className="truncate">{agent.providerLabel}</span>
@@ -630,6 +649,7 @@ export function TeamOverview({
                           }
                           isLeader={group?.ownerIsUser !== true && member.id === leader?.id}
                           isDeputy={group?.ownerIsUser === true && member.id === group.deputyId}
+                          waitingForYou={waitingAgentIds?.has(member.id) === true}
                           onOpen={() => onOpenAgent(member.id)}
                           // The same settings as a left-click, on their tab: one place to edit a member.
                           onEdit={
@@ -699,7 +719,7 @@ export function TeamOverview({
         ) : agent !== null ? (
           <div className="space-y-3 p-3">
             <div className="rounded-lg border border-border/70 bg-card/50 p-2.5">
-              <p className="text-4xs uppercase tracking-widest text-muted-foreground">
+              <p className="text-4xs text-muted-foreground">
                 <T>Current task</T>
               </p>
               <p className="mt-1 text-xs">{agent.currentTask || gt("No active task")}</p>
@@ -713,22 +733,8 @@ export function TeamOverview({
                 {agent.progress}% {gt("complete")}
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-2 text-3xs">
-              <div className={cn("rounded-lg border border-border/70 p-2")}>
-                <p className="text-4xs text-muted-foreground">
-                  <T>Harness</T>
-                </p>
-                <p className="mt-0.5 truncate font-medium">{agentHarnessLabel(agent)}</p>
-              </div>
-              <div className={cn("rounded-lg border border-border/70 p-2")}>
-                <p className="text-4xs text-muted-foreground">
-                  <T>Delegation</T>
-                </p>
-                <p className="mt-0.5 font-medium">{agent.maxDelegationDepth}</p>
-              </div>
-            </div>
             <div>
-              <p className="mb-1 text-4xs uppercase tracking-widest text-muted-foreground">
+              <p className="mb-1 text-4xs text-muted-foreground">
                 <T>Recent activity</T>
               </p>
               {events.filter((event) => event.agentId === agent.id).length === 0 ? (
@@ -747,6 +753,28 @@ export function TeamOverview({
                   ))
               )}
             </div>
+            <Collapsible>
+              <CollapsibleTrigger className="group flex w-full items-center justify-between rounded-md text-start text-xs font-semibold focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden">
+                <T>Advanced</T>
+                <ChevronDownIcon className="size-4 text-muted-foreground group-data-panel-open:rotate-180" />
+              </CollapsibleTrigger>
+              <CollapsiblePanel>
+                <div className="grid grid-cols-2 gap-2 text-3xs">
+                  <div className={cn("rounded-lg border border-border/70 p-2")}>
+                    <p className="text-4xs text-muted-foreground">
+                      <T>Harness</T>
+                    </p>
+                    <p className="mt-0.5 truncate font-medium">{agentHarnessLabel(agent)}</p>
+                  </div>
+                  <div className={cn("rounded-lg border border-border/70 p-2")}>
+                    <p className="text-4xs text-muted-foreground">
+                      <T>Delegation</T>
+                    </p>
+                    <p className="mt-0.5 font-medium">{agent.maxDelegationDepth}</p>
+                  </div>
+                </div>
+              </CollapsiblePanel>
+            </Collapsible>
           </div>
         ) : null}
       </div>

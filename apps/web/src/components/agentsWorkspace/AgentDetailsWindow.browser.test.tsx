@@ -247,10 +247,10 @@ it("hides a stale completed badge, but shows a live one", async () => {
   await page.viewport(1280, 900);
   await using screen = await render(window_({ status: "completed" }));
   await expect.element(page.getByRole("button", { name: "Settings" })).toBeVisible();
-  await expect.element(page.getByText("Completed", { exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByText("Done", { exact: true })).not.toBeInTheDocument();
 
   await screen.rerender(window_({ status: "running" }));
-  await expect.element(page.getByText("Running", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Working", { exact: true })).toBeVisible();
 });
 
 it("says what a running agent is working on", async () => {

@@ -3536,7 +3536,6 @@
   "7a8ec4ce7cf50dc7": "Excluído recentemente",
   "237bda686939f8fc": "Aguardando exclusão permanente",
   "f510356291976f4f": "Desfazer",
-  "1b7c524fccf06537": "Precisa de você",
   "c0126ad89176ae69": "Sessões de {name}",
   "29b99b6828ed8295": "Nova sessão",
   "31e3e8d137ca1b40": "Mostrar mais {count}",
@@ -4050,7 +4049,6 @@
   "b9a547b1936fb658": "Forçar parada",
   "0be6b2546df12f66": "Parar",
   "97ead8fcd0b6e8ba": "Bate-papo em equipe",
-  "cd9bb3224ae1f62f": "Precisa da sua resposta",
   "0a1ab3194d17d5de": "Pausada",
   "a85dbfc918a7b880": "Nenhuma sessão ainda",
   "4c2425d2b31ae20e": "Ver sessão",
@@ -4135,7 +4133,6 @@
   "b0a12e8801c0e2d6": "@{name} alterou uma regra: {rule} (antes: {before})",
   "7bed7d3fbf638c3e": "Planejamento",
   "7342bfc328008926": "Executando",
-  "4dccb48528cb04d2": "Bloqueado",
   "0e56ea6a22e303ca": "Precisa de atenção",
   "0f0836572a384fa6": "Sua alteração no fluxo de trabalho foi desfeita",
   "961e31db2024de6d": "Parou antes de começar.",
@@ -14170,5 +14167,10 @@
   "2c99d0383f8c2476": "O Ortres Connect usa um relay e túneis operados pela T3 Tools, Inc. Conexões por rede local, Tailscale e SSH não os usam.",
   "4d9e7e0a5c3c1c06": "O Ortres Connect usa o relay em {host}. Conexões por rede local, Tailscale e SSH não o usam.",
   "b5a1a38887c46ecf": "Links de pareamento HTTPS abrem uma página em {host}, operada pela T3 Tools, Inc. Links HTTP simples, como os de rede local, e SSH não a usam.",
-  "d63877d62d5b7547": "Links de pareamento HTTPS abrem uma página em {host}. Links HTTP simples, como os de rede local, e SSH não a usam."
+  "d63877d62d5b7547": "Links de pareamento HTTPS abrem uma página em {host}. Links HTTP simples, como os de rede local, e SSH não a usam.",
+  "b74e4f34a4726ca7": "Esperando você",
+  "19c55069e299132a": "Travado",
+  "2ae55cea9f80a984": "Mostrar quem está esperando você",
+  "9dde9bab778ed74b": "Esperando você",
+  "70dfac8b3a92e367": "Travado"
 }

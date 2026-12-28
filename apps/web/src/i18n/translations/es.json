@@ -3536,7 +3536,6 @@
   "7a8ec4ce7cf50dc7": "Eliminado recientemente",
   "237bda686939f8fc": "En espera de eliminación permanente",
   "f510356291976f4f": "Deshacer",
-  "1b7c524fccf06537": "Te necesita",
   "c0126ad89176ae69": "Sesiones de {name}",
   "29b99b6828ed8295": "Sesión nueva",
   "31e3e8d137ca1b40": "Mostrar {count} más",
@@ -4050,7 +4049,6 @@
   "b9a547b1936fb658": "Forzar detención",
   "0be6b2546df12f66": "Detener",
   "97ead8fcd0b6e8ba": "Chat de equipo",
-  "cd9bb3224ae1f62f": "Necesita tu respuesta",
   "0a1ab3194d17d5de": "En pausa",
   "a85dbfc918a7b880": "Aún no hay sesión",
   "4c2425d2b31ae20e": "Ver sesión",
@@ -4135,7 +4133,6 @@
   "b0a12e8801c0e2d6": "@{name} cambió una regla: {rule} (antes: {before})",
   "7bed7d3fbf638c3e": "Planificación",
   "7342bfc328008926": "En ejecución",
-  "4dccb48528cb04d2": "Obstruido",
   "0e56ea6a22e303ca": "Requiere atención",
   "0f0836572a384fa6": "Se deshizo tu cambio en el flujo de trabajo",
   "961e31db2024de6d": "Se detuvo antes de comenzar.",
@@ -14166,5 +14163,10 @@
   "2c99d0383f8c2476": "Ortres Connect usa un relay y túneles gestionados por T3 Tools, Inc. Las conexiones por red local, Tailscale y SSH no los usan.",
   "4d9e7e0a5c3c1c06": "Ortres Connect usa el relay en {host}. Las conexiones por red local, Tailscale y SSH no lo usan.",
   "b5a1a38887c46ecf": "Los enlaces de emparejamiento HTTPS abren una página en {host}, gestionada por T3 Tools, Inc. Los enlaces HTTP simples, como los de la red local, y SSH no la usan.",
-  "d63877d62d5b7547": "Los enlaces de emparejamiento HTTPS abren una página en {host}. Los enlaces HTTP simples, como los de la red local, y SSH no la usan."
+  "d63877d62d5b7547": "Los enlaces de emparejamiento HTTPS abren una página en {host}. Los enlaces HTTP simples, como los de la red local, y SSH no la usan.",
+  "b74e4f34a4726ca7": "Te espera",
+  "19c55069e299132a": "Atascado",
+  "2ae55cea9f80a984": "Mostrar quién te espera",
+  "9dde9bab778ed74b": "Te espera",
+  "70dfac8b3a92e367": "Atascado"
 }

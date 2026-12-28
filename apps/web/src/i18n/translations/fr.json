@@ -3536,7 +3536,6 @@
   "7a8ec4ce7cf50dc7": "Récemment supprimé",
   "237bda686939f8fc": "En attente de suppression définitive",
   "f510356291976f4f": "Annuler",
-  "1b7c524fccf06537": "Requiert ton action",
   "c0126ad89176ae69": "Sessions de {name}",
   "29b99b6828ed8295": "Nouvelle session",
   "31e3e8d137ca1b40": "Afficher {count} de plus",
@@ -4050,7 +4049,6 @@
   "b9a547b1936fb658": "Forcer l’arrêt",
   "0be6b2546df12f66": "Arrêter",
   "97ead8fcd0b6e8ba": "Discussion en équipe",
-  "cd9bb3224ae1f62f": "J'ai besoin de ta réponse",
   "0a1ab3194d17d5de": "En pause",
   "a85dbfc918a7b880": "Pas encore de séance",
   "4c2425d2b31ae20e": "Afficher la session",
@@ -4135,7 +4133,6 @@
   "b0a12e8801c0e2d6": "@{name} a modifié une règle : {rule} (avant : {before})",
   "7bed7d3fbf638c3e": "Planification",
   "7342bfc328008926": "En cours",
-  "4dccb48528cb04d2": "Bloqué",
   "0e56ea6a22e303ca": "Requiert votre attention",
   "0f0836572a384fa6": "Votre modification du flux de travail a été annulée",
   "961e31db2024de6d": "Arrêté avant de démarrer.",
@@ -14170,5 +14167,10 @@
   "2c99d0383f8c2476": "Ortres Connect passe par un relais et des tunnels gérés par T3 Tools, Inc. Les connexions par réseau local, Tailscale et SSH ne les utilisent pas.",
   "4d9e7e0a5c3c1c06": "Ortres Connect passe par le relais sur {host}. Les connexions par réseau local, Tailscale et SSH ne l’utilisent pas.",
   "b5a1a38887c46ecf": "Les liens d’appairage HTTPS ouvrent une page sur {host}, gérée par T3 Tools, Inc. Les liens HTTP simples, comme ceux du réseau local, et SSH ne l’utilisent pas.",
-  "d63877d62d5b7547": "Les liens d’appairage HTTPS ouvrent une page sur {host}. Les liens HTTP simples, comme ceux du réseau local, et SSH ne l’utilisent pas."
+  "d63877d62d5b7547": "Les liens d’appairage HTTPS ouvrent une page sur {host}. Les liens HTTP simples, comme ceux du réseau local, et SSH ne l’utilisent pas.",
+  "b74e4f34a4726ca7": "Vous attend",
+  "19c55069e299132a": "Bloqué",
+  "2ae55cea9f80a984": "Afficher qui vous attend",
+  "9dde9bab778ed74b": "Vous attend",
+  "70dfac8b3a92e367": "Bloqué"
 }

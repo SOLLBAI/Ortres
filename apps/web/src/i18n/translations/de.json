@@ -3538,7 +3538,6 @@
   "7a8ec4ce7cf50dc7": "Kürzlich gelöscht",
   "237bda686939f8fc": "Warten auf endgültige Löschung",
   "f510356291976f4f": "Rückgängig",
-  "1b7c524fccf06537": "Braucht dich",
   "c0126ad89176ae69": "Sitzungen von {name}",
   "29b99b6828ed8295": "Neue Sitzung",
   "31e3e8d137ca1b40": "{count} weitere anzeigen",
@@ -4052,7 +4051,6 @@
   "b9a547b1936fb658": "Stopp erzwingen",
   "0be6b2546df12f66": "Stoppen",
   "97ead8fcd0b6e8ba": "Team-Chat",
-  "cd9bb3224ae1f62f": "Benötigt deine Antwort",
   "0a1ab3194d17d5de": "Pausiert",
   "a85dbfc918a7b880": "Noch keine Sitzung",
   "4c2425d2b31ae20e": "Sitzung ansehen",
@@ -4137,7 +4135,6 @@
   "b0a12e8801c0e2d6": "@{name} hat eine Regel geändert: {rule} (vorher: {before})",
   "7bed7d3fbf638c3e": "Planung",
   "7342bfc328008926": "Läuft",
-  "4dccb48528cb04d2": "Blockiert",
   "0e56ea6a22e303ca": "Erfordert Aufmerksamkeit",
   "0f0836572a384fa6": "Deine Workflow-Änderung wurde rückgängig gemacht",
   "961e31db2024de6d": "Gestoppt, bevor es angefangen hat.",
@@ -14170,5 +14167,10 @@
   "2c99d0383f8c2476": "Ortres Connect nutzt ein Relay und Tunnel, die T3 Tools, Inc. betreibt. Verbindungen über das lokale Netzwerk, Tailscale und SSH nutzen sie nicht.",
   "4d9e7e0a5c3c1c06": "Ortres Connect nutzt das Relay unter {host}. Verbindungen über das lokale Netzwerk, Tailscale und SSH nutzen es nicht.",
   "b5a1a38887c46ecf": "HTTPS-Kopplungslinks öffnen eine Seite auf {host}, die T3 Tools, Inc. betreibt. Reine HTTP-Links, etwa im lokalen Netzwerk, und SSH nutzen sie nicht.",
-  "d63877d62d5b7547": "HTTPS-Kopplungslinks öffnen eine Seite auf {host}. Reine HTTP-Links, etwa im lokalen Netzwerk, und SSH nutzen sie nicht."
+  "d63877d62d5b7547": "HTTPS-Kopplungslinks öffnen eine Seite auf {host}. Reine HTTP-Links, etwa im lokalen Netzwerk, und SSH nutzen sie nicht.",
+  "b74e4f34a4726ca7": "Wartet auf dich",
+  "19c55069e299132a": "Hängt fest",
+  "2ae55cea9f80a984": "Anzeigen, wer auf dich wartet",
+  "9dde9bab778ed74b": "Wartet auf dich",
+  "70dfac8b3a92e367": "Hängt fest"
 }

@@ -3536,7 +3536,6 @@
   "7a8ec4ce7cf50dc7": "Recently deleted",
   "237bda686939f8fc": "Awaiting permanent deletion",
   "f510356291976f4f": "Undo",
-  "1b7c524fccf06537": "Needs you",
   "c0126ad89176ae69": "{name}'s sessions",
   "29b99b6828ed8295": "New session",
   "31e3e8d137ca1b40": "Show {count} more",
@@ -4050,7 +4049,6 @@
   "b9a547b1936fb658": "Force stop",
   "0be6b2546df12f66": "Stop",
   "97ead8fcd0b6e8ba": "Team chat",
-  "cd9bb3224ae1f62f": "Needs your answer",
   "0a1ab3194d17d5de": "Paused",
   "a85dbfc918a7b880": "No session yet",
   "4c2425d2b31ae20e": "View session",
@@ -4135,7 +4133,6 @@
   "b0a12e8801c0e2d6": "@{name} changed a rule: {rule} (it was: {before})",
   "7bed7d3fbf638c3e": "Planning",
   "7342bfc328008926": "Running",
-  "4dccb48528cb04d2": "Blocked",
   "0e56ea6a22e303ca": "Needs attention",
   "0f0836572a384fa6": "Your workflow change was undone",
   "961e31db2024de6d": "Stopped before it started.",
@@ -14179,5 +14176,10 @@
   "2c99d0383f8c2476": "Ortres Connect uses a relay and tunnels run by T3 Tools, Inc. Local network, Tailscale and SSH connections don't use them.",
   "4d9e7e0a5c3c1c06": "Ortres Connect uses the relay at {host}. Local network, Tailscale and SSH connections don't use it.",
   "b5a1a38887c46ecf": "HTTPS pairing links open a page on {host}, run by T3 Tools, Inc. Plain HTTP links, such as local network ones, and SSH don't use it.",
-  "d63877d62d5b7547": "HTTPS pairing links open a page on {host}. Plain HTTP links, such as local network ones, and SSH don't use it."
+  "d63877d62d5b7547": "HTTPS pairing links open a page on {host}. Plain HTTP links, such as local network ones, and SSH don't use it.",
+  "b74e4f34a4726ca7": "Waiting for you",
+  "19c55069e299132a": "Stuck",
+  "2ae55cea9f80a984": "Show who is waiting for you",
+  "9dde9bab778ed74b": "Waiting for you",
+  "70dfac8b3a92e367": "Stuck"
 }
