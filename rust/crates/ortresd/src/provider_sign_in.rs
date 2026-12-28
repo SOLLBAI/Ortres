@@ -779,6 +779,10 @@ impl SignIns {
             let running = table.registrations.iter();
             running.chain(table.ending.iter()).cloned().collect()
         };
+        // As when Node goes: a sign-in that waits for its answer would never end.
+        for known in &registrations {
+            known.link.close();
+        }
         // All scopes first: a sign-in that waits for its user keeps the others from settling.
         join_all(registrations.iter().map(|known| known.scope.close())).await;
         join_all(registrations.iter().map(|known| known.settled())).await;

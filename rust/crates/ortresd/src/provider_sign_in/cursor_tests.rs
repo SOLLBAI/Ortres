@@ -214,7 +214,8 @@ async fn keeps_the_new_sign_in_when_node_goes_away_while_checking_it() {
         .await;
     node.released(&[&login]).await;
     node.asked("Changed").await;
-    node.sign_ins.close().await;
+    let closed = tokio::time::timeout(WITHIN, node.sign_ins.close()).await;
+    assert!(closed.is_ok(), "waits for an answer nobody gives");
     assert_eq!(node.saved(), Some(credentials()));
 }
 
