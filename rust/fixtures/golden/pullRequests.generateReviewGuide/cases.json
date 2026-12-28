@@ -1,0 +1,32 @@
+[
+  {
+    "name": "guides are off",
+    "method": "pullRequests.generateReviewGuide",
+    "payload": { "projectId": "p1", "repository": "acme/web", "number": 7 }
+  },
+  {
+    "name": "unknown project",
+    "method": "pullRequests.generateReviewGuide",
+    "payload": { "projectId": "gone", "repository": "acme/web", "number": 7 }
+  },
+  {
+    "name": "another repository than the checkout's",
+    "method": "pullRequests.generateReviewGuide",
+    "payload": { "projectId": "p1", "repository": "acme/api", "number": 2 }
+  },
+  {
+    "name": "a pull request that does not exist",
+    "method": "pullRequests.generateReviewGuide",
+    "payload": { "projectId": "p1", "repository": "acme/web", "number": 9 }
+  },
+  {
+    "name": "starts a run that will fail",
+    "method": "pullRequests.generateReviewGuide",
+    "payload": { "projectId": "p1", "repository": "acme/web", "number": 12 }
+  },
+  {
+    "name": "starts a run",
+    "method": "pullRequests.generateReviewGuide",
+    "payload": { "projectId": "p1", "repository": "acme/web", "number": 7 }
+  }
+]

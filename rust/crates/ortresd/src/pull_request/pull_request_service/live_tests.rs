@@ -18,6 +18,8 @@ use crate::source_control::test_host::{ProbeHost, output};
 
 #[path = "live_golden_tests.rs"]
 mod golden;
+#[path = "live_guides_tests.rs"]
+mod guide_runs;
 #[path = "live_refresh_tests.rs"]
 mod refreshing;
 #[path = "live_writes_tests.rs"]

@@ -39,6 +39,7 @@ import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
+import * as OrtresdReviewGuides from "./OrtresdReviewGuides.ts";
 import * as OrtresdSourceControlDiscovery from "./OrtresdSourceControlDiscovery.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
@@ -67,6 +68,8 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "terminalRestoreWorktree",
   "orchestrationDispatch",
   "storageCleanupThreadRecords",
+  // The model has its own limit, of many minutes.
+  "reviewGuideWrite",
   // A user is reading what the page asks for; it ends when its operation closes.
   "acpManagementUrlAuth",
   // The provider has changed by then, and a probe may first install the agent.
@@ -111,6 +114,8 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "scheduledTaskWebhookOrigin",
   // A probe waits for it, and what holds the slots can wait for a probe.
   "inferenceSettings",
+  // It would hold its slot while a model writes.
+  "reviewGuideWrite",
   // A link request waits for these, and they wait for no other request of ortresd's.
   "peerLinksEnabled",
   "peerLinkProbeFailure",
@@ -347,6 +352,7 @@ export const layer = Layer.effectDiscard(
     OrtresdGitHubAppTokens.makeHandlers,
     OrtresdProjectClones.makeHandlers,
     OrtresdPullRequests.makeHandlers,
+    OrtresdReviewGuides.makeHandlers,
     OrtresdWorkspaceEntries.makeHandlers,
     OrtresdLocalEngines.makeHandlers,
     OrtresdInference.makeHandlers,

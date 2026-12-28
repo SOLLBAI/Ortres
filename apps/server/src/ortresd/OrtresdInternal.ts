@@ -122,6 +122,7 @@ import { OrtresdPeerLinksRpcs } from "./OrtresdPeerLinksRpcs.ts";
 import { OrtresdPreviewsRpcs } from "./OrtresdPreviewsRpcs.ts";
 import { OrtresdProjectClonesRpcs } from "./OrtresdProjectClonesRpcs.ts";
 import { OrtresdProviderInstallRpcs } from "./OrtresdProviderInstallRpcs.ts";
+import { OrtresdReviewGuidesRpcs } from "./OrtresdReviewGuidesRpcs.ts";
 import { OrtresdScheduledTasksRpcs } from "./OrtresdScheduledTasksRpcs.ts";
 
 /** `GitRemoteStatusDetails` (apps/server/src/vcs/GitVcsDriver.ts), in its key order. */
@@ -801,6 +802,7 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
   OrtresdPreviewsRpcs,
   OrtresdProjectClonesRpcs,
   OrtresdProviderInstallRpcs,
+  OrtresdReviewGuidesRpcs,
   OrtresdScheduledTasksRpcs,
   OrtresdDatabaseStorageRpcs,
 ) {}

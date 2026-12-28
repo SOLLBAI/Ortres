@@ -153,8 +153,6 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
 
     /// Closing a stalled turn's query: it is stopping, so its end settles the turn.
     pub fn stop_stalled_query(&mut self) {
-        if let Some(query) = self.query.as_mut() {
-            query.stopping = true;
-        }
+        self.mark_query_stopping();
     }
 }

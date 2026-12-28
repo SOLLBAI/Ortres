@@ -1,0 +1,211 @@
+[
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestCore($owner:String!$name:String!$number:Int!$headRef:String!$required:Boolean!$requestedReviewers:Int!$mergeQueue:Boolean!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){number title url body state isDraft mergeable mergeStateStatus reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}mergeQueueRemovals:timelineItems(last:1 itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$mergeQueue){nodes{__typename...on RemovedFromMergeQueueEvent{id createdAt reason}}}viewerCanUpdate viewerDidAuthor viewerCanUpdateBranch baseRef{compare(headRef:$headRef){behindBy}}reviewRequests(first:$requestedReviewers){nodes{requestedReviewer{__typename...on User{login name}...on Bot{login}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename...CheckContext}pageInfo{hasNextPage endCursor}}}}}}}}}fragment CheckContext on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description isRequired(pullRequestNumber:$number)@include(if:$required)}...on CheckRun{name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:$number)@include(if:$required)checkSuite{workflowRun{event runNumber workflow{id name}}}}}",
+      "operationName": "PullRequestCore",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 9,
+        "headRef": "refs/pull/9/head",
+        "required": true,
+        "requestedReviewers": 100,
+        "mergeQueue": true
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":false,\"autoMergeAllowed\":true,\"viewerPermission\":\"WRITE\",\"pullRequest\":null}},\"errors\":[{\"type\":\"NOT_FOUND\",\"path\":[\"repository\",\"pullRequest\"],\"message\":\"Could not resolve to a PullRequest with the number of 9.\"}]}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestCore($owner:String!$name:String!$number:Int!$headRef:String!$required:Boolean!$requestedReviewers:Int!$mergeQueue:Boolean!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){number title url body state isDraft mergeable mergeStateStatus reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}mergeQueueRemovals:timelineItems(last:1 itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$mergeQueue){nodes{__typename...on RemovedFromMergeQueueEvent{id createdAt reason}}}viewerCanUpdate viewerDidAuthor viewerCanUpdateBranch baseRef{compare(headRef:$headRef){behindBy}}reviewRequests(first:$requestedReviewers){nodes{requestedReviewer{__typename...on User{login name}...on Bot{login}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename...CheckContext}pageInfo{hasNextPage endCursor}}}}}}}}}fragment CheckContext on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description isRequired(pullRequestNumber:$number)@include(if:$required)}...on CheckRun{name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:$number)@include(if:$required)checkSuite{workflowRun{event runNumber workflow{id name}}}}}",
+      "operationName": "PullRequestCore",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 12,
+        "headRef": "refs/pull/12/head",
+        "required": true,
+        "requestedReviewers": 100,
+        "mergeQueue": true
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":false,\"autoMergeAllowed\":true,\"viewerPermission\":\"WRITE\",\"pullRequest\":{\"number\":12,\"title\":\"Change 12\",\"url\":\"https://github.com/acme/web/pull/12\",\"body\":\"\",\"state\":\"OPEN\",\"isDraft\":false,\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\",\"reviewDecision\":null,\"additions\":3,\"deletions\":1,\"changedFiles\":1,\"createdAt\":\"2026-07-01T08:00:00Z\",\"updatedAt\":\"2026-07-13T08:00:00Z\",\"mergedAt\":null,\"mergeCommit\":null,\"mergedBy\":null,\"closedAt\":null,\"headRefName\":\"feature-12\",\"baseRefName\":\"main\",\"headRefOid\":\"not-a-commit\",\"isCrossRepository\":false,\"maintainerCanModify\":false,\"headRepositoryOwner\":{\"__typename\":\"Organization\",\"login\":\"acme\"},\"headRepository\":{\"nameWithOwner\":\"acme/web\",\"viewerPermission\":\"WRITE\"},\"headRef\":{\"id\":\"REF\"},\"author\":{\"__typename\":\"User\",\"login\":\"ada\",\"avatarUrl\":\"https://avatars.example.test/ada\",\"id\":\"U_ada\",\"name\":\"Ada\"},\"autoMergeRequest\":null,\"mergeQueueRemovals\":{\"nodes\":[]},\"viewerCanUpdate\":true,\"viewerDidAuthor\":false,\"viewerCanUpdateBranch\":false,\"baseRef\":{\"compare\":{\"behindBy\":0}},\"reviewRequests\":{\"nodes\":[]},\"labels\":{\"nodes\":[]},\"commits\":{\"nodes\":[{\"commit\":{\"statusCheckRollup\":{\"contexts\":{\"nodes\":[],\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":null}}}}}]}}}}}"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "repos/acme/web/actions/runs?head_sha=not-a-commit&per_page=100",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "body": "{\"workflow_runs\":[]}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestActivity($owner:String!$name:String!$number:Int!$head:Boolean!$withComments:Boolean!$commentsAfter:String$withReviews:Boolean!$reviewsAfter:String){repository(owner:$owner name:$name){pullRequest(number:$number){author@include(if:$head){__typename login avatarUrl...on User{name}}commits(last:100)@include(if:$head){nodes{commit{id oid messageHeadline committedDate parents(first:1){totalCount}authors(first:10){nodes{name email user{login}}}}}}comments(first:100 after:$commentsAfter)@include(if:$withComments){pageInfo{hasNextPage endCursor}nodes{id body createdAt lastEditedAt url isMinimized author{__typename login avatarUrl...on User{name}}}}reviews(first:100 after:$reviewsAfter)@include(if:$withReviews){pageInfo{hasNextPage endCursor}nodes{id body state submittedAt lastEditedAt url isMinimized author{__typename login avatarUrl...on User{name}}}}}}}",
+      "operationName": "PullRequestActivity",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 12,
+        "head": true,
+        "withComments": true,
+        "commentsAfter": null,
+        "withReviews": true,
+        "reviewsAfter": null
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"pullRequest\":{\"author\":{\"__typename\":\"User\",\"login\":\"ada\",\"avatarUrl\":\"https://avatars.example.test/ada\",\"name\":\"Ada\"},\"commits\":{\"nodes\":[{\"commit\":{\"id\":\"K1\",\"oid\":\"1111111111111111111111111111111111111111\",\"messageHeadline\":\"First\",\"committedDate\":\"2026-07-01T08:00:00Z\",\"parents\":{\"totalCount\":1},\"authors\":{\"nodes\":[{\"name\":\"Ada\",\"email\":\"ada@example.test\",\"user\":{\"login\":\"ada\"}}]}}}]},\"comments\":{\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":null},\"nodes\":[]},\"reviews\":{\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":null},\"nodes\":[]}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ReviewThreads($owner:String!$name:String!$number:Int!$requestedReviewers:Int!){viewer{login}repository(owner:$owner name:$name){pullRequest(number:$number){reviewThreads(first:100){...ReviewThreadPage}viewerCanUpdate viewerDidAuthor author{__typename login avatarUrl}...Reactions comments(first:100){nodes{id lastEditedAt author{__typename login avatarUrl}...Reactions}}reviews(first:100){nodes{id lastEditedAt author{__typename login avatarUrl}...Reactions}}reviewRequests(first:$requestedReviewers){nodes{requestedReviewer{__typename...on User{login name avatarUrl}...on Bot{login avatarUrl}...on Team{combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}latestReviews(first:50){nodes{state isMinimized author{__typename login avatarUrl}}}reviewDismissals:timelineItems(itemTypes:[REVIEW_DISMISSED_EVENT]first:100){pageInfo{hasNextPage endCursor}nodes{__typename...on ReviewDismissedEvent{dismissalMessage review{id}}}}commits(last:100){nodes{commit{oid messageHeadline committedDate authors(first:3){nodes{name avatarUrl user{login}}}}}}}}}fragment ReviewThreadPage on PullRequestReviewThreadConnection{totalCount pageInfo{hasNextPage endCursor}nodes{id isResolved isOutdated path line diffSide comments(first:10){totalCount pageInfo{hasNextPage endCursor}nodes{...ThreadComment}}}}fragment Reactions on Reactable{__typename reactionGroups{content viewerHasReacted reactors(first:10){totalCount nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}fragment ThreadComment on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}...Reactions}",
+      "operationName": "ReviewThreads",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 12,
+        "requestedReviewers": 50
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"viewer\":{\"login\":\"octocat\"},\"repository\":{\"pullRequest\":{\"reviewThreads\":{\"totalCount\":0,\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":null},\"nodes\":[]},\"viewerCanUpdate\":true,\"viewerDidAuthor\":false,\"author\":{\"__typename\":\"User\",\"login\":\"ada\",\"avatarUrl\":\"https://avatars.example.test/ada\"},\"__typename\":\"PullRequest\",\"reactionGroups\":[],\"comments\":{\"nodes\":[]},\"reviews\":{\"nodes\":[]},\"reviewRequests\":{\"nodes\":[]},\"latestReviews\":{\"nodes\":[]},\"reviewDismissals\":{\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":null},\"nodes\":[]},\"commits\":{\"nodes\":[{\"commit\":{\"oid\":\"1111111111111111111111111111111111111111\",\"messageHeadline\":\"First\",\"committedDate\":\"2026-07-01T08:00:00Z\",\"authors\":{\"nodes\":[{\"name\":\"Ada\",\"avatarUrl\":\"https://avatars.example.test/ada\",\"user\":{\"login\":\"ada\"}}]}}}]}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestCommitStats($ids:[ID!]!){nodes(ids:$ids){__typename...on Commit{oid additions deletions}}}",
+      "operationName": "PullRequestCommitStats",
+      "variables": {
+        "ids": ["K1"]
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"nodes\":[{\"__typename\":\"Commit\",\"oid\":\"1111111111111111111111111111111111111111\",\"additions\":1,\"deletions\":1}]}}"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "repos/acme/web/stacks?pull_request=12",
+    "body": null,
+    "answer": {
+      "status": 404,
+      "body": "{\"message\":\"Not Found\"}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestCore($owner:String!$name:String!$number:Int!$headRef:String!$required:Boolean!$requestedReviewers:Int!$mergeQueue:Boolean!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){number title url body state isDraft mergeable mergeStateStatus reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}mergeQueueRemovals:timelineItems(last:1 itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$mergeQueue){nodes{__typename...on RemovedFromMergeQueueEvent{id createdAt reason}}}viewerCanUpdate viewerDidAuthor viewerCanUpdateBranch baseRef{compare(headRef:$headRef){behindBy}}reviewRequests(first:$requestedReviewers){nodes{requestedReviewer{__typename...on User{login name}...on Bot{login}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}labels(first:100){nodes{name color description}}commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename...CheckContext}pageInfo{hasNextPage endCursor}}}}}}}}}fragment CheckContext on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description isRequired(pullRequestNumber:$number)@include(if:$required)}...on CheckRun{name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:$number)@include(if:$required)checkSuite{workflowRun{event runNumber workflow{id name}}}}}",
+      "operationName": "PullRequestCore",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7,
+        "headRef": "refs/pull/7/head",
+        "required": true,
+        "requestedReviewers": 100,
+        "mergeQueue": true
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":false,\"autoMergeAllowed\":true,\"viewerPermission\":\"WRITE\",\"pullRequest\":{\"number\":7,\"title\":\"Speed up the list\",\"url\":\"https://github.com/acme/web/pull/7\",\"body\":\"Faster **lists**.\",\"state\":\"OPEN\",\"isDraft\":false,\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"BLOCKED\",\"reviewDecision\":\"CHANGES_REQUESTED\",\"additions\":12,\"deletions\":4,\"changedFiles\":4,\"createdAt\":\"2026-07-01T08:00:00Z\",\"updatedAt\":\"2026-07-08T08:00:00Z\",\"mergedAt\":null,\"mergeCommit\":null,\"mergedBy\":null,\"closedAt\":null,\"headRefName\":\"feature-7\",\"baseRefName\":\"main\",\"headRefOid\":\"e13bc919dce77263da95cbda5f88338260692f1f\",\"isCrossRepository\":false,\"maintainerCanModify\":false,\"headRepositoryOwner\":{\"__typename\":\"Organization\",\"login\":\"acme\"},\"headRepository\":{\"nameWithOwner\":\"acme/web\",\"viewerPermission\":\"WRITE\"},\"headRef\":{\"id\":\"REF\"},\"author\":{\"__typename\":\"User\",\"login\":\"octocat\",\"avatarUrl\":\"https://avatars.example.test/octocat\",\"id\":\"U_octocat\",\"name\":\"Octo Cat\"},\"autoMergeRequest\":{\"mergeMethod\":\"SQUASH\"},\"mergeQueueRemovals\":{\"nodes\":[]},\"viewerCanUpdate\":true,\"viewerDidAuthor\":true,\"viewerCanUpdateBranch\":true,\"baseRef\":{\"compare\":{\"behindBy\":2}},\"reviewRequests\":{\"nodes\":[{\"requestedReviewer\":{\"__typename\":\"User\",\"login\":\"ada\",\"name\":\"Ada\"}},{\"requestedReviewer\":{\"__typename\":\"Team\",\"slug\":\"platform\",\"combinedSlug\":\"acme/platform\",\"teamName\":\"Platform\",\"teamAvatarUrl\":\"https://avatars.example.test/platform\"}},{\"requestedReviewer\":{\"__typename\":\"Bot\",\"login\":\"ci-helper\"}}]},\"labels\":{\"nodes\":[{\"name\":\"bug\",\"color\":\"d73a4a\",\"description\":\"Something is broken\"},{\"name\":\"docs\",\"color\":\"0075ca\",\"description\":null}]},\"commits\":{\"nodes\":[{\"commit\":{\"statusCheckRollup\":{\"contexts\":{\"nodes\":[{\"__typename\":\"CheckRun\",\"name\":\"build\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\",\"startedAt\":\"2026-07-03T09:00:00Z\",\"completedAt\":\"2026-07-03T09:05:00Z\",\"detailsUrl\":\"https://github.com/acme/web/actions/runs/1/job/5\",\"isRequired\":true,\"checkSuite\":{\"workflowRun\":{\"event\":\"pull_request\",\"runNumber\":4,\"workflow\":{\"id\":\"W1\",\"name\":\"CI\"}}}},{\"__typename\":\"CheckRun\",\"name\":\"test\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\",\"startedAt\":\"2026-07-03T09:00:00Z\",\"completedAt\":\"2026-07-03T09:05:00Z\",\"detailsUrl\":\"https://github.com/acme/web/actions/runs/1/job/4\",\"isRequired\":true,\"checkSuite\":{\"workflowRun\":{\"event\":\"pull_request\",\"runNumber\":4,\"workflow\":{\"id\":\"W1\",\"name\":\"CI\"}}}},{\"__typename\":\"CheckRun\",\"name\":\"lint\",\"status\":\"IN_PROGRESS\",\"conclusion\":null,\"startedAt\":\"2026-07-03T09:00:00Z\",\"completedAt\":null,\"detailsUrl\":\"https://github.com/acme/web/actions/runs/1/job/4\",\"isRequired\":false,\"checkSuite\":{\"workflowRun\":{\"event\":\"pull_request\",\"runNumber\":4,\"workflow\":{\"id\":\"W1\",\"name\":\"CI\"}}}},{\"__typename\":\"StatusContext\",\"context\":\"deploy/preview\",\"state\":\"PENDING\",\"targetUrl\":\"https://deploy.example.test/7\",\"createdAt\":\"2026-07-03T09:00:00Z\",\"description\":\"Waiting\",\"isRequired\":false}],\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":\"C4\"}}}}}]}}}}}"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "repos/acme/web/actions/runs?head_sha=e13bc919dce77263da95cbda5f88338260692f1f&per_page=100",
+    "body": null,
+    "answer": {
+      "status": 200,
+      "body": "{\"workflow_runs\":[]}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestActivity($owner:String!$name:String!$number:Int!$head:Boolean!$withComments:Boolean!$commentsAfter:String$withReviews:Boolean!$reviewsAfter:String){repository(owner:$owner name:$name){pullRequest(number:$number){author@include(if:$head){__typename login avatarUrl...on User{name}}commits(last:100)@include(if:$head){nodes{commit{id oid messageHeadline committedDate parents(first:1){totalCount}authors(first:10){nodes{name email user{login}}}}}}comments(first:100 after:$commentsAfter)@include(if:$withComments){pageInfo{hasNextPage endCursor}nodes{id body createdAt lastEditedAt url isMinimized author{__typename login avatarUrl...on User{name}}}}reviews(first:100 after:$reviewsAfter)@include(if:$withReviews){pageInfo{hasNextPage endCursor}nodes{id body state submittedAt lastEditedAt url isMinimized author{__typename login avatarUrl...on User{name}}}}}}}",
+      "operationName": "PullRequestActivity",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7,
+        "head": true,
+        "withComments": true,
+        "commentsAfter": null,
+        "withReviews": true,
+        "reviewsAfter": null
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"pullRequest\":{\"author\":{\"__typename\":\"User\",\"login\":\"octocat\",\"avatarUrl\":\"https://avatars.example.test/octocat\",\"name\":\"Octo Cat\"},\"commits\":{\"nodes\":[{\"commit\":{\"id\":\"K1\",\"oid\":\"1111111111111111111111111111111111111111\",\"messageHeadline\":\"Start\",\"committedDate\":\"2026-07-01T08:00:00Z\",\"parents\":{\"totalCount\":1},\"authors\":{\"nodes\":[{\"name\":\"Ada\",\"email\":\"ada@example.test\",\"user\":{\"login\":\"ada\"}}]}}},{\"commit\":{\"id\":\"K2\",\"oid\":\"2222222222222222222222222222222222222222\",\"messageHeadline\":\"Merge main\",\"committedDate\":\"2026-07-02T08:00:00Z\",\"parents\":{\"totalCount\":2},\"authors\":{\"nodes\":[{\"name\":\"Ada\",\"email\":\"ada@example.test\",\"user\":{\"login\":\"ada\"}}]}}},{\"commit\":{\"id\":\"K3\",\"oid\":\"3333333333333333333333333333333333333333\",\"messageHeadline\":\"Finish\",\"committedDate\":\"2026-07-03T08:00:00Z\",\"parents\":{\"totalCount\":1},\"authors\":{\"nodes\":[{\"name\":\"Someone\",\"email\":\"someone@example.test\",\"user\":null}]}}}]},\"comments\":{\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":\"C3\"},\"nodes\":[{\"id\":\"IC1\",\"body\":\"Looks promising\",\"createdAt\":\"2026-07-02T09:00:00Z\",\"lastEditedAt\":null,\"url\":\"https://github.com/acme/web/pull/7#IC1\",\"isMinimized\":false,\"author\":{\"__typename\":\"User\",\"login\":\"ada\",\"avatarUrl\":\"https://avatars.example.test/ada\",\"name\":\"Ada\"}},{\"id\":\"IC2\",\"body\":\"Coverage went up\",\"createdAt\":\"2026-07-02T11:00:00Z\",\"lastEditedAt\":\"2026-07-02T12:00:00Z\",\"url\":\"https://github.com/acme/web/pull/7#IC2\",\"isMinimized\":false,\"author\":{\"__typename\":\"Bot\",\"login\":\"ci-helper\",\"avatarUrl\":\"https://avatars.example.test/ci-helper\"}},{\"id\":\"IC3\",\"body\":\"Spam\",\"createdAt\":\"2026-07-02T13:00:00Z\",\"lastEditedAt\":null,\"url\":\"https://github.com/acme/web/pull/7#IC3\",\"isMinimized\":true,\"author\":null}]},\"reviews\":{\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":\"C3\"},\"nodes\":[{\"id\":\"R1\",\"body\":\"Please split this.\",\"state\":\"CHANGES_REQUESTED\",\"submittedAt\":\"2026-07-03T10:00:00Z\",\"lastEditedAt\":null,\"url\":\"https://github.com/acme/web/pull/7#R1\",\"isMinimized\":false,\"author\":{\"__typename\":\"User\",\"login\":\"grace\",\"avatarUrl\":\"https://avatars.example.test/grace\",\"name\":\"Grace\"}},{\"id\":\"R2\",\"body\":\"\",\"state\":\"DISMISSED\",\"submittedAt\":\"2026-07-02T10:00:00Z\",\"lastEditedAt\":null,\"url\":\"https://github.com/acme/web/pull/7#R2\",\"isMinimized\":false,\"author\":null},{\"id\":\"R3\",\"body\":\"\",\"state\":\"COMMENTED\",\"submittedAt\":\"2026-07-03T10:30:00Z\",\"lastEditedAt\":null,\"url\":\"https://github.com/acme/web/pull/7#R3\",\"isMinimized\":false,\"author\":{\"__typename\":\"User\",\"login\":\"ada\",\"avatarUrl\":\"https://avatars.example.test/ada\",\"name\":\"Ada\"}}]}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ReviewThreads($owner:String!$name:String!$number:Int!$requestedReviewers:Int!){viewer{login}repository(owner:$owner name:$name){pullRequest(number:$number){reviewThreads(first:100){...ReviewThreadPage}viewerCanUpdate viewerDidAuthor author{__typename login avatarUrl}...Reactions comments(first:100){nodes{id lastEditedAt author{__typename login avatarUrl}...Reactions}}reviews(first:100){nodes{id lastEditedAt author{__typename login avatarUrl}...Reactions}}reviewRequests(first:$requestedReviewers){nodes{requestedReviewer{__typename...on User{login name avatarUrl}...on Bot{login avatarUrl}...on Team{combinedSlug teamName:name teamAvatarUrl:avatarUrl}}}}latestReviews(first:50){nodes{state isMinimized author{__typename login avatarUrl}}}reviewDismissals:timelineItems(itemTypes:[REVIEW_DISMISSED_EVENT]first:100){pageInfo{hasNextPage endCursor}nodes{__typename...on ReviewDismissedEvent{dismissalMessage review{id}}}}commits(last:100){nodes{commit{oid messageHeadline committedDate authors(first:3){nodes{name avatarUrl user{login}}}}}}}}}fragment ReviewThreadPage on PullRequestReviewThreadConnection{totalCount pageInfo{hasNextPage endCursor}nodes{id isResolved isOutdated path line diffSide comments(first:10){totalCount pageInfo{hasNextPage endCursor}nodes{...ThreadComment}}}}fragment Reactions on Reactable{__typename reactionGroups{content viewerHasReacted reactors(first:10){totalCount nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}fragment ThreadComment on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}...Reactions}",
+      "operationName": "ReviewThreads",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7,
+        "requestedReviewers": 50
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"viewer\":{\"login\":\"octocat\"},\"repository\":{\"pullRequest\":{\"reviewThreads\":{\"totalCount\":2,\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":\"C2\"},\"nodes\":[{\"id\":\"T1\",\"isResolved\":false,\"isOutdated\":false,\"path\":\"src/a.ts\",\"line\":4,\"diffSide\":\"RIGHT\",\"comments\":{\"totalCount\":12,\"pageInfo\":{\"hasNextPage\":true,\"endCursor\":\"C10\"},\"nodes\":[{\"id\":\"T1C1\",\"author\":{\"__typename\":\"User\",\"login\":\"ada\",\"avatarUrl\":\"https://avatars.example.test/ada\"},\"body\":\"Remark 1\",\"createdAt\":\"2026-07-03T10:00:00Z\",\"lastEditedAt\":null,\"url\":\"https://github.com/acme/web/pull/7#T1C1\",\"isMinimized\":false,\"pullRequestReview\":{\"url\":\"https://github.com/acme/web/pull/7#pullrequestreview-1\"},\"__typename\":\"PullRequestReviewComment\",\"reactionGroups\":[]},{\"id\":\"T1C2\",\"author\":{\"__typename\":\"User\",\"login\":\"octocat\",\"avatarUrl\":\"https://avatars.example.test/octocat\"},\"body\":\"Remark 2\",\"createdAt\":\"2026-07-03T10:01:00Z\",\"lastEditedAt\":null,\"url\":\"https://github.com/acme/web/pull/7#T1C2\",\"isMinimized\":false,\"pullRequestReview\":{\"url\":\"https://github.com/acme/web/pull/7#pullrequestreview-1\"},\"__typename\":\"PullRequestReviewComment\",\"reactionGroups\":[]},{\"id\":\"T1C3\",\"author\":{\"__typename\":\"User\",\"login\":\"ada\",\"avatarUrl\":\"https://avatars.example.test/ada\"},\"body\":\"Remark 3\",\"createdAt\":\"2026-07-03T10:02:00Z\",\"lastEditedAt\":null,\"url\":\"https://github.com/acme/web/pull/7#T1C3\",\"isMinimized\":false,\"pullRequestReview\":{\"url\":\"https://github.com/acme/web/pull/7#pullrequestreview-1\"},\"__typename\":\"PullRequestReviewComment\",\"reactionGroups\":[]},{\"id\":\"T1C4\",\"author\":{\"__typename\":\"User\",\"login\":\"octocat\",\"avatarUrl\":\"https://avatars.example.test/octocat\"},\"body\":\"Remark 4\",\"createdAt\":\"2026-07-03T10:03:00Z\",\"lastEditedAt\":null,\"url\":\"https://github.com/acme/web/pull/7#T1C4\",\"isMinimized\":false,\"pullRequestReview\":{\"url\":\"https://github.com/acme/web/pull/7#pullrequestreview-1\"},\"__typename\":\"PullRequestReviewComment\",\"reactionGroups\":[]},{\"id\":\"T1C5\",\"author\":{\"__typename\":\"User\",\"login\":\"ada\",\"avatarUrl\":\"https://avatars.example.test/ada\"},\"body\":\"Remark 5\",\"createdAt\":\"2026-07-03T10:04:00Z\",\"lastEditedAt\":null,\"url\":\"https://github.com/acme/web/pull/7#T1C5\",\"isMinimized\":false,\"pullRequestReview\":{\"url\":\"https://github.com/acme/web/pull/7#pullrequestreview-1\"},\"__typename\":\"PullRequestReviewComment\",\"reactionGroups\":[]},{\"id\":\"T1C6\",\"author\":{\"__typename\":\"User\",\"login\":\"octocat\",\"avatarUrl\":\"https://avatars.example.test/octocat\"},\"body\":\"Remark 6\",\"createdAt\":\"2026-07-03T10:05:00Z\",\"lastEditedAt\":null,\"url\":\"https://github.com/acme/web/pull/7#T1C6\",\"isMinimized\":false,\"pullRequestReview\":{\"url\":\"https://github.com/acme/web/pull/7#pullrequestreview-1\"},\"__typename\":\"PullRequestReviewComment\",\"reactionGroups\":[]},{\"id\":\"T1C7\",\"author\":{\"__typename\":\"User\",\"login\":\"ada\",\"avatarUrl\":\"https://avatars.example.test/ada\"},\"body\":\"Remark 7\",\"createdAt\":\"2026-07-03T10:06:00Z\",\"lastEditedAt\":null,\"url\":\"https://github.com/acme/web/pull/7#T1C7\",\"isMinimized\":false,\"pullRequestReview\":{\"url\":\"https://github.com/acme/web/pull/7#pullrequestreview-1\"},\"__typename\":\"PullRequestReviewComment\",\"reactionGroups\":[]},{\"id\":\"T1C8\",\"author\":{\"__typename\":\"User\",\"login\":\"octocat\",\"avatarUrl\":\"https://avatars.example.test/octocat\"},\"body\":\"Remark 8\",\"createdAt\":\"2026-07-03T10:07:00Z\",\"lastEditedAt\":null,\"url\":\"https://github.com/acme/web/pull/7#T1C8\",\"isMinimized\":false,\"pullRequestReview\":{\"url\":\"https://github.com/acme/web/pull/7#pullrequestreview-1\"},\"__typename\":\"PullRequestReviewComment\",\"reactionGroups\":[]},{\"id\":\"T1C9\",\"author\":{\"__typename\":\"User\",\"login\":\"ada\",\"avatarUrl\":\"https://avatars.example.test/ada\"},\"body\":\"Remark 9\",\"createdAt\":\"2026-07-03T10:08:00Z\",\"lastEditedAt\":null,\"url\":\"https://github.com/acme/web/pull/7#T1C9\",\"isMinimized\":false,\"pullRequestReview\":{\"url\":\"https://github.com/acme/web/pull/7#pullrequestreview-1\"},\"__typename\":\"PullRequestReviewComment\",\"reactionGroups\":[]},{\"id\":\"T1C10\",\"author\":{\"__typename\":\"User\",\"login\":\"octocat\",\"avatarUrl\":\"https://avatars.example.test/octocat\"},\"body\":\"Remark 10\",\"createdAt\":\"2026-07-03T10:09:00Z\",\"lastEditedAt\":null,\"url\":\"https://github.com/acme/web/pull/7#T1C10\",\"isMinimized\":false,\"pullRequestReview\":{\"url\":\"https://github.com/acme/web/pull/7#pullrequestreview-1\"},\"__typename\":\"PullRequestReviewComment\",\"reactionGroups\":[]}]}},{\"id\":\"T2\",\"isResolved\":true,\"isOutdated\":true,\"path\":\"src/a.ts\",\"line\":null,\"diffSide\":\"LEFT\",\"comments\":{\"totalCount\":1,\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":\"C1\"},\"nodes\":[{\"id\":\"T2C1\",\"author\":{\"__typename\":\"Bot\",\"login\":\"ci-helper\",\"avatarUrl\":\"https://avatars.example.test/ci-helper\"},\"body\":\"Old finding\",\"createdAt\":\"2026-07-03T10:00:00Z\",\"lastEditedAt\":null,\"url\":\"https://github.com/acme/web/pull/7#T2C1\",\"isMinimized\":false,\"pullRequestReview\":{\"url\":\"https://github.com/acme/web/pull/7#pullrequestreview-1\"},\"__typename\":\"PullRequestReviewComment\",\"reactionGroups\":[{\"content\":\"THUMBS_UP\",\"viewerHasReacted\":true,\"reactors\":{\"totalCount\":2,\"nodes\":[{\"__typename\":\"User\",\"login\":\"ada\"},{\"__typename\":\"User\",\"login\":\"octocat\"}]}},{\"content\":\"EYES\",\"viewerHasReacted\":false,\"reactors\":{\"totalCount\":0,\"nodes\":[]}}]}]}}]},\"viewerCanUpdate\":true,\"viewerDidAuthor\":true,\"author\":{\"__typename\":\"User\",\"login\":\"octocat\",\"avatarUrl\":\"https://avatars.example.test/octocat\"},\"__typename\":\"PullRequest\",\"reactionGroups\":[{\"content\":\"ROCKET\",\"viewerHasReacted\":false,\"reactors\":{\"totalCount\":1,\"nodes\":[{\"__typename\":\"User\",\"login\":\"ada\"}]}}],\"comments\":{\"nodes\":[{\"id\":\"IC1\",\"lastEditedAt\":null,\"author\":{\"__typename\":\"User\",\"login\":\"ada\",\"avatarUrl\":\"https://avatars.example.test/ada\"},\"__typename\":\"IssueComment\",\"reactionGroups\":[{\"content\":\"HEART\",\"viewerHasReacted\":true,\"reactors\":{\"totalCount\":1,\"nodes\":[{\"__typename\":\"User\",\"login\":\"octocat\"}]}}]},{\"id\":\"IC2\",\"lastEditedAt\":\"2026-07-02T12:00:00Z\",\"author\":{\"__typename\":\"Bot\",\"login\":\"ci-helper\",\"avatarUrl\":\"https://avatars.example.test/ci-helper\"},\"__typename\":\"IssueComment\",\"reactionGroups\":[]},{\"id\":\"IC3\",\"lastEditedAt\":null,\"author\":null,\"__typename\":\"IssueComment\",\"reactionGroups\":[]}]},\"reviews\":{\"nodes\":[{\"id\":\"R1\",\"lastEditedAt\":null,\"author\":{\"__typename\":\"User\",\"login\":\"grace\",\"avatarUrl\":\"https://avatars.example.test/grace\"},\"__typename\":\"PullRequestReview\",\"reactionGroups\":[]},{\"id\":\"R2\",\"lastEditedAt\":null,\"author\":null,\"__typename\":\"PullRequestReview\",\"reactionGroups\":[]},{\"id\":\"R3\",\"lastEditedAt\":null,\"author\":{\"__typename\":\"User\",\"login\":\"ada\",\"avatarUrl\":\"https://avatars.example.test/ada\"},\"__typename\":\"PullRequestReview\",\"reactionGroups\":[]}]},\"reviewRequests\":{\"nodes\":[{\"requestedReviewer\":{\"__typename\":\"User\",\"login\":\"ada\",\"name\":\"Ada\",\"avatarUrl\":\"https://avatars.example.test/ada\"}},{\"requestedReviewer\":{\"__typename\":\"Team\",\"combinedSlug\":\"acme/platform\",\"teamName\":\"Platform\",\"teamAvatarUrl\":\"https://avatars.example.test/platform\"}},{\"requestedReviewer\":{\"__typename\":\"Bot\",\"login\":\"ci-helper\",\"avatarUrl\":\"https://avatars.example.test/ci-helper\"}}]},\"latestReviews\":{\"nodes\":[{\"state\":\"CHANGES_REQUESTED\",\"isMinimized\":false,\"author\":{\"__typename\":\"User\",\"login\":\"grace\",\"avatarUrl\":\"https://avatars.example.test/grace\"}}]},\"reviewDismissals\":{\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":\"C1\"},\"nodes\":[{\"__typename\":\"ReviewDismissedEvent\",\"dismissalMessage\":\"No longer applies\",\"review\":{\"id\":\"R2\"}}]},\"commits\":{\"nodes\":[{\"commit\":{\"oid\":\"1111111111111111111111111111111111111111\",\"messageHeadline\":\"Start\",\"committedDate\":\"2026-07-01T08:00:00Z\",\"authors\":{\"nodes\":[{\"name\":\"Ada\",\"avatarUrl\":\"https://avatars.example.test/ada\",\"user\":{\"login\":\"ada\"}}]}}},{\"commit\":{\"oid\":\"2222222222222222222222222222222222222222\",\"messageHeadline\":\"Merge main\",\"committedDate\":\"2026-07-02T08:00:00Z\",\"authors\":{\"nodes\":[{\"name\":\"Ada\",\"avatarUrl\":\"https://avatars.example.test/ada\",\"user\":{\"login\":\"ada\"}}]}}},{\"commit\":{\"oid\":\"3333333333333333333333333333333333333333\",\"messageHeadline\":\"Finish\",\"committedDate\":\"2026-07-03T08:00:00Z\",\"authors\":{\"nodes\":[{\"name\":\"Someone\",\"avatarUrl\":\"https://avatars.example.test/0\",\"user\":null}]}}}]}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query PullRequestCommitStats($ids:[ID!]!){nodes(ids:$ids){__typename...on Commit{oid additions deletions}}}",
+      "operationName": "PullRequestCommitStats",
+      "variables": {
+        "ids": ["K1", "K3"]
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"nodes\":[{\"__typename\":\"Commit\",\"oid\":\"1111111111111111111111111111111111111111\",\"additions\":1,\"deletions\":1},{\"__typename\":\"Commit\",\"oid\":\"3333333333333333333333333333333333333333\",\"additions\":3,\"deletions\":1}]}}"
+    }
+  },
+  {
+    "method": "GET",
+    "path": "repos/acme/web/stacks?pull_request=7",
+    "body": null,
+    "answer": {
+      "status": 404,
+      "body": "{\"message\":\"Not Found\"}"
+    }
+  }
+]
