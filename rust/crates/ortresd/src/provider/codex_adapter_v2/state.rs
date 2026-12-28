@@ -35,7 +35,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
 
 use super::params::{codex_provider_turn_token_usage, native_ref, native_thread_id_of};
-use super::{CODEX_PROVIDER, codex_timestamp, now_iso, timestamp_from_ms};
+use super::{CODEX_PROVIDER, codex_timestamp, now_iso};
 use items::ImageWork;
 pub(super) use items::{McpAppCapture, patch_change_kind};
 pub(super) use requests::{Allowance, Approval, McpSignIn};
