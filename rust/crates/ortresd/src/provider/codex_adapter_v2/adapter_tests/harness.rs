@@ -488,6 +488,8 @@ impl Setup {
         let seen = Arc::new(Seen::default());
         let script = (with_config_reads(&self.entries), self.gate.take());
         let base_dir = self.base_dir.path().to_string_lossy().into_owned();
+        // The server makes this folder when it starts.
+        std::fs::create_dir_all(self.base_dir.path().join("attachments")).unwrap();
         let mut options = CodexAdapterV2Options {
             instance_id: "codex".to_owned(),
             settings: CodexAppServerSettings::default(),
