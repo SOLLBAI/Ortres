@@ -101,7 +101,7 @@ pub type ExecutionPass = Box<dyn Any + Send + Sync>;
 /// Where a program of a provider instance may start only while no update replaces it.
 pub trait ExecutionGate: Send + Sync {
     /// Resolves once no update of the instance's installation is running or waiting. The error is
-    /// for the user.
+    /// for the user, without the full stop that adapter errors add.
     fn enter<'a>(&'a self, instance_id: &'a str) -> BoxFuture<'a, Result<ExecutionPass, String>>;
 }
 
@@ -133,7 +133,7 @@ impl ExecutionGate for NodeInstallationGate {
             let held = NodeLease::acquire(node, &EXECUTION_HOLD, payload, EXECUTION_TIMEOUT).await;
             held.map(|(lease, _)| Box::new(lease) as ExecutionPass)
                 .ok_or_else(|| {
-                    "Could not check whether this provider is being updated. Try again.".to_owned()
+                    "Could not check whether this provider is being updated. Try again".to_owned()
                 })
         }
         .boxed()

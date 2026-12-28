@@ -322,8 +322,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 fn protocol(detail: impl Into<String>) -> Box<ProviderAdapterV2Error> {
     Box::new(ProviderAdapterV2Error::Protocol {
         driver: DRIVER.to_owned(),
-        // The error ends its text with a full stop of its own.
-        detail: detail.into().trim_end_matches('.').to_owned(),
+        detail: detail.into(),
         reason: None,
         payload: None,
         cause: None,

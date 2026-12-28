@@ -115,8 +115,7 @@ impl ProviderSessionInstallationGate for InstallationGate {
             let _pass = gate.enter(&instance_id).await.map_err(|detail| {
                 ProviderAdapterV2Error::Protocol {
                     driver: instance_id.clone(),
-                    // The error ends its text with a full stop of its own.
-                    detail: detail.trim_end_matches('.').to_owned(),
+                    detail,
                     reason: None,
                     payload: None,
                     cause: None,
