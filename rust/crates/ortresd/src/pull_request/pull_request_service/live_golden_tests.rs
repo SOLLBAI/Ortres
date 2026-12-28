@@ -7,6 +7,9 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 
+#[path = "live_reads_golden_tests.rs"]
+mod reads;
+
 const METHODS: [&str; 4] = [
     "diffFileContents",
     "filesViewed",

@@ -1,0 +1,59 @@
+[
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ReviewThreadComments($owner:String!$name:String!$number:Int!$threadId:ID!$after:String){viewer{login}repository(owner:$owner name:$name){pullRequest(number:$number){id}}node(id:$threadId){__typename...on PullRequestReviewThread{pullRequest{id}comments(first:100 after:$after){pageInfo{hasNextPage endCursor}nodes{...ThreadComment}}}}}fragment ThreadComment on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}...Reactions}fragment Reactions on Reactable{__typename reactionGroups{content viewerHasReacted reactors(first:10){totalCount nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}",
+      "operationName": "ReviewThreadComments",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7,
+        "threadId": "T1",
+        "after": "C10"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"viewer\":{\"login\":\"octocat\"},\"repository\":{\"pullRequest\":{\"id\":\"PR_acme/web_7\"}},\"node\":{\"__typename\":\"PullRequestReviewThread\",\"pullRequest\":{\"id\":\"PR_acme/web_7\"},\"comments\":{\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":\"C12\"},\"nodes\":[{\"id\":\"T1C11\",\"author\":null,\"body\":\"Remark 11\",\"createdAt\":\"2026-07-03T10:10:00Z\",\"lastEditedAt\":\"2026-07-04T10:00:00Z\",\"url\":\"https://github.com/acme/web/pull/7#T1C11\",\"isMinimized\":false,\"pullRequestReview\":{\"url\":\"https://github.com/acme/web/pull/7#pullrequestreview-1\"},\"__typename\":\"PullRequestReviewComment\",\"reactionGroups\":[]},{\"id\":\"T1C12\",\"author\":{\"__typename\":\"User\",\"login\":\"octocat\",\"avatarUrl\":\"https://avatars.example.test/octocat\"},\"body\":\"Remark 12\",\"createdAt\":\"2026-07-03T10:11:00Z\",\"lastEditedAt\":null,\"url\":\"https://github.com/acme/web/pull/7#T1C12\",\"isMinimized\":true,\"pullRequestReview\":{\"url\":\"https://github.com/acme/web/pull/7#pullrequestreview-1\"},\"__typename\":\"PullRequestReviewComment\",\"reactionGroups\":[]}]}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ReviewThreadComments($owner:String!$name:String!$number:Int!$threadId:ID!$after:String){viewer{login}repository(owner:$owner name:$name){pullRequest(number:$number){id}}node(id:$threadId){__typename...on PullRequestReviewThread{pullRequest{id}comments(first:100 after:$after){pageInfo{hasNextPage endCursor}nodes{...ThreadComment}}}}}fragment ThreadComment on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}...Reactions}fragment Reactions on Reactable{__typename reactionGroups{content viewerHasReacted reactors(first:10){totalCount nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}",
+      "operationName": "ReviewThreadComments",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 8,
+        "threadId": "T1",
+        "after": "C10"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"viewer\":{\"login\":\"octocat\"},\"repository\":{\"pullRequest\":{\"id\":\"PR_acme/web_8\"}},\"node\":{\"__typename\":\"PullRequestReviewThread\",\"pullRequest\":{\"id\":\"PR_acme/web_7\"},\"comments\":{\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":\"C12\"},\"nodes\":[{\"id\":\"T1C11\",\"author\":null,\"body\":\"Remark 11\",\"createdAt\":\"2026-07-03T10:10:00Z\",\"lastEditedAt\":\"2026-07-04T10:00:00Z\",\"url\":\"https://github.com/acme/web/pull/7#T1C11\",\"isMinimized\":false,\"pullRequestReview\":{\"url\":\"https://github.com/acme/web/pull/7#pullrequestreview-1\"},\"__typename\":\"PullRequestReviewComment\",\"reactionGroups\":[]},{\"id\":\"T1C12\",\"author\":{\"__typename\":\"User\",\"login\":\"octocat\",\"avatarUrl\":\"https://avatars.example.test/octocat\"},\"body\":\"Remark 12\",\"createdAt\":\"2026-07-03T10:11:00Z\",\"lastEditedAt\":null,\"url\":\"https://github.com/acme/web/pull/7#T1C12\",\"isMinimized\":true,\"pullRequestReview\":{\"url\":\"https://github.com/acme/web/pull/7#pullrequestreview-1\"},\"__typename\":\"PullRequestReviewComment\",\"reactionGroups\":[]}]}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ReviewThreadComments($owner:String!$name:String!$number:Int!$threadId:ID!$after:String){viewer{login}repository(owner:$owner name:$name){pullRequest(number:$number){id}}node(id:$threadId){__typename...on PullRequestReviewThread{pullRequest{id}comments(first:100 after:$after){pageInfo{hasNextPage endCursor}nodes{...ThreadComment}}}}}fragment ThreadComment on PullRequestReviewComment{id author{__typename login avatarUrl}body createdAt lastEditedAt url isMinimized pullRequestReview{url}...Reactions}fragment Reactions on Reactable{__typename reactionGroups{content viewerHasReacted reactors(first:10){totalCount nodes{__typename...on User{login}...on Bot{login}...on Organization{login}...on Mannequin{login}}}}}",
+      "operationName": "ReviewThreadComments",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7,
+        "threadId": "T9",
+        "after": "C10"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"viewer\":{\"login\":\"octocat\"},\"repository\":{\"pullRequest\":{\"id\":\"PR_acme/web_7\"}},\"node\":null},\"errors\":[{\"type\":\"NOT_FOUND\",\"path\":[\"node\"],\"message\":\"Could not resolve to a node with the global id of 'T9'.\"}]}"
+    }
+  }
+]

@@ -7,7 +7,7 @@
 //! the encoded `PullRequestOperationError` or `PullRequestUnavailableError`; its `cause` may still
 //! be a whole `PullRequestProviderError`, which `wire_error` reduces to what a client is sent.
 
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use futures::future::BoxFuture;
@@ -216,8 +216,12 @@ pub struct Caches {
     pub list_stats: Arc<Cache<(Value, i64)>>,
 }
 
+pub type DetailListener = Box<dyn Fn(Value) + Send + Sync>;
+
 pub struct Inner {
     pub dependencies: PullRequestServiceDependencies,
+    /// Told `{ reference, summary }` of each detail newer than the last one.
+    pub detail_readings: OnceLock<DetailListener>,
     pub merged_pull_requests: broadcast::Sender<Value>,
     pub state_changes: broadcast::Sender<Value>,
     pub pull_request_refreshes: Revisions,
@@ -281,6 +285,7 @@ pub fn make(dependencies: PullRequestServiceDependencies) -> PullRequestService 
         8,
     );
     PullRequestService(Arc::new_cyclic(|inner: &Weak<Inner>| Inner {
+        detail_readings: OnceLock::new(),
         merged_pull_requests: broadcast::Sender::new(64),
         state_changes: broadcast::Sender::new(64),
         pull_request_refreshes: Revisions::new(),

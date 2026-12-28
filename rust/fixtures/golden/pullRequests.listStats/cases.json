@@ -1,0 +1,50 @@
+[
+  {
+    "name": "two repositories",
+    "method": "pullRequests.listStats",
+    "payload": {
+      "refs": [
+        {
+          "projectId": "p1",
+          "repository": "acme/web",
+          "number": 7
+        },
+        {
+          "projectId": "p1",
+          "repository": "acme/web",
+          "number": 12
+        },
+        {
+          "projectId": "p2",
+          "repository": "acme/api",
+          "number": 2
+        }
+      ]
+    }
+  },
+  {
+    "name": "one held, one gone",
+    "method": "pullRequests.listStats",
+    "payload": {
+      "refs": [
+        {
+          "projectId": "p1",
+          "repository": "acme/web",
+          "number": 12
+        },
+        {
+          "projectId": "p1",
+          "repository": "acme/web",
+          "number": 9
+        }
+      ]
+    }
+  },
+  {
+    "name": "none",
+    "method": "pullRequests.listStats",
+    "payload": {
+      "refs": []
+    }
+  }
+]

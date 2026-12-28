@@ -294,14 +294,14 @@ impl PullRequestService {
         }
     }
 
-    /// `noteDetailReading`.
-    fn note_detail_reading(&self, reference: &Value, next: &Value) {
+    /// `noteDetailReading`. Answers whether the reading is another than the last.
+    fn note_detail_reading(&self, reference: &Value, next: &Value) -> bool {
         let scope = ref_scope(reference);
-        let changed = {
+        let (changed, another) = {
             let mut epochs = lock(&self.0.epochs);
             let current = epochs.detail_states.get(&scope).cloned();
             if !supersedes_reading(current.as_ref(), next) {
-                return;
+                return false;
             }
             epochs.detail_states.shift_remove(&scope);
             make_room(&mut epochs.detail_states, REF_EPOCH_CAPACITY);
@@ -312,13 +312,36 @@ impl PullRequestService {
                 &["state", "isDraft", "updatedAt", "observedAt"],
             );
             epochs.detail_states.insert(scope, reading);
-            current.is_none_or(|current| {
-                current["state"] != next["state"] || current["isDraft"] != next["isDraft"]
-            })
+            let differs = |keys: &[&str]| {
+                current
+                    .as_ref()
+                    .is_none_or(|current| keys.iter().any(|key| current[*key] != next[*key]))
+            };
+            (differs(&["state", "isDraft"]), differs(&["observedAt"]))
         };
         if changed {
             self.publish_state_change(reference);
         }
+        another
+    }
+
+    fn tell_of_detail(&self, reference: &Value, detail: &Value) {
+        let Some(tell) = self.0.detail_readings.get() else {
+            return;
+        };
+        let mut named = json!({});
+        copy_fields(
+            reference,
+            &mut named,
+            &[
+                "projectId",
+                "host",
+                "repository",
+                "number",
+                "expectedAccountId",
+            ],
+        );
+        tell(json!({ "reference": named, "summary": summary_from_detail(detail, None) }));
     }
 
     /// `reportState`: a client read this state through a route of its own.
@@ -369,7 +392,9 @@ impl PullRequestService {
             }
             let previous = service.0.last_good_summary.peek(&read_key);
             let summary = summary_from_detail(&value, previous);
-            service.note_detail_reading(&input, &summary);
+            if service.note_detail_reading(&input, &summary) {
+                service.tell_of_detail(&input, &value);
+            }
             service.hold_summary(&read_key, &summary);
             Ok(value)
         };

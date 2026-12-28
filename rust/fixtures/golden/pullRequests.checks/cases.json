@@ -1,0 +1,29 @@
+[
+  {
+    "name": "a fork waiting for approval",
+    "method": "pullRequests.checks",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 10
+    }
+  },
+  {
+    "name": "no checks",
+    "method": "pullRequests.checks",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 8
+    }
+  },
+  {
+    "name": "not found",
+    "method": "pullRequests.checks",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 9
+    }
+  }
+]

@@ -1,0 +1,3 @@
+{"name":"a host with projects","method":"pullRequests.routingIdentity","payload":{"host":"github.com"},"exit":{"ok":{"accountId":"1","host":"github.com","provider":"github","viewer":"octocat"}}}
+{"name":"spelled in capitals","method":"pullRequests.routingIdentity","payload":{"host":"GitHub.com"},"exit":{"ok":{"accountId":"1","host":"github.com","provider":"github","viewer":"octocat"}}}
+{"name":"a host without projects","method":"pullRequests.routingIdentity","payload":{"host":"git.example.com"},"exit":{"err":{"_id":"Cause","reasons":[{"_tag":"Fail","error":{"_tag":"PullRequestUnavailableError","reason":"provider-unsupported"}}]}}}

@@ -5659,3 +5659,53 @@ it.effect("lets another process drop and be told to drop what it holds", () =>
     assert.isAbove((yield* service.readEpochs(ref)).everything, written.everything);
   }),
 );
+
+it.effect("tells another process which listings are old and notes the details it read", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [fakePullRequestProvider(SourceControlProviderKind.make("github"))],
+    });
+    const projectId = "p1" as ProjectId;
+    const ref = { projectId, host: "github.com", repository: "acme/web", number: 1 };
+    const before = yield* service.readListingEpochs([ref]);
+    assert.strictEqual(before.pulls.length, 1);
+
+    yield* service.refreshAfterTurn(projectId);
+    const turned = yield* service.readListingEpochs([ref]);
+    assert.strictEqual(turned.listings, before.listings);
+    assert.isAbove(turned.pulls[0]!.reads, before.counter);
+    assert.isAtMost(turned.pulls[0]!.reads, turned.counter);
+
+    yield* service.noteExternalWrite(ref, true);
+    assert.isAbove((yield* service.readListingEpochs([])).listings, turned.listings);
+
+    const reading = {
+      provider: SourceControlProviderKind.make("github"),
+      projectId,
+      repository: "acme/web",
+      number: 1,
+      title: "Merged elsewhere",
+      url: "https://github.com/acme/web/pull/1",
+      state: "merged" as const,
+      isDraft: false,
+      headBranch: "feature",
+      baseBranch: "main",
+      closedAt: "2026-07-02T00:00:00Z",
+      mergedAt: "2026-07-02T00:00:00Z",
+      updatedAt: "2026-07-02T00:00:00Z",
+      observedAt: 1,
+    };
+    const changes = yield* service.subscribeStateChanges;
+    yield* service.noteExternalDetail(ref, reading);
+    const change = yield* changes.pipe(Stream.take(1), Stream.runCollect);
+    assert.deepStrictEqual(Array.from(change), [
+      { host: "github.com", repository: "acme/web", number: 1 },
+    ]);
+    // A read of its own answers with it, and a merged change request outlives the next turn.
+    assert.deepStrictEqual(yield* service.summary(ref), reading);
+    const merged = yield* service.readEpochs(ref);
+    yield* service.refreshAfterTurn(projectId);
+    assert.deepStrictEqual(yield* service.readEpochs(ref), merged);
+  }).pipe(Effect.scoped),
+);
