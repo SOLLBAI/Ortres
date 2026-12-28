@@ -64,6 +64,8 @@ export class GitHubAppAccess extends Context.Service<
      * GitHub hiccup does not nag the user.
      */
     readonly reach: (host: string, repository: string) => Effect.Effect<GitHubAppReach>;
+    /** Drops what was read under an earlier sign-in to `host`. */
+    readonly forget: (host: string) => Effect.Effect<void>;
     /** The login the app sign-in acts as. */
     readonly viewer: (host: string) => Effect.Effect<string, GitHubRequestPolicy.GitHubApiError>;
     /** Every repository the app installations behind this sign-in can reach. */

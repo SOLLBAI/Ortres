@@ -315,7 +315,7 @@ export const make = Effect.gen(function* () {
       const session = encoded === null ? null : Option.getOrNull(decodeSession(encoded));
       // Never the value: it holds tokens.
       if (encoded !== null && session === null) {
-        return yield* Effect.fail(new Error("The app sign-in session did not decode."));
+        return yield* signInError(rawHost, "failed", "The app sign-in session did not decode.");
       }
       yield* writeSession(rawHost.trim().toLowerCase(), session);
       if (session !== null) yield* Ref.set(refused, new Set());
