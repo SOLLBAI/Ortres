@@ -309,13 +309,6 @@ fn commands(runtime: Arc<OpenCodeRuntime>) -> SpawnAndCollectFn {
 }
 
 async fn open_code(shared: Arc<Shared>, input: Input) -> Result<Adapter, String> {
-    // Node keeps the threads when an instance is linked at its start (`OrtresdOrchestration.ts`).
-    if input.inference_server_id.is_some() {
-        return Err(
-            "This provider was linked to a model server while Ortres was running. Restart Ortres to use it."
-                .to_owned(),
-        );
-    }
     let input = with_config(input, open_code_settings_from_decoded)?;
     let NodeDriversInput {
         acp,
@@ -349,7 +342,7 @@ async fn open_code(shared: Arc<Shared>, input: Input) -> Result<Adapter, String>
                     tracing::warn!(%annotations, "{message}");
                 }),
                 native_event_logger: acp.native_events.clone().map(open_code_logger),
-                gateway_access: None,
+                gateway_access: Some(node_gateway_access(&shared.input.node)),
                 server_owner: None,
                 host_environment: process.environment.clone(),
                 home: process.home_directory.clone(),

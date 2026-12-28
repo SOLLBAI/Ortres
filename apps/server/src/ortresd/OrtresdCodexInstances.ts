@@ -10,9 +10,10 @@ import * as InferenceGateway from "@ortres/provider-core/server/inferenceGateway
 import type { ProviderUsageLimitsReport } from "@ortres/provider-core/server/snapshot";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 
 import * as CodexInstallation from "../provider/CodexInstallation.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -36,6 +37,10 @@ interface CodexInstancesHost {
     instanceId: ProviderInstanceId,
     protocol: InferenceApiProtocol,
   ) => Effect.Effect<InferenceGateway.ManagedServerResolution | undefined>;
+  readonly credential: (
+    instanceId: ProviderInstanceId,
+    protocol: InferenceApiProtocol,
+  ) => Effect.Effect<InferenceGateway.ManagedServerCredential | undefined, never, Scope.Scope>;
 }
 
 /**
@@ -95,6 +100,7 @@ export const layerRegister = Layer.effectDiscard(
           (instance) => instance?.snapshot.applyUsageLimits(report) ?? Effect.void,
         ),
       gateway: gateway.resolve,
+      credential: gateway.instanceCredential,
     });
   }),
 );
@@ -124,6 +130,13 @@ const decodeRequest = Schema.decodeUnknownEffect(
       providerInstanceId: ProviderInstanceId,
       protocol: InferenceApiProtocol,
     }),
+    Schema.Struct({
+      op: Schema.Literal("gatewayCredential"),
+      leaseId: Schema.String,
+      providerInstanceId: ProviderInstanceId,
+      protocol: InferenceApiProtocol,
+    }),
+    Schema.Struct({ op: Schema.Literal("gatewayRelease"), leaseId: Schema.String }),
   ]),
 );
 
@@ -134,6 +147,7 @@ export const makeHandlers = Effect.gen(function* () {
     string,
     { readonly instanceId: ProviderInstanceId; answer: { readonly [key: string]: unknown } | null }
   >();
+  const credentials = new Map<string, Parameters<typeof Scope.close>[0]>();
   // The git leases' lifecycle over a runtime: `cwd` carries the lease's own id. A session in
   // ortresd keeps its lease for as long as its Codex runs, so the runtime is not replaced.
   const leases = yield* OrtresdWriteLeases.make({
@@ -202,6 +216,29 @@ export const makeHandlers = Effect.gen(function* () {
           const host = yield* registry.host;
           const resolution = yield* host.gateway(request.providerInstanceId, request.protocol);
           return { resolution: resolution ?? null };
+        }
+        case "gatewayCredential": {
+          const host = yield* registry.host;
+          const scope = yield* Scope.make("sequential");
+          const held = yield* host
+            .credential(request.providerInstanceId, request.protocol)
+            .pipe(Effect.provideService(Scope.Scope, scope));
+          if (held === undefined) {
+            yield* Scope.close(scope, Exit.void);
+            return null;
+          }
+          const previous = credentials.get(request.leaseId);
+          if (previous !== undefined) yield* Scope.close(previous, Exit.void);
+          credentials.set(request.leaseId, scope);
+          return { server: held.server, credential: held.credential };
+        }
+        case "gatewayRelease": {
+          const scope = credentials.get(request.leaseId);
+          if (scope !== undefined) {
+            credentials.delete(request.leaseId);
+            yield* Scope.close(scope, Exit.void);
+          }
+          return null;
         }
       }
     }),

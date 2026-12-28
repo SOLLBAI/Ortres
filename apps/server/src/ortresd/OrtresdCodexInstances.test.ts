@@ -11,7 +11,11 @@ const providerInstanceId = ProviderInstanceId.make("codex");
 
 /** Counts the runtimes in use. `other` is an instance without a managed runtime. */
 const makeHost = () => {
-  const seen = { leased: 0, reports: [] as Array<readonly [string, ProviderUsageLimitsReport]> };
+  const seen = {
+    leased: 0,
+    leasedCredentials: 0,
+    reports: [] as Array<readonly [string, ProviderUsageLimitsReport]>,
+  };
   const register = Effect.flatMap(OrtresdCodexInstances.OrtresdCodexInstances, (registry) =>
     registry.register({
       runtime: (instanceId) =>
@@ -52,6 +56,23 @@ const makeHost = () => {
         Effect.sync(() => void seen.reports.push([instanceId, report])),
       gateway: (_instanceId, protocol) =>
         Effect.succeed({ managed: false as const, reason: `No ${protocol}.`, local: true }),
+      credential: (instanceId, protocol) =>
+        instanceId === providerInstanceId
+          ? Effect.acquireRelease(
+              Effect.sync(() => {
+                seen.leasedCredentials += 1;
+                return {
+                  server: { serverId: "rtx", displayName: "rtx", models: [] },
+                  credential: {
+                    serverId: "rtx",
+                    baseUrl: "http://gateway.test/inference/rtx/v1",
+                    token: `token-${protocol}`,
+                  },
+                };
+              }),
+              () => Effect.sync(() => void (seen.leasedCredentials -= 1)),
+            )
+          : Effect.undefined,
     }),
   );
   return { seen, register };
@@ -70,6 +91,38 @@ const run = <A, E>(
     return yield* test(handlers.orchestrationCodex, seen);
   }).pipe(Effect.provide(OrtresdCodexInstances.layer));
 };
+
+it.effect("leases an instance gateway credential until ortresd releases it", () =>
+  run((ask, seen) =>
+    Effect.gen(function* () {
+      const held = yield* ask({
+        op: "gatewayCredential",
+        leaseId: "g",
+        providerInstanceId,
+        protocol: "chat-completions",
+      });
+      assert.deepStrictEqual(held, {
+        server: { serverId: "rtx", displayName: "rtx", models: [] },
+        credential: {
+          serverId: "rtx",
+          baseUrl: "http://gateway.test/inference/rtx/v1",
+          token: "token-chat-completions",
+        },
+      });
+      assert.strictEqual(seen.leasedCredentials, 1);
+      assert.isNull(yield* ask({ op: "gatewayRelease", leaseId: "g" }));
+      assert.strictEqual(seen.leasedCredentials, 0);
+      assert.isNull(
+        yield* ask({
+          op: "gatewayCredential",
+          leaseId: "h",
+          providerInstanceId: ProviderInstanceId.make("unlinked"),
+          protocol: "chat-completions",
+        }),
+      );
+    }),
+  ),
+);
 
 it.effect("keeps a managed runtime leased until ortresd gives it back", () =>
   run((ask, seen) =>

@@ -13,8 +13,8 @@ use ortres_provider::provider_acp::server_adapter::acp_driver_services::provider
 use ortres_provider::provider_core::server_adapter_driver::decode_config;
 use ortres_provider::provider_core::server_driver::ProviderDriverCreateInput;
 use ortres_provider::provider_core::server_inference_gateway::{
-    self, InferenceApiProtocol, ManagedInferenceModel, ManagedInferenceServer,
-    ManagedServerCredential, ManagedServerResolution,
+    self, InferenceApiProtocol, InferenceGatewayCredential, ManagedInferenceModel,
+    ManagedInferenceServer, ManagedServerCredential, ManagedServerResolution,
 };
 use ortres_provider::provider_core::server_instance_environment::merge_provider_instance_environment;
 use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
@@ -363,6 +363,7 @@ pub fn node_gateway_access(
 ) -> server_inference_gateway::InferenceGatewayAccess {
     let gateway = Arc::new(NodeGateway(Arc::clone(node)));
     let (resolving, managed) = (Arc::clone(&gateway), gateway);
+    let credential_node = Arc::clone(node);
     server_inference_gateway::InferenceGatewayAccess {
         resolve: Arc::new(move |instance_id, protocol| {
             let (gateway, instance_id) = (Arc::clone(&resolving), instance_id.to_owned());
@@ -373,12 +374,67 @@ pub fn node_gateway_access(
             async move { gateway.managed_server(&instance_id, protocol).await }.boxed()
         }),
         background_credential: Arc::new(|_, _| ready(None).boxed()),
-        instance_credential: Arc::new(|_, _| ready(None).boxed()),
+        instance_credential: Arc::new(move |instance_id, protocol| {
+            let node = Arc::clone(&credential_node);
+            let instance_id = instance_id.to_owned();
+            async move {
+                let process = std::process::id();
+                let sequence =
+                    NEXT_GATEWAY_LEASE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let lease_id = format!("gateway-{process}-{sequence}");
+                let payload = json!({
+                    "op": "gatewayCredential",
+                    "leaseId": lease_id,
+                    "providerInstanceId": instance_id,
+                    "protocol": protocol.as_str(),
+                });
+                let answer = node.call(ORCHESTRATION_CODEX, payload, CALL_TIMEOUT).await.ok()?;
+                let held: GatewayCredentialAnswer = serde_json::from_value(answer).ok()?;
+                let release_node = Arc::clone(&node);
+                let lease = server_inference_gateway::CredentialLease::new(move || {
+                    let node = Arc::clone(&release_node);
+                    let lease_id = lease_id.clone();
+                    Box::pin(async move {
+                        let release = json!({ "op": "gatewayRelease", "leaseId": lease_id });
+                        let _ = node.call(ORCHESTRATION_CODEX, release, CALL_TIMEOUT).await;
+                    })
+                });
+                Some((
+                    ManagedServerCredential {
+                        server: held.server.into(),
+                        credential: InferenceGatewayCredential {
+                            server_id: held.credential.server_id,
+                            base_url: held.credential.base_url,
+                            token: held.credential.token,
+                        },
+                    },
+                    lease,
+                ))
+            }
+            .boxed()
+        }),
         attribute_sessions: Arc::new(|_, _| {
             let nothing = || ready(()).boxed();
             ready(server_inference_gateway::CredentialLease::new(nothing)).boxed()
         }),
     }
+}
+
+static NEXT_GATEWAY_LEASE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GatewayCredentialAnswer {
+    server: Server,
+    credential: GatewayCredential,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GatewayCredential {
+    server_id: String,
+    base_url: String,
+    token: String,
 }
 
 struct NodeGateway(Arc<NodeCalls>);
