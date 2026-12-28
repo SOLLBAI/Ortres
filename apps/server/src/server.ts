@@ -166,6 +166,7 @@ import * as OrtresdDispatch from "./ortresd/OrtresdDispatch.ts";
 import * as OrtresdClaudeInstances from "./ortresd/OrtresdClaudeInstances.ts";
 import * as OrtresdCodexInstances from "./ortresd/OrtresdCodexInstances.ts";
 import * as OrtresdInstallation from "./ortresd/OrtresdInstallation.ts";
+import * as OrtresdResetCredits from "./ortresd/OrtresdResetCredits.ts";
 import * as OrtresdInference from "./ortresd/OrtresdInference.ts";
 import * as OrtresdLocalEngines from "./ortresd/OrtresdLocalEngines.ts";
 import * as OrtresdInstallOwner from "./ortresd/OrtresdInstallOwner.ts";
@@ -671,6 +672,7 @@ const layerVcs = Layer.empty.pipe(
       OrtresdClaudeInstances.layer,
       OrtresdCodexInstances.layer,
       OrtresdInstallation.layer,
+      OrtresdResetCredits.layer,
       OrtresdSecrets.layer,
     ),
   ),
@@ -957,7 +959,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   OrtresdTerminals.layerRegister,
   ProviderInstallation.layer,
   // Give ortresd what its Claude and Codex adapters need of the provider instances here.
-  Layer.mergeAll(OrtresdClaudeInstances.layerRegister, OrtresdCodexInstances.layerRegister),
+  Layer.mergeAll(
+    OrtresdClaudeInstances.layerRegister,
+    OrtresdCodexInstances.layerRegister,
+    OrtresdResetCredits.layerRegister,
+  ),
   // Gives ortresd the checks, holds and refreshes around its runtime installs.
   OrtresdInstallation.layerRegister.pipe(Layer.provide(ProviderInstallation.layer)),
   ReplayMarkers.layer,
@@ -1055,6 +1061,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       layerProviderEventLoggers,
       ModelManifest.layerModelCatalog.pipe(Layer.provideMerge(ModelManifest.layer)),
       ResetCreditCoordinator.layer,
+      OrtresdResetCredits.layerClaims,
       ProviderLatestVersions.layer,
       OrtresdAcpSessions.layerMcpProviderSessions,
       OrtresdProviderAuth.layerFromEnvironment,
