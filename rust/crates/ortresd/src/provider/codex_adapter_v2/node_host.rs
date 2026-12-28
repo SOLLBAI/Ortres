@@ -13,8 +13,8 @@ use ortres_provider::provider_acp::server_adapter::acp_driver_services::provider
 use ortres_provider::provider_core::server_adapter_driver::decode_config;
 use ortres_provider::provider_core::server_driver::ProviderDriverCreateInput;
 use ortres_provider::provider_core::server_inference_gateway::{
-    self, InferenceApiProtocol, InferenceGatewayCredential, ManagedInferenceModel,
-    ManagedInferenceServer, ManagedServerCredential, ManagedServerResolution,
+    self, InferenceApiProtocol, ManagedInferenceModel, ManagedInferenceServer,
+    ManagedServerCredential, ManagedServerResolution,
 };
 use ortres_provider::provider_core::server_instance_environment::merge_provider_instance_environment;
 use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
@@ -22,6 +22,7 @@ use ortres_provider::provider_core::server_provider_auth_flow::{
     ProviderAuthScope, ProviderSetupError,
 };
 use ortres_provider::provider_core::server_snapshot::ProviderUsageLimitsReport;
+use ortres_provider::server_mcp_session::InferenceGatewayCredential;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
