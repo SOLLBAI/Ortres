@@ -13,8 +13,8 @@ use crate::forge::source_control_github::server_git_hub_pull_request_provider::{
     GitHubPullRequestProvider, RunActionInput,
 };
 use crate::forge::source_control_github::server_git_hub_request_policy::GitHubRequestContext;
-use crate::server_pull_request_provider::PullRequestProviderError;
 use crate::server_pull_request_provider::provider_diff_file_contents::PullRequestReviewCommentDraft;
+use crate::server_pull_request_provider::{ProviderCheckReference, PullRequestProviderError};
 use ortres_forge::server_git_hub_pull_request_api::PullRequestCommentKind;
 
 /// A field the payload's own check has already read once.
@@ -59,6 +59,11 @@ pub(super) async fn answer(
                 }
             }
             return Ok(summary);
+        }
+        M::RerunChecks => {
+            let checks: Vec<ProviderCheckReference> = field(method, &input, "checks")?;
+            let reruns = provider.rerun_checks(context, at, number, &checks).await?;
+            return encoded(method, reruns);
         }
         M::UpdateChangeRequest => {
             provider
