@@ -59,7 +59,7 @@ fn registered(instance: ProviderInstance) -> Option<RegisteredProviderInstance> 
     let members = instance
         .driver_members
         .downcast_ref::<BuiltInDriverMembers>();
-    let auth = members.map(|members| adapter_auth(members));
+    let auth = members.map(adapter_auth);
     let (Some(members), Some(Ok(auth))) = (members, auth) else {
         tracing::error!(
             instance_id = %instance.instance_id,
