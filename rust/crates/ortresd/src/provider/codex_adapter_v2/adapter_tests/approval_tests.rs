@@ -171,6 +171,49 @@ async fn full_access_asks_only_about_managed_network_commands() {
     }
 }
 
+/// Only an absent policy is full access; Node's `=== undefined` is false for null.
+#[tokio::test]
+async fn full_access_with_a_null_policy_still_asks_about_commands() {
+    for field in ["approvalPolicy", "sandboxPolicy"] {
+        let mut script = preamble(THREAD, TURN, PROMPT);
+        for entry in &mut script {
+            if let Entry::Expect(frame) = entry
+                && frame["method"] == "turn/start"
+            {
+                frame["params"][field] = Value::Null;
+            }
+        }
+        script.extend([
+            ask(
+                0,
+                "item/commandExecution/requestApproval",
+                about_turn(json!({
+                    "itemId": "exec-rm",
+                    "command": "/bin/bash -lc 'rm -rf ./node_modules'",
+                    "startedAtMs": 0,
+                })),
+            ),
+            reply(0, json!({ "decision": "decline" })),
+            turn_completed(THREAD, TURN, "completed"),
+        ]);
+        let harness = Setup::new("null-policy-command-approval", script)
+            .start()
+            .await;
+        let mut input = harness.turn("null-policy-attempt", PROMPT);
+        let mut policy = serde_json::to_value(&input.runtime_policy).unwrap();
+        assert_eq!(policy["runtimeMode"], "full-access");
+        policy[field] = Value::Null;
+        input.runtime_policy = serde_json::from_value(policy).unwrap();
+        harness.session.start_turn(input).await.unwrap();
+        let request = harness.request(0).await;
+        assert_eq!(request["kind"], "command");
+        harness
+            .decide(&request, ProviderApprovalDecision::Decline)
+            .await;
+        harness.await_terminals(1).await;
+    }
+}
+
 // CodexAdapterV2.test.ts:3878
 #[tokio::test]
 async fn returns_a_questions_answer_under_its_native_question_id() {
