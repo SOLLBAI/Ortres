@@ -238,7 +238,8 @@ async fn reports_the_checkout_of_a_hook_that_writes_over_a_megabyte() {
 /// The worktree at `path` is whole and free for its owner, who can remove it.
 async fn assert_left_to_its_owner(world: &World, git: &LaunchedGit, shop: &str, path: &str) {
     let listed = world.run(shop, &["worktree", "list", "--porcelain"]);
-    assert!(listed.contains(path), "{listed}");
+    // Git lists it with `/` on Windows too.
+    assert!(listed.contains(&path.replace('\\', "/")), "{listed}");
     assert!(!listed.contains("locked"), "{listed}");
     let branch = world.run(path, &["branch", "--show-current"]);
     assert_eq!(branch.trim(), "topic");
