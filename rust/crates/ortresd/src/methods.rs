@@ -2561,13 +2561,17 @@ fn with_devices(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState)
     })
 }
 
-fn with_secret_check(router: Router, scopes: &Arc<Vec<String>>) -> Router {
+fn with_secret_check(
+    router: Router,
+    scopes: &Arc<Vec<String>>,
+    host: impl Fn() -> Option<Arc<secret_host::SecretHost>> + Send + Sync + 'static,
+) -> Router {
     let scopes = scopes.clone();
     router.unary(secret_host::CHECK, move |payload, _| {
-        let scopes = scopes.clone();
+        let (scopes, host) = (scopes.clone(), host());
         async move {
             require_scope(&scopes, secret_host::CHECK_SCOPE)?;
-            secret_host::check_here(&payload).await
+            secret_host::check_for_client(host, &payload).await
         }
         .boxed()
     })
@@ -3112,7 +3116,7 @@ fn with_environment_tools(
             .boxed()
         });
     }
-    router = with_secret_check(router, scopes);
+    router = with_secret_check(router, scopes, || secret_host::SECRETS.get().cloned());
     router = with_reset_credits(router, scopes);
     let marketplace = state.marketplace_manager.clone();
     for tag in crate::marketplace::manager::rpc::UNARY {
@@ -3572,18 +3576,17 @@ mod tests {
             panic!("Node was asked for {tag}")
         });
         let (host, reads) = secret_host::test_support::counting(&node);
-        // The only host of this test program: `check_here` reads it, once the scope lets it.
-        assert!(secret_host::SECRETS.set(host).is_ok());
+        let host = move || Some(Arc::clone(&host));
         let payload = json!({ "source": { "provider": "vault", "reference": "op://a/b/c" } });
         let scopes = Arc::new(vec!["orchestration:operate".to_owned()]);
-        let router = with_secret_check(Router::new(), &scopes);
+        let router = with_secret_check(Router::new(), &scopes, host.clone());
         let lacking = lacks(router, secret_host::CHECK, payload.clone()).await;
         assert_eq!(lacking, secret_host::CHECK_SCOPE);
         assert_eq!(reads(), 0);
 
         // With the scope the same request does run it, so the count above means something.
         let scopes = Arc::new(vec![secret_host::CHECK_SCOPE.to_owned()]);
-        let router = Arc::new(with_secret_check(Router::new(), &scopes));
+        let router = Arc::new(with_secret_check(Router::new(), &scopes, host));
         let mut session = Session::new(router, Vec::new());
         session.handle_value(&json!({
             "_tag": "Request", "id": "1", "tag": secret_host::CHECK, "headers": [],

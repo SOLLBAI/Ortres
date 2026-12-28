@@ -153,8 +153,10 @@ pub fn is_valid_check(payload: &Value) -> bool {
 }
 
 /// Answers a client, whose scope the caller has checked.
-pub async fn check_here(payload: &Value) -> Result<Value, Failure> {
-    let host = SECRETS.get().cloned();
+pub async fn check_for_client(
+    host: Option<Arc<SecretHost>>,
+    payload: &Value,
+) -> Result<Value, Failure> {
     let host = host.ok_or_else(|| hand_back_because(HandBack::Unsupported))?;
     host.check(payload).await
 }

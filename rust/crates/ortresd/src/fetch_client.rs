@@ -357,7 +357,8 @@ mod tests {
                 let acceptor = acceptor.clone();
                 tokio::spawn(async move {
                     let mut socket = acceptor.accept(socket).await.ok()?;
-                    socket.read(&mut [0; 4096]).await.ok()?;
+                    let asked = socket.read(&mut [0; 4096]).await.ok()?;
+                    (asked > 0).then_some(())?;
                     let answer =
                         b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
                     socket.write_all(answer).await.ok()?;
