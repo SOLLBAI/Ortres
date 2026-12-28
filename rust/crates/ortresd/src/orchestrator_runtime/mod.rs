@@ -12,6 +12,7 @@ pub mod node_limit;
 pub mod node_settings;
 pub mod node_threads;
 pub mod node_work;
+pub mod project_methods;
 pub mod provider_adapters;
 pub mod run;
 pub mod runtime_sources;
