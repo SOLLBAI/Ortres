@@ -27,9 +27,9 @@ use crate::claude_result::{ClaudeTerminalStatus, terminal_status_from_result};
 use crate::claude_subagent_text::claude_tool_result_settles_subagent;
 use crate::claude_tool_input::{ClaudeNativeToolInput, classify_claude_native_tool};
 use crate::claude_tool_result::{
-    ClaudeNativeToolOutput, claude_tool_non_execution_kind, claude_tool_result_entries_from_message,
-    claude_tool_use_blocks_from_assistant_message, is_claude_tool_result_error,
-    tool_name_from_claude_tool_result,
+    ClaudeNativeToolOutput, claude_tool_non_execution_kind,
+    claude_tool_result_entries_from_message, claude_tool_use_blocks_from_assistant_message,
+    is_claude_tool_result_error, tool_name_from_claude_tool_result,
 };
 use crate::claude_workflow::{
     CLAUDE_WORKFLOW_TASK_TYPE, SubagentWorkflow, WorkflowAgent, WorkflowAgentState,
@@ -136,7 +136,9 @@ fn is_transcript_conversation_line(entry: &Value) -> bool {
     str_field(entry, "uuid").is_some()
         && match str_field(entry, "type") {
             Some("assistant") => content.is_some_and(Value::is_array),
-            Some("user") => content.is_some_and(|content| content.is_array() || content.is_string()),
+            Some("user") => {
+                content.is_some_and(|content| content.is_array() || content.is_string())
+            }
             _ => false,
         }
 }
@@ -300,7 +302,10 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             previous.as_ref(),
         );
         let settled = is_settled(status);
-        let prompt = member.prompt.clone().unwrap_or_else(|| member.label.clone());
+        let prompt = member
+            .prompt
+            .clone()
+            .unwrap_or_else(|| member.label.clone());
         let model = member.model.clone().unwrap_or_else(|| {
             parent_thread
                 .pointer("/modelSelection/model")
@@ -637,7 +642,11 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let presentations = self.tool_presentations(line);
         for tool_use in claude_tool_use_blocks_from_assistant_message(line) {
             let id = str_field(&tool_use, "id").unwrap_or_default();
-            if target.tool_calls.iter().any(|call| call.native_item_id == id) {
+            if target
+                .tool_calls
+                .iter()
+                .any(|call| call.native_item_id == id)
+            {
                 continue;
             }
             let name = str_field(&tool_use, "name").unwrap_or_default();
@@ -755,12 +764,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         else {
             return;
         };
-        let Some(workflow) = merge_claude_workflow_progress(
-            coordinator.workflow.as_ref(),
-            None,
-            None,
-            message,
-        ) else {
+        let Some(workflow) =
+            merge_claude_workflow_progress(coordinator.workflow.as_ref(), None, None, message)
+        else {
             return;
         };
         let workflow = super::subagents::with_workflow_member_thread_ids(

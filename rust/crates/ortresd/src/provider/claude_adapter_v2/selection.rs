@@ -2,6 +2,13 @@
 
 use std::sync::{Arc, Mutex};
 
+use ortres_orchestration::workflow_agent_answers::{
+    WorkflowAgentMetadata, merge_workflow_agent_metadata,
+};
+use ortres_orchestration::workflow_agent_transcript::{
+    WorkflowAgentTranscriptCursor, WorkflowAgentTranscriptReadInput, read_workflow_agent_transcript,
+};
+use ortres_orchestration::workflow_file_read::WorkflowFileIdentity;
 use ortres_provider::claude_catalog_effort::{
     get_claude_catalog_model_capabilities, resolve_claude_catalog_context_window_tokens,
 };
@@ -10,7 +17,9 @@ use ortres_provider::claude_model_catalog::{
 };
 use ortres_provider::claude_plan_steps::ClaudeTaskList;
 use ortres_provider::claude_query_options::CompiledClaudeSelection;
-use ortres_provider::claude_session_runtime::ClaudeSessionHost;
+use ortres_provider::claude_session_runtime::{
+    ClaudeSessionHost, ClaudeTranscriptCursor, ClaudeTranscriptMetadata, ClaudeTranscriptRead,
+};
 use ortres_provider::provider_core::server_random_uuid::random_uuid_v4;
 use ortres_provider::provider_options::ModelSelection;
 use ortres_shared::js_text::js_trim;
@@ -18,7 +27,9 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::lock;
-use super::settings::{read_claude_task_list, subagent_transcript_effort};
+use super::settings::{
+    claude_config_directory, read_claude_task_list, subagent_transcript_metadata,
+};
 use crate::claude_model_options::{CompiledClaudeModelSelection, compile_claude_model_selection};
 use crate::provider::claude_usage_limits::ClaudeScopedLimitNames;
 
@@ -107,9 +118,25 @@ pub(super) struct ClaudeHost {
     /// `CLAUDE_CODE_TASK_LIST_ID`.
     pub task_list_id: Option<String>,
     pub home_directory: String,
+    pub session_cwd: String,
 }
 
 impl ClaudeHost {
+    fn subagent_metadata(
+        &self,
+        cwd: Option<&str>,
+        native_thread_id: &str,
+        task_id: &str,
+    ) -> Option<WorkflowAgentMetadata> {
+        subagent_transcript_metadata(
+            self.claude_config_dir.as_deref(),
+            &self.home_directory,
+            cwd?,
+            native_thread_id,
+            task_id,
+        )
+    }
+
     fn catalog(&self) -> Arc<ClaudeModelCatalog> {
         Arc::clone(&lock(&self.catalog))
     }
@@ -173,15 +200,76 @@ impl ClaudeSessionHost for ClaudeHost {
         task_id: &str,
         _completed: bool,
     ) -> Option<String> {
-        // TODO(#967): a completed subagent whose first reply is not flushed yet is read again
-        // after `WORKFLOW_MEMBER_TRANSCRIPT_FLUSH_MS`.
-        subagent_transcript_effort(
-            self.claude_config_dir.as_deref(),
+        self.subagent_metadata(cwd, native_thread_id, task_id)?
+            .effort
+    }
+
+    fn subagent_transcript_awaits_reply(
+        &mut self,
+        cwd: Option<&str>,
+        native_thread_id: &str,
+        task_id: &str,
+    ) -> bool {
+        self.subagent_metadata(cwd, native_thread_id, task_id)
+            .is_some_and(|metadata| metadata.message_id.is_none())
+    }
+
+    fn read_workflow_transcript(
+        &mut self,
+        transcript_dir: &str,
+        agent_id: &str,
+        cursor: &ClaudeTranscriptCursor,
+        metadata: &ClaudeTranscriptMetadata,
+    ) -> Option<ClaudeTranscriptRead> {
+        let read = read_workflow_agent_transcript(
+            WorkflowAgentTranscriptReadInput {
+                transcript_dir: transcript_dir.to_owned(),
+                agent_id: agent_id.to_owned(),
+                cursor: WorkflowAgentTranscriptCursor {
+                    offset: cursor.offset,
+                    identity: cursor
+                        .file
+                        .map(|(dev, ino)| WorkflowFileIdentity { dev, ino }),
+                },
+                config_dir: self.claude_config_dir.as_deref().map(|configured| {
+                    claude_config_directory(
+                        Some(configured),
+                        &self.home_directory,
+                        &self.session_cwd,
+                    )
+                    .to_string_lossy()
+                    .into_owned()
+                }),
+            },
             &self.home_directory,
-            cwd?,
-            native_thread_id,
-            task_id,
-        )
+        );
+        // The runtime is locked while it handles a frame, so the read may not yield. Its file
+        // calls run on tokio's blocking threads, which end without this one.
+        let read = futures::executor::block_on(tokio::task::unconstrained(read)).ok()?;
+        let merged = merge_workflow_agent_metadata(
+            &read.lines,
+            WorkflowAgentMetadata {
+                effort: metadata.effort.clone(),
+                speed: metadata.speed.clone(),
+                message_id: metadata.message_id.clone(),
+            },
+        );
+        Some(ClaudeTranscriptRead {
+            lines: read.lines,
+            cursor: ClaudeTranscriptCursor {
+                offset: read.cursor.offset,
+                file: read
+                    .cursor
+                    .identity
+                    .map(|identity| (identity.dev, identity.ino)),
+            },
+            truncated: read.truncated,
+            metadata: ClaudeTranscriptMetadata {
+                effort: merged.effort,
+                speed: merged.speed,
+                message_id: merged.message_id,
+            },
+        })
     }
 
     fn read_task_list(

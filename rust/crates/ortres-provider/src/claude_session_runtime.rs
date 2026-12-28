@@ -56,9 +56,13 @@
 //!   them.
 //! - the usage-limit notice of a blocked `rate_limit_event`.
 //!
-//! Not ported yet (each is a `TODO(#967)` where it would run): wake reports, retiring an offered
-//! wake and the wake-start deadline, background-task rosters and monitors, workflow members, and the
-//! rewritten-version failure hint.
+//! - background work (`claude_session_runtime_background.rs`): the roster of opaque tasks, Monitors,
+//!   scheduled wakeups, and the reports a wake owes the agent.
+//! - workflow members (`claude_session_runtime_workflow.rs`): child threads projected from progress
+//!   snapshots and the members' transcripts.
+//!
+//! Not ported yet (each is a `TODO(#967)` where it would run): the rewritten-version failure hint
+//! and `onUsageLimits`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -173,6 +177,27 @@ pub trait ClaudeSessionHost {
         cwd: Option<&str>,
         native_thread_id: &str,
     ) -> Option<ClaudeTaskList>;
+    /// Whether the transcript of a completed subagent exists but holds no reply yet: Claude may
+    /// still be flushing it (`readSubagentTranscriptEffort`'s retry).
+    fn subagent_transcript_awaits_reply(
+        &mut self,
+        _cwd: Option<&str>,
+        _native_thread_id: &str,
+        _task_id: &str,
+    ) -> bool {
+        false
+    }
+    /// `readWorkflowAgentTranscript`: the complete lines a workflow member's transcript gained
+    /// since `cursor`, if it can be read.
+    fn read_workflow_transcript(
+        &mut self,
+        _transcript_dir: &str,
+        _agent_id: &str,
+        _cursor: &ClaudeTranscriptCursor,
+        _metadata: &ClaudeTranscriptMetadata,
+    ) -> Option<ClaudeTranscriptRead> {
+        None
+    }
 }
 
 /// The parts of the turn's `ClaudeRuntimeQueryPolicy` the session reads
@@ -283,6 +308,8 @@ struct LiveQuery {
     permission_mode: Option<String>,
     /// `promptEchoMode`: how this CLI echoes prompt uuids, learned from its first echo.
     prompt_echo_mode: ClaudePromptEchoMode,
+    /// `subagentsFromEarlierProcesses`, by generation: running subagents another process ran.
+    earlier_subagents: HashSet<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -543,6 +570,10 @@ pub struct ClaudeSessionRuntime<H: ClaudeSessionHost> {
     delivered_app_context: HashMap<String, session::ClaudeAppContext>,
     /// The auto-compact window of the next turn.
     auto_compact_window: String,
+    background: background::SessionBackground,
+    /// The arrival time of the frame handled now, when the caller waited before it.
+    frame_time: Option<i64>,
+    output_tails: Vec<ClaudeTaskOutputTail>,
 }
 
 impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
@@ -589,6 +620,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             wakes: wake::SessionWakes::default(),
             delivered_app_context: HashMap::new(),
             auto_compact_window: String::new(),
+            background: background::SessionBackground::default(),
+            frame_time: None,
+            output_tails: Vec::new(),
         }
     }
 
@@ -613,8 +647,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     }
 
     /// A query was opened for `native_thread_id` (`openQuery`) with the query options'
-    /// `permission_mode`. It replaces any earlier one.
+    /// `permission_mode`. It replaces any earlier one, which the caller settled.
     pub fn open_query(&mut self, native_thread_id: &str, permission_mode: Option<&str>) {
+        self.reset_background_state(native_thread_id, Some("active"), false);
         self.next_query_id += 1;
         let id = self.next_query_id;
         self.query_echo_modes
@@ -628,6 +663,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             model_ledger: Some(ClaudeModelLedger::new()),
             permission_mode: permission_mode.map(str::to_owned),
             prompt_echo_mode: ClaudePromptEchoMode::Unknown,
+            earlier_subagents: self
+                .subagents
+                .iter()
+                .filter(|(_, subagent)| subagent.status() == "running")
+                .map(|(_, subagent)| subagent.generation)
+                .collect(),
         });
     }
 
@@ -643,7 +684,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     // -----------------------------------------------------------------------------------------
 
     fn now(&mut self) -> i64 {
-        self.host.now_ms()
+        self.frame_time.unwrap_or_else(|| self.host.now_ms())
     }
 
     /// `withAdapterNativeMetadata`.
@@ -942,6 +983,16 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             self.persist_attachment_budget(&native_thread_id);
             return Ok(());
         }
+        if self
+            .active
+            .as_ref()
+            .is_none_or(|context| context.native_thread_id != native_thread_id)
+        {
+            // The buffer settled the resumed turn; its prompt is not offered.
+            self.persist_attachment_budget(&native_thread_id);
+            return Ok(());
+        }
+        self.background.start_user_turn(&native_thread_id);
         // offer: the reservation is committed, then the reservation's scope persists the budget.
         if let Some(budget) = self.budgets.get_mut(&native_thread_id) {
             budget.bytes = budget.bytes.saturating_add(start.prompt.bytes);
@@ -957,7 +1008,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
 
     /// `interruptTurn` for the active turn. On `Ok`, the caller sends the SDK interrupt control
     /// request, closes the query, and reports its end with [`Self::query_exited`], which settles
-    /// the turn as `interrupted`.
+    /// the turn as `interrupted`. A restart request without an active turn has none to interrupt:
+    /// the caller closes the thread's query and calls [`Self::reset_idle_thread`].
     pub fn interrupt_turn(&mut self, input: &Value) -> Result<(), ClaudeSessionRuntimeError> {
         let provider_thread_id = input
             .get("providerThread")
@@ -965,12 +1017,6 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             .and_then(Value::as_str)
             .unwrap_or_default();
         let provider_turn_id = required_str(input, "providerTurnId")?;
-        if input.get("requestRuntimeRestart") == Some(&Value::Bool(true)) && self.active.is_none() {
-            // TODO(#967): a restart request without a turn resets the wake and roster state.
-            return Err(ClaudeSessionRuntimeError::Unsupported(
-                "runtime restarts without an active turn",
-            ));
-        }
         if self.query.is_none() {
             return Err(protocol(format!(
                 "Claude provider thread {provider_thread_id} has no live query."
@@ -983,6 +1029,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         }
         self.interrupted_turns.insert(provider_turn_id);
         Ok(())
+    }
+
+    /// Forgets the wakes and background work of a native thread no process runs any more.
+    pub fn reset_idle_thread(&mut self, native_thread_id: &str) {
+        self.clear_wake_state(native_thread_id);
+        self.reset_background_state(native_thread_id, Some("idle"), false);
     }
 
     /// The query's message stream ended (`finalizeActiveTurnAfterQueryExit`).
@@ -1002,6 +1054,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             return;
         };
         let interrupted = query.stopping || self.interrupted_turns.contains(&last_turn);
+        let closing = self.closing_subagents(&query.native_thread_id, |subagent| {
+            !query.earlier_subagents.contains(&subagent.generation)
+        });
         if self.active_provider_turn_id() == Some(last_turn.as_str()) {
             let failure = if interrupted {
                 None
@@ -1030,8 +1085,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 failure,
                 None,
             );
+        } else {
+            self.reset_background_state(&query.native_thread_id, None, !interrupted);
         }
-        // TODO(#967): otherwise reset the native thread's background-task state.
         // The closed query's subagents end with it.
         if let Some(mut context) = self
             .last_finalized
@@ -1039,8 +1095,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             .filter(|context| context.provider_turn_id == last_turn)
             .cloned()
         {
-            let task_ids = self.subagents.task_ids();
-            self.end_subagents_of_closed_query(&mut context, &task_ids, interrupted);
+            self.end_subagents_of_closed_query(&mut context, &closing, interrupted);
             self.restore_settled_turn(context.clone());
             self.last_finalized = Some(Box::new(context));
         }
@@ -1156,7 +1211,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             self.handle_prompt_suggestion(&native_thread_id, message);
             return;
         }
-        // TODO(#967): Monitor calls and scheduled wakeups.
+        self.track_background_frame(&native_thread_id, message);
         // Update before routing because the idle wake gate reads this.
         self.note_nested_subagent_task(message);
         if message_type == "rate_limit_event" {
@@ -1209,7 +1264,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         }
         self.track_goal(native_thread_id, context, message);
 
-        if message_type == "stream_event" && parent_tool_use_id_from_sdk_message(message).is_none()
+        if message_type == "stream_event"
+            && str_field(message, "parent_tool_use_id").is_none_or(str::is_empty)
         {
             self.handle_stream_event(context, message);
             return false;
@@ -1305,7 +1361,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         {
             return false;
         }
-        // TODO(#967): an accepted task-notification result clears the wake reports.
+        if is_claude_task_notification_origin_result(message) && !context.continuation {
+            self.background.take_wake_reports(native_thread_id);
+        }
         let result_text = if message_type == "result"
             && ((subtype == Some("success") && message.get("is_error") == Some(&Value::Bool(true)))
                 || terminal_status_from_result(message, None) == ClaudeTerminalStatus::Failed)
@@ -1651,7 +1709,6 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 self.emit_context_usage(context, ContextUsage::Message(snapshot_usage));
             }
         }
-        // TODO(#967): subagent model updates.
     }
 
     /// The notice of a Full access turn that runs with approval checks because bypass
@@ -1733,16 +1790,10 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 let steps = claude_todo_steps(&plans::native_tool_input_json(&input));
                 self.emit_plan_projection(context, &id, plans::PlanProjection::TodoList(steps));
             }
-            let presentation = presentations.get(&id).cloned().unwrap_or_else(|| {
-                let tool_name = json!(strip_claude_ai_mcp_prefix(&name));
-                mcp_tool_presentation(
-                    McpToolPresentationInput {
-                        tool_name: Some(&tool_name),
-                        ..McpToolPresentationInput::default()
-                    },
-                    &|url| self.host.href(url),
-                )
-            });
+            let presentation = presentations
+                .get(&id)
+                .cloned()
+                .unwrap_or_else(|| self.named_tool_presentation(&name));
             self.ensure_tool_call_started(
                 context,
                 &id,
@@ -1759,6 +1810,18 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 );
             }
         }
+    }
+
+    /// The presentation of a tool the CLI sent only the name of.
+    fn named_tool_presentation(&self, name: &str) -> McpToolPresentation {
+        let tool_name = json!(strip_claude_ai_mcp_prefix(name));
+        mcp_tool_presentation(
+            McpToolPresentationInput {
+                tool_name: Some(&tool_name),
+                ..McpToolPresentationInput::default()
+            },
+            &|url| self.host.href(url),
+        )
     }
 
     /// `claudeToolPresentationsFromAssistantMessage`.
@@ -1850,7 +1913,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             self.replace_tool_call(context, existing.clone());
             let updated_at = self.now();
             let (node, item) = build_tool_call_artifacts(
-                context,
+                Some(context),
                 &existing,
                 &ClaudeNativeToolOutput::None,
                 "running",
@@ -1886,7 +1949,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         };
         context.tool_calls.push(call.clone());
         let (node, item) = build_tool_call_artifacts(
-            context,
+            Some(context),
             &call,
             &ClaudeNativeToolOutput::None,
             "running",
@@ -1937,19 +2000,13 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             let non_execution = claude_tool_non_execution_kind(message, &tool_use_id);
             let stopped = non_execution.as_deref() == Some("user-rejected")
                 && self.interrupted_turns.contains(&context.provider_turn_id);
-            let status = match non_execution.as_deref() {
-                Some(kind @ ("cancelled" | "interrupted")) => kind,
-                _ if is_claude_tool_result_error(&entry.tool_result) => {
-                    if stopped {
-                        "interrupted"
-                    } else {
-                        "failed"
-                    }
-                }
-                _ => "completed",
-            };
+            let status = tool_result_status(
+                non_execution.as_deref(),
+                is_claude_tool_result_error(&entry.tool_result),
+                stopped,
+            );
             let (node, item) = build_tool_call_artifacts(
-                context,
+                Some(context),
                 &call,
                 &shown,
                 status,
@@ -2282,7 +2339,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             self.active = Some(context);
             return;
         }
-        // TODO(#967): subagent models from the CLI's transcripts (`transcriptModel`).
+        self.apply_transcript_models(&mut context);
         if !context.continuation {
             let native_thread_id = context.native_thread_id.clone();
             self.mark_absorbed_wake(&native_thread_id);
@@ -2332,9 +2389,10 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 reset_at: None,
             }))
         } else {
+            // A gateway's relative reset counts from when the result arrived.
             provider_failure_from_result(
                 message,
-                completed_at,
+                self.wakes.replayed_result_arrival.unwrap_or(completed_at),
                 failure_hint.as_deref(),
                 usage_limited,
             )
@@ -2463,7 +2521,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         ending.extend(ending_subagent_calls);
         for call in &ending {
             let (node, item) = build_tool_call_artifacts(
-                &context,
+                Some(&context),
                 call,
                 &ClaudeNativeToolOutput::None,
                 ending_status,
@@ -2529,7 +2587,24 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
 
         // The roster and provider thread.
         let native_thread_id = native_thread_id_of(&context.provider_thread);
-        // TODO(#967): clear the background-task roster and scheduled wakeups of a stopped turn.
+        // Background tasks outlive a failed turn while the process that ran it stays open.
+        let process_keeps_tasks = status == RuntimeTurnState::Failed
+            && self.query.as_ref().is_some_and(|query| {
+                !query.stopping && query.last_turn.as_ref() == Some(&context.provider_turn_id)
+            });
+        if let Some(id) = &native_thread_id
+            && status != RuntimeTurnState::Completed
+            && !process_keeps_tasks
+        {
+            // Stop cancels Claude's wakeup and an exited process loses it; a failed turn on a live
+            // process leaves it pending.
+            let cancels_wakeup = status != RuntimeTurnState::Failed || self.query.is_none();
+            self.clear_background_of_ended_turn(id, cancels_wakeup);
+        }
+        let (pending_background_tasks, owes_wake) = native_thread_id
+            .as_deref()
+            .map(|id| self.published_background_tasks(id))
+            .unwrap_or_default();
         let clear_conversation_head = (status == RuntimeTurnState::Completed
             || context.native_message_cursor.is_some())
             && context
@@ -2546,8 +2621,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             && goal_checked
             && status == RuntimeTurnState::Completed
             && terminal_reason.is_none_or(|reason| reason == "completed")
+            && !self.background_work_defers_goal(id)
         {
-            // TODO(#967): a live process running background work keeps the goal active.
             let completed = ProviderGoal {
                 objective: goal.objective.clone(),
                 status: "complete".to_owned(),
@@ -2577,7 +2652,10 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 object.insert("firstRunOrdinal".to_owned(), json!(context.run_ordinal));
             }
             object.insert("lastRunOrdinal".to_owned(), json!(context.run_ordinal));
-            object.insert("pendingBackgroundTasks".to_owned(), json!([]));
+            object.insert(
+                "pendingBackgroundTasks".to_owned(),
+                Value::Array(pending_background_tasks),
+            );
             object.insert(
                 "status".to_owned(),
                 json!(if status == RuntimeTurnState::Completed {
@@ -2589,7 +2667,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             object.insert("updatedAt".to_owned(), json!(iso(completed_at)));
         }
         self.remember_provider_thread(&provider_thread);
-        self.emit_provider_thread(provider_thread, Some(false));
+        self.emit_provider_thread(provider_thread, Some(owes_wake));
 
         let terminal = match failure_item_ordinal {
             Some(failure_item_ordinal) => TurnTerminal::Failed(TurnTerminalFailed {
@@ -3098,9 +3176,20 @@ fn utf16_prefix(text: &str, max_units: usize) -> &str {
     &text[..end]
 }
 
-/// `buildToolCallArtifacts` for root calls.
+/// The status a tool result settles its call with. `stopped`: the call was denied by a Stop.
+fn tool_result_status(non_execution: Option<&str>, is_error: bool, stopped: bool) -> &'static str {
+    match non_execution {
+        Some("cancelled") => "cancelled",
+        Some("interrupted") => "interrupted",
+        _ if !is_error => "completed",
+        _ if stopped => "interrupted",
+        _ => "failed",
+    }
+}
+
+/// `buildToolCallArtifacts`. Without a `context` the call belongs to no turn.
 fn build_tool_call_artifacts(
-    context: &TurnContext,
+    context: Option<&TurnContext>,
     call: &ToolCall,
     output: &ClaudeNativeToolOutput,
     status: &str,
@@ -3127,12 +3216,12 @@ fn build_tool_call_artifacts(
         &call.native_item_id,
     ]);
     // A subagent's calls belong to no run, so to no provider turn either.
-    let (provider_thread_id, provider_turn_id) = match &call.run_id {
-        Some(_) => (
+    let (provider_thread_id, provider_turn_id) = match (&call.run_id, context) {
+        (Some(_), Some(context)) => (
             json!(context.provider_thread_id),
             json!(context.provider_turn_id),
         ),
-        None => (Value::Null, Value::Null),
+        _ => (Value::Null, Value::Null),
     };
     let node = json!({
         "id": node_id,
@@ -3273,6 +3362,8 @@ fn build_tool_call_artifacts(
     (node, Value::Object(item))
 }
 
+#[path = "claude_session_runtime_background.rs"]
+mod background;
 #[path = "claude_session_runtime_callbacks.rs"]
 mod callbacks;
 #[path = "claude_session_runtime_compaction.rs"]
@@ -3299,13 +3390,19 @@ mod subagents;
 mod wake;
 #[path = "claude_session_runtime_watch.rs"]
 mod watch;
+#[path = "claude_session_runtime_workflow.rs"]
+mod workflow;
 pub use compaction::is_compaction_command_message;
 pub use mcp::ClaudeMcpToolResult;
 pub use requests::{ClaudeRequestAnswer, ClaudeToolPermissionOutcome};
 pub use session::ClaudeAppContext;
 pub use steers::ClaudeSteerStart;
+pub use subagents::{
+    ClaudeSubagentLookups, ClaudeSubagentOutcome, ClaudeSubagentStop, ClaudeTaskOutputTail,
+};
 pub use wake::ClaudeContinuationRequest;
 pub use watch::{CLAUDE_STOP_CONFIRM_TIMEOUT_MS, ClaudeStallKind, ClaudeStalledTurn};
+pub use workflow::{ClaudeTranscriptCursor, ClaudeTranscriptMetadata, ClaudeTranscriptRead};
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]

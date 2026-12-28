@@ -2,6 +2,7 @@
 //! runner and a CLI held in memory. Tests run on a paused clock, which only moves once every task
 //! waits, so [`Harness::settle`] is the point where all input was handled.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,7 +15,7 @@ use ortres_provider::claude_query_runner::{
 };
 use ortres_provider::claude_query_runner_layer::{
     ClaudeAgentSdkQueryOpenInput, ClaudeAgentSdkQueryRunner, ClaudeAgentSdkSessionForkInput,
-    ClaudeHistoryWorkerHost, ClaudeSessionForkResult,
+    ClaudeAgentSdkSubagentLookupInput, ClaudeHistoryWorkerHost, ClaudeSessionForkResult,
 };
 use ortres_provider::claude_query_runner_session::{
     ClaudeAgentSdkQueryRunnerError, ClaudeAgentSdkQuerySession,
@@ -80,6 +81,11 @@ pub struct Seen {
     pub fresh_session: Option<&'static str>,
     pub forks: Vec<ClaudeAgentSdkSessionForkInput>,
     pub fork_without_head: bool,
+    /// The launch call the CLI's storage has for each subagent.
+    pub launches: HashMap<String, String>,
+    /// The model each subagent's transcript names.
+    pub models: HashMap<String, String>,
+    pub lookups: Vec<ClaudeAgentSdkSubagentLookupInput>,
     pub stderr: String,
     /// The signal that ends the process, in place of exit code 1.
     pub exit_signal: Option<&'static str>,
@@ -209,6 +215,24 @@ impl ClaudeQueryRunner for RecordingRunner {
             head_message_id: head,
         }))
         .boxed()
+    }
+
+    fn subagent_launch_tool_use_id(
+        self: Arc<Self>,
+        input: ClaudeAgentSdkSubagentLookupInput,
+    ) -> BoxFuture<'static, RunnerResult<Option<String>>> {
+        let mut seen = lock(&self.seen);
+        let launch = seen.launches.get(&input.agent_id).cloned();
+        seen.lookups.push(input);
+        std::future::ready(Ok(launch)).boxed()
+    }
+
+    fn subagent_model(
+        self: Arc<Self>,
+        input: ClaudeAgentSdkSubagentLookupInput,
+    ) -> BoxFuture<'static, RunnerResult<Option<String>>> {
+        let model = lock(&self.seen).models.get(&input.agent_id).cloned();
+        std::future::ready(Ok(model)).boxed()
     }
 }
 

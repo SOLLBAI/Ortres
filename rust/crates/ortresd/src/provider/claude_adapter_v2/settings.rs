@@ -483,7 +483,7 @@ fn claude_projects_directory(
     claude_config_directory(config_directory, home_directory, cwd).join("projects")
 }
 
-fn claude_config_directory(
+pub(super) fn claude_config_directory(
     config_directory: Option<&str>,
     home_directory: &str,
     cwd: &str,
@@ -532,14 +532,14 @@ pub(super) fn read_claude_task_list(
 }
 
 /// `readSubagentTranscriptEffort`: Claude Code records the effort a subagent ran at only in its
-/// transcript.
-pub(super) fn subagent_transcript_effort(
+/// transcript. `None` when there is none to read.
+pub(super) fn subagent_transcript_metadata(
     config_directory: Option<&str>,
     home_directory: &str,
     cwd: &str,
     native_thread_id: &str,
     task_id: &str,
-) -> Option<String> {
+) -> Option<WorkflowAgentMetadata> {
     let is_plain = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
     if !task_id.bytes().all(is_plain) {
         return None;
@@ -564,7 +564,10 @@ pub(super) fn subagent_transcript_effort(
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect();
-    merge_workflow_agent_metadata(&lines, WorkflowAgentMetadata::default()).effort
+    Some(merge_workflow_agent_metadata(
+        &lines,
+        WorkflowAgentMetadata::default(),
+    ))
 }
 
 #[cfg(test)]

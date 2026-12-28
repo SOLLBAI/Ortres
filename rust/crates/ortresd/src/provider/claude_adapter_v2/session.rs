@@ -32,20 +32,22 @@ use ortres_provider::provider_adapter_input::{
 use ortres_provider::provider_core::server_id_allocator::derive;
 use ortres_provider::provider_core::server_provider_adapter::{
     ProviderAdapterV2ApplyModelSelectionInput, ProviderAdapterV2ApplyThreadTitleInput,
+    ProviderAdapterV2AwaitBackgroundTasksInput, ProviderAdapterV2AwaitBackgroundTasksResult,
     ProviderAdapterV2EventStream, ProviderAdapterV2ForkThreadInput,
     ProviderAdapterV2HasPendingBackgroundWorkForThreadOptions, ProviderAdapterV2McpApps,
     ProviderAdapterV2McpSignIn, ProviderAdapterV2ReadThreadSnapshotInput,
     ProviderAdapterV2ResumeThreadInput, ProviderAdapterV2RollbackTarget,
     ProviderAdapterV2RollbackThreadInput, ProviderAdapterV2SessionRuntime,
-    ProviderAdapterV2ThreadSnapshot,
+    ProviderAdapterV2StopSubagentInput, ProviderAdapterV2StopTaskInput,
+    ProviderAdapterV2SubagentOutcome, ProviderAdapterV2ThreadSnapshot,
 };
-use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequest;
 use ortres_provider::provider_core::server_random_uuid::random_uuid_v4;
 use ortres_provider::provider_options::ModelSelection;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinSet;
 
+use super::background::{BackgroundWork, continuation_request};
 use super::history::{
     NewProviderThread, TranscriptState, fork_up_to_message_id, make_provider_thread, native_id,
     native_thread_id, rollback_resume_session_at, transcript_state,
@@ -181,11 +183,13 @@ pub(super) struct SessionInner {
     /// Sessions Claude Code reported gone on resume; `resume_thread` fails them into a fresh one.
     pub(super) missing: Mutex<HashSet<String>>,
     pub(super) bypass: Mutex<Option<(Option<String>, ClaudeBypassAvailability)>>,
-    events: mpsc::UnboundedSender<ProviderAdapterV2Event>,
+    pub(super) events: mpsc::UnboundedSender<ProviderAdapterV2Event>,
     received: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<ProviderAdapterV2Event>>>,
     /// When the timer task looks at the runtime next, in milliseconds since 1970.
     scheduled: AtomicI64,
     rescheduled: Arc<Notify>,
+    pub(super) background: BackgroundWork,
+    this: Weak<SessionInner>,
     /// Dropped with the session, which ends its tasks.
     tasks: Mutex<JoinSet<()>>,
 }
@@ -203,7 +207,7 @@ fn next_deadline(runtime: &Runtime) -> i64 {
 }
 
 impl SessionInner {
-    fn now(&self) -> i64 {
+    pub(super) fn now(&self) -> i64 {
         (self.state.input.clock)()
     }
 
@@ -223,13 +227,9 @@ impl SessionInner {
             self.state
                 .input
                 .continuation_requests
-                .offer(ProviderContinuationRequest::new(
-                    request.thread_id,
-                    request.provider_thread_id,
-                    DRIVER,
-                    request.detail,
-                ));
+                .offer(continuation_request(&self.this, request));
         }
+        self.follow_up(&mut runtime);
         if next_deadline(&runtime) < self.scheduled.load(Ordering::Relaxed) {
             self.rescheduled.notify_one();
         }
@@ -382,6 +382,11 @@ impl SessionInner {
         );
         let provider_turn_id = derive::provider_turn(DRIVER, &format!("turn:{}", input.attempt_id));
         let reserved = budget.reserved;
+        let arrived_at = if continuation || resume {
+            self.await_replay_needs(input, native_thread_id).await
+        } else {
+            None
+        };
         let started = self.with_runtime(|runtime| {
             if !self.is_live(&live) || runtime.is_query_stopping() {
                 runtime.report_attachment_budget(native_thread_id);
@@ -389,18 +394,21 @@ impl SessionInner {
             }
             runtime.set_auto_compact_window(auto_compact_window);
             live.serve_thread(&input.thread_id);
-            runtime.start_turn(ClaudeTurnStart {
+            runtime.set_frame_time(arrived_at);
+            let started = runtime.start_turn(ClaudeTurnStart {
                 input: turn,
                 prompt: reserved,
                 query_policy: (&live.policy).into(),
                 session_title_renamed,
                 prompt_uuid: prompt_uuid.clone(),
-            })?;
+            });
+            runtime.set_frame_time(None);
+            started?;
             if context_sent {
                 runtime.offer_app_context(app_context_entries(app_context));
             }
             Ok((
-                runtime.waits_for_wake(&provider_turn_id),
+                !resume && runtime.waits_for_wake(&provider_turn_id),
                 runtime.active_provider_turn_id() == Some(provider_turn_id.as_str()),
             ))
         });
@@ -412,6 +420,34 @@ impl SessionInner {
         Ok(message
             .filter(|_| still_active)
             .map(|message| (live, message, reserved)))
+    }
+
+    /// What the runtime needs before a turn replays the wake buffer. Returns when the replay was
+    /// asked for, if that took a wait for a transcript's flush.
+    async fn await_replay_needs(
+        &self,
+        input: &ProviderAdapterV2TurnInput,
+        native_thread_id: &str,
+    ) -> Option<i64> {
+        let asked_at = self.now();
+        let (lookups, flush) = self.with_runtime(|runtime| {
+            (
+                runtime.buffered_subagent_lookups(native_thread_id),
+                runtime.drain_flush_wait_ms(native_thread_id),
+            )
+        });
+        self.look_up_subagents(
+            native_thread_id,
+            input.runtime_policy.cwd.clone(),
+            &input.thread_id,
+            lookups,
+        )
+        .await;
+        if flush == 0 {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(flush)).await;
+        Some(asked_at)
     }
 
     fn turn_message(
@@ -632,7 +668,7 @@ impl SessionInner {
                     .live()
                     .is_none_or(|live| live.native_thread_id != native_thread_id)
                 {
-                    self.with_runtime(|runtime| runtime.clear_wake_state(native_thread_id));
+                    self.with_runtime(|runtime| runtime.reset_idle_thread(native_thread_id));
                 }
             }
             return Ok(());
@@ -685,7 +721,8 @@ impl SessionInner {
         });
         if still_stalled {
             let _ = tokio::time::timeout(STOP_CONFIRM_TIMEOUT, live.query.close()).await;
-            self.settle_ended_query(&live, ClaudeQueryExit::default());
+            self.settle_ended_query(&live, ClaudeQueryExit::default())
+                .await;
         }
     }
 
@@ -1112,12 +1149,13 @@ impl ClaudeSession {
             claude_config_dir: claude_config_dir.clone(),
             task_list_id: variable("CLAUDE_CODE_TASK_LIST_ID"),
             home_directory: state.input.home_directory.clone(),
+            session_cwd: session_cwd.clone(),
         };
         let mut runtime =
             ClaudeSessionRuntime::new(host, input.provider_session_id.clone(), claude_config_dir);
         runtime.set_provider_session(provider_session.clone());
         let (events, received) = mpsc::unbounded_channel();
-        let inner = Arc::new(SessionInner {
+        let inner = Arc::new_cyclic(|this| SessionInner {
             state,
             provider_session_id: input.provider_session_id,
             provider_session,
@@ -1133,6 +1171,8 @@ impl ClaudeSession {
             received: Arc::new(tokio::sync::Mutex::new(received)),
             scheduled: AtomicI64::new(NO_DEADLINE),
             rescheduled: Arc::new(Notify::new()),
+            background: BackgroundWork::default(),
+            this: Weak::clone(this),
             tasks: Mutex::new(JoinSet::new()),
         });
         inner.spawn(run_timers(
@@ -1193,14 +1233,13 @@ impl ProviderAdapterV2SessionRuntime for ClaudeSession {
         provider_thread: Value,
         options: Option<ProviderAdapterV2HasPendingBackgroundWorkForThreadOptions>,
     ) -> Option<BoxFuture<'static, bool>> {
-        // TODO(#967): the background-task roster counts with or without subagents.
-        let includes_subagents =
+        let include_subagents =
             options.is_some_and(|options| options.include_subagents == Some(true));
-        let pending = includes_subagents
-            && self.inner.live_for(&provider_thread).is_some()
-            && self
-                .inner
-                .with_runtime(|runtime| runtime.runs_background_work());
+        let pending = native_id(&provider_thread).is_some_and(|native_thread_id| {
+            self.inner.with_runtime(|runtime| {
+                runtime.has_pending_background_work_for_thread(native_thread_id, include_subagents)
+            })
+        });
         Some(std::future::ready(pending).boxed())
     }
 
@@ -1266,6 +1305,31 @@ impl ProviderAdapterV2SessionRuntime for ClaudeSession {
     ) -> Option<BoxFuture<'static, AdapterResult<()>>> {
         input.message.text = "/compact".to_owned();
         Some(self.start_turn(input))
+    }
+
+    fn stop_task(
+        &self,
+        input: ProviderAdapterV2StopTaskInput,
+    ) -> Option<BoxFuture<'static, AdapterResult<()>>> {
+        let session = Arc::clone(&self.inner);
+        Some(async move { session.stop_workflow(input).await }.boxed())
+    }
+
+    fn await_background_tasks(
+        &self,
+        input: ProviderAdapterV2AwaitBackgroundTasksInput,
+    ) -> Option<BoxFuture<'static, AdapterResult<ProviderAdapterV2AwaitBackgroundTasksResult>>>
+    {
+        let session = Arc::clone(&self.inner);
+        Some(async move { Ok(session.await_background_tasks(&input)) }.boxed())
+    }
+
+    fn stop_subagent(
+        &self,
+        input: ProviderAdapterV2StopSubagentInput,
+    ) -> Option<BoxFuture<'static, AdapterResult<Option<ProviderAdapterV2SubagentOutcome>>>> {
+        let session = Arc::clone(&self.inner);
+        Some(async move { session.stop_subagent(input).await }.boxed())
     }
 
     fn steer_turn(

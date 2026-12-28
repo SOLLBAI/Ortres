@@ -202,6 +202,37 @@ impl SessionWakes {
         subtypes: &[&str],
     ) {
         let before = self.replay_index(native_thread_id).unwrap_or(usize::MAX);
+        self.forget_task_frames(native_thread_id, task_id, subtypes, before);
+    }
+
+    /// `discardBufferedSubagentStarts` for an outcome that was just buffered itself: everything of
+    /// the task before it goes.
+    pub(super) fn forget_task_frames_before_outcome(
+        &mut self,
+        native_thread_id: &str,
+        task_id: &str,
+        outcome: &Value,
+    ) {
+        let before = self
+            .frames(native_thread_id)
+            .iter()
+            .rposition(|frame| frame.message == *outcome)
+            .unwrap_or(usize::MAX);
+        self.forget_task_frames(
+            native_thread_id,
+            task_id,
+            &["task_started", "task_progress"],
+            before,
+        );
+    }
+
+    fn forget_task_frames(
+        &mut self,
+        native_thread_id: &str,
+        task_id: &str,
+        subtypes: &[&str],
+        before: usize,
+    ) {
         let Some(buffer) = self.buffers.get_mut(native_thread_id) else {
             return;
         };

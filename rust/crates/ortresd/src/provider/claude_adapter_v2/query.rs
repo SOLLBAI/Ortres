@@ -78,6 +78,8 @@ pub(super) struct LiveQuery {
     query_policy_key: String,
     program: Option<String>,
     started_with_api_model_id: String,
+    /// Where the process writes the output of its tasks.
+    pub task_output_root: Option<String>,
     closed: watch::Sender<bool>,
     state: Mutex<LiveState>,
 }
@@ -361,7 +363,9 @@ impl SessionInner {
             // Decided before the transcript read: with no pending wakeup then, none can fire
             // during it.
             let keeps_work = self.with_runtime(|runtime| {
-                runtime.runs_background_work() || runtime.holds_buffered_wake(native_thread_id)
+                runtime.runs_background_work()
+                    || runtime.has_scheduled_wakeup(native_thread_id)
+                    || runtime.holds_buffered_wake(native_thread_id)
             });
             if self.missed_transcript_messages(live).await {
                 if keeps_work {
@@ -451,7 +455,7 @@ impl SessionInner {
             // Its end settles its subagents before the new process can report any.
             self.close_live(live).await;
             if !replaces_own_process {
-                self.with_runtime(|runtime| runtime.clear_wake_state(&live.native_thread_id));
+                self.with_runtime(|runtime| runtime.reset_idle_thread(&live.native_thread_id));
             }
         }
 
@@ -553,7 +557,7 @@ impl SessionInner {
             Ok(opened) => opened,
             Err(error) => {
                 if replaces_own_process {
-                    self.with_runtime(|runtime| runtime.clear_wake_state(native_thread_id));
+                    self.with_runtime(|runtime| runtime.reset_idle_thread(native_thread_id));
                 }
                 return Err(error.into());
             }
@@ -570,6 +574,7 @@ impl SessionInner {
             query_policy_key,
             program,
             started_with_api_model_id: selection.api_model_id.clone(),
+            task_output_root: self.task_output_root(cwd),
             closed: watch::Sender::new(false),
             state: Mutex::new(LiveState {
                 selection,
@@ -640,7 +645,8 @@ impl SessionInner {
                 native_thread_id = live.native_thread_id,
                 "orchestration-v2.claude-query-close-timeout"
             );
-            self.settle_ended_query(live, ClaudeQueryExit::default());
+            self.settle_ended_query(live, ClaudeQueryExit::default())
+                .await;
         }
     }
 
@@ -658,14 +664,51 @@ impl SessionInner {
         }
     }
 
-    pub(super) fn settle_ended_query(&self, live: &Arc<LiveQuery>, exit: ClaudeQueryExit) {
+    pub(super) async fn settle_ended_query(&self, live: &Arc<LiveQuery>, exit: ClaudeQueryExit) {
+        if self.is_live(live) {
+            self.stop_output_tails(None).await;
+        }
+        let ended_at = self.now();
+        let flush = self.ask(live, Runtime::exit_flush_wait_ms).unwrap_or(0);
+        if flush > 0 {
+            tokio::time::sleep(Duration::from_millis(flush)).await;
+        }
         self.with_runtime(|runtime| {
             if self.remove_live(live) {
+                runtime.set_frame_time((flush > 0).then_some(ended_at));
                 runtime.query_exited(exit);
+                runtime.set_frame_time(None);
                 self.forget_mcp_sign_ins(live, runtime.take_mcp_sign_ins());
             }
         });
         live.mark_closed();
+    }
+
+    /// Waits for what `message` needs before the runtime handles it: the last output of the
+    /// calls it ends, subagent details only the CLI's storage has, and transcripts still being
+    /// flushed. Returns when it arrived, if that took a wait for a flush.
+    async fn await_frame_needs(&self, live: &Arc<LiveQuery>, message: &Value) -> Option<i64> {
+        let arrived_at = self.now();
+        let (ended, lookups, context) = self.ask(live, |runtime| {
+            (
+                runtime.tool_calls_ended_by(message),
+                runtime.subagent_lookups(std::iter::once(message)),
+                runtime.lookup_context(),
+            )
+        })?;
+        self.stop_output_tails(Some(&ended)).await;
+        if !lookups.is_empty()
+            && let Some((cwd, thread_id)) = context
+        {
+            self.look_up_subagents(&live.native_thread_id, cwd, &thread_id, lookups)
+                .await;
+        }
+        let flush = self.ask(live, |runtime| runtime.flush_wait_ms(message))?;
+        if flush == 0 {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(flush)).await;
+        Some(arrived_at)
     }
 
     async fn handle_inbound(self: &Arc<Self>, live: &Arc<LiveQuery>, inbound: ClaudeInbound) {
@@ -677,11 +720,14 @@ impl SessionInner {
                 }
                 self.look_up_mcp_sign_ins(live, &message).await;
                 self.capture_mcp_apps(live, &message).await;
+                let arrived_at = self.await_frame_needs(live, &message).await;
                 let blocked = self.with_runtime(|runtime| {
                     if !self.is_live(live) {
                         return false;
                     }
+                    runtime.set_frame_time(arrived_at);
                     runtime.handle_message(&message);
+                    runtime.set_frame_time(None);
                     runtime.take_blocked_by_pane()
                 });
                 if blocked {
@@ -767,7 +813,7 @@ async fn pump(session: Weak<SessionInner>, live: Arc<LiveQuery>) {
             .map(|(message, code)| (message, code.to_owned()));
         lock(&live.state).exit_cause = exit.cause.clone();
     }
-    session.settle_ended_query(&live, exit);
+    session.settle_ended_query(&live, exit).await;
 }
 
 /// `ProviderAdapterProtocolError` of a turn whose thread has no live query.

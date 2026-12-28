@@ -15,7 +15,7 @@ use ortres_provider::claude_model_catalog::ClaudeModelCatalog;
 use ortres_provider::claude_query_runner::{ClaudeLaunchArgFileError, ClaudeQueryTransport};
 use ortres_provider::claude_query_runner_layer::{
     ClaudeAgentSdkQueryOpenInput, ClaudeAgentSdkQueryRunner, ClaudeAgentSdkSessionForkInput,
-    ClaudeSessionForkResult,
+    ClaudeAgentSdkSubagentLookupInput, ClaudeSessionForkResult,
 };
 use ortres_provider::claude_query_runner_session::{
     ClaudeAgentSdkQueryRunnerError, ClaudeAgentSdkQuerySession,
@@ -41,6 +41,7 @@ use crate::provider::drivers::claude_skills::resolve_claude_config_dir_path::{
 };
 use crate::provider_installation_gate::ProviderInstallationGate;
 
+mod background;
 mod callbacks;
 mod history;
 pub mod mcp;
@@ -79,6 +80,18 @@ pub trait ClaudeQueryRunner: Send + Sync {
         self: Arc<Self>,
         input: ClaudeAgentSdkSessionForkInput,
     ) -> BoxFuture<'static, RunnerResult<ClaudeSessionForkResult>>;
+
+    /// The tool call that launched a subagent, from the CLI's own storage.
+    fn subagent_launch_tool_use_id(
+        self: Arc<Self>,
+        input: ClaudeAgentSdkSubagentLookupInput,
+    ) -> BoxFuture<'static, RunnerResult<Option<String>>>;
+
+    /// The model a subagent's transcript says it ran on.
+    fn subagent_model(
+        self: Arc<Self>,
+        input: ClaudeAgentSdkSubagentLookupInput,
+    ) -> BoxFuture<'static, RunnerResult<Option<String>>>;
 }
 
 impl<T: ClaudeQueryTransport + 'static> ClaudeQueryRunner for ClaudeAgentSdkQueryRunner<T> {
@@ -98,6 +111,21 @@ impl<T: ClaudeQueryTransport + 'static> ClaudeQueryRunner for ClaudeAgentSdkQuer
         input: ClaudeAgentSdkSessionForkInput,
     ) -> BoxFuture<'static, RunnerResult<ClaudeSessionForkResult>> {
         async move { ClaudeAgentSdkQueryRunner::fork_session(&self, &input).await }.boxed()
+    }
+
+    fn subagent_launch_tool_use_id(
+        self: Arc<Self>,
+        input: ClaudeAgentSdkSubagentLookupInput,
+    ) -> BoxFuture<'static, RunnerResult<Option<String>>> {
+        async move { ClaudeAgentSdkQueryRunner::subagent_launch_tool_use_id(&self, &input).await }
+            .boxed()
+    }
+
+    fn subagent_model(
+        self: Arc<Self>,
+        input: ClaudeAgentSdkSubagentLookupInput,
+    ) -> BoxFuture<'static, RunnerResult<Option<String>>> {
+        async move { ClaudeAgentSdkQueryRunner::subagent_model(&self, &input).await }.boxed()
     }
 }
 
