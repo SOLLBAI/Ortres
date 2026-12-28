@@ -6,8 +6,9 @@ import * as NodeURL from "node:url";
 
 import { acpImportFlow } from "./acp-import-flow.mjs";
 import { claudeFlow } from "./claude-flow.mjs";
-import { codexFlow } from "./codex-flow.mjs";
+import { codexFlow, codexLimitFlow } from "./codex-flow.mjs";
 import { flows as sharedFlows } from "./flows.mjs";
+import { forwardedFlows } from "./forwarded-flows.mjs";
 import {
   createNormalizer,
   createPathMask,
@@ -20,16 +21,19 @@ import { mcpFlow } from "./mcp-flow.mjs";
 import { projectDoorsFlow } from "./project-doors-flow.mjs";
 import { scheduledFlow } from "./scheduled-flow.mjs";
 import { threadFlows } from "./thread-flows.mjs";
+import { unfinishedEffects } from "./thread-tables.mjs";
 
+const codexFlows = new Set([codexFlow, codexLimitFlow]);
 const flows = [
   ...sharedFlows,
-  codexFlow,
+  ...codexFlows,
   claudeFlow,
   acpImportFlow,
   projectDoorsFlow,
   mcpFlow,
   ...liveFlows,
   scheduledFlow,
+  ...forwardedFlows,
   ...threadFlows,
 ];
 const scriptDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
@@ -169,7 +173,7 @@ const THREADS_BACKEND = "ortresd-threads";
 
 function runsOn(flow, backendName) {
   if (backendName === "node") return flow.ortresdOnly !== true;
-  return backendName !== THREADS_BACKEND || flow.threads === true || flow === codexFlow;
+  return backendName !== THREADS_BACKEND || flow.threads === true || codexFlows.has(flow);
 }
 
 async function runBackend(backendName, options, flowList) {
@@ -227,7 +231,13 @@ async function runBackend(backendName, options, flowList) {
         const message = normalize(String(error?.stack ?? error));
         results.push({ name: flow.name, ok: false, steps, error: message });
         console.log(`[${backendName}] FAIL ${flow.name}: ${message.split("\n")[0]}`);
-        if (options.verbose) console.error(message);
+        if (options.verbose) {
+          console.error(message);
+          console.error(`At ${new Date().toISOString()} the server still has:`);
+          for (const line of [...unfinishedEffects(backend.home), ...backend.processes()]) {
+            console.error(`  ${line}`);
+          }
+        }
       }
     }
   } finally {

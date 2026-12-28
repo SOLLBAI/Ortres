@@ -34,6 +34,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::{Mutex, watch};
 
+use super::client_files::{self, ClientFiles};
 use super::host_ports::{
     AgentProfiles, AgentTurns, AppModelContext, InstallationGate, Memory, VcsStatus,
 };
@@ -135,6 +136,7 @@ pub struct RunningThreads {
     pub mcp_sessions: McpProviderSessions,
     pub projects: Arc<ProjectService>,
     pub provider_adapters: Arc<dyn ProviderAdapterRegistryV2>,
+    pub files: ClientFiles,
     /// Empty once the threads were stopped.
     work: Mutex<Option<Work>>,
     /// Held for the life of the process, as `runtime` can write that long. Its connection is not
@@ -248,6 +250,7 @@ async fn start(granted: Granted) -> Result<(), String> {
     let hosts = Arc::new(thread_pull_requests::Hosts(definitions));
     let stores = RuntimeStores::open(sql.clone(), hosts, clock.clone(), batches);
 
+    let uploads = server.agents.paths.attachments_dir.clone();
     let mcp_sessions = make_mcp_sessions();
     let continuation_requests = server_provider_continuation_requests::layer();
     let (cwd, base_dir) = (
@@ -416,6 +419,8 @@ async fn start(granted: Granted) -> Result<(), String> {
     }
     let launches = NodeLaunches::new(&runtime, launch_ports, launch_providers, launch_node);
     let threads = runtime.threads.management();
+    let launcher = Arc::clone(&launches.launches);
+    let files = client_files::make(Arc::clone(&threads), launcher, uploads);
     let continuations = ProviderContinuationService::new(continuation_requests, threads, clock);
     let running = Arc::new(RunningThreads {
         runtime,
@@ -426,6 +431,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         mcp_sessions,
         projects: workspace.projects,
         provider_adapters,
+        files,
         work: Mutex::new(Some(Work {
             reactors: None,
             workers,
