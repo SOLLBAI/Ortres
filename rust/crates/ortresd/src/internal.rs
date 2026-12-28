@@ -5,6 +5,7 @@
 use crate::acp_registry_host::agent_process_host;
 use crate::acp_registry_routes;
 use crate::device::device_service::rpc as devices;
+use crate::inference::inference_host::rpc as inference;
 use crate::inference::local_engine_manager::rpc as local_engines;
 use crate::net::{SIDECAR_HEADER, secret_matches};
 use crate::node_calls::NodeCalls;
@@ -370,6 +371,7 @@ fn router(
         })
     });
     let router = router.stream(devices::INTERNAL_STREAM, |_, _| devices::internal_stream());
+    let router = inference::routes(router);
     let router = crate::preview::port_scanner::rpc::routes(router);
     let router = crate::preview::sessions_rpc::node_routes(router);
     let router = crate::provider_install::internal_routes(router);

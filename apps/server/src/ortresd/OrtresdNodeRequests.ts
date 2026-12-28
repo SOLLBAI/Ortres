@@ -31,6 +31,7 @@ import * as OrtresdDevices from "./OrtresdDevices.ts";
 import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 import * as OrtresdGitHubAppTokens from "./OrtresdGitHubAppTokens.ts";
 import * as OrtresdInstallation from "./OrtresdInstallation.ts";
+import * as OrtresdInference from "./OrtresdInference.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
 import * as OrtresdPeerLinks from "./OrtresdPeerLinks.ts";
@@ -108,6 +109,8 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "scheduledTaskProjectFolder",
   "scheduledTaskConsumeSecret",
   "scheduledTaskWebhookOrigin",
+  // A probe waits for it, and what holds the slots can wait for a probe.
+  "inferenceSettings",
   // A link request waits for these, and they wait for no other request of ortresd's.
   "peerLinksEnabled",
   "peerLinkProbeFailure",
@@ -346,6 +349,7 @@ export const layer = Layer.effectDiscard(
     OrtresdPullRequests.makeHandlers,
     OrtresdWorkspaceEntries.makeHandlers,
     OrtresdLocalEngines.makeHandlers,
+    OrtresdInference.makeHandlers,
     OrtresdPortDiscovery.makeHandlers,
     OrtresdPreviews.makeHandlers,
     OrtresdDevices.makeHandlers,
