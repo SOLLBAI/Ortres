@@ -418,7 +418,10 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
           Layer.mergeAll(
             layerHandlerServices({}),
             registry,
-            Layer.mock(PullRequestService.PullRequestService)({}),
+            Layer.mock(PullRequestService.PullRequestService)({
+              subscribeRefreshes: Stream.never,
+              subscribeLinkedThreadRefreshes: Stream.never,
+            }),
             Layer.mock(TaskFolders.TaskFolders)({}),
             Layer.mock(WorkspaceEntries.WorkspaceEntries)({}),
             Layer.mock(ServerSettings.ServerSettingsService)({}),

@@ -55,6 +55,7 @@ export const tableDeferrals = {
   "internal.scheduledTasks.runNow": () => Effect.die(deferral),
   "internal.scheduledTasks.rotateWebhookToken": () => Effect.die(deferral),
   "internal.scheduledTasks.triggerWebhook": () => Effect.die(deferral),
+  "internal.pullRequests.refreshed": () => Effect.succeed(null),
   "internal.orchestration.cleanupAttachments": () => Effect.die(deferral),
   "internal.orchestration.scheduleEffectWork": () => Stream.die(deferral),
   "internal.orchestration.finishEffectAttempt": () => Effect.succeed(null),

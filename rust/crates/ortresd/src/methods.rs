@@ -21,6 +21,7 @@ use crate::provider::provider_installation_rpc;
 use crate::provider_install;
 use crate::proxy::AppState;
 use crate::pull_request::pull_request_service::live::{self as pull_request_live, PullRequestLive};
+use crate::pull_request::pull_request_service::pull_request_rpc::STREAMS as PULL_REQUEST_STREAMS;
 use crate::scheduled_tasks::host::{Hosted, SCHEDULED_TASKS};
 use crate::scheduled_tasks::scheduled_task_service::rpc as scheduled;
 use crate::server_discover_inference_servers::{self as discovery, DISCOVER_INFERENCE_SERVERS};
@@ -2282,6 +2283,7 @@ fn with_pull_request_lookup(
 fn is_pull_request_method(tag: &str) -> bool {
     pull_request_live::METHODS
         .iter()
+        .chain(&PULL_REQUEST_STREAMS)
         .any(|(method, _)| *method == tag)
 }
 
@@ -2297,6 +2299,13 @@ pub(crate) fn with_pull_requests(
         router = router.unary(tag, move |payload, _| match require_scope(&scopes, scope) {
             Ok(()) => pull_request_answer(live.clone(), tag, payload),
             Err(failure) => std::future::ready(Err(failure)).boxed(),
+        });
+    }
+    for (tag, scope) in PULL_REQUEST_STREAMS {
+        let scopes = scopes.clone();
+        router = router.stream(tag, move |_, _| match require_scope(&scopes, scope) {
+            Ok(()) => pull_request_live::refreshes::REFRESHES.subscribe(tag),
+            Err(failure) => stream::once(async { Err(failure) }).boxed(),
         });
     }
     router
