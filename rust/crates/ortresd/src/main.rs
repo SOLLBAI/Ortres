@@ -733,7 +733,12 @@ fn main() -> anyhow::Result<()> {
         std::process::exit(process::agent_guard::run_agent_guard());
     }
     if let Some(requested) = attach::requested(&argv) {
+        let mut held = None;
         let result = requested
+            .and_then(|options| {
+                held = options.lock.as_deref().map(attach::hold_lock).transpose()?;
+                Ok(())
+            })
             .map_err(anyhow::Error::from)
             // After a stop request the blocking read of stdin goes on.
             .and_then(|()| {
@@ -749,6 +754,8 @@ fn main() -> anyhow::Result<()> {
                     .map_or(1, attach::Error::exit_code)
             }
         };
+        // Until here, so nothing of this server still writes when the next one gets the lock.
+        drop(held);
         std::process::exit(code);
     }
     if argv.first().map(String::as_str) == Some("__process-launcher") {

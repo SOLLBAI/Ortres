@@ -6,6 +6,7 @@ name: Rust branch check
 #   gh workflow run rust-branch-check.yml --ref <branch> -f package=<crate>  one crate, much sooner
 #   … -f package="<crate> <crate>"                                        several in one build
 # With -f os=windows-latest it runs the tests on Windows instead of Linux, without lint.
+# With -f scenarios=true the test job also runs the scenario suite, with a debug ortresd.
 # A pull request still needs every job of rust-workspace.yml.
 
 on:
@@ -20,6 +21,10 @@ on:
         type: choice
         options: [ubuntu-24.04, windows-latest]
         default: ubuntu-24.04
+      scenarios:
+        description: Run the scenario suite too.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -103,3 +108,24 @@ jobs:
           else
             cargo test --locked --workspace --exclude ortres-types --no-fail-fast
           fi
+
+      - name: Build ortresd
+        if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios }}
+        working-directory: rust
+        run: cargo build --locked -p ortresd
+
+      - name: Setup Vite+
+        if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios }}
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+
+      - name: Scenario suite
+        if: ${{ !cancelled() && matrix.check == 'test' && inputs.scenarios }}
+        shell: bash
+        run: |
+          status=0
+          for backend in both t3; do
+            node rust/tools/scenarios/run.mjs --backend "$backend" --ortresd rust/target/debug/ortresd || status=1
+          done
+          exit "$status"
