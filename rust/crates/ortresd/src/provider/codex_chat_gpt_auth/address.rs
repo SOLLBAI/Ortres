@@ -968,6 +968,25 @@ impl ChatGptAuth {
         Arc::clone(&self.connection).access().await
     }
 
+    /// `access` for a session that was started with `profile_key`, as `expectedProfileKey` does.
+    pub async fn access_for(&self, profile_key: String) -> SetupResult<CodexChatGptCredentials> {
+        let connection = &self.connection;
+        let options = CodexChatGptAuthOptions {
+            expected_profile_key: Some(profile_key),
+            ..connection.options.clone()
+        };
+        let (client, secrets) = (connection.client.clone(), Arc::clone(&connection.secrets));
+        // The environment id only names this host to OpenAI in a sign-in.
+        let bound = CodexChatGptAuth::new(options, client, secrets, "");
+        Arc::new(bound).access().await
+    }
+
+    /// Waits until this process changes nothing of the connection. A renewal that has begun must
+    /// save its token.
+    pub async fn settled(&self) {
+        drop(self.connection.permit().await);
+    }
+
     pub fn profile_key(&self, record: &CodexChatGptCredentials) -> String {
         profile_key(record)
     }
@@ -1091,6 +1110,17 @@ pub async fn make_codex_chat_gpt_auth(
         environment,
     } = services;
     let environment_id = environment.get_environment_id();
+    make_codex_chat_gpt_auth_at(options, client, secrets, environment_id, scope).await
+}
+
+/// `makeCodexChatGptAuth` over the records of the server that has `environment_id`.
+pub async fn make_codex_chat_gpt_auth_at(
+    options: CodexChatGptAuthOptions,
+    client: ChatGptAuthClient,
+    secrets: Arc<ServerSecretStore>,
+    environment_id: &str,
+    scope: &ProviderAuthScope,
+) -> SetupResult<ChatGptAuth> {
     let auth = CodexChatGptAuth::new(options, client, secrets, environment_id);
     connect(auth, scope).await
 }
@@ -1104,8 +1134,7 @@ pub async fn make_codex_chat_gpt_handoff_auth(
     scope: &ProviderAuthScope,
 ) -> SetupResult<ChatGptAuth> {
     let secrets = Arc::new(ServerSecretStore::in_memory());
-    let auth = CodexChatGptAuth::new(options, client, secrets, environment_id);
-    connect(auth, scope).await
+    make_codex_chat_gpt_auth_at(options, client, secrets, environment_id, scope).await
 }
 
 async fn connect(auth: CodexChatGptAuth, scope: &ProviderAuthScope) -> SetupResult<ChatGptAuth> {

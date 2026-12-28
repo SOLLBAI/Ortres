@@ -224,11 +224,11 @@ export const makeProviderAuthService = Effect.gen(function* () {
 
   const changeCredentials = Effect.fnUntraced(function* (
     instanceId: ProviderInstanceId,
-    operation: "start" | "logout",
+    operation: "start" | "removeMethod" | "logout",
     change: (auth: ProviderAuthController) => Effect.Effect<ProviderAuthState, ProviderSetupError>,
   ) {
     const auth = yield* getController(instanceId, operation);
-    // It asks to be admitted itself, which needs the permit.
+    // It asks to be admitted itself, which needs the permit, and lets only one change run at once.
     if (auth.runsElsewhere && (yield* auth.runsElsewhere)) return yield* change(auth);
     return yield* credentialChanges.withPermit(
       Effect.gen(function* () {
@@ -301,19 +301,19 @@ export const makeProviderAuthService = Effect.gen(function* () {
       const auth = yield* getController(input.instanceId, "cancel");
       return yield* auth.cancel(ownerSessionId, input.flowId);
     }),
-    removeMethod: Effect.fn("ProviderAuthService.removeMethod")(function (input) {
-      return credentialChanges.withPermit(
-        Effect.gen(function* () {
-          const auth = yield* getController(input.instanceId, "removeMethod");
-          yield* checkSharedBinding(input.instanceId, "removeMethod", auth.credentialBinding);
-          if (!auth.removeMethod)
-            return yield* new ProviderSetupError({
+    removeMethod: Effect.fn("ProviderAuthService.removeMethod")(function* (input) {
+      return yield* changeCredentials(
+        input.instanceId,
+        "removeMethod",
+        (auth) =>
+          auth.removeMethod?.(input.methodId) ??
+          Effect.fail(
+            new ProviderSetupError({
               instanceId: input.instanceId,
               operation: "removeMethod",
               detail: "This provider does not support removing saved sign-in methods.",
-            });
-          return yield* auth.removeMethod(input.methodId);
-        }),
+            }),
+          ),
       );
     }),
     logout: Effect.fn("ProviderAuthService.logout")(function* (input) {

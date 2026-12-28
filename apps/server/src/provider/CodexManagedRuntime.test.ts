@@ -179,15 +179,15 @@ it.live.each(
               stderr: "",
               code: 0,
             });
-            const saved = Option.getOrThrow(yield* runtime.auth.read);
+            const stored = store.get.pipe(
+              Effect.map((bytes) => new TextDecoder().decode(Option.getOrThrow(bytes))),
+            );
+            const saved = yield* stored.pipe(Effect.map((json) => JSON.parse(json)));
             const expired = yield* encodeJson({ ...saved, expiresAt: 0 });
             yield* store.set(new TextEncoder().encode(expired));
             assert.deepEqual(yield* runHelper, { stdout: "renewed-access", stderr: "", code: 0 });
             assert.equal(renewals, 1);
-            assert.equal(
-              Option.getOrThrow(yield* runtime.auth.read).refreshToken,
-              "renewed-refresh",
-            );
+            assert.include(yield* stored, "renewed-refresh");
             assert.equal((yield* runtime.resolve).revision, effective.revision);
             const replaced = yield* encodeJson({ ...saved, subject: "replacement-user" });
             yield* store.set(new TextEncoder().encode(replaced));

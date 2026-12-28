@@ -77,6 +77,8 @@ async fn starts_records_and_stops_a_watch() {
         ["thread.pull-request-link-updated"]
     );
     assert_eq!(watch_of(&world).await, recorded);
+    world.rebuild().await;
+    assert_eq!(watch_of(&world).await, recorded);
 
     let stop = json!({"watching": false});
     let stop = command("thread.pull-request.watch", "stop", stop);
@@ -139,6 +141,7 @@ async fn keeps_how_long_a_watch_holds_across_reads() {
         .dispatch(&agent_watch("again", json!({})))
         .await
         .unwrap();
+    world.rebuild().await;
     assert_eq!(watch_of(&world).await["until"], "merged");
 
     let checks = agent_watch("off", json!({"until": "checks"}));
@@ -174,6 +177,8 @@ async fn settling_ends_every_watch(command_type: &str) {
         let watch = link.as_object_mut().unwrap().remove("watch").unwrap();
         link["endedWatch"] = watch;
     }
+    assert_eq!(world.shell("a").await.unwrap()["pullRequests"], expected);
+    world.rebuild().await;
     assert_eq!(world.shell("a").await.unwrap()["pullRequests"], expected);
 
     let late = spread(&started, json!({"headSha": "late", "wakes": 1}));
@@ -324,6 +329,8 @@ async fn stores_only_the_link_a_sync_changed() {
     for (key, value) in watched.as_object().unwrap() {
         assert_eq!(&after[2][key], value, "{key}");
     }
+    world.rebuild().await;
+    assert_eq!(world.shell("a").await.unwrap()["pullRequests"], after);
 }
 
 fn snapshot(state: &str, synced_at: &str) -> Value {
