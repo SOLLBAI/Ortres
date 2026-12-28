@@ -107,6 +107,18 @@ folder with `<root>`, the server's base folder with `<base>` and the hash that e
 folder name with `<hash>`. `git_prepare_pull_request_golden_tests.rs` runs the same script and
 replays the cases.
 
+## `agentProfiles.subscribe`
+
+One sequence over an empty throwaway home: `files` go into its `userdata/agent-profiles` before the
+subscription, `during` after the first snapshot, and `null` removes a file. A case with
+`"visible": false` ran in a session with `orchestration:read` alone. The folder is `<directory>`.
+
+## `git.runStackedAction`
+
+`repos.sh <empty folder>` builds the local repositories the cases run over, none with a remote.
+Replace the folder with `<root>`. Recorded on Windows, where Node's file watcher tells of a hook only
+after Git printed, so the replay compares hook starts and ends apart from the other events.
+
 ## `server.acpRegistryManagement`
 
 The cases of listing, setting and disabling the providers of an ACP agent, and of listing, importing
