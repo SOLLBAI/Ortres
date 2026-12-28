@@ -159,7 +159,7 @@ const setup = Effect.gen(function* () {
               log("agent made").pipe(
                 Effect.as({
                   distribution: "local" as const,
-                  spawn: { command: "agent", args: [], cwd, env },
+                  spawn: { command: "agent", args: [], cwd, env: env! },
                 }),
               ),
               () => log("agent removed"),
