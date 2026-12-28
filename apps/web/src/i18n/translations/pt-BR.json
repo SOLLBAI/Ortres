@@ -11002,6 +11002,8 @@
   "7c1d2050b1191c1b": "Amostragem sob demanda",
   "d2b0987f8c907e13": "Amostragem a cada {ms} ms",
   "4a3d538e12caed70": "{count, plural, one {Amostragem a cada {seconds} segundo} other {Amostragem a cada {seconds} segundos}}",
+  "a4eecfb90698f641": "Janela do app",
+  "752e9c14ca501f25": "Aba do navegador",
   "32c787e014d8f2ec": "Filho do backend",
   "ca84041dbbfb9e45": "Electron principal",
   "0693ca29c961e19b": "Renderer",
@@ -14166,5 +14168,9 @@
   "27d76249d09eb69f": "Guia de revisão pronto",
   "faa3bb26abb39c93": "O guia de revisão falhou",
   "b7df38b7d8792d78": "Abrir guia",
-  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão"
+  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão",
+  "2c99d0383f8c2476": "O Ortres Connect usa um relay e túneis operados pela T3 Tools, Inc. Conexões por rede local, Tailscale e SSH não os usam.",
+  "4d9e7e0a5c3c1c06": "O Ortres Connect usa o relay em {host}. Conexões por rede local, Tailscale e SSH não o usam.",
+  "b5a1a38887c46ecf": "Links de pareamento HTTPS abrem uma página em {host}, operada pela T3 Tools, Inc. Links HTTP simples, como os de rede local, e SSH não a usam.",
+  "d63877d62d5b7547": "Links de pareamento HTTPS abrem uma página em {host}. Links HTTP simples, como os de rede local, e SSH não a usam."
 }

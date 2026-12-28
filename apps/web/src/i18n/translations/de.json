@@ -11003,6 +11003,8 @@
   "7c1d2050b1191c1b": "Messung bei Bedarf",
   "d2b0987f8c907e13": "Messung alle {ms} ms",
   "4a3d538e12caed70": "{count, plural, one {Messung jede {seconds} Sekunde} other {Messung alle {seconds} Sekunden}}",
+  "a4eecfb90698f641": "App-Fenster",
+  "752e9c14ca501f25": "Browser-Tab",
   "32c787e014d8f2ec": "Backend-Unterprozess",
   "ca84041dbbfb9e45": "Electron Main",
   "0693ca29c961e19b": "Renderer",
@@ -14166,5 +14168,9 @@
   "27d76249d09eb69f": "Review-Leitfaden bereit",
   "faa3bb26abb39c93": "Review-Leitfaden fehlgeschlagen",
   "b7df38b7d8792d78": "Leitfaden öffnen",
-  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden"
+  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden",
+  "2c99d0383f8c2476": "Ortres Connect nutzt ein Relay und Tunnel, die T3 Tools, Inc. betreibt. Verbindungen über das lokale Netzwerk, Tailscale und SSH nutzen sie nicht.",
+  "4d9e7e0a5c3c1c06": "Ortres Connect nutzt das Relay unter {host}. Verbindungen über das lokale Netzwerk, Tailscale und SSH nutzen es nicht.",
+  "b5a1a38887c46ecf": "HTTPS-Kopplungslinks öffnen eine Seite auf {host}, die T3 Tools, Inc. betreibt. Reine HTTP-Links, etwa im lokalen Netzwerk, und SSH nutzen sie nicht.",
+  "d63877d62d5b7547": "HTTPS-Kopplungslinks öffnen eine Seite auf {host}. Reine HTTP-Links, etwa im lokalen Netzwerk, und SSH nutzen sie nicht."
 }

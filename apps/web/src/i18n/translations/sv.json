@@ -11009,6 +11009,8 @@
   "7c1d2050b1191c1b": "Samplar vid behov",
   "d2b0987f8c907e13": "Samplar var {ms} ms",
   "4a3d538e12caed70": "{count, plural, one {Samplar var {seconds} sekund} other {Samplar var {seconds}:e sekund}}",
+  "a4eecfb90698f641": "Appfönster",
+  "752e9c14ca501f25": "Webbläsarflik",
   "32c787e014d8f2ec": "Underprocess i backend",
   "ca84041dbbfb9e45": "Electrons huvudprocess",
   "0693ca29c961e19b": "Renderare",
@@ -14174,5 +14176,9 @@
   "27d76249d09eb69f": "Granskningsguiden är klar",
   "faa3bb26abb39c93": "Granskningsguiden misslyckades",
   "b7df38b7d8792d78": "Öppna guiden",
-  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide"
+  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide",
+  "2c99d0383f8c2476": "Ortres Connect använder ett relä och tunnlar som drivs av T3 Tools, Inc. Anslutningar via lokalt nätverk, Tailscale och SSH använder dem inte.",
+  "4d9e7e0a5c3c1c06": "Ortres Connect använder reläet på {host}. Anslutningar via lokalt nätverk, Tailscale och SSH använder det inte.",
+  "b5a1a38887c46ecf": "HTTPS-länkar för parkoppling öppnar en sida på {host}, som drivs av T3 Tools, Inc. Vanliga HTTP-länkar, till exempel i det lokala nätverket, och SSH använder den inte.",
+  "d63877d62d5b7547": "HTTPS-länkar för parkoppling öppnar en sida på {host}. Vanliga HTTP-länkar, till exempel i det lokala nätverket, och SSH använder den inte."
 }

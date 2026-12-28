@@ -11021,6 +11021,8 @@
   "7c1d2050b1191c1b": "按需采样",
   "d2b0987f8c907e13": "每 {ms} 毫秒采样一次",
   "4a3d538e12caed70": "{count, plural, other {每 {seconds} 秒采样一次}}",
+  "a4eecfb90698f641": "应用窗口",
+  "752e9c14ca501f25": "浏览器标签页",
   "32c787e014d8f2ec": "后端子进程",
   "ca84041dbbfb9e45": "Electron 主进程",
   "0693ca29c961e19b": "渲染进程",
@@ -14186,5 +14188,9 @@
   "27d76249d09eb69f": "审查导览已就绪",
   "faa3bb26abb39c93": "审查导览生成失败",
   "b7df38b7d8792d78": "打开导览",
-  "9e91e9a77b664e4e": "无法开始生成审查导览"
+  "9e91e9a77b664e4e": "无法开始生成审查导览",
+  "2c99d0383f8c2476": "Ortres Connect 使用由 T3 Tools, Inc. 运营的中继和隧道。局域网、Tailscale 和 SSH 连接不使用它们。",
+  "4d9e7e0a5c3c1c06": "Ortres Connect 使用 {host} 上的中继。局域网、Tailscale 和 SSH 连接不使用它。",
+  "b5a1a38887c46ecf": "HTTPS 配对链接会打开 {host} 上由 T3 Tools, Inc. 运营的页面。普通 HTTP 链接（例如局域网链接）和 SSH 不使用该页面。",
+  "d63877d62d5b7547": "HTTPS 配对链接会打开 {host} 上的页面。普通 HTTP 链接（例如局域网链接）和 SSH 不使用该页面。"
 }

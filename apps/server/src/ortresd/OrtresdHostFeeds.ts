@@ -8,6 +8,7 @@ import { GitManager } from "../git/GitManager.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as Settings from "../serverSettings.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
+import * as OrtresdAuthAccessFeed from "./OrtresdAuthAccessFeed.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 
 const Feed = Schema.Union([
@@ -18,6 +19,7 @@ const Feed = Schema.Union([
       "pullRequestStates",
       "gitPullRequestStates",
       "branches",
+      "authAccess",
     ]),
   }),
   Schema.Struct({ topic: Schema.Literal("pullRequestChanges"), reference: PullRequestRef }),
@@ -37,6 +39,7 @@ export const makeHandlers = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const git = yield* GitManager;
   const vcsStatus = yield* VcsStatusBroadcaster;
+  const authAccess = yield* OrtresdAuthAccessFeed.make;
   const scope = yield* Effect.scope;
   const followed = new Map<string, Fiber.Fiber<boolean>>();
 
@@ -61,6 +64,8 @@ export const makeHandlers = Effect.gen(function* () {
         return Stream.unwrap(git.subscribePullRequestStateChanges);
       case "branches":
         return vcsStatus.streamBranchChanges;
+      case "authAccess":
+        return authAccess;
       case "pullRequestChanges":
         return pullRequests.changes(feed.reference).pipe(Stream.map(() => null));
     }
