@@ -83,7 +83,8 @@ const make = Effect.gen(function* () {
 
   const makeAuth: AcpRegistryAuthHost["Service"]["make"] = Effect.fn("OrtresdProviderAuth.make")(
     function* (options) {
-      const { instanceId, settings, cwd, environment } = options;
+      const { instanceId, settings, cwd } = options;
+      const environment = wireEnvironment(options.environment);
       const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
       const coordinator = Option.getOrUndefined(
         yield* Effect.serviceOption(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator),
@@ -240,7 +241,7 @@ const make = Effect.gen(function* () {
           instanceId,
           settings,
           cwd,
-          environment: wireEnvironment(environment),
+          environment,
         }).pipe(Stream.runForEach(handle));
       });
 

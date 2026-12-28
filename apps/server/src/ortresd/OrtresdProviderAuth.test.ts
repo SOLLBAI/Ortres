@@ -154,12 +154,12 @@ const setup = Effect.gen(function* () {
                 detail: "No runner",
               }),
             ),
-          resolve: (_settings, cwd) =>
+          resolve: (_settings, cwd, env) =>
             Effect.acquireRelease(
               log("agent made").pipe(
                 Effect.as({
                   distribution: "local" as const,
-                  spawn: { command: "agent", args: [], cwd },
+                  spawn: { command: "agent", args: [], cwd, env },
                 }),
               ),
               () => log("agent removed"),
@@ -215,7 +215,10 @@ it.live("keeps sessions out from the start of a change to its end", () =>
     yield* ask({ _tag: "Agent", id: 4 });
     assert.deepStrictEqual(yield* ortresd.answer, {
       id: 4,
-      value: { distribution: "local", spawn: { command: "agent", args: [], cwd: "/work" } },
+      value: {
+        distribution: "local",
+        spawn: { command: "agent", args: [], cwd: "/work", env: { KEY: "value" } },
+      },
     });
     yield* ask({ _tag: "Release", id: 4 });
     yield* ask({ _tag: "Release", id: 3 });
