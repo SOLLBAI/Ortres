@@ -88,15 +88,16 @@ struct Sent {
     /// Counts up: one send can overtake another on its way.
     revision: u64,
     instances: Vec<Entry>,
-    /// The `ServerProvider`s of instances that could not be made.
-    unavailable: Vec<Value>,
+    /// Every `ServerProvider` as Node shows it. An instance's own snapshot has no models until its
+    /// first check, where these keep the ones of the last start.
+    providers: Vec<Value>,
 }
 
 #[derive(Default)]
 struct Known {
     revision: Option<u64>,
     instances: Vec<Entry>,
-    unavailable: Vec<Value>,
+    providers: Vec<Value>,
 }
 
 /// What Node sent last. Node sends it before the threads run here, so it outlives no adapter.
@@ -116,7 +117,7 @@ impl KnownInstances {
             *known = Known {
                 revision: Some(sent.revision),
                 instances: sent.instances,
-                unavailable: sent.unavailable,
+                providers: sent.providers,
             };
         }
         Some(())
@@ -277,10 +278,7 @@ impl ProviderAdapterInstances for NodeInstances {
 
 impl ProviderTurnStartProviders for NodeInstances {
     fn get_providers(&self) -> BoxFuture<'_, Vec<Value>> {
-        let known = self.known.lock();
-        let made = known.instances.iter().map(|entry| &entry.snapshot);
-        let providers = made.chain(&known.unavailable).cloned().collect();
-        ready(providers).boxed()
+        ready(self.known.lock().providers.clone()).boxed()
     }
 }
 

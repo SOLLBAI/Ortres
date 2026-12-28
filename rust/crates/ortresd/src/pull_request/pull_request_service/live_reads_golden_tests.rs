@@ -280,3 +280,41 @@ async fn without_node_no_read_asks_the_host() {
     }
     assert_eq!(lock(&replay).asked.len(), 0);
 }
+
+#[tokio::test]
+async fn an_agent_reads_and_reruns_a_check_of_github_here() {
+    let replay = whole_recording();
+    let job = "repos/acme/web/actions/jobs/5";
+    let log = json!({ "status": 200, "body": "setup\nbuild\nError: boom\n" });
+    lock(&replay).recorded.extend([
+        json!({ "method": "GET", "path": format!("{job}/logs"), "answer": log }),
+        json!({ "method": "GET", "path": job, "answer": {
+            "status": 200, "body": json!({ "run_id": 1 }).to_string(),
+        }}),
+        json!({ "method": "POST", "path": format!("{job}/rerun"), "answer": {
+            "status": 201, "body": "{}",
+        }}),
+    ]);
+    let server = reading(&replay, "https://github.com/acme/api.git").await;
+    let service = &server.live.rpc.pull_requests;
+    let input = json!({
+        "projectId": "p1", "repository": "acme/web", "number": 10,
+        "check": "build", "tailLines": 2,
+    });
+    let logs = within(service.check_logs(&input)).await.unwrap();
+    assert_eq!(
+        json!(logs),
+        json!([{
+            "name": "build",
+            "url": "https://github.com/acme/web/actions/runs/1/job/5",
+            "log": "build\nError: boom",
+            "truncated": true,
+            "detail": null,
+        }])
+    );
+    let reruns = within(service.rerun_checks(&input)).await.unwrap();
+    assert_eq!(
+        json!(reruns),
+        json!([{ "name": "build", "rerun": true, "detail": null }])
+    );
+}

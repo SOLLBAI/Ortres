@@ -134,7 +134,7 @@ pub(crate) struct ConnectPaths {
     pub(crate) cwd: String,
     pub(crate) base_dir: String,
     state_dir: String,
-    provider_status_cache_dir: String,
+    pub(crate) provider_status_cache_dir: String,
     pub(crate) attachments_dir: String,
 }
 

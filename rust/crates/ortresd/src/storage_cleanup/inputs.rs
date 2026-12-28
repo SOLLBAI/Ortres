@@ -38,8 +38,8 @@ pub fn held(lease: &dyn CleanupLease) -> Result<(), CleanupError> {
 pub trait StorageCleanupInputs: Send + Sync {
     /// `withWorkspaceLease` of Node, which turn starts, rewinds and terminals there take.
     fn workspace_lease<'a>(&'a self, path: &'a str) -> Answer<'a, Box<dyn CleanupLease>>;
-    /// `cleanDeletedThreadHarnessState` and `purgeDeletedThreadContent`: Node writes those
-    /// tables.
+    /// `cleanDeletedThreadHarnessState` and `purgeDeletedThreadContent`: the owner of
+    /// the threads writes those tables.
     fn clean_thread_records(&self) -> Answer<'_, ()>;
     /// `getSettings`.
     fn get_settings(&self) -> Answer<'_, ServerSettings>;

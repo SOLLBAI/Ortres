@@ -34,6 +34,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import { readLegacySubagentThreadIds } from "../provider/legacySubagentThreadIds.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { wireJson } from "./OrtresdAcpSessions.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdProviderInstances from "./OrtresdProviderInstances.ts";
@@ -529,6 +530,7 @@ export const layerProviderRuntimeRecovery = Layer.effect(
       | OrtresdInternal.OrtresdThreadCalls
       | Path.Path
       | ProviderInstanceRegistry.ProviderInstanceRegistry
+      | ProviderRegistry.ProviderRegistry
       | Scope.Scope
       | SqlClient.SqlClient
     >();

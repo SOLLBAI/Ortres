@@ -213,7 +213,8 @@ mod tests {
             back_up(&path, HEAD + 1, &folder, "one.sqlite"),
             Err(BackupError::Open(OpenError::MigrationHead { .. }))
         ));
-        assert!(files(&folder).is_empty());
+        assert!(!folder.exists());
+        fs::create_dir(&folder).expect("folder");
         fs::write(folder.join("one.sqlite"), "older").expect("file");
         assert!(matches!(
             back_up(&path, HEAD, &folder, "one.sqlite"),

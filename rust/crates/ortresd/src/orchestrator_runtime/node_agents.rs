@@ -33,6 +33,7 @@ use super::node_instances::MakeAdapter;
 use crate::acp_registry_host::{AcpRegistryHost, AcpRegistryHostInput};
 use crate::acp_registry_routes::{ConnectPayload, watch_instance};
 use crate::node_calls::NodeCalls;
+use crate::provider::event_ndjson_logger::EventNdjsonLogger;
 
 const RESOLVE: &str = "orchestrationAgentResolve";
 const EVENTS: &str = "orchestrationAgentEvents";
@@ -138,6 +139,8 @@ pub struct ThreadAgents {
     host: AcpRegistryHost,
     coordinator: AcpRegistryRuntimeCoordinator,
     told: Told,
+    /// Whether Node logs native events.
+    native_events: bool,
     /// The instances whose published commands, options and sign-in links Node gets.
     watched: Mutex<HashSet<String>>,
     tasks: Mutex<JoinSet<()>>,
@@ -149,7 +152,8 @@ impl ThreadAgents {
         let told = Told::new(Arc::clone(&input.node), &mut tasks);
         let coordinator = make_runtime_coordinator();
         let logged = told.clone();
-        let native_events = input.host.native_events.then(|| {
+        let logs_native_events = input.host.native_events;
+        let native_events = logs_native_events.then(|| {
             let write: NativeEventWrite = Arc::new(move |event, thread_id| {
                 logged.tell(json!({
                     "_tag": "NativeEvent",
@@ -179,8 +183,27 @@ impl ThreadAgents {
             host,
             coordinator,
             told,
+            native_events: logs_native_events,
             watched: Mutex::default(),
             tasks: Mutex::new(tasks),
+        })
+    }
+
+    /// Node's native event log, for the other providers. `None` when it keeps none.
+    pub fn native_event_logger(&self) -> Option<EventNdjsonLogger> {
+        let told = self.told.clone();
+        self.native_events.then(|| EventNdjsonLogger {
+            // Only Node knows the file.
+            file_path: String::new(),
+            write: Arc::new(move |event, thread_id| {
+                told.tell(json!({
+                    "_tag": "NativeEvent",
+                    "event": event,
+                    "threadId": thread_id,
+                }));
+                ready(()).boxed()
+            }),
+            close: Arc::new(|| ready(()).boxed()),
         })
     }
 

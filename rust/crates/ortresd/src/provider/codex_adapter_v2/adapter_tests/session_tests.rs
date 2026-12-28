@@ -21,6 +21,7 @@ use super::harness::{
 use crate::provider::codex_gateway::{
     CredentialLease, InferenceGatewayAccess, make_codex_gateway_source,
 };
+use crate::provider::drivers::codex_driver::check_compatibility;
 use crate::provider::model_manifest::BUNDLED_MODEL_MANIFEST;
 use crate::provider::provider_compatibility::{package_version, resolve_provider_compatibility};
 
@@ -314,7 +315,7 @@ async fn refuses_to_open_a_session_on_a_codex_version_marked_broken() {
     ];
     let mut setup = Setup::new("broken-version", entries);
     setup.change_options = Some(Box::new(|options| {
-        options.compatibility = Some(Arc::new(|version| {
+        options.compatibility = Some(check_compatibility(Arc::new(|version| {
             let manifest = BUNDLED_MODEL_MANIFEST.as_ref().unwrap();
             resolve_provider_compatibility(
                 manifest.compatibility.as_deref(),
@@ -322,7 +323,7 @@ async fn refuses_to_open_a_session_on_a_codex_version_marked_broken() {
                 Some(version),
                 package_version(),
             )
-        }));
+        })));
     }));
     let error = open_error(setup).await.to_cause();
     assert_eq!(error["_tag"], "ProviderAdapterOpenSessionError");
@@ -339,7 +340,9 @@ async fn fails_the_open_when_initialize_never_answers_during_open() {
     let entries = preamble("initialize-hung-open", "unused", "unused")[..2].to_vec();
     let mut setup = Setup::new("initialize-hung-open", entries).gate(never_initializes());
     setup.change_options = Some(Box::new(|options| {
-        options.compatibility = Some(Arc::new(|_| panic!("initialize never answers")));
+        options.compatibility = Some(check_compatibility(Arc::new(|_| {
+            panic!("initialize never answers")
+        })));
     }));
     let error = open_error(setup).await;
     assert_eq!(error.tag(), "ProviderAdapterOpenSessionError");

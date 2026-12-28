@@ -213,6 +213,7 @@ async fn answer(
             .await
             .map(|()| Value::Null),
         M::RunAction
+        | M::RerunChecks
         | M::UpdateChangeRequest
         | M::Comment
         | M::UpdateComment

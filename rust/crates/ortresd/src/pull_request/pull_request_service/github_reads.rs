@@ -13,7 +13,9 @@ use crate::forge::source_control_github::server_git_hub_pull_request_provider::{
 };
 use crate::forge::source_control_github::server_git_hub_request_policy::GitHubRequestContext;
 use crate::server_pull_request_provider::provider_diff_file_contents::ProviderRepositoryRef;
-use crate::server_pull_request_provider::{ProviderRepositoryNumber, PullRequestProviderError};
+use crate::server_pull_request_provider::{
+    ProviderCheckReference, ProviderRepositoryNumber, PullRequestProviderError,
+};
 
 fn with_nulls(value: &mut Value, keys: &[&str]) {
     if let Some(fields) = value.as_object_mut() {
@@ -177,6 +179,14 @@ pub(super) async fn answer(
                 .get_change_request_watch_fingerprint(context, at, number)
                 .await?;
             encoded(method, fingerprint)
+        }
+        M::GetCheckLogs => {
+            let checks: Vec<ProviderCheckReference> = required(method, input, "checks")?;
+            let tail_lines = required(method, input, "tailLines")?;
+            let logs = provider
+                .get_check_logs(context, at, number, &checks, tail_lines)
+                .await?;
+            encoded(method, logs)
         }
         M::GetReviewThreadComments => {
             let page = provider

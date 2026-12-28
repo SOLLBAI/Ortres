@@ -185,27 +185,50 @@ describe("ORTRES_RUST_ORCHESTRATOR", () => {
     }).pipe(Effect.scoped),
   );
 
-  const codex = ProviderInstanceId.make("codex");
-  const codexKind = ProviderDriverKind.make("codex");
+  it.live("leaves Codex threads to ortresd too, but never those of a Codex that is off", () =>
+    Effect.gen(function* () {
+      const codex = ProviderInstanceId.make("codex");
+      const driver = ProviderDriverKind.make("codex");
+      for (const [enabled, owner] of [
+        [true, "ortresd"],
+        [false, "node"],
+        [undefined, "node"],
+      ] as const) {
+        const ortresd = yield* fakeOrtresd(Effect.succeed({ owner: "ortresd", backup: "/backup" }));
+        const instance = enabled === undefined ? { driver } : { driver, enabled };
+        const started = yield* start(
+          { ...ortresd.environment, ORTRES_RUST_ORCHESTRATOR: "1" },
+          {
+            settings: { providerInstances: { ...replayInstance, [codex]: instance } },
+            threads: ["replay", "codex"],
+          },
+        );
+        assert.strictEqual(started.owner, owner, `enabled: ${enabled}`);
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  const cursor = ProviderInstanceId.make("cursor");
+  const cursorKind = ProviderDriverKind.make("cursor");
   it.live.each([
     [
       "a provider it cannot run is on",
-      "provider codex is on",
+      "provider cursor is on",
       {
         settings: {
-          providerInstances: { ...replayInstance, [codex]: { driver: codexKind, enabled: true } },
+          providerInstances: { ...replayInstance, [cursor]: { driver: cursorKind, enabled: true } },
         },
       },
     ],
     [
       "one would be turned on at startup",
-      "provider codex is on",
-      { settings: { providerInstances: { ...replayInstance, [codex]: { driver: codexKind } } } },
+      "provider cursor is on",
+      { settings: { providerInstances: { ...replayInstance, [cursor]: { driver: cursorKind } } } },
     ],
     [
       "a thread uses another provider",
-      "a thread uses the provider codex",
-      { threads: ["replay", "codex"] },
+      "a thread uses the provider cursor",
+      { threads: ["replay", "cursor"] },
     ],
     [
       "a thread uses a provider that is off",
