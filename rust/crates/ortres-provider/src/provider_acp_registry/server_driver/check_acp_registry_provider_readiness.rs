@@ -56,7 +56,6 @@ use crate::provider_acp_registry::server_probe::{
 use crate::provider_acp_registry::server_text_generation::make_acp_registry_text_generation;
 use crate::provider_core::server_driver::{
     ProviderDriver, ProviderDriverCreateInput, ProviderDriverMetadata, ProviderInstance,
-    boxed_adapter,
 };
 use crate::provider_core::server_driver_snapshot::{
     DriverIdentity, DriverSnapshot, DriverSnapshotHooks, DriverSnapshotInput,
@@ -777,8 +776,8 @@ pub async fn create_acp_registry_provider_instance(
         invalidate_caches: Some(invalidate_caches),
         after_update: None,
         consume_reset_credit: None,
-        orchestration_adapter: boxed_adapter(orchestration_adapter),
-        text_generation: Box::new(text_generation),
+        orchestration_adapter: Arc::new(orchestration_adapter),
+        text_generation: Arc::new(text_generation),
         auth: Some(Box::new(auth.clone())),
         acp_session_management: None,
     };

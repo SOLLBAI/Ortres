@@ -6,11 +6,14 @@ use ortres_orchestration::provider_adapter_registry::ProviderAdapterRegistryV2Er
 use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
 use ortres_provider::provider_adapter_input::ProviderAdapterV2OpenSessionInput;
 use ortres_provider::provider_core::server_driver::{
-    ProviderContinuationIdentity, boxed_adapter, default_provider_continuation_identity,
+    ProviderContinuationIdentity, default_provider_continuation_identity,
 };
 use ortres_provider::provider_core::server_provider_adapter::{
     OrchestrationV2ProviderCapabilities, ProviderAdapterV2, ProviderAdapterV2SessionRuntime,
     ProviderSelectionTransitionInput, ProviderSelectionTransitionPlan,
+};
+use ortres_provider::provider_core::server_text_generation_operations::{
+    GitBranchNames, from_runner,
 };
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -59,7 +62,7 @@ impl ProviderAdapterV2 for NamedAdapter {
 fn instance(
     id: &str,
     driver: &str,
-    orchestration_adapter: Boxed,
+    orchestration_adapter: impl ProviderAdapterV2 + 'static,
     auth: Option<Boxed>,
 ) -> ProviderInstance {
     let continuation_identity: ProviderContinuationIdentity =
@@ -84,8 +87,11 @@ fn instance(
         after_update: None,
         driver_members: Arc::new(BuiltInDriverMembers {
             continuation_identity,
-            orchestration_adapter,
-            text_generation: Box::new(()),
+            orchestration_adapter: Arc::new(orchestration_adapter),
+            text_generation: Arc::new(from_runner(
+                Arc::new(|_| panic!("nothing writes text here")),
+                Arc::new(GitBranchNames),
+            )),
             auth,
             acp_session_management: None,
             consume_reset_credit: None,
@@ -130,12 +136,7 @@ fn registry(instances: Vec<ProviderInstance>) -> Arc<dyn ProviderAdapterRegistry
 
 #[tokio::test]
 async fn finds_the_adapter_a_driver_put_in() {
-    let registry = registry(vec![instance(
-        "lab",
-        "fake",
-        boxed_adapter(NamedAdapter("lab")),
-        None,
-    )]);
+    let registry = registry(vec![instance("lab", "fake", NamedAdapter("lab"), None)]);
     assert_eq!(registry.list().await, ["lab"]);
     let adapter = registry.get("lab").await.ok().unwrap();
     assert_eq!((adapter.instance_id(), adapter.driver()), ("lab", "fake"));
@@ -146,17 +147,14 @@ async fn finds_the_adapter_a_driver_put_in() {
 
 #[tokio::test]
 async fn leaves_out_an_instance_it_cannot_start_sessions_of() {
-    let registry = registry(vec![
-        instance("no-adapter", "fake", Box::new(()), None),
-        instance(
-            "unknown-sign-in",
-            "fake",
-            boxed_adapter(NamedAdapter("unknown-sign-in")),
-            Some(Box::new("a sign-in of another type")),
-        ),
-    ]);
+    let registry = registry(vec![instance(
+        "unknown-sign-in",
+        "fake",
+        NamedAdapter("unknown-sign-in"),
+        Some(Box::new("a sign-in of another type")),
+    )]);
     assert_eq!(registry.list().await, Vec::<String>::new());
-    let error = registry.get("no-adapter").await.err().unwrap();
+    let error = registry.get("unknown-sign-in").await.err().unwrap();
     assert!(matches!(
         error,
         ProviderAdapterRegistryV2Error::Lookup { .. }

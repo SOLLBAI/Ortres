@@ -27,7 +27,6 @@ use super::settings::MuseSettings;
 use crate::provider_acp::server_adapter::acp_driver_services::provider_instance_variables;
 use crate::provider_core::server_driver::{
     ProviderDriver, ProviderDriverCreateInput, ProviderDriverMetadata, ProviderInstance,
-    boxed_adapter,
 };
 use crate::provider_core::server_driver_snapshot::{
     DriverIdentity, DriverSnapshot, DriverSnapshotHooks, DriverSnapshotInput,
@@ -406,8 +405,8 @@ pub async fn create_muse_provider_instance(
         invalidate_caches: None,
         after_update: None,
         consume_reset_credit: None,
-        orchestration_adapter: boxed_adapter(orchestration_adapter),
-        text_generation: Box::new(text_generation),
+        orchestration_adapter: Arc::new(orchestration_adapter),
+        text_generation: Arc::new(text_generation),
         auth: None,
         acp_session_management: None,
     };
@@ -441,4 +440,4 @@ pub fn muse_driver(env: MuseDriverEnv) -> ProviderDriver<MuseSettings> {
 
 #[cfg(test)]
 #[path = "driver_tests.rs"]
-mod driver_tests;
+pub(crate) mod driver_tests;

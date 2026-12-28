@@ -294,6 +294,13 @@ export class ServerSettingsService extends Context.Service<
       use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | ServerSettingsError, R>;
 
+    /**
+     * Runs `write`, in which ortresd changes the settings file and the secrets it names, in turn
+     * with the writes made here. Both are read again, and subscribers hear of the change, before
+     * the turn ends, however it ends.
+     */
+    readonly withExternalWrite: (write: Effect.Effect<void>) => Effect.Effect<void>;
+
     readonly streamChanges: Stream.Stream<ServerSettings>;
 
     /** Subscribe before reading a snapshot to retain changes before lazy stream startup. */
@@ -357,6 +364,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       ),
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
+    withExternalWrite: writeSemaphore.withPermits(1),
     streamChanges: Stream.empty,
     subscribeChanges: Effect.succeed(Stream.empty),
   } satisfies ServerSettingsService["Service"];
@@ -1339,12 +1347,24 @@ const make = Effect.gen(function* () {
   const withSettingsSnapshot: ServerSettingsService["Service"]["withSettingsSnapshot"] = (use) =>
     writeSemaphore.withPermits(1)(getMaterializedSettings.pipe(Effect.flatMap(use)));
 
-  const revalidateAndEmit = writeSemaphore.withPermits(1)(
-    Effect.gen(function* () {
-      const { settings } = yield* reloadSettings;
-      yield* emitChange(settings);
-    }),
-  );
+  const revalidateInTurn = Effect.gen(function* () {
+    const { settings } = yield* reloadSettings;
+    yield* emitChange(settings);
+  });
+  const revalidateAndEmit = writeSemaphore.withPermits(1)(revalidateInTurn);
+
+  // A secret can change while the file stays the same, so subscribers hear of every external write.
+  const withExternalWrite: ServerSettingsService["Service"]["withExternalWrite"] = (write) =>
+    writeSemaphore.withPermits(1)(
+      write.pipe(
+        Effect.ensuring(
+          invalidateMaterialized.pipe(
+            Effect.andThen(revalidateInTurn),
+            Effect.ignoreCause({ log: true }),
+          ),
+        ),
+      ),
+    );
 
   // `ready` completes once the watch is registered, or once it fails to be.
   const watchFileChanges = (filePath: string, ready: Deferred.Deferred<void>) => {
@@ -1498,6 +1518,7 @@ const make = Effect.gen(function* () {
         }),
       ),
     withSettingsSnapshot,
+    withExternalWrite,
     get streamChanges() {
       return materializeChanges(Stream.fromPubSub(changesPubSub));
     },

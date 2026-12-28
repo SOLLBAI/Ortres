@@ -431,6 +431,346 @@ async fn counts_per_turn_usage_for_a_local_glm_command() {
     assert_eq!(events.last().unwrap()["status"], "completed");
 }
 
+struct Form {
+    scenario: &'static str,
+    config: Value,
+    schema: Value,
+    questions: Value,
+    answers: Option<Value>,
+    /// The `content` of the accepted answer; without one the form is cancelled.
+    content: Option<Value>,
+}
+
+/// Droid 0.243.0 pairs each choice with an optional free-form companion field.
+fn droid_schema() -> Value {
+    let choice = |title: &str| {
+        json!({
+            "type": "string",
+            "title": title,
+            "description": "Which reply format?",
+            "oneOf": [
+                { "const": "option_0", "title": "JSON" },
+                { "const": "option_1", "title": "Plain text" },
+                { "const": "other", "title": "Other answer" },
+            ],
+        })
+    };
+    json!({
+        "type": "object",
+        "properties": {
+            "question_1": choice("Format"),
+            "question_1_other": { "type": "string" },
+            "question_2": choice("Alternative"),
+            "question_2_other": { "type": "string" },
+        },
+        "required": ["question_1", "question_2"],
+    })
+}
+
+fn droid_questions() -> Value {
+    let question = |id: &str, header: &str| {
+        json!({
+            "id": id,
+            "header": header,
+            "question": "Which reply format?",
+            "options": [
+                { "label": "JSON", "description": "JSON", "value": "option_0" },
+                { "label": "Plain text", "description": "Plain text", "value": "option_1" },
+            ],
+        })
+    };
+    json!([
+        question("question_1", "Format"),
+        question("question_2", "Alternative")
+    ])
+}
+
+fn omp() -> Value {
+    let mut config = local("/usr/local/bin/omp");
+    config["commandArgs"] = json!(["acp"]);
+    config
+}
+
+fn omp_form(scenario: &'static str, answers: Value, content: Value) -> Form {
+    Form {
+        scenario,
+        config: omp(),
+        schema: json!({
+            "type": "object",
+            "properties": {
+                "q0": {
+                    "type": "string",
+                    "title": "Approve this exact code-only commit?",
+                    "description": "Safety-hook false positive",
+                    "oneOf": [
+                        {
+                            "const": "Approve",
+                            "title": "Approve",
+                            "description": "Commit the verified fix.",
+                        },
+                        { "const": "Hold", "title": "Hold" },
+                    ],
+                    "default": "Approve",
+                },
+                "q0__other": { "type": "string", "title": "Other (type your own)" },
+            },
+        }),
+        questions: json!([{
+            "id": "q0",
+            "header": "Safety-hook false positive",
+            "question": "Approve this exact code-only commit?",
+            "options": [
+                {
+                    "label": "Approve",
+                    "value": "Approve",
+                    "description": "Commit the verified fix.",
+                },
+                { "label": "Hold", "value": "Hold", "description": "Hold" },
+            ],
+        }]),
+        answers: Some(answers),
+        content: Some(content),
+    }
+}
+
+fn unrelated_form(scenario: &'static str, config: Value) -> Form {
+    Form {
+        scenario,
+        config,
+        schema: json!({ "type": "object", "properties": { "name": { "type": "string" } } }),
+        questions: json!([{
+            "id": "name",
+            "header": "Question 1",
+            "question": "Your answer?",
+            "options": [],
+            "required": false,
+        }]),
+        answers: Some(json!({ "name": "Ada" })),
+        content: Some(json!({ "name": "Ada" })),
+    }
+}
+
+fn droid_form(
+    scenario: &'static str,
+    config: Value,
+    answers: Option<Value>,
+    content: Option<Value>,
+) -> Form {
+    Form {
+        scenario,
+        config,
+        schema: droid_schema(),
+        questions: droid_questions(),
+        answers,
+        content,
+    }
+}
+
+fn forms() -> Vec<Form> {
+    let custom = json!({ "question_1": "option_1", "question_2": "Markdown" });
+    let custom_content = json!({
+        "question_1": "option_1",
+        "question_2": "other",
+        "question_2_other": "Markdown",
+    });
+    // What `appendUserInputAttachmentPaths` makes of an answer with two attachments.
+    let attached = "\n\nAttached image \"shot.png\": \"/files/droid-shot.png\"\nAttached file \"spec.txt\": \"/files/droid-spec.txt\"";
+    let notes = "option_1\n\nAttached notes: keep this custom text";
+    vec![
+        omp_form(
+            "OMP selected option",
+            json!({ "q0": "Approve" }),
+            json!({ "q0": "Approve" }),
+        ),
+        omp_form(
+            "OMP custom answer",
+            json!({ "q0": "Please wait" }),
+            json!({ "q0__other": "Please wait" }),
+        ),
+        unrelated_form("OMP unrelated form uses generic mapping", omp()),
+        droid_form(
+            "preserves selected IDs and encodes custom answers",
+            agent("factory-droid"),
+            Some(custom.clone()),
+            Some(custom_content.clone()),
+        ),
+        droid_form(
+            "extracts the paired form for a local droid command",
+            local("/opt/droid/bin/droid"),
+            Some(custom),
+            Some(custom_content),
+        ),
+        droid_form(
+            "preserves selected labels and attachment paths in custom answers",
+            agent("factory-droid"),
+            Some(json!({ "question_1": format!("option_1{attached}"), "question_2": notes })),
+            Some(json!({
+                "question_1": "other",
+                "question_1_other": format!("Plain text{attached}"),
+                "question_2": "other",
+                "question_2_other": notes,
+            })),
+        ),
+        droid_form(
+            "cancels without accepting answers",
+            agent("factory-droid"),
+            None,
+            None,
+        ),
+        unrelated_form("falls back for an unrelated form", agent("factory-droid")),
+        // OpenCode 2.1 pairs each qN choice with a qN_custom free-form companion.
+        Form {
+            scenario: "OpenCode keeps the selected option and hides the custom companion",
+            config: {
+                let mut config = local("/usr/local/bin/opencode");
+                config["commandArgs"] = json!(["acp"]);
+                config
+            },
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "q0": {
+                        "type": "string",
+                        "title": "Color preference",
+                        "description": "Which color do you prefer?",
+                        "oneOf": [
+                            {
+                                "const": "red",
+                                "title": "Red",
+                                "description": "Choose the color red",
+                            },
+                            { "const": "blue", "title": "Blue" },
+                        ],
+                        "default": "red",
+                    },
+                    "q0_custom": {
+                        "type": "string",
+                        "title": "Color preference (other)",
+                        "description": "Type your own answer",
+                        "minLength": 1,
+                    },
+                },
+            }),
+            questions: json!([{
+                "id": "q0",
+                "header": "Color preference",
+                "question": "Which color do you prefer?",
+                "options": [
+                    { "label": "Red", "description": "Choose the color red", "value": "red" },
+                    { "label": "Blue", "description": "Blue", "value": "blue" },
+                ],
+                "allowCustomAnswer": true,
+            }]),
+            answers: Some(json!({ "q0": "blue" })),
+            content: Some(json!({ "q0": "blue" })),
+        },
+        Form {
+            scenario: "Devin allowOther choice accepts a typed answer",
+            config: agent("devin"),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "q0": {
+                        "type": "string",
+                        "title": "Fruit",
+                        "description": "Which fruit?",
+                        "oneOf": [
+                            { "const": "Apple", "title": "Apple" },
+                            { "const": "Banana", "title": "Banana" },
+                        ],
+                    },
+                },
+                "required": ["q0"],
+            }),
+            questions: json!([{
+                "id": "q0",
+                "header": "Fruit",
+                "question": "Which fruit?",
+                "options": [
+                    { "label": "Apple", "description": "Apple", "value": "Apple" },
+                    { "label": "Banana", "description": "Banana", "value": "Banana" },
+                ],
+            }]),
+            answers: Some(json!({ "q0": "Mango" })),
+            content: Some(json!({ "q0": "Mango" })),
+        },
+    ]
+}
+
+// AcpAdapterV2.test.ts:2145 "Registry elicitation $scenario"
+#[tokio::test]
+async fn asks_the_question_of_a_form_and_answers_in_the_fields_of_its_agent() {
+    for form in forms() {
+        let scenario = form.scenario;
+        let mut params = json!({
+            "mode": "form",
+            "sessionId": SESSION,
+            "message": "Your answer?",
+            "requestedSchema": form.schema,
+        });
+        if form.config == agent("devin") {
+            params["_meta"] = json!({ "cognition.ai/allowOther": true });
+        }
+        let accepted = match form.content {
+            Some(content) => json!({ "action": "accept", "content": content }),
+            None => json!({ "action": "cancel" }),
+        };
+        let mut frames = open_frames();
+        frames.extend([
+            json!({
+                "type": "emit_inbound",
+                "label": "elicitation/create",
+                "frame": { "kind": "request", "method": "elicitation/create", "params": params },
+            }),
+            json!({
+                "type": "expect_outbound",
+                "label": "elicitation/create.result",
+                "frame": {
+                    "kind": "response",
+                    "method": "elicitation/create",
+                    "result": accepted,
+                },
+            }),
+            answer("session/prompt", json!({ "stopReason": "end_turn" })),
+        ]);
+        let script = WireScript::new(frames);
+        let agent = script.clone();
+        let wire = WireServices::make();
+        let options = AcpRegistryAdapterV2Options {
+            make_runtime: Some(Arc::new(move |input| {
+                let runtime = agent.runtime(input) as AcpRuntimeRef;
+                std::future::ready(Ok(runtime)).boxed()
+            })),
+            ..options(form.config)
+        };
+        let services = fixture(false).services;
+        let adapter = make_acp_registry_adapter_v2(options, &services, wire.services.clone()).await;
+        let model = selection("default", &[]);
+        let mut session = WireSession::open(&adapter, "approval-required", model.clone(), None)
+            .await
+            .unwrap();
+        session.start(1, model).await;
+        let asked = session
+            .until(|event| event["turnItem"]["type"] == "user_input_request")
+            .await
+            .pop()
+            .unwrap();
+        assert_eq!(asked["turnItem"]["questions"], form.questions, "{scenario}");
+        let response = ProviderAdapterV2RuntimeRequestResponseInput {
+            request_id: asked["turnItem"]["requestId"].as_str().unwrap().to_owned(),
+            decision: None,
+            feedback: None,
+            answers: form.answers,
+        };
+        soon(session.runtime.respond_to_runtime_request(response))
+            .await
+            .unwrap();
+        let events = session.collect_turn().await;
+        assert_eq!(events.last().unwrap()["status"], "completed", "{scenario}");
+        session.close(&script).await;
+    }
+}
+
 // AcpRegistryAdapterV2.test.ts:3016 "surfaces Mistral's retry notice for a local vibe command"
 #[tokio::test]
 async fn surfaces_mistrals_retry_notice_for_a_local_vibe_command() {

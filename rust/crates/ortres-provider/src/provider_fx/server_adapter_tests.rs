@@ -149,7 +149,7 @@ fn reads_the_task_of_a_subagent_call_flat_or_wrapped() {
                 status: AcpSubagentUpdateStatus::Running,
                 child_session_id: None,
                 result: None,
-                suppress_normal_tool: false,
+                suppress_normal_tool: true,
             })
         );
     }

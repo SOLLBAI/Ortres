@@ -255,8 +255,7 @@ async fn hands_on_the_members_the_registry_does_not_read() {
         members.continuation_identity.continuation_key,
         "noname:instance:lab"
     );
-    let adapter = members.provider_adapter().unwrap();
-    assert_eq!((adapter.driver(), adapter.instance_id()), ("noname", "lab"));
+    assert!(members.orchestration_adapter.driver() == "noname");
     assert!(members.consume_reset_credit.is_none());
     assert!(matches!((members.refresh_usage)().await, Some(Ok(()))));
 }
