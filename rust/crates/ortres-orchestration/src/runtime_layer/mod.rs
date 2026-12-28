@@ -10,14 +10,14 @@
 
 use std::sync::Arc;
 
-use ortres_provider::provider_core::server_handoff_budget::handoff_token_cap_config;
 use ortres_provider::provider_core::server_id_allocator::IdAllocatorV2;
 use ortres_provider::provider_core::server_id_allocator::allocate::{self, EventInput};
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
+use ortres_provider::server_handoff_budget::handoff_token_cap_config;
 use ortres_provider::server_mcp_provider_sessions::McpProviderSessions;
 use ortres_shared::agent_scope::AgentScopeShape;
 use ortres_store::payload_scalars::format_iso_millis;
-use ortres_store::thread_projection_wire::detail::project_turn_item_for_detail;
+use ortres_store::thread_projection_wire::project_turn_item_for_detail;
 use ortres_store::thread_pull_requests::ChangeRequestHosts;
 use ortres_store::tool_output_attachments::thread_html_render_attachment_ids;
 use serde_json::Value;
@@ -402,9 +402,10 @@ pub async fn layer(
         clock: Arc::clone(clock),
         project_turn_item_for_detail: Arc::new(project_turn_item_for_detail),
     }));
+    let effect_threads = Arc::new(adapters::Threads(Arc::clone(&threads)));
     let titles = thread_title_regeneration::layer(ThreadTitleRegenerationServices {
-        thread_records: threads.clone(),
-        thread_dispatch: threads.clone(),
+        thread_records: effect_threads.clone(),
+        thread_dispatch: effect_threads.clone(),
         projects: Arc::new(sql.clone()),
         server_settings: Arc::clone(&host.server_settings),
         text_generation: host.title_generation,
@@ -412,7 +413,7 @@ pub async fn layer(
     });
 
     let executor = layer_executor(EffectExecutorServices {
-        threads: Arc::new(adapters::Threads(Arc::clone(&threads))),
+        threads: effect_threads,
         settings: Arc::clone(&host.server_settings),
         native_threads: Arc::new(adapters::NativeThreads(Arc::clone(&host.provider_adapters))),
         provider_adapters: host.provider_adapters,

@@ -17,7 +17,7 @@ use crate::effect_worker::{
     ThreadCallError, error_cause,
 };
 use crate::orchestrator::helpers::text;
-use crate::orchestrator::{OrchestratorError, RenderAttachmentIds};
+use crate::orchestrator::{OrchestratorError, OrchestratorV2DispatchResult, RenderAttachmentIds};
 use crate::provider_adapter_registry::ProviderAdapterRegistryV2;
 use crate::provider_turn_start_service::{
     self, ProviderTurnStartError, ProviderTurnStartExit, ProviderTurnStartInput,
@@ -29,6 +29,7 @@ use crate::run_finalization_service::{
     RunFinalizationProjections, ThreadShell,
 };
 use crate::sql_client::SqlClient;
+use crate::thread_management_inputs::{ThreadDispatch, ThreadRecordReads};
 use crate::thread_management_service::{
     StopDelegatedTasksInput, ThreadManagementError, ThreadManagementFailure,
     ThreadManagementService,
@@ -112,6 +113,26 @@ impl EffectThreads for Threads {
             };
             (self.0.stop_delegated_tasks(input).await).map_err(call_failed)
         })
+    }
+}
+
+impl ThreadRecordReads for Threads {
+    fn get_thread_records<'a>(
+        &'a self,
+        thread_id: &'a str,
+        fields: &'a [ProjectionRecordField],
+        filter: ProjectionRecordFilter,
+    ) -> BoxFuture<'a, Result<ThreadRecords, OrchestratorError>> {
+        ThreadRecordReads::get_thread_records(&**self.0, thread_id, fields, filter)
+    }
+}
+
+impl ThreadDispatch for Threads {
+    fn dispatch<'a>(
+        &'a self,
+        command: &'a Value,
+    ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, ThreadManagementFailure>> {
+        ThreadDispatch::dispatch(&**self.0, command)
     }
 }
 
