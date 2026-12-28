@@ -11,6 +11,7 @@
 //! A request for any other instance is handed back to Node before anything starts.
 
 pub(crate) mod chat_gpt;
+mod cursor;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -462,7 +463,8 @@ struct Registration {
     id: String,
     instance_id: String,
     link: Arc<Link>,
-    controller: Controller,
+    /// Of a sign-in built on the shared auth flow; Cursor has its own.
+    controller: Option<Controller>,
     chat_gpt: Option<ChatGptAuth>,
     auth: Arc<dyn ProviderAuthController>,
     scope: ProviderAuthScope,
@@ -629,10 +631,12 @@ impl SignIns {
             .is_some()
     }
 
-    fn signs_in_with_chat_gpt(&self, instance_id: &str) -> bool {
+    fn signs_in_an_acp_agent(&self, instance_id: &str) -> bool {
         let table = lock(&self.instances.table);
         let registration = table.of_instance(instance_id);
-        registration.is_some_and(|registration| registration.chat_gpt.is_some())
+        registration.is_some_and(|registration| {
+            registration.controller.is_some() && registration.chat_gpt.is_none()
+        })
     }
 
     fn registration(&self, id: &str) -> Result<Arc<Registration>, Failure> {
@@ -696,7 +700,7 @@ impl SignIns {
                 gate,
             }),
             link,
-            controller,
+            controller: Some(controller),
             chat_gpt: None,
             scope,
         });
@@ -859,7 +863,7 @@ impl SignIns {
         require_scope(&client.scopes, SCOPE)?;
         let (instance_id, session_id) = self.client_target(payload, client)?;
         if tag == LOGOUT_ACP_REGISTRY {
-            if self.signs_in_with_chat_gpt(&instance_id) {
+            if !self.signs_in_an_acp_agent(&instance_id) {
                 return Err(hand_back_because(HandBack::Unsupported));
             }
             return self.logout_acp_registry(node, instance_id).await;
@@ -923,12 +927,16 @@ impl SignIns {
             INVALIDATE => {
                 let RegistrationPayload { registration_id } = decode(tag, payload)?;
                 let registration = self.registration(&registration_id)?;
-                registration.controller.invalidate().await;
+                if let Some(controller) = &registration.controller {
+                    controller.invalidate().await;
+                }
             }
             REFRESH_METHODS => {
                 let RegistrationPayload { registration_id } = decode(tag, payload)?;
                 let registration = self.registration(&registration_id)?;
-                registration.controller.refresh_methods().await;
+                if let Some(controller) = &registration.controller {
+                    controller.refresh_methods().await;
+                }
             }
             _ => return Err(Failure::Die(json!(format!("Unknown request {tag}")))),
         }
@@ -959,6 +967,7 @@ impl SignIns {
         let sign_ins = self.clone();
         router = router.stream(REGISTER, move |payload, _| sign_ins.register(payload));
         router = chat_gpt::internal_routes(router, self);
+        router = cursor::internal_routes(router, self);
         let sign_ins = self.clone();
         router.stream(WATCH, move |payload, _| {
             let watched = decode::<WatchPayload>(WATCH, payload).and_then(|watch| {

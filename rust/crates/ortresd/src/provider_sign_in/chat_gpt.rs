@@ -152,7 +152,7 @@ async fn registration(
             gate: Gate::default(),
         }),
         link,
-        controller: auth.controller.clone(),
+        controller: Some(auth.controller.clone()),
         chat_gpt: Some(auth),
         scope,
     })
