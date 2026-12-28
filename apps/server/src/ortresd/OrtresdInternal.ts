@@ -120,6 +120,7 @@ import { OrtresdResourceRpcs } from "./OrtresdResourceRpcs.ts";
 import { OrtresdDatabaseStorageRpcs } from "./OrtresdDatabaseStorageRpcs.ts";
 import { OrtresdDevicesRpcs } from "./OrtresdDevicesRpcs.ts";
 import { OrtresdInferenceRpcs } from "./OrtresdInferenceRpcs.ts";
+import { OrtresdMcpSessionsRpcs } from "./OrtresdMcpSessionsRpcs.ts";
 import { OrtresdPeerLinksRpcs } from "./OrtresdPeerLinksRpcs.ts";
 import { OrtresdSecretsRpcs } from "./OrtresdSecretsRpcs.ts";
 import { AcpAgentsHost, OrtresdThreadsRpcs } from "./OrtresdThreadsRpcs.ts";
@@ -817,6 +818,7 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
   OrtresdInferenceRpcs,
   OrtresdSecretsRpcs,
   OrtresdUsageLimitsRpcs,
+  OrtresdMcpSessionsRpcs,
   OrtresdPeerLinksRpcs,
   OrtresdPreviewsRpcs,
   OrtresdProjectClonesRpcs,

@@ -157,7 +157,6 @@ import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdAcpManagement from "./ortresd/OrtresdAcpManagement.ts";
 import * as OrtresdAcpRegistry from "./ortresd/OrtresdAcpRegistry.ts";
-import * as OrtresdAcpSessions from "./ortresd/OrtresdAcpSessions.ts";
 import * as OrtresdBackgroundPolicy from "./ortresd/OrtresdBackgroundPolicy.ts";
 import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
 import * as OrtresdDatabaseStorage from "./ortresd/OrtresdDatabaseStorage.ts";
@@ -167,6 +166,7 @@ import * as OrtresdCodexInstances from "./ortresd/OrtresdCodexInstances.ts";
 import * as OrtresdInstallation from "./ortresd/OrtresdInstallation.ts";
 import * as OrtresdInference from "./ortresd/OrtresdInference.ts";
 import * as OrtresdLocalEngines from "./ortresd/OrtresdLocalEngines.ts";
+import * as OrtresdMcpSessions from "./ortresd/OrtresdMcpSessions.ts";
 import * as OrtresdInstallOwner from "./ortresd/OrtresdInstallOwner.ts";
 import * as OrtresdOrchestration from "./ortresd/OrtresdOrchestration.ts";
 import * as OrtresdPortDiscovery from "./ortresd/OrtresdPortDiscovery.ts";
@@ -1054,7 +1054,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       ModelManifest.layerModelCatalog.pipe(Layer.provideMerge(ModelManifest.layer)),
       ResetCreditCoordinator.layer,
       ProviderLatestVersions.layer,
-      OrtresdAcpSessions.layerMcpProviderSessions,
+      OrtresdMcpSessions.layer,
       OrtresdProviderAuth.layerFromEnvironment,
     ),
   ),

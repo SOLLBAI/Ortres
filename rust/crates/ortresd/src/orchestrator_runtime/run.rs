@@ -20,7 +20,9 @@ use ortres_orchestration::runtime_layer::{
 use ortres_orchestration::sql_client::SqlClient;
 use ortres_provider::provider_core::server_compatibility::CompatibilityAdvisory;
 use ortres_provider::provider_core::server_provider_continuation_requests;
-use ortres_provider::server_mcp_provider_sessions::make as make_mcp_sessions;
+use ortres_provider::server_mcp_provider_sessions::{
+    McpProviderSessions, make as make_mcp_sessions,
+};
 use ortres_shared::composer_context_references::project_composer_context_for_provider;
 use ortres_shared::host_process;
 use serde::Deserialize;
@@ -113,6 +115,7 @@ pub struct RunningThreads {
     pub agents: Arc<ThreadAgents>,
     pub project_enrichment: Arc<ProjectEnrichmentService>,
     pub launches: NodeLaunches,
+    pub mcp_sessions: McpProviderSessions,
     /// Empty once the threads were stopped.
     work: Mutex<Option<Work>>,
     /// Held for the life of the process, as `runtime` can write that long. Its connection is not
@@ -260,7 +263,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         }),
         output_schemas: Arc::new(JsonOutputSchemas),
         mcp_session_registry: credentials.clone(),
-        mcp_provider_sessions: mcp_sessions,
+        mcp_provider_sessions: mcp_sessions.clone(),
         active_mcp_threads: credentials,
         mcp_app_model_context: Arc::new(AppModelContext(sql.clone())),
         agent_scope,
@@ -320,6 +323,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         agents,
         project_enrichment,
         launches,
+        mcp_sessions,
         work: Mutex::new(Some(Work {
             workers,
             _continuations: continuations,
