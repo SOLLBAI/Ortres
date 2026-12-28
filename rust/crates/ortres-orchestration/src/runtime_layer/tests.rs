@@ -147,13 +147,10 @@ async fn deleting_a_thread_with_its_history_reaches_the_provider() {
     world.work().await;
 
     assert_eq!(*world.provider.deleted.lock().unwrap(), ["native:a"]);
-    let sessions = &world.runtime.provider_sessions;
+    // The shared process stays for its idle timer; only the thread leaves it, and leaves it first.
+    assert_eq!(*world.provider.unloaded.lock().unwrap(), ["native:a"]);
     let projection = world.projection("a").await;
     assert!(!projection["thread"]["deletedAt"].is_null());
-    for thread in list(&projection, "providerThreads") {
-        let session_id = text(thread, "providerSessionId").unwrap_or_default();
-        assert!(!sessions.is_live(session_id));
-    }
 }
 
 #[tokio::test]

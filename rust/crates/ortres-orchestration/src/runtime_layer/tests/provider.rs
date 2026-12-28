@@ -30,6 +30,7 @@ type Answer<T> = BoxFuture<'static, Result<T, ProviderAdapterV2Error>>;
 pub(super) struct Seen {
     pub(super) opened: Mutex<usize>,
     pub(super) prompts: Mutex<Vec<String>>,
+    pub(super) unloaded: Mutex<Vec<String>>,
     pub(super) deleted: Mutex<Vec<String>>,
 }
 
@@ -233,6 +234,14 @@ impl ProviderAdapterV2SessionRuntime for AnsweringSession {
         _input: ProviderAdapterV2RuntimeRequestResponseInput,
     ) -> Answer<()> {
         not_used("respondToRuntimeRequest")
+    }
+
+    fn unload_thread(&self, input: ProviderAdapterV2UnloadThreadInput) -> Option<Answer<()>> {
+        assert!(self.seen.deleted.lock().unwrap().is_empty());
+        let native = &input.provider_thread["nativeThreadRef"]["nativeId"];
+        let native = native.as_str().unwrap().to_owned();
+        self.seen.unloaded.lock().unwrap().push(native);
+        Some(Box::pin(async { Ok(()) }))
     }
 
     fn read_thread_snapshot(

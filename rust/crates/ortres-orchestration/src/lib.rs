@@ -48,6 +48,7 @@ pub mod run_execution_service;
 pub mod run_finalization_service;
 pub mod run_interrupt_result;
 pub mod run_output;
+pub mod run_output_schemas;
 pub mod runtime_layer;
 pub mod runtime_policy;
 pub mod runtime_request_service;
