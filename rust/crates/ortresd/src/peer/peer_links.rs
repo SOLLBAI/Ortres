@@ -434,6 +434,15 @@ pub struct Unlinked {
     pub ended_there: bool,
 }
 
+/// A link that answered, with the token to send there; so it has no `Debug`.
+struct Usable {
+    link: StoredPeerLink,
+    /// The first address that answered as this peer.
+    url: String,
+    token: String,
+    peer: Descriptor,
+}
+
 /// The peer that will be linked, and the addresses the link will keep.
 struct Answering {
     primary: String,
@@ -1132,7 +1141,18 @@ impl PeerLinksService {
         Ok(self.row(environment_id).await?.map(|(link, _)| link))
     }
 
-    async fn resolve_link(&self, environment_id: &str) -> Result<ResolvedPeerLink, PeerLinkError> {
+    /// The link's `resolve` as Node's callers get it. It holds the token, so it is never logged.
+    pub async fn resolve_encoded(&self, environment_id: &str) -> Result<Value, PeerLinkError> {
+        let usable = self.resolve_link(environment_id).await?;
+        Ok(json!({
+            "link": usable.link.encode(),
+            "url": usable.url,
+            "token": usable.token,
+            "capabilities": usable.peer.capabilities,
+        }))
+    }
+
+    async fn resolve_link(&self, environment_id: &str) -> Result<Usable, PeerLinkError> {
         let not_linked = || {
             link_error(
                 PeerLinkErrorReason::UnknownLink,
@@ -1182,15 +1202,11 @@ impl PeerLinksService {
         if !peer.link_limits_hold() {
             return Err(limits_do_not_hold(&link.label));
         }
-        let link = self.with_label(link, &peer.label).await;
-        Ok(ResolvedPeerLink {
-            link: link.into(),
+        Ok(Usable {
+            link: self.with_label(link, &peer.label).await,
             url,
             token: String::from_utf8_lossy(&stored).into_owned(),
-            link_thread_stream: peer.can("linkThreadStream"),
-            link_client_pairing: peer.can("linkClientPairing"),
-            link_pairing_for_link: peer.can("linkPairingForLink"),
-            capabilities: peer.capabilities,
+            peer,
         })
     }
 }
@@ -1211,7 +1227,23 @@ impl PeerLinks for PeerLinksService {
         &'a self,
         environment_id: &'a str,
     ) -> BoxFuture<'a, Result<ResolvedPeerLink, PeerLinkError>> {
-        self.resolve_link(environment_id).boxed()
+        async move {
+            let Usable {
+                link,
+                url,
+                token,
+                peer,
+            } = self.resolve_link(environment_id).await?;
+            Ok(ResolvedPeerLink {
+                link: link.into(),
+                url,
+                token,
+                link_thread_stream: peer.can("linkThreadStream"),
+                link_client_pairing: peer.can("linkClientPairing"),
+                link_pairing_for_link: peer.can("linkPairingForLink"),
+            })
+        }
+        .boxed()
     }
 
     fn record_outcome<'a>(

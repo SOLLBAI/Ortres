@@ -5,14 +5,11 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use futures::FutureExt as _;
-use ortres_orchestration::orchestrator::OrchestratorV2DispatchResult;
-use ortres_store::thread_records::records::ThreadRecords;
 use pretty_assertions::assert_eq;
 use tokio::sync::Notify;
 
 use super::PeerLinkRequestFailureReason as Reason;
 use super::*;
-use crate::mcp::mcp_invocation_context::{McpCapability, McpThreadCaller};
 use crate::peer::peer_mcp_client::ResolvedPeerLink;
 
 const THREAD: &str = "thread:laptop";
@@ -39,20 +36,17 @@ struct Thread {
     records_fail: AtomicBool,
 }
 
-fn unavailable() -> OrchestratorError {
-    OrchestratorError::Projection {
-        thread_id: THREAD.to_owned(),
-        cause: None,
-    }
+fn unavailable() -> ThreadFailure {
+    ThreadFailure::unread(THREAD)
 }
 
-impl ThreadManagement for Thread {
-    fn get_thread_records<'a>(
+impl CardThreads for Thread {
+    fn records<'a>(
         &'a self,
         thread_id: &'a str,
-        _fields: &'a [ProjectionRecordField],
+        _field: ProjectionRecordField,
         _filter: ProjectionRecordFilter,
-    ) -> BoxFuture<'a, Result<ThreadRecords, OrchestratorError>> {
+    ) -> BoxFuture<'a, Result<ThreadRecords, ThreadFailure>> {
         async move {
             assert_eq!(thread_id, THREAD);
             tokio::task::yield_now().await;
@@ -69,10 +63,7 @@ impl ThreadManagement for Thread {
         .boxed()
     }
 
-    fn dispatch<'a>(
-        &'a self,
-        command: &'a Value,
-    ) -> BoxFuture<'a, Result<OrchestratorV2DispatchResult, OrchestratorError>> {
+    fn record(&self, command: Value) -> BoxFuture<'_, Result<(), ThreadFailure>> {
         async move {
             tokio::task::yield_now().await;
             if self.records_fail.load(Ordering::SeqCst) {
@@ -83,7 +74,7 @@ impl ThreadManagement for Thread {
             let id = &command["turnItemId"];
             let index = cards.iter().position(|card| card["id"] == *id);
             if index.is_some_and(|index| cards[index]["linkStatus"] != "pending") {
-                return Ok(OrchestratorV2DispatchResult::default());
+                return Ok(());
             }
             let index = index.unwrap_or_else(|| {
                 cards.push(json!({ "id": id, "type": "link_request" }));
@@ -118,7 +109,7 @@ impl ThreadManagement for Thread {
                     }
                 }
             }
-            Ok(OrchestratorV2DispatchResult::default())
+            Ok(())
         }
         .boxed()
     }
@@ -259,7 +250,7 @@ fn laptop_holding(held_access: Option<&'static str>) -> Laptop {
     });
     let clock = Arc::clone(&now);
     let requests = Arc::new(make(PeerLinkRequestsDependencies {
-        thread_management: Arc::clone(&thread) as Arc<dyn ThreadManagement>,
+        threads: Arc::clone(&thread) as Arc<dyn CardThreads>,
         peer_links: Arc::clone(&links) as Arc<dyn PeerLinks>,
         link_peer: Arc::clone(&links) as Arc<dyn LinkPeer>,
         now: Arc::new(move || clock.load(Ordering::SeqCst)),
@@ -282,24 +273,11 @@ fn run(id: &str, ordinal: u32, status: &str) -> Value {
     })
 }
 
-fn scope(session: &str) -> McpInvocationScope {
-    McpInvocationScope {
-        environment_id: "environment-laptop".to_owned(),
-        capabilities: HashSet::from([McpCapability::Orchestration]),
-        issued_at: 1.0,
+fn scope(session: &str) -> LinkAsker {
+    LinkAsker {
+        thread_id: THREAD.to_owned(),
+        provider_instance_id: "codex".to_owned(),
         request_namespace: session.to_owned(),
-        thread: Some(McpThreadCaller {
-            thread_id: THREAD.to_owned(),
-            provider_session_id: session.to_owned(),
-            provider_instance_id: "codex".to_owned(),
-            subagent: false,
-        }),
-        client: None,
-        linked_environments: None,
-        runtime_mode_ceiling: None,
-        workflows: false,
-        origin: None,
-        forge: None,
     }
 }
 
@@ -920,19 +898,8 @@ async fn a_request_needs_the_running_turn_of_its_own_provider_session() {
 }
 
 #[tokio::test]
-async fn a_request_is_refused_outside_a_thread_and_while_linked_environments_is_off() {
+async fn a_request_is_refused_while_linked_environments_is_off() {
     let a = laptop();
-    let outside = McpInvocationScope {
-        thread: None,
-        ..scope("client:1")
-    };
-    let refused = a.requests.request(&outside, at_box()).await;
-    assert!(
-        refused
-            .expect_err("refused")
-            .message
-            .contains("t3_environment_link")
-    );
     a.links.enabled.store(false, Ordering::SeqCst);
     let off = a.call(at_box()).await.expect_err("off");
     assert_eq!(off.code, "capability_denied");

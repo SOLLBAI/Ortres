@@ -95,3 +95,19 @@ a fork, checkouts of it, and a fake `glab` and `ssh` in `bin/` that answer from 
 folder with `<root>`, the server's base folder with `<base>` and the hash that ends a worktree's
 folder name with `<hash>`. `git_prepare_pull_request_golden_tests.rs` runs the same script and
 replays the cases.
+
+## `peerLinks`
+
+`peerLinks/node.ndjson` is one sequence: each case finds what the ones before it left. Two throwaway
+servers were running, this one on port 4971 and the one it links to on 4972. Ports 4973 to 4976
+held a page that is not Ortres, a forward to 4972, a socket that never answers and a self-signed
+certificate; nothing listened on 4979. The `box.*` cases talk to a scripted environment on 4977,
+whose fault is the last part of the case's name.
+
+Between cases the linked environment turned Linked environments off (`list.offThere` to
+`link.offThere`) and was stopped (`list.down` on), this one's setting was off for the `*.disabled`
+cases, and the link's expiry was moved in its database for `*.expired`. The link cards
+`answerRequest` answers were inserted as rows. `subscribeThread.snapshot` keeps only the first item.
+
+Environment ids, the host name, folders, pairing codes and credentials are replaced. Times of the
+recording day and 30 days on are masked when compared.

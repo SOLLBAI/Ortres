@@ -151,8 +151,6 @@ pub struct ResolvedPeerLink {
     /// The first address that answered as this peer.
     pub url: String,
     pub token: String,
-    /// What the peer said it can do when it answered, for Node's callers.
-    pub capabilities: Value,
     /// `capabilities.linkThreadStream`.
     pub link_thread_stream: bool,
     /// `capabilities.linkClientPairing`.
@@ -784,8 +782,7 @@ pub(super) mod tests {
                     },
                     url: url.to_owned(),
                     token: "fixture".to_owned(),
-                    capabilities: Value::Null,
-                    link_thread_stream,
+                            link_thread_stream,
                     link_client_pairing: false,
                     link_pairing_for_link: false,
                 }),
