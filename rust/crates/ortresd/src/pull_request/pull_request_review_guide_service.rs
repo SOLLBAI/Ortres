@@ -21,15 +21,9 @@ use ortres_provider::provider_core::server_text_generation_prompts::{
 use ortres_provider::provider_core::server_text_generation_utils::TextGenerationError;
 use ortres_shared::clone_url::without_remote_url_credentials;
 use ortres_shared::js_text::js_trim;
-use ortres_shared::project_settings::resolve_project_settings;
-use ortres_shared::server_settings::{
-    ModelSelection, ServerProvider, ServerSettings, resolve_review_guide_model_selection,
-};
+use ortres_shared::server_settings::ModelSelection;
 use ortres_store::errors::{PersistenceSqlError, PullRequestReviewGuideRepositoryError};
-use ortres_store::pull_request_review_guides::{
-    PullRequestReviewGuideRepository, ThreadPullRequestKey,
-};
-use rusqlite::Connection;
+use ortres_store::pull_request_review_guides::ThreadPullRequestKey;
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 use tokio::sync::watch;
@@ -61,7 +55,7 @@ use crate::server_source_control_provider::{RepositoryIdentity, RepositoryIdenti
 
 const GENERATE: &str = "generateReviewGuide";
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-const UNWRITTEN: &str = "The review guide could not be written.";
+pub const UNWRITTEN: &str = "The review guide could not be written.";
 
 /// The parts of `PullRequestService` the guides read.
 pub trait ReviewGuidePullRequests: Send + Sync {
@@ -93,36 +87,12 @@ impl ReviewGuidePullRequests for PullRequestService {
     }
 }
 
+type Stored<T> = Result<T, PullRequestReviewGuideRepositoryError>;
+
 /// `PullRequestReviewGuideRepository`, whose Rust port borrows a connection.
 pub trait ReviewGuideStore: Send + Sync {
-    fn get(
-        &self,
-        key: &ThreadPullRequestKey,
-    ) -> Result<Option<Value>, PullRequestReviewGuideRepositoryError>;
-    fn put(
-        &self,
-        key: &ThreadPullRequestKey,
-        guide: &Value,
-    ) -> Result<(), PullRequestReviewGuideRepositoryError>;
-}
-
-pub struct SqliteReviewGuides(pub Mutex<Connection>);
-
-impl ReviewGuideStore for SqliteReviewGuides {
-    fn get(
-        &self,
-        key: &ThreadPullRequestKey,
-    ) -> Result<Option<Value>, PullRequestReviewGuideRepositoryError> {
-        PullRequestReviewGuideRepository::new(&lock(&self.0)).get(key)
-    }
-
-    fn put(
-        &self,
-        key: &ThreadPullRequestKey,
-        guide: &Value,
-    ) -> Result<(), PullRequestReviewGuideRepositoryError> {
-        PullRequestReviewGuideRepository::new(&lock(&self.0)).put(key, guide)
-    }
+    fn get(&self, key: &ThreadPullRequestKey) -> BoxFuture<'_, Stored<Option<Value>>>;
+    fn put(&self, key: &ThreadPullRequestKey, guide: &Value) -> BoxFuture<'_, Stored<()>>;
 }
 
 pub struct GitCall {
@@ -217,8 +187,22 @@ pub type GenerateReviewGuide = Arc<
         + Send
         + Sync,
 >;
-type GetSettings = Arc<dyn Fn() -> BoxFuture<'static, Result<ServerSettings, Value>> + Send + Sync>;
-type GetProviders = Arc<dyn Fn() -> BoxFuture<'static, Vec<ServerProvider>> + Send + Sync>;
+
+/// Whether and with what a project's guides are written now. The model depends on the providers
+/// of the moment, so the settings and the choice are read together.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewGuidePlan {
+    /// `reviewGuidesEnabled`.
+    pub enabled: bool,
+    /// The project's `reviewGuideInstructions`.
+    pub instructions: String,
+    /// `resolveReviewGuideModelSelection`.
+    pub model_selection: ModelSelection,
+}
+
+type GetPlan =
+    Arc<dyn Fn(String) -> BoxFuture<'static, Result<ReviewGuidePlan, Value>> + Send + Sync>;
 
 /// The services `make` takes from its context.
 pub struct PullRequestReviewGuideDependencies {
@@ -226,10 +210,8 @@ pub struct PullRequestReviewGuideDependencies {
     pub guides: Arc<dyn ReviewGuideStore>,
     pub projects: Arc<dyn ProjectShells>,
     pub definitions: Arc<SourceControlDefinitionRegistry>,
-    /// `ServerSettingsService.getSettings`.
-    pub get_settings: GetSettings,
-    /// `ProviderRegistry.getProviders`.
-    pub get_providers: GetProviders,
+    /// By project id.
+    pub get_plan: GetPlan,
     pub generate_review_guide: GenerateReviewGuide,
     pub git: Arc<dyn ReviewGuideGit>,
     /// `ServerConfig.worktreesDir`.
@@ -364,7 +346,7 @@ impl PullRequestReviewGuideService {
     pub async fn get(&self, input: &Value) -> Read<Value> {
         let project = self.0.key_for(input).await?;
         let run = lock(&self.0.runs).get(&key_string(&project.key)).cloned();
-        let guide = self.0.read_stored(&project.key)?;
+        let guide = self.0.read_stored(&project.key).await?;
         let detail = self.0.dependencies.pull_requests.detail(input).await?;
         Ok(json!({
             "guide": guide,
@@ -376,10 +358,12 @@ impl PullRequestReviewGuideService {
     /// `generate`: starts a run unless this head already has one, and answers at once.
     pub async fn generate(&self, input: &Value) -> Read<Value> {
         let inner = &self.0;
-        let settings = (inner.dependencies.get_settings)().await.map_err(|cause| {
+        let project_id = text(input, "projectId").to_owned();
+        let plan = (inner.dependencies.get_plan)(project_id).await;
+        let plan = plan.map_err(|cause| {
             operation_error_caused_by(GENERATE, "Could not read the server settings.", cause)
         })?;
-        if settings.get("reviewGuidesEnabled") != Some(&Value::Bool(true)) {
+        if !plan.enabled {
             return Err(refused(
                 "Review guides are off. Turn them on in Settings → Source control & issues.",
             ));
@@ -391,7 +375,7 @@ impl PullRequestReviewGuideService {
         pull_requests
             .invalidate(&json!({ "reference": input }))
             .await;
-        let stored = inner.read_stored(&project.key)?;
+        let stored = inner.read_stored(&project.key).await?;
         let detail = pull_requests.detail(input).await?;
         let Some(head_sha) = detail["headSha"].as_str().map(str::to_owned) else {
             return Err(refused(
@@ -564,8 +548,8 @@ impl Inner {
             })
     }
 
-    fn read_stored(&self, key: &ThreadPullRequestKey) -> Read<Option<Value>> {
-        self.dependencies.guides.get(key).map_err(|error| {
+    async fn read_stored(&self, key: &ThreadPullRequestKey) -> Read<Option<Value>> {
+        self.dependencies.guides.get(key).await.map_err(|error| {
             operation_error_caused_by(
                 "reviewGuide",
                 "Could not read the stored review guide.",
@@ -937,12 +921,11 @@ impl Inner {
 
     async fn write(&self, run: &Run) -> Result<(), Stop> {
         let dependencies = &self.dependencies;
-        let (activity, settings, providers, stack) = self
+        let (activity, plan, stack) = self
             .or_closed(async {
                 tokio::try_join!(
                     dependencies.pull_requests.activity(&run.input),
-                    (dependencies.get_settings)(),
-                    async { Ok((dependencies.get_providers)().await) },
+                    (dependencies.get_plan)(run.project_id.clone()),
                     async {
                         Ok(dependencies
                             .pull_requests
@@ -953,14 +936,6 @@ impl Inner {
                 )
             })
             .await?;
-        let project_id = run.project_id.as_str();
-        let project_settings =
-            resolve_project_settings(&settings, Some(project_id), None, None).settings;
-        let model_selection = resolve_review_guide_model_selection(
-            &project_settings,
-            Some(&providers),
-            Some(project_id),
-        );
         let scratch = Mutex::new(Scratch::default());
         let written = self
             .or_closed(async {
@@ -970,15 +945,12 @@ impl Inner {
                     &activity,
                     checkout.base_commit.clone(),
                 );
-                prompt.instructions = project_settings
-                    .get("reviewGuideInstructions")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned);
+                prompt.instructions = Some(plan.instructions.clone());
                 prompt.stack = Some(checkout.stack);
                 let generation = (dependencies.generate_review_guide)(ReviewGuideGeneration {
                     cwd: checkout.path.clone(),
                     project_cwd: run.workspace_root.clone(),
-                    model_selection: model_selection.clone(),
+                    model_selection: plan.model_selection.clone(),
                     project_id: run.project_id.clone(),
                     prompt,
                 });
@@ -1001,7 +973,7 @@ impl Inner {
         let mut guide = Map::new();
         guide.insert("headSha".to_owned(), json!(run.head_sha));
         guide.insert("generatedAt".to_owned(), json!(self.now_iso()));
-        guide.insert("modelSelection".to_owned(), json!(model_selection));
+        guide.insert("modelSelection".to_owned(), json!(plan.model_selection));
         if let Value::Object(normalized) = normalize_review_guide(&generated, &change) {
             guide.extend(normalized);
         }
@@ -1012,6 +984,7 @@ impl Inner {
                 dependencies
                     .guides
                     .put(&run.key, &guide)
+                    .await
                     .map_err(|error| store_cause(&error))?;
             }
             Ok(())

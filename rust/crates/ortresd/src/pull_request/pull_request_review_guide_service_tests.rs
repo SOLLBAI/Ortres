@@ -5,7 +5,9 @@
 
 use std::fs;
 
+use ortres_store::pull_request_review_guides::PullRequestReviewGuideRepository;
 use pretty_assertions::assert_eq;
+use rusqlite::Connection;
 
 use super::super::pull_request_service::caller_context::{CallerContext, caller, with_caller};
 use super::super::pull_request_service::provider_api::VerifiedCredential;
@@ -178,6 +180,20 @@ impl ReviewGuideGit for RecordingGit {
     }
 }
 
+struct SqliteReviewGuides(Mutex<Connection>);
+
+impl ReviewGuideStore for SqliteReviewGuides {
+    fn get(&self, key: &ThreadPullRequestKey) -> BoxFuture<'_, Stored<Option<Value>>> {
+        let found = PullRequestReviewGuideRepository::new(&lock(&self.0)).get(key);
+        Box::pin(std::future::ready(found))
+    }
+
+    fn put(&self, key: &ThreadPullRequestKey, guide: &Value) -> BoxFuture<'_, Stored<()>> {
+        let stored = PullRequestReviewGuideRepository::new(&lock(&self.0)).put(key, guide);
+        Box::pin(std::future::ready(stored))
+    }
+}
+
 struct Setup {
     workspace: String,
     head_sha: String,
@@ -245,10 +261,15 @@ impl Repositories {
             .unwrap();
         let fetched = Arc::new(Mutex::default());
         let accounts = Arc::new(Mutex::default());
-        let settings = json!({ "reviewGuidesEnabled": setup.enabled })
-            .as_object()
-            .cloned()
-            .unwrap();
+        let plan = ReviewGuidePlan {
+            enabled: setup.enabled,
+            instructions: String::new(),
+            model_selection: ModelSelection {
+                instance_id: "codex".to_owned(),
+                model: "gpt-6-luna".to_owned(),
+                options: None,
+            },
+        };
         let service = make(PullRequestReviewGuideDependencies {
             pull_requests: Arc::new(PullRequests {
                 stack: self.stack(&setup.head_sha),
@@ -262,8 +283,7 @@ impl Repositories {
                 "repositoryIdentity": setup.identity,
             }))),
             definitions: Arc::new(built_in_source_control_definitions().unwrap()),
-            get_settings: Arc::new(move || Box::pin(std::future::ready(Ok(settings.clone())))),
-            get_providers: Arc::new(|| Box::pin(std::future::ready(Vec::new()))),
+            get_plan: Arc::new(move |_| Box::pin(std::future::ready(Ok(plan.clone())))),
             generate_review_guide: generate,
             git: Arc::new(RecordingGit {
                 driver: GitDriver("git".to_owned()),

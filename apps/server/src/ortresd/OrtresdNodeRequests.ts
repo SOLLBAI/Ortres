@@ -33,6 +33,7 @@ import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
+import * as OrtresdReviewGuides from "./OrtresdReviewGuides.ts";
 import * as OrtresdSourceControlDiscovery from "./OrtresdSourceControlDiscovery.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
@@ -60,6 +61,8 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "terminalRestoreWorktree",
   "orchestrationDispatch",
   "storageCleanupThreadRecords",
+  // The model has its own limit, of many minutes.
+  "reviewGuideWrite",
 ]);
 /**
  * Answered beside the slots. Requests that wait for a lock may fill all of them, and the holder
@@ -92,6 +95,8 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "scheduledTaskProjectFolder",
   "scheduledTaskConsumeSecret",
   "scheduledTaskWebhookOrigin",
+  // It would hold its slot while a model writes.
+  "reviewGuideWrite",
 ]);
 const RETRY_BASE = Duration.seconds(1);
 const RETRY_MAX = Duration.seconds(30);
@@ -318,6 +323,7 @@ export const layer = Layer.effectDiscard(
     OrtresdGitHubAppTokens.makeHandlers,
     OrtresdProjectClones.makeHandlers,
     OrtresdPullRequests.makeHandlers,
+    OrtresdReviewGuides.makeHandlers,
     OrtresdWorkspaceEntries.makeHandlers,
     OrtresdLocalEngines.makeHandlers,
     OrtresdPortDiscovery.makeHandlers,
