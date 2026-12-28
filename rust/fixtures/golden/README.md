@@ -98,6 +98,12 @@ Recorded on a throwaway home with two managed Codex instances, `empty` with noth
 `work` with a made-up connection written into the home's secret store, and with the network denied
 as above. No value in it is real.
 
+## `server.keybindings`
+
+`record.mjs` runs `server.upsertKeybinding` and `server.removeKeybinding`, each on the
+`keybindings.json` of its case, and keeps the answer with the file it left. The path of the file is
+replaced by `<config>`.
+
 ## `git.preparePullRequestThread`
 
 `repos.sh <empty folder>` builds what the cases run over: bare repositories for a GitLab project and
@@ -106,6 +112,33 @@ a fork, checkouts of it, and a fake `glab` and `ssh` in `bin/` that answer from 
 folder with `<root>`, the server's base folder with `<base>` and the hash that ends a worktree's
 folder name with `<hash>`. `git_prepare_pull_request_golden_tests.rs` runs the same script and
 replays the cases.
+
+## `server.getDatabaseStorage` and `server.reclaimDatabaseSpace`
+
+The status stream never ends, so each recording stops at its first status. `*.byHand` ran a server
+started by hand. The others ran one started as the desktop app does (`--bootstrap-fd`), which can
+restart itself; for `status.noAutomaticShrinking` and `reclaim.accepted` its stopped database was
+first rewritten with `PRAGMA auto_vacuum = 0; VACUUM`.
+
+## `server.prepareTriage`
+
+Recorded in this order on one server, with a Git configuration whose `url.<folder>.insteadOf` turns
+the source repository into a local one with a single commit, so nothing is cloned from the network.
+The release tag was added before the last case. `context` is the `context.md` the case wrote, and
+`playbook` its `triage-playbook.md` up to the text of `.github/triage/PLAYBOOK.md`. Paths use
+`/`, and the time, process id, OS and Node version are masked.
+
+## `agentProfiles.subscribe`
+
+One sequence over an empty throwaway home: `files` go into its `userdata/agent-profiles` before the
+subscription, `during` after the first snapshot, and `null` removes a file. A case with
+`"visible": false` ran in a session with `orchestration:read` alone. The folder is `<directory>`.
+
+## `git.runStackedAction`
+
+`repos.sh <empty folder>` builds the local repositories the cases run over, none with a remote.
+Replace the folder with `<root>`. Recorded on Windows, where Node's file watcher tells of a hook only
+after Git printed, so the replay compares hook starts and ends apart from the other events.
 
 ## `server.acpRegistryManagement`
 

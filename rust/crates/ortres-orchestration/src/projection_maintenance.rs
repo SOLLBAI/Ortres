@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 
 use ortres_store::shell_snapshot::ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION;
 
@@ -230,7 +230,9 @@ fn prune_events(
             .map(|row| row.sequence)
             .collect();
         if !candidates.is_empty() {
-            let transaction = connection.unchecked_transaction()?;
+            // It reads before it writes, and another process may write in between.
+            let transaction =
+                Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
             let appended: Vec<(i64, Option<i64>)> = {
                 let mut statement = transaction.prepare(
                     "SELECT

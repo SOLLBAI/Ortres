@@ -578,7 +578,7 @@ impl ClaudeRuntimeQueryPolicy {
 }
 
 /// `sandboxPolicyKindForClaudeRuntimePolicy`.
-fn sandbox_policy_kind(runtime_policy: &Value) -> Option<&str> {
+pub fn sandbox_policy_kind(runtime_policy: &Value) -> Option<&str> {
     let kind = runtime_policy
         .get("sandboxPolicy")
         .and_then(|policy| policy.get("type"))

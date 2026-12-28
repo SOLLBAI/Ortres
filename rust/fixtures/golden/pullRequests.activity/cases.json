@@ -1,0 +1,38 @@
+[
+  {
+    "name": "a busy pull request",
+    "method": "pullRequests.activity",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7
+    }
+  },
+  {
+    "name": "one whose author is gone",
+    "method": "pullRequests.activity",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 8
+    }
+  },
+  {
+    "name": "not found",
+    "method": "pullRequests.activity",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 9
+    }
+  },
+  {
+    "name": "held",
+    "method": "pullRequests.activity",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7
+    }
+  }
+]

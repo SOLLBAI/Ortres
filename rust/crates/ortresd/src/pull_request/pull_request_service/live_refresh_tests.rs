@@ -209,27 +209,111 @@ async fn without_node_an_invalidation_and_a_report_go_back_to_it() {
     }
 }
 
-#[tokio::test]
-async fn a_write_node_never_heard_of_still_wakes_readers() {
+#[tokio::test(start_paused = true)]
+async fn a_write_node_never_heard_of_still_wakes_readers_once() {
     let refreshes: &'static Refreshes = Box::leak(Box::default());
-    let mut server = server_with(
+    let node = Arc::new(NodeCalls::default());
+    let mut readers = refreshes.subscribe("pullRequests.subscribeRefreshes");
+    let report = |method: &str, succeeded: bool| {
+        let reference = json!({ "projectId": "p1", "repository": "acme/web", "number": 7 });
+        let merges = tokio::sync::broadcast::Sender::new(1).subscribe();
+        live_writes::report(method, &json!({}), reference, succeeded, merges)
+    };
+    let minute = Duration::from_secs(60);
+    // A failed write, then files seen: neither is for the readers of a pull request.
+    for (method, succeeded) in [
+        ("pullRequests.comment", false),
+        ("pullRequests.setFilesViewed", true),
+    ] {
+        live_writes::tell(&node, refreshes, report(method, succeeded)).await;
+    }
+    let woken = tokio::time::timeout(minute, readers.next()).await;
+    assert!(woken.is_err(), "{woken:?}");
+
+    // A refused action says that what readers hold is old.
+    for (revision, (method, succeeded)) in [
+        (1, ("pullRequests.comment", true)),
+        (2, ("pullRequests.runAction", false)),
+    ] {
+        live_writes::tell(&node, refreshes, report(method, succeeded)).await;
+        assert!(readers.next().now_or_never().is_none(), "{method}");
+        let woken = tokio::time::timeout(minute, readers.next()).await;
+        assert_eq!(woken, Ok(Some(Ok(vec![json!(revision)]))), "{method}");
+        let again = tokio::time::timeout(minute, readers.next()).await;
+        assert!(again.is_err(), "{again:?}");
+    }
+}
+
+/// A Node that makes the reads old and raises its revision for each write it is told of.
+fn raising_node(refreshes: &'static Refreshes) -> Arc<NodeCalls> {
+    let node = Arc::new(NodeCalls::default());
+    let mut requests = node.subscribe();
+    let calls = Arc::clone(&node);
+    tokio::spawn(async move {
+        let mut epoch = 0;
+        while let Some(Ok(batch)) = requests.next().await {
+            for request in batch {
+                let answer = match request["tag"].as_str().unwrap() {
+                    "pullRequestEpochs" => json!({
+                        "instance": 1, "counter": epoch, "reads": epoch, "filesViewed": 0,
+                        "listings": epoch, "everything": 0,
+                    }),
+                    "pullRequestWritten" => {
+                        epoch += 1;
+                        let raised = json!({ "readers": "pullRequests", "revision": epoch });
+                        refreshes.receive(&raised).unwrap();
+                        Value::Null
+                    }
+                    other => panic!("{other}"),
+                };
+                calls.answer(request["id"].as_u64().unwrap(), Exit::Success(answer));
+            }
+        }
+    });
+    node
+}
+
+#[tokio::test]
+async fn a_read_after_a_write_shows_it_and_readers_are_woken_once() {
+    let refreshes: &'static Refreshes = Box::leak(Box::default());
+    let asked = Asked::default();
+    let (host, seen) = (fake_git_hub(Arc::clone(&asked)), Arc::clone(&asked));
+    // The write turns the only layer of the stack into a draft.
+    let git_hub: HttpClient = Arc::new(move |request| {
+        if request.url.contains("stacks") && lock(&seen).iter().any(|asked| asked == "resolve") {
+            let (name, body) = answered(&request);
+            lock(&seen).push(name);
+            let body = body.replace("\"draft\":false", "\"draft\":true");
+            return std::future::ready(Ok(HttpResponse {
+                status: 200,
+                headers: HashMap::from([(
+                    "content-type".to_owned(),
+                    "application/json".to_owned(),
+                )]),
+                body: futures::stream::iter([Ok(body.into_bytes())]).boxed(),
+            }))
+            .boxed();
+        }
+        host(request)
+    });
+    let mut server = server_over(
         "https://github.com/acme/web.git",
-        Some(Arc::new(NodeCalls::default())),
+        Some(raising_node(refreshes)),
+        git_hub,
+        asked,
     )
     .await;
     Arc::get_mut(&mut server.live).unwrap().refreshes = refreshes;
     let mut readers = refreshes.subscribe("pullRequests.subscribeRefreshes");
-    let reference = json!({ "projectId": "p1", "repository": "acme/web", "number": 7 });
-    let live = Arc::clone(&server.live);
-    // A failed write, then files seen: neither is for the readers of a pull request.
-    live.report_write("pullRequests.comment", reference.clone(), false)
-        .await;
-    live.report_write("pullRequests.setFilesViewed", reference.clone(), true)
-        .await;
-    assert!(readers.next().now_or_never().is_none());
-    live.report_write("pullRequests.comment", reference, true)
-        .await;
+
+    let before = server.call("stack", json!({})).await.unwrap();
+    assert_eq!(before["layers"][0]["isDraft"], false);
+    let resolve = json!({ "threadId": "T1", "resolved": true });
+    server.call("setThreadResolution", resolve).await.unwrap();
     assert_eq!(within(readers.next()).await, Some(Ok(vec![json!(1)])));
+    let after = server.call("stack", json!({})).await.unwrap();
+    assert_eq!(after["layers"][0]["isDraft"], true);
+    assert!(readers.next().now_or_never().is_none());
 }
 
 /// A client of the public and the internal methods over two in-memory pipes.

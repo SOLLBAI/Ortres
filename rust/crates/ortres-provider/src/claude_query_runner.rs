@@ -410,7 +410,7 @@ const TOOL_USE_REJECTED: &str = "The user doesn't want to proceed with this tool
 
 /// `claudeMessagesBeforeTrailingAborts`: the length of the history without its trailing user
 /// abort rows (and, after a tool-use abort, the rejected tool results before it).
-fn claude_messages_before_trailing_aborts(messages: &[Value]) -> usize {
+pub fn claude_messages_before_trailing_aborts(messages: &[Value]) -> usize {
     let text =
         |block: &Value, expected: &str| block.get("text").and_then(Value::as_str) == Some(expected);
     let mut end = messages.len();

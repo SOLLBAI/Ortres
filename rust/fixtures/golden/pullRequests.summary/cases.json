@@ -1,0 +1,47 @@
+[
+  {
+    "name": "held from the detail",
+    "method": "pullRequests.summary",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7
+    }
+  },
+  {
+    "name": "read by itself",
+    "method": "pullRequests.summary",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 12
+    }
+  },
+  {
+    "name": "the checks of a detail do not stand in",
+    "method": "pullRequests.summary",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 10
+    }
+  },
+  {
+    "name": "not found",
+    "method": "pullRequests.summary",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 9
+    }
+  },
+  {
+    "name": "of the repository search misses",
+    "method": "pullRequests.summary",
+    "payload": {
+      "projectId": "p2",
+      "repository": "acme/api",
+      "number": 3
+    }
+  }
+]

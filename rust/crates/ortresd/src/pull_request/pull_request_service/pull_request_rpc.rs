@@ -30,8 +30,7 @@ use crate::pull_request::pull_request_sync_key::{PullRequestRef, pull_request_sy
 
 /// Each method that answers once, with the scope its caller needs.
 ///
-/// `generateReviewGuide` and `reviewGuide` share runs kept in memory, and a guide is written by a
-/// provider's text generation, which ortresd does not run. Both can be mounted only once it does.
+/// `generateReviewGuide` and `reviewGuide` are mounted apart from the rest, in `live::guides`.
 pub const METHODS: [(&str, &str); 32] = [
     ("pullRequests.activity", "orchestration:read"),
     ("pullRequests.changeBreakdown", "orchestration:read"),
@@ -527,7 +526,7 @@ impl PullRequestRpc {
     }
 
     /// `resolvePullRequestSyncKey`.
-    async fn resolve_sync_key(&self, reference: &Value) -> Option<ThreadPullRequestKey> {
+    pub(super) async fn resolve_sync_key(&self, reference: &Value) -> Option<ThreadPullRequestKey> {
         let text = |key: &str| reference[key].as_str().map(str::to_owned);
         let wanted = PullRequestRef {
             project_id: text("projectId")?,
@@ -557,7 +556,7 @@ impl PullRequestRpc {
         pull_request_sync_key(&dependencies.definitions, &wanted, identity.as_ref())
     }
 
-    pub(super) async fn request_sync(&self, reference: &Value) {
+    async fn request_sync(&self, reference: &Value) {
         if let Some(sync) = &self.sync
             && let Some(key) = self.resolve_sync_key(reference).await
         {

@@ -1,0 +1,29 @@
+[
+  {
+    "name": "some applied",
+    "method": "pullRequests.labelCandidates",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7
+    }
+  },
+  {
+    "name": "none applied",
+    "method": "pullRequests.labelCandidates",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 8
+    }
+  },
+  {
+    "name": "not found",
+    "method": "pullRequests.labelCandidates",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 9
+    }
+  }
+]

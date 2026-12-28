@@ -1,0 +1,29 @@
+[
+  {
+    "name": "from the held detail",
+    "method": "pullRequests.preview",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7
+    }
+  },
+  {
+    "name": "read by itself",
+    "method": "pullRequests.preview",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 12
+    }
+  },
+  {
+    "name": "not found",
+    "method": "pullRequests.preview",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 9
+    }
+  }
+]

@@ -69,6 +69,8 @@ pub struct ClaudeModelSettingsReadError {
 pub struct ResolveSettingsOptions {
     pub cwd: Option<String>,
     pub setting_sources: Vec<String>,
+    /// `serverManagedSettings`: the organization's settings, which the SDK cannot read itself.
+    pub server_managed_settings: Option<Value>,
 }
 
 /// What the Agent SDK's `resolveSettings` returns.
@@ -100,6 +102,7 @@ where
         let options = ResolveSettingsOptions {
             cwd: Some(local_directory),
             setting_sources: vec!["local".to_owned()],
+            server_managed_settings: None,
         };
         let root_local = resolve_settings(options).await.ok().and_then(|resolved| {
             let mut sources = resolved.sources.into_iter();
@@ -115,6 +118,7 @@ where
     let options = ResolveSettingsOptions {
         cwd: cwd.map(str::to_owned),
         setting_sources: setting_sources.to_vec(),
+        server_managed_settings: None,
     };
     let resolved = resolve_settings(options).await.ok()?;
     Some(claude_model_settings_key(&resolved.effective))
@@ -361,6 +365,7 @@ mod tests {
         let expected = ResolveSettingsOptions {
             cwd: Some(cwd.to_owned()),
             setting_sources: sources.to_vec(),
+            server_managed_settings: None,
         };
         assert_eq!(*seen.lock().unwrap(), [expected]);
 

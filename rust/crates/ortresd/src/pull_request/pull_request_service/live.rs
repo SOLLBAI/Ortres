@@ -23,6 +23,8 @@ use serde_json::{Value, json};
 use super::effect_cache::lock;
 use super::filter_options_limit::{ResolveContext, SourceControlProviders};
 use super::github_api::GitHubApi;
+use super::live_listings::{self, Listed};
+use super::live_writes;
 use super::provider_api::PullRequestProviderApi;
 use super::pull_request_merge_event::{
     FilesViewedStore, ProjectShells, PullRequestService, PullRequestServiceDependencies, make,
@@ -48,29 +50,62 @@ use ortres_forge::server_git_hub_pull_request_api::{
     GitHubPullRequestApi, GitHubPullRequestApiServices,
 };
 
+pub mod guides;
 pub mod refreshes;
 
-use refreshes::{NodeSync, REFRESHES, Refreshes};
+use refreshes::{REFRESHES, Refreshes};
 
 /// The mounted methods, each with its scope. A method joins them with a line here and, where it
 /// asks GitHub something new, an arm in `github_api`.
-pub const METHODS: [(&str, &str); 7] = [
+pub const METHODS: [(&str, &str); 30] = [
+    ("pullRequests.activity", "orchestration:read"),
+    ("pullRequests.changeBreakdown", "orchestration:read"),
+    ("pullRequests.checks", "orchestration:read"),
+    ("pullRequests.comment", "source-control:write"),
+    ("pullRequests.detail", "orchestration:read"),
     ("pullRequests.diffFileContents", "orchestration:read"),
     ("pullRequests.filesViewed", "orchestration:read"),
+    ("pullRequests.filterOptions", "orchestration:read"),
     ("pullRequests.invalidate", "orchestration:read"),
+    ("pullRequests.labelCandidates", "orchestration:read"),
+    ("pullRequests.list", "orchestration:read"),
+    ("pullRequests.listStats", "orchestration:read"),
+    ("pullRequests.preview", "orchestration:read"),
+    ("pullRequests.replyToThread", "source-control:write"),
     ("pullRequests.reportState", "orchestration:read"),
+    ("pullRequests.requestReviewers", "source-control:write"),
+    ("pullRequests.reviewerCandidates", "orchestration:read"),
+    ("pullRequests.routing", "orchestration:read"),
+    ("pullRequests.routingIdentity", "orchestration:read"),
+    ("pullRequests.runAction", "source-control:write"),
     ("pullRequests.setFilesViewed", "source-control:write"),
+    ("pullRequests.setLabels", "source-control:write"),
+    ("pullRequests.setReaction", "source-control:write"),
     ("pullRequests.setThreadResolution", "source-control:write"),
     ("pullRequests.stack", "orchestration:read"),
+    ("pullRequests.submitReview", "source-control:write"),
+    ("pullRequests.summary", "orchestration:read"),
+    ("pullRequests.threadComments", "orchestration:read"),
+    ("pullRequests.update", "source-control:write"),
+    ("pullRequests.updateComment", "source-control:write"),
 ];
 
 /// Those of [`METHODS`] that write to the host, which Node is told of.
-const WRITES: [&str; 2] = [
+const WRITES: [&str; 11] = [
+    "pullRequests.comment",
+    "pullRequests.replyToThread",
+    "pullRequests.requestReviewers",
+    "pullRequests.runAction",
     "pullRequests.setFilesViewed",
+    "pullRequests.setLabels",
+    "pullRequests.setReaction",
     "pullRequests.setThreadResolution",
+    "pullRequests.submitReview",
+    "pullRequests.update",
+    "pullRequests.updateComment",
 ];
 
-const NODE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const NODE_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct Shells {
     database_path: String,
@@ -202,16 +237,18 @@ impl SourceControlProviders for Providers {
 /// What Node last said of one pull request: its epochs of the reads, of the files seen, and of
 /// everything at once.
 #[derive(Default)]
-struct Seen {
+pub(super) struct Seen {
     pulls: HashMap<String, (Value, Value)>,
     everything: Value,
+    pub(super) listings: Value,
+    pub(super) listed: HashMap<String, Listed>,
 }
 
 pub struct PullRequestLive {
-    rpc: PullRequestRpc,
+    pub(super) rpc: PullRequestRpc,
     services: Arc<SourceControlServices>,
-    node: Arc<NodeCalls>,
-    seen: Mutex<Seen>,
+    pub(super) node: Arc<NodeCalls>,
+    pub(super) seen: Mutex<Seen>,
     refreshes: &'static Refreshes,
 }
 
@@ -301,7 +338,8 @@ impl PullRequestLive {
         let rpc = PullRequestRpc {
             pull_requests: pull_requests(&services, database_path)?,
             review_guides: None,
-            sync: Some(Arc::new(NodeSync(Arc::clone(&node)))),
+            // Node asks for it on the report of an action, once its own reads are gone.
+            sync: None,
         };
         Ok(Self::over(rpc, services, node))
     }
@@ -311,6 +349,7 @@ impl PullRequestLive {
         services: Arc<SourceControlServices>,
         node: Arc<NodeCalls>,
     ) -> Self {
+        live_listings::tell_of_details(&rpc.pull_requests, &node);
         let live = Self {
             rpc,
             services,
@@ -330,6 +369,9 @@ impl PullRequestLive {
         if method == "pullRequests.invalidate" {
             return Box::pin(self.invalidate(&input)).await;
         }
+        if live_listings::spans_projects(method) {
+            return Box::pin(self.call_across(method, &input, payload)).await;
+        }
         let target = input.get("reference").unwrap_or(&input);
         let service = &self.rpc.pull_requests;
         let project = service
@@ -339,12 +381,7 @@ impl PullRequestLive {
         if project.kind != "github" {
             return Err(hand_back());
         }
-        let reference = json!({
-            "projectId": target["projectId"],
-            "host": project.host,
-            "repository": project.repository,
-            "number": target["number"],
-        });
+        let reference = live_listings::reference_in(&project, &target["number"]);
         self.catch_up(&reference).await?;
         if !WRITES.contains(&method) {
             return self.rpc.call(method, payload).await;
@@ -353,8 +390,10 @@ impl PullRequestLive {
         let live = Arc::clone(&self);
         // A client that goes away must not leave the write unreported.
         let written = tokio::spawn(async move {
+            let merges = live.rpc.pull_requests.0.merged_pull_requests.subscribe();
             let answer = live.rpc.call(&method, payload).await;
-            live.report_write(&method, reference, answer.is_ok()).await;
+            let report = live_writes::report(&method, &input, reference, answer.is_ok(), merges);
+            live_writes::tell(&live.node, live.refreshes, report).await;
             answer
         });
         written.await.unwrap_or_else(|error| {
@@ -371,23 +410,36 @@ impl PullRequestLive {
             .call("pullRequestEpochs", reference.clone(), NODE_TIMEOUT)
             .await
             .map_err(|_| hand_back())?;
+        self.forget_everything_old(&now).await;
+        self.forget_listings_old(&now);
+        self.forget_reads_old(reference, &now).await;
+        Ok(())
+    }
+
+    pub(super) async fn forget_everything_old(&self, now: &Value) {
+        let everything = json!([now["instance"], now["everything"]]);
+        if lock(&self.seen).everything == everything {
+            return;
+        }
+        self.rpc.pull_requests.invalidate(&json!({}), false).await;
+        lock(&self.seen).everything = everything;
+    }
+
+    pub(super) async fn forget_reads_old(&self, reference: &Value, now: &Value) {
         let pull = json!([now["instance"], now["reads"]]);
         let files = json!([now["instance"], now["filesViewed"]]);
-        let everything = json!([now["instance"], now["everything"]]);
-        let key = reference.to_string().to_lowercase();
-        let (all_old, reads_old, files_old) = {
+        let key = live_listings::seen_key(reference);
+        let (reads_old, files_old) = {
             let seen = lock(&self.seen);
             let held = seen.pulls.get(&key);
+            // Only a listing can have read something of a pull request not asked about before.
+            let listed = held.is_none() && seen.listed.get(&key).is_some_and(|it| it.is_fresh(now));
             (
-                seen.everything != everything,
-                held.is_none_or(|(held, _)| *held != pull),
+                !listed && held.is_none_or(|(held, _)| *held != pull),
                 held.is_none_or(|(_, held)| *held != files),
             )
         };
         let service = &self.rpc.pull_requests;
-        if all_old {
-            service.invalidate(&json!({}), false).await;
-        }
         if reads_old {
             service
                 .invalidate(&json!({ "reference": reference }), false)
@@ -397,10 +449,7 @@ impl PullRequestLive {
             let input = json!({ "reference": reference, "filesViewedOnly": true });
             service.invalidate(&input, false).await;
         }
-        let mut seen = lock(&self.seen);
-        seen.everything = everything;
-        seen.pulls.insert(key, (pull, files));
-        Ok(())
+        lock(&self.seen).pulls.insert(key, (pull, files));
     }
 }
 

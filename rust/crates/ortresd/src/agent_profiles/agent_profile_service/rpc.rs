@@ -1,12 +1,14 @@
 #![allow(dead_code)]
 
-//! `agentProfiles.create`, `update`, `setArchived` and `delete`: the handlers at
-//! `WS_METHODS.agentProfilesCreate` and below in apps/server/src/ws.ts.
+//! `agentProfiles.subscribe`, `create`, `update`, `setArchived` and `delete`: the handlers at
+//! `WS_METHODS.agentProfilesSubscribe` and below in apps/server/src/ws.ts.
 
 use std::path::Path;
 use std::sync::Arc;
 
-use ortres_protocol::Failure;
+use futures::stream::{self, BoxStream};
+use futures::{StreamExt as _, TryStreamExt as _};
+use ortres_protocol::{Failure, Router};
 use serde_json::{Value, json};
 use tokio::sync::OnceCell;
 
@@ -15,10 +17,11 @@ use super::{
     AgentProfileUpdateInput, StoredAgentProfile, decode_profile_fields, is_agent_profile_id, layer,
     to_wire_agent_profile, trimmed,
 };
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{HandBack, hand_back_because, require_scope};
 use crate::node_calls::NodeCalls;
 use crate::watch_directory_replacements::AbortOnDrop;
 
+pub const AGENT_PROFILES_SUBSCRIBE: &str = "agentProfiles.subscribe";
 pub const AGENT_PROFILES_CREATE: &str = "agentProfiles.create";
 pub const AGENT_PROFILES_UPDATE: &str = "agentProfiles.update";
 pub const AGENT_PROFILES_SET_ARCHIVED: &str = "agentProfiles.setArchived";
@@ -91,6 +94,9 @@ fn read(tag: &str, payload: &Value) -> Option<Call> {
 
 /// Whether Rust answers `payload`; anything else goes to Node.
 pub fn is_valid_input(tag: &str, payload: &Value) -> bool {
+    if tag == AGENT_PROFILES_SUBSCRIBE {
+        return payload.is_object();
+    }
     read(tag, payload).is_some()
 }
 
@@ -138,6 +144,45 @@ pub async fn answer(
         Ok(answer) => answer.map_err(failure),
         Err(join) => Err(Failure::Die(json!(join.to_string()))),
     }
+}
+
+pub fn mount_subscription(
+    router: Router,
+    scopes: &Arc<Vec<String>>,
+    host: &Arc<AgentProfilesHost>,
+) -> Router {
+    let (scopes, host) = (scopes.clone(), host.clone());
+    router.stream(AGENT_PROFILES_SUBSCRIBE, move |_, _| {
+        if let Err(failure) = require_scope(&scopes, "orchestration:read") {
+            return stream::once(async { Err(failure) }).boxed();
+        }
+        // Instructions can carry private prompts.
+        let visible = require_scope(&scopes, "providers:manage").is_ok();
+        subscribe(host.clone(), visible)
+    })
+}
+
+/// `agentProfiles.subscribe`: every profile now, then again after each change. Node and this server
+/// each read the folder, so a write of either is seen by both.
+fn subscribe(
+    host: Arc<AgentProfilesHost>,
+    instructions_visible: bool,
+) -> BoxStream<'static, Result<Vec<Value>, Failure>> {
+    let snapshots = async move {
+        let service = host.service().await.map_err(failure)?;
+        let changes = service.stream_changes().map(move |snapshot| {
+            let profiles: Vec<_> = (snapshot.profiles.iter())
+                .map(|stored| to_wire_agent_profile(stored, instructions_visible))
+                .collect();
+            Ok::<_, Failure>(vec![json!({
+                "profiles": profiles,
+                "issues": snapshot.issues,
+                "directory": snapshot.directory,
+            })])
+        });
+        Ok::<_, Failure>(changes)
+    };
+    stream::once(snapshots).try_flatten().boxed()
 }
 
 #[cfg(test)]

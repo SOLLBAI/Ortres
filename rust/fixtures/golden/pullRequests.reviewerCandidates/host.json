@@ -1,0 +1,89 @@
+[
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ViewerPermissions($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}}",
+      "operationName": "ViewerPermissions",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":false,\"autoMergeAllowed\":true,\"viewerPermission\":\"WRITE\",\"pullRequest\":{\"viewerCanUpdate\":true,\"viewerDidAuthor\":true,\"headRepository\":{\"viewerPermission\":\"WRITE\"}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ReviewerCandidates($owner:String!$name:String!$number:Int!$query:String){repository(owner:$owner name:$name){assignableUsers(first:100 query:$query){pageInfo{hasNextPage}nodes{login name avatarUrl}}pullRequest(number:$number){author{__typename login}reviewRequests(first:100){nodes{requestedReviewer{__typename...on User{login name avatarUrl}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}...on Bot{login avatarUrl}}}}}}}",
+      "operationName": "ReviewerCandidates",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7,
+        "query": null
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"assignableUsers\":{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[{\"login\":\"ada\",\"name\":\"Ada\",\"avatarUrl\":\"https://avatars.example.test/ada\"},{\"login\":\"octocat\",\"name\":\"Octo Cat\",\"avatarUrl\":\"https://avatars.example.test/octocat\"},{\"login\":\"grace\",\"name\":\"Grace\",\"avatarUrl\":\"https://avatars.example.test/grace\"},{\"login\":\"Zoe\",\"name\":null,\"avatarUrl\":\"https://avatars.example.test/Zoe\"}]},\"pullRequest\":{\"author\":{\"__typename\":\"User\",\"login\":\"octocat\"},\"reviewRequests\":{\"nodes\":[{\"requestedReviewer\":{\"__typename\":\"User\",\"login\":\"ada\",\"name\":\"Ada\",\"avatarUrl\":\"https://avatars.example.test/ada\"}},{\"requestedReviewer\":{\"__typename\":\"Team\",\"slug\":\"platform\",\"combinedSlug\":\"acme/platform\",\"teamName\":\"Platform\",\"teamAvatarUrl\":\"https://avatars.example.test/platform\"}},{\"requestedReviewer\":{\"__typename\":\"Bot\",\"login\":\"ci-helper\",\"avatarUrl\":\"https://avatars.example.test/ci-helper\"}}]}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ViewerPermissions($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}}",
+      "operationName": "ViewerPermissions",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":false,\"autoMergeAllowed\":true,\"viewerPermission\":\"WRITE\",\"pullRequest\":{\"viewerCanUpdate\":true,\"viewerDidAuthor\":true,\"headRepository\":{\"viewerPermission\":\"WRITE\"}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ReviewerCandidates($owner:String!$name:String!$number:Int!$query:String){repository(owner:$owner name:$name){assignableUsers(first:100 query:$query){pageInfo{hasNextPage}nodes{login name avatarUrl}}pullRequest(number:$number){author{__typename login}reviewRequests(first:100){nodes{requestedReviewer{__typename...on User{login name avatarUrl}...on Team{slug combinedSlug teamName:name teamAvatarUrl:avatarUrl}...on Bot{login avatarUrl}}}}}}}",
+      "operationName": "ReviewerCandidates",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 7,
+        "query": "gra"
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"assignableUsers\":{\"pageInfo\":{\"hasNextPage\":false},\"nodes\":[{\"login\":\"grace\",\"name\":\"Grace\",\"avatarUrl\":\"https://avatars.example.test/grace\"}]},\"pullRequest\":{\"author\":{\"__typename\":\"User\",\"login\":\"octocat\"},\"reviewRequests\":{\"nodes\":[{\"requestedReviewer\":{\"__typename\":\"User\",\"login\":\"ada\",\"name\":\"Ada\",\"avatarUrl\":\"https://avatars.example.test/ada\"}},{\"requestedReviewer\":{\"__typename\":\"Team\",\"slug\":\"platform\",\"combinedSlug\":\"acme/platform\",\"teamName\":\"Platform\",\"teamAvatarUrl\":\"https://avatars.example.test/platform\"}},{\"requestedReviewer\":{\"__typename\":\"Bot\",\"login\":\"ci-helper\",\"avatarUrl\":\"https://avatars.example.test/ci-helper\"}}]}}}}}"
+    }
+  },
+  {
+    "method": "POST",
+    "path": "graphql",
+    "body": {
+      "query": "query ViewerPermissions($owner:String!$name:String!$number:Int!){repository(owner:$owner name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){viewerCanUpdate viewerDidAuthor headRepository{viewerPermission}}}}",
+      "operationName": "ViewerPermissions",
+      "variables": {
+        "owner": "acme",
+        "name": "web",
+        "number": 9
+      }
+    },
+    "answer": {
+      "status": 200,
+      "body": "{\"data\":{\"repository\":{\"mergeCommitAllowed\":true,\"squashMergeAllowed\":true,\"rebaseMergeAllowed\":false,\"autoMergeAllowed\":true,\"viewerPermission\":\"WRITE\",\"pullRequest\":null}},\"errors\":[{\"type\":\"NOT_FOUND\",\"path\":[\"repository\",\"pullRequest\"],\"message\":\"Could not resolve to a PullRequest with the number of 9.\"}]}"
+    }
+  }
+]

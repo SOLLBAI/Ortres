@@ -1,0 +1,30 @@
+[
+  {
+    "name": "requested and assignable",
+    "method": "pullRequests.reviewerCandidates",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7
+    }
+  },
+  {
+    "name": "searched",
+    "method": "pullRequests.reviewerCandidates",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 7,
+      "query": "gra"
+    }
+  },
+  {
+    "name": "not found",
+    "method": "pullRequests.reviewerCandidates",
+    "payload": {
+      "projectId": "p1",
+      "repository": "acme/web",
+      "number": 9
+    }
+  }
+]
