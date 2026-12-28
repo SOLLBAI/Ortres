@@ -547,7 +547,9 @@ async fn dates_a_gateway_limit_from_when_the_wake_arrived() {
     let resets_at = arrived_at + (2 * 3_600 + 54 * 60 + 21) * 1_000;
     assert_eq!(
         terminal["failure"]["resetAt"],
-        json!(ortres_shared::iso_time::iso_from_epoch_ms(resets_at))
+        json!(ortres_provider::claude_result_failure::iso_from_epoch_ms(
+            resets_at
+        ))
     );
 }
 
