@@ -24,8 +24,10 @@ struct Import<'d, 'a> {
     named: Vec<&'a str>,
 }
 
-/// Whether Node's import takes the schema. It differs in one way: an intersection of overlapping
-/// unions, which Effect refuses to expand, is usable here.
+/// Whether Node's import takes the schema. It differs in one way: Effect turns down an intersection
+/// of overlapping unions, because it rewrites it as one union and cannot when the members overlap.
+/// Nothing is rewritten here and every part is checked as written, so such a schema is usable.
+/// Refusing it too would take Effect's whole merging of constraints, only to learn what it gives up on.
 pub(super) fn usable(document: &Document<'_>) -> bool {
     let mut import = Import {
         document,
