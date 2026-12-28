@@ -143,19 +143,48 @@ const answer = (turn, text) => {
   finish(turn, "completed");
 };
 
-const commandItem = (turn, id, status, output) => ({
+const commandItem = (turn, id, status, output, command = COMMAND) => ({
   type: "commandExecution",
   id,
-  command: COMMAND,
+  command,
   cwd: turn.cwd,
   processId: null,
   source: "agent",
   status,
-  commandActions: [{ type: "unknown", command: COMMAND }],
+  commandActions: [{ type: "unknown", command }],
   aggregatedOutput: output,
   exitCode: output === null ? null : 0,
   durationMs: output === null ? null : 1,
 });
+
+/** Resolves once the flow has written this file, so that it decides when a command goes on. */
+const released = (name) =>
+  new Promise((resolve) => {
+    const timer = setInterval(() => {
+      if (!NodeFS.existsSync(NodePath.join(root, name))) return;
+      clearInterval(timer);
+      resolve();
+    }, 20);
+  });
+
+/** "stream": a command that prints, and ends when the flow releases it. */
+const streamOutput = async (turn) => {
+  const itemId = `exec-${NodeCrypto.randomUUID()}`;
+  const chunks = ["\u001b[32mbuilding\u001b[0m\n10%", "\r100%\ndone\n"];
+  item(turn, "started", commandItem(turn, itemId, "inProgress", null, "make"));
+  for (const [index, delta] of chunks.entries()) {
+    if (index > 0) await released("print");
+    notify("item/commandExecution/outputDelta", {
+      threadId: turn.threadId,
+      turnId: turn.id,
+      itemId,
+      delta,
+    });
+  }
+  await released("end");
+  item(turn, "completed", commandItem(turn, itemId, "completed", chunks.join(""), "make"));
+  answer(turn, "The command printed.");
+};
 
 const askToRun = (turn) => {
   const itemId = `exec-${NodeCrypto.randomUUID()}`;
@@ -240,6 +269,11 @@ const requests = {
     if (thread === undefined) throw new Error(`no rollout found for thread id ${threadId}`);
     return { thread: wireThread(thread) };
   },
+  // What the user may send next. An answer that looks like the server's own wake is not for them.
+  "thread/sample": ({ threadId }) => {
+    const { turns } = loadThread(threadId);
+    return { text: turns === 2 ? "Delegated task 1 is done." : ` Go on after turn ${turns}\n` };
+  },
   "thread/name/set": () => ({}),
   "thread/inject_items": () => ({}),
   "thread/unsubscribe": () => ({ status: "unsubscribed" }),
@@ -268,7 +302,8 @@ const startTurn = (id, { threadId, input }) => {
   notify("thread/status/changed", { threadId, status: { type: "active", activeFlags: [] } });
   notify("turn/started", { threadId, turn: wireTurn(turn, "inProgress") });
   const text = input.map((part) => part.text ?? "").join("\n");
-  if (/\brun\b/i.test(text)) askToRun(turn);
+  if (/\bstream\b/i.test(text)) void streamOutput(turn);
+  else if (/\brun\b/i.test(text)) askToRun(turn);
   else if (/\bwait\b/i.test(text)) sendMessage(turn, "Waiting.");
   else answer(turn, "Hello.");
 };

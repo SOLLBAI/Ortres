@@ -13,8 +13,8 @@ import {
 } from "./flows.mjs";
 import { makeGitRepository, sleep, TERMINAL_RUN_STATUSES, unwrapExit } from "./harness.mjs";
 
-const INSTANCE = "scenarioCodex";
-const MODEL = { instanceId: INSTANCE, model: "scenario-codex" };
+export const INSTANCE = "scenarioCodex";
+export const MODEL = { instanceId: INSTANCE, model: "scenario-codex" };
 
 /** A program named `codex` that both servers start the same way as the real one. */
 function writeProgram(folder, script, root) {
@@ -37,7 +37,7 @@ function writeProgram(folder, script, root) {
  * Keeps the machine's own Codex out: the user's home is an empty folder, and the scenario program
  * is the first `codex` on PATH, because a server also asks that one for its version.
  */
-function isolate(tmp, repoRoot) {
+export function isolate(tmp, repoRoot) {
   const root = NodePath.join(tmp, "codex");
   const userHome = NodePath.join(tmp, "user");
   const userCodexHome = NodePath.join(userHome, ".codex");
@@ -56,6 +56,7 @@ function isolate(tmp, repoRoot) {
       .split("\n")
       .map((line) => JSON.parse(line));
   return {
+    root,
     program,
     codexHome: NodePath.join(root, "home"),
     env: {

@@ -13,9 +13,10 @@ import {
   NoTakeover,
   startBackend,
 } from "./harness.mjs";
+import { liveFlows } from "./live-flows.mjs";
 import { threadFlows } from "./thread-flows.mjs";
 
-const flows = [...sharedFlows, codexFlow, ...threadFlows];
+const flows = [...sharedFlows, codexFlow, ...liveFlows, ...threadFlows];
 const scriptDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const repoRoot = NodePath.resolve(scriptDir, "../../..");
 

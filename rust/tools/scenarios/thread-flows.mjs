@@ -24,13 +24,13 @@ const QUESTION = { instanceId: "devReplay", model: "question" };
 /** Holds its turn until the write is approved or declined. */
 const APPROVAL = { instanceId: "devReplay", model: "approval" };
 /** Answers at once: "first fixture turn complete", then "second fixture turn complete". */
-const ANSWERS = { instanceId: "devReplay", model: "multi-turn" };
+export const ANSWERS = { instanceId: "devReplay", model: "multi-turn" };
 
-function expect(condition, message, value) {
+export function expect(condition, message, value) {
   if (!condition) throw new Error(`${message}: ${JSON.stringify(value)?.slice(0, 1500)}`);
 }
 
-function expectEqual(actual, expected, message) {
+export function expectEqual(actual, expected, message) {
   const [left, right] = [JSON.stringify(actual), JSON.stringify(expected)];
   if (left === right) return;
   // Around the first difference, as the records are long.
@@ -384,7 +384,7 @@ class Flow {
   }
 }
 
-function threadFlow(name, run) {
+export function threadFlow(name, run) {
   return {
     name,
     threads: true,
