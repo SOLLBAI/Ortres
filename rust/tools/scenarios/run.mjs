@@ -15,6 +15,7 @@ import {
   startBackend,
 } from "./harness.mjs";
 import { threadFlows } from "./thread-flows.mjs";
+import { unfinishedEffects } from "./thread-tables.mjs";
 
 const codexFlows = new Set([codexFlow, codexLimitFlow]);
 const flows = [...sharedFlows, ...codexFlows, ...forwardedFlows, ...threadFlows];
@@ -213,7 +214,13 @@ async function runBackend(backendName, options, flowList) {
         const message = normalize(String(error?.stack ?? error));
         results.push({ name: flow.name, ok: false, steps, error: message });
         console.log(`[${backendName}] FAIL ${flow.name}: ${message.split("\n")[0]}`);
-        if (options.verbose) console.error(message);
+        if (options.verbose) {
+          console.error(message);
+          console.error(`At ${new Date().toISOString()} the server still has:`);
+          for (const line of [...unfinishedEffects(backend.home), ...backend.processes()]) {
+            console.error(`  ${line}`);
+          }
+        }
       }
     }
   } finally {
