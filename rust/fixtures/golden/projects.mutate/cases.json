@@ -75,9 +75,7 @@
       "title": "Missing",
       "workspaceRoot": "<ROOT>/missing"
     },
-    "look": [
-      "<ROOT>/missing"
-    ]
+    "look": ["<ROOT>/missing"]
   },
   {
     "name": "create/ok/makes-the-folder",
@@ -90,9 +88,7 @@
       "workspaceRoot": "<ROOT>/made",
       "createWorkspaceRootIfMissing": true
     },
-    "look": [
-      "<ROOT>/made"
-    ]
+    "look": ["<ROOT>/made"]
   },
   {
     "name": "create/bad/folder-of-another-project",
@@ -228,9 +224,7 @@
       "type": "project.update",
       "commandId": "c-12",
       "projectId": "p-plain",
-      "untrackFolders": [
-        "<ROOT>/other"
-      ]
+      "untrackFolders": ["<ROOT>/other"]
     }
   },
   {
@@ -243,10 +237,7 @@
       "workspaceRoot": "<ROOT>/moved",
       "createWorkspaceRootIfMissing": true
     },
-    "look": [
-      "<ROOT>/moved",
-      "<ROOT>/made"
-    ]
+    "look": ["<ROOT>/moved", "<ROOT>/made"]
   },
   {
     "name": "update/bad/long-monogram",
@@ -355,9 +346,7 @@
       "projectId": "p-made",
       "force": true
     },
-    "look": [
-      "<ROOT>/moved"
-    ]
+    "look": ["<ROOT>/moved"]
   },
   {
     "name": "delete/bad/unknown-project",
@@ -413,10 +402,7 @@
     "then": {
       "c-run": null
     },
-    "look": [
-      "<ROOT>/clones/c-run",
-      "<ROOT>/clones/c-run/.git"
-    ]
+    "look": ["<ROOT>/clones/c-run", "<ROOT>/clones/c-run/.git"]
   },
   {
     "name": "clone/start-failing",
@@ -443,10 +429,7 @@
     "then": {
       "c-fail": null
     },
-    "look": [
-      "<ROOT>/clones/c-fail",
-      "<ROOT>/clones/c-fail/.git"
-    ]
+    "look": ["<ROOT>/clones/c-fail", "<ROOT>/clones/c-fail/.git"]
   },
   {
     "name": "clone/start-to-cancel",
@@ -471,10 +454,7 @@
     "then": {
       "c-stop": "cancelled"
     },
-    "look": [
-      "<ROOT>/clones/c-stop",
-      "<ROOT>/clones/c-stop/.git"
-    ]
+    "look": ["<ROOT>/clones/c-stop", "<ROOT>/clones/c-stop/.git"]
   },
   {
     "name": "delete/ok/cancelled-clone",
@@ -487,10 +467,7 @@
     "then": {
       "c-stop": null
     },
-    "look": [
-      "<ROOT>/clones/c-stop",
-      "<ROOT>/clones/c-stop/.git"
-    ]
+    "look": ["<ROOT>/clones/c-stop", "<ROOT>/clones/c-stop/.git"]
   },
   {
     "name": "clone/start-ok",
@@ -505,10 +482,7 @@
     "then": {
       "c-done": "done"
     },
-    "look": [
-      "<ROOT>/clones/c-done",
-      "<ROOT>/clones/c-done/.git"
-    ]
+    "look": ["<ROOT>/clones/c-done", "<ROOT>/clones/c-done/.git"]
   },
   {
     "name": "delete/ok/finished-clone",
@@ -521,9 +495,6 @@
     "then": {
       "c-done": null
     },
-    "look": [
-      "<ROOT>/clones/c-done",
-      "<ROOT>/clones/c-done/.git"
-    ]
+    "look": ["<ROOT>/clones/c-done", "<ROOT>/clones/c-done/.git"]
   }
 ]

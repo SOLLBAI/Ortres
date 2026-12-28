@@ -27,7 +27,13 @@ NodeFS.writeFileSync(NodePath.join(temp, "work/a.txt"), "one\n");
 git("init", "-q", "-b", "main", NodePath.join(temp, "work"));
 git("-C", NodePath.join(temp, "work"), "add", ".");
 git("-C", NodePath.join(temp, "work"), "commit", "-q", "-m", "x");
-git("clone", "-q", "--bare", NodePath.join(temp, "work"), NodePath.join(temp, "files/owner/ok.git"));
+git(
+  "clone",
+  "-q",
+  "--bare",
+  NodePath.join(temp, "work"),
+  NodePath.join(temp, "files/owner/ok.git"),
+);
 
 // Takes every connection and never answers.
 const sockets = [];
