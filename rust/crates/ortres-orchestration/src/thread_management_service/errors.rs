@@ -507,22 +507,17 @@ pub(crate) fn encoded(mut fields: Value, cause: Option<&WriteCause>) -> Value {
     fields
 }
 
-/// A cause that is only a text in TypeScript, and stays one for clients.
-#[derive(Debug)]
-pub(crate) struct TextCause(pub &'static str);
-
-impl fmt::Display for TextCause {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0)
-    }
+/// Whether an error is only a text made into a box, whose type the standard library hides. Such an
+/// error prints itself for debugging as the quoted text.
+fn is_text(error: &(dyn Error + 'static)) -> bool {
+    error.source().is_none() && format!("{error:?}") == format!("{:?}", error.to_string())
 }
 
-impl Error for TextCause {}
-
-/// `Schema.Defect` of an error: its name, message and cause.
+/// `Schema.Defect` of an error: its name, message and cause. A text stays a text, as the causes in
+/// the TypeScript services are.
 pub(crate) fn defect(error: &(dyn Error + 'static)) -> Value {
-    if let Some(TextCause(text)) = error.downcast_ref() {
-        return json!(text);
+    if is_text(error) {
+        return json!(error.to_string());
     }
     let name = if let Some(error) = error.downcast_ref::<OrchestratorError>() {
         error.tag()

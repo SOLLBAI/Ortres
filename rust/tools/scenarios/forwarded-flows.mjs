@@ -362,6 +362,9 @@ const forwardedFlow = threadFlow("thread-forwarded", async (flow, record) => {
     ...ofTask,
     completionWake: "always",
   });
+  await parent.until("the wake", () =>
+    [...parent.records.values()].some((record) => record.ordinal === 2 && record.userMessageId),
+  );
   await ask("a result that was read", "delegated_task.completion-delivery.acknowledge", {
     ...ofTask,
     observedByRunId: run.id,
