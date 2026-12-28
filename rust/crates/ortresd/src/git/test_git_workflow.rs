@@ -168,6 +168,8 @@ impl GitWorkflow for TestGitWorkflow {
                 submodules: None,
                 fast_checkout: false,
                 on_checked_out: None,
+                progress: None,
+                attempt: None,
             };
             match create_worktree("git", input, options).await {
                 Ok(created) => Ok(created),

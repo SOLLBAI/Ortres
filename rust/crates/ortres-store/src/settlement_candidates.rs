@@ -10,7 +10,7 @@ use rusqlite::types::Value as Column;
 use rusqlite::{Connection, params_from_iter};
 use serde_json::{Map, Value, json};
 
-use crate::control_reads::ProjectionStoreSetupError;
+use crate::control_reads::{ProjectionStoreSetupError, ReadSavepoint};
 use crate::payload_scalars::iso_time;
 use crate::pending_background_work::{
     PendingTurnItem, PendingWorkInput, derive_pending_background_work,
@@ -375,22 +375,19 @@ fn settlement_candidate(
 
 /// `getSettlementCandidates`, in one transaction.
 pub fn get_settlement_candidates(
-    connection: &mut Connection,
+    connection: &Connection,
     thread_id: Option<&str>,
 ) -> Result<Vec<Value>, ProjectionStoreSetupError> {
-    let transaction = connection.savepoint().map_err(setup)?;
-    let rows = select_settlement_rows(&transaction, thread_id).map_err(setup)?;
+    let _transaction = ReadSavepoint::open(connection).map_err(setup)?;
+    let rows = select_settlement_rows(connection, thread_id).map_err(setup)?;
     if rows.is_empty() {
         return Ok(Vec::new());
     }
     let thread_ids: Vec<String> = rows.iter().map(|row| row.thread_id.clone()).collect();
-    let pending = pending_background_data(&transaction, &thread_ids)?;
-    let candidates = rows
-        .into_iter()
+    let pending = pending_background_data(connection, &thread_ids)?;
+    rows.into_iter()
         .map(|row| settlement_candidate(row, &pending))
-        .collect::<Result<Vec<_>, _>>()?;
-    transaction.commit().map_err(setup)?;
-    Ok(candidates)
+        .collect()
 }
 
 /// `getThreadsWithPullRequests`: `ProjectionThreadPullRequests` rows.

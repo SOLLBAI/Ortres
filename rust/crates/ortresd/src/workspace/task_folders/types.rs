@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use ortres_orchestration::project_commands::ProjectTrackedFolder;
+use ortres_orchestration::thread_launch_service::CreateWorktreeProgress;
 use serde_json::Value;
 
 use crate::git_workflow_service::{GitWorkflow, RemoteTrackingCommit};
@@ -109,7 +110,7 @@ pub struct RepositoryProgress {
 
 pub type OnRepository = Arc<dyn Fn(RepositoryProgress) -> BoxFuture<'static, ()> + Send + Sync>;
 
-/// The input of `create`. `projectProgress` has no Rust version yet: [`GitWorkflow`] reports none.
+/// The input of `create`.
 #[derive(Clone)]
 pub struct CreateTaskFolder {
     pub plan: TaskFolderPlan,
@@ -123,6 +124,9 @@ pub struct CreateTaskFolder {
     /// Whether the project's own layout command may run for whoever asks. A project that declares
     /// one gets no worktree without it: the default layout is not what it asked for.
     pub project_commands: ProjectCommandsNow,
+    /// Hears of the project folder's worktree.
+    pub project_progress: Option<Arc<dyn CreateWorktreeProgress>>,
+    /// Dropped once the creation is over, with its rollback.
     pub on_claimed: Option<OnClaimed>,
     pub on_repository: Option<OnRepository>,
 }

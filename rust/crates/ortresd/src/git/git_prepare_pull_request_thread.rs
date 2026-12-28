@@ -1070,6 +1070,8 @@ fn worktree_options(plan: &PullRequestWorktreePlan) -> CreateWorktreeOptions<'_>
         submodules: plan.submodules.as_deref(),
         fast_checkout: plan.fast_checkout,
         on_checked_out: None,
+        progress: None,
+        attempt: None,
     }
 }
 

@@ -60,7 +60,7 @@ const make = Effect.gen(function* () {
   const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
   const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;
   const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
-  const ortresd = yield* OrtresdInternal.OrtresdInternal;
+  const ortresd = yield* OrtresdInternal.OrtresdThreadCalls;
   // Holds what `resolve` makes for agents that run, such as their temp folders.
   const scope = yield* Effect.scope;
   const signIns = yield* FiberMap.make<ProviderInstanceId>();

@@ -281,6 +281,7 @@ impl GitCheckpoints {
                     Some(on_chunk) => Some(&mut **on_chunk),
                     None => None,
                 },
+                on_stderr_chunk: None,
             };
             let stdin = run.stdin.as_deref();
             let limit = run.max_output;
