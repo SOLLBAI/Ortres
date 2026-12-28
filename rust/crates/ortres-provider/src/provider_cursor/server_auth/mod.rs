@@ -633,6 +633,8 @@ impl ProviderAuthController {
 
     /// The finalizer `makeCursorAuth` adds: ends the sign-in and the sessions it let in.
     pub async fn close(&self) {
+        // As `cancel_flow`: a key being saved or removed is not left half done.
+        let _gate = self.inner.gate.lock().await;
         let flow = {
             let mut state = self
                 .inner

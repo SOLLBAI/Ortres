@@ -10,6 +10,7 @@
 //!
 //! A request for any other instance is handed back to Node before anything starts.
 
+mod antigravity;
 pub(crate) mod chat_gpt;
 mod cursor;
 
@@ -198,6 +199,10 @@ impl Link {
 
     fn close(&self) {
         lock(&self.waiting).take();
+    }
+
+    fn is_closed(&self) -> bool {
+        lock(&self.waiting).is_none()
     }
 }
 
@@ -463,8 +468,9 @@ struct Registration {
     id: String,
     instance_id: String,
     link: Arc<Link>,
-    /// Of a sign-in built on the shared auth flow; Cursor has its own.
+    /// Of a sign-in built on the shared auth flow; Cursor and Antigravity have their own.
     controller: Option<Controller>,
+    antigravity: Option<antigravity::Auth>,
     chat_gpt: Option<ChatGptAuth>,
     auth: Arc<dyn ProviderAuthController>,
     scope: ProviderAuthScope,
@@ -701,6 +707,7 @@ impl SignIns {
             }),
             link,
             controller: Some(controller),
+            antigravity: None,
             chat_gpt: None,
             scope,
         });
@@ -968,6 +975,7 @@ impl SignIns {
         router = router.stream(REGISTER, move |payload, _| sign_ins.register(payload));
         router = chat_gpt::internal_routes(router, self);
         router = cursor::internal_routes(router, self);
+        router = antigravity::internal_routes(router, self);
         let sign_ins = self.clone();
         router.stream(WATCH, move |payload, _| {
             let watched = decode::<WatchPayload>(WATCH, payload).and_then(|watch| {

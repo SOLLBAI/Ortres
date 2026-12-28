@@ -207,6 +207,17 @@ async fn clears_a_sign_in_that_node_rejects_and_says_why() {
 }
 
 #[tokio::test]
+async fn keeps_the_new_sign_in_when_node_goes_away_while_checking_it() {
+    let mut node = Node::register(false).await;
+    let (_, login, _) = node.begin().await;
+    node.answer(&login, json!({ "credentials": credentials() }))
+        .await;
+    node.asked("Changed").await;
+    node.sign_ins.close().await;
+    assert_eq!(node.saved(), Some(credentials()));
+}
+
+#[tokio::test]
 async fn shows_the_fixed_reason_of_a_login_the_user_can_act_on() {
     let mut node = Node::register(false).await;
     let (_, login, _) = node.begin().await;

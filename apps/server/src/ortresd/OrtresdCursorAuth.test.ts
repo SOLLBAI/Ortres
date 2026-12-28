@@ -103,7 +103,7 @@ const setup = Effect.fnUntraced(function* (options: Setup = {}) {
         login.onLoginUrl?.(url);
         await options.login?.(login);
         await login.store?.save(credentials);
-        return { apiKey: credentials.apiKey, email: credentials.email! };
+        return { apiKey: credentials.apiKey, email: credentials.email!, apiKeyExpiresAtMs: 0 };
       },
     })
     .pipe(

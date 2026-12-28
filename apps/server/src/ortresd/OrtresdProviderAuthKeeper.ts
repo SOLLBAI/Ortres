@@ -76,7 +76,7 @@ const noAgent = Effect.fail(
     detail: "This provider's sign-in runs no agent.",
   }),
 );
-const noAgents: AgentAsks = {
+export const noAgents: AgentAsks = {
   onChanged: () => Effect.void,
   inspect: noAgent,
   resolve: noAgent,
@@ -109,7 +109,7 @@ export const keep = Effect.fn("OrtresdProviderAuthKeeper.keep")(function* <Auth,
   { client, random, owner }: KeeperServices,
   options: {
     readonly instanceId: ProviderInstanceId;
-    readonly credentialBinding: Binding;
+    readonly credentialBinding: Binding | undefined;
     readonly register: (registrationId: string) => Stream.Stream<ProviderAuthAsk, E>;
     readonly agents?: Partial<AgentAsks>;
     readonly cursorLogin?: (
@@ -335,7 +335,7 @@ export const keep = Effect.fn("OrtresdProviderAuthKeeper.keep")(function* <Auth,
     stopSessions.pipe(Effect.ensuring(access.stopOwnedSessions));
 
   const controller = {
-    credentialBinding,
+    ...(credentialBinding === undefined ? {} : { credentialBinding }),
     runsElsewhere: Effect.map(settled, ({ _tag }) => _tag === "Ortresd"),
     isChangingCredentials: Effect.flatMap(controllerInProcess, (auth) =>
       isChanging() ? Effect.succeed(true) : (auth?.isChangingCredentials ?? Effect.succeed(false)),

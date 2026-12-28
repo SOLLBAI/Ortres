@@ -175,12 +175,14 @@ fn node_login(link: Arc<Link>) -> LoginFn {
 fn on_changed(link: Arc<Link>, instance_id: String) -> OnCursorAuthChanged {
     Arc::new(move |signed_in| {
         let mut asked = link.ask("Changed", json!({ "authenticated": signed_in }));
-        let instance_id = instance_id.clone();
+        let (link, instance_id) = (Arc::clone(&link), instance_id.clone());
         async move {
-            let answer = asked.answer().await;
-            answer
-                .map(|_| ())
-                .map_err(|refusal| refusal.setup(&instance_id, "start"))
+            match asked.answer().await {
+                Ok(_) => Ok(()),
+                // Node went away without refusing the key, so the key stays saved for its next start.
+                Err(_) if link.is_closed() => Ok(()),
+                Err(refusal) => Err(refusal.setup(&instance_id, "start")),
+            }
         }
         .boxed()
     })
@@ -351,6 +353,7 @@ async fn registration(
         }),
         link,
         controller: None,
+        antigravity: None,
         chat_gpt: None,
         scope,
     })

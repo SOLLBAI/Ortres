@@ -153,6 +153,7 @@ async fn registration(
         }),
         link,
         controller: Some(auth.controller.clone()),
+        antigravity: None,
         chat_gpt: Some(auth),
         scope,
     })

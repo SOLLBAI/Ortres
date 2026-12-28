@@ -90,6 +90,28 @@ export class OrtresdProviderAuthRpcs extends RpcGroup.make(
     success: ProviderAuthAsk,
     stream: true,
   }),
+  /** The same for the sign-in of Antigravity, whose program ortresd then runs. */
+  Rpc.make("internal.providerAuth.registerAntigravity", {
+    payload: {
+      ...Registration,
+      instanceId: ProviderInstanceId,
+      stateDir: Schema.String,
+      authMethod: Schema.String,
+      apiKey: Schema.String,
+      gcpProject: Schema.String,
+      gcpLocation: Schema.String,
+      binaryPath: Schema.String,
+      environment: Schema.Record(Schema.String, Schema.String),
+      executablePath: Schema.String,
+      isExecutable: Schema.Boolean,
+    },
+    success: ProviderAuthAsk,
+    stream: true,
+  }),
+  Rpc.make("internal.providerAuth.signedInElsewhere", {
+    payload: Registration,
+    success: Schema.Null,
+  }),
   Rpc.make("internal.providerAuth.chatGptProfile", {
     payload: Registration,
     success: Schema.NullOr(CodexChatGptProfile),

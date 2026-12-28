@@ -54,13 +54,19 @@ const login = (options: CursorAuthOptions) =>
         if (!credentials) throw new Error("Cursor login did not return credentials");
         return credentials;
       },
-      catch: (cause) => cause,
+      catch: (cause) =>
+        new ProviderSetupError({
+          instanceId: options.instanceId,
+          operation: "start",
+          detail: loginFailurePrefix(cause) ?? "",
+          cause,
+        }),
     }).pipe(
       Effect.matchEffect({
         onSuccess: (credentials) => Queue.offer(results, { credentials }),
-        onFailure: (cause) =>
-          Effect.logWarning("Cursor sign-in failed", cause).pipe(
-            Effect.andThen(Queue.offer(results, { failed: loginFailurePrefix(cause) ?? "" })),
+        onFailure: (error) =>
+          Effect.logWarning("Cursor sign-in failed", error.cause).pipe(
+            Effect.andThen(Queue.offer(results, { failed: error.detail })),
           ),
       }),
       Effect.forkScoped,
@@ -83,9 +89,10 @@ export const make = (services: Keeper.KeeperServices) =>
     // Records that are not in files cannot be shared.
     if (directory === undefined) return local;
     const { instanceId } = options;
+    const credentialBinding = local.controller.credentialBinding!;
     const keeper = yield* Keeper.keep(services, {
       instanceId,
-      credentialBinding: local.controller.credentialBinding!,
+      credentialBinding,
       register: (registrationId) =>
         services.client["internal.providerAuth.registerCursor"]({
           registrationId,
@@ -101,15 +108,16 @@ export const make = (services: Keeper.KeeperServices) =>
       controllerOf: (auth) => ({ ...auth.controller, withAccess: auth.withAccess }),
     });
     const kept = keeper.controller;
-    const unlessChanging = <A, E, R>(operation: string, then: Effect.Effect<A, E, R>) =>
-      Effect.flatMap(kept.isChangingCredentials, (changing) =>
-        changing
-          ? Effect.fail(new ProviderSetupError({ instanceId, operation, detail: SIGN_IN_CHANGING }))
-          : then,
-      );
+    const refuseWhileChanging = Effect.fn("OrtresdCursorAuth.refuseWhileChanging")(function* (
+      operation: string,
+    ) {
+      if (yield* kept.isChangingCredentials) {
+        return yield* new ProviderSetupError({ instanceId, operation, detail: SIGN_IN_CHANGING });
+      }
+    });
     // Without `respond` and `removeMethod`, which `ProviderAuthService` refuses for Cursor.
     const controller: ProviderAuthController = {
-      credentialBinding: kept.credentialBinding,
+      credentialBinding,
       runsElsewhere: kept.runsElsewhere,
       isChangingCredentials: kept.isChangingCredentials,
       start: kept.start,
@@ -133,8 +141,8 @@ export const make = (services: Keeper.KeeperServices) =>
     return {
       controller,
       readApiKey: local.readApiKey,
-      requireApiKey: unlessChanging("credentials", local.requireApiKey),
-      withAccess: (task) => unlessChanging("session", kept.withAccess(task)),
+      requireApiKey: Effect.andThen(refuseWhileChanging("credentials"), local.requireApiKey),
+      withAccess: (task) => Effect.andThen(refuseWhileChanging("session"), kept.withAccess(task)),
       usesApiKey: local.usesApiKey,
     } satisfies CursorAuth;
   });

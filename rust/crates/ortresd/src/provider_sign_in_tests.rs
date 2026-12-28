@@ -67,7 +67,7 @@ pub(super) struct Asks {
     pub(super) sent: String,
     held: BTreeMap<u64, String>,
     /// Answered with an error of this detail.
-    refused: HashMap<String, String>,
+    pub(super) refused: HashMap<String, String>,
 }
 
 pub(super) type SharedAsks = Arc<Mutex<Asks>>;
@@ -220,7 +220,7 @@ impl World {
     }
 
     /// The newest state the client sees.
-    fn watch(&self, instance_id: &str) -> watch::Receiver<Value> {
+    pub(super) fn watch(&self, instance_id: &str) -> watch::Receiver<Value> {
         let client = client(&[SCOPE], Some("session-1"));
         let payload = json!({ "instanceId": instance_id });
         let mut states = self.sign_ins.subscribe_client(&payload, &client);
