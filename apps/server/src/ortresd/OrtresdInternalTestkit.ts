@@ -45,6 +45,9 @@ const acpRegistryUnknown = {
 export const tableDeferrals = {
   ...acpRegistryUnknown,
   "internal.host.environment": () => Effect.succeed(null),
+  "internal.databaseStorage.activate": () => Effect.die(deferral),
+  "internal.databaseStorage.status": () => Stream.die(deferral),
+  "internal.databaseStorage.requestReclaim": () => Effect.die(deferral),
   "internal.scheduledTasks.activate": () => Effect.die(deferral),
   "internal.scheduledTasks.streamChanges": () => Stream.die(deferral),
   "internal.scheduledTasks.upsert": () => Effect.die(deferral),

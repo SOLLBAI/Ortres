@@ -115,6 +115,7 @@ import {
 
 import { environmentRefreshes, readRepairedEnvironment } from "../os-jank.ts";
 import { OrtresdResourceRpcs } from "./OrtresdResourceRpcs.ts";
+import { OrtresdDatabaseStorageRpcs } from "./OrtresdDatabaseStorageRpcs.ts";
 import { OrtresdDevicesRpcs } from "./OrtresdDevicesRpcs.ts";
 import { OrtresdProjectClonesRpcs } from "./OrtresdProjectClonesRpcs.ts";
 import { OrtresdProviderInstallRpcs } from "./OrtresdProviderInstallRpcs.ts";
@@ -787,6 +788,7 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
   OrtresdProjectClonesRpcs,
   OrtresdProviderInstallRpcs,
   OrtresdScheduledTasksRpcs,
+  OrtresdDatabaseStorageRpcs,
 ) {}
 
 /** Node's 30 s git timeout plus a margin: ortresd answers by then or never will. */

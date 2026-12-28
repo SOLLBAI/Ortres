@@ -23,6 +23,7 @@ import { VcsAutoPullPolicy } from "../vcs/VcsStatusBroadcaster.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as OrtresdAcpRegistry from "./OrtresdAcpRegistry.ts";
 import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
+import * as OrtresdDatabaseStorage from "./OrtresdDatabaseStorage.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
 import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 import * as OrtresdGitHubAppTokens from "./OrtresdGitHubAppTokens.ts";
@@ -35,6 +36,7 @@ import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
+import * as OrtresdTriage from "./OrtresdTriage.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
 import * as OrtresdWorkspaceEntries from "./OrtresdWorkspaceEntries.ts";
@@ -322,6 +324,8 @@ export const layer = Layer.effectDiscard(
     OrtresdTerminals.makeHandlers,
     OrtresdStorageCleanup.makeHandlers,
     OrtresdScheduledTasks.makeHandlers,
+    OrtresdDatabaseStorage.makeHandlers,
+    OrtresdTriage.makeHandlers,
   ]).pipe(
     Effect.flatMap((groups) =>
       Effect.forkScoped(serve(Object.assign({}, ...groups) as NodeRequestHandlers)),
