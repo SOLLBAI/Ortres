@@ -152,6 +152,7 @@ async fn puts_a_message_that_no_provider_took_back_in_front_of_the_queue() {
 async fn sends_a_delegated_prompt_again_that_was_cut_before_the_provider_took_it() {
     for trigger in TRIGGERS {
         let world = World::new().await;
+        world.host.continues_threads.store(true, Ordering::SeqCst);
         world.dispatch(create("a", json!({}))).await;
         world.dispatch(message("a", "1", json!({}))).await;
         let parent_run = world.run_of("a", "1").await;
@@ -200,6 +201,7 @@ async fn sends_a_delegated_prompt_again_that_was_cut_before_the_provider_took_it
         assert_eq!(pending_starts(&world, &resend_id).await, [start_of(run)]);
         // The server stops again before the worker sent the prompt.
         let world = world.restarted().await;
+        world.host.continues_threads.store(true, Ordering::SeqCst);
         reconcile(&world, RecoveryTrigger::Startup).await;
         let orchestrator = &world.runtime.orchestrator;
         orchestrator.recover_delegated_tasks().await.unwrap();
