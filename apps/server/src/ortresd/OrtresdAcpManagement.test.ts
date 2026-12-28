@@ -26,7 +26,10 @@ const makeHost = () => {
   const instance = {
     driverKind: ProviderDriverKind.make("acpRegistry"),
     snapshot: {
-      getSnapshot: Effect.succeed({ nativeSessions: { canList: true, canDelete: false } }),
+      getSnapshot: Effect.succeed({
+        nativeSessions: { canList: true, canDelete: false },
+        auth: { canLogout: true },
+      }),
     },
     acpSessionManagement: {
       agent: (cwd: string) =>
@@ -96,6 +99,7 @@ it.effect("tells what the last probe found, or why there is no such agent", () =
       canList: true,
       canDelete: false,
       configurableProviders: false,
+      canLogout: true,
     });
     assert.deepStrictEqual(yield* handlers.acpManagementInstance({ instanceId: "nobody" }), {
       refused: {
@@ -171,6 +175,9 @@ it.effect("stops live sessions before a change, and probes again after it", () =
     yield* handlers.acpManagementCloseSessions({ instanceId });
     yield* handlers.acpManagementConfigured({ instanceId });
     assert.deepStrictEqual(host.events, ["sessions closed", "changed", "refreshed"]);
+    yield* handlers.acpManagementRefresh({ instanceId });
+    assert.strictEqual(host.events.length, 4);
+    assert.strictEqual(host.events[3], "refreshed");
   }).pipe(Effect.provide(host.layer));
 });
 

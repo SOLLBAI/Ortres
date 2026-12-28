@@ -31,7 +31,7 @@ use super::{Asked, Connection, decode, failed};
 use crate::methods::setup_failure;
 
 #[path = "acp_registry_sign_in_pty.rs"]
-mod pty;
+pub(crate) mod pty;
 
 /// The one owner of each flow: the server this process signs in for.
 const OWNER: &str = "server";
@@ -217,7 +217,7 @@ async fn start(
             }),
             runtimes: Arc::new(AcpRegistryRuntimes::new(connection.process.clone())),
             pty: Some(Arc::new(pty::SignInPty::native(&running.scope))),
-            coordinator: Some(connection.coordinator.clone()),
+            coordinator: Some(Arc::new(connection.coordinator.clone())),
         },
         payload.method_id.clone(),
         &running.scope,

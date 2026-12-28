@@ -352,8 +352,13 @@ const CASES = [
   },
   {
     name: "custom words",
-    forwarded: true,
-    patch: { speechProjectCustomWords: [{ term: "Ortres", aliases: ["or tress"] }] },
+    patch: { speechProjectCustomWords: [{ term: " Ortres ", aliases: ["or tress", "Ổ trẻ"] }] },
+  },
+  {
+    name: "custom words of a project",
+    patch: {
+      projectSettingsOverrides: { p1: { speechProjectCustomWords: [{ term: "Vite", aliases: [] }] } },
+    },
   },
   {
     name: "project overrides keep the keys of a newer client",
@@ -861,7 +866,6 @@ for (const entry of CASES) {
     JSON.stringify({
       name: entry.name,
       ...(entry.scopes === undefined ? {} : { scopes: entry.scopes }),
-      ...(entry.forwarded ? { forwarded: true } : {}),
       client: {
         secretReferences: capabilities.includes("settingsSecretReferences"),
         httpUsageLimitSources: capabilities.includes("httpUsageLimitSources"),

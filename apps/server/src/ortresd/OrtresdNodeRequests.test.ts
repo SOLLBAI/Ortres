@@ -31,7 +31,6 @@ import * as OrtresdCheckoutGuard from "./OrtresdCheckoutGuard.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
 import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 import * as OrtresdInstallation from "./OrtresdInstallation.ts";
-import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
@@ -442,7 +441,6 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             OrtresdCheckoutGuard.layer,
             OrtresdUsagePlan.layer,
             OrtresdWorkflowCheck.layer,
-            OrtresdLocalEngines.layer,
             OrtresdPortDiscovery.layer,
             OrtresdPreviews.layer,
             OrtresdDevices.layer,

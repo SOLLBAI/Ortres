@@ -15,7 +15,7 @@ use crate::terminal_pty::{self, PtyEvent, PtySignal};
 /// How long a process may take to end after each signal.
 const END_WITHIN: Duration = Duration::from_secs(1);
 
-pub(super) struct SignInPty {
+pub(crate) struct SignInPty {
     adapter: Arc<dyn terminal_pty::PtyAdapter>,
     /// The processes started here, each ended and waited for.
     terminals: ProviderAuthScope,
@@ -24,7 +24,7 @@ pub(super) struct SignInPty {
 impl SignInPty {
     /// `scope` closes in reverse order: made before the sign-in is, this ends the terminals once
     /// the sign-in has stopped and can start no other.
-    pub(super) fn native(scope: &ProviderAuthScope) -> Self {
+    pub(crate) fn native(scope: &ProviderAuthScope) -> Self {
         let terminals = ProviderAuthScope::make();
         let closing = terminals.clone();
         scope.add_finalizer(async move { closing.close().await });
