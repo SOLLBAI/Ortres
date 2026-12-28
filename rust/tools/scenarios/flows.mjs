@@ -7,6 +7,7 @@ import {
   makeGitRepository,
   reservePort,
   sanitizedEnv,
+  sleep,
   TERMINAL_RUN_STATUSES,
   unwrapExit,
 } from "./harness.mjs";
@@ -923,6 +924,162 @@ export const flows = [
         models.close();
         models.closeAllConnections();
       }
+    },
+  },
+  {
+    name: "provider-sign-in",
+    async run({ client, backend, repoRoot }, record) {
+      const instanceId = "scenarioSignIn";
+      const folder = NodePath.join(backend.tmp, "sign-in-agent");
+      NodeFS.mkdirSync(folder, { recursive: true });
+      const until = async (what, holds) => {
+        const deadline = Date.now() + 30_000;
+        for (;;) {
+          const held = await holds();
+          if (held) return held;
+          if (Date.now() > deadline) throw new Error(`Waited too long for ${what}`);
+          await sleep(50);
+        }
+      };
+      const ok = async (tag, payload) => unwrapExit(await client.request(tag, payload), tag);
+      const shown = ({ flowId, ...state }) => ({ ...state, hasFlow: flowId !== null });
+      const settings = await ok("server.getSettings", {});
+      const useInstances = (providerInstances) =>
+        ok("server.updateSettings", { patch: { providerInstances } });
+      // What clients are told of the account, which Node reads from the agent itself.
+      const provider = async () =>
+        (await ok("server.getConfig", {})).providers.find((one) => one.instanceId === instanceId);
+      const account = (status) =>
+        until(
+          `the provider to be ${status}`,
+          async () => (await provider())?.auth.status === status,
+        );
+
+      await useInstances({
+        ...settings.providerInstances,
+        [instanceId]: {
+          driver: "acpRegistry",
+          displayName: "Scenario sign-in",
+          enabled: true,
+          config: {
+            source: "local",
+            commandPath: process.execPath,
+            commandArgs: [
+              NodePath.join(repoRoot, "rust/fixtures/golden/provider.auth/agent.cjs"),
+              "signin",
+              folder,
+            ],
+          },
+        },
+      });
+      await account("unauthenticated");
+
+      let state;
+      const subscription = client.stream("provider.auth.subscribe", { instanceId }, (value) => {
+        state = value;
+      });
+      const settled = async (phase) => {
+        await until(`the phase ${phase}`, () => state?.phase === phase);
+        return shown(state);
+      };
+      await until("the sign-in methods", () => state?.methods?.length > 0);
+      record("provider.auth.subscribe", shown(state));
+
+      const start = () => ok("provider.auth.start", { instanceId, methodId: "browser" });
+      const started = await start();
+      record("provider.auth.start", shown(started));
+      record("provider.auth.start.waiting", await settled("waiting"));
+      const flow = { instanceId, flowId: started.flowId };
+      // No ACP agent takes the address a browser ended on.
+      const completed = await client.request("provider.auth.complete", {
+        ...flow,
+        callbackUrl: "http://localhost/callback",
+      });
+      record("provider.auth.complete", completed);
+      await ok("provider.auth.respond", {
+        ...flow,
+        interactionId: state.interaction.id,
+        response: { type: "browser", action: "accept" },
+      });
+      record("provider.auth.respond.succeeded", await settled("succeeded"));
+      await account("authenticated");
+
+      record("provider.auth.logout", shown(await ok("provider.auth.logout", { instanceId })));
+      await account("unauthenticated");
+      record(
+        "provider.auth.logout.signedIn",
+        NodeFS.existsSync(NodePath.join(folder, "signed-in")),
+      );
+
+      const asked = NodeFS.readFileSync(NodePath.join(folder, "requests.ndjson"), "utf8");
+      const methods = asked
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line).method);
+      // The name in ACP v1, which this agent speaks.
+      record(
+        "provider.auth.logout.method",
+        methods.filter((method) => method.endsWith("logout")),
+      );
+
+      const again = await start();
+      await settled("waiting");
+      record(
+        "provider.auth.cancel",
+        shown(await ok("provider.auth.cancel", { instanceId, flowId: again.flowId })),
+      );
+      record("provider.auth.cancel.cancelled", await settled("cancelled"));
+
+      const absent = { instanceId: "scenarioAbsent" };
+      record("provider.auth.start.absent", await client.request("provider.auth.start", absent));
+      record("provider.auth.logout.absent", await client.request("provider.auth.logout", absent));
+
+      const pids = NodeFS.readFileSync(NodePath.join(folder, "pids"), "utf8").trim().split("\n");
+      const isRunning = (pid) => {
+        try {
+          process.kill(Number(pid), 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      await until("every agent to end", () => !pids.some(isRunning));
+      // A new start is another sign-in, not the one before it.
+      const last = await start();
+      record("provider.auth.start.fresh", last.flowId !== again.flowId);
+      await ok("provider.auth.cancel", { instanceId, flowId: last.flowId });
+      subscription.interrupt();
+
+      if (backend.backend === "ortresd") {
+        const log = NodePath.join(backend.home, "userdata", "logs", "ortresd-rpc.ndjson");
+        const expected = {
+          subscribe: ["answered"],
+          start: ["answered", "answered", "handed_back", "answered"],
+          complete: ["failed"],
+          respond: ["answered"],
+          logout: ["answered", "handed_back"],
+          cancel: ["answered", "answered"],
+        };
+        // Another thread writes the log.
+        let outcomes;
+        await until("the RPC log", () => {
+          const lines = NodeFS.readFileSync(log, "utf8").trim().split("\n").map(JSON.parse);
+          outcomes = Object.fromEntries(
+            Object.keys(expected).map((name) => [
+              name,
+              lines.filter(({ m }) => m === `provider.auth.${name}`).map(({ o }) => o),
+            ]),
+          );
+          return outcomes.cancel.length >= expected.cancel.length;
+        });
+        if (JSON.stringify(outcomes) !== JSON.stringify(expected)) {
+          throw new Error(`Not answered as expected: ${JSON.stringify(outcomes)}`);
+        }
+      }
+      await useInstances(settings.providerInstances);
+      await until("the provider to be gone", async () => (await provider()) === undefined);
+      const left = NodeFS.readFileSync(NodePath.join(folder, "pids"), "utf8").trim().split("\n");
+      await until("every agent to end", () => !left.some(isRunning));
     },
   },
   {

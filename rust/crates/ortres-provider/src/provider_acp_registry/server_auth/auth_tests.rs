@@ -494,7 +494,7 @@ async fn keeps_the_agents_refusal_as_the_cause_of_a_failed_sign_out() {
         message: "logout is not supported".to_owned(),
         code: Some(-32601),
         detail: None,
-        reply: None,
+        reply: Some(json!({ "code": -32601, "message": "logout is not supported" })),
     });
     let error = h
         .controller
@@ -505,9 +505,9 @@ async fn keeps_the_agents_refusal_as_the_cause_of_a_failed_sign_out() {
     assert_eq!(
         error.cause.as_deref(),
         Some(&json!({
-            "_tag": "AcpRequestError",
+            "name": "AcpRequestError",
             "message": "logout is not supported",
-            "code": -32601,
+            "cause": { "code": -32601, "message": "logout is not supported" },
         }))
     );
     h.scope.close().await;

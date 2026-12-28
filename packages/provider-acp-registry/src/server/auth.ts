@@ -68,18 +68,39 @@ type Runtime = Pick<
   "initialize" | "authenticate" | "start" | "handleElicitation" | "logout"
 >;
 
-export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (options: {
+export interface AcpRegistryAuthOptions {
   readonly instanceId: ProviderInstanceId;
   readonly settings: AcpRegistrySettings;
   readonly cwd: string;
+  /** This process's, merged with the instance's. */
   readonly environment: NodeJS.ProcessEnv;
   readonly onChanged: (authenticated: boolean) => Effect.Effect<void>;
-  /** Signs in elsewhere instead, when it takes the sign-in. */
-  readonly signInElsewhere?: AcpRegistryHostedSignIn;
-  readonly makeRuntime?: (
-    spawn: AcpSessionRuntime.AcpSpawnInput,
-  ) => Effect.Effect<Runtime, ProviderSetupError, Scope.Scope>;
-}) {
+}
+
+/** The agent's name for `AcpRegistryRuntimeCoordinator`. */
+export const acpRegistryAgentKey = (options: {
+  readonly instanceId: ProviderInstanceId;
+  readonly settings: AcpRegistrySettings;
+}) =>
+  isLocalAcpSource(options.settings.source)
+    ? `local:${options.instanceId}`
+    : options.settings.agentId;
+
+/** ACP omits credential scope; assume an agent's instances share credentials in this environment. */
+export const acpRegistryCredentialBinding = (agentKey: string) => ({
+  owner: "provider" as const,
+  key: `acp:${agentKey}`,
+});
+
+export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (
+  options: AcpRegistryAuthOptions & {
+    /** Signs in elsewhere instead, when it takes the sign-in. */
+    readonly signInElsewhere?: AcpRegistryHostedSignIn;
+    readonly makeRuntime?: (
+      spawn: AcpSessionRuntime.AcpSpawnInput,
+    ) => Effect.Effect<Runtime, ProviderSetupError, Scope.Scope>;
+  },
+) {
   const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const random = yield* SecureRandom.SecureRandom;
@@ -87,9 +108,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   const coordinator = yield* Effect.serviceOption(
     AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
   );
-  const agentKey = isLocalAcpSource(options.settings.source)
-    ? `local:${options.instanceId}`
-    : options.settings.agentId;
+  const agentKey = acpRegistryAgentKey(options);
   const failure = (operation: string, detail: string, cause?: unknown) =>
     new ProviderSetupError({
       instanceId: options.instanceId,
@@ -416,8 +435,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   ).pipe(Effect.andThen(options.onChanged(false)));
   return yield* ProviderAuthFlow.make({
     instanceId: options.instanceId,
-    // ACP omits credential scope; assume an agent's instances share credentials in this environment.
-    credentialBinding: { owner: "provider", key: `acp:${agentKey}` },
+    credentialBinding: acpRegistryCredentialBinding(agentKey),
     methods,
     ...(options.settings.authMethodId ? { defaultMethodId: options.settings.authMethodId } : {}),
     authenticate,

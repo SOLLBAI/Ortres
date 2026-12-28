@@ -58,7 +58,7 @@ pub struct AcpError {
 
 impl AcpError {
     /// The error as `Schema.Defect` encodes it, which is how a client gets it.
-    pub(super) fn cause(&self) -> Option<Value> {
+    pub(crate) fn cause(&self) -> Option<Value> {
         let mut cause = json!({ "name": self.tag, "message": self.message });
         if let Some(reply) = &self.reply {
             cause["cause"] = reply.clone();

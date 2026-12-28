@@ -74,6 +74,7 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "acpManagementUrlAuth",
   // The provider has changed by then, and a probe may first install the agent.
   "acpManagementConfigured",
+  "acpManagementRefresh",
 ]);
 /**
  * Answered beside the slots. Requests that wait for a lock may fill all of them, and the holder

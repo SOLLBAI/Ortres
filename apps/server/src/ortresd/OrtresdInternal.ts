@@ -121,6 +121,7 @@ import { OrtresdInferenceRpcs } from "./OrtresdInferenceRpcs.ts";
 import { OrtresdPeerLinksRpcs } from "./OrtresdPeerLinksRpcs.ts";
 import { OrtresdPreviewsRpcs } from "./OrtresdPreviewsRpcs.ts";
 import { OrtresdProjectClonesRpcs } from "./OrtresdProjectClonesRpcs.ts";
+import { OrtresdProviderAuthRpcs } from "./OrtresdProviderAuthRpcs.ts";
 import { OrtresdProviderInstallRpcs } from "./OrtresdProviderInstallRpcs.ts";
 import { OrtresdReviewGuidesRpcs } from "./OrtresdReviewGuidesRpcs.ts";
 import { OrtresdScheduledTasksRpcs } from "./OrtresdScheduledTasksRpcs.ts";
@@ -801,6 +802,7 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
   OrtresdPeerLinksRpcs,
   OrtresdPreviewsRpcs,
   OrtresdProjectClonesRpcs,
+  OrtresdProviderAuthRpcs,
   OrtresdProviderInstallRpcs,
   OrtresdReviewGuidesRpcs,
   OrtresdScheduledTasksRpcs,

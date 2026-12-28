@@ -171,6 +171,7 @@ export const makeHandlers = Effect.gen(function* () {
             canList: snapshot.nativeSessions?.canList === true,
             canDelete: snapshot.nativeSessions?.canDelete === true,
             configurableProviders: snapshot.configurableProviders === true,
+            canLogout: snapshot.auth.canLogout === true,
           };
         }),
       );
@@ -209,6 +210,15 @@ export const makeHandlers = Effect.gen(function* () {
       const { sessionManager, refreshInstance } = yield* registry.host;
       const { manager } = yield* sessionManager(instanceId).pipe(Effect.orDie);
       yield* manager.providersChanged;
+      yield* refreshInstance(instanceId);
+      return null;
+    }),
+    /** After ortresd signed the agent out. */
+    acpManagementRefresh: Effect.fn("OrtresdAcpManagement.acpManagementRefresh")(function* (
+      payload: unknown,
+    ) {
+      const { instanceId } = yield* decodeInstance(payload).pipe(Effect.orDie);
+      const { refreshInstance } = yield* registry.host;
       yield* refreshInstance(instanceId);
       return null;
     }),
