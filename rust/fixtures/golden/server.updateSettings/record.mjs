@@ -322,12 +322,10 @@ const CASES = [
     file: {
       hiddenThreadTags: ["a", "b"],
       snoozePresets: [{ kind: "after", minutes: 5 }],
-      speechProjectCustomWords: [{ term: "A", aliases: [] }],
     },
     patch: {
       hiddenThreadTags: ["c"],
       snoozePresets: [],
-      speechProjectCustomWords: [{ term: "Ortres", aliases: [] }],
       defaultProjectScripts: [
         { id: "a", name: "n", command: "c", icon: "play", runOnWorktreeCreate: true },
       ],
@@ -353,7 +351,7 @@ const CASES = [
     },
   },
   {
-    name: "custom words with aliases",
+    name: "custom words",
     forwarded: true,
     patch: { speechProjectCustomWords: [{ term: "Ortres", aliases: ["or tress"] }] },
   },
