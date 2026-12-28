@@ -11,10 +11,12 @@ import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
+import { CodexChatGptAuthHost, codexChatGptConnection } from "./CodexChatGptAuthHost.ts";
 import * as Protocol from "./CodexManagedTokenProtocol.ts";
 
 const MAX_CONNECTIONS = 32;
@@ -45,6 +47,7 @@ const io = <A>(f: () => Promise<A>) =>
 const acquireListener = Effect.gen(function* () {
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const environmentId = yield* identity.getEnvironmentId;
+  const host = yield* Effect.serviceOption(CodexChatGptAuthHost);
   const platform = yield* HostProcess.Platform;
   const uid = yield* HostProcess.UserId;
   const owned = yield* Effect.acquireRelease(
@@ -149,14 +152,14 @@ const acquireListener = Effect.gen(function* () {
         runJob(
           Effect.scoped(
             Effect.gen(function* () {
-              const auth = yield* makeCodexChatGptAuth({
+              const inThisProcess = makeCodexChatGptAuth({
                 instanceId: request.instanceId,
                 expectedProfileKey: request.profileKey,
-              });
+              }).pipe(Effect.flatMap((auth) => codexChatGptConnection(auth).access));
               // Retire abandoned permit waits; access saves a started rotation before honoring interruption.
-              const credentials = yield* auth.access.pipe(
-                Effect.timeout(Protocol.COMMAND_TIMEOUT_MS),
-              );
+              const credentials = yield* (
+                Option.isSome(host) ? host.value.accessFor(request, inThisProcess) : inThisProcess
+              ).pipe(Effect.timeout(Protocol.COMMAND_TIMEOUT_MS));
               yield* Protocol.writeFrame(
                 socket,
                 encodeResponse({ token: credentials.accessToken }),
