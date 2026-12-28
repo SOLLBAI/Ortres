@@ -299,6 +299,7 @@ impl App {
             ) => {
                 if !matches!(screen, Screen::Thread { .. }) {
                     self.timeline.close();
+                    self.composer.leave_thread();
                 }
                 self.changes.close();
                 self.screen = screen;

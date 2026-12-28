@@ -233,7 +233,7 @@ fn row(index: usize) -> VisibleRow {
     visible(&format!("i{index}"), item)
 }
 
-pub(super) fn state_of(rows: Vec<VisibleRow>) -> ThreadState {
+pub(in crate::views) fn state_of(rows: Vec<VisibleRow>) -> ThreadState {
     let empty = Table::default;
     ThreadState {
         projection: Some(ThreadProjection {

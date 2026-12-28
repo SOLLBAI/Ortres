@@ -2,6 +2,10 @@
 
 mod attachments;
 mod backend;
+mod child_approvals;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod child_approvals_tests;
 mod commands;
 mod draft;
 mod draw;
@@ -52,6 +56,7 @@ use serde_json::Value;
 
 use self::attachments::{MAX_FILE_BYTES, Source};
 use self::backend::{Backend, DraftKey, Mailbox, Reply, Submission, not_connected, send_failure};
+use self::child_approvals::Children;
 use self::draft::{Draft, Notice};
 use self::editor::{EventRouter, KeyAction, Situation};
 use self::history::Recalled;
@@ -64,6 +69,7 @@ use crate::i18n::msg;
 use crate::shortcuts::Shortcuts;
 use crate::unported::Screen;
 use crate::views::settings::{FOLLOW_UP_BEHAVIOR, SEND_SHORTCUT};
+use crate::views::sidebar::children_asking_approval;
 
 /// `PROVIDER_SEND_TURN_MAX_INPUT_CHARS`, in UTF-16 units.
 const MAX_INPUT_CHARS: usize = 120_000;
@@ -88,6 +94,9 @@ struct Opened {
     repository: Option<String>,
     /// The shell's lists `cwd` came from.
     projects: Option<Arc<Vec<Row>>>,
+    children: Children,
+    /// The shell's list `children` came from.
+    threads: Option<Arc<Vec<Row>>>,
 }
 
 /// `ClientSettings["sendShortcut"]`.
@@ -206,8 +215,17 @@ fn file_limit(config: Option<&Value>) -> Option<u64> {
 }
 
 impl Composer {
+    /// Stops following the child threads once the thread is no longer the screen.
+    pub fn leave_thread(&mut self) {
+        if let Some(opened) = &mut self.opened {
+            opened.children = Children::default();
+            opened.threads = None;
+        }
+    }
+
     /// Frees what belongs to a window that is closing; drafts stay.
     pub fn detach(&mut self) {
+        self.leave_thread();
         self.textures.clear();
     }
 
@@ -231,6 +249,7 @@ impl Composer {
         };
         self.open(ui, key);
         self.follow_thread(cx);
+        self.follow_children(cx);
         let backend = cx.server.map(|server| server as &dyn Backend);
         self.show_open(ui, cx, backend);
         None
@@ -295,6 +314,24 @@ impl Composer {
             .and_then(repository_selector);
         opened.seen = Some(state);
         opened.projects = projects;
+    }
+
+    /// Subscribes to the children that ask for approval, and to no others.
+    fn follow_children(&mut self, cx: &ViewContext<'_>) {
+        let (Some(opened), Some(server)) = (&mut self.opened, cx.server) else {
+            return;
+        };
+        let shell = server.store.shell();
+        let threads = shell.snapshot.as_ref().map(|snapshot| &snapshot.threads);
+        if let Some(threads) = threads
+            && !(opened.threads.as_ref()).is_some_and(|held| Arc::ptr_eq(held, threads))
+        {
+            let asking = children_asking_approval(threads, &opened.key.0, &opened.key.1);
+            let open = |id: &str| Box::new(server.store.open_thread(id)) as _;
+            opened.children.watch(&asking, open);
+            opened.threads = Some(Arc::clone(threads));
+        }
+        opened.children.read();
     }
 
     fn mailbox(&self, ctx: &Context) -> Mailbox {
