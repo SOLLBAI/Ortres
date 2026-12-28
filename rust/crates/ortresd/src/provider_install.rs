@@ -61,6 +61,7 @@ type Managed = Arc<dyn ManagedInstallation>;
 pub struct Installs {
     codex: Managed,
     antigravity: Managed,
+    #[allow(dead_code)]
     antigravity_service: Arc<dyn AntigravityInstallationService>,
 }
 
@@ -286,6 +287,7 @@ impl ProviderInstalls {
     }
 
     /// The managed Antigravity installation once start-up has built it.
+    #[allow(dead_code)]
     pub async fn antigravity_service(
         &self,
     ) -> Result<Arc<dyn AntigravityInstallationService>, String> {
@@ -300,10 +302,9 @@ impl ProviderInstalls {
                 }
             }
         };
-        let service = tokio::time::timeout(READY_TIMEOUT, wait)
+        tokio::time::timeout(READY_TIMEOUT, wait)
             .await
-            .map_err(|_| "Provider installs did not become ready.".to_owned())?;
-        service
+            .map_err(|_| "Provider installs did not become ready.".to_owned())?
     }
 
     async fn plan(&self, instance_id: &str, operation: &str) -> Result<Plan, ProviderSetupError> {
