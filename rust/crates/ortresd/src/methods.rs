@@ -4,6 +4,7 @@ use crate::agent_assets::rpc::{
     INSTALL_AGENT_SKILL, LIST_AGENT_ASSETS, REMOVE_AGENT_MCP_SERVER, REMOVE_AGENT_SKILL,
     SET_AGENT_MCP_SERVER_ENABLED, UPDATE_AGENT_SKILL,
 };
+use crate::cloud::relay_client_rpc;
 use crate::git_prepare_pull_request_inputs::NodePullRequestInputs;
 use crate::git_prepare_pull_request_thread::{
     PreparePullRequestServices, PreparePullRequestThreadInput, prepare_pull_request_thread,
@@ -199,6 +200,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         .is_some(),
                     Some(PROVIDER_CHATGPT_RECONNECT_PROFILE) => payload
                         .is_some_and(crate::provider_chatgpt_reconnect_profile::is_valid_input),
+                    Some(relay_client_rpc::STATUS | relay_client_rpc::INSTALL) => {
+                        payload.is_some_and(relay_client_rpc::is_valid_input)
+                    }
                     Some(LIST_TEXT_GENERATOR_MODELS) => payload
                         .is_some_and(crate::server_list_text_generator_models::is_valid_input),
                     Some(UNINSTALL_ACP_BINARY) => {
@@ -762,7 +766,9 @@ pub fn may_hand_back(tag: &str) -> bool {
     }
     matches!(
         tag,
-        READ_FILE
+        relay_client_rpc::STATUS
+            | relay_client_rpc::INSTALL
+            | READ_FILE
             | LIST_ENTRIES
             | crate::device_eas_account::DEVICE_EAS_ACCOUNT
             | crate::device_simlock_identity::DEVICE_SIMLOCK_IDENTITY
@@ -1287,6 +1293,14 @@ pub fn router(
     let router = with_project_clones(router, &scopes, state.project_clones.as_ref());
     let router = with_devices(router, &scopes, state);
     let router = with_chat_gpt_handoff(router, &scopes);
+    // `settings.json` is in the state directory, which is in the base directory.
+    let base_dir = state
+        .settings
+        .path
+        .ancestors()
+        .nth(2)
+        .map(std::path::Path::to_path_buf);
+    let router = relay_client_rpc::routes(router, &scopes, base_dir, state.settings.managed_policy);
     let router =
         crate::shell_open_in_editor::route(router, &scopes, crate::shell_open_in_editor::launcher);
     let router = crate::terminal_rpc::client_routes(
