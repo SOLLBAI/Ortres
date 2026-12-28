@@ -201,37 +201,46 @@ async fn accept_url_auth(threads: &RunningThreads, payload: &Value) -> Result<Va
     }
 }
 
-async fn answer(tag: &str, payload: &Value, secrets_dir: &Path) -> Result<Value, Failure> {
-    let threads = run::running().map_err(|error| Failure::Die(json!(error)))?;
+async fn ask_app(requests: &McpAppRequests, tag: &str, payload: &Value) -> Result<Value, Failure> {
     let refused = || invalid(tag);
     match tag {
-        ANSWER_SECRET => answer_secret(threads, payload, secrets_dir).await,
-        ACCEPT_URL_AUTH => accept_url_auth(&threads, payload).await,
         CALL_TOOL => {
             let input = apps::read_call_tool(payload).ok_or_else(refused)?;
-            apps::call_tool(&app_requests(&threads), input).await
+            apps::call_tool(requests, input).await
         }
         TOOL_INFO => {
             let input = apps::read_tool_info(payload).ok_or_else(refused)?;
-            apps::tool_info(&app_requests(&threads), input).await
+            apps::tool_info(requests, input).await
         }
         READ_RESOURCE => {
             let input = apps::read_read_resource(payload).ok_or_else(refused)?;
-            apps::read_resource(&app_requests(&threads), input).await
+            apps::read_resource(requests, input).await
         }
         UPDATE_MODEL_CONTEXT => {
             let input = apps::read_update_model_context(payload).ok_or_else(refused)?;
-            apps::update_model_context(&app_requests(&threads), input).await
-        }
-        SIGN_IN_START => {
-            let input = apps::read_sign_in_start(payload).ok_or_else(refused)?;
-            apps::sign_in_start(&sign_ins(&threads), input).await
-        }
-        SIGN_IN_COMPLETE => {
-            let input = apps::read_sign_in_complete(payload).ok_or_else(refused)?;
-            apps::sign_in_complete(&sign_ins(&threads), input).await
+            apps::update_model_context(requests, input).await
         }
         _ => Err(refused()),
+    }
+}
+
+async fn ask_sign_in(sign_in: &McpSignIn, tag: &str, payload: &Value) -> Result<Value, Failure> {
+    let refused = || invalid(tag);
+    if tag == SIGN_IN_COMPLETE {
+        let input = apps::read_sign_in_complete(payload).ok_or_else(refused)?;
+        return apps::sign_in_complete(sign_in, input).await;
+    }
+    let input = apps::read_sign_in_start(payload).ok_or_else(refused)?;
+    apps::sign_in_start(sign_in, input).await
+}
+
+async fn answer(tag: &str, payload: &Value, secrets_dir: &Path) -> Result<Value, Failure> {
+    let threads = run::running().map_err(|error| Failure::Die(json!(error)))?;
+    match tag {
+        ANSWER_SECRET => answer_secret(threads, payload, secrets_dir).await,
+        ACCEPT_URL_AUTH => accept_url_auth(&threads, payload).await,
+        SIGN_IN_START | SIGN_IN_COMPLETE => ask_sign_in(&sign_ins(&threads), tag, payload).await,
+        _ => ask_app(&app_requests(&threads), tag, payload).await,
     }
 }
 
@@ -263,3 +272,8 @@ pub fn routes(mut router: Router, scopes: &Arc<Vec<String>>, secrets_dir: &str) 
 #[path = "card_methods_tests.rs"]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;
+
+#[cfg(test)]
+#[path = "card_golden_tests.rs"]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod golden_tests;

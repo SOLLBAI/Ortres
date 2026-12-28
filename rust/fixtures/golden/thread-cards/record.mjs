@@ -140,7 +140,7 @@ const secretWorld = (world, seen, stored) => {
         ? Effect.fail(
             new ServerSecretStore.SecretStorePersistError({
               resource: "secret",
-              cause: "disk full",
+              cause: Object.assign(new Error("disk full"), { name: "PlatformError" }),
             }),
           )
         : Effect.sync(() => void stored.set(name, value)),
