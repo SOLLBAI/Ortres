@@ -174,3 +174,26 @@ it.effect("fails with a fixed message, never null, when the refresh fails", () =
     }
   }),
 );
+
+it.effect("saves and drops the session ortresd's sign-in got", () => {
+  const { layer, paths, logs } = harness({ signedIn: false });
+  return Effect.gen(function* () {
+    const handlers = yield* OrtresdGitHubAppTokens.makeHandlers;
+    yield* handlers.githubAppSaveSignIn({ host: "github.com", session });
+    assert.deepStrictEqual(yield* handlers.githubAppToken({ host: "github.com" }), {
+      token: "ghu_current",
+    });
+    yield* handlers.githubAppSaveSignIn({ host: "github.com", session: null });
+    assert.deepStrictEqual(yield* handlers.githubAppToken({ host: "github.com" }), {
+      token: null,
+    });
+
+    const broken = yield* handlers
+      .githubAppSaveSignIn({ host: "github.com", session: "ghr_current" })
+      .pipe(Effect.exit);
+    assert.isTrue(Exit.isFailure(broken));
+    if (Exit.isFailure(broken)) assert.notInclude(Cause.pretty(broken.cause), "ghr_current");
+    assert.deepStrictEqual(paths, []);
+    for (const secret of SECRETS) assert.notInclude(logs.join("\n"), secret);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});

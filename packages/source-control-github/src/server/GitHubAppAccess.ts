@@ -195,11 +195,14 @@ export const make = Effect.gen(function* () {
       Effect.map((answer) => (answer === "unknown" ? "covered" : answer)),
     );
 
+  const forget: GitHubAppAccess["Service"]["forget"] = (host) =>
+    Cache.invalidate(coverage, host.trim().toLowerCase());
+
   const viewer: GitHubAppAccess["Service"]["viewer"] = Effect.fn("GitHubAppAccess.viewer")(
     function* (rawHost) {
       const host = rawHost.trim().toLowerCase();
       // A new sign-in can reach different installations than the cached answer.
-      yield* Cache.invalidate(coverage, host);
+      yield* forget(host);
       const login = yield* readAsApp(host, "appViewer", "user", Viewer).pipe(
         Effect.catchTags({
           SchemaError: () => Effect.succeed(Option.none<{ readonly login: string }>()),
@@ -286,7 +289,7 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.catch(() => api.credential(host)));
   });
 
-  return GitHubAppAccess.of({ reach, viewer, repositories, credentialFor });
+  return GitHubAppAccess.of({ reach, forget, viewer, repositories, credentialFor });
 });
 
 export const layer = Layer.effect(GitHubAppAccess, make);
