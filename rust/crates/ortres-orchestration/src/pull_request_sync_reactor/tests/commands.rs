@@ -325,3 +325,19 @@ async fn links_a_created_pull_request_once_its_command_settles_with_one_command_
     assert_eq!(each(&links, "commandId"), [id, id]);
     assert_eq!(links[0]["url"], PULL_124);
 }
+
+#[tokio::test]
+async fn a_merge_while_no_reactor_ran_is_stored_once() {
+    let state = Arc::new(Mutex::new("open"));
+    let mut threads = vec![make_thread("agent", vec![synced_link(7, json!({}))])];
+    let mut stored = Vec::new();
+    for now in ["open", "merged", "merged"] {
+        *state.lock().unwrap() = now;
+        let harness = Harness::started(changing(threads, &state)).await;
+        stored.push(synced_states(&harness.world.synced()));
+        harness.world.apply_recorded_syncs();
+        threads = harness.world.threads.lock().unwrap().clone();
+    }
+    assert_eq!(stored[1], [(json!(7), json!("merged"))]);
+    assert_eq!(stored[2], []);
+}

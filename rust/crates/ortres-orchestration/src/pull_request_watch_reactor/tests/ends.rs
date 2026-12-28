@@ -296,3 +296,16 @@ async fn a_stopped_watch_is_not_read_again() {
     sweep_after(&world, &reactor, 10).await;
     assert_eq!(host.reads(), 1);
 }
+
+#[tokio::test]
+async fn a_merge_while_no_reactor_ran_wakes_once() {
+    let (world, host) = (watching(&[15]).await, Host::new());
+    sweep(&world, &reactor(&world, &host)).await;
+    let before = summaries(&world).await;
+    host.set_detail(json!({ "state": "merged", "mergedAt": "2026-10-02T12:00:00.000Z" }));
+    for _ in 0..2 {
+        sweep_after(&world, &reactor(&world, &host), 10).await;
+        let told = summaries(&world).await;
+        assert_eq!(told[before.len()..], ["#15: merged, stopped watching"]);
+    }
+}

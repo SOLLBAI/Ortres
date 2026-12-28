@@ -13,6 +13,7 @@ import {
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -33,6 +34,7 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderRuntimeRecoveryService from "../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -40,6 +42,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { ServerActivation } from "../serverActivation.ts";
 import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
 import * as OrtresdThreads from "./OrtresdThreads.ts";
 
@@ -56,6 +59,7 @@ interface Call {
 /** This server's services over a fake ortresd that shares its database. */
 const setup = Effect.fn("setup")(function* (
   answer: (call: Call, sql: SqlClient.SqlClient) => Effect.Effect<unknown, Schema.Json>,
+  activation: Effect.Effect<void> = Effect.never,
 ) {
   const calls: Array<Call> = [];
   const order: Array<string> = [];
@@ -110,6 +114,9 @@ const setup = Effect.fn("setup")(function* (
       OrtresdThreads.layerProviderRuntimeRecovery,
       OrtresdThreads.layerThreadLaunch,
       OrtresdThreads.layerWorktreeSetupTracker,
+      OrtresdThreads.layerThreadReactors.pipe(
+        Layer.provide(Layer.succeed(ServerActivation, activation)),
+      ),
     ).pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -254,6 +261,39 @@ it.live("never writes or runs an agent in this server", () =>
     // It ends at once, though ortresd never began.
     yield* sessions.shutdown;
     assert.deepStrictEqual(fake.order, []);
+  }).pipe(Effect.scoped),
+);
+
+it.live("has ortresd act on its threads once this server is in charge, until it does", () =>
+  Effect.gen(function* () {
+    const activated = yield* Deferred.make<void>();
+    const started = yield* Queue.unbounded<number>();
+    let asked = 0;
+    const fake = yield* setup(({ method }) => {
+      if (method !== "reactors.start") return Effect.succeed(null);
+      asked += 1;
+      return Queue.offer(started, asked).pipe(
+        Effect.andThen(asked === 1 ? Effect.die("Node does not answer yet") : Effect.succeed(null)),
+      );
+    }, Deferred.await(activated));
+    const steps = () => fake.order.filter((step) => step !== "instances");
+    yield* Context.get(fake.services, ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService)
+      .recover;
+    const reactor = Context.get(fake.services, PullRequestSyncReactor.PullRequestSyncReactor);
+    const key = { host: "github.com", repository: "owner/repository", number: 7 };
+    yield* reactor.requestSync(key);
+    assert.deepStrictEqual(steps(), ["begin", "reactors.syncPullRequest"]);
+    assert.deepStrictEqual(fake.calls[0]?.input, key);
+
+    yield* Deferred.succeed(activated, undefined);
+    yield* Queue.take(started);
+    yield* Queue.take(started);
+    yield* reactor.requestSync(key);
+    assert.deepStrictEqual(steps().slice(2), [
+      "reactors.start",
+      "reactors.start",
+      "reactors.syncPullRequest",
+    ]);
   }).pipe(Effect.scoped),
 );
 

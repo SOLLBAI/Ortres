@@ -124,7 +124,6 @@ class OrtresdThreads extends Context.Service<
 >()("ortres/ortresd/OrtresdThreads") {}
 
 const FOLLOW_RETRY = "1 second";
-const REACTORS_RETRY = "5 seconds";
 const PUBLISH_RETRIES = 5;
 const dies = (what: string) => () =>
   Effect.die(`${what} was called in this server, but ortresd runs the threads`);
@@ -690,7 +689,7 @@ export const layerThreadReactors = Layer.effect(
         Effect.tapError((cause) =>
           Effect.logWarning("ortresd did not start to act on its threads; retrying", { cause }),
         ),
-        Effect.retry(Schedule.spaced(REACTORS_RETRY)),
+        Effect.retry(Schedule.spaced(FOLLOW_RETRY)),
         Effect.ignore,
       ),
     );

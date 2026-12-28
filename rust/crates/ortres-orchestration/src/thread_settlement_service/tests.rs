@@ -6,5 +6,6 @@ mod fixture;
 mod lookups;
 mod projection;
 mod pull_requests;
+mod restart;
 mod shutdown;
 mod worker;
