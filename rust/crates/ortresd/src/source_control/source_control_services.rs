@@ -395,7 +395,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn inputs(folder: &Path, tanstack_source: bool) -> SourceControlInputs {
+    pub(crate) fn inputs(folder: &Path, tanstack_source: bool) -> SourceControlInputs {
         SourceControlInputs {
             node: Arc::default(),
             read_settings: Arc::new(|| Some(json!({}))),

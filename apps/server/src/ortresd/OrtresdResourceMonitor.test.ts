@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -34,7 +35,10 @@ const fakeClient = (answers: Partial<Record<keyof Client, unknown>>) =>
     ...answers,
   } as unknown as Client);
 
-const services = (answers: Partial<Record<keyof Client, unknown>>, demanded: Array<boolean> = []) =>
+const services = (
+  answers: Partial<Record<keyof Client, unknown>>,
+  demanded: { readonly push: (enabled: boolean) => unknown } = Array<boolean>(),
+) =>
   OrtresdResourceMonitor.layerRemote.pipe(
     Layer.provide(fakeClient(answers)),
     Layer.provideMerge(ResourceAttribution.layer),
@@ -188,6 +192,41 @@ it.effect("asks the desktop for samples while ortresd's monitor is streamed", ()
       ),
     );
     assert.deepStrictEqual(demanded, [true, false]);
+  }),
+);
+
+it.effect("asks the desktop for samples while clients stream from ortresd itself", () =>
+  Effect.gen(function* () {
+    const demanded = yield* Queue.unbounded<boolean>();
+    const events = yield* Queue.unbounded<
+      { ready: true } | { diagnosticsDemand: boolean },
+      Cause.Done
+    >();
+    yield* Queue.offer(events, { ready: true });
+    yield* Effect.gen(function* () {
+      const monitor = yield* ResourceMonitor.ResourceMonitor;
+      yield* Queue.offer(events, { diagnosticsDemand: true });
+      assert.isTrue(yield* Queue.take(demanded));
+      // This server's own stream comes and goes beside it.
+      yield* Effect.scoped(monitor.subscribe);
+      yield* Queue.offer(events, { diagnosticsDemand: false });
+      assert.isFalse(yield* Queue.take(demanded));
+      // A `run` that ends takes its demand with it.
+      yield* Queue.offer(events, { diagnosticsDemand: true });
+      assert.isTrue(yield* Queue.take(demanded));
+      yield* Queue.end(events);
+      assert.isFalse(yield* Queue.take(demanded));
+    }).pipe(
+      Effect.provide(
+        services(
+          {
+            "internal.resources.run": () => Stream.fromQueue(events),
+            "internal.resources.subscribe": () => Stream.make({ sampleIntervalMs: 7 }),
+          },
+          { push: (enabled) => Queue.offerUnsafe(demanded, enabled) },
+        ),
+      ),
+    );
   }),
 );
 

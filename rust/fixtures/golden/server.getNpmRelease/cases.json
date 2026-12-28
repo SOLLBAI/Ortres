@@ -1,0 +1,16 @@
+[
+  { "name": "latest", "method": "server.getNpmRelease", "payload": { "spec": "latest" } },
+  {
+    "name": "nightlyWithoutMetadata",
+    "method": "server.getNpmRelease",
+    "payload": { "spec": "nightly" }
+  },
+  {
+    "name": "exactWithOddMetadata",
+    "method": "server.getNpmRelease",
+    "payload": { "spec": "1.3.0" }
+  },
+  { "name": "unpublished", "method": "server.getNpmRelease", "payload": { "spec": "9.9.9" } },
+  { "name": "refusedByRegistry", "method": "server.getNpmRelease", "payload": { "spec": "1.0.0" } },
+  { "name": "anotherVersion", "method": "server.getNpmRelease", "payload": { "spec": "1.0.1" } }
+]

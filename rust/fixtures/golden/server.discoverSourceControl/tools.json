@@ -1,0 +1,68 @@
+{
+  "nothingInstalled": {},
+  "installed": {
+    "git": {
+      "argument": 1,
+      "answers": [{ "when": "--version", "stdout": "git version 2.50.0\n" }]
+    },
+    "jj": { "argument": 1, "answers": [{ "when": "--version", "stderr": "jj 0.30.0\n" }] },
+    "gh": {
+      "argument": 1,
+      "answers": [
+        {
+          "when": "--version",
+          "stdout": "gh version 2.80.0 (2026-01-01)\nhttps://example.com/releases\n"
+        },
+        { "when": "auth", "stdout": "{\"hosts\":{}}\n" }
+      ]
+    },
+    "glab": {
+      "argument": 1,
+      "answers": [
+        { "when": "--version", "stdout": "glab 1.80.0\n" },
+        {
+          "when": "auth",
+          "stderr": "gitlab.com\n  ✓ Logged in to gitlab.com as octocat (keyring)\n"
+        }
+      ]
+    },
+    "az": {
+      "argument": 1,
+      "answers": [
+        { "when": "--version", "stdout": "azure-cli 2.70.0\n" },
+        { "when": "account", "stdout": "octocat@example.com\n" }
+      ]
+    },
+    "origin": {
+      "argument": 1,
+      "answers": [
+        { "when": "--version", "stdout": "origin 1.0.0\n" },
+        { "when": "auth", "exit": 1, "stdout": "{\"authenticated\":false}\n" }
+      ]
+    }
+  },
+  "broken": {
+    "git": {
+      "argument": 1,
+      "answers": [{ "when": "--version", "exit": 3, "stderr": "git: bad install\n" }]
+    },
+    "gh": {
+      "argument": 1,
+      "answers": [
+        { "when": "--version", "stdout": "gh version 2.80.0\n" },
+        { "when": "auth", "exit": 1, "stderr": "something else went wrong\n" }
+      ]
+    },
+    "glab": {
+      "argument": 1,
+      "answers": [{ "when": "--version", "exit": 1, "stderr": "glab: cannot start\n" }]
+    },
+    "az": {
+      "argument": 1,
+      "answers": [
+        { "when": "--version", "stdout": "azure-cli 2.70.0\n" },
+        { "when": "account", "exit": 1, "stderr": "Please run 'az login' to setup account.\n" }
+      ]
+    }
+  }
+}

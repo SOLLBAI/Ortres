@@ -621,14 +621,14 @@ async fn asks_again_once_discovery_finds_a_new_sign_in_not_on_every_discovery() 
         ))],
         run,
     );
-    registry.discover().await;
+    assert!(!registry.discover().await.1);
     assert_eq!(resolve_unknown(&registry, "a").await, "unknown");
-    registry.discover().await;
+    assert!(!registry.discover().await.1);
     assert_eq!(resolve_unknown(&registry, "b").await, "unknown");
     assert_eq!(refinements.load(Ordering::SeqCst), 1);
 
     signed_in.store(true, Ordering::SeqCst);
-    registry.discover().await;
+    assert!(registry.discover().await.1);
     assert_eq!(resolve_unknown(&registry, "c").await, "gitlab");
     assert_eq!(refinements.load(Ordering::SeqCst), 2);
 }
@@ -642,7 +642,7 @@ async fn answers_discovery_without_waiting_on_a_hosting_api_that_stalls() {
         probe_auth: Arc::new(|| Box::pin(std::future::pending())),
     });
     let registry = registry(&[], vec![gitlab_cli(), stalled], silent());
-    let items = registry.discover().await;
+    let (items, _) = registry.discover().await;
     let item = |kind: &str| {
         items
             .iter()

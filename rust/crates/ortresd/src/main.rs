@@ -115,6 +115,8 @@ mod cloud {
     pub mod published_archive;
     #[path = "relay_client_ledger.rs"]
     pub mod relay_client_ledger;
+    #[path = "relay_client_rpc.rs"]
+    pub mod relay_client_rpc;
     pub mod self_update;
     pub mod service_launcher_client;
     pub mod service_preflight;
@@ -485,6 +487,7 @@ mod server_get_thread_inference_stop;
 mod server_git_workflow;
 mod server_lifecycle_events;
 mod server_list_text_generator_models;
+mod server_methods;
 mod server_refresh_usage_rates;
 mod server_run_storage_cleanup;
 mod server_settings;
@@ -1077,7 +1080,16 @@ async fn serve(
         })
         .flatten()
         .map(Arc::new);
+    let server_methods = Arc::new(server_methods::ServerMethods::new(
+        server_methods::ServerMethodsInput {
+            node: Arc::clone(vcs.node()),
+            source_control: source_control.clone(),
+            node_cwd: listen.cwd.clone(),
+            refuses_updates: listen.no_self_update && !listen.managed_policy,
+        },
+    ));
     let state = Arc::new(AppState {
+        server_methods,
         assets,
         upstream_port: prepared.internal_port,
         secret: prepared.secret.clone(),
