@@ -6,10 +6,10 @@ use super::*;
 use crate::provider_acp::server_adapter::acp_wire_test_support::{
     WireGate, WireScript, WireServices, WireSession, answer as reply, outbound, selection,
 };
-use crate::provider_acp::server_session_config::{
+use crate::provider_options::ModelSelection;
+use crate::server_session_config::{
     ACP_EMPTY_OPTION_VALUE, ACP_SESSION_MODE_OPTION_ID, acp_provider_option_descriptors,
 };
-use crate::provider_options::ModelSelection;
 
 const SESSION_ID: &str = "mock-session-1";
 const FAST: &str = "composer-2[fast=true]";

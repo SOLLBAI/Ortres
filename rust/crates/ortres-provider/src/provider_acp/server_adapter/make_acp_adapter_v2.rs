@@ -367,9 +367,11 @@ mod tests {
     use crate::server_mcp_session::McpProviderSessionConfig;
     use ortres_shared::node_runtime::SelfInvocation;
 
+    mod background;
     mod instructions;
     mod messages;
     mod session_config;
+    mod steering;
 
     type Started = Result<AcpSessionRuntimeStartResult, AcpError>;
     type Terminated = Option<Result<(), AcpProcessGroupTerminationError>>;

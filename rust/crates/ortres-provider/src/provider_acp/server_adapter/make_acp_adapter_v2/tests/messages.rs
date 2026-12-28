@@ -6,7 +6,6 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::provider_acp::server_adapter::acp_negotiated_flag::AcpAdapterV2ClientTerminals;
-use crate::provider_acp::server_adapter::acp_runtime::AcpRequestContext;
 use crate::provider_acp_registry::server_adapter::acp_registry_adapter::{
     acp_registry_prompt_failure, register_mistral_vibe_acp_extensions, subagent_update,
 };
@@ -16,6 +15,7 @@ use crate::provider_acp_registry::server_copilot_acp::{
 use crate::provider_acp_registry::server_devin_acp::{
     extract_devin_subagent_update, normalize_devin_session_update, normalize_devin_tool_call,
 };
+use crate::server_acp_session_router::AcpRequestContext;
 
 fn text_chunk(kind: &str, message_id: Option<&str>, text: &str) -> Value {
     let mut update = json!({ "sessionUpdate": kind, "content": { "type": "text", "text": text } });
