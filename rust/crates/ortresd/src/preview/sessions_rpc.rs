@@ -138,7 +138,7 @@ fn ask_node_before_close(manager: &PreviewManager, node: Arc<NodeCalls>) -> Befo
 
 /// A call as the contract's schema decodes it.
 #[allow(clippy::large_enum_variant)]
-enum Request {
+enum Call {
     Open(PreviewOpenInput),
     PrepareOpen(PreviewOpenInput),
     PublishOpen(PreviewSessionSnapshot),
@@ -301,37 +301,37 @@ fn report_status_input(payload: &Value, by_node: bool) -> Option<PreviewReportSt
 }
 
 /// `None` for a method or an input that Node has to refuse or rewrite.
-fn read(tag: &str, payload: &Value) -> Option<Request> {
+fn read(tag: &str, payload: &Value) -> Option<Call> {
     let (method, by_node) = match tag.strip_prefix(NODE) {
         Some(method) => (method, true),
         None => (tag.strip_prefix(CLIENT)?, false),
     };
     Some(match (method, by_node) {
-        ("open", false) => Request::Open(open_input(payload, by_node)?),
-        ("prepareOpen", true) => Request::PrepareOpen(open_input(payload, by_node)?),
+        ("open", false) => Call::Open(open_input(payload, by_node)?),
+        ("prepareOpen", true) => Call::PrepareOpen(open_input(payload, by_node)?),
         ("publishOpen", true) => {
-            Request::PublishOpen(serde_json::from_value(payload.get("snapshot")?.clone()).ok()?)
+            Call::PublishOpen(serde_json::from_value(payload.get("snapshot")?.clone()).ok()?)
         }
-        ("markHeadless", true) => Request::MarkHeadless {
+        ("markHeadless", true) => Call::MarkHeadless {
             thread_id: thread_id(payload)?,
             tab_id: tab_id(payload)?,
         },
-        ("announce", true) => Request::Announce {
+        ("announce", true) => Call::Announce {
             thread_id: thread_id(payload)?,
             tab_id: tab_id(payload)?,
         },
-        ("requestReveal", true) => Request::RequestReveal {
+        ("requestReveal", true) => Call::RequestReveal {
             thread_id: thread_id(payload)?,
             tab_id: tab_id(payload)?,
             force: payload.get("force")?.as_bool()?,
         },
-        ("reportStatus", _) => Request::ReportStatus(report_status_input(payload, by_node)?),
-        ("resize", _) => Request::Resize(PreviewResizeInput {
+        ("reportStatus", _) => Call::ReportStatus(report_status_input(payload, by_node)?),
+        ("resize", _) => Call::Resize(PreviewResizeInput {
             thread_id: thread_id(payload)?,
             tab_id: tab_id(payload)?,
             viewport: viewport(payload.get("viewport")?)?,
         }),
-        ("adjust", _) => Request::Adjust(PreviewAdjustInput {
+        ("adjust", _) => Call::Adjust(PreviewAdjustInput {
             thread_id: thread_id(payload)?,
             tab_id: tab_id(payload)?,
             color_scheme: optional(payload, "colorScheme", literal)?,
@@ -339,11 +339,11 @@ fn read(tag: &str, payload: &Value) -> Option<Request> {
             hard_reload: optional(payload, "hardReload", Value::as_bool)?,
             clear: optional(payload, "clear", literal)?,
         }),
-        ("close", _) => Request::Close(PreviewCloseInput {
+        ("close", _) => Call::Close(PreviewCloseInput {
             thread_id: thread_id(payload)?,
             tab_id: optional(payload, "tabId", |id| text(id, TAB_ID_MAX_LENGTH))?,
         }),
-        ("list", _) => Request::List(PreviewListInput {
+        ("list", _) => Call::List(PreviewListInput {
             thread_id: thread_id(payload)?,
         }),
         _ => return None,
@@ -391,29 +391,29 @@ async fn answer(manager: PreviewManager, tag: &str, payload: &Value) -> Result<V
         .ok_or_else(|| Failure::Die(json!(format!("Invalid payload for {tag}"))))?;
     let done = |changed: Result<(), PreviewError>| changed.map(|()| Value::Null).map_err(failure);
     match request {
-        Request::Open(input) => encode(manager.open(input).map_err(failure)?),
-        Request::PrepareOpen(input) => encode(manager.prepare_open(input).map_err(failure)?),
-        Request::PublishOpen(snapshot) => {
+        Call::Open(input) => encode(manager.open(input).map_err(failure)?),
+        Call::PrepareOpen(input) => encode(manager.prepare_open(input).map_err(failure)?),
+        Call::PublishOpen(snapshot) => {
             manager.publish_open(&snapshot, None);
             Ok(Value::Null)
         }
-        Request::ReportStatus(input) => done(manager.report_status(input)),
-        Request::MarkHeadless { thread_id, tab_id } => {
+        Call::ReportStatus(input) => done(manager.report_status(input)),
+        Call::MarkHeadless { thread_id, tab_id } => {
             done(manager.mark_headless(&thread_id, &tab_id))
         }
-        Request::Announce { thread_id, tab_id } => done(manager.announce(&thread_id, &tab_id)),
-        Request::RequestReveal {
+        Call::Announce { thread_id, tab_id } => done(manager.announce(&thread_id, &tab_id)),
+        Call::RequestReveal {
             thread_id,
             tab_id,
             force,
         } => done(manager.request_reveal(&thread_id, &tab_id, force)),
-        Request::Resize(input) => encode(manager.resize(input).map_err(failure)?),
-        Request::Adjust(input) => encode(manager.adjust(input).map_err(failure)?),
-        Request::Close(input) => {
+        Call::Resize(input) => encode(manager.resize(input).map_err(failure)?),
+        Call::Adjust(input) => encode(manager.adjust(input).map_err(failure)?),
+        Call::Close(input) => {
             manager.close(input).await;
             Ok(Value::Null)
         }
-        Request::List(input) => encode(manager.list(input)),
+        Call::List(input) => encode(manager.list(input)),
     }
 }
 
