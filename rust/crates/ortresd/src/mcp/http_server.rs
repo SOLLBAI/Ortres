@@ -298,12 +298,45 @@ async fn refuse_alone(parts: Parts, body: Body) -> Response<Body> {
     if parts.method != Method::POST {
         return status(StatusCode::METHOD_NOT_ALLOWED);
     }
+    if header(&parts.headers, "accept").is_some_and(accept_refuses) {
+        return status(StatusCode::NOT_ACCEPTABLE);
+    }
     let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await else {
         return status(StatusCode::BAD_REQUEST);
     };
-    let (code, refusal) = without_node::body_refusal(&body);
+    let version = header(&parts.headers, VERSION_HEADER).map(str::to_owned);
+    let refusal = without_node::body_refusal(version.as_deref(), &body);
+    let code = refusal.status;
+    let protocol_version = refusal.protocol_version;
     let encoding = header(&parts.headers, "accept-encoding");
-    write(code, refusal.to_string().into_bytes(), false, encoding).await
+    let mut response = write(code, refusal.body.into_bytes(), false, encoding).await;
+    if protocol_version {
+        set(response.headers_mut(), VERSION_HEADER, PROTOCOL_VERSION);
+    }
+    response
+}
+
+fn accept_refuses(accept: &str) -> bool {
+    let mut json = false;
+    let mut events = false;
+    for range in accept.split(',') {
+        let mut parts = range.split(';');
+        let kind = parts.next().unwrap_or_default().trim().to_ascii_lowercase();
+        let mut quality = 1.0_f32;
+        for parameter in parts {
+            if let Some((name, value)) = parameter.split_once('=')
+                && name.trim().eq_ignore_ascii_case("q")
+            {
+                quality = value.trim().parse::<f32>().unwrap_or(0.0);
+            }
+        }
+        if quality <= 0.0 {
+            continue;
+        }
+        json |= kind == "application/json";
+        events |= kind == "text/event-stream";
+    }
+    !(json && events)
 }
 
 /// Has Node answer a request, in the session it keeps for this one.
@@ -388,11 +421,17 @@ impl McpEndpoint {
         }
         let session = header(&parts.headers, SESSION_HEADER).and_then(|id| self.sessions.find(id));
         if session.is_none() && parts.headers.contains_key(SESSION_HEADER) {
-            return if is_alone {
-                status(StatusCode::NOT_FOUND)
-            } else {
-                forward(parts, body).await
-            };
+            if !is_alone {
+                return forward(parts, body).await;
+            }
+            if parts.method == Method::POST
+                && let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await
+                && let Ok(Value::Array(batch)) = serde_json::from_slice::<Value>(&body)
+                && !batch.is_empty()
+            {
+                return status(StatusCode::BAD_REQUEST);
+            }
+            return status(StatusCode::NOT_FOUND);
         }
         if parts.method == Method::DELETE {
             return self.end(caller, session, parts, body, forward).await;

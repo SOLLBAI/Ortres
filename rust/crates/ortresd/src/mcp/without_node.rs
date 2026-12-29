@@ -37,6 +37,8 @@ const NEVER_NULL: [&str; 6] = [
 const THEME_ID: &str = "^(?!(?:system|light|dark)$)[a-z0-9](?:[a-z0-9-]{0,47})$";
 const INVALID_REQUEST: i32 = -32600;
 const PARSE_ERROR: i32 = -32700;
+const UNSUPPORTED_VERSION: i32 = -32022;
+const STATELESS_VERSION: &str = "2026-07-28";
 const RESOURCE_NOT_FOUND: i32 = -32002;
 const LOG_LEVELS: [&str; 8] = [
     "debug",
@@ -362,6 +364,7 @@ pub fn request_answer(body: &[u8]) -> Result<&'static str, (i32, String)> {
     let named = |key: &str| params[key].as_str();
     let not_found = || Err((METHOD_NOT_FOUND, format!("Method not found: {method}")));
     let refusal = match method {
+        "ping" => return Ok("{}"),
         "logging/setLevel" if named("level").is_some_and(|level| LOG_LEVELS.contains(&level)) => {
             return Ok("{}");
         }
@@ -382,27 +385,143 @@ pub fn request_answer(body: &[u8]) -> Result<&'static str, (i32, String)> {
     Err(refusal.unwrap_or_else(|| (INVALID_PARAMS, "Invalid method parameters".to_owned())))
 }
 
+/// The HTTP status, body and whether Node's version header goes with it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct BodyRefusal {
+    pub status: StatusCode,
+    pub body: String,
+    pub protocol_version: bool,
+}
+
+fn error_response(status: StatusCode, id: Value, error: Value) -> BodyRefusal {
+    BodyRefusal {
+        status,
+        body: json!({ "jsonrpc": "2.0", "id": id, "error": error }).to_string(),
+        protocol_version: false,
+    }
+}
+
+fn parse_refusal() -> BodyRefusal {
+    error_response(
+        StatusCode::OK,
+        Value::Null,
+        json!({ "code": PARSE_ERROR, "message": "Parse error", "_tag": "ParseError" }),
+    )
+}
+
+fn unsupported_version(version: &str, id: Value) -> BodyRefusal {
+    error_response(
+        StatusCode::BAD_REQUEST,
+        id,
+        json!({
+            "code": UNSUPPORTED_VERSION,
+            "message": format!("Unsupported protocol version '{version}'"),
+            "data": {
+                "supported": [PROTOCOL_VERSION, STATELESS_VERSION],
+                "requested": version,
+            },
+        }),
+    )
+}
+
+fn missing_metadata(id: Value) -> BodyRefusal {
+    error_response(
+        StatusCode::BAD_REQUEST,
+        id,
+        json!({ "code": INVALID_PARAMS, "message": "Required request metadata is missing" }),
+    )
+}
+
+fn invalid_initialize(id: Value) -> BodyRefusal {
+    let mut refusal = error_response(
+        StatusCode::OK,
+        id,
+        json!({ "code": INVALID_PARAMS, "message": "Invalid method parameters" }),
+    );
+    refusal.body.push('\n');
+    refusal
+}
+
+fn answered_request(id: Value, answer: Result<&'static str, (i32, String)>) -> BodyRefusal {
+    let response = match answer {
+        Ok(result) => {
+            let result = serde_json::from_str::<Value>(result).unwrap_or(Value::Null);
+            json!({ "jsonrpc": "2.0", "id": id, "result": result })
+        }
+        Err((code, message)) => {
+            json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+        }
+    };
+    let mut body = response.to_string();
+    body.push('\n');
+    BodyRefusal {
+        status: StatusCode::OK,
+        body,
+        protocol_version: true,
+    }
+}
+
 /// The status and the message for a body that is no single request or notification of the protocol
 /// version this server takes.
-pub fn body_refusal(body: &[u8]) -> (StatusCode, Value) {
-    let refusal = |id: &Value, error: Value| json!({ "jsonrpc": "2.0", "id": id, "error": error });
+pub fn body_refusal(version: Option<&str>, body: &[u8]) -> BodyRefusal {
     let Ok(request) = serde_json::from_slice::<Value>(body) else {
-        let error = json!({ "code": PARSE_ERROR, "message": "Parse error", "_tag": "ParseError" });
-        return (StatusCode::OK, refusal(&Value::Null, error));
+        if let Some(version) = version
+            && version != PROTOCOL_VERSION
+            && version != STATELESS_VERSION
+        {
+            return unsupported_version(version, Value::Null);
+        }
+        return parse_refusal();
     };
-    let id = match &request["id"] {
-        id @ (Value::String(_) | Value::Number(_)) => id,
-        _ => &Value::Null,
+    let object = request.as_object();
+    let id = object.and_then(|object| object.get("id"));
+    let named = id.is_some_and(|id| id.is_string() || id.is_number());
+    let echo = if named {
+        id.cloned().unwrap_or(Value::Null)
+    } else {
+        Value::Null
     };
-    if request["method"] == "initialize" {
-        let error = json!({ "code": INVALID_PARAMS, "message": "Invalid method parameters" });
-        return (StatusCode::OK, refusal(id, error));
+    let json_rpc = object
+        .and_then(|object| object.get("jsonrpc"))
+        .and_then(Value::as_str)
+        == Some("2.0");
+    let method = object
+        .and_then(|object| object.get("method"))
+        .and_then(Value::as_str);
+    let initialize = json_rpc && method == Some("initialize");
+    if !(initialize && named) {
+        match version {
+            Some(version) if version != PROTOCOL_VERSION && version != STATELESS_VERSION => {
+                return unsupported_version(version, echo);
+            }
+            Some(version) if version == STATELESS_VERSION => return missing_metadata(echo),
+            _ => {}
+        }
+    }
+    if initialize {
+        if named {
+            return invalid_initialize(echo);
+        }
+        if id.is_none() {
+            return BodyRefusal {
+                status: StatusCode::ACCEPTED,
+                body: String::new(),
+                protocol_version: false,
+            };
+        }
+    }
+    let is_request = json_rpc && (id.is_none() || named) && method.is_some();
+    if is_request {
+        return answered_request(echo, request_answer(body));
     }
     let message = format!(
         "This server cannot read this MCP request. Send one uncompressed JSON-RPC message per request, for protocol version {PROTOCOL_VERSION}."
     );
-    let error = json!({ "code": INVALID_REQUEST, "message": message, "_tag": "InvalidRequest" });
-    (StatusCode::BAD_REQUEST, refusal(id, error))
+    error_response(
+        StatusCode::BAD_REQUEST,
+        echo,
+        json!({ "code": INVALID_REQUEST, "message": message, "_tag": "InvalidRequest" }),
+    )
 }
 
 #[cfg(test)]
