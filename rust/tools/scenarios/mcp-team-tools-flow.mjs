@@ -538,9 +538,13 @@ export const mcpTeamToolsFlow = {
         const response = await fetch(target, { method: "POST", body: text });
         record(step, { status: response.status, body: await response.text() });
       };
-      const prepared = await manager.tool("attach.prepare", "t3_attachment_prepare_upload", {
-        upload: file,
-      });
+      // Node makes the key that signs these links, the first time one is needed.
+      const prepared = await manager.tool(
+        "attach.prepare",
+        "t3_attachment_prepare_upload",
+        { upload: file },
+        NODE,
+      );
       await manager.tool(
         "attach.prepare.badType",
         "t3_attachment_prepare_upload",
