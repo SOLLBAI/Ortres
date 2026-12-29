@@ -547,10 +547,12 @@ mod codex_usage_history;
 mod direct_endpoints;
 #[path = "vcs/remove_empty_directory.rs"]
 mod remove_empty_directory;
+mod server_config_parts;
 #[path = "environment/server_environment_label.rs"]
 mod server_environment_label;
 #[path = "environment/server_environment_machine.rs"]
 mod server_environment_machine;
+mod server_get_config;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
 mod agent_assets {
@@ -1113,6 +1115,7 @@ async fn serve(
             ports: Arc::clone(ports),
         },
     ));
+    server_get_config::set_listen(listen);
     let marketplace = Arc::new(listen.marketplace.clone());
     let marketplace_profiles = Arc::clone(&agent_profiles);
     let marketplace_manager =

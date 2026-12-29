@@ -10,7 +10,9 @@ use super::*;
 use crate::cloud::config::{
     PUBLISH_AGENT_ACTIVITY_SECRET, RELAY_ENVIRONMENT_CREDENTIAL_SECRET, RELAY_URL_SECRET,
 };
-use crate::cloud::service_launcher_client::{SendFuture, ServiceLauncherProcessEvent};
+use crate::cloud::service_launcher_client::{
+    SendFuture, ServiceLauncherProcess, ServiceLauncherProcessEvent, resolve_service_launcher_mode,
+};
 use crate::cloud::service_preflight::BUILD_MIGRATION_HEAD;
 use crate::cloud::service_protocol::{SERVICE_LAUNCHER_CONTEXT_ENV, ServiceLauncherChildMessage};
 use crate::process_runner::{self, ChildProcessHandle, ChildProcessSpawner};
@@ -111,7 +113,12 @@ impl Server {
             host: &self.host,
             identity: &identity,
             secrets: Arc::clone(&self.secrets),
-            launcher: &self.launcher,
+            launcher_managed: resolve_service_launcher_mode(
+                &self.launcher,
+                &self.host.process.environment,
+                &self.host.process.version,
+            )
+            .unwrap(),
             process_runner: &process_runner::make(
                 Arc::new(NoPrograms),
                 &self.host.process.platform,
@@ -120,7 +127,6 @@ impl Server {
             ),
         })
         .await
-        .unwrap()
     }
 
     async fn descriptor(&self) -> Value {
