@@ -33,14 +33,9 @@ fn words(value: &Value) -> Vec<String> {
     serde_json::from_value(value.clone()).unwrap()
 }
 
-/// Node's help has two global flags and two groups of `auth` that are not here.
+/// Node's help has two global flags that are not here.
 fn help_of_node(stdout: &str) -> String {
-    let left_out = [
-        "  --wizard",
-        "  --completions",
-        "  connect-device ",
-        "  mtls ",
-    ];
+    let left_out = ["  --wizard", "  --completions"];
     let lines = stdout
         .split_inclusive('\n')
         .filter(|line| !left_out.iter().any(|start| line.starts_with(start)));
@@ -49,9 +44,12 @@ fn help_of_node(stdout: &str) -> String {
 
 #[test]
 fn reads_and_refuses_command_lines_as_node_does() {
-    let one_space = Regex::new(" +").unwrap();
-    let golden = golden();
-    for case in golden["parsed"].as_array().unwrap() {
+    refuses_as_node_does(&golden()["parsed"]);
+}
+
+/// `parsed` is what `recordParsed` gave the recorder of a command.
+pub fn refuses_as_node_does(parsed: &Value) {
+    for case in parsed.as_array().unwrap() {
         let args = words(&case["args"]);
         let (code, mut stdout, stderr) = unrun(parse(&args)).expect_err("runs nothing");
         stdout.push('\n');
@@ -59,10 +57,12 @@ fn reads_and_refuses_command_lines_as_node_does() {
         if expected.starts_with("t3 v") {
             expected = format!("t3 v{}\n", home::version());
         }
-        // The column of the subcommands is as wide as the longest of them.
-        if stdout.contains("t3 auth <subcommand>") {
-            stdout = one_space.replace_all(&stdout, " ").into_owned();
-            expected = one_space.replace_all(&expected, " ").into_owned();
+        if stdout.contains("t3 service <subcommand>") {
+            // Node has not these two.
+            let lines = stdout.split_inclusive('\n');
+            let of_node =
+                lines.filter(|line| !line.starts_with("  stop ") && !line.starts_with("  start "));
+            stdout = of_node.collect();
         }
         assert_eq!(stdout, expected, "stdout of {args:?}");
         let stderr = stderr.map_or_else(String::new, |stderr| format!("{stderr}\n"));
@@ -85,27 +85,41 @@ pub fn plain(text: &str, folder: &str) -> String {
         let pattern = Regex::new(pattern).unwrap();
         pattern.replace_all(&text, by).into_owned()
     };
-    let text = text.replace(folder, "$");
+    let in_json = Value::from(folder).to_string();
+    let text = text
+        .replace(folder, "$")
+        .replace(in_json.trim_matches('"'), "$");
+    let separators = Regex::new(r"\\+").unwrap();
     let paths = Regex::new(r"\$[\\/][^\s'.)]*").unwrap();
     let text = paths.replace_all(&text, |path: &regex::Captures<'_>| {
-        path[0].replace('\\', "/")
+        separators.replace_all(&path[0], "/").into_owned()
     });
-    let text = replace(text.into_owned(), r"\d{4}-\d\d-\d\dT[\d:.]+Z", "<time>");
+    let text = replace(
+        text.into_owned(),
+        r"(?:[\dA-F]{2}:){31}[\dA-F]{2}",
+        "<sha256>",
+    );
+    let text = replace(text, r"mtls-[\da-f]{12}", "<client>");
+    let serial = r#"(Serial: +|"serialNumber":")[\dA-F]+"#;
+    let text = replace(text, serial, "${1}<serial>");
+    let names = r#"(Server SANs: +|"sans":\[)[^\n\]]+"#;
+    let text = replace(text, names, "${1}<sans>");
+    let text = replace(text, r"\d{4}-\d\d-\d\dT[\d:.]+Z", "<time>");
     let text = replace(text, r"[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}", "<id>");
     let secret = r##"(Token: |"token": "|"credential": "|#token=)[^\s"]+"##;
     let text = replace(text, secret, "${1}<token>");
     replace(text, r"(?m)^[\w.-]{60,}$", "<token>")
 }
 
-struct Machine {
+pub struct Machine {
     _folder: TempDir,
-    root: String,
-    host: Host,
-    home: Home,
+    pub root: String,
+    pub host: Host,
+    pub home: Home,
 }
 
 impl Machine {
-    async fn new() -> Self {
+    pub async fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
         let root = node_realpath(&folder.path().to_string_lossy()).unwrap();
         for made in ["home", "app", "lib", "docs", "user"] {
@@ -125,6 +139,9 @@ impl Machine {
     }
 
     async fn run(&self, invocation: &Invocation) -> Result<String, Failure> {
+        if invocation.path[..2] == ["auth", "mtls"] {
+            return mtls::answer(invocation, &self.host, &self.home).await;
+        }
         let sign_in = SignIn::open(&self.home, DEFAULT_PORT).await?;
         if invocation.path[0] == "auth" {
             auth::answer(invocation, &self.home, &sign_in).await
@@ -140,7 +157,7 @@ impl Machine {
     }
 
     /// As a server at `origin` that this process runs would record itself.
-    fn record_server(&self, origin: &str) {
+    pub fn record_server(&self, origin: &str) {
         let state = json!({
             "version": 1,
             "pid": std::process::id(),
@@ -150,11 +167,28 @@ impl Machine {
         });
         std::fs::write(self.home.runtime_state(), state.to_string()).unwrap();
     }
+
+    /// As an ortresd that signs clients in and answers at `port`, while the lock lives. The
+    /// database has to be there.
+    fn sign_in_at(&self, port: u16) -> Connection {
+        let channel = json!({
+            "version": 1,
+            "pid": std::process::id(),
+            "port": port,
+            "secret": "made-up",
+        });
+        std::fs::create_dir_all(self.home.secrets_dir()).unwrap();
+        let path = self.home.secrets_dir().join("ortresd-cli.bin");
+        std::fs::write(path, channel.to_string()).unwrap();
+        let lock = Connection::open(self.home.state_dir.join("auth-owner.sqlite")).unwrap();
+        lock.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        lock
+    }
 }
 
 async fn repeats(name: &str) {
     let machine = Machine::new().await;
-    let id = Regex::new(r"[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}").unwrap();
+    let id = Regex::new(r"mtls-[\da-f]{12}|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}").unwrap();
     let mut kept: HashMap<String, String> = HashMap::new();
     for step in golden()["steps"][name].as_array().unwrap() {
         let mut args = words(&step["args"]);
@@ -194,6 +228,42 @@ async fn session_commands_print_what_node_does() {
 #[tokio::test]
 async fn project_commands_print_what_node_does() {
     repeats("project").await;
+}
+
+#[tokio::test]
+async fn connect_device_commands_print_what_node_does() {
+    repeats("connectDevice").await;
+}
+
+#[tokio::test]
+async fn mtls_commands_print_what_node_does() {
+    repeats("mtls").await;
+}
+
+#[test]
+fn lists_connect_devices_as_node_does() {
+    let golden = golden();
+    let devices = &golden["connectDevices"];
+    for (is_json, name) in [(false, "text"), (true, "json")] {
+        let waiting = devices["waiting"].as_array().unwrap().clone();
+        let shown = auth::connect_devices(waiting, devices["trusted"].clone(), is_json);
+        assert_eq!(json!(shown), devices[name], "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_server_certificate_has_every_name_of_the_san_option() {
+    let machine = Machine::new().await;
+    let init = invocation(&["auth", "mtls", "init", "--json", "--san= a.test ,,10.1.2.3"]);
+    let made = machine.run(&init).await.unwrap();
+    let made: Value = serde_json::from_str(&made).unwrap();
+    let names = words(&made["sans"]);
+    for name in ["a.test", "10.1.2.3"] {
+        assert!(names.iter().any(|known| known == name), "{names:?}");
+    }
+    let again = machine.run(&init).await.unwrap();
+    let again: Value = serde_json::from_str(&again).unwrap();
+    assert_eq!(again, made);
 }
 
 #[derive(Clone)]
@@ -320,17 +390,7 @@ async fn asks_the_ortresd_that_signs_clients_in() {
     let machine = Machine::new().await;
     assert_eq!(machine.sessions().await, json!([]));
     let (stub, port) = Stub::start(StatusCode::OK, r#"{"value":true}"#).await;
-    let channel = json!({
-        "version": 1,
-        "pid": std::process::id(),
-        "port": port,
-        "secret": "made-up",
-    });
-    std::fs::create_dir_all(machine.home.secrets_dir()).unwrap();
-    let path = machine.home.secrets_dir().join("ortresd-cli.bin");
-    std::fs::write(path, channel.to_string()).unwrap();
-    let lock = Connection::open(machine.home.state_dir.join("auth-owner.sqlite")).unwrap();
-    lock.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let _lock = machine.sign_in_at(port);
 
     let sign_in = SignIn::open(&machine.home, DEFAULT_PORT).await.unwrap();
     let session_id = "one".to_owned();
@@ -343,6 +403,64 @@ async fn asks_the_ortresd_that_signs_clients_in() {
         r#"{"call":"revokeClient","input":{"sessionId":"one"}}"#.to_owned(),
     );
     assert_eq!(asked, [expected]);
+}
+
+/// What a command prints and which requests the server gets, when sign-in answers `found`.
+async fn decides(command: &str, found: &'static str) -> (String, Vec<(String, String)>) {
+    let machine = Machine::new().await;
+    assert_eq!(machine.sessions().await, json!([]));
+    let (_, port) = Stub::start(StatusCode::OK, found).await;
+    let _lock = machine.sign_in_at(port);
+    let done = r#"{"approved":true,"revoked":true}"#;
+    let (server, port) = Stub::start(StatusCode::OK, done).await;
+    machine.record_server(&format!("http://127.0.0.1:{port}"));
+
+    let decide = invocation(&["auth", "connect-device", command, "K7QM-2XFD"]);
+    let said = machine.run(&decide).await.unwrap();
+    let asked = server.asked.lock().unwrap().clone();
+    let asked = asked.into_iter().map(|(route, _, body)| (route, body));
+    (said, asked.collect())
+}
+
+#[tokio::test]
+async fn approves_only_a_device_whose_code_no_other_shows() {
+    let (said, asked) = decides("approve", r#"{"value":["link-1"]}"#).await;
+    assert_eq!(
+        said,
+        "Approved K7QM-2XFD. The device connects on its next try.\n"
+    );
+    let expected = (
+        "POST /api/auth/connect-devices/approve".to_owned(),
+        r#"{"pairingLinkId":"link-1"}"#.to_owned(),
+    );
+    assert_eq!(asked, [expected]);
+
+    let (said, asked) = decides("approve", r#"{"value":["link-1","link-2"]}"#).await;
+    assert_eq!(said, "No device waiting for approval shows K7QM-2XFD.\n");
+    assert!(asked.is_empty());
+}
+
+#[tokio::test]
+async fn revokes_only_a_device_whose_code_no_other_shows() {
+    let one = r#"{"value":[{"proofKeyThumbprint":"key-1"}]}"#;
+    let (said, asked) = decides("revoke", one).await;
+    assert_eq!(
+        said,
+        "Revoked K7QM-2XFD. If approval for new devices is off, it can connect again on its own.\n"
+    );
+    let expected = (
+        "POST /api/auth/connect-devices/revoke".to_owned(),
+        r#"{"proofKeyThumbprint":"key-1"}"#.to_owned(),
+    );
+    assert_eq!(asked, [expected]);
+
+    let two = r#"{"value":[{"proofKeyThumbprint":"key-1"},{"proofKeyThumbprint":"key-2"}]}"#;
+    let (said, asked) = decides("revoke", two).await;
+    assert_eq!(
+        said,
+        "More than one trusted device shows K7QM-2XFD; revoke it from a client.\n"
+    );
+    assert!(asked.is_empty());
 }
 
 #[test]
@@ -360,15 +478,47 @@ fn hands_a_server_its_options_without_a_second_word() {
     ];
     let expected = [
         "--without-node",
+        "--auto-bootstrap-project-from-cwd=true",
         "--host=",
         "--lan=false",
         "--log-level=debug",
         "--log-websocket-events=true",
         "--port=80",
+        "--no-browser=false",
         "--",
         "-1",
     ];
-    assert_eq!(server_arguments(&invocation(&given)), expected);
+    let host_with = |variables: &[(&str, &str)]| {
+        let variables = variables.iter();
+        let variables =
+            variables.map(|(name, value)| ((*name).to_owned(), Some((*value).to_owned())));
+        Host::new(variables.collect(), "/home/user".to_owned(), "/".into())
+    };
+    let host = host_with(&[]);
+    assert_eq!(server_arguments(&invocation(&given), &host), expected);
+
+    let given_by =
+        |args: &[&str], host: &Host| server_arguments(&invocation(args), host)[1..].to_vec();
+    let opens = [
+        "--auto-bootstrap-project-from-cwd=true",
+        "--no-browser=false",
+    ];
+    assert_eq!(given_by(&["start"], &host), opens);
+    let told = host_with(&[
+        ("ORTRES_AUTO_BOOTSTRAP_PROJECT_FROM_CWD", "false"),
+        ("ORTRES_NO_BROWSER", "1"),
+    ]);
+    assert!(given_by(&["start"], &told).is_empty());
+    let desktop = host_with(&[("ORTRES_MODE", "desktop")]);
+    assert!(given_by(&["start"], &desktop).is_empty());
+    let opens_nothing = [
+        "--auto-bootstrap-project-from-cwd=false",
+        "--no-browser=true",
+    ];
+    assert_eq!(given_by(&["serve"], &host), opens_nothing);
+    let contrary = host_with(&[("ORTRES_NO_BROWSER", "false")]);
+    let serve = given_by(&["serve", "--no-browser=false"], &contrary);
+    assert_eq!(serve, opens_nothing);
 }
 
 #[test]
@@ -378,6 +528,8 @@ fn names_a_command_the_way_this_program_takes_it() {
     let own = host.command("pair", &["--json"]);
     assert!(own.contains(&program), "{own}");
     assert!(own.ends_with(" --without-node pair --json"), "{own}");
+    let start = host.command("service start", &[]);
+    assert!(start.ends_with(" --without-node service start"), "{start}");
     assert!(host.command("up", &[]).ends_with(" up"));
     assert!(!host.command("up", &[]).contains("--without-node"));
 }

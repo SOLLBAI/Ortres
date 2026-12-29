@@ -403,6 +403,13 @@ pub async fn test_host(payload: Value) -> Result<Value, Failure> {
     answer_internal("internal.devices.testHost", payload).await
 }
 
+/// `device.easAccount` and `device.simlockIdentity` without Node: the service reads a token from a
+/// secret provider too, and words every failure.
+pub async fn check_sign_in(tag: &str, payload: Value) -> Result<Value, Failure> {
+    let method = tag.strip_prefix("device.").unwrap_or(tag);
+    answer_internal(&format!("internal.devices.{method}"), payload).await
+}
+
 /// Where the hub proxy sends requests for a ready host.
 fn hub_access(host_id: &str, ready: &DeviceHostReady) -> Value {
     let mut hub = json!({ "origin": ready.hub.origin });

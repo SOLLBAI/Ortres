@@ -48,7 +48,7 @@ pub(super) async fn store(assets: Option<&AssetAccess>, request: &Request, body:
     let Some(chunks) = chunks(body, claims.size_bytes).await else {
         return Ok(AssetResponse::text(500, "Failed to persist upload."));
     };
-    let documents = document_text::stored_only();
+    let documents = document_text::without_node();
     let stored = store_attachment_upload(
         &claims,
         AttachmentUploadBody::Chunks(chunks),

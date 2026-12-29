@@ -455,11 +455,7 @@ impl World {
         {
             let select = "SELECT * FROM inference_requests ORDER BY rowid";
             let mut select = connection.prepare(select).unwrap();
-            let names: Vec<String> = select
-                .column_names()
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
+            let names: Vec<String> = select.column_names().map(str::to_owned).collect();
             let mut found = select.query([]).unwrap();
             while let Some(row) = found.next().unwrap() {
                 let columns = names.iter().enumerate().map(|(at, name)| {

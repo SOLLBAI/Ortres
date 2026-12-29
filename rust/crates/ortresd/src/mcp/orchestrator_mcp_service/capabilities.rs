@@ -181,23 +181,33 @@ impl OrchestratorMcpService {
         let cwd = cwd.as_deref();
         let mut providers = self.providers.get_providers().await;
         if let Some(cwd) = cwd {
-            let scans: Vec<&str> = providers
+            let scans: Vec<String> = providers
                 .iter()
                 .filter(|provider| provider["enabled"] == true && !has_snapshot(provider, cwd))
-                .map(|provider| text_of(provider, "instanceId"))
+                .map(|provider| text_of(provider, "instanceId").to_owned())
                 .collect();
             if !scans.is_empty() {
                 let scanned = futures::future::join_all(
                     scans
-                        .into_iter()
+                        .iter()
                         .map(|instance| self.scan_workspace(instance, cwd)),
                 )
                 .await;
                 // Only Node can list what an unscanned folder adds.
-                if scanned.iter().any(Option::is_none) {
-                    return Err(OrchestratorMcpError::ToNode);
-                }
+                let scanned: Option<Vec<Vec<Value>>> = scanned.into_iter().collect();
+                let scanned = scanned.ok_or(OrchestratorMcpError::ToNode)?;
                 providers = self.providers.get_providers().await;
+                // What the threads know of the providers can still be from before the scan.
+                for (instance, answer) in scans.iter().zip(scanned) {
+                    let is_it = |provider: &&mut Value| text_of(provider, "instanceId") == instance;
+                    let of_scan = answer
+                        .into_iter()
+                        .find(|provider| text_of(provider, "instanceId") == instance);
+                    if let (Some(held), Some(of_scan)) = (providers.iter_mut().find(is_it), of_scan)
+                    {
+                        *held = of_scan;
+                    }
+                }
             }
         }
         let providers = with_workspace_models(providers, cwd);

@@ -243,6 +243,8 @@ pub struct ServerEnvironmentConfig {
     pub db_path: String,
     pub desktop_app_update: bool,
     pub desktop_host_control_fd: Option<i32>,
+    /// Whether browser tabs can run in this server.
+    pub server_browser: bool,
 }
 
 /// The `HostProcess` facts the descriptor reads.
@@ -478,7 +480,7 @@ pub async fn make(services: ServerEnvironmentServices<'_>) -> ServerEnvironment 
         ("serverUpdateStaging", when(boot_service)),
         ("desktopAppUpdate", when(desktop_app_update)),
         ("desktopAppChannelSwitch", when(desktop_app_update)),
-        ("serverBrowser", yes()),
+        ("serverBrowser", when(config.server_browser)),
         ("peerLinks", yes()),
         ("mcpModeLimitHeader", yes()),
         ("linkFence", yes()),

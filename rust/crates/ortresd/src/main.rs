@@ -36,10 +36,12 @@ mod acp_registry_routes;
 mod peer {
     pub mod link_thread_http;
     pub mod peer_client_pairing;
+    pub mod peer_forwarding;
     pub mod peer_link_requests;
     pub mod peer_links;
     pub mod peer_mcp_client;
     pub mod peer_thread_relay;
+    pub mod remote_delegation;
     pub mod rpc;
 }
 mod server_prepare_triage;
@@ -58,6 +60,7 @@ mod mcp {
     pub mod delegated_task_modes;
     pub mod http_server;
     pub mod link_origin;
+    pub mod linked_call;
     pub mod mcp_invocation_context;
     pub mod mcp_server_instructions;
     pub mod mcp_session_registry;
@@ -73,6 +76,7 @@ mod mcp {
     pub mod tool_handler;
     pub mod tool_listing;
     pub mod tool_table;
+    pub mod without_node;
     pub mod toolkits {
         pub mod attachment {
             pub mod handlers;
@@ -555,24 +559,33 @@ mod pull_request {
     pub mod pull_request_tools;
     pub mod pull_request_watch_service;
     pub mod pull_request_service {
+        pub mod azure_devops_api;
+        pub mod bitbucket_api;
         pub mod caller_context;
+        pub mod cursor_origin_api;
         pub mod detail_cache;
         pub mod effect_cache;
         pub mod filter_options_limit;
+        pub mod forge_adapters;
+        pub mod forgejo_api;
+        pub mod gitcafe_api;
         pub mod github_api;
         pub mod github_reads;
         pub mod github_writes;
+        pub mod gitlab_api;
         pub mod live;
         pub mod live_listings;
         pub mod live_writes;
         pub mod preview_uncached;
         pub mod provider_api;
+        pub mod provider_call;
         pub mod pull_request_merge_event;
         pub mod pull_request_rpc;
         pub mod read_repository;
         pub mod reference_key;
         pub mod refresh_after_turn;
         pub mod revalidate;
+        pub mod tanstack_source_api;
         pub mod update_comment;
         pub mod verdict_labels;
     }
@@ -901,6 +914,9 @@ fn main() -> anyhow::Result<()> {
     }
     if argv.first().map(String::as_str) == Some("__process-launcher") {
         std::process::exit(process::process_launcher_worker::run_process_launcher());
+    }
+    if let Some(code) = command_line::run_internal(&argv) {
+        std::process::exit(code);
     }
     if let Some(args) = command_line::taken(&argv, &ortres_shared::host_process::executable_path())
     {
@@ -1523,6 +1539,7 @@ async fn source_control_services(
     let secrets = secrets.ok_or_else(|| anyhow::anyhow!("secrets are not served yet"))?;
     let database = rusqlite::Connection::open(&listen.db_path)?;
     database.busy_timeout(std::time::Duration::from_secs(5))?;
+    ortres_db::prepare_writer(&database)?;
     let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
     let inputs = services::SourceControlInputs {
         node: Arc::clone(vcs.node()),

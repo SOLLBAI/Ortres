@@ -34,6 +34,32 @@ fn assert_stoppable<'a, T: TaskThreads>(
     })
 }
 
+async fn cancel_remotely<T: TaskThreads>(
+    threads: &T,
+    caller: &McpInvocationScope,
+    input: TaskCancelInput,
+) -> Result<Value> {
+    let remote = threads.remote_delegation();
+    let remote = remote.ok_or(OrchestratorMcpError::ToNode)?;
+    let scope = require_thread_scope(caller, "task_cancel")?;
+    let tasks = load_tasks(threads, &scope.thread.thread_id, &input.task_id).await?;
+    let task = tasks.into_iter().find(|task| {
+        field(task, "id") == Some(&input.task_id)
+            && is_app_owned(task)
+            && !unset(task, "remoteChild")
+    });
+    let Some(task) = task else {
+        return Err(task_not_found(threads, scope, &input.task_id).await);
+    };
+    // Its stop there and its record here both happen, also when the caller goes away.
+    let caller = caller.clone();
+    outlive(async move {
+        let scope = require_thread_scope(&caller, "task_cancel")?;
+        Ok(remote.cancel(scope, &task, &input).await?)
+    })
+    .await
+}
+
 fn limit_runtime_mode(mode: RuntimeMode) -> limit::RuntimeMode {
     match mode {
         RuntimeMode::ApprovalRequired => limit::RuntimeMode::ApprovalRequired,
@@ -52,11 +78,12 @@ pub(super) async fn cancel_task<T: TaskThreads>(
     let status_only = Read {
         wait_timed_out: false,
         acknowledge_terminal: false,
+        ..Read::acknowledging()
     };
     let current = read_task(threads, scope, &input.task_id, status_only).await?;
     let Some(child_thread_id) = field(&current, "childThreadId").map(str::to_owned) else {
         // The task runs in a linked environment: its thread there is stopped through the link.
-        return Err(OrchestratorMcpError::ToNode);
+        return cancel_remotely(threads, caller, input).await;
     };
     let thread_id = &scope.thread.thread_id;
     let key = request_key(input.client_request_id.as_deref());

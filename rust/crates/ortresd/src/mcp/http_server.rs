@@ -2,7 +2,7 @@
 //! was opened here is refused, cancelled and ended here, and what this process cannot answer goes
 //! on in a session of its own in Node. A session it does not know is Node's, or nobody's. Node
 //! checks the credential of every request and words that refusal, except of a client's while
-//! ortresd owns sign-in (`caller`).
+//! ortresd owns sign-in (`caller`). Without Node, `without_node` words what it would have answered.
 
 use std::borrow::Cow;
 use std::net::IpAddr;
@@ -15,6 +15,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode, Uri};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
+use ortres_orchestration::thread_management_service::ThreadManagement;
 use ortres_provider::provider_acp::server_adapter::compact_tool_output::compact_t3_mcp_tool_output;
 use ortres_provider::server_mcp_provider_sessions::McpProviderSessions;
 use ortres_provider::server_mcp_session::MCP_TOOL_EXPOSURE_HEADER;
@@ -33,10 +34,11 @@ use super::messages::{
 use super::sessions::{Session, Sessions, Stopped};
 use super::tool_handler::{McpHost, ToolCall, ToolHandler, ToolOutcome};
 use super::tool_listing::{self, AdvertisedTool};
-use super::tool_table;
+use super::{linked_call, tool_table, without_node};
 use crate::assets::asset_route::encoded_body;
 use crate::auth::owner::Answering;
 use crate::mcp_tools::TOOL_SEARCH;
+use crate::peer::remote_delegation;
 use crate::proxy::status;
 
 pub const PATH: &str = "/mcp";
@@ -180,9 +182,6 @@ fn cut_name(name: &str) -> Cow<'_, str> {
 /// `advertisedArgumentsOnly`: the refusal of arguments that the tool does not list. Node checks
 /// this before any value. `None` when there is none, or when only Node can word it.
 fn unknown_arguments(tool: &AdvertisedTool, arguments: &[String]) -> Option<String> {
-    if IMAGE_TOOLS.contains(&tool.listed.name.as_str()) {
-        return None;
-    }
     let entry: Value = serde_json::from_str(&tool.entry).ok()?;
     let properties = entry.get("inputSchema")?.get("properties");
     let accepted: Vec<&str> = properties
@@ -290,6 +289,23 @@ async fn open_in_node(
     }
 }
 
+/// Marks a request to a server without Node, which has no session there.
+#[derive(Clone)]
+struct Alone;
+
+/// In place of [`Forward`] without Node.
+async fn refuse_alone(parts: Parts, body: Body) -> Response<Body> {
+    if parts.method != Method::POST {
+        return status(StatusCode::METHOD_NOT_ALLOWED);
+    }
+    let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await else {
+        return status(StatusCode::BAD_REQUEST);
+    };
+    let (code, refusal) = without_node::body_refusal(&body);
+    let encoding = header(&parts.headers, "accept-encoding");
+    write(code, refusal.to_string().into_bytes(), false, encoding).await
+}
+
 /// Has Node answer a request, in the session it keeps for this one.
 async fn to_node(
     session: Option<&Session>,
@@ -297,7 +313,9 @@ async fn to_node(
     body: Body,
     forward: &Forward,
 ) -> Response<Body> {
-    if let Some(session) = session {
+    if let Some(session) = session
+        && parts.extensions.get::<Alone>().is_none()
+    {
         let opening = || open_in_node(session, &parts, forward);
         let opened = session.in_node.get_or_try_init(opening).await;
         match opened {
@@ -326,10 +344,16 @@ impl McpEndpoint {
         &self,
         sign_in: &Answering,
         peer: IpAddr,
-        parts: Parts,
+        mut parts: Parts,
         body: Body,
         forward: &Forward,
     ) -> Response<Body> {
+        let is_alone = self.host.node.answers_here();
+        let refuse_alone = |parts: Parts, body: Body| refuse_alone(parts, body).boxed();
+        let forward: &Forward = if is_alone { &refuse_alone } else { forward };
+        if is_alone {
+            parts.extensions.insert(Alone);
+        }
         let known = [
             Method::GET,
             Method::PUT,
@@ -364,7 +388,11 @@ impl McpEndpoint {
         }
         let session = header(&parts.headers, SESSION_HEADER).and_then(|id| self.sessions.find(id));
         if session.is_none() && parts.headers.contains_key(SESSION_HEADER) {
-            return forward(parts, body).await;
+            return if is_alone {
+                status(StatusCode::NOT_FOUND)
+            } else {
+                forward(parts, body).await
+            };
         }
         if parts.method == Method::DELETE {
             return self.end(caller, session, parts, body, forward).await;
@@ -536,7 +564,11 @@ impl McpEndpoint {
     ) -> Response<Body> {
         let Some(mut running) = self.sessions.start(&session.id, &id) else {
             // It ended meanwhile, so Node knows it as little.
-            return forward(parts, Body::from(body)).await;
+            return if self.host.node.answers_here() {
+                status(StatusCode::NOT_FOUND)
+            } else {
+                forward(parts, Body::from(body)).await
+            };
         };
         let encoding = header(&parts.headers, "accept-encoding").map(str::to_owned);
         let changes = self.host.list_changes();
@@ -548,6 +580,12 @@ impl McpEndpoint {
             };
             match said {
                 Some(said) => Ok(said),
+                None if self.host.node.answers_here() => {
+                    Ok(match without_node::request_answer(&body) {
+                        Ok(result) => Said::Result(result.to_owned()),
+                        Err((code, message)) => Said::Error { code, message },
+                    })
+                }
                 None => {
                     let response = to_node(Some(session), parts, Body::from(body), forward);
                     Err(Box::new(response.await))
@@ -643,15 +681,50 @@ impl McpEndpoint {
             .host
             .threads()
             .filter(|_| name != HTML_RENDER_TOOL_NAME);
-        let results = threads.map(|threads| threads.mcp_sessions.clone());
+        let results = threads.as_ref().map(|it| it.mcp_sessions.clone());
         let capture = Capture::begin(results, scope);
         let input = capture.is_some().then(|| Value::Object(arguments.clone()));
         let captured = capture.zip(input);
         let names: Vec<String> = arguments.keys().cloned().collect();
-        let result = match tool_table::handler(name) {
+        let handler = tool_table::handler(name);
+        // Kept only where nobody else answers what the tool leaves to Node.
+        let is_alone = self.host.node.answers_here();
+        if is_alone
+            && let Some(threads) = &threads
+            && let Some(target) = linked_call::target(name, scope, &arguments)
+        {
+            let threads = threads.runtime.threads.management();
+            let linked = Self::call_linked(scope, tool, &threads, target, arguments).await;
+            return Some(match linked {
+                Err(message) => {
+                    if let Some((capture, input)) = captured {
+                        capture.keep(name, &input, &json!({ "isError": true }));
+                    }
+                    let code = INVALID_PARAMS;
+                    Said::Error { code, message }
+                }
+                Ok(result) => {
+                    if let Some((capture, input)) = captured {
+                        capture.record(name, &input, &result);
+                    }
+                    let result = stringify(&result).unwrap_or_else(|_| DEFECT_RESULT.to_string());
+                    Said::Result(result)
+                }
+            });
+        }
+        let mut unanswered = is_alone.then(|| arguments.clone());
+        let mut result = match handler {
             Some(handler) => self.run(scope, name, handler, arguments).await,
             None => None,
         };
+        let schema = (is_alone && result.is_none()).then(|| without_node::input_schema(tool));
+        let schema = schema.flatten();
+        if let (Some(handler), Some(schema), Some(arguments)) = (handler, &schema, &mut unanswered)
+            && let Some(decoded) = without_node::as_decoded(schema, arguments)
+        {
+            *arguments = decoded.clone();
+            result = self.run(scope, name, handler, decoded).await;
+        }
         if let Some(result) = result {
             if let Some((capture, input)) = captured {
                 capture.record(name, &input, &result);
@@ -660,14 +733,65 @@ impl McpEndpoint {
             let result = stringify(&result).unwrap_or_else(|_| DEFECT_RESULT.to_string());
             return Some(Said::Result(result));
         }
-        let message = unknown_arguments(tool, &names)?;
+        let unknown = unknown_arguments(tool, &names);
+        let refusal = match &unanswered {
+            None => Some(unknown.filter(|_| !IMAGE_TOOLS.contains(&name))?),
+            Some(arguments) => unknown.or_else(|| {
+                let wrong = without_node::invalid_argument(schema.as_ref()?, arguments)?;
+                Some(format!("Invalid parameters for tool '{name}': {wrong}"))
+            }),
+        };
         if let Some((capture, input)) = captured {
             capture.keep(name, &input, &json!({ "isError": true }));
         }
-        Some(Said::Error {
-            code: INVALID_PARAMS,
-            message,
-        })
+        let outcome = match (refusal, unanswered) {
+            (Some(message), _) => match without_node::image_refusal(name, &message) {
+                Some(outcome) => outcome,
+                None => {
+                    return Some(Said::Error {
+                        code: INVALID_PARAMS,
+                        message,
+                    });
+                }
+            },
+            (None, unanswered) => {
+                tracing::warn!(tool = name, "nothing here can answer an MCP tool call");
+                without_node::not_here(scope, name, &unanswered?)
+            }
+        };
+        let result = call_result(outcome)?;
+        let result = stringify(&result).unwrap_or_else(|_| DEFECT_RESULT.to_string());
+        Some(Said::Result(result))
+    }
+
+    /// A call for the linked environment `target`. The error is the refusal of its arguments,
+    /// which are read here before the call goes.
+    async fn call_linked(
+        scope: &McpInvocationScope,
+        tool: &AdvertisedTool,
+        threads: &ThreadManagement,
+        target: String,
+        arguments: Map<String, Value>,
+    ) -> Result<Value, String> {
+        let name = tool.listed.name.as_str();
+        let names: Vec<String> = arguments.keys().cloned().collect();
+        if let Some(unknown) = unknown_arguments(tool, &names) {
+            return Err(unknown);
+        }
+        let schema = without_node::input_schema(tool).unwrap_or_default();
+        let arguments = without_node::as_decoded(&schema, &arguments).unwrap_or(arguments);
+        if let Some(wrong) = without_node::invalid_argument(&schema, &arguments) {
+            return Err(format!("Invalid parameters for tool '{name}': {wrong}"));
+        }
+        let remote = remote_delegation::running();
+        let remote = remote.as_deref();
+        let call = linked_call::call(name, scope, threads, remote, target, arguments);
+        let outcome = AssertUnwindSafe(call).catch_unwind().await;
+        let outcome = outcome.unwrap_or_else(|_| {
+            tracing::error!(tool = name, "an MCP tool panicked");
+            ToolOutcome::Defect
+        });
+        Ok(call_result(outcome).unwrap_or_else(|| DEFECT_RESULT.clone()))
     }
 
     async fn run(

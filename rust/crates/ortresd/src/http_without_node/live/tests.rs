@@ -559,8 +559,31 @@ async fn answers_as_node_did() {
         let answer = answer.unwrap_or_else(|_| panic!("no answer to {spec}"));
         let saw = host.masked(host.hub.saw.lock().unwrap().to_string());
         let saw: Value = serde_json::from_str(&saw).unwrap();
-        assert_eq!((&answer, &saw), (&case["answer"], &case["hub"]), "{spec}");
+        let expected = without_tabs(&case["answer"]);
+        assert_eq!((&answer, &saw), (&expected, &case["hub"]), "{spec}");
     }
+}
+
+/// What Node says of a tab that is gone, and what this server says of every tab.
+const TABS: [(&str, &str); 2] = [
+    ("tab closed", "Browser tabs on the server need Node"),
+    (
+        "The page's file picker is no longer open.",
+        "Browser tabs on the server need Node, and this Ortres server runs without it.",
+    ),
+];
+
+fn without_tabs(answer: &Value) -> Value {
+    let mut answer = answer.clone();
+    for place in ["/body", "/frames/0/reason"] {
+        let Some(text) = answer.pointer_mut(place) else {
+            continue;
+        };
+        if let Some((_, here)) = TABS.iter().find(|(of_node, _)| text == of_node) {
+            *text = json!(here);
+        }
+    }
+    answer
 }
 
 /// A tunnel that has passed its first bytes.

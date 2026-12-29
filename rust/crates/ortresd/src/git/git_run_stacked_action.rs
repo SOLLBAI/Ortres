@@ -277,6 +277,9 @@ async fn run(
     };
     let planned = async {
         if input.kind.commits() && !input.is_in_work_tree(&git).await {
+            if vcs.node().answers_here() {
+                return Err(no_work_tree(&input.cwd));
+            }
             return Err(hand_back_because(HandBack::Unsupported));
         }
         if input.kind == Kind::Commit {
@@ -337,6 +340,11 @@ async fn run(
     }
 }
 
+fn no_work_tree(cwd: &str) -> Failure {
+    let detail = "This folder is not a Git working tree.";
+    Failure::Fail(StepError::manager("runStackedAction", cwd, detail).error)
+}
+
 /// What an action that leaves the checkout works with.
 struct Published {
     pull_requests: PullRequests,
@@ -358,9 +366,16 @@ impl Published {
         services.require_settings()?;
         crate::node_dispatch::ready_for_git(vcs.node()).await?;
         let handle = services.providers.resolve_handle(cwd, None).await;
-        let handle = handle.map_err(|_| unsupported())?;
+        let is_alone = vcs.node().answers_here();
+        let handle = handle.map_err(|error| {
+            if is_alone {
+                provider_failure(error)
+            } else {
+                unsupported()
+            }
+        })?;
         // A rescan of the hosts may still name it, and Node, if there is one, answers those.
-        if !vcs.node().answers_here()
+        if !is_alone
             && (handle.context.as_ref()).is_some_and(|context| context.provider.kind == "unknown")
         {
             return Err(unsupported());
@@ -375,7 +390,13 @@ impl Published {
         git.refresh_upstream().await;
         let details = git.details().await;
         let details = details.filter(|details| details.is_repo);
-        let details = details.ok_or_else(unsupported)?;
+        let details = details.ok_or_else(|| {
+            if is_alone {
+                no_work_tree(cwd)
+            } else {
+                unsupported()
+            }
+        })?;
         let needs_push = match kind {
             Kind::CreatePr => needs_push(&git, &details).await,
             _ => true,

@@ -86,6 +86,17 @@ async fn keeps_epochs_and_tells_of_changes_as_node_does() {
 }
 
 #[tokio::test]
+async fn the_changes_of_a_pull_request_that_nothing_reads_end_at_once() {
+    let (pull_requests, _) = pull_requests();
+    let node = Arc::<NodeCalls>::default();
+    node.answer_here(answers_of(pull_requests, AppSignIn::new(Box::new(|| None))));
+    let feed = json!({ "topic": "pullRequestChanges", "reference": {} });
+    let mut changes = crate::orchestrator_host_ports::host_events::follow(&node, feed);
+    let ended = tokio::time::timeout(Duration::from_secs(20), changes.next()).await;
+    assert_eq!(ended, Ok(None));
+}
+
+#[tokio::test]
 async fn a_reference_that_no_project_serves_forgets_nothing() {
     let pull_requests = PullRequests::new(
         source_control_definitions().unwrap(),

@@ -2,26 +2,18 @@
 
 use std::sync::Arc;
 
-use ortres_shared::host_process;
 use serde_json::{Value, json};
 
 use super::Failure;
 use super::auth::json_text;
 use super::home::{Home, Host, version};
 use super::parse::{Invocation, boolean};
+use super::service::Machine;
 use crate::auth_server_secret_store::ServerSecretStore;
-use crate::cloud::boot_service::boot_service_unit_path::{
-    BootServiceContext, BootServiceInput, format_boot_service_base_dir_option,
-};
-use crate::cloud::boot_service::with_stopped;
+use crate::cloud::boot_service::boot_service_unit_path::format_boot_service_base_dir_option;
 use crate::cloud::config::CLOUD_LINK_REVOKED;
 use crate::cloud::link_state::{DesiredLink, LinkState};
-use crate::cloud::pinned_runtime::{
-    PinnedRuntimeHttpClient, PinnedRuntimeHttpError, PinnedRuntimeRunner,
-};
 use crate::cloud::public_config::PublicConfig;
-use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
-use crate::process_runner;
 use crate::service_launcher::service_log_path::read_service_environment;
 
 #[derive(Debug, Clone, Default)]
@@ -141,44 +133,8 @@ impl Setup {
     }
 }
 
-/// Only asks the service manager of this system.
 async fn read_service(home: &Home, setup: &mut Setup) -> Result<(), Failure> {
-    let input = BootServiceInput {
-        base_dir: home.base_dir.to_string_lossy().into_owned(),
-        logs_dir: home.state_dir.join("logs").to_string_lossy().into_owned(),
-        cli_version: version(),
-        host: None,
-    };
-    let environment = host_process::environment();
-    let variables = environment
-        .iter()
-        .filter_map(|(name, value)| Some((name.clone(), value.clone()?)));
-    let runner = Arc::new(process_runner::make(
-        Arc::new(NodeChildProcessSpawner::default()),
-        host_process::platform(),
-        variables.collect(),
-        None,
-    ));
-    let context = BootServiceContext {
-        executable_path: host_process::executable_path(),
-        platform: host_process::platform().to_owned(),
-        architecture: host_process::architecture().to_owned(),
-        user_id: host_process::user_id(),
-        environment,
-        http_client: PinnedRuntimeHttpClient::new(|_, _| {
-            let message = "The status needs no download.".to_owned();
-            Box::pin(std::future::ready(Err(PinnedRuntimeHttpError::Transport {
-                message,
-            })))
-        }),
-        runner: PinnedRuntimeRunner::new(move |input| {
-            let runner = Arc::clone(&runner);
-            Box::pin(async move { runner.run(input).await })
-        }),
-        sleep: Arc::new(|time| Box::pin(tokio::time::sleep(time))),
-    };
-    let service = with_stopped::layer(input, context).await;
-    let status = service.status().await.map_err(|error| error.to_string())?;
+    let status = Machine::of_process(home).await.status().await?;
     setup.is_supported = status.supported;
     setup.is_installed = status.installed;
     setup.installed_version = status.installed_version;

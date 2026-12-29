@@ -451,10 +451,13 @@ impl MarketplaceManager {
             {
                 Ok(Some(credentials))
             }
-            Ok(Value::Object(_) | Value::Array(_)) | Err(_) => {
+            Ok(Value::Object(credentials)) if ortres_fs::collation::alone() => {
+                Ok(Some(credentials))
+            }
+            Ok(Value::Object(_) | Value::Array(_)) | Err(_) if !ortres_fs::collation::alone() => {
                 Err(MarketplaceFailure::HandBack(HandBack::Unsupported))
             }
-            Ok(_) => Ok(None),
+            Ok(_) | Err(_) => Ok(None),
         }
     }
 
@@ -1081,6 +1084,7 @@ impl MarketplaceManager {
             let first = manager.read(|library| {
                 library.snapshot(&match library.read_state() {
                     Err(MarketplaceFailure::HandBack(HandBack::Io)) => Map::new(),
+                    Err(_) if ortres_fs::collation::alone() => Map::new(),
                     state => state?,
                 })
             });
