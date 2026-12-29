@@ -59,7 +59,7 @@ const client: McpInvocationScope = {
 };
 
 const encodeAnswer = Schema.encodeUnknownEffect(Schema.toCodecJson(OrtresdInternal.NodeAnswerExit));
-const success = (value: unknown) => ({ _tag: "Success", value });
+const success = <A>(value: A) => ({ _tag: "Success" as const, value });
 /** An answer as it reaches ortresd, which gets none at all when it cannot be encoded. */
 const received = (value: unknown) => encodeAnswer(success(value));
 
