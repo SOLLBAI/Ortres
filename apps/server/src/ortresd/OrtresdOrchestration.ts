@@ -72,7 +72,8 @@ const unfit = Effect.gen(function* () {
   const runnable = new Set<string>();
   for (const [id, instance] of Object.entries(deriveProviderInstanceConfigMap(settings))) {
     if (isRunnable(instance.driver)) {
-      if (resolveProviderInstanceEnabled(instance)) runnable.add(id);
+      if (!resolveProviderInstanceEnabled(instance)) continue;
+      runnable.add(id);
       continue;
     }
     // One without an on/off choice is turned on at startup when its CLI is found.

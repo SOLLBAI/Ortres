@@ -57,6 +57,7 @@ import {
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
 import type * as AcpSessionRuntime from "@ortres/provider-acp/server/AcpSessionRuntime";
+import type * as EffectAcpSchema from "effect-acp/compat";
 import type { ServerProviderDraft } from "@ortres/provider-core/server/snapshotProbe";
 import {
   removeAntigravitySessionFiles,
@@ -647,6 +648,27 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
+    const installationState = Effect.fn("installationState")(function* (binaryPath?: string) {
+      const state = yield* installation.state;
+      const resolved = yield* installation
+        .resolve(binaryPath ?? settings.binaryPath, processEnvironment)
+        .pipe(
+          Effect.map((executable) => ({ _tag: "executable" as const, executable })),
+          Effect.catch((error) =>
+            Effect.succeed({
+              _tag: "error" as const,
+              operation: error.operation,
+              detail: error.detail,
+            }),
+          ),
+        );
+      const compatibility =
+        resolved._tag === "executable" && resolved.executable.version !== null
+          ? yield* installation.compatibility(resolved.executable.version)
+          : undefined;
+      return { state, resolved, compatibility };
+    });
+
     const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
@@ -771,6 +793,29 @@ export const AntigravityDriver: ProviderDriver<
       textGeneration,
       auth: authFlow.controller,
       refreshModels,
+      antigravitySessions: {
+        defaultChatModel: currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel)),
+        started: (started, cwd) =>
+          provider
+            .onSessionStarted(started as AcpSessionRuntime.AcpSessionRuntimeStartResult, cwd)
+            .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
+        configOptionsUpdated: (configOptions) =>
+          provider.onConfigOptionsUpdated(
+            configOptions as ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+          ),
+        availableCommandsUpdated: (commands, cwd) =>
+          provider.onAvailableCommands(
+            commands as ReadonlyArray<EffectAcpSchema.AvailableCommand>,
+            cwd,
+          ),
+        authRequired: provider.onAuthRequired,
+        installation: installationState,
+        authState: authFlow.authState,
+        waitForAuthIdle: authFlow.waitForAuthIdle,
+        modelCatalog: currentCatalog,
+        refreshModelCatalog: modelCatalog.refreshInBackground,
+        snapshot: provider.snapshot.getSnapshot.pipe(Effect.orDie),
+      },
     } satisfies ProviderInstance;
   }),
 };

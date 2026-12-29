@@ -217,15 +217,21 @@ export const workflowFlow = {
         ["ortresd", { backend: "ortresd", rustOrchestrator: true }],
         ["Node alone", { backend: "node" }],
         ["ortresd again", { backend: "ortresd", rustOrchestrator: true }],
-        ["Node after ortresd", { backend: "ortresd", rustOrchestrator: false }],
+        ["Node alone after a crash", { backend: "node" }, { hard: true }],
+        ["ortresd after a crash", { backend: "ortresd", rustOrchestrator: true }, { hard: true }],
+        [
+          "Node, started by ortresd after a crash",
+          { backend: "ortresd", rustOrchestrator: false },
+          { hard: true },
+        ],
       ];
-      for (const [owner, options] of owners) {
+      for (const [owner, options, stop] of owners) {
         const askedId = await deliver({ key: `ask ${owner}`, mode: "ask" });
         await waitRun(askedId, (found) => found.run.status === "waiting", `wait before ${owner}`);
         const failedId = await deliver({ key: `pause ${owner}`, mode: "pause" });
         await waitRun(failedId, (found) => found.run.status === "paused", `pause before ${owner}`);
         const before = workflowStore(server.home);
-        await server.stop({ keep: true });
+        await server.stop({ keep: true, ...stop });
         server = await startPeer({ tmp, token: serverToken, ...options });
         await enable(server.client);
         await request("workflows.answer", { runId: askedId, name: "approve", choice: "Yes" });

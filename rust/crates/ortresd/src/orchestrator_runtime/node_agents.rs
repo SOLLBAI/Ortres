@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use futures::FutureExt as _;
 use futures::future::{BoxFuture, ready};
+use ortres_provider::provider_acp::server_adapter::acp_driver_services::AcpDriverServices;
 use ortres_provider::provider_acp::server_native_logging::NativeEventWrite;
 use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordinator::{
     AcpRegistryRuntimeCoordinator, make as make_runtime_coordinator,
@@ -187,6 +188,11 @@ impl ThreadAgents {
             watched: Mutex::default(),
             tasks: Mutex::new(tasks),
         })
+    }
+
+    /// What the other ACP drivers make their adapters from.
+    pub fn driver_services(&self) -> &AcpDriverServices {
+        self.host.driver_services()
     }
 
     /// Node's native event log, for the other providers. `None` when it keeps none.

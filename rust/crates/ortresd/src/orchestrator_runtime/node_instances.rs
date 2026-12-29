@@ -79,6 +79,9 @@ struct Entry {
     continuation_key: String,
     #[serde(default)]
     credential_binding: Option<Binding>,
+    /// Cursor's models, for Ortres and as its SDK has them.
+    #[serde(default)]
+    cursor_catalog: Value,
     /// The encoded `ServerProvider`.
     snapshot: Value,
 }
@@ -143,6 +146,12 @@ impl KnownInstances {
     /// The last status of an instance, as an encoded `ServerProvider`.
     pub fn status(&self, instance_id: &str) -> Option<Value> {
         self.entry(instance_id).map(|entry| entry.snapshot)
+    }
+
+    /// `{ models, sdkModels }`; `null` for an instance of another driver.
+    pub fn cursor_catalog(&self, instance_id: &str) -> Value {
+        let entry = self.entry(instance_id);
+        entry.map_or(Value::Null, |entry| entry.cursor_catalog)
     }
 }
 

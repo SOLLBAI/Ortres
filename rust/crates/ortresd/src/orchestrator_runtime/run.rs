@@ -23,8 +23,12 @@ use ortres_orchestration::runtime_layer::{
 use ortres_orchestration::sql_client::SqlClient;
 use ortres_orchestration::thread_launch_service::ThreadLaunchInput;
 use ortres_orchestration::thread_management_service::ThreadManagementSendInput;
-use ortres_provider::provider_core::server_compatibility::CompatibilityAdvisory;
+use ortres_provider::provider_core::server_compatibility::{
+    CompatibilityAdvisory, ProviderCompatibilityLookup,
+};
+use ortres_provider::provider_core::server_id_allocator::layer_with_legacy_subagent_threads;
 use ortres_provider::provider_core::server_provider_continuation_requests;
+use ortres_provider::server_acp_session_runtime::spawn::AcpProcessHost;
 use ortres_provider::server_mcp_provider_sessions::{
     McpProviderSessions, make as make_mcp_sessions,
 };
@@ -42,6 +46,7 @@ use super::node_agents::{ThreadAgents, ThreadAgentsInput};
 use super::node_cleanup::NodeCleanup;
 use super::node_codex::{self, NodeCodexInput};
 use super::node_credentials::{NodeCredentials, routes_alike};
+use super::node_drivers::{self, NodeDriversInput};
 use super::node_instances::{KnownInstances, NodeInstances};
 use super::node_launches::NodeLaunches;
 use super::node_settings::NodeServerSettings;
@@ -50,6 +55,7 @@ use super::runtime_sources::{ModelServers, PolicySources, Teams};
 use super::takeover::Ownership;
 use super::takeover_rpc::{Granted, RunThreads};
 use crate::acp_registry_host::agent_process_host;
+use crate::acp_registry_host::kilo_serve_host::KiloProcess;
 use crate::acp_registry_routes::ConnectPayload;
 use crate::agent_profiles::agent_profile_service::AgentProfileService;
 use crate::agent_profiles::agent_profile_service::rpc::AgentProfilesHost;
@@ -285,10 +291,12 @@ async fn start(granted: Granted) -> Result<(), String> {
     let provider_status_cache_dir = server.agents.paths.provider_status_cache_dir.clone();
     let legacy_subagent_thread_ids = server.agents.legacy_subagent_thread_ids.clone();
     let agent_scope = agent_scope::layer(&server.agents.paths.state_dir);
-    let mut process = agent_process_host();
-    process.agent_scope = Arc::clone(&agent_scope);
+    let process_host = || AcpProcessHost {
+        agent_scope: Arc::clone(&agent_scope),
+        ..agent_process_host()
+    };
+    let process = process_host();
     let host_environment = process.environment.clone();
-    let claude_process = process.clone();
     let agents = ThreadAgents::new(ThreadAgentsInput {
         node: Arc::clone(&node),
         host: server.agents,
@@ -304,7 +312,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         native_events: agents.native_event_logger(),
         mcp_sessions: mcp_sessions.clone(),
         continuation_requests: continuation_requests.clone(),
-        legacy_subagent_thread_ids,
+        legacy_subagent_thread_ids: legacy_subagent_thread_ids.clone(),
         host_environment,
         base_dir: base_dir.clone(),
         attachments_dir: attachments_dir.clone(),
@@ -312,7 +320,7 @@ async fn start(granted: Granted) -> Result<(), String> {
     });
     let claude = make_node_claude_adapter(NodeClaudeHost {
         node: Arc::clone(&node),
-        process: claude_process,
+        process: process_host(),
         mcp_sessions: mcp_sessions.clone(),
         continuation_requests: continuation_requests.clone(),
         base_dir: base_dir.clone(),
@@ -320,15 +328,33 @@ async fn start(granted: Granted) -> Result<(), String> {
         native_events: agents.native_event_logger(),
         ports: Arc::clone(&services.ports),
     });
-    let instances = NodeInstances::new(
-        Arc::clone(&node),
-        INSTANCES.clone(),
-        HashMap::from([
-            ("acpRegistry".to_owned(), agents.make_adapter()),
-            ("codex".to_owned(), codex),
-            ("claudeAgent".to_owned(), claude),
-        ]),
-    );
+    let compatibility: Arc<ProviderCompatibilityLookup> = Arc::new(|driver, version| {
+        let manifest = BUNDLED_MODEL_MANIFEST.as_ref().ok()?;
+        let advisory = provider_compatibility(manifest, driver, Some(version))?;
+        Some(CompatibilityAdvisory {
+            status: advisory.status,
+            recommended_version: advisory.recommended_version,
+            recommended_range: advisory.recommended_range,
+        })
+    });
+    let mut adapters = HashMap::from([
+        ("acpRegistry".to_owned(), agents.make_adapter()),
+        ("codex".to_owned(), codex),
+        ("claudeAgent".to_owned(), claude),
+    ]);
+    adapters.extend(node_drivers::make_adapters(NodeDriversInput {
+        node: Arc::clone(&node),
+        ports: Arc::clone(&services.ports),
+        acp: agents.driver_services().clone(),
+        process: KiloProcess::live(&process_host()),
+        instances: INSTANCES.clone(),
+        continuation_requests: continuation_requests.clone(),
+        compatibility: Arc::clone(&compatibility),
+        id_allocator: Arc::new(layer_with_legacy_subagent_threads(
+            legacy_subagent_thread_ids,
+        )),
+    }));
+    let instances = NodeInstances::new(Arc::clone(&node), INSTANCES.clone(), adapters);
     let workspace = workspace_ports(WorkspaceInputs {
         vcs: Arc::clone(&services.vcs),
         source_control: Arc::clone(&services.source_control),
@@ -365,15 +391,7 @@ async fn start(granted: Granted) -> Result<(), String> {
     let ports = HostPorts {
         provider_adapters: from_provider_instance_registry(
             Arc::new(instances.clone()),
-            Arc::new(|driver, version| {
-                let manifest = BUNDLED_MODEL_MANIFEST.as_ref().ok()?;
-                let advisory = provider_compatibility(manifest, driver, Some(version))?;
-                Some(CompatibilityAdvisory {
-                    status: advisory.status,
-                    recommended_version: advisory.recommended_version,
-                    recommended_range: advisory.recommended_range,
-                })
-            }),
+            compatibility,
         ),
         get_provider_instance: instances.get_instance_snapshot(),
         provider_registry: Arc::new(instances.clone()),

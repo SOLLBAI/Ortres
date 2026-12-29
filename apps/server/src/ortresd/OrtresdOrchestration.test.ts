@@ -187,6 +187,33 @@ describe("ORTRES_RUST_ORCHESTRATOR", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.live("leaves the threads of an OpenCode linked to a model server to ortresd", () =>
+    Effect.gen(function* () {
+      const ortresd = yield* fakeOrtresd(Effect.succeed({ owner: "ortresd", backup: "/backup" }));
+      const opencode = ProviderInstanceId.make("opencode");
+      const server = InferenceServerId.make("local");
+      const started = yield* start(
+        { ...ortresd.environment, ORTRES_RUST_ORCHESTRATOR: "1" },
+        {
+          settings: {
+            inferenceServers: {
+              [server]: { baseUrl: "http://127.0.0.1:1", apiKey: "", enabled: true },
+            },
+            providerInstances: {
+              [opencode]: {
+                driver: ProviderDriverKind.make("opencode"),
+                enabled: true,
+                inferenceServerId: server,
+              },
+            },
+          },
+          threads: ["opencode"],
+        },
+      );
+      assert.strictEqual(started.owner, "ortresd");
+    }).pipe(Effect.scoped),
+  );
+
   it.live("leaves the threads of Claude to ortresd", () =>
     Effect.gen(function* () {
       const ortresd = yield* fakeOrtresd(Effect.succeed({ owner: "ortresd", backup: "/backup" }));
@@ -255,22 +282,29 @@ describe("ORTRES_RUST_ORCHESTRATOR", () => {
     }).pipe(Effect.scoped),
   );
 
-  const cursor = ProviderInstanceId.make("cursor");
-  const cursorKind = ProviderDriverKind.make("cursor");
+  const antigravity = ProviderInstanceId.make("antigravity");
+  const antigravityKind = ProviderDriverKind.make("antigravity");
   it.live.each([
     [
       "a provider it cannot run is on",
-      "provider cursor is on",
+      "provider antigravity is on",
       {
         settings: {
-          providerInstances: { ...replayInstance, [cursor]: { driver: cursorKind, enabled: true } },
+          providerInstances: {
+            ...replayInstance,
+            [antigravity]: { driver: antigravityKind, enabled: true },
+          },
         },
       },
     ],
     [
       "one would be turned on at startup",
-      "provider cursor is on",
-      { settings: { providerInstances: { ...replayInstance, [cursor]: { driver: cursorKind } } } },
+      "provider antigravity is on",
+      {
+        settings: {
+          providerInstances: { ...replayInstance, [antigravity]: { driver: antigravityKind } },
+        },
+      },
     ],
     [
       "a thread uses another provider",

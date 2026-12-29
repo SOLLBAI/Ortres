@@ -1865,6 +1865,99 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // Force stop kills the agent and then interrupts the turn. Whichever the adapter handles first
+  // names the end of the turn, so the same stop can read as failed or as interrupted.
+  it.live.each([
+    ["the exit of the killed agent", "failed"],
+    ["the interrupt", "interrupted"],
+  ] as const)("ends a killed turn once, by %s when that comes first", ([, expected]) =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make(`acp-test-killed-${expected}`);
+      const threadId = ThreadId.make(`thread-acp-killed-${expected}`);
+      const dispatched = yield* Deferred.make<void>();
+      const exit = yield* Deferred.make<void>();
+      const promptEnded = yield* Deferred.make<void>();
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          terminateRuntimeProcessGroupOnInterrupt: true,
+          makeRuntime: makeMockRuntime({
+            childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+            mockAgentPath: yield* bundledMockAgentPath,
+            ownDetachedProcessGroup: true,
+            processGroupTerminationGrace: 0,
+            wrapRuntime: (runtime) => ({
+              ...runtime,
+              prompt: () =>
+                Deferred.succeed(dispatched, undefined).pipe(
+                  Effect.andThen(Deferred.await(exit)),
+                  Effect.andThen(Effect.fail(new EffectAcpErrors.AcpProcessExitedError({}))),
+                  Effect.ensuring(Deferred.succeed(promptEnded, undefined)),
+                ),
+            }),
+          }),
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make(`provider-session-acp-killed-${expected}`),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const ends: Array<string> = [];
+      const ended = yield* Deferred.make<void>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) =>
+          event.type === "turn.terminal"
+            ? Effect.sync(() => ends.push(event.status)).pipe(
+                Effect.andThen(Deferred.succeed(ended, undefined)),
+              )
+            : Effect.void,
+        ),
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+        }),
+      );
+      yield* Deferred.await(dispatched);
+      const interrupt = runtime.interruptTurn({
+        providerThread,
+        providerTurnId: idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, "mock-session-1:turn:1"),
+        }),
+        requestRuntimeRestart: true,
+      });
+      if (expected === "interrupted") yield* interrupt;
+      yield* Deferred.succeed(exit, undefined);
+      yield* Deferred.await(promptEnded);
+      yield* Deferred.await(ended);
+      if (expected === "failed") yield* interrupt;
+      assert.deepEqual(ends, [expected]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live("keeps usage unavailable for undeclared agents even when they report usage", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acp-test-usage-undeclared");

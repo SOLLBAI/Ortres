@@ -8,11 +8,13 @@ import type { ProviderInstance } from "@ortres/provider-core/server/driver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { sdkWorkerLaunch } from "../provider/ProviderOrchestrationAdapterInfrastructure.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { wireJson } from "./OrtresdAcpSessions.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
@@ -27,6 +29,13 @@ const RUNNABLE_DRIVERS: ReadonlySet<DriverKind> = new Set([
   ProviderDriverKind.make("acpRegistry"),
   ProviderDriverKind.make("codex"),
   ProviderDriverKind.make("claudeAgent"),
+  ProviderDriverKind.make("opencode"),
+  ProviderDriverKind.make("kiro"),
+  ProviderDriverKind.make("grok"),
+  ProviderDriverKind.make("fx"),
+  ProviderDriverKind.make("pi"),
+  ProviderDriverKind.make("omp"),
+  ProviderDriverKind.make("cursor"),
 ]);
 
 export const isRunnable = (driver: DriverKind) => RUNNABLE_DRIVERS.has(driver);
@@ -80,7 +89,7 @@ export const layerRegister = Layer.effectDiscard(
 const encodeProvider = Schema.encodeEffect(ServerProvider);
 
 const wireInstance = Effect.fnUntraced(function* (instance: ProviderInstance) {
-  const { auth, launch } = instance;
+  const { auth, cursorSessions, launch } = instance;
   return wireJson({
     instanceId: instance.instanceId,
     driver: instance.driverKind,
@@ -89,6 +98,7 @@ const wireInstance = Effect.fnUntraced(function* (instance: ProviderInstance) {
     enabled: instance.enabled,
     continuationKey: instance.continuationIdentity.continuationKey,
     credentialBinding: auth?.credentialBinding,
+    cursorCatalog: cursorSessions?.catalog(),
     snapshot: yield* instance.snapshot.getSnapshot.pipe(Effect.flatMap(encodeProvider)),
     ...(isRunnable(instance.driverKind) ? launch : {}),
   });
@@ -158,10 +168,47 @@ const decodeCommand = Schema.decodeUnknownEffect(
     sentByPerson: Schema.Boolean,
   }),
 );
+const decodeWorker = Schema.decodeUnknownEffect(
+  Schema.Struct({ worker: Schema.Literals(["cursor", "muse"]) }),
+);
+const decodeAntigravity = Schema.decodeUnknownEffect(
+  Schema.Union([
+    Schema.Struct({ op: Schema.Literal("defaultModel"), instanceId: ProviderInstanceId }),
+    Schema.Struct({
+      op: Schema.Literal("started"),
+      instanceId: ProviderInstanceId,
+      cwd: Schema.String,
+      started: Schema.Unknown,
+    }),
+    Schema.Struct({
+      op: Schema.Literal("configOptions"),
+      instanceId: ProviderInstanceId,
+      configOptions: Schema.Array(Schema.Unknown),
+    }),
+    Schema.Struct({
+      op: Schema.Literal("availableCommands"),
+      instanceId: ProviderInstanceId,
+      cwd: Schema.String,
+      commands: Schema.Array(Schema.Unknown),
+    }),
+    Schema.Struct({ op: Schema.Literal("authRequired"), instanceId: ProviderInstanceId }),
+    Schema.Struct({
+      op: Schema.Literal("installation"),
+      instanceId: ProviderInstanceId,
+      binaryPath: Schema.optional(Schema.String),
+    }),
+    Schema.Struct({ op: Schema.Literal("authState"), instanceId: ProviderInstanceId }),
+    Schema.Struct({ op: Schema.Literal("waitForAuthIdle"), instanceId: ProviderInstanceId }),
+    Schema.Struct({ op: Schema.Literal("modelCatalog"), instanceId: ProviderInstanceId }),
+    Schema.Struct({ op: Schema.Literal("refreshModelCatalog"), instanceId: ProviderInstanceId }),
+    Schema.Struct({ op: Schema.Literal("snapshot"), instanceId: ProviderInstanceId }),
+  ]),
+);
 
 /** What ortresd asks before it starts a session or a turn. */
 export const makeHandlers = Effect.gen(function* () {
   const registered = yield* OrtresdProviderInstances;
+  const path = yield* Path.Path;
   const instanceOf = Effect.fnUntraced(function* (payload: unknown) {
     const { instanceId } = yield* decodeInstance(payload).pipe(Effect.orDie);
     const { instances } = yield* registered.providers;
@@ -186,6 +233,62 @@ export const makeHandlers = Effect.gen(function* () {
         Effect.map(wireJson),
         Effect.orDie,
       ),
+    orchestrationCursorKey: Effect.fn("OrtresdProviderInstances.cursorKey")(function* (
+      payload: unknown,
+    ) {
+      const { cursorSessions } = yield* instanceOf(payload);
+      if (cursorSessions === undefined) return yield* Effect.die("Not a Cursor instance");
+      return yield* cursorSessions.apiKey.pipe(
+        Effect.map((apiKey) => ({ apiKey })),
+        Effect.catch((failure) => Effect.succeed({ refused: failure.detail })),
+      );
+    }),
+    orchestrationAntigravity: Effect.fn("OrtresdProviderInstances.antigravity")(function* (
+      payload: unknown,
+    ) {
+      const request = yield* decodeAntigravity(payload).pipe(Effect.orDie);
+      const { antigravitySessions } = yield* instanceOf(payload);
+      if (antigravitySessions === undefined)
+        return yield* Effect.die("Not an Antigravity instance");
+      switch (request.op) {
+        case "defaultModel":
+          return { defaultChatModel: yield* antigravitySessions.defaultChatModel };
+        case "started":
+          yield* antigravitySessions.started(request.started, request.cwd);
+          return null;
+        case "configOptions":
+          yield* antigravitySessions.configOptionsUpdated(request.configOptions);
+          return null;
+        case "availableCommands":
+          yield* antigravitySessions.availableCommandsUpdated(request.commands, request.cwd);
+          return null;
+        case "authRequired":
+          yield* antigravitySessions.authRequired;
+          return null;
+        case "installation":
+          return yield* antigravitySessions.installation(request.binaryPath);
+        case "authState":
+          return yield* antigravitySessions.authState;
+        case "waitForAuthIdle":
+          yield* antigravitySessions.waitForAuthIdle;
+          return null;
+        case "modelCatalog":
+          return yield* antigravitySessions.modelCatalog;
+        case "refreshModelCatalog":
+          yield* antigravitySessions.refreshModelCatalog;
+          return null;
+        case "snapshot":
+          return yield* antigravitySessions.snapshot;
+      }
+    }),
+    orchestrationSdkWorker: Effect.fn("OrtresdProviderInstances.sdkWorker")(function* (
+      payload: unknown,
+    ) {
+      const { worker } = yield* decodeWorker(payload).pipe(Effect.orDie);
+      return yield* sdkWorkerLaunch(`__${worker}-sdk-worker`).pipe(
+        Effect.provideService(Path.Path, path),
+      );
+    }),
     orchestrationPromptCommand: Effect.fn("OrtresdProviderInstances.promptCommand")(function* (
       payload: unknown,
     ) {
