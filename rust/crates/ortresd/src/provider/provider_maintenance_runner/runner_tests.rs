@@ -6,7 +6,6 @@
 //! other servers of this machine.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -29,28 +28,20 @@ use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
-use super::super::antigravity_installation::{
-    AntigravityExecutable, AntigravityInstallationError, AntigravityInstallationService,
-    AntigravityLease, installation_error,
-};
 use super::super::codex_installation::{ProviderInstallPhase, ProviderInstallState};
-use super::super::model_manifest::ModelManifestData;
+use super::super::model_manifest::{ModelManifestData, provider_compatibility};
 use super::super::provider_compatibility::CompatibilityAdvisory;
 use super::super::provider_instance_registry::Scope;
-use super::super::provider_registry::{
-    InvalidateModelCachesInput, ProviderRegistry, RefreshWorkspaceSnapshotInput,
-    SetMaintenanceActionStateInput,
-};
+use super::super::provider_registry::SetMaintenanceActionStateInput;
 use super::super::unavailable_provider_snapshot::now_iso;
 use super::ok::layer;
 use super::{
-    ProviderMaintenanceRunner, ProviderMaintenanceRunnerServices, ResolveSpawnCommand,
-    ServerProviderUpdatedPayload, TextDecoder, UpdateProviderTarget, child_environment,
-    resolved_maintenance, split_output_lines, to_progress_line,
+    AntigravityUpdates, Asked, ProviderMaintenanceRunner, ProviderMaintenanceRunnerServices,
+    ResolveSpawnCommand, ServerProviderUpdatedPayload, TextDecoder, UpdateProviderTarget,
+    UpdateRegistry, child_environment, resolved_maintenance, split_output_lines, to_progress_line,
 };
 use crate::process_runner::{ChildProcessHandle, ChildProcessSpawner};
 use crate::provider_installation_gate::{self, ProviderInstallationGate};
-use crate::settings_secret_value::SecretReference;
 
 const CODEX: &str = "codex";
 const NATIVE_CLI: &str = "nativeCli";
@@ -184,6 +175,7 @@ type OnState = Box<dyn Fn(String) -> BoxFuture<'static, ()> + Send + Sync>;
 /// `makeRegistry`.
 struct TestRegistry {
     state: Arc<RegistryState>,
+    manifest: Arc<ModelManifestData>,
     refresh_instance: Refresh,
     refresh_after_update: Refresh,
     capabilities: Box<dyn Fn(&str, bool) -> ProviderMaintenanceCapabilities + Send + Sync>,
@@ -207,6 +199,10 @@ fn make_registry(providers: Vec<ServerProvider>) -> TestRegistry {
             providers: Mutex::new(providers),
             update_states: Mutex::default(),
         }),
+        manifest: manifest(json!([
+            { "driver": CODEX, "t3CodeRange": ">=0.0.42", "ranges": [] },
+            { "driver": OPENCODE, "t3CodeRange": ">=0.0.42", "ranges": [] },
+        ])),
         refresh_instance: cached(),
         refresh_after_update: cached(),
         capabilities: Box::new(move |provider, _| lifecycle_for(provider, &key)),
@@ -215,63 +211,51 @@ fn make_registry(providers: Vec<ServerProvider>) -> TestRegistry {
     }
 }
 
-impl ProviderRegistry for TestRegistry {
-    fn get_providers(&self) -> BoxFuture<'_, Vec<ServerProvider>> {
-        std::future::ready(self.state.providers()).boxed()
+impl UpdateRegistry for TestRegistry {
+    fn get_providers(&self) -> Asked<'_, Vec<ServerProvider>> {
+        std::future::ready(Ok(self.state.providers())).boxed()
     }
-    fn refresh<'a>(&'a self, _provider: Option<&'a str>) -> BoxFuture<'a, Vec<ServerProvider>> {
-        self.get_providers()
-    }
-    fn refresh_instance<'a>(&'a self, _id: &'a str) -> BoxFuture<'a, Vec<ServerProvider>> {
+    fn refresh_instance<'a>(&'a self, _id: &'a str) -> Asked<'a, Vec<ServerProvider>> {
         (self.refresh_instance)(Arc::clone(&self.state))
-    }
-    fn reload_secrets_and_refresh<'a>(
-        &'a self,
-        _id: Option<&'a str>,
-    ) -> BoxFuture<'a, Vec<ServerProvider>> {
-        self.get_providers()
-    }
-    fn rebuild_missing_and_refresh(&self) -> BoxFuture<'_, Vec<ServerProvider>> {
-        self.get_providers()
-    }
-    fn apply_secret_and_refresh<'a>(
-        &'a self,
-        _reference: &'a SecretReference,
-        _value: &'a str,
-    ) -> BoxFuture<'a, Vec<ServerProvider>> {
-        self.get_providers()
+            .map(Ok)
+            .boxed()
     }
     fn refresh_after_update<'a>(
         &'a self,
         _provider: &'a str,
         _id: &'a str,
-    ) -> BoxFuture<'a, Vec<ServerProvider>> {
+    ) -> Asked<'a, Vec<ServerProvider>> {
         (self.refresh_after_update)(Arc::clone(&self.state))
+            .map(Ok)
+            .boxed()
     }
-    fn refresh_workspace_snapshot(
-        &self,
-        _input: RefreshWorkspaceSnapshotInput,
-    ) -> BoxFuture<'_, Vec<ServerProvider>> {
-        self.get_providers()
-    }
-    fn invalidate_model_caches(&self, _input: InvalidateModelCachesInput) -> BoxFuture<'_, ()> {
-        std::future::ready(()).boxed()
-    }
-    fn refresh_model_catalog(&self) -> BoxFuture<'_, ()> {
-        std::future::ready(()).boxed()
-    }
-    fn get_provider_maintenance_capabilities_for_instance<'a>(
+    fn maintenance_capabilities<'a>(
         &'a self,
         _id: &'a str,
         provider: &'a str,
-        fresh: Option<bool>,
-    ) -> BoxFuture<'a, ProviderMaintenanceCapabilities> {
-        std::future::ready((self.capabilities)(provider, fresh == Some(true))).boxed()
+        fresh: bool,
+    ) -> Asked<'a, ProviderMaintenanceCapabilities> {
+        std::future::ready(Ok((self.capabilities)(provider, fresh))).boxed()
     }
-    fn set_provider_maintenance_action_state(
+    fn invalidate_latest_version<'a>(&'a self, _id: &'a str) -> Asked<'a, ()> {
+        std::future::ready(Ok(())).boxed()
+    }
+    fn compatibility<'a>(
+        &'a self,
+        provider: &'a str,
+        version: Option<&'a str>,
+    ) -> Asked<'a, Option<CompatibilityAdvisory>> {
+        std::future::ready(Ok(provider_compatibility(
+            &self.manifest,
+            provider,
+            version,
+        )))
+        .boxed()
+    }
+    fn set_action_state(
         &self,
         input: SetMaintenanceActionStateInput,
-    ) -> BoxFuture<'_, Vec<ServerProvider>> {
+    ) -> Asked<'_, Vec<ServerProvider>> {
         async move {
             let state = input.state.expect("the runner never clears the state");
             let (status, _) = status_and_message(&state);
@@ -284,12 +268,9 @@ impl ProviderRegistry for TestRegistry {
                 }
             }
             (self.after_state)(status).await;
-            self.state.providers()
+            Ok(self.state.providers())
         }
         .boxed()
-    }
-    fn stream_changes(&self) -> BoxStream<'static, Vec<ServerProvider>> {
-        stream::empty().boxed()
     }
 }
 
@@ -302,13 +283,13 @@ struct Call {
     shell: bool,
 }
 
-struct Output {
+pub(super) struct Output {
     stdout: String,
     stderr: String,
     exit: BoxFuture<'static, i32>,
 }
 
-fn output(stdout: &str, stderr: &str, code: i32) -> Output {
+pub(super) fn output(stdout: &str, stderr: &str, code: i32) -> Output {
     Output {
         stdout: stdout.to_owned(),
         stderr: stderr.to_owned(),
@@ -317,13 +298,15 @@ fn output(stdout: &str, stderr: &str, code: i32) -> Output {
 }
 
 /// `layerMockSpawner`. `kills` counts the children dropped before they exited.
-struct MockSpawner {
+pub(super) struct MockSpawner {
     calls: Mutex<Vec<Call>>,
     kills: Arc<AtomicUsize>,
     handler: Box<dyn Fn() -> Output + Send + Sync>,
 }
 
-fn mock_spawner(handler: impl Fn() -> Output + Send + Sync + 'static) -> Arc<MockSpawner> {
+pub(super) fn mock_spawner(
+    handler: impl Fn() -> Output + Send + Sync + 'static,
+) -> Arc<MockSpawner> {
     Arc::new(MockSpawner {
         calls: Mutex::default(),
         kills: Arc::default(),
@@ -333,7 +316,7 @@ fn mock_spawner(handler: impl Fn() -> Output + Send + Sync + 'static) -> Arc<Moc
 
 impl MockSpawner {
     /// The commands with their arguments.
-    fn commands(&self) -> Vec<String> {
+    pub(super) fn commands(&self) -> Vec<String> {
         let calls = self.calls.lock().unwrap();
         calls
             .iter()
@@ -429,7 +412,7 @@ impl RegistryClient for LatestVersion {
 }
 
 /// `layerNonWindowsPlatform`: raw commands and arguments, whatever the host.
-fn linux_spawn_command() -> ResolveSpawnCommand {
+pub(super) fn linux_spawn_command() -> ResolveSpawnCommand {
     Arc::new(|command, args, options| {
         let (environment, cache) = (HashMap::new(), Mutex::default());
         let host = SpawnCommandHost::new("linux", &environment, &|_, _, _| None, &cache);
@@ -450,10 +433,6 @@ fn services(
 ) -> ProviderMaintenanceRunnerServices {
     ProviderMaintenanceRunnerServices {
         provider_registry: Arc::new(registry),
-        manifest: manifest(json!([
-            { "driver": CODEX, "t3CodeRange": ">=0.0.42", "ranges": [] },
-            { "driver": OPENCODE, "t3CodeRange": ">=0.0.42", "ranges": [] },
-        ])),
         spawner,
         resolve_spawn_command: linux_spawn_command(),
         http_client: Arc::new(LatestVersion(latest)),
@@ -1104,8 +1083,9 @@ async fn holds_text_generation_for_an_instance_until_its_update_finishes() {
     });
     let mut registry = make_registry(vec![provider(CODEX)]);
     registry.refresh_after_update = refresh_with(json!({ "version": "1.0.0" }));
-    let services = services(registry, command.spawner.clone(), "1.0.0");
-    let gate = services.installation_gate.clone();
+    let mut services = services(registry, command.spawner.clone(), "1.0.0");
+    let gate = Arc::new(provider_installation_gate::layer());
+    services.installation_gate = gate.clone();
     let updater = layer(services);
 
     let update = spawn_update(&updater, CODEX);
@@ -1138,8 +1118,9 @@ async fn holds_every_instance_that_shares_the_updated_installation() {
         provider(OPENCODE),
     ]);
     registry.refresh_after_update = refresh_with(json!({ "version": "1.0.0" }));
-    let services = services(registry, command.spawner.clone(), "1.0.0");
-    let gate = services.installation_gate.clone();
+    let mut services = services(registry, command.spawner.clone(), "1.0.0");
+    let gate = Arc::new(provider_installation_gate::layer());
+    services.installation_gate = gate.clone();
     let updater = layer(services);
 
     let update = spawn_update(&updater, CODEX);
@@ -1360,15 +1341,15 @@ async fn verifies_the_open_code_update_using_the_refreshed_installation() {
             }
         });
         let spawner = mock_spawner(|| output("installed", "", 0));
-        let mut services = services(registry, spawner.clone(), "1.14.20");
-        services.latest_versions = latest_versions;
-        services.http_client = http_client;
-        services.manifest = manifest(json!([{
+        registry.manifest = manifest(json!([{
             "driver": OPENCODE,
             "t3CodeRange": ">=0.0.42",
             "recommendedVersion": "1.14.20",
             "ranges": [{ "range": "=1.14.20", "status": "supported" }],
         }]));
+        let mut services = services(registry, spawner.clone(), "1.14.20");
+        services.latest_versions = latest_versions;
+        services.http_client = http_client;
         let updater = layer(services);
 
         let result = updater
@@ -1462,9 +1443,7 @@ async fn uses_fresh_installer_versions_for_post_update_verification_and_compatib
             output("upgraded", "", 0)
         }
     });
-    let mut services = services(registry, spawner.clone(), "");
-    services.http_client = Arc::new(NoRegistryClient);
-    services.manifest = manifest(json!([{
+    registry.manifest = manifest(json!([{
         "driver": CODEX,
         "t3CodeRange": ">=0.0.42",
         "ranges": [
@@ -1472,6 +1451,8 @@ async fn uses_fresh_installer_versions_for_post_update_verification_and_compatib
             { "range": ">2.0.0", "status": "broken" },
         ],
     }]));
+    let mut services = services(registry, spawner.clone(), "");
+    services.http_client = Arc::new(NoRegistryClient);
     let updater = layer(services);
 
     let unchanged = update_state(&updater.update_provider(CODEX).await.unwrap());
@@ -1509,11 +1490,11 @@ async fn refuses_incompatible_latest_versions_and_unapproved_or_unpinnable_targe
             { "range": ">2.0.0", "status": "broken" },
         ],
     }]));
-    let registry = make_registry(vec![provider(CODEX)]);
+    let mut registry = make_registry(vec![provider(CODEX)]);
+    registry.manifest = compatibility.clone();
     let state = registry.state.clone();
     let spawner = mock_spawner(|| output("installed", "", 0));
-    let mut pinned = services(registry, spawner.clone(), "3.0.0");
-    pinned.manifest = compatibility.clone();
+    let pinned = services(registry, spawner.clone(), "3.0.0");
     let updater = layer(pinned);
     let target = |target_version: Option<&str>| UpdateProviderTarget {
         provider: CODEX.to_owned(),
@@ -1539,8 +1520,8 @@ async fn refuses_incompatible_latest_versions_and_unapproved_or_unpinnable_targe
     let mut registry = make_registry(state.providers());
     let key = lock_key("codex-native");
     registry.capabilities = Box::new(move |provider, _| lifecycle_for(provider, &key));
-    let mut native = services(registry, spawner.clone(), "3.0.0");
-    native.manifest = compatibility;
+    registry.manifest = compatibility;
+    let native = services(registry, spawner.clone(), "3.0.0");
     let result = layer(native).update_provider(target(Some("2.0.0"))).await;
     assert_eq!(update_state(&result.unwrap())["status"], "failed");
     assert_eq!(spawner.commands().len(), 2);
@@ -1548,54 +1529,16 @@ async fn refuses_incompatible_latest_versions_and_unapproved_or_unpinnable_targe
 
 /// The Antigravity installation, of which the runner only starts and watches an install.
 struct FakeAntigravity {
-    started: Result<ProviderInstallState, AntigravityInstallationError>,
+    started: Result<ProviderInstallState, String>,
     changes: Vec<ProviderInstallState>,
 }
 
-impl AntigravityInstallationService for FakeAntigravity {
-    fn managed_directory(&self) -> &Path {
-        panic!("unused")
-    }
-    fn resolve<'a>(
-        &'a self,
-        _binary_path: Option<&'a str>,
-        _environment: Option<&'a HashMap<String, String>>,
-    ) -> BoxFuture<'a, Result<AntigravityExecutable, AntigravityInstallationError>> {
-        panic!("unused")
-    }
-    fn acquire<'a>(
-        &'a self,
-        _binary_path: Option<&'a str>,
-        _environment: Option<&'a HashMap<String, String>>,
-    ) -> BoxFuture<'a, Result<AntigravityLease, AntigravityInstallationError>> {
-        panic!("unused")
-    }
-    fn compatibility(&self, _version: &str) -> Option<CompatibilityAdvisory> {
-        panic!("unused")
-    }
-    fn start(&self) -> BoxFuture<'_, Result<ProviderInstallState, AntigravityInstallationError>> {
+impl AntigravityUpdates for FakeAntigravity {
+    fn start<'a>(&'a self, _id: &'a str) -> BoxFuture<'a, Result<ProviderInstallState, String>> {
         std::future::ready(self.started.clone()).boxed()
     }
-    fn cancel<'a>(
-        &'a self,
-        _operation_id: &'a str,
-    ) -> BoxFuture<'a, Result<ProviderInstallState, AntigravityInstallationError>> {
-        panic!("unused")
-    }
-    fn state(&self) -> ProviderInstallState {
-        panic!("unused")
-    }
-    fn changes(&self) -> BoxStream<'static, ProviderInstallState> {
-        stream::iter(self.changes.clone()).boxed()
-    }
-    fn check_for_update(&self) -> BoxFuture<'_, ()> {
-        panic!("unused")
-    }
-    fn remove<'a>(
-        &'a self,
-        _protected_binary_paths: &'a [String],
-    ) -> BoxFuture<'a, Result<(), AntigravityInstallationError>> {
-        panic!("unused")
+    fn changes(&self, _id: &str) -> BoxStream<'static, Result<ProviderInstallState, String>> {
+        stream::iter(self.changes.clone()).map(Ok).boxed()
     }
 }
 
@@ -1670,7 +1613,7 @@ async fn updates_antigravity_through_its_installation() {
     let registry = make_registry(vec![provider("antigravity")]);
     let mut services = services(registry, mock_spawner(|| output("", "", 0)), "1.0.0");
     services.antigravity_installation = Some(Arc::new(FakeAntigravity {
-        started: Err(installation_error("start", "No room left.", None)),
+        started: Err("No room left.".to_owned()),
         changes: vec![],
     }));
     let error = layer(services)

@@ -19,7 +19,7 @@ import {
   unwrapExit,
 } from "./harness.mjs";
 
-const INSTANCE = "scenarioClaude";
+export const INSTANCE = "scenarioClaude";
 export const MODEL = { instanceId: INSTANCE, model: "claude-haiku-4-5" };
 /**
  * The thread's own ids are part of the ids of its plans, requests and subagents, so they do not
@@ -56,7 +56,7 @@ function writeProgram(folder, script, root) {
  * Keeps the machine's own Claude out: the user's home is an empty folder, no credential of the
  * environment is passed on, and the scenario program is the first `claude` on PATH.
  */
-export function isolate(tmp, repoRoot) {
+export function isolate(tmp, repoRoot, folder = "bin") {
   const root = NodePath.join(tmp, "claude");
   const userHome = NodePath.join(tmp, "user");
   const configDir = NodePath.join(root, "home");
@@ -64,7 +64,7 @@ export function isolate(tmp, repoRoot) {
   // Without it PowerShell keeps its cache in the working directory.
   NodeFS.mkdirSync(NodePath.join(userHome, "AppData", "Local"), { recursive: true });
   const program = writeProgram(
-    NodePath.join(root, "bin"),
+    NodePath.join(root, folder),
     NodePath.join(repoRoot, "rust/tools/scenarios/fake-claude.mjs"),
     root,
   );

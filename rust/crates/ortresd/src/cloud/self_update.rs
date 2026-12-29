@@ -89,6 +89,17 @@ pub trait UpdateLauncher: Send + Sync {
 /// Held around an install, so that no prune in Node removes what the install finds.
 pub type InstallHold = Arc<dyn Fn() -> BoxFuture<'static, Box<dyn Any + Send>> + Send + Sync>;
 
+/// `resolveServerSelfUpdateCapability`.
+pub fn resolve_server_self_update_capability(
+    desktop_managed: bool,
+    launcher_managed: bool,
+) -> Option<&'static str> {
+    if desktop_managed {
+        return Some("desktop-managed");
+    }
+    launcher_managed.then_some("boot-service")
+}
+
 /// The `HostProcess` facts and `package.json` version the update reads.
 #[derive(Debug, Clone)]
 pub struct SelfUpdateHost {

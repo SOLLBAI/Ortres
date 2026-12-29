@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use futures::future::{BoxFuture, FutureExt};
+use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream, StreamExt};
 use ortres_protocol::message::error_defect;
 use serde::Serialize;
@@ -395,8 +395,8 @@ impl DesktopAppUpdate {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use futures::FutureExt as _;
     use std::sync::Mutex;
-
     use tokio::sync::watch;
 
     use super::*;

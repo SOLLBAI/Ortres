@@ -162,6 +162,7 @@ import * as OrtresdDispatch from "./ortresd/OrtresdDispatch.ts";
 import * as OrtresdClaudeInstances from "./ortresd/OrtresdClaudeInstances.ts";
 import * as OrtresdCodexInstances from "./ortresd/OrtresdCodexInstances.ts";
 import * as OrtresdInstallation from "./ortresd/OrtresdInstallation.ts";
+import * as OrtresdProviderUpdates from "./ortresd/OrtresdProviderUpdates.ts";
 import * as OrtresdResetCredits from "./ortresd/OrtresdResetCredits.ts";
 import * as OrtresdInference from "./ortresd/OrtresdInference.ts";
 import * as OrtresdLocalEngines from "./ortresd/OrtresdLocalEngines.ts";
@@ -682,6 +683,7 @@ const layerVcs = Layer.empty.pipe(
       OrtresdThreadCredentials.layer,
       OrtresdThreadTitles.layer,
       OrtresdProviderInstances.layer,
+      OrtresdProviderUpdates.layer,
     ),
   ),
   // Empty until `OrtresdPortDiscovery.layerPortDiscovery` and `OrtresdPreviews.layerManager` fill it.
@@ -926,6 +928,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     OrtresdClaudeInstances.layerRegister,
     OrtresdCodexInstances.layerRegister,
     OrtresdResetCredits.layerRegister,
+    // And what an update of a provider asks of the registry.
+    OrtresdProviderUpdates.layerRegister,
   ),
   // Gives ortresd the checks, holds and refreshes around its runtime installs.
   OrtresdInstallation.layerRegister.pipe(Layer.provide(ProviderInstallation.layer)),

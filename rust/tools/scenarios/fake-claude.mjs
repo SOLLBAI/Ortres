@@ -10,10 +10,11 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 
-const VERSION = "2.1.300";
 const COMMAND = "echo approved";
 
 const [root, ...args] = process.argv.slice(2);
+const updated = NodePath.join(root, "updated-to");
+const VERSION = NodeFS.existsSync(updated) ? NodeFS.readFileSync(updated, "utf8") : "2.1.300";
 const configDir = process.env.CLAUDE_CONFIG_DIR ?? "";
 const inside = NodePath.relative(NodePath.resolve(root), NodePath.resolve(configDir));
 const allowed =
@@ -31,6 +32,19 @@ const option = (name) => {
 
 if (args.includes("--version")) {
   console.log(`${VERSION} (Claude Code)`);
+  process.exit(0);
+}
+if (args[0] === "update") {
+  // `provider-update` in provider-update-flow.mjs says how it ends, once it has seen it run.
+  NodeFS.writeFileSync(NodePath.join(root, "updating"), "");
+  const verdict = NodePath.join(root, "update-ends");
+  while (!NodeFS.existsSync(verdict)) await new Promise((resolve) => setTimeout(resolve, 50));
+  if (NodeFS.readFileSync(verdict, "utf8") === "failed") {
+    console.error("Error: No space left on device\nTry running claude doctor");
+    process.exit(1);
+  }
+  NodeFS.writeFileSync(updated, "2.1.301");
+  console.log("Successfully updated from 2.1.300 to version 2.1.301");
   process.exit(0);
 }
 const streams = option("--input-format") === "stream-json";

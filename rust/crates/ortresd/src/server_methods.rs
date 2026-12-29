@@ -1,7 +1,7 @@
-//! `server.getHostResources`, `server.getNpmRelease`, `server.discoverSourceControl` and the
-//! three update methods.
+//! `server.getHostResources`, `server.getNpmRelease`, `server.discoverSourceControl`,
+//! `server.updateProvider` and the three updates of the server.
 //!
-//! An update replaces the installed server and ends both processes. Node holds the service
+//! An update of the server replaces the installed one and ends both processes. Node holds the service
 //! launcher's channel and the desktop's control descriptor, so ortresd does the update over them
 //! (`cloud/node_self_update.rs`). It hands one back only before anything of it started.
 
@@ -24,6 +24,11 @@ use crate::desktop_update::desktop_app_update::ServerSelfUpdateError;
 use crate::forge::source_control_core::server_discovery::is_vcs_process_spawn_error::HostServices;
 use crate::methods::{HandBack, hand_back, hand_back_because};
 use crate::node_calls::{NodeCallError, NodeCalls};
+use crate::provider::codex_managed_token_broker::is_provider_instance_id;
+use crate::provider::provider_maintenance_runner::{
+    ProviderMaintenanceRunner, UpdateProviderTarget, node as provider_updates,
+};
+use crate::provider_install;
 use crate::resource_monitor::host_resources::{self, HostResources, HostResourcesInput};
 use crate::resource_monitor::resource_monitor::methods::RequireScope;
 use crate::source_control::source_control_discovery::{
@@ -37,12 +42,14 @@ const DISCOVER_SOURCE_CONTROL: &str = "server.discoverSourceControl";
 const UPDATE: &str = "server.updateServer";
 const UPDATE_WITH_PROGRESS: &str = "server.updateServerWithProgress";
 const COMMIT_DESKTOP_UPDATE: &str = "server.commitDesktopUpdate";
-const UNARY: [&str; 5] = [
+const UPDATE_PROVIDER: &str = "server.updateProvider";
+const UNARY: [&str; 6] = [
     HOST_RESOURCES,
     NPM_RELEASE,
     DISCOVER_SOURCE_CONTROL,
     UPDATE,
     COMMIT_DESKTOP_UPDATE,
+    UPDATE_PROVIDER,
 ];
 
 const NO_SERVICE: &str = "Remote updates require the Ortres background service. Run `t3 service install` on the server machine.";
@@ -89,6 +96,17 @@ pub fn is_local(tag: &str, payload: &Value) -> bool {
                 })
         }
         COMMIT_DESKTOP_UPDATE => fields.len() == 1 && field("requestId", is_trimmed_text),
+        UPDATE_PROVIDER => {
+            fields.contains_key("provider")
+                && fields.iter().all(|(name, value)| match name.as_str() {
+                    // Driver kinds and instance ids are the same slugs.
+                    "provider" | "instanceId" => {
+                        value.as_str().is_some_and(is_provider_instance_id)
+                    }
+                    "targetVersion" => is_trimmed_text(value),
+                    _ => false,
+                })
+        }
         _ => false,
     }
 }
@@ -97,6 +115,7 @@ fn scope(tag: &str) -> &'static str {
     // apps/server/src/auth/RpcAuthorization.ts
     match tag {
         UPDATE | UPDATE_WITH_PROGRESS | COMMIT_DESKTOP_UPDATE => "environment:maintain",
+        UPDATE_PROVIDER => "providers:manage",
         _ => "orchestration:read",
     }
 }
@@ -111,6 +130,8 @@ pub struct ServerMethods {
     /// Neither a service launcher nor a desktop app can update this server, and no policy says
     /// more about it.
     refuses_updates: bool,
+    /// `None` where installers would run in another folder than Node's.
+    provider_updates: Option<Arc<ProviderMaintenanceRunner>>,
 }
 
 struct Discovery {
@@ -190,6 +211,8 @@ impl ServerMethods {
             node_cwd,
             refuses_updates,
         } = input;
+        let provider_updates =
+            (node_cwd.as_ref() == Some(&own_cwd)).then(|| provider_updates::runner(&node));
         Self {
             host_resources: host_resources::make(HostResourcesInput {
                 platform: host_process::platform().to_owned(),
@@ -208,6 +231,33 @@ impl ServerMethods {
             node,
             self_update: OnceCell::new(),
             refuses_updates,
+            provider_updates,
+        }
+    }
+
+    async fn update_provider(&self, payload: Value) -> Result<Value, Failure> {
+        let unsupported = || hand_back_because(HandBack::Unsupported);
+        let updates = self.provider_updates.as_ref().ok_or_else(unsupported)?;
+        let text = |name: &str| payload[name].as_str().map(str::to_owned);
+        let target = UpdateProviderTarget {
+            provider: text("provider").ok_or_else(|| hand_back_because(HandBack::Gate))?,
+            instance_id: text("instanceId"),
+            target_version: text("targetVersion"),
+        };
+        if target.provider == "antigravity" && provider_install::host().is_none() {
+            return Err(unsupported());
+        }
+        updates
+            .check(&target)
+            .await
+            .map_err(|_| hand_back_because(HandBack::NodeCall))?;
+        match updates.update_provider(target).await {
+            Ok(updated) => Ok(json!({ "providers": updated.providers })),
+            Err(error) => Err(Failure::Fail(json!({
+                "_tag": "ServerProviderUpdateError",
+                "provider": error.provider,
+                "reason": error.reason,
+            }))),
         }
     }
 
@@ -265,6 +315,7 @@ impl ServerMethods {
                 }
             }
             DISCOVER_SOURCE_CONTROL => self.discover().await,
+            UPDATE_PROVIDER => self.update_provider(payload).await,
             UPDATE => {
                 let (self_update, input) = self.update(payload).await?;
                 let updated = self_update.update(input, |_| ready(Ok(())), || ready(()));
@@ -297,7 +348,7 @@ fn wire(value: &impl serde::Serialize) -> Result<Value, Failure> {
     serde_json::to_value(value).map_err(|error| Failure::Die(json!(error.to_string())))
 }
 
-/// Adds the six methods.
+/// Adds the seven methods.
 pub fn routes(router: Router, require_scope: RequireScope, methods: &Arc<ServerMethods>) -> Router {
     let progress = {
         let (methods, require_scope) = (Arc::clone(methods), Arc::clone(&require_scope));
