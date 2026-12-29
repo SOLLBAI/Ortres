@@ -222,6 +222,7 @@ async fn what_may_not_be_sent_is_refused() {
         "agents": [member("a", "Ann", "parent"), member("b", "Bo", "other")],
         "edges": [],
         "tasks": [],
+        "updatedAt": "2026-12-01T00:00:00.000Z",
     });
     team.teams = Arc::new(Teams(Some(doc.to_string())));
     let refused = call(team, parent(), tool, send(PENDING)).await;
