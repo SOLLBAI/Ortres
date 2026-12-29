@@ -34,16 +34,16 @@ pub fn handler(tool: &str) -> Option<ToolHandler> {
 }
 
 /// A call whose arguments this server reads.
-struct Decoded<T> {
-    input: T,
-    scope: Arc<McpInvocationScope>,
-    service: OrchestratorMcpService,
+pub(super) struct Decoded<T> {
+    pub(super) input: T,
+    pub(super) scope: Arc<McpInvocationScope>,
+    pub(super) service: OrchestratorMcpService,
     team: Teams,
 }
 
 /// `None` leaves the call to Node: another environment, an argument the tool does not declare or
 /// its schema refuses, or no threads here.
-fn decoded<T>(
+pub(super) fn decoded<T>(
     call: &ToolCall,
     tool: &str,
     declared: &[&str],
@@ -73,7 +73,7 @@ fn decoded<T>(
     })
 }
 
-fn outcome(result: Result<Value>) -> ToolOutcome {
+pub(super) fn outcome(result: Result<Value>) -> ToolOutcome {
     match result {
         Ok(value) => ToolOutcome::Success(value),
         Err(OrchestratorMcpError::Failure(failure)) => failure.into(),
@@ -86,7 +86,7 @@ fn outcome(result: Result<Value>) -> ToolOutcome {
 }
 
 /// Checks the tool's access rule, then runs it under the caller's dispatch limit.
-async fn checked<T>(
+pub(super) async fn checked<T>(
     call: &Decoded<T>,
     access: Access<'_>,
     handler: impl Future<Output = Result<Value>>,

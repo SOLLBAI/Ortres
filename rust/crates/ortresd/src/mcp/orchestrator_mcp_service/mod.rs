@@ -12,6 +12,8 @@ mod list_threads;
 mod node_providers;
 mod provider_target;
 mod read_thread;
+mod request_secret;
+mod scheduled_tasks;
 mod task_state;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -57,6 +59,7 @@ pub use node_providers::NodeProviders;
 #[allow(unused_imports)]
 pub use provider_target::{McpTarget, ResolveTarget, ResolvedTarget};
 pub use read_thread::{AcknowledgeTaskRead, ThreadReadInput};
+pub use request_secret::{RequestSecretInput, request_secret};
 pub use thread_control::{ThreadInterruptInput, ThreadSendInput, ThreadWaitInput};
 
 /// Why a call has no result.
