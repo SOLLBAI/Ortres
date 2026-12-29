@@ -19,8 +19,7 @@ use crate::pull_request::pull_request_tools::Stop;
 use crate::server_source_control_host::SourceControlGitRemoteBranch;
 use crate::server_source_control_provider::{
     ChangeRequest, CreateChangeRequestInput, ListChangeRequestsInput,
-    PrivateChangeRequestRemoteInput, SourceControlProvider, SourceControlProviderError,
-    SourceControlRefSelector,
+    PrivateChangeRequestRemoteInput, SourceControlProvider, SourceControlRefSelector,
 };
 use crate::source_control::server_source_control_host::git::HostGit;
 use crate::source_control::source_control_services::SourceControlServices;
@@ -461,7 +460,7 @@ impl Opening<'_> {
         &self,
         branch: &str,
         repository: &str,
-    ) -> Result<Option<ChangeRequest>, SourceControlProviderError> {
+    ) -> Result<Option<ChangeRequest>, StepError> {
         let listed = self.provider.list_change_requests(ListChangeRequestsInput {
             cwd: self.input.cwd.clone(),
             head_selector: branch.to_owned(),
