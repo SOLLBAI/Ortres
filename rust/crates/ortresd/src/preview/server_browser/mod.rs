@@ -35,6 +35,7 @@ use crate::preview::desktop_browser_channel::{
     DesktopBrowserChannel, DesktopBrowserPointerPhase, DesktopTabKey, PreviewAutomationLoadError,
 };
 use crate::preview::manager::PreviewManager;
+use crate::preview::reported_profiles::{ProfileReporter, ProfileStore};
 use crate::preview::server_browser_page::{
     Error, Page, PointerReporter, ServerBrowserOperationError,
 };
@@ -42,7 +43,6 @@ use crate::preview::session_control::BrowserControlInterrupted;
 use crate::preview_agent_activity::PreviewAgentTurnChange;
 use crate::server_browser_contexts::{MovedExecutable, ServerBrowserContextsOptions};
 
-use take_session_copies::ReportedProfiles;
 use viewer_state::{ServerTab, ViewerState};
 
 /// What a rejected promise carries: any error, shared by everyone who awaits it.
@@ -860,7 +860,6 @@ struct State {
     prepared_contexts: HashSet<usize>,
     /// Keys of `reclaimingTabs`.
     reclaiming_tabs: HashSet<String>,
-    profiles: ReportedProfiles,
 }
 
 struct Inner {
@@ -875,8 +874,7 @@ struct Inner {
     environment_id: String,
     attachments_dir: PathBuf,
     downloads_root: PathBuf,
-    saved_profiles_path: PathBuf,
-    save_profiles_lock: tokio::sync::Mutex<()>,
+    profiles: Arc<ProfileStore>,
     viewer_resize_order: AtomicU64,
     pointer_sequence: AtomicU64,
     state: Mutex<State>,

@@ -72,6 +72,11 @@ fn settings() -> Value {
     settings["fallbackModelSelection"] = Value::Null;
     settings["newWorktreesStartFromOrigin"] = json!(false);
     settings["defaultThreadEnvMode"] = Value::Null;
+    // Every provider is off until someone turns it on, and a default model needs its provider.
+    settings["providerInstances"] = json!({
+        "claudeAgent": { "driver": "claudeAgent", "enabled": true },
+        "codex": { "driver": "codex", "enabled": true },
+    });
     settings
 }
 

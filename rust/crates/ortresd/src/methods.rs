@@ -210,6 +210,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         .is_some_and(|payload| {
                             crate::acp_registry_management::is_valid_input(tag, payload)
                         }),
+                    Some(tag) if crate::workflows_rpc::handles(tag) => {
+                        payload.is_some_and(|payload| crate::workflows_rpc::is_local(tag, payload))
+                    }
                     Some(tag) if crate::provider_sign_in::handles(tag) => {
                         payload.is_some_and(|payload| {
                             crate::provider_sign_in::is_valid_input(tag, payload)
@@ -841,6 +844,7 @@ pub fn may_hand_back(tag: &str) -> bool {
         || crate::provider_sign_in::handles(tag)
         || crate::server_methods::handles(tag)
         || card_methods::may_hand_back(tag)
+        || crate::workflows_rpc::handles(tag)
     {
         return true;
     }
@@ -1434,7 +1438,7 @@ pub fn router(
         &scopes,
         state.vcs.node(),
     );
-    let router = preview_sessions::client_routes(router, &scopes);
+    let router = preview_sessions::client_routes(router, &scopes, state.vcs.node());
     let router = client_methods::routes(router, &scopes);
     let router = project_methods::routes(router, &scopes);
     let router = import_session::routes(router, &scopes, state.vcs.node());
@@ -2702,6 +2706,7 @@ fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppS
         });
     }
     router = with_scheduled_tasks(router, scopes);
+    router = crate::workflows_rpc::routes(router, scopes);
     router = with_task_folder_additions(router, scopes, &state.vcs, &state.git, &state.tables);
     router = with_layout_approvals(router, scopes, &state.tables);
     router = with_storage_cleanup(router, scopes, &state.vcs, &state.tables);

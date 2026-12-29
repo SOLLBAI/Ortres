@@ -13,6 +13,7 @@ use crate::mcp::orchestrator_mcp_service::tests::{World, scope};
 struct Sends {
     threads: Arc<ThreadManagementService>,
     claim_fails: AtomicBool,
+    lacks_text: bool,
 }
 
 impl AttachmentSends for Sends {
@@ -27,6 +28,10 @@ impl AttachmentSends for Sends {
             Ok(self.threads.management().send_to_thread(input).await?)
         }
         .boxed()
+    }
+
+    fn has_texts(&self, _send: &Value) -> bool {
+        !self.lacks_text
     }
 }
 
@@ -69,6 +74,7 @@ impl Fixture {
             intake: Arc::new(Sends {
                 threads: Arc::clone(&self.world.runtime.threads),
                 claim_fails: AtomicBool::new(false),
+                lacks_text: false,
             }),
             teams: Arc::new(Teams(None)),
             state_dir: self.home.path().to_owned(),
@@ -237,6 +243,7 @@ async fn what_may_not_be_sent_is_refused() {
     gone.intake = Arc::new(Sends {
         threads: Arc::clone(&fixture.world.runtime.threads),
         claim_fails: AtomicBool::new(true),
+        lacks_text: false,
     });
     assert_eq!(
         refusal(call(gone, parent(), tool, send(PENDING)).await),
@@ -261,4 +268,45 @@ async fn what_may_not_be_sent_is_refused() {
 
     let refused = call(fixture.tools(), read_only_client(), tool, send(PENDING)).await;
     assert_eq!(refusal(refused).0, "capability_denied");
+}
+
+#[tokio::test]
+async fn a_document_without_its_text_is_left_to_node_before_it_is_sent() {
+    let fixture = Fixture::new().await;
+    let mut tools = fixture.tools();
+    tools.intake = Arc::new(Sends {
+        threads: Arc::clone(&fixture.world.runtime.threads),
+        claim_fails: AtomicBool::new(false),
+        lacks_text: true,
+    });
+    let tool = "t3_thread_send_attachments";
+    let outcome = call(tools, scope(Some("parent")), tool, send(PENDING)).await;
+    assert!(matches!(outcome, ToolOutcome::ToNode));
+    let fields = [ProjectionRecordField::Messages];
+    let records = (fixture.world.runtime.threads.management())
+        .get_thread_records("other", &fields, ProjectionRecordFilter::default())
+        .await
+        .unwrap();
+    assert!(records.messages.is_empty());
+}
+
+#[tokio::test]
+async fn a_team_document_that_only_node_reads_is_left_to_node() {
+    let fixture = Fixture::new().await;
+    let mut tools = fixture.tools();
+    // No `skills`, `x` or the rest that this server requires of an agent.
+    let doc = json!({
+        "groups": [{ "id": "g", "name": "Team" }],
+        "agents": [{ "id": "a", "name": "Ann", "groupId": "g", "threadId": "parent" }],
+        "edges": [],
+        "tasks": [],
+    });
+    tools.teams = Arc::new(Teams(Some(doc.to_string())));
+    let tool = "t3_thread_send_attachments";
+    let outcome = call(tools, scope(Some("parent")), tool, send(PENDING)).await;
+    assert!(matches!(outcome, ToolOutcome::ToNode));
+    let mut tools = fixture.tools();
+    // Not a document for Node either.
+    tools.teams = Arc::new(Teams(Some("{}".to_owned())));
+    succeeded(call(tools, scope(Some("parent")), tool, send(PENDING)).await);
 }

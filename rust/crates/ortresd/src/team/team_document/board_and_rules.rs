@@ -170,6 +170,57 @@ pub fn running_handoff_task<'a>(doc: &'a TeamDocument, member_id: &str) -> Optio
     field(request, "handoffTaskId")
 }
 
+/// The card a `team_queue_remove` key names, with the tasks that hold it.
+fn removal_target<'a>(
+    doc: &'a TeamDocument,
+    group: &TeamDocumentGroup,
+    key: &str,
+) -> (Option<u64>, Vec<&'a TeamDocumentTask>) {
+    let wanted = plain_key(key);
+    let keyed = doc.tasks.iter().rev().find(|task| {
+        task.queue
+            .as_ref()
+            .is_some_and(|queue| queue.group_id == group.id && plain_key(&queue.key) == wanted)
+    });
+    let card = card_of_key(key).or_else(|| keyed.and_then(|task| task.card));
+    let tasks = match card {
+        None => keyed.into_iter().collect(),
+        Some(card) => card_holders(
+            &card_tasks(doc, group, card),
+            manager_id_of(group).as_deref(),
+        ),
+    };
+    (card, tasks)
+}
+
+fn promised_key_set(promised: &PromisedCards) -> HashSet<String> {
+    promised.values().map(|key| plain_key(key)).collect()
+}
+
+fn not_promised(
+    promised: &PromisedCards,
+    promised_keys: &HashSet<String>,
+    key: &str,
+    card: Option<u64>,
+) -> bool {
+    !promised_keys.contains(&plain_key(key))
+        && card.is_none_or(|card| !promised.contains_key(&card))
+}
+
+/// Whether a key names a card that is neither on the board nor promised.
+pub fn names_unknown_card(
+    doc: &TeamDocument,
+    group: &TeamDocumentGroup,
+    keys: &[&str],
+    promised: &PromisedCards,
+) -> bool {
+    let promised_keys = promised_key_set(promised);
+    keys.iter().any(|key| {
+        let (card, tasks) = removal_target(doc, group, key);
+        tasks.is_empty() && not_promised(promised, &promised_keys, key, card)
+    })
+}
+
 /// Why `team_queue_remove` would leave cards on the board, or `None` when all of them can go.
 pub fn remove_refusal(
     doc: &TeamDocument,
@@ -177,7 +228,7 @@ pub fn remove_refusal(
     keys: &[&str],
     promised: &PromisedCards,
 ) -> Option<String> {
-    let promised_keys: HashSet<String> = promised.values().map(|key| plain_key(key)).collect();
+    let promised_keys = promised_key_set(promised);
     // A run that waits for the user's Continue still has its card, though its task reads as stopped.
     let waiting_runs: HashSet<&str> = group_requests(doc)
         .iter()
@@ -186,7 +237,6 @@ pub fn remove_refusal(
         })
         .filter_map(|request| field(request, "handoffTaskId"))
         .collect();
-    let manager = manager_id_of(group);
     let mut unknown = Vec::new();
     let mut working = Vec::new();
     let mut seen = HashSet::new();
@@ -194,21 +244,9 @@ pub fn remove_refusal(
         if !seen.insert(key) {
             continue;
         }
-        let wanted = plain_key(key);
-        let keyed = doc.tasks.iter().rev().find(|task| {
-            task.queue
-                .as_ref()
-                .is_some_and(|queue| queue.group_id == group.id && plain_key(&queue.key) == wanted)
-        });
-        let card = card_of_key(key).or_else(|| keyed.and_then(|task| task.card));
-        let tasks: Vec<&TeamDocumentTask> = match card {
-            None => keyed.into_iter().collect(),
-            Some(card) => card_holders(&card_tasks(doc, group, card), manager.as_deref()),
-        };
+        let (card, tasks) = removal_target(doc, group, key);
         if tasks.is_empty() {
-            if !promised_keys.contains(&wanted)
-                && card.is_none_or(|card| !promised.contains_key(&card))
-            {
+            if not_promised(promised, &promised_keys, key, card) {
                 unknown.push(key);
             }
             continue;

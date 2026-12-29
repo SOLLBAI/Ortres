@@ -786,6 +786,46 @@ async fn threads_are_created_once_under_the_callers_run() {
     assert_eq!(failed(refused).0, "runtime_mode_escalation_denied");
 }
 
+#[tokio::test]
+async fn a_cancelled_batch_ends_the_thread_it_is_making_and_starts_no_other() {
+    let world = World::new().await;
+    world.thread("parent", "Parent", "auto").await;
+    world.start_run("parent", "Hi").await;
+    let input = CreateThreadsInput::decode(&arguments(json!({
+        "threads": [{ "title": "First" }, { "title": "Second" }],
+        "clientRequestId": "batch",
+    })))
+    .unwrap();
+    let caller = scope(Some("parent"));
+    let tasks = tokio::runtime::Handle::current().metrics();
+    let before = tasks.num_alive_tasks();
+    let threads = &world.service.threads;
+    {
+        let mut call = std::pin::pin!(world.service.create_threads(&caller, input));
+        while !threads
+            .has_receipt("command:mcp:session%201:create-thread:batch:0")
+            .await
+        {
+            assert!(futures::poll!(call.as_mut()).is_pending());
+            tokio::task::yield_now().await;
+        }
+    }
+    let ended = async {
+        while tasks.num_alive_tasks() > before {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(30), ended)
+        .await
+        .unwrap();
+    let shell = async |index: u8| {
+        let id = format!("thread:mcp:session%201:batch:{index}");
+        threads.get_thread_shell(&id).await.unwrap()
+    };
+    assert!(shell(0).await.is_some());
+    assert!(shell(1).await.is_none());
+}
+
 #[test]
 fn inputs_the_schema_refuses_are_left_to_node() {
     let refused = |value: Value| ThreadSendInput::decode(&arguments(value)).is_none();

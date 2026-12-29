@@ -1,4 +1,7 @@
 import {
+  BrowserProfile,
+  BrowserProfileId,
+  BrowserRecordingFrameRate,
   PreviewAdjustInput,
   PreviewCloseInput,
   PreviewError,
@@ -6,6 +9,7 @@ import {
   PreviewListInput,
   PreviewListResult,
   PreviewOpenInput,
+  PreviewReportProfilesInput,
   PreviewReportStatusInput,
   PreviewResizeInput,
   PreviewSessionSnapshot,
@@ -18,7 +22,20 @@ import { Rpc, RpcGroup } from "effect/rpc";
 const Tab = { threadId: ThreadId, tabId: PreviewTabId };
 const change = { success: Schema.Null, error: PreviewError };
 
-/** The preview sessions, which ortresd holds: see OrtresdPreviews.ts. */
+/** What clients have reported, as `ServerBrowser` reads it. */
+export const BrowserProfileCatalog = Schema.Struct({
+  /** `null` until a client has reported, here or before a restart. */
+  reported: Schema.NullOr(
+    Schema.Struct({
+      profiles: Schema.Array(BrowserProfile),
+      defaultProfileId: BrowserProfileId,
+    }),
+  ),
+  recordingFrameRate: BrowserRecordingFrameRate,
+});
+export type BrowserProfileCatalog = typeof BrowserProfileCatalog.Type;
+
+/** The preview sessions and reported profiles, which ortresd holds: see OrtresdPreviews.ts. */
 export class OrtresdPreviewsRpcs extends RpcGroup.make(
   // `open` in two steps: the session exists only once `publishOpen` has it.
   Rpc.make("internal.preview.prepareOpen", {
@@ -55,6 +72,16 @@ export class OrtresdPreviewsRpcs extends RpcGroup.make(
   }),
   Rpc.make("internal.preview.close", { payload: PreviewCloseInput, ...change }),
   Rpc.make("internal.preview.list", { payload: PreviewListInput, success: PreviewListResult }),
+  // `client` names one connection of this server's, whose report ends with it.
+  Rpc.make("internal.preview.reportProfiles", {
+    payload: { client: Schema.Int, ...PreviewReportProfilesInput.fields },
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.preview.withdrawProfiles", {
+    payload: { client: Schema.Int },
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.preview.profiles", { success: BrowserProfileCatalog }),
   Rpc.make("internal.preview.events", {
     // `null` once subscribed, then the events.
     success: Schema.NullOr(PreviewEvent),

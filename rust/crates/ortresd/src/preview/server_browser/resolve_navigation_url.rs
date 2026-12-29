@@ -204,7 +204,7 @@ impl Inner {
         encoder: &Arc<dyn BrowserPage>,
         session: &mut Option<Arc<dyn BrowserCdpSession>>,
     ) -> Result<Arc<Recording>, SharedError> {
-        let frame_rate = lock(&self.state).profiles.recording_frame_rate;
+        let frame_rate = self.profiles.recording_frame_rate();
         encoder
             .evaluate(
                 &self.page_operations.recording_encoder_script(frame_rate),

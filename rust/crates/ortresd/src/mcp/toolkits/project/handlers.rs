@@ -275,8 +275,9 @@ async fn saved_after_create(ports: &Ports, project: &Project) -> Result<Value, S
 pub(super) async fn to_the_end<T: Send + 'static>(
     work: impl Future<Output = T> + Send + 'static,
 ) -> Result<T, Stop> {
-    tokio::spawn(work).await.map_err(|error| {
-        tracing::error!(%error, "a project tool's write stopped");
+    tokio::spawn(work).await.map_err(|_| {
+        // Not what it panicked with: that can quote the arguments.
+        tracing::error!("a project tool's write stopped");
         unavailable().into()
     })
 }

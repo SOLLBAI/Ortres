@@ -368,7 +368,7 @@ impl OrchestratorMcpService {
         let parent_run_id = text_of(run, "id").to_owned();
         let providers = self.providers.get_providers().await;
         let cwd = self.parent_workspace_cwd(&parent).await;
-        let creation = Creation {
+        let creation = Arc::new(Creation {
             thread_id: thread_scope.thread.thread_id.clone(),
             scope: scope.clone(),
             parent,
@@ -377,15 +377,15 @@ impl OrchestratorMcpService {
             providers,
             cwd,
             key: request_key(input.client_request_id.as_deref()),
-        };
-        let service = self.clone();
-        finish(async move {
-            let mut created = Vec::new();
-            for (index, request) in input.threads.iter().enumerate() {
-                created.push(service.create_thread(&creation, request, index).await?);
-            }
-            Ok(json!({ "threads": created }))
-        })
-        .await
+        });
+        let mut created = Vec::new();
+        // A dropped call ends the thread it is making and starts no other.
+        for (index, request) in input.threads.into_iter().enumerate() {
+            let (service, creation) = (self.clone(), Arc::clone(&creation));
+            let thread =
+                finish(async move { service.create_thread(&creation, &request, index).await });
+            created.push(thread.await?);
+        }
+        Ok(json!({ "threads": created }))
     }
 }

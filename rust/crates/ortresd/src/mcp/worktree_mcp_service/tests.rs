@@ -133,11 +133,21 @@ pub(crate) struct Mocks {
     pub create_gate: Option<Arc<Gate>>,
     pub calls: Mutex<Vec<String>>,
     pub listed_in: Mutex<Vec<String>>,
+    /// The Git call that this server leaves to Node: `status` or `create`.
+    pub hand_back_at: Option<&'static str>,
 }
 
 impl Mocks {
     fn call(&self, call: String) {
         self.calls.lock().unwrap().push(call);
+    }
+
+    fn hands_back(&self, call: &str) -> Result<(), String> {
+        if self.hand_back_at != Some(call) {
+            return Ok(());
+        }
+        // What `ServerGitWorkflow` says where Git leaves a request to Node.
+        Err("Git command failed in test (/repo): Git could not be started, or the project's folder or t3.json is written in a way this server does not read.".to_owned())
     }
 
     pub fn calls(&self, prefix: &str) -> Vec<String> {
@@ -216,7 +226,8 @@ fn done<'a, T: Send + 'a>(value: T) -> BoxFuture<'a, T> {
 
 impl WorktreeGit for Mocks {
     fn local_status<'a>(&'a self, _cwd: &'a str) -> BoxFuture<'a, Result<Value, String>> {
-        done(Ok(json!({ "isRepo": true, "refName": "dev" })))
+        let status = json!({ "isRepo": true, "refName": "dev" });
+        done(self.hands_back("status").map(|()| status))
     }
 
     fn list_local_branch_names<'a>(
@@ -262,6 +273,7 @@ impl WorktreeGit for Mocks {
             if let Some(gate) = &self.create_gate {
                 gate.pass().await;
             }
+            self.hands_back("create")?;
             Ok(CreatedWorktree {
                 path: format!("/worktrees/project/{new_ref_name}"),
                 ref_name: new_ref_name.to_owned(),
@@ -499,6 +511,19 @@ impl WorktreeProjects for OneProject {
         _project_id: &'a str,
     ) -> BoxFuture<'a, Result<Option<Project>, String>> {
         done(Ok(Some(project(&self.0))))
+    }
+}
+
+#[tokio::test]
+async fn leaves_to_node_what_git_hands_back_before_anything_is_written() {
+    for call in ["status", "create"] {
+        let harness = harness(Mocks {
+            hand_back_at: Some(call),
+            ..mocks()
+        });
+        let result = handoff(&harness, input("feature/left-to-node")).await;
+        assert_eq!(result.unwrap_err(), WorktreeMcpError::ToNode, "{call}");
+        assert!(harness.mocks.dispatched.lock().unwrap().is_empty());
     }
 }
 

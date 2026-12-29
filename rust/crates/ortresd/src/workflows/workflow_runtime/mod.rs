@@ -44,7 +44,8 @@ const NAMING: &str = "Name the file with letters, digits, dashes, underscores an
 /// What the runtime reads of a `WorkflowDefinition`.
 pub trait Definition: Clone + Send + Sync + 'static {
     fn name(&self) -> &str;
-    fn version(&self) -> i64;
+    /// A file may give one such as 1.5.
+    fn version(&self) -> f64;
 }
 
 /// `WorkflowDefinitionsLoadError`. `cause` is `text(cause)` and `stack` the error's own, which

@@ -65,6 +65,7 @@ import * as OrtresdTriage from "./OrtresdTriage.ts";
 import * as OrtresdUsageLimits from "./OrtresdUsageLimits.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
 import * as OrtresdWorkflowCheck from "./OrtresdWorkflowCheck.ts";
+import * as OrtresdWorkflows from "./OrtresdWorkflows.ts";
 import * as OrtresdWorkspaceEntries from "./OrtresdWorkspaceEntries.ts";
 import * as OrtresdWorktreePlans from "./OrtresdWorktreePlans.ts";
 import * as OrtresdWriteLeases from "./OrtresdWriteLeases.ts";
@@ -114,6 +115,7 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "acpManagementRefresh",
   // It rebuilds and probes provider instances. ortresd waits five minutes for it.
   "applySecret",
+  ...OrtresdWorkflows.REQUESTS,
 ]);
 /**
  * Answered beside the slots. Requests that wait for a lock may fill all of them, and the holder
@@ -147,6 +149,7 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "previewCommandStop",
   // It ends by itself, and a user is waiting for the tab to close.
   "previewBeforeClose",
+  "previewClearProfile",
   // ortresd asks these while it holds a workspace lease.
   "storageCleanupSettings",
   "storageCleanupIsLive",
@@ -194,6 +197,7 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "orchestrationAgentResolve",
   // It waits for nothing, and what fills the slots can wait for an agent.
   "orchestrationAgentEvents",
+  ...OrtresdWorkflows.REQUESTS,
 ]);
 const RETRY_BASE = Duration.seconds(1);
 const RETRY_MAX = Duration.seconds(30);
@@ -454,6 +458,7 @@ export const layer = Layer.effectDiscard(
     OrtresdTerminals.makeHandlers,
     OrtresdStorageCleanup.makeHandlers,
     OrtresdScheduledTasks.makeHandlers,
+    OrtresdWorkflows.makeHandlers,
     OrtresdDatabaseStorage.makeHandlers,
     OrtresdOrchestration.makeHandlers,
     OrtresdOrchestrationHost.makeHandlers,

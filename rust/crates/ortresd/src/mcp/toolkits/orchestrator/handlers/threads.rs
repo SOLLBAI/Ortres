@@ -229,7 +229,8 @@ async fn send(call: ToolCall) -> ToolOutcome {
             Some(&call.team),
             &thread_id,
         );
-        if let Some(message) = refusal.await {
+        let refusal = refusal.await.map_err(|_| OrchestratorMcpError::ToNode)?;
+        if let Some(message) = refusal {
             return Err(OrchestratorMcpError::Failure(OrchestratorMcpFailure {
                 code: "invalid_request",
                 message,
