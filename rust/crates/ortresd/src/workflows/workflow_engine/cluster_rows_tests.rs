@@ -50,11 +50,7 @@ fn insert(connection: &Connection, rows: &Value) {
 fn dump(connection: &Connection, table: &str) -> Vec<Value> {
     let mut statement =
         (connection.prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))).unwrap();
-    let columns: Vec<String> = statement
-        .column_names()
-        .iter()
-        .map(|&name| name.to_owned())
-        .collect();
+    let columns: Vec<String> = statement.column_names().map(str::to_owned).collect();
     let rows = statement.query_map([], |row| {
         let mut object = Map::new();
         for (at, column) in columns.iter().enumerate() {
@@ -124,11 +120,17 @@ async fn takes_what_nodes_engine_kept() {
     let run =
         json!({ "engineTag": "mover@1", "idempotencyKey": "fail", "input": { "mode": "fail" } });
     assert_eq!(named(&failed, "run"), [("", &run)]);
-    assert_eq!(named(&failed, "failed"), [("", &json!("breaks: not today"))]);
+    assert_eq!(
+        named(&failed, "failed"),
+        [("", &json!("breaks: not today"))]
+    );
     let done = named(&failed, "activity");
     assert!(done.contains(&("step/first", &json!(1))), "{done:?}");
     assert!(done.contains(&("step/nothing", &Value::Null)), "{done:?}");
-    assert!(done.iter().all(|(name, _)| *name != "step/breaks"), "{done:?}");
+    assert!(
+        done.iter().all(|(name, _)| *name != "step/breaks"),
+        "{done:?}"
+    );
 
     let twice = journal(&db, "twice").await;
     assert_eq!(named(&twice, "failed"), []);

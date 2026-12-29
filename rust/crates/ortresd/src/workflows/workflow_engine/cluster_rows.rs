@@ -5,12 +5,12 @@
 
 use ortres_orchestration::sql_client::SqlClient;
 use ortres_shared::js_json;
-use rusqlite::{Connection, OptionalExtension, Params, params};
+use rusqlite::{Connection, Params, params};
 use serde_json::{Value, json};
 
 use crate::workflows::workflow::{Cause, text};
 
-use super::journal::{ACTIVITY, CLOCK, DEFERRED, DONE, Entries, FAILED, Journal, RUN};
+use super::journal::{ACTIVITY, CLOCK, DEFERRED, Entries, FAILED, Journal, RUN};
 
 const CLOCK_ENTITY: &str = "Workflow/-/DurableClock";
 const CLOCK_DEFERRED: &str = "DurableClock/";
@@ -414,7 +414,7 @@ fn succeeded(value: Value) -> Value {
     json!({ "_tag": "Success", "value": value })
 }
 
-fn deferred(entity_type: &str, name: String, value: &Value) -> Message<'_> {
+fn deferred<'a>(entity_type: &'a str, name: String, value: &Value) -> Message<'a> {
     let exit = succeeded(value.clone());
     Message {
         entity_type,
