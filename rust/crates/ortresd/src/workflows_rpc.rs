@@ -99,7 +99,13 @@ pub fn routes(mut router: Router, scopes: &Arc<Vec<String>>) -> Router {
 
 /// `toWorkflowRequestError`, encoded.
 pub fn request_error(error: WorkflowError) -> Failure {
-    Failure::Fail(json!({ "_tag": "WorkflowRequestError", "message": error.message() }))
+    match error {
+        WorkflowError::Broke(message) => Failure::Die(json!(message)),
+        error => Failure::Fail(json!({
+            "_tag": "WorkflowRequestError",
+            "message": error.message(),
+        })),
+    }
 }
 
 pub fn string<'a>(payload: &'a Value, key: &str) -> Option<&'a str> {

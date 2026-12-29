@@ -26,10 +26,10 @@ use tokio::sync::{OnceCell, watch};
 use self::bodies::{Bodies, NodeForge, NodeSchemas, RemoteAgents};
 use self::remote::{RemoteDefinition, RemoteLoader};
 use crate::milestones::milestone_hub::{self, MilestoneHub};
-use crate::owned_tables::OwnedTables;
+use crate::owned_tables::{OwnedTables, now_millis};
 use crate::pull_request::pull_request_service::pull_request_merge_event::Sleep;
 use crate::workflows::workflow_engine::node_engine::{NodeEngine, RunFeed};
-use crate::workflows::workflow_engine::{self, EngineOptions};
+use crate::workflows::workflow_engine::{self, EngineOptions, cluster_rows};
 use crate::workflows::workflow_forge;
 use crate::workflows::workflow_runtime::{
     Context, DiskFiles, Engine, Gate, Kept, MakeRuntime, RuntimeOptions, WorkflowDefinitions, gate,
@@ -50,6 +50,9 @@ pub struct Hosted {
     feed: RunFeed,
     bodies: Arc<Bodies>,
     ours: bool,
+    sql: SqlClient,
+    /// Held for a turn. True once this process gave its runs away.
+    given: Arc<tokio::sync::Mutex<bool>>,
     /// Whether workflows were first turned as the setting says.
     ready: watch::Receiver<bool>,
 }
@@ -63,6 +66,35 @@ impl Hosted {
     {
         let running = self.runtime.spawn(work(self.gate.clone()));
         running.await.map_err(|error| died(&error.to_string()))
+    }
+
+    async fn turn(&self, enabled: bool) -> Result<(), Failure> {
+        let given = Arc::clone(&self.given);
+        self.run(async move |gate: Gate| {
+            let given = given.lock().await;
+            if !*given {
+                gate.turn(enabled).await;
+            }
+        })
+        .await
+    }
+
+    /// Ends the engine, then leaves its runs as Node's engine reads them: the next server may be
+    /// one without ortresd.
+    async fn give(&self) -> Result<(), Failure> {
+        let (given, sql) = (Arc::clone(&self.given), self.sql.clone());
+        self.run(async move |gate: Gate| {
+            let mut given = given.lock().await;
+            if *given {
+                return;
+            }
+            *given = true;
+            gate.close().await;
+            if let Err(error) = cluster_rows::give(&sql, now_millis()).await {
+                tracing::warn!(%error, "Workflow runs stay in ortresd's journal");
+            }
+        })
+        .await
     }
 }
 
@@ -108,6 +140,13 @@ impl Host {
     ) -> Result<(), Failure> {
         let hosted = self.hosted.get_or_try_init(|| async {
             let sql = tables.connect().await?;
+            // An engine that starts without its runs would do their steps again, so Node asks again.
+            let moved = if activation.ours {
+                cluster_rows::take(&sql).await
+            } else {
+                cluster_rows::give(&sql, now_millis()).await
+            };
+            moved.map_err(|error| died(&format!("Could not move the workflow runs: {error}")))?;
             start(sql, node, activation).await
         });
         let mut ready = hosted.await?.ready.clone();
@@ -117,10 +156,11 @@ impl Host {
             .map_err(|_| died("Workflows did not start in ortresd"))
     }
 
-    /// Ends this process's engine while the threads are still there; its runs go on after the next start.
+    /// Ends this process's engine while the threads are still there; its runs go on after the next
+    /// start, whoever runs them then.
     pub async fn close(&self) {
         if let Some(hosted) = self.hosted.get().filter(|hosted| hosted.ours) {
-            let _ = hosted.run(async move |gate: Gate| gate.close().await).await;
+            let _ = hosted.give().await;
         }
     }
 }
@@ -148,25 +188,27 @@ async fn start(
             let bodies = Bodies::new(Arc::clone(&node));
             let feed = RunFeed::default();
             let (turned, ready) = watch::channel(false);
-            if ours && let Err(error) = workflow_engine::cluster_import::run(&sql).await {
-                tracing::warn!(%error, "Could not import Node workflow runs");
-            } else if !ours && let Err(error) = workflow_engine::cluster_import::export(&sql).await
-            {
-                tracing::warn!(%error, "Could not export workflow runs to Node");
-            }
-            let gate = open(sql, node, activation, Arc::clone(&bodies), feed.clone());
+            let gate = open(
+                sql.clone(),
+                node,
+                activation,
+                Arc::clone(&bodies),
+                feed.clone(),
+            );
             let hosted = Hosted {
-                gate: gate.clone(),
+                gate,
                 runtime: Handle::current(),
                 feed,
                 bodies,
                 ours,
+                sql,
+                given: Arc::default(),
                 ready,
             };
-            if started.send(hosted).is_err() {
+            if started.send(hosted.clone()).is_err() {
                 return;
             }
-            gate.turn(enabled).await;
+            let _ = hosted.turn(enabled).await;
             turned.send_replace(true);
             future::pending::<()>().await;
         });
@@ -182,7 +224,7 @@ fn open(
     bodies: Arc<Bodies>,
     feed: RunFeed,
 ) -> Gate {
-    let clock: Clock = Arc::new(crate::owned_tables::now_millis);
+    let clock: Clock = Arc::new(now_millis);
     let sleep: Sleep = Arc::new(|length| tokio::time::sleep(length).boxed());
     let engine: Arc<dyn Engine<RemoteDefinition>> = if activation.ours {
         let hub = milestone_hub::layer();
@@ -273,8 +315,7 @@ async fn answer(hosted: Hosted, method: &'static str, payload: Value) -> Result<
     match method {
         "turn" => {
             let enabled = payload["enabled"].as_bool().ok_or_else(invalid)?;
-            let turned = hosted.run(async move |gate: Gate| gate.turn(enabled).await);
-            turned.await.map(|()| Value::Null)
+            hosted.turn(enabled).await.map(|()| Value::Null)
         }
         "changed" => {
             let run_ids: Vec<String> =

@@ -99,6 +99,9 @@ impl From<rusqlite::Error> for Cause {
 
 impl From<WorkflowError> for Cause {
     fn from(error: WorkflowError) -> Self {
+        if let WorkflowError::Broke(message) = error {
+            return Self::die(message);
+        }
         let mut value = error_value(&error);
         value["message"] = json!(error.message());
         Self::Fail(value)

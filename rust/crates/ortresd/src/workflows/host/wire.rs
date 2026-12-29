@@ -98,6 +98,10 @@ pub fn error_value(error: &WorkflowError) -> Value {
         WorkflowError::HookBusy(error) => {
             json!({ "_tag": "WorkflowHookBusyError", "hook": error.hook })
         }
+        // Node's callers are told of no defect here, only that the call did not go through.
+        WorkflowError::Broke(message) => {
+            json!({ "_tag": "WorkflowInputError", "problem": message })
+        }
     }
 }
 

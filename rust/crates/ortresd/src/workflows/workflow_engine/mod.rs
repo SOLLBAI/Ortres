@@ -7,7 +7,9 @@
 //! A definition's body, its steps and the rest of its code come in as [`EngineDefinition`].
 
 mod calls;
-pub(crate) mod cluster_import;
+pub(crate) mod cluster_rows;
+#[cfg(test)]
+mod cluster_rows_tests;
 mod definition;
 mod journal;
 pub mod node_engine;
@@ -142,8 +144,7 @@ impl From<Fault> for WorkflowError {
     fn from(fault: Fault) -> Self {
         match fault {
             Fault::Refused(error) => error,
-            // The service has no error for a defect.
-            Fault::Broke(problem) => WorkflowInputError { problem }.into(),
+            Fault::Broke(message) => WorkflowError::Broke(message),
         }
     }
 }

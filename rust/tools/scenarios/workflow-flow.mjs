@@ -1,6 +1,6 @@
 /**
  * Workflows: a webhook starts runs that walk steps and ask a question, and the journal keeps
- * every step from running twice across pause/resume and a server restart.
+ * every step from running twice across pause/resume, a server restart and a change of who runs them.
  */
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -37,12 +37,13 @@ export default workflow("flow", {
     return yield* stop("cancelled");
   }
   if (input.mode === "pause") {
+    const name = "retry " + input.key;
     const retry = yield* step("retry", { returns: Schema.Number }, Effect.gen(function* () {
       const next = yield* counts.update((current) => {
         const value = Option.getOrElse(current, () => ({}));
-        return { ...value, retry: (value.retry ?? 0) + 1 };
+        return { ...value, [name]: (value[name] ?? 0) + 1 };
       });
-      const count = Option.getOrThrow(next).retry;
+      const count = Option.getOrThrow(next)[name];
       if (count === 1) return yield* Effect.fail("try again");
       return count;
     }));
@@ -209,6 +210,42 @@ export const workflowFlow = {
       record("counts after restart", workflowStore(server.home));
       record("completed after restart", summarize(restartedDone));
       expectEqual(home, server.home, "Restarted home");
+
+      // Runs under way go on with whoever runs the threads next, and no step is done again.
+      const owners = [
+        ["Node, started by ortresd", { backend: "ortresd", rustOrchestrator: false }],
+        ["ortresd", { backend: "ortresd", rustOrchestrator: true }],
+        ["Node alone", { backend: "node" }],
+        ["ortresd again", { backend: "ortresd", rustOrchestrator: true }],
+        ["Node after ortresd", { backend: "ortresd", rustOrchestrator: false }],
+      ];
+      for (const [owner, options] of owners) {
+        const askedId = await deliver({ key: `ask ${owner}`, mode: "ask" });
+        await waitRun(askedId, (found) => found.run.status === "waiting", `wait before ${owner}`);
+        const failedId = await deliver({ key: `pause ${owner}`, mode: "pause" });
+        await waitRun(failedId, (found) => found.run.status === "paused", `pause before ${owner}`);
+        const before = workflowStore(server.home);
+        await server.stop({ keep: true });
+        server = await startPeer({ tmp, token: serverToken, ...options });
+        await enable(server.client);
+        await request("workflows.answer", { runId: askedId, name: "approve", choice: "Yes" });
+        const done = await waitRun(
+          askedId,
+          (found) => found.run.status === "completed",
+          `completed with ${owner}`,
+        );
+        record(`completed with ${owner}`, summarize(done));
+        const stillPaused = await detail(failedId);
+        record(`still paused with ${owner}`, summarize(stillPaused));
+        await request("workflows.resume", { runId: failedId });
+        const retried = await waitRun(
+          failedId,
+          (found) => found.run.status === "completed",
+          `resumed with ${owner}`,
+        );
+        record(`resumed with ${owner}`, summarize(retried));
+        record(`counts with ${owner}`, { before, after: workflowStore(server.home) });
+      }
     } finally {
       await server?.stop();
     }
