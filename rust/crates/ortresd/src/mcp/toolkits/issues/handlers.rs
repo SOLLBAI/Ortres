@@ -493,11 +493,12 @@ where
             labels: labels.unwrap_or_default(),
             assignees: assignees.unwrap_or_default(),
         };
+        // Encoded first: it can leave the call to Node, which would file the issue again.
+        let mut result = encoded(&project)?;
         let created = self.issues.create(&input).await?;
         // Filed: from here Node must not be asked to file it again.
         let created = serde_json::to_value(&created)
             .map_err(|_| refused("Tool execution failed due to an internal server error."))?;
-        let mut result = encoded(&project)?;
         for (key, value) in picked(&created, &["key", "url", "displayKey"]) {
             result[key] = value;
         }

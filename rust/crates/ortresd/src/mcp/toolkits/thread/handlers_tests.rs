@@ -39,7 +39,7 @@ impl Scheduler for Tasks {
         async { Some(vec![json!({ "id": "task-1" })]) }.boxed()
     }
 
-    fn run_now(&self, id: String) -> BoxFuture<'_, Result<RanTask, String>> {
+    fn run_now(&self, id: String) -> BoxFuture<'_, Result<RanTask, Option<String>>> {
         self.ran.lock().unwrap().push(id);
         async {
             Ok(RanTask {

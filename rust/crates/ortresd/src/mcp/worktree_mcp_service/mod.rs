@@ -23,6 +23,7 @@ use crate::project::project_service::{Project, ServerSettingsService};
 use crate::project::project_setup_script_runner::{
     ProjectSetupScriptProject, ProjectSetupScriptRunnerInput, ProjectSetupScriptRunnerResult,
 };
+use crate::server_git_workflow::is_hand_back;
 use crate::workspace::restore_missing_worktree::ProjectCommands;
 use crate::workspace::task_folders::layout_command::project_commands_for_agent;
 use crate::workspace::task_folders::{BranchStart, CreateTaskFolder, ProjectCommandsNow};
@@ -54,6 +55,16 @@ pub enum WorktreeMcpError {
 impl From<WorktreeMcpFailure> for WorktreeMcpError {
     fn from(failure: WorktreeMcpFailure) -> Self {
         Self::Failure(failure)
+    }
+}
+
+/// A Git call of a handoff that failed before the handoff wrote anything; a fetch, which Node
+/// does again, does not count.
+fn git_failed(prefix: &str, message: String) -> WorktreeMcpError {
+    if is_hand_back(&message) {
+        WorktreeMcpError::ToNode
+    } else {
+        operation_failed(prefix, message).into()
     }
 }
 
@@ -466,7 +477,7 @@ impl WorktreeMcpService {
             .is_none_or(|plan| plan.project_is_repository);
         let local_status = self.deps.git.local_status(project_cwd).await;
         let local_status =
-            local_status.map_err(|error| operation_failed("Unable to read git status", error))?;
+            local_status.map_err(|error| git_failed("Unable to read git status", error))?;
         if project_is_repository && local_status["isRepo"] != true {
             return Err(failure(
                 "invalid_request",
@@ -534,7 +545,7 @@ impl WorktreeMcpService {
                 .fetch_worktree_base_commit(project_cwd, &base_ref)
                 .await
                 .map_err(|error| {
-                    operation_failed(
+                    git_failed(
                         &format!("Unable to fetch the remote base of '{base_ref}'"),
                         error,
                     )
@@ -592,7 +603,7 @@ impl WorktreeMcpService {
         prepared: &Prepared,
         input: &WorktreeMcpHandoffInput,
         project_commands: ProjectCommandsNow,
-    ) -> Result<Created, WorktreeMcpFailure> {
+    ) -> Result<Created, WorktreeMcpError> {
         const FAILED: &str = "Unable to create the worktree";
         let Some(plan) = prepared.task_plan.clone() else {
             let created = self
@@ -605,7 +616,7 @@ impl WorktreeMcpService {
                     &prepared.base_ref_name,
                 )
                 .await
-                .map_err(|error| operation_failed(FAILED, error))?;
+                .map_err(|error| git_failed(FAILED, error))?;
             return Ok(Created {
                 path: created.path,
                 ref_name: created.ref_name,

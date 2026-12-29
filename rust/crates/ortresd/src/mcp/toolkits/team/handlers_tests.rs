@@ -24,6 +24,7 @@ struct Harness {
     caller: Mutex<String>,
     live: HashSet<&'static str>,
     promised: PromisedTeamCards,
+    no_issues: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -89,7 +90,7 @@ impl TeamHost for Harness {
     }
 
     fn reads_issues(&self) -> bool {
-        true
+        !self.no_issues
     }
 
     fn issue_title<'a>(
@@ -192,6 +193,7 @@ fn harness_live(initial: &Value, live: &[&'static str]) -> Harness {
         caller: Mutex::default(),
         live: live.iter().copied().collect(),
         promised: PromisedTeamCards::default(),
+        no_issues: false,
     }
 }
 
@@ -233,6 +235,13 @@ impl Harness {
 
     async fn call(&self, tool: &str, params: Value) -> Value {
         self.call_as(tool, params, THREAD_ID).await
+    }
+
+    async fn goes_to_node(&self, tool: &str, params: Value) {
+        THREAD_ID.clone_into(&mut lock(&self.caller));
+        let arguments = params.as_object().expect("params").clone();
+        let outcome = run(self, &scope(THREAD_ID), tool, arguments).await;
+        assert!(matches!(outcome, ToolOutcome::ToNode), "{tool} {params}");
     }
 
     fn read(&self) -> Value {
@@ -416,7 +425,10 @@ async fn the_manager_removes_any_card_nobody_is_working_on() {
     };
     has(&remove(json!(["card #1", "card #2"])).await, "2 card(s)");
     has(&remove(json!(["card #1", "card #3"])).await, "team_cancel");
-    has(&remove(json!(["card #9"])).await, "Not on the team's board");
+    // Node may have promised it.
+    harness
+        .goes_to_node("team_queue_remove", json!({ "keys": ["card #9"] }))
+        .await;
 }
 
 #[tokio::test]
@@ -623,10 +635,7 @@ async fn a_new_cards_number_is_known_at_once_and_works_in_the_same_turn() {
             .await
     };
     let send = json!({ "message": "go", "tasks": [{ "card": 72, "to": "Other" }] });
-    has(
-        &harness.call("team_send", send.clone()).await,
-        "card #72 is not on",
-    );
+    harness.goes_to_node("team_send", send.clone()).await;
     // The first number of the answer is what the team chat reads.
     assert!(message(&add("one").await).starts_with("Card #72."));
     assert!(message(&add("two").await).starts_with("Card #73."));
@@ -921,6 +930,34 @@ async fn arguments_node_would_refuse_go_to_node() {
         let outcome = run(&harness, &scope(THREAD_ID), tool, arguments).await;
         assert!(matches!(outcome, ToolOutcome::ToNode), "{tool} {params}");
     }
+}
+
+#[tokio::test]
+async fn card_numbers_are_promised_by_one_process_only() {
+    let mut harness = harness(&doc());
+    for (tool, params) in [
+        ("team_queue_move", json!({ "cards": [9] })),
+        ("team_queue_remove", json!({ "keys": ["unheard of"] })),
+        (
+            "team_send",
+            json!({ "message": "go", "tasks": [{ "card": 9, "to": "Worker" }] }),
+        ),
+    ] {
+        harness.goes_to_node(tool, params).await;
+    }
+    harness.no_issues = true;
+    for (tool, params) in [
+        (
+            "team_queue_add",
+            json!({ "tasks": [{ "key": "one", "task": "Do one" }] }),
+        ),
+        ("team_queue_move", json!({ "cards": [1] })),
+        ("team_queue_remove", json!({ "keys": ["one"] })),
+        ("team_send", json!({ "message": "hello" })),
+    ] {
+        harness.goes_to_node(tool, params).await;
+    }
+    assert!(lock(&harness.promised).is_empty());
 }
 
 #[test]

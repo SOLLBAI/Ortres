@@ -14,7 +14,7 @@ use ortres_orchestration::thread_management_service::{
     ThreadManagementFailure, ThreadManagementSendInput, ThreadManagementSendMode,
     ThreadManagementSendResult, ThreadManagementService,
 };
-use ortres_orchestration::thread_message_intake::{ThreadMessageIntake, ThreadMessageIntakeError};
+use ortres_orchestration::thread_message_intake::ThreadMessageIntakeError;
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde::Deserialize as _;
 use serde_json::{Map, Value, json};
@@ -39,15 +39,9 @@ pub trait AttachmentSends: Send + Sync {
         &'a self,
         input: &'a ThreadManagementSendInput,
     ) -> BoxFuture<'a, Result<ThreadManagementSendResult, ThreadMessageIntakeError>>;
-}
 
-impl AttachmentSends for ThreadMessageIntake {
-    fn send_to_thread<'a>(
-        &'a self,
-        input: &'a ThreadManagementSendInput,
-    ) -> BoxFuture<'a, Result<ThreadManagementSendResult, ThreadMessageIntakeError>> {
-        ThreadMessageIntake::send_to_thread(self, input).boxed()
-    }
+    /// Whether every document of the send has its text, which only Node extracts.
+    fn has_texts(&self, send: &Value) -> bool;
 }
 
 impl AttachmentSends for RunningThreads {
@@ -56,6 +50,10 @@ impl AttachmentSends for RunningThreads {
         input: &'a ThreadManagementSendInput,
     ) -> BoxFuture<'a, Result<ThreadManagementSendResult, ThreadMessageIntakeError>> {
         self.files.intake.send_to_thread(input).boxed()
+    }
+
+    fn has_texts(&self, send: &Value) -> bool {
+        self.files.has_texts(send)
     }
 }
 
@@ -406,7 +404,8 @@ async fn send(
     let thread = &records.thread;
     let target = thread["id"].as_str().ok_or_else(unavailable)?;
     let teams = Some(services.teams.as_ref());
-    if let Some(refusal) = teammate_send_refusal(scope, threads, teams, target).await {
+    let refusal = teammate_send_refusal(scope, threads, teams, target).await;
+    if let Some(refusal) = refusal.map_err(|_| Stop::ToNode)? {
         return Err(refused("invalid_request", refusal));
     }
     if !thread["archivedAt"].is_null() {
@@ -416,6 +415,12 @@ async fn send(
         ));
     }
     let attachments = resolve_references(attachments, &records.messages)?;
+    if !services
+        .intake
+        .has_texts(&json!({ "attachments": attachments }))
+    {
+        return Err(Stop::ToNode);
+    }
     let command_id = new_command_id();
     let input = ThreadManagementSendInput {
         project_id: thread["projectId"]
