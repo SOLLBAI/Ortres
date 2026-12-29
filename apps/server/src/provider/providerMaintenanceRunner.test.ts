@@ -1026,19 +1026,39 @@ describe("providerMaintenanceRunner", () => {
     return Effect.gen(function* () {
       const { updater, handlers, updateStatesRef } = yield* startForOrtresd;
       yield* TestClock.adjust("70 seconds");
-      yield* TestClock.adjust("1 second");
 
-      assert.isFalse(yield* handlers.providerUpdateRenew({ leaseId: "a" }));
-      assert.deepStrictEqual(yield* handlers.providerUpdateFinish({ leaseId: "a" }), {
-        stopped: true,
-      });
+      // Answers only when the update ended, and the same again for a repeated FINISH.
+      const ended = yield* handlers.providerUpdateFinish({ leaseId: "a" });
+      assert.ok("providers" in ended);
+      assert.deepStrictEqual(yield* handlers.providerUpdateFinish({ leaseId: "a" }), ended);
       assert.strictEqual(
         (yield* Ref.get(updateStatesRef)).at(-1)?.message,
         "Update stopped before it finished.",
       );
+      yield* TestClock.adjust("1 minute");
+      assert.isFalse(yield* handlers.providerUpdateRenew({ leaseId: "a" }));
+      assert.deepStrictEqual(yield* handlers.providerUpdateFinish({ leaseId: "a" }), {
+        stopped: true,
+      });
       yield* updater.updateProvider(NATIVE_CLI_DRIVER);
       assert.deepStrictEqual(spawns, ["native-agent"]);
     }).pipe(Effect.scoped, Effect.provide(layerForOrtresd(spawns)));
+  });
+
+  it.effect("sends ortresd one spelling of each variable on Windows, and its own folder", () => {
+    const spawns: Array<string> = [];
+    return Effect.gen(function* () {
+      const { started } = yield* startForOrtresd;
+      assert.ok("run" in started);
+      assert.include(started.run, { cwd: "/srv/ortres" });
+      assert.deepStrictEqual((started.run as { env: object }).env, { PATH: "upper", Home: "h" });
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HostProcess.Environment, { Path: "mixed", PATH: "upper", Home: "h" }),
+      Effect.provideService(HostProcess.WorkingDirectory, "/srv/ortres"),
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provide(layerForOrtresd(spawns)),
+    );
   });
 
   it.effect("prevents concurrent updates for the same provider", () => {

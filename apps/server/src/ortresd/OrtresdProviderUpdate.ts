@@ -24,6 +24,8 @@ type Host = ProviderMaintenanceRunner.ProviderMaintenanceRunner["Service"];
  */
 const SILENT_TICKS = 6;
 const TICK = "10 seconds";
+/** ortresd sends FINISH again when it lost the answer, so an ended update is kept this long. */
+const KEPT = "1 minute";
 const STOPPED = "Update stopped before it finished.";
 
 /**
@@ -141,6 +143,20 @@ export const makeHandlers = Effect.gen(function* () {
             if (yield* Deferred.isDone(result)) return yield* Deferred.await(result);
             const environment = yield* HostProcess.Environment;
             const env = action.env ? { env: action.env, extendEnv: true } : {};
+            const windows = (yield* HostProcess.Platform) === "win32";
+            const seen = new Set<string>();
+            // Windows reads names without regard to case, and a child gets the first spelling in
+            // sort order. ortresd reads them into a map, where either could win.
+            const merged = Object.entries({ ...environment, ...action.env })
+              .toSorted(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+              .filter((entry): entry is [string, string] => {
+                if (entry[1] === undefined) return false;
+                if (!windows) return true;
+                const name = entry[0].toUpperCase();
+                if (seen.has(name)) return false;
+                seen.add(name);
+                return true;
+              });
             const resolved = yield* resolveSpawnCommand(action.executable, action.args, env);
             live.onProgress = onProgress;
             // Holds the provider's environment: never logged.
@@ -150,11 +166,8 @@ export const makeHandlers = Effect.gen(function* () {
               command: resolved.command,
               args: resolved.args,
               shell: resolved.shell,
-              env: Object.fromEntries(
-                Object.entries({ ...environment, ...action.env }).filter(
-                  (entry): entry is [string, string] => entry[1] !== undefined,
-                ),
-              ),
+              cwd: yield* HostProcess.WorkingDirectory,
+              env: Object.fromEntries(merged),
             });
             return yield* Deferred.await(result);
           }),
@@ -174,6 +187,7 @@ export const makeHandlers = Effect.gen(function* () {
       yield* expire.pipe(
         Effect.andThen(Fiber.await(fiber)),
         Effect.raceFirst(Fiber.await(fiber)),
+        Effect.andThen(Effect.sleep(KEPT)),
         Effect.andThen(Effect.sync(() => updates.delete(leaseId))),
         Effect.forkIn(scope),
       );

@@ -27,6 +27,26 @@ fn node(
     (node, told)
 }
 
+/// Takes a new subscription, which loses what waits on the one before, and reports the next
+/// FINISH after answering it with `answer`.
+async fn reconnected(node: &Arc<NodeCalls>, answer: Value) -> Value {
+    let mut requests = node.subscribe();
+    loop {
+        let batch = requests.next().await.unwrap().unwrap();
+        if let Some(request) = batch.into_iter().find(|request| request["tag"] == FINISH) {
+            node.answer(request["id"].as_u64().unwrap(), Exit::Success(answer));
+            return request["payload"].clone();
+        }
+    }
+}
+
+/// `updates` that sends a lost FINISH again at once.
+fn quick(calls: Arc<NodeCalls>) -> Arc<Updates> {
+    let mut host = Arc::into_inner(updates(calls)).unwrap();
+    host.finish_again_every = Duration::from_millis(10);
+    Arc::new(host)
+}
+
 fn input() -> Value {
     json!({ "provider": "codex" })
 }
@@ -56,6 +76,18 @@ async fn hands_the_update_back_when_node_does_not_take_it_up() {
         updates(calls).update(input()).await,
         Err(hand_back_because(HandBack::Unsupported))
     );
+}
+
+#[tokio::test]
+async fn ends_nodes_update_when_the_connection_is_lost_while_it_starts() {
+    let (calls, mut told) = node(|_, _| None);
+    let host = quick(Arc::clone(&calls));
+    let update = tokio::spawn(outlive(host, input()));
+    assert_eq!(told.recv().await.unwrap()["tag"], START);
+    let finish = reconnected(&calls, json!({ "stopped": true }));
+    let finish = tokio::time::timeout(Duration::from_secs(10), finish);
+    assert_eq!(finish.await.unwrap()["error"], STOPPED);
+    assert_eq!(update.await.unwrap(), Err(update_error("codex", STOPPED)));
 }
 
 #[cfg(unix)]
@@ -103,15 +135,18 @@ mod program {
     #[tokio::test]
     async fn runs_the_program_with_only_the_environment_node_sent() {
         let folder = tempfile::tempdir().unwrap();
-        let script = r#"printf '%s|%s' "$FAKE_HOME" "${HOME-unset}"; echo error >&2; exit 3"#;
-        let (calls, mut told) = node_running(run(folder.path(), script));
+        let script =
+            r#"printf '%s|%s|%s' "$FAKE_HOME" "${HOME-unset}" "$PWD"; echo error >&2; exit 3"#;
+        let mut plan = run(folder.path(), script);
+        plan["run"]["cwd"] = json!("/usr");
+        let (calls, mut told) = node_running(plan);
         let answer = updates(calls).update(input()).await;
         assert_eq!(answer, Ok(json!({ "providers": [] })));
         let result = finished(&mut told).await["result"].take();
         assert_eq!(
             result,
             json!({
-                "stdout": format!("{}|unset", folder.path().display()),
+                "stdout": format!("{}|unset|/usr", folder.path().display()),
                 "stderr": "error\n",
                 "exitCode": 3,
                 "stdoutTruncated": false,
@@ -155,6 +190,79 @@ mod program {
         std::fs::write(folder.path().join("go"), "").unwrap();
         let result = finished(&mut told).await["result"].take();
         assert_eq!(result["exitCode"], 0);
+    }
+
+    /// The program still runs when it says `started`.
+    async fn started(told: &mut mpsc::UnboundedReceiver<Value>) {
+        while told.recv().await.unwrap()["payload"]["line"] != "started" {}
+    }
+
+    fn running(pid: &str) -> bool {
+        let status = std::process::Command::new("/bin/sh")
+            .args(["-c", "kill -0 \"$1\" 2>/dev/null", "sh", pid])
+            .status();
+        status.unwrap().success()
+    }
+
+    #[tokio::test]
+    async fn ends_the_program_and_what_it_started_when_ortresd_stops() {
+        let folder = tempfile::tempdir().unwrap();
+        let script = r#"/bin/sleep 60 & echo $! > "$FAKE_HOME/pid"; echo started; wait"#;
+        let (calls, mut told) = node_running(run(folder.path(), script));
+        let host = updates(calls);
+        let update = tokio::spawn(outlive(Arc::clone(&host), input()));
+        started(&mut told).await;
+        let pid = std::fs::read_to_string(folder.path().join("pid")).unwrap();
+        assert!(running(pid.trim()));
+        tokio::time::timeout(Duration::from_secs(10), host.close())
+            .await
+            .unwrap();
+        let ran_on = running(pid.trim());
+        if ran_on {
+            // Only the sleep this test started.
+            let _ = std::process::Command::new("/bin/kill")
+                .arg(pid.trim())
+                .status();
+        }
+        assert!(!ran_on, "the installer's child outlived ortresd");
+        assert_eq!(finished(&mut told).await["error"], STOPPED);
+        update.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn hands_nothing_back_while_a_program_runs() {
+        let folder = tempfile::tempdir().unwrap();
+        let script = r#"echo started; while [ ! -e "$FAKE_HOME/go" ]; do /bin/sleep 0.02; done"#;
+        let start = run(folder.path(), script);
+        let (calls, mut told) = node(move |tag, payload| {
+            Some(match tag {
+                START if payload["input"]["provider"] == "codex" => Exit::Success(start.clone()),
+                START => Exit::Failure(Vec::new()),
+                FINISH => Exit::Success(json!({ "providers": [] })),
+                _ => Exit::Success(json!(true)),
+            })
+        });
+        let host = updates(calls);
+        let first = tokio::spawn(outlive(Arc::clone(&host), input()));
+        started(&mut told).await;
+        let second = host.update(json!({ "provider": "claude" })).await;
+        std::fs::write(folder.path().join("go"), "").unwrap();
+        assert_eq!(second, Err(update_error("claude", ALREADY_RUNNING)));
+        first.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn sends_how_the_program_ended_again_after_the_connection_was_lost() {
+        let folder = tempfile::tempdir().unwrap();
+        let start = run(folder.path(), "exit 0");
+        let (calls, mut told) =
+            node(move |tag, _| (tag == START).then(|| Exit::Success(start.clone())));
+        let update = tokio::spawn(outlive(quick(Arc::clone(&calls)), input()));
+        let first = finished(&mut told).await;
+        let again = reconnected(&calls, json!({ "providers": [1] }));
+        let again = tokio::time::timeout(Duration::from_secs(10), again);
+        assert_eq!(again.await.unwrap(), first);
+        assert_eq!(update.await.unwrap(), Ok(json!({ "providers": [1] })));
     }
 
     #[tokio::test]
