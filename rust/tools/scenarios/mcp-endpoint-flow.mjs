@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import { createProject, launchThread, makeIds, waitForRun } from "./flows.mjs";
 import { createPathMask, makeGitRepository, sanitizedEnv, sleep } from "./harness.mjs";
 
-const AGENT = { instanceId: "scenarioHolder", model: "default" };
+export const AGENT = { instanceId: "scenarioHolder", model: "default" };
 const VERSION = "2025-06-18";
 const THEME = {
   version: 1,
@@ -31,16 +31,16 @@ const initialize = (protocolVersion = VERSION) => ({
   method: "initialize",
   params: { protocolVersion, capabilities: {}, clientInfo },
 });
-const request = (id, method, params) => ({
+export const request = (id, method, params) => ({
   jsonrpc: "2.0",
   id,
   method,
   ...(params === undefined ? {} : { params }),
 });
-const call = (id, name, args) =>
+export const call = (id, name, args) =>
   request(id, "tools/call", { name, ...(args === undefined ? {} : { arguments: args }) });
 
-function door({ url, mask }, authorization) {
+export function door({ url, mask }, authorization) {
   const masked = (text) =>
     mask(text)
       .replaceAll(new URL(url).host, "<HOST>")
@@ -90,6 +90,38 @@ function door({ url, mask }, authorization) {
   };
 }
 
+/** The agent of `AGENT`, which writes to `files.door` how it reaches `/mcp`. */
+export const holderProvider = (repoRoot, files) => ({
+  driver: "acpRegistry",
+  displayName: "Scenario holder",
+  enabled: true,
+  config: {
+    source: "local",
+    commandPath: process.execPath,
+    commandArgs: [
+      NodePath.join(repoRoot, "rust/tools/scenarios/fake-mcp-holder.mjs"),
+      files.door,
+      files.release,
+    ],
+  },
+});
+
+/** The token of a new outside client of `server`, as an `authorization` header. */
+export function mintClient(repoRoot, server, ...args) {
+  const { status, stdout, stderr } = NodeChildProcess.spawnSync(
+    process.execPath,
+    [NodePath.join(repoRoot, "apps/server/scripts/mint-mcp-client.ts"), server.home, ...args],
+    {
+      cwd: NodePath.join(repoRoot, "apps/server"),
+      env: sanitizedEnv(),
+      encoding: "utf8",
+      timeout: 60_000,
+    },
+  );
+  if (status !== 0) throw new Error(`No MCP client was made: ${stdout}${stderr}`);
+  return `Bearer ${stdout.trim()}`;
+}
+
 const namesIn = ({ body }) => JSON.parse(body).result.tools.map(({ name }) => name);
 
 /** The server's `/mcp` itself, spoken to as a running agent and as outside clients. */
@@ -117,39 +149,13 @@ export const mcpEndpointFlow = {
             defaultModelSelection: AGENT,
             defaultTheme: "scenario-look",
             providerInstances: {
-              [AGENT.instanceId]: {
-                driver: "acpRegistry",
-                displayName: "Scenario holder",
-                enabled: true,
-                config: {
-                  source: "local",
-                  commandPath: process.execPath,
-                  commandArgs: [
-                    NodePath.join(repoRoot, "rust/tools/scenarios/fake-mcp-holder.mjs"),
-                    files.door,
-                    files.release,
-                  ],
-                },
-              },
+              [AGENT.instanceId]: holderProvider(repoRoot, files),
             },
           },
         };
       },
     });
-    const mint = (...args) => {
-      const { status, stdout, stderr } = NodeChildProcess.spawnSync(
-        process.execPath,
-        [NodePath.join(repoRoot, "apps/server/scripts/mint-mcp-client.ts"), server.home, ...args],
-        {
-          cwd: NodePath.join(repoRoot, "apps/server"),
-          env: sanitizedEnv(),
-          encoding: "utf8",
-          timeout: 60_000,
-        },
-      );
-      if (status !== 0) throw new Error(`No MCP client was made: ${stdout}${stderr}`);
-      return `Bearer ${stdout.trim()}`;
-    };
+    const mint = (...args) => mintClient(repoRoot, server, ...args);
 
     try {
       const workspace = makeGitRepository(NodePath.join(server.tmp, "workspace-endpoint"));
