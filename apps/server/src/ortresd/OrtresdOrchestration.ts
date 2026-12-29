@@ -106,6 +106,28 @@ const unfit = Effect.gen(function* () {
 );
 
 /**
+ * ortresd is the one writer of these tables. A write that this server still tried would leave them
+ * in a state that ortresd does not know, so its connection refuses each one.
+ */
+const refuseWrites = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const tables = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_schema
+    WHERE type = 'table'
+      AND (name GLOB 'orchestration_*' OR name = 'projection_projects')
+      AND name NOT GLOB 'orchestration_v2_message_search*'
+  `;
+  for (const { name } of tables) {
+    for (const write of ["INSERT", "UPDATE", "DELETE"]) {
+      yield* sql.unsafe(`
+        CREATE TEMP TRIGGER "ortresd_owns_${name}_${write}" BEFORE ${write} ON main."${name}"
+        BEGIN SELECT RAISE(ABORT, 'ortresd owns ${name}'); END
+      `);
+    }
+  }
+});
+
+/**
  * The threads stay here only when ortresd says so or was never asked. A lost answer ends this
  * server, since ortresd may own them by then. The copy ortresd makes first can take minutes, so
  * there is no time limit.
@@ -130,6 +152,7 @@ const askOrtresd = Effect.gen(function* () {
     Effect.orDie,
   );
   if (answer.owner === "node") return yield* keepThreadsHere(answer.reason);
+  yield* refuseWrites.pipe(Effect.orDie);
   yield* Effect.logInfo("ortresd runs the threads", { backup: answer.backup });
   return "ortresd" as const;
 });

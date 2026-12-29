@@ -54,7 +54,13 @@ fn words(value: &Value, depth: usize) -> Option<String> {
         (Some(_), Some(_), None) => {
             let structured = record.get("structuredContent")?;
             let said = words(content, depth + 1).filter(|text| !js_trim(text).is_empty());
-            said.or_else(|| json_text(structured))
+            let blocks = content.as_array().into_iter().flatten();
+            let images = blocks.filter(|block| block["type"] == "image").count();
+            // Beside an image the words are only its marker, so the data is what was said.
+            match json_text(structured).filter(|_| images > 0 || said.is_none()) {
+                Some(data) => Some(data + &"\n[image]".repeat(images)),
+                None => said,
+            }
         }
         _ => None,
     }
@@ -128,11 +134,17 @@ pub fn dynamic_output(output: &Value) -> Option<String> {
     // `mcpToolResultOutput`
     let structured = result.get("structuredContent");
     let structured = structured.filter(|value| json_text(value).is_some());
-    tool_value(
-        structured
-            .or_else(|| result.get("content"))
-            .unwrap_or(result),
-    )
+    let content = result.get("content");
+    let has_image = || {
+        let mut blocks = content.and_then(Value::as_array).into_iter().flatten();
+        blocks.any(|block| block["type"] == "image")
+    };
+    match (structured, content) {
+        (Some(structured), Some(content)) if has_image() => {
+            tool_value(&serde_json::json!({"content": content, "structuredContent": structured}))
+        }
+        _ => tool_value(structured.or(content).unwrap_or(result)),
+    }
 }
 
 /// What a terminal would show of `output`, without colors, and whether its start is cut.
@@ -181,6 +193,12 @@ mod tests {
         ] {
             assert_eq!(tool_value(&value).as_deref(), wanted, "{value}");
         }
+        let pictured = json!({"content": [{"type": "image", "data": "AA==", "mimeType": "image/png"}],
+            "structuredContent": {"a": 1}});
+        let wanted = Some("{\n  \"a\": 1\n}\n[image]");
+        assert_eq!(tool_value(&pictured).as_deref(), wanted);
+        let app = json!({"t3McpApp": {}, "result": pictured});
+        assert_eq!(dynamic_output(&app).as_deref(), wanted);
         let app = json!({"t3McpApp": {}, "result": {"content": "words", "structuredContent": {}}});
         assert_eq!(dynamic_output(&app).as_deref(), Some("words"));
     }

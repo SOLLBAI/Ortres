@@ -336,6 +336,8 @@ export function createRpcClient(wsUrl) {
   });
 
   function send(message) {
+    // A closed socket drops what is sent, and the answer would be awaited for ever.
+    if (ws.readyState !== WebSocket.OPEN) throw new Error("The server is gone");
     ws.send(JSON.stringify(message));
   }
 
@@ -529,6 +531,7 @@ export async function startBackend(options) {
       token,
       client,
       logs: () => logs,
+      processes: () => descendants([child.pid, ortresd?.pid]),
       async stop({ keep = options.keep } = {}) {
         client.close();
         killTree(child);
@@ -561,6 +564,42 @@ export async function startBackend(options) {
   }
 }
 
+/** The processes that still run under `roots`, for the report of a flow that failed. */
+function descendants(roots) {
+  const [command, args] =
+    process.platform === "win32"
+      ? [
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-Command",
+            "Get-CimInstance Win32_Process | ForEach-Object { " +
+              "'{0} {1} {2}: {3}' -f $_.ProcessId, $_.ParentProcessId, $_.Name, $_.CommandLine }",
+          ],
+        ]
+      : ["ps", ["-A", "-o", "pid=,ppid=,args="]];
+  const { stdout } = NodeChildProcess.spawnSync(command, args, {
+    encoding: "utf8",
+    timeout: 30_000,
+    windowsHide: true,
+  });
+  const all = `${stdout ?? ""}`.split(/\r?\n/).flatMap((line) => {
+    const [, pid, parent, name] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? [];
+    return pid === undefined ? [] : [{ pid: Number(pid), parent: Number(parent), name }];
+  });
+  const found = new Set(roots.filter((pid) => pid !== undefined));
+  for (let size = 0; size !== found.size;) {
+    size = found.size;
+    for (const { pid, parent } of all) if (found.has(parent)) found.add(pid);
+  }
+  return all
+    .filter(({ pid }) => found.has(pid))
+    .map(({ pid, parent, name }) => `${pid} under ${parent}: ${name.slice(0, 300)}`);
+}
+
+/** The worktrees of several folders share one that is named after the server's home and its path. */
+const TASK_FOLDER = /(worktrees[\\/]+)ortres-scenarios-[^\\/]+([\\/]+[^\\/]+)-[0-9a-f]{16}/g;
+
 /** Puts names in the place of paths that differ from run to run. */
 export function createPathMask(replacements) {
   const replacementsSorted = [...replacements]
@@ -576,7 +615,7 @@ export function createPathMask(replacements) {
     for (const [from, to] of replacementsSorted) {
       if (from.length > 0) text = text.split(from).join(to);
     }
-    return text;
+    return text.replace(TASK_FOLDER, "$1<TASK>$2");
   };
 }
 

@@ -217,7 +217,7 @@ async fn fails_the_turn_before_opening_claude_for_bad_launch_arguments() {
 async fn opens_each_turns_process_inside_the_installation_gate() {
     let gate = Arc::new(crate::provider_installation_gate::layer());
     let harness = Harness::with(Options {
-        installation_gate: Some(Arc::clone(&gate)),
+        installation_gate: Some(gate.clone()),
         ..Options::default()
     })
     .await;

@@ -1,5 +1,6 @@
 import { ProviderDriverKind, ProviderInstanceId, ProviderSetupError } from "@ortres/contracts";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -7,6 +8,7 @@ import * as Schema from "effect/Schema";
 import * as AntigravityInstallation from "../provider/AntigravityInstallation.ts";
 import * as CodexInstallation from "../provider/CodexInstallation.ts";
 import * as ProviderInstallation from "../provider/providerInstallation.ts";
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as OrtresdWriteLeases from "./OrtresdWriteLeases.ts";
 
 type Driver = "codex" | "antigravity";
@@ -18,6 +20,7 @@ interface InstallationHost {
     driver: Driver,
     use: (leased: ReadonlyArray<string>) => Effect.Effect<void>,
   ) => Effect.Effect<void>;
+  readonly execute: ProviderInstallationGate.ProviderInstallationGate["Service"]["execute"];
 }
 
 /**
@@ -56,7 +59,9 @@ export const layerRegister = Layer.effectDiscard(
     const providerInstallation = yield* ProviderInstallation.ProviderInstallation;
     const codex = yield* CodexInstallation.CodexInstallation;
     const antigravity = yield* AntigravityInstallation.AntigravityInstallation;
+    const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
     yield* registry.register({
+      execute: gate.execute,
       plan: providerInstallation.plan,
       changed: providerInstallation.changed,
       whileHeld: (driver, use) => (driver === "codex" ? codex : antigravity).whileHeld(use),
@@ -75,15 +80,22 @@ const encodeSetupError = Schema.encodeEffect(ProviderSetupError);
 const decodeHold = Schema.decodeUnknownEffect(
   Schema.Struct({ leaseId: Schema.String, driver: DriverName }),
 );
+const decodeExecution = Schema.decodeUnknownEffect(
+  Schema.Struct({ leaseId: Schema.String, providerInstanceId: ProviderInstanceId }),
+);
 const decodeLeaseId = Schema.decodeUnknownEffect(OrtresdWriteLeases.LeaseIdInput);
 const decodeChanged = Schema.decodeUnknownEffect(
   Schema.Struct({ driver: DriverName, installed: Schema.Boolean }),
 );
 
+/** A session of ortresd waits this long for a running update; ortresd waits a little longer. */
+const EXECUTION_WAIT = Duration.minutes(15);
+
 /**
  * For ortresd's installs of the managed Codex and Antigravity runtimes. A hold keeps this server
  * from leasing the driver's runtime while ortresd replaces or deletes it, and says what is
- * already leased.
+ * already leased. An execution hold keeps this server from updating an instance's CLI while
+ * ortresd starts it, and is not given while such an update runs.
  */
 export const makeHandlers = Effect.gen(function* () {
   const registry = yield* OrtresdInstallation;
@@ -104,6 +116,20 @@ export const makeHandlers = Effect.gen(function* () {
             effect,
           ),
         ),
+      ),
+    invalidateRefs: () => Effect.void,
+    claimStatusFetch: () => Effect.void,
+  });
+  // `cwd` carries the instance.
+  const executions = yield* OrtresdWriteLeases.make({
+    acquireTimeout: EXECUTION_WAIT,
+    resolveRepository: () => Effect.void,
+    withFileLock: (_files, effect) => effect,
+    withSharedConfigLock: (_instanceId, effect) => effect,
+    withWorkspaceLease: (_instanceId, effect) => effect,
+    withCheckoutLease: (instanceId, effect) =>
+      Effect.flatMap(registry.host, (host) =>
+        host.execute(ProviderInstanceId.make(instanceId), effect),
       ),
     invalidateRefs: () => Effect.void,
     claimStatusFetch: () => Effect.void,
@@ -142,6 +168,23 @@ export const makeHandlers = Effect.gen(function* () {
       decodeLeaseId(payload).pipe(
         Effect.orDie,
         Effect.flatMap(({ leaseId }) => holds.release(leaseId)),
+      ),
+    providerExecutionHold: (payload: unknown) =>
+      decodeExecution(payload).pipe(
+        Effect.orDie,
+        Effect.flatMap(({ leaseId, providerInstanceId }) =>
+          executions.acquire({ leaseId, cwd: providerInstanceId, lock: "checkout" }),
+        ),
+      ),
+    providerExecutionHoldRenew: (payload: unknown) =>
+      decodeLeaseId(payload).pipe(
+        Effect.orDie,
+        Effect.flatMap(({ leaseId }) => executions.renew(leaseId)),
+      ),
+    providerExecutionHoldRelease: (payload: unknown) =>
+      decodeLeaseId(payload).pipe(
+        Effect.orDie,
+        Effect.flatMap(({ leaseId }) => executions.release(leaseId)),
       ),
     providerInstallChanged: (payload: unknown) =>
       decodeChanged(payload).pipe(

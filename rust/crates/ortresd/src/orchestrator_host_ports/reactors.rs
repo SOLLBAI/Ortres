@@ -1,9 +1,7 @@
-#![allow(dead_code)]
-
 //! Starts the services that act on threads without a request.
 //!
-//! Node starts the same ones (`runtimeLayer.ts`, `serverRuntimeStartup.ts`). Two of them would
-//! compact, wake, settle and resume the same threads, so call [`start`] only once Node's are off.
+//! Node starts the same ones for the threads it runs (`threadReactors.ts`). Two of any one would
+//! compact, wake, settle or resume the same thread, so only what runs the threads starts these.
 
 use std::sync::Arc;
 
@@ -27,6 +25,7 @@ use ortres_orchestration::thread_settlement_service::{
 use ortres_orchestration::usage_limit_recovery_worker::UsageLimitRecoveryWorker;
 use ortres_orchestration::worktree_branch_sync::WorktreeBranchSync;
 use ortres_provider::provider_core::server_random_uuid::random_uuid_v4;
+use serde_json::Value;
 use tokio::task::JoinSet;
 
 use super::background::{
@@ -42,8 +41,8 @@ use crate::source_control::source_control_services::SourceControlServices;
 use crate::source_control::thread_pull_requests::Hosts;
 use crate::vcs_branch::VcsState;
 
-pub struct ReactorInputs<'a> {
-    pub runtime: &'a OrchestrationRuntime,
+#[derive(Clone)]
+pub struct ReactorInputs {
     pub vcs: Arc<VcsState>,
     pub source_control: Arc<SourceControlServices>,
     pub pull_requests: Arc<PullRequestLive>,
@@ -59,18 +58,29 @@ pub struct RunningReactors {
     _compaction: IdleCompactionService,
     _questions: DelegatedTaskQuestionReactor,
     _watches: PullRequestWatchReactor,
-    _syncs: PullRequestSyncReactor,
+    syncs: PullRequestSyncReactor,
     _settlement: ThreadSettlementServiceV2,
     _limit_recovery: Box<dyn Send>,
     _loops: JoinSet<()>,
 }
 
-/// Call it inside a tokio runtime, after `OrchestrationRuntime::start`.
-pub async fn start(inputs: ReactorInputs<'_>) -> Result<RunningReactors, BoxError> {
-    let stores = &inputs.runtime.stores;
+impl RunningReactors {
+    /// `PullRequestSyncReactor.requestSync` of a `ThreadPullRequestKey`.
+    pub fn sync_pull_request(&self, key: &Value) {
+        self.syncs.request_sync(key);
+    }
+}
+
+/// Call it inside a tokio runtime, after `OrchestrationRuntime::start`. It asks Node for the
+/// settings, so it fails while Node cannot answer.
+pub async fn start(
+    runtime: &OrchestrationRuntime,
+    inputs: ReactorInputs,
+) -> Result<RunningReactors, BoxError> {
+    let stores = &runtime.stores;
     let (sql, clock) = (Arc::new(stores.sql.clone()), &stores.clock);
-    let threads = inputs.runtime.threads.management();
-    let orchestrator: Arc<dyn BackgroundOrchestrator> = inputs.runtime.orchestrator.clone();
+    let threads = runtime.threads.management();
+    let orchestrator: Arc<dyn BackgroundOrchestrator> = runtime.orchestrator.clone();
     let node = Arc::clone(inputs.vcs.node());
     let settings = Arc::new(FollowedSettings(Arc::clone(&node)));
     let git = Arc::new(BranchStatuses(inputs.vcs));
@@ -136,11 +146,11 @@ pub async fn start(inputs: ReactorInputs<'_>) -> Result<RunningReactors, BoxErro
     let recovery = Arc::new(UsageLimitRecoveryWorker::new(
         sql.clone(),
         threads.clone(),
-        inputs.runtime.orchestrator.clone(),
+        runtime.orchestrator.clone(),
         settings.clone(),
         Arc::new(move || recovery_clock.now()),
     ));
-    let events = inputs.runtime.orchestrator.clone();
+    let events = runtime.orchestrator.clone();
     let listening = Arc::clone(&recovery);
     let changes = settings.subscribe_changes().map(|_| ()).boxed();
     loops.spawn(async move {
@@ -157,7 +167,7 @@ pub async fn start(inputs: ReactorInputs<'_>) -> Result<RunningReactors, BoxErro
     let branches = Arc::new(WorktreeBranchSync {
         inputs: Arc::new(SharedWorktrees {
             sql: stores.sql.clone(),
-            orchestrator: inputs.runtime.orchestrator.clone(),
+            orchestrator: runtime.orchestrator.clone(),
             git: inputs.git,
         }),
         threads,
@@ -168,7 +178,7 @@ pub async fn start(inputs: ReactorInputs<'_>) -> Result<RunningReactors, BoxErro
         _compaction: compaction,
         _questions: questions,
         _watches: watches,
-        _syncs: syncs,
+        syncs,
         _settlement: settlement,
         _limit_recovery: limit_recovery,
         _loops: loops,

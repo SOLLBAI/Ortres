@@ -416,6 +416,62 @@ mod tests {
         }
     }
 
+    fn after_stopped_run(stopped_run_captured: bool) -> CheckpointContext {
+        let mut ctx = base_context();
+        ctx.runs.truncate(3);
+        ctx.runs[1].status = "interrupted".to_owned();
+        ctx.runs[2].status = "completed".to_owned();
+        ctx.checkpoint_scopes.truncate(1);
+        ctx.checkpoints
+            .retain(|c| c.scope_id == "s-root" && c.ordinal_within_scope <= 3);
+        if !stopped_run_captured {
+            ctx.checkpoints[2].run_id = None;
+            ctx.checkpoints[2].app_run_ordinal = None;
+        }
+        ctx
+    }
+
+    #[test]
+    fn diffs_the_turn_after_a_stopped_run_from_its_parent_checkpoint() {
+        for stopped_run_captured in [false, true] {
+            let ctx = after_stopped_run(stopped_run_captured);
+            let refs = |from| match select_turn_range(&ctx, from, 3) {
+                Ok(TurnRange::Plan(plan)) => (plan.from_checkpoint_ref, plan.to_checkpoint_ref),
+                other => panic!("expected a plan, got {other:?}"),
+            };
+            let to = "refA3".to_owned();
+            assert_eq!(refs(2), (Some("refA2".to_owned()), to.clone()));
+            assert_eq!(refs(1), (Some("refA1".to_owned()), to.clone()));
+            assert_eq!(
+                refs(0),
+                (Some(checkpoint_ref_for_scope_ordinal("s-root", 0)), to)
+            );
+            assert_eq!(
+                select_turn_range(&ctx, 1, 2).unwrap_err(),
+                TurnRangeError::RefUnavailable {
+                    turn_count: 2,
+                    checkpoint: "to"
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn excludes_ready_checkpoints_from_rolled_back_runs() {
+        let mut ctx = base_context();
+        ctx.runs.truncate(2);
+        ctx.runs[1].status = "rolled_back".to_owned();
+        ctx.checkpoints
+            .retain(|c| c.scope_id == "s-root" && c.ordinal_within_scope <= 2);
+        assert_eq!(
+            select_turn_range(&ctx, 0, 2).unwrap_err(),
+            TurnRangeError::TurnRangeUnavailable {
+                requested_turn_count: 2,
+                available_turn_count: 1
+            }
+        );
+    }
+
     #[test]
     fn empty_range() {
         let ctx = base_context();

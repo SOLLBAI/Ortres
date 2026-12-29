@@ -46,7 +46,12 @@ async function forkWithHead(sessionId: string, rawOptions: string) {
   return headMessageId === undefined ? forked : { ...forked, headMessageId };
 }
 
-async function runOperation(method: string | undefined, sessionId: string, rawOptions: string) {
+/** Reads the SDK's own `process.env`, so a session under another config folder needs the worker. */
+export async function runClaudeHistoryOperation(
+  method: string | undefined,
+  sessionId: string,
+  rawOptions: string,
+) {
   switch (method) {
     case "getSessionMessages":
       return getSessionMessages(sessionId, decodeHistoryOptions(rawOptions));
@@ -72,6 +77,6 @@ export async function runClaudeHistoryWorker(
   rawOptions: string | undefined,
 ): Promise<void> {
   if (!sessionId) throw new Error("Claude history session id is required.");
-  const result = await runOperation(method, sessionId, rawOptions ?? "{}");
+  const result = await runClaudeHistoryOperation(method, sessionId, rawOptions ?? "{}");
   process.stdout.write(JSON.stringify(result));
 }

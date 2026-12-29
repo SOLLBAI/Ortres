@@ -14,7 +14,7 @@ use crate::inference::inference_host::rpc as inference_host;
 use crate::inference::latest_for_thread;
 use crate::layout_command_approval_writes::{ApproveLayoutCommandsInput, approve_layout_commands};
 use crate::list_entries;
-use crate::orchestrator_runtime::{client_methods, import_session, project_methods};
+use crate::orchestrator_runtime::{card_methods, client_methods, import_session, project_methods};
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::preview::port_scanner::rpc as preview_ports;
 use crate::preview::sessions_rpc as preview_sessions;
@@ -274,6 +274,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         .is_some_and(|payload| crate::peer::rpc::is_valid_input(tag, payload)),
                     Some(SERVER_PROBE) => payload.is_some_and(crate::server_probe::is_valid_input),
                     Some(SUBSCRIBE_SERVER_LIFECYCLE) => payload.is_some_and(Value::is_object),
+                    Some(crate::auth::access_stream::SUBSCRIBE_AUTH_ACCESS) => {
+                        payload.is_some_and(Value::is_object)
+                    }
                     Some(GET_WORKFLOW_SCRIPT) => payload.is_some_and(is_valid_workflow_script),
                     Some(GET_THREAD_TITLES | GET_THREAD_LINK_METADATA) => {
                         payload.is_some_and(is_valid_thread_ids)
@@ -451,9 +454,11 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(|payload| inference_host::is_valid_input(tag, payload))
                     }
                     Some(secret_host::CHECK) => payload.is_some_and(secret_host::is_valid_check),
-                    Some(usage_limits::CONSUME_RESET_CREDIT) => {
-                        payload.is_some_and(usage_limits::is_valid_consume)
-                    }
+                    Some(usage_limits::CONSUME_RESET_CREDIT) => payload.is_some_and(|payload| {
+                        usage_limits::is_valid_consume(payload)
+                            || (payload.get("sourceId").is_none()
+                                && crate::provider_reset_credit::is_valid_input(payload))
+                    }),
                     Some(tag) if preview_sessions::handles(tag) => payload
                         .is_some_and(|payload| preview_sessions::is_valid_input(tag, payload)),
                     Some(preview_ports::STOP_LOCAL_SERVER) => {
@@ -542,6 +547,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     }
                     Some(import_session::IMPORT) => payload.is_some_and(import_session::is_here),
                     Some(project_methods::MUTATE) => payload.is_some_and(project_methods::is_here),
+                    Some(tag) if card_methods::handles(tag) => {
+                        payload.is_some_and(|payload| card_methods::is_here(tag, payload))
+                    }
                     Some(tag) if crate::terminal_rpc::is_client_method(tag) => {
                         crate::terminal_rpc::TERMINALS.are_here()
                             && payload.is_some_and(|payload| {
@@ -814,10 +822,12 @@ fn is_device_service_method(tag: &str) -> bool {
 
 /// Methods whose handler may hand its request back to Node.
 pub fn may_hand_back(tag: &str) -> bool {
-    if crate::resource_monitor::resource_monitor::methods::handles(tag)
+    if tag == crate::auth::access_stream::SUBSCRIBE_AUTH_ACCESS
+        || crate::resource_monitor::resource_monitor::methods::handles(tag)
         || crate::acp_registry_management::handles(tag)
         || crate::provider_sign_in::handles(tag)
         || crate::server_methods::handles(tag)
+        || card_methods::may_hand_back(tag)
     {
         return true;
     }
@@ -1409,6 +1419,7 @@ pub fn router(
     let router = client_methods::routes(router, &scopes);
     let router = project_methods::routes(router, &scopes);
     let router = import_session::routes(router, &scopes, state.vcs.node());
+    let router = card_methods::routes(router, &scopes, &state.files.server.secrets_dir);
     let router = agent_sessions::routes(
         router,
         &scopes,
@@ -2588,6 +2599,9 @@ fn with_reset_credits(router: Router, scopes: &Arc<Vec<String>>) -> Router {
         let scopes = scopes.clone();
         async move {
             require_scope(&scopes, usage_limits::CONSUME_SCOPE)?;
+            if payload.get("sourceId").is_none() {
+                return crate::provider_reset_credit::consume_here(&payload).await;
+            }
             usage_limits::consume_here(&payload).await
         }
         .boxed()
@@ -3293,12 +3307,17 @@ pub(crate) fn require_scope(scopes: &[String], scope: &str) -> Result<(), Failur
     if scopes.iter().any(|granted| granted == scope) {
         return Ok(());
     }
-    Err(Failure::Fail(json!({
+    Err(missing_scope(scope))
+}
+
+/// `rpcAuthorizationError`.
+pub(crate) fn missing_scope(scope: &str) -> Failure {
+    Failure::Fail(json!({
         "_tag": "EnvironmentAuthorizationError",
         "message": format!("The authenticated token is missing required scope: {scope}."),
         "requiredScope": legacy_parent(scope),
         "requiredPermission": scope,
-    })))
+    }))
 }
 
 /// `ProviderSetupError` in packages/contracts/src/providerSetup.ts.
@@ -3608,7 +3627,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn answers_only_reset_credits_of_a_usage_limit_source() {
+    async fn answers_reset_credits_of_a_source_or_an_instance() {
         let session = Session::new(Arc::new(Router::new()), Vec::new());
         let tag = usage_limits::CONSUME_RESET_CREDIT;
         let takes = |payload: &Value| {
@@ -3619,9 +3638,10 @@ mod tests {
         };
         let source = json!({ "sourceId": "hub", "accountId": "a.json", "creditId": "c" });
         assert!(takes(&source));
+        assert!(takes(&json!({ "instanceId": "codex" })));
+        assert!(takes(&json!({ "instanceId": "codex", "creditId": "c" })));
         for payload in [
-            json!({ "instanceId": "codex" }),
-            json!({ "instanceId": "codex", "creditId": "c" }),
+            json!({ "instanceId": "codex", "creditId": " " }),
             json!({ "instanceId": "codex", "sourceId": "hub", "accountId": "a", "creditId": "c" }),
             json!({ "sourceId": "hub", "accountId": "a.json" }),
             json!({ "sourceId": "hub", "accountId": " ", "creditId": "c" }),

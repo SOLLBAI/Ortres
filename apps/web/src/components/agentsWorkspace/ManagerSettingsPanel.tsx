@@ -35,6 +35,7 @@ import { modelLabelForSlug } from "./agentModelLabels";
 import {
   HANDOFF_LIMIT_CHOICES,
   MANAGER_BUILT_INS,
+  MANAGER_DEFAULTS,
   MANAGER_INVOLVEMENT_CHOICES,
   MANAGER_WAKE_DELAY_CHOICES,
   RETRY_STOPPED_CHOICES,
@@ -155,6 +156,10 @@ export function ManagerSettingsPanel({
       : seconds < 60
         ? gt("{count} sec", { count: seconds })
         : gt("{count} min", { count: seconds / 60 });
+  const changed = (...keys: ReadonlyArray<keyof ManagerSettings>) =>
+    keys.some((key) => JSON.stringify(value[key]) !== JSON.stringify(MANAGER_DEFAULTS[key]))
+      ? { label: gt("Changed") }
+      : undefined;
   return (
     <div className={cn("grid gap-3", disabled && "pointer-events-none opacity-60")}>
       {shows("decisions") ? (
@@ -250,6 +255,12 @@ export function ManagerSettingsPanel({
         <SettingsGroup
           title={gt("Pace")}
           collapsible={section === undefined}
+          status={changed(
+            "replyDelaySeconds",
+            "handoffLimit",
+            "managerWakeDelaySeconds",
+            "managerInvolvement",
+          )}
           hint={gt("How fast the team answers and how much it does per message.")}
         >
           <Field
@@ -319,6 +330,7 @@ export function ManagerSettingsPanel({
         <SettingsGroup
           title={gt("When a member stops")}
           collapsible={section === undefined}
+          status={changed("retryStopped", "backupModels", "takeOverStopped")}
           hint={gt(
             "In order: tell it to continue, move it to a backup model, then let the manager take over.",
           )}

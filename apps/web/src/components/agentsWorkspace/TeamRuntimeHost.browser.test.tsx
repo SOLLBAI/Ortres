@@ -122,3 +122,19 @@ it("a reload with a running request settles it with no Agents page", async () =>
     load.mockRestore();
   }
 });
+
+it("opening the Agents page adds no second runtime, and leaving it keeps the request settling", async () => {
+  mock.settle.mockClear();
+  teamRuntimeRegistry.wake(KEY);
+  await using _screen = await render(<TeamRuntimeHost />);
+  await vi.waitFor(() => expect(mock.runtimeMounts).toBe(1));
+
+  const leave = teamRuntimeRegistry.retain(KEY);
+  expect(teamRuntimeRegistry.mountedKeys()).toEqual([KEY]);
+  expect(mock.runtimeMounts).toBe(1);
+
+  leave();
+  expect(mock.runtimeMounts).toBe(1);
+  mock.onSettle?.("request", { succeeded: true, text: "Fixed." });
+  expect(mock.settle).toHaveBeenCalledWith("request", { succeeded: true, text: "Fixed." }, null);
+});

@@ -306,7 +306,7 @@ impl SessionInner {
     }
 
     async fn begin_turn(self: &Arc<Self>, input: &ProviderAdapterV2TurnInput) -> Result<(), Cause> {
-        self.state.reload_catalog().await;
+        self.state.reload_catalog().await?;
         let native_thread_id = native_thread_id(&input.provider_thread)?;
         let turn = to_json(input);
         let prompting = self.prompting.lock().await;
@@ -506,7 +506,7 @@ impl SessionInner {
         input: &ProviderAdapterV2SteerInput,
     ) -> Result<(), Cause> {
         let moves_deadline = tokio::time::Instant::now() + BACKGROUND_MOVE_TIMEOUT;
-        self.state.reload_catalog().await;
+        self.state.reload_catalog().await?;
         let live = self
             .live()
             .ok_or_else(|| no_live_query(&input.provider_thread))?;
@@ -529,7 +529,7 @@ impl SessionInner {
                         live.settings_cwd.as_deref(),
                         live.launch_arg_settings.as_ref(),
                     )
-                    .await;
+                    .await?;
                 let next = compile_selection(selection, &catalog);
                 let running = live.selection();
                 let switches = !live.runs_selection(&next)
@@ -829,6 +829,10 @@ impl SessionInner {
                 live.launch_arg_settings.as_ref(),
             )
             .await;
+        // The next turn applies the selection.
+        let Ok(catalog) = catalog else {
+            return;
+        };
         let selection = compile_selection(&input.model_selection, &catalog);
         let running = live.selection();
         // A model change still waits for the next turn, which checks it against the turn's

@@ -23,6 +23,7 @@ use ortres_provider::claude_session_runtime::{
     CLAUDE_STOP_CONFIRM_TIMEOUT_MS, ClaudeQueryExit, ClaudeToolPermissionOutcome,
     is_claude_provider_continuation_turn,
 };
+use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
 use ortres_provider::provider_adapter_input::{
     ProviderAdapterV2RuntimePolicy, ProviderAdapterV2TurnInput,
 };
@@ -261,10 +262,10 @@ impl SessionInner {
         &self,
         input: &ProviderAdapterV2TurnInput,
         launch_arg_settings: Option<&Map<String, Value>>,
-    ) -> CompiledClaudeModelSelection {
+    ) -> Result<CompiledClaudeModelSelection, Box<ProviderAdapterV2Error>> {
         let cwd = input.runtime_policy.cwd.as_deref();
-        let catalog = self.state.routed_catalog(cwd, launch_arg_settings).await;
-        compile_selection(&input.model_selection, &catalog)
+        let catalog = self.state.routed_catalog(cwd, launch_arg_settings).await?;
+        Ok(compile_selection(&input.model_selection, &catalog))
     }
 
     async fn missed_transcript_messages(&self, live: &Arc<LiveQuery>) -> bool {
@@ -389,7 +390,7 @@ impl SessionInner {
         };
         let mut selection = self
             .compile_routed(input, launch_arg_settings.as_ref())
-            .await;
+            .await?;
         if let Some(live) = reusable.as_ref().filter(|_| !resume) {
             // Once an update replaces the running CLI, a model other than the one it started with
             // moves to the new CLI unless background work is active.
@@ -436,7 +437,7 @@ impl SessionInner {
             launch_arg_settings = self.state.settings.launch_arg_settings(cwd)?;
             selection = self
                 .compile_routed(input, launch_arg_settings.as_ref())
-                .await;
+                .await?;
         }
 
         // Read before closing the live process so a bad path leaves it running.
@@ -622,16 +623,18 @@ impl SessionInner {
         input: ClaudeAgentSdkQueryOpenInput,
     ) -> Result<(Option<String>, ClaudeAgentSdkQuerySession), ClaudeAgentSdkQueryRunnerError> {
         let adapter = &self.state.input;
-        let open = async {
-            let program = (adapter.read_program)();
-            let opened = Arc::clone(&adapter.query_runner).open(input).await;
-            self.with_runtime(|runtime| runtime.note_startup_phase(None));
-            Ok((program, opened?))
+        let _pass = match &adapter.installation_gate {
+            Some(gate) => {
+                let entered = gate.enter(&adapter.instance_id).await;
+                let refused = |detail| ClaudeAgentSdkQueryRunnerError::message("query", detail);
+                Some(entered.map_err(refused)?)
+            }
+            None => None,
         };
-        match &adapter.installation_gate {
-            Some(gate) => gate.execute(&adapter.instance_id, open).await,
-            None => open.await,
-        }
+        let program = (adapter.read_program)();
+        let opened = Arc::clone(&adapter.query_runner).open(input).await;
+        self.with_runtime(|runtime| runtime.note_startup_phase(None));
+        Ok((program, opened?))
     }
 
     /// Ends the live process and settles what it leaves. One that does not confirm its end in

@@ -27,7 +27,7 @@ pub const MUTATE: &str = "projects.mutate";
 
 /// `ProjectMutation`.
 #[derive(Debug, Clone, PartialEq)]
-enum ProjectMutation {
+pub(super) enum ProjectMutation {
     Create(ProjectCreateInput),
     Update(Box<ProjectUpdateInput>),
     Delete(ProjectDeleteInput),
@@ -35,7 +35,7 @@ enum ProjectMutation {
 
 /// `None` for what Node's schema refuses, and for a `null` that it reads as a field left out: Node
 /// answers those.
-fn read(payload: &Value) -> Option<ProjectMutation> {
+pub(super) fn read(payload: &Value) -> Option<ProjectMutation> {
     let mut fields = payload.as_object()?.clone();
     // Only the MCP tools take this one; here it is an unknown field.
     fields.shift_remove("environmentId");
@@ -131,7 +131,7 @@ fn refused(command_id: &str, error: &ProjectServiceError) -> Failure {
 }
 
 /// `mutateProjectWithClone`.
-async fn mutate(
+pub(super) async fn mutate(
     projects: &ProjectService,
     clones: &ProjectClones,
     mutation: ProjectMutation,
