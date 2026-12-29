@@ -794,20 +794,22 @@ function processesUnder(roots) {
             "-NoProfile",
             "-Command",
             "Get-CimInstance Win32_Process | ForEach-Object { " +
-              "'{0} {1} {2} {3}: {4}' -f " +
-              "$_.ProcessId, $_.ParentProcessId, $_.PrivatePageCount, $_.Name, $_.CommandLine }",
+              "'{0} {1} {2} {3} {4}: {5}' -f $_.ProcessId, $_.ParentProcessId, " +
+              "$_.PrivatePageCount, $_.WorkingSetSize, $_.Name, $_.CommandLine }",
           ],
         ]
-      : ["ps", ["-A", "-o", "pid=,ppid=,rss=,args="]];
+      : ["ps", ["-A", "-o", "pid=,ppid=,rss=,rss=,args="]];
   const { stdout } = NodeChildProcess.spawnSync(command, args, {
     encoding: "utf8",
     timeout: 30_000,
     windowsHide: true,
   });
   const all = `${stdout ?? ""}`.split(/\r?\n/).flatMap((line) => {
-    const [, pid, parent, memory, name] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? [];
+    const [, pid, parent, memory, resident, name] =
+      /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? [];
     if (pid === undefined) return [];
-    return [{ pid: Number(pid), parent: Number(parent), memory: Number(memory), name }];
+    const [bytes, inRam] = [Number(memory), Number(resident)];
+    return [{ pid: Number(pid), parent: Number(parent), memory: bytes, resident: inRam, name }];
   });
   const found = new Set(roots.filter((pid) => pid !== undefined));
   for (let size = 0; size !== found.size;) {

@@ -51,13 +51,7 @@ function checkSignatures(files: ReadonlyArray<string>, publisher: string | undef
     "foreach ($file in ($env:ORTRES_SIGNED_FILES -split [char]10)) { " +
     "$signature = Get-AuthenticodeSignature -LiteralPath $file; " +
     "[string]$signature.Status + ' ' + [string]$signature.SignerCertificate.Subject }";
-  const lines = NodeChildProcess.execFileSync(
-    "powershell.exe",
-    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-    { encoding: "utf8", env: { ...process.env, ORTRES_SIGNED_FILES: files.join("\n") } },
-  )
-    .trim()
-    .split(/\r?\n/);
+  const lines = powershell(script, { ORTRES_SIGNED_FILES: files.join("\n") }).split(/\r?\n/);
   files.forEach((file, index) => {
     const line = lines[index] ?? "";
     NodeAssert.ok(line.startsWith("Valid "), `${file} has no valid signature: ${line}`);
@@ -76,11 +70,26 @@ const runNsis = (program: string, args: string) =>
     timeout: INSTALLER_TIMEOUT_MS,
   }).status;
 
+/** What a script prints, in UTF-8: the console's own code page has no name for every letter. */
+const powershell = (script: string, env: Readonly<Record<string, string>>): string =>
+  NodeChildProcess.execFileSync(
+    "powershell.exe",
+    [
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); ${script}`,
+    ],
+    { encoding: "utf8", env: { ...process.env, ...env } },
+  ).trim();
+
 const registryValue = (name: string): string | undefined => {
-  const answer = NodeChildProcess.spawnSync("reg.exe", ["query", UNINSTALL_KEY, "/v", name], {
-    encoding: "utf8",
-  });
-  return answer.status === 0 ? /REG_\w+\s+(.*)/.exec(answer.stdout)?.[1]?.trim() : undefined;
+  const script =
+    "$key = Get-Item -LiteralPath $env:ORTRES_KEY -ErrorAction Ignore; " +
+    "if ($key) { [string]$key.GetValue($env:ORTRES_NAME) } else { '' }";
+  const key = UNINSTALL_KEY.replace("HKCU", "HKCU:");
+  return powershell(script, { ORTRES_KEY: key, ORTRES_NAME: name }) || undefined;
 };
 
 /** Starts ortresd as `t3` does and checks the version it says; it ends with its stdin. */
@@ -112,14 +121,8 @@ function runningPrograms(root: string): ReadonlyMap<number, string> {
     "Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and " +
     "$_.ExecutablePath.StartsWith($env:ORTRES_ROOT, 'OrdinalIgnoreCase') } | " +
     "ForEach-Object { [string]$_.ProcessId + ' ' + $_.ExecutablePath }";
-  const answer = NodeChildProcess.execFileSync(
-    "powershell.exe",
-    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-    { encoding: "utf8", env: { ...process.env, ORTRES_ROOT: `${root}\\` } },
-  );
   return new Map(
-    answer
-      .trim()
+    powershell(script, { ORTRES_ROOT: `${root}\\` })
       .split(/\r?\n/)
       .filter((line) => line !== "")
       .map((line) => {
@@ -295,9 +298,14 @@ async function checkInstall(installer: string, version: string, withoutNode: boo
     throw new Error("--install changes the registry and the start menu, so it only runs in CI.");
   }
   // The runner's temp folder is a short name, which the registry would not give back.
-  const temp = NodeFS.realpathSync.native(
-    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ortres-native-")),
+  const temp = NodePath.join(
+    NodeFS.realpathSync.native(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ortres-native-")),
+    ),
+    // As in a user's name. No single code page of Windows has all of these letters.
+    "Đỗ Zoë Łuk",
   );
+  NodeFS.mkdirSync(temp);
   // With a space, as the default folder has.
   const root = NodePath.join(temp, "Ortres Native");
   const versionFolder = NodePath.join(root, "versions", version);
@@ -398,7 +406,7 @@ async function checkInstall(installer: string, version: string, withoutNode: boo
     NodeAssert.ok(NodeFS.existsSync(NodePath.join(folder, "userdata/statev2.sqlite")));
     NodeFS.rmSync(folder, { recursive: true });
   }
-  NodeFS.rmSync(temp, { recursive: true, force: true });
+  NodeFS.rmSync(NodePath.dirname(temp), { recursive: true, force: true });
 }
 
 const { values } = NodeUtil.parseArgs({
@@ -417,6 +425,11 @@ const {
   updates,
   withoutNode = false,
 } = readJson(NodePath.join(packageDir, PACKAGE_FILE)) as NativePackage;
+for (const program of signableFiles(packageDir)) {
+  // The runner has this library, and a fresh Windows does not: the program would not start there.
+  const needsRuntime = NodeFS.readFileSync(program).includes("VCRUNTIME140");
+  NodeAssert.ok(!needsRuntime, `${program} needs the Visual C++ Redistributable`);
+}
 const installer = NodePath.join(outputDir, nativeInstallerName(version, arch));
 NodeAssert.ok(NodeFS.existsSync(installer), `${installer} is missing`);
 

@@ -8,7 +8,7 @@ const UUID = /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g;
 const TICKET = "/api/auth/websocket-ticket/rpc";
 
 /** Watches who has access, and knows the sessions and codes by the labels they were given. */
-function watchAccess(client) {
+export function watchAccess(client) {
   const events = [];
   const labels = new Map();
   const ids = new Map();
@@ -52,8 +52,9 @@ function watchAccess(client) {
       return ids.get(label);
     },
     /**
-     * The next `count` events, and any that come right behind them. Sessions that end together
-     * are told about in no fixed order, so the events are sorted and their numbers left out.
+     * The next `count` events, and any that come right behind them, without their numbers. Sessions
+     * that end together are told about in no fixed order, so the events are sorted by whom they are
+     * about. Those about one session keep their order: the last one is what a client goes on showing.
      */
     async take(count) {
       await until(() => events.slice(taken).filter(isCompared).length >= count);
@@ -66,7 +67,7 @@ function watchAccess(client) {
         events: next
           .filter(isCompared)
           .map(({ revision: _revision, ...event }) => named(event))
-          .map((event) => [JSON.stringify(event), event])
+          .map((event) => [event.payload.sessionId ?? event.payload.id ?? "", event])
           .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
           .map(([, event]) => event),
       };

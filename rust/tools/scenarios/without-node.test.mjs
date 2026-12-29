@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeTest from "node:test";
 
-import { withoutAgents } from "./memory.mjs";
+import { mappingsOf, withoutAgents } from "./memory.mjs";
 import { isNodeServer, nodeServers, witnessNode } from "./node-witness.mjs";
 import { threadRefusals } from "./thread-tables.mjs";
 import { gaps, judge, WITHOUT_NODE_STATES } from "./without-node-states.mjs";
@@ -84,6 +84,26 @@ NodeTest.test("the threads tell what they could not do without Node", (context) 
     "Driver 'y' is not registered in this build.",
     "No Z without Node",
   ]);
+});
+
+NodeTest.test("the mapped memory is split by what is mapped", () => {
+  const mapping = (header, resident, anonymous) =>
+    `${header}\nSize: 9000 kB\nRss: ${resident} kB\nPss: 1 kB\nAnonymous: ${anonymous} kB\nVmFlags: rd mr`;
+  const smaps = [
+    mapping("55d0-55d1 r-xp 00001000 08:01 12                         /r/my ortresd", 100, 0),
+    mapping("55d1-55d2 r--p 00001000 08:01 12                         /r/my ortresd", 20, 20),
+    mapping("55d2-55d3 rw-p 00000000 00:00 0                          [heap]", 30, 30),
+    mapping("7f00-7f01 rw-p 00000000 00:00 0 ", 4, 4),
+    mapping("7f01-7f02 r-xp 00000000 08:01 13                         /lib/libc.so.6", 5, 0),
+    mapping("7f02-7f03 rw-p 00000000 00:00 0                          [stack]", 6, 6),
+  ].join("\n");
+  NodeAssert.deepEqual(mappingsOf(smaps, "/r/my ortresd"), {
+    "the program": { resident: 120, written: 20 },
+    heap: { resident: 30, written: 30 },
+    "other anonymous": { resident: 4, written: 4 },
+    "other files": { resident: 5, written: 0 },
+    stack: { resident: 6, written: 6 },
+  });
 });
 
 NodeTest.test("the memory of Ortres leaves the agents and what they started out", () => {

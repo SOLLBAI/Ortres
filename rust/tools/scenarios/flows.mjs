@@ -645,7 +645,7 @@ export const flows = [
         canGoForward: false,
       });
       record("preview.list", named((await call("list", { threadId })).sessions));
-      // Spaces around the id: ortresd leaves this to Node, which must see the same sessions.
+      // Spaces around the id, which the contract trims.
       record(
         "preview.listByNode",
         named((await call("list", { threadId: ` ${threadId} ` })).sessions),
@@ -722,11 +722,16 @@ export const flows = [
       // The first question makes Node create its identity, so ortresd leaves that one to Node.
       await ask();
       const { lastEventLoopStall: _, providers, ...config } = await ask();
+      const { serverBrowser, ...capabilities } = config.environment.capabilities;
+      if ((serverBrowser === true) !== (backend.backend !== "without-node")) {
+        throw new Error(`The server says serverBrowser: ${serverBrowser}`);
+      }
       const { sessionCookieName, ...auth } = config.auth;
       const { identityPublicKey, identityPublicKeyFingerprint, ...security } =
         config.transportSecurity;
       record(method, {
         ...config,
+        environment: { ...config.environment, capabilities },
         auth: { ...auth, sessionCookieName: typeof sessionCookieName },
         transportSecurity: {
           ...security,
@@ -748,6 +753,7 @@ export const flows = [
   },
   {
     name: "linked-environments",
+    threads: true,
     async run({ client, repoRoot, startPeer }, record) {
       const call = (method, payload) => client.request(`peerLinks.${method}`, payload);
       const ok = async (method, payload) =>
@@ -762,6 +768,22 @@ export const flows = [
           "server.updateSettings",
         );
       const linkTo = (url, pairingCode) => ({ url, pairingCode, access: "read-only" });
+      const pair = (server) => {
+        const issued = NodeChildProcess.execFileSync(
+          process.execPath,
+          [
+            "apps/server/src/bin.ts",
+            "auth",
+            "pairing",
+            "create",
+            "--base-dir",
+            server.home,
+            "--json",
+          ],
+          { cwd: repoRoot, env: sanitizedEnv(), encoding: "utf8", timeout: 60_000 },
+        );
+        return JSON.parse(issued).credential;
+      };
 
       // Node may answer this one, after which ortresd owns the links and answers the rest.
       record("peerLinks.empty", await ok("list", {}));
@@ -777,20 +799,7 @@ export const flows = [
       const peer = await startPeer();
       try {
         await enable(peer.client, true);
-        const issued = NodeChildProcess.execFileSync(
-          process.execPath,
-          [
-            "apps/server/src/bin.ts",
-            "auth",
-            "pairing",
-            "create",
-            "--base-dir",
-            peer.home,
-            "--json",
-          ],
-          { cwd: repoRoot, env: sanitizedEnv(), encoding: "utf8", timeout: 60_000 },
-        );
-        const link = await ok("link", linkTo(peer.origin, JSON.parse(issued).credential));
+        const link = await ok("link", linkTo(peer.origin, pair(peer)));
         // The label is this machine's name, and the port is a new one each run.
         const named = (value) => ({
           ...value,
@@ -806,6 +815,10 @@ export const flows = [
         await peer.stop();
         await enable(client, false);
       }
+
+      // Read here, as its own imports need this file.
+      const { linkedTools } = await import("./linked-tools-flow.mjs");
+      await linkedTools({ startPeer, repoRoot, pair, enable }, record);
     },
   },
   {

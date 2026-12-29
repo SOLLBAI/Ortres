@@ -6,7 +6,7 @@ const notApplicable = (why) => ({ state: "not applicable", why });
 
 const JAVASCRIPT_BODIES =
   "workflow definitions and bodies are JavaScript, which only the Node server runs";
-const NO_DRIVER = /not registered in this build/i;
+const NO_DRIVER = /its SDK is JavaScript|No orchestration provider adapter is registered/i;
 
 export const WITHOUT_NODE_STATES = {
   smoke: runs,
@@ -46,10 +46,8 @@ export const WITHOUT_NODE_STATES = {
   "opencode-model-server": runs,
   "opencode2-model-server": runs,
   "provider-updates": runs,
-  "antigravity-turns": fails(
-    "Antigravity does not run without Node yet",
-    /cannot run Antigravity without Node/,
-  ),
+  "antigravity-turns": runs,
+  "noname-turns": runs,
   "acp-session-import": runs,
   "acp-session-import-turn": runs,
   "project-doors": runs,
@@ -61,7 +59,10 @@ export const WITHOUT_NODE_STATES = {
   "mcp-team-tools": runs,
   "mcp-environment-tools": runs,
   "mcp-workflow-tools": fails(JAVASCRIPT_BODIES, /the workflow definition to load/),
-  "mcp-preview-tools": runs,
+  "mcp-preview-tools": fails(
+    "the browser of the server runs in Node",
+    /Every preview tool says: Browser tabs on the server need Node/,
+  ),
   "codex-output": runs,
   "codex-suggestions": runs,
   "thread-branch-sync": runs,

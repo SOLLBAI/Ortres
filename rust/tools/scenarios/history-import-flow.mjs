@@ -138,10 +138,9 @@ function prepareAgain(tmp) {
  * Where ortresd runs the threads, the last `count` calls of each of these must end as `outcome`, or
  * all of them without one.
  */
-function requireOutcomes(home, outcome, count) {
-  if (!NodeFS.existsSync(NodePath.join(home, "userdata/orchestration-backups/current.json"))) {
-    return;
-  }
+function requireOutcomes({ backend, home }, outcome, count) {
+  const taken = NodePath.join(home, "userdata/orchestration-backups/current.json");
+  if (backend !== "without-node" && !NodeFS.existsSync(taken)) return;
   const log = NodeFS.readFileSync(NodePath.join(home, "userdata/logs/ortresd-rpc.ndjson"), "utf8");
   const entries = log
     .split("\n")
@@ -161,7 +160,7 @@ export const historyImportFlow = {
   threads: true,
   async run({ startPeer }, record) {
     let server = await startPeer({ prepare });
-    const { tmp, token, home } = server;
+    const { tmp, token } = server;
     requireThrowawayHomes(tmp, homesOf(tmp));
     const mask = createPathMask([["TMP", tmp]]);
     const masked = (value) => JSON.parse(mask(JSON.stringify(value)));
@@ -228,9 +227,10 @@ export const historyImportFlow = {
       await threads("restart", [...app, `import:claudeAgent:${claudeId(3)}`]);
       // The log is written beside the socket.
       await server.stop({ keep: true });
-      requireOutcomes(home, "answered");
+      requireOutcomes(server, "answered");
 
-      // An instance whose home only Node can read: ortresd hands both methods back.
+      // An instance whose home is saved as a secret. Beside Node only Node can read it, so ortresd
+      // hands both methods back.
       server = await startPeer({ tmp, token, prepare: prepareAgain });
       const { providerInstances } = unwrapExit(
         await server.client.request("server.getSettings", {}),
@@ -259,7 +259,8 @@ export const historyImportFlow = {
       record("handed.import", await call(IMPORT, { projectId: projects.app }));
       await threads("handed", [`import:claudeAgent:${claudeId(6)}`]);
       await server.stop({ keep: true });
-      requireOutcomes(home, "handed_back", 1);
+      const last = server.backend === "without-node" ? "answered" : "handed_back";
+      requireOutcomes(server, last, 1);
     } finally {
       await server.stop();
     }

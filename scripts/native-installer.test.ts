@@ -57,6 +57,7 @@ beforeEach(() => {
   write(`t3/${CURSOR_SDK}`, "{}");
   write("helpers/m3-agent-host.exe", program(0x8664));
   write("helpers/t3-acp-mcp-bridge.exe", program(0x8664));
+  write("helpers/t3-resource-monitor.exe", program(0x8664));
 });
 afterEach(() => NodeFS.rmSync(temp, { recursive: true, force: true }));
 
@@ -107,6 +108,10 @@ describe("the native app's package", () => {
     const folder = stage(undefined, true);
     expect(checkPackage(folder)).toEqual([]);
     expect(NodeFS.readdirSync(NodePath.join(folder, "server"))).toEqual(["client"]);
+    const sampler = "resource-monitor/t3-resource-monitor.exe";
+    expect(NodeFS.existsSync(NodePath.join(folder, sampler))).toBe(true);
+    NodeFS.rmSync(NodePath.join(folder, sampler));
+    expect(checkPackage(folder)).toContain(`${sampler} is missing or not a program, not x64`);
 
     write("t3/client/node.exe", program(0x8664));
     NodeFS.rmSync(NodePath.join(temp, "t3/client/index.html"));
@@ -231,8 +236,9 @@ describe("the parts written in other languages", () => {
   it("agree on where the app finds its servers", () => {
     const servers = readSource("rust/crates/ortres-desktop/src/local_server/mod.rs");
     const name = (path: string) => NodePath.posix.basename(path, ".exe");
-    for (const { program: path } of NATIVE_PARTS) {
-      if (path === "ortres-desktop.exe") continue;
+    for (const { program: path, onlyWithoutNode } of NATIVE_PARTS) {
+      // ortresd finds the last one itself, beside its own folder.
+      if (path === "ortres-desktop.exe" || onlyWithoutNode) continue;
       expect(servers, path).toContain(`"${name(path)}")`);
       const folder = NodePath.posix.dirname(path);
       if (folder !== ".") expect(servers, path).toContain(`self.0.join("${folder}")`);

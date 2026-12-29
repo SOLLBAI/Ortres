@@ -50,6 +50,8 @@ export const mcpProtocolFlow = {
           settings: {
             projectSettingsFolded: true,
             defaultModelSelection: AGENT,
+            // Without Node the instructions never speak of a browser.
+            enableAgentBrowserAccess: false,
             providerInstances: { [AGENT.instanceId]: holderProvider(repoRoot, files) },
           },
         };

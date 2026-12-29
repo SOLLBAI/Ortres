@@ -28,7 +28,8 @@ export interface NativeInputs {
    * package without Node takes only the built web app, which the archive has in `client`.
    */
   readonly serverDir: string | { readonly webApp: string };
-  /** Holds what `cargo build` made of native/agent-host and native/acp-mcp-bridge. */
+  /** Holds what `cargo build` made of native/agent-host and native/acp-mcp-bridge, and
+   * for a package without Node of native/resource-monitor. */
   readonly helpersDir: string;
 }
 
@@ -39,6 +40,8 @@ interface NativePart {
   readonly from: (inputs: NativeInputs) => string;
   /** The program that shows the part is there and for the right machine. */
   readonly program: string;
+  /** The Node server has its own. */
+  readonly onlyWithoutNode?: true;
 }
 
 export const NATIVE_PARTS: ReadonlyArray<NativePart> = [
@@ -64,6 +67,12 @@ export const NATIVE_PARTS: ReadonlyArray<NativePart> = [
     to: "acp-mcp-bridge/t3-acp-mcp-bridge.exe",
     from: ({ helpersDir }) => NodePath.join(helpersDir, "t3-acp-mcp-bridge.exe"),
     program: "acp-mcp-bridge/t3-acp-mcp-bridge.exe",
+  },
+  {
+    to: "resource-monitor/t3-resource-monitor.exe",
+    from: ({ helpersDir }) => NodePath.join(helpersDir, "t3-resource-monitor.exe"),
+    program: "resource-monitor/t3-resource-monitor.exe",
+    onlyWithoutNode: true,
   },
   // The Node server, for what ortresd does not do yet. A package without Node leaves it out.
   {
@@ -180,7 +189,7 @@ export function stagePackage(input: {
   if (!isNativeVersion(input.package.version)) {
     throw new Error(`${input.package.version} is not a version such as 1.2.3 or 1.2.3-beta.1.`);
   }
-  const parts = NATIVE_PARTS.map((part) => ({
+  const parts = NATIVE_PARTS.filter((part) => withoutNode || !part.onlyWithoutNode).map((part) => ({
     ...part,
     to: withoutNode && part.program === NODE_SERVER ? WEB_APP : part.to,
     source: part.from(input.inputs),
@@ -272,8 +281,8 @@ export function checkPackage(folder: string): ReadonlyArray<string> {
   if (!isNativeVersion(description.version)) problems.push("its version is not valid");
 
   const { withoutNode = false } = description;
-  for (const { program } of NATIVE_PARTS) {
-    if (withoutNode && program === NODE_SERVER) continue;
+  for (const { program, onlyWithoutNode = false } of NATIVE_PARTS) {
+    if (withoutNode ? program === NODE_SERVER : onlyWithoutNode) continue;
     const path = NodePath.join(folder, program);
     const arch = NodeFS.existsSync(path) ? programArch(path) : undefined;
     if (arch !== description.arch) {

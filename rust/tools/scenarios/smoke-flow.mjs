@@ -23,7 +23,10 @@ import { headOf, makeOldDatabase } from "./old-database.mjs";
 import { expect, expectEqual } from "./thread-flows.mjs";
 
 const PAGE = "<!doctype html><title>Scenario page</title>";
+const SETTLED_MS = 10_000;
 const IDLE_MS = 60_000;
+const LONG_IDLE_MS = 5 * 60_000;
+const MANY_THREADS = 50;
 /** From before the counts, the search texts and the task tables that later migrations add. */
 const OLD_HEAD = 80;
 
@@ -122,7 +125,7 @@ function smokeFlow(name, { old = false } = {}) {
   return {
     name,
     smoke: true,
-    async run({ startPeer, repoRoot, noteMemory }, record) {
+    async run({ startPeer, repoRoot, noteMemory, memoryLong }, record) {
       let step = 0;
       const nextId = () =>
         `50c1a100-${(++step).toString(16).padStart(4, "0")}-4000-8000-000000000000`;
@@ -203,6 +206,10 @@ function smokeFlow(name, { old = false } = {}) {
         ({ tmp } = server);
         if (older !== undefined) {
           expectEqual(headOf(older.database), older.head, "The version after the start");
+        }
+        if (noteMemory !== undefined) {
+          await sleep(SETTLED_MS);
+          noteMemory(`${SETTLED_MS / 1000} s after the start`, server);
         }
         const page = await fetch(`${server.origin}/`, { headers: { accept: "text/html" } });
         const html = await page.text();
@@ -289,6 +296,25 @@ function smokeFlow(name, { old = false } = {}) {
           noteMemory("after the smoke flow", server);
           await sleep(IDLE_MS);
           noteMemory(`after ${IDLE_MS / 1000} s idle`, server);
+        }
+        if (memoryLong && !old) {
+          await sleep(LONG_IDLE_MS - IDLE_MS);
+          noteMemory(`after ${LONG_IDLE_MS / 1000} s idle`, server);
+          for (let made = 1; made <= MANY_THREADS; made += 1) {
+            const input = { projectId, title: `Thread ${made}`, modelSelection: CODEX };
+            await over(socket, await launch(socket, input, "Say hello"), 1);
+          }
+          noteMemory(`after ${MANY_THREADS} threads more`, server);
+          socket.close();
+          const { port: samePort } = server;
+          await server.stop({ keep: true });
+          server = undefined;
+          server = await start({ tmp, port: samePort, signIn: false });
+          await connect();
+          // As a client that shows the list of threads.
+          socket.stream("orchestration.subscribeShell", {}, () => {});
+          await sleep(IDLE_MS);
+          noteMemory(`${IDLE_MS / 1000} s after a start with those threads`, server);
         }
       } finally {
         socket?.close();

@@ -15,7 +15,8 @@ import { flows as sharedFlows } from "./flows.mjs";
 import { forwardedFlows } from "./forwarded-flows.mjs";
 import { historyImportFlow } from "./history-import-flow.mjs";
 import { mcpHtmlToolsFlow } from "./mcp-html-tools-flow.mjs";
-import { describeMemory, measure } from "./memory.mjs";
+import { describeMemory, describeSplits, measure } from "./memory.mjs";
+import { noNameFlow } from "./noname-flow.mjs";
 import { previewProfilesFlow } from "./preview-profiles-flow.mjs";
 import {
   createNormalizer,
@@ -66,6 +67,7 @@ const flows = [
   ...claudeDailyFlows,
   ...providerFlows,
   antigravityFlow,
+  noNameFlow,
   acpImportFlow,
   acpImportTurnFlow,
   projectDoorsFlow,
@@ -115,6 +117,7 @@ function parseArgs(argv) {
     rustOrchestrator: false,
     rustAuth: false,
     memory: false,
+    memoryLong: false,
     out: undefined,
     startupTimeoutMs: 60_000,
   };
@@ -149,6 +152,8 @@ function parseArgs(argv) {
       options.nodeEntry = NodePath.resolve(argv[++index]);
     } else if (arg === "--memory") {
       options.memory = true;
+    } else if (arg === "--memory-long") {
+      Object.assign(options, { memory: true, memoryLong: true });
     } else if (arg === "--states") {
       options.states = true;
     } else if (arg === "--keep") {
@@ -269,8 +274,9 @@ const BACKENDS = {
 };
 /** Most flows would wait forever for an answer that never comes, and hide the ones after them. */
 const FLOW_LIMIT_MS = 8 * 60_000;
+const LONG_MEMORY_LIMIT_MS = 25 * 60_000;
 
-function runsOn(flow, backendName, { rustAuth, backend }) {
+function runsOn(flow, backendName, { rustAuth, rustOrchestrator, backend }) {
   const state = WITHOUT_NODE_STATES[flow.name]?.state;
   if (backendName === WITHOUT_NODE) return state !== "not applicable";
   // Node has nothing to be compared with there.
@@ -278,6 +284,7 @@ function runsOn(flow, backendName, { rustAuth, backend }) {
   // ortresd serves mTLS only when it signs clients in, and the desktop app runs Node alone for it.
   if (flow.mtls && backendName !== "node" && (!rustAuth || backendName === "desktop")) return false;
   if (backendName === "node") return flow.ortresdOnly !== true;
+  if (flow.nodeKeepsThreads && rustOrchestrator) return false;
   return backendName !== THREADS_BACKEND || flow.threads === true || codexFlows.has(flow);
 }
 
@@ -334,6 +341,7 @@ async function runBackend(backendName, options, flowList) {
         const measured = measure(server);
         memory.push({ when, ...measured });
         console.log(`[${backendName}] MEMORY ${when}: ${describeMemory(measured)}`);
+        for (const line of describeSplits(measured)) console.log(`[${backendName}]   ${line}`);
       }
     : undefined;
   /**
@@ -394,6 +402,7 @@ async function runBackend(backendName, options, flowList) {
         repoRoot,
         maskPaths,
         noteMemory,
+        memoryLong: options.memoryLong,
         startPeer: startInFlow,
         async restart({ nodeAlone }) {
           const { tmp, token } = backend;
@@ -403,7 +412,8 @@ async function runBackend(backendName, options, flowList) {
         },
       };
       try {
-        await inTime(flow.run(context, record), async () => {
+        const limit = options.memoryLong ? LONG_MEMORY_LIMIT_MS : FLOW_LIMIT_MS;
+        await inTime(flow.run(context, record), limit, async () => {
           over = true;
           gaveUp = true;
           const left = started.slice(before).filter((server) => server.isRunning());
@@ -454,11 +464,11 @@ async function runBackend(backendName, options, flowList) {
 }
 
 /** Waits for a flow no longer than the limit, after which `giveUp` ends its servers. */
-async function inTime(flow, giveUp) {
+async function inTime(flow, limitMs, giveUp) {
   const late = Symbol("late");
   let timer;
   const limit = new Promise((resolve) => {
-    timer = setTimeout(resolve, FLOW_LIMIT_MS, late);
+    timer = setTimeout(resolve, limitMs, late);
   });
   const first = await Promise.race([flow, limit]).finally(() => clearTimeout(timer));
   if (first !== late) return;
@@ -466,7 +476,7 @@ async function inTime(flow, giveUp) {
   await giveUp();
   // What the flow still had open ends with its servers.
   await sleep(1000);
-  throw new Error(`The flow was not over after ${FLOW_LIMIT_MS / 60_000} minutes`);
+  throw new Error(`The flow was not over after ${limitMs / 60_000} minutes`);
 }
 
 /** What each flow showed without Node, against its line in `without-node-states.mjs`. */
@@ -513,7 +523,8 @@ async function main() {
         "  --out <file>                  Write the normalized results as JSON",
         "  --rust-orchestrator           Let ortresd run the threads of all flows, or fail",
         "  --rust-auth                   Let ortresd sign clients in, or fail",
-        "  --memory                      Print the memory of Ortres after the smoke flows, twice",
+        "  --memory                      Print the memory of Ortres during the smoke flows",
+        "  --memory-long                 Also after 5 minutes idle, and with 50 threads more",
         "  --states                      List what each flow does without Node, and run nothing",
         "  --verbose                     Print server logs and stack traces",
         "  --keep                        Keep temporary data directories",
@@ -618,6 +629,7 @@ async function main() {
     for (const [backendName, measured] of Object.entries(memory)) {
       for (const one of measured) {
         console.log(`  ${backendName} ${one.when}: ${describeMemory(one)}`);
+        for (const line of describeSplits(one)) console.log(`    ${line}`);
       }
     }
   }

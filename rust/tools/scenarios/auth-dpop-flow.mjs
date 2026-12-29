@@ -247,11 +247,17 @@ export const authDpopFlow = {
         update({ scripts: [script] }),
       );
       await attempt("threads: a setting", threads, false, "server.updateSettings", {
-        patch: { enableAssistantStreaming: true },
+        patch: { newWorktreesStartFromOrigin: true },
+      });
+      await attempt("threads: an unknown setting", threads, false, "server.updateSettings", {
+        patch: { noSuchSetting: true },
       });
       await attempt("threads: a provider", threads, false, "server.updateSettings", provider);
       await attempt("settings: a setting", settings, true, "server.updateSettings", {
-        patch: { enableAssistantStreaming: true },
+        patch: { newWorktreesStartFromOrigin: true },
+      });
+      await attempt("settings: an unknown setting", settings, true, "server.updateSettings", {
+        patch: { noSuchSetting: true },
       });
       await attempt("settings: a provider", settings, false, "server.updateSettings", provider);
       await attempt("settings: a script", settings, false, "server.updateSettings", {

@@ -7,6 +7,7 @@ import { AGENT, call, door, holderProvider, noteNodeCalls } from "./mcp-endpoint
 import { wordedHere } from "./mcp-protocol-flow.mjs";
 
 const WAIT_MS = 60_000;
+const NEEDS_NODE = "Browser tabs on the server need Node";
 const NO_TAB = { tabId: "tab_missing" };
 
 /** What fails or answers without a page, so that no Chromium is needed. */
@@ -110,6 +111,20 @@ export const mcpPreviewToolsFlow = {
         const body = answer.body.startsWith("{") ? JSON.parse(answer.body) : undefined;
         return { status: answer.status, result: body?.result ?? body?.error ?? answer.body };
       };
+
+      if (!hasNode) {
+        // Node words the refusal of wrong arguments of the `t3_` tools.
+        const rest = REFUSED.filter(([name]) => !name.startsWith("t3_"));
+        const calls = [["preview_status", {}], ["t3_preview_list", {}], ...CALLS, ...rest];
+        for (const [name, args] of calls) {
+          const { result } = await ask(name, args);
+          const said = JSON.stringify(result);
+          if (!result.isError || !said.includes(NEEDS_NODE)) {
+            throw new Error(`${name} does not say what is missing: ${said}`);
+          }
+        }
+        throw new Error(`Every preview tool says: ${NEEDS_NODE}`);
+      }
 
       // The browser may still be connecting to the broker.
       let status = await ask("preview_status", {});
