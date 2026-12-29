@@ -120,10 +120,10 @@ export const homeMoveFlow = {
       const listed = await t3.json(list);
       record(
         "threads",
-        listed.threads.map(({ title, status }) => ({ title, status })),
+        listed.map(({ title, status }) => ({ title, status })),
       );
       expectEqual(await t3.json(list, { named: legacy }), listed, "The threads by the old path");
-      const { threadId } = listed.threads.find(({ title }) => title === TITLES[0]);
+      const { threadId } = listed.find(({ title }) => title === TITLES[0]);
       record("show", await t3.ok(["thread", "show", threadId]));
       record("send", await t3.ok(["thread", "send", threadId, "Still there?", "--wait"]));
       record(
