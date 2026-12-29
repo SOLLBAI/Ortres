@@ -23,6 +23,7 @@ import {
 import { hostTokenFlow } from "./host-token-flow.mjs";
 import { liveFlows } from "./live-flows.mjs";
 import { mcpEndpointFlow } from "./mcp-endpoint-flow.mjs";
+import { mcpHtmlToolsFlow } from "./mcp-html-tools-flow.mjs";
 import { mcpFlow } from "./mcp-flow.mjs";
 import { mcpThreadToolsFlow } from "./mcp-thread-tools-flow.mjs";
 import { mcpTeamToolsFlow } from "./mcp-team-tools-flow.mjs";
@@ -48,6 +49,7 @@ const flows = [
   projectDoorsFlow,
   mcpFlow,
   mcpEndpointFlow,
+  mcpHtmlToolsFlow,
   mcpThreadToolsFlow,
   mcpTeamToolsFlow,
   ...liveFlows,
