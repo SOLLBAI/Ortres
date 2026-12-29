@@ -190,3 +190,8 @@ pub async fn make_antigravity(
         make_antigravity_adapter_v2(options, acp.adapter.clone()).await,
     ))
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#[path = "node_antigravity_tests.rs"]
+mod tests;

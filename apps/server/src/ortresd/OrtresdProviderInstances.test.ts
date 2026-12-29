@@ -22,6 +22,17 @@ import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdProviderInstances from "./OrtresdProviderInstances.ts";
 
 const replay = ProviderInstanceId.make("replay");
+const antigravityLaunch = {
+  instanceId: replay,
+  stateDir: "/state",
+  authMethod: "api-key",
+  apiKey: "scenario-key",
+  gcpProject: "",
+  gcpLocation: "",
+  binaryPath: "",
+  executablePath: "/node",
+  isExecutable: false,
+};
 const codex = ProviderInstanceId.make("codex");
 const cursor = ProviderInstanceId.make("cursor");
 const noname = ProviderInstanceId.make("noname");
@@ -79,8 +90,7 @@ const setup = Effect.gen(function* () {
       ...instance(replay, "acpRegistry"),
       antigravitySessions: {
         launch: {
-          instanceId: replay,
-          apiKey: "scenario-key",
+          ...antigravityLaunch,
           environment: { HOME: "/user", UNSET: undefined },
         },
         processRefusal: Effect.sync(() =>
@@ -321,8 +331,7 @@ describe("OrtresdProviderInstances", () => {
       const ask = (op: string) =>
         handlers.orchestrationAntigravity({ instanceId: replay, op }) as Effect.Effect<unknown>;
       assert.deepStrictEqual(yield* ask("launch"), {
-        instanceId: replay,
-        apiKey: "scenario-key",
+        ...antigravityLaunch,
         environment: { HOME: "/user" },
       });
       assert.strictEqual(yield* ask("supportsNativeGoals"), true);

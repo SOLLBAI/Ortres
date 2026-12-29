@@ -188,9 +188,10 @@ async function serve() {
     save(session);
     const turn = { requestId, session };
     running.set(sessionId, turn);
-    // The instructions Ortres puts around the message hold these words too.
+    // What Ortres puts before the message holds these words too.
     const whole = prompt.map((part) => part.text ?? "").join("\n");
-    const text = /<user_request>([\s\S]*)<\/user_request>/.exec(whole)?.[1] ?? whole;
+    const text = whole.replace("</user_request>", "").trimEnd().split("\n").at(-1);
+    log(root, { prompt: whole.slice(-600) });
     if (/\brun\b/i.test(text)) askToRun(turn);
     else if (/\bedit\b/i.test(text)) askToEdit(turn);
     else if (/\bwait\b/i.test(text)) say(turn, "Waiting.");
