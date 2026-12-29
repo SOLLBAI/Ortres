@@ -2,6 +2,7 @@
 //! unchanged, and hands WebSocket upgrades to `socket`.
 
 use crate::auth::owner::{self, Answering};
+use crate::http_without_node;
 use crate::mcp::http_server::{self, McpEndpoint};
 use crate::net::{is_hop_by_hop, upstream_headers};
 use crate::orchestrator_runtime::run;
@@ -115,6 +116,11 @@ pub async fn handle(
         let sign_in = owner::sign_in();
         let served = state.mcp.serve(&sign_in, peer.ip(), parts, body, &forward);
         return served.await;
+    }
+    if state.socket == socket::Behind::Nothing
+        && let Some(route) = http_without_node::Route::of(&parts.method, parts.uri.path())
+    {
+        return route.serve(&state, peer.ip(), parts, body).await;
     }
     forward(&state, peer.ip(), parts, body).await
 }

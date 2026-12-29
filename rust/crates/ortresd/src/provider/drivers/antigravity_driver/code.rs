@@ -746,8 +746,11 @@ impl AntigravityLaunch {
                 self.setup_error("configure", issue),
             ));
         }
-        let executable = env
-            .installation
+        let installation = (env.installation)().await.ok_or_else(|| {
+            let detail = "Could not read provider installation settings.";
+            AntigravityProbeError::Setup(self.setup_error("resolve", detail))
+        })?;
+        let executable = installation
             .resolve(
                 Some(&self.settings.binary_path),
                 Some(&self.process_environment),
@@ -803,20 +806,22 @@ impl AntigravityLaunch {
             probe_usage: Some(Arc::new(move || {
                 let (launch, env) = (Arc::clone(&probe_usage), Arc::clone(&usage_env));
                 async move {
-                    let resolved = env
-                        .installation
-                        .resolve(
-                            Some(&launch.settings.binary_path),
-                            Some(&launch.process_environment),
-                        )
-                        .await;
+                    let resolved = match (env.installation)().await {
+                        Some(installation) => installation
+                            .resolve(
+                                Some(&launch.settings.binary_path),
+                                Some(&launch.process_environment),
+                            )
+                            .await
+                            .ok(),
+                        None => None,
+                    };
                     let run = Arc::clone(&env.run_usage_command);
                     let usage = make_antigravity_usage_probe(
                         AntigravityUsageProbeInput {
                             profile_directory: launch.directories.profile.clone(),
                             auth_method: auth_method.as_str().to_owned(),
                             resolve_executable: resolved
-                                .ok()
                                 .map(|executable| executable.executable_path),
                             base_env: Some(launch.process_environment.clone()),
                         },

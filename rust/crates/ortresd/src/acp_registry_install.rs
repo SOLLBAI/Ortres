@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use futures::stream::BoxStream;
+use ortres_fs::metadata::strip_verbatim;
 use ortres_provider::provider_acp_registry::server_acp_registry_support::package_command_candidates::{
     package_command_candidates, with_preferred_path, without_npm_prefix,
 };
@@ -57,13 +58,14 @@ const ENDED_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Ends an install early: on request, or once the lease is no longer confirmed.
 #[derive(Clone)]
-pub(super) struct Stop {
+pub(crate) struct Stop {
     requested: watch::Receiver<bool>,
-    held: Arc<Held>,
+    /// `None` for an install under a permit of this process, which cannot lapse.
+    held: Option<Arc<Held>>,
 }
 
 impl Stop {
-    pub(super) fn new(requested: watch::Receiver<bool>, held: Arc<Held>) -> Self {
+    pub(crate) fn new(requested: watch::Receiver<bool>, held: Option<Arc<Held>>) -> Self {
         Self { requested, held }
     }
 
@@ -73,18 +75,18 @@ impl Stop {
     }
 
     pub(super) fn is_stopped(&self) -> bool {
-        *self.requested.borrow() || !self.held.is_held()
+        *self.requested.borrow() || self.held.as_ref().is_some_and(|held| !held.is_held())
     }
 }
 
-fn error(reason: &str, detail: impl Into<String>) -> AcpRegistryError {
+pub(crate) fn error(reason: &str, detail: impl Into<String>) -> AcpRegistryError {
     AcpRegistryError {
         reason: reason.to_owned(),
         detail: detail.into(),
     }
 }
 
-pub(super) fn install_failed(detail: impl Into<String>) -> AcpRegistryError {
+pub(crate) fn install_failed(detail: impl Into<String>) -> AcpRegistryError {
     error("install_failed", detail)
 }
 
@@ -136,24 +138,47 @@ impl BinaryPaths {
     }
 }
 
-pub(super) struct Installer {
-    pub(super) platform: String,
-    pub(super) platform_target: Option<&'static str>,
-    pub(super) environment: Environment,
-    pub(super) tools_dir: String,
-    pub(super) receipts_dir: PathBuf,
-    pub(super) open_archive: OpenArchive,
-    pub(super) stop: Stop,
+pub(crate) struct Installer {
+    pub(crate) platform: String,
+    pub(crate) platform_target: Option<&'static str>,
+    pub(crate) environment: Environment,
+    pub(crate) tools_dir: String,
+    pub(crate) receipts_dir: PathBuf,
+    pub(crate) open_archive: OpenArchive,
+    pub(crate) stop: Stop,
+}
+
+/// What an installed agent starts with.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Installed {
+    pub(crate) command: String,
+    /// Of a package, whose command may start others beside it.
+    pub(crate) bin_directory: Option<String>,
+}
+
+impl From<AcpRegistryPackageInstallReceipt> for Installed {
+    fn from(receipt: AcpRegistryPackageInstallReceipt) -> Self {
+        Self {
+            command: receipt.executable_path,
+            bin_directory: Some(receipt.bin_directory),
+        }
+    }
 }
 
 impl Installer {
-    pub(super) async fn install(
+    pub(crate) async fn install(
         &self,
         agent: &AcpRegistryAgent,
         distribution: &ResolvedAcpRegistryDistribution,
-    ) -> Outcome<()> {
+    ) -> Outcome<Installed> {
         match (&distribution.binary_target, &distribution.package_name) {
-            (Some(target), _) => self.install_binary(agent, target).await,
+            (Some(target), _) => {
+                let command = self.install_binary(agent, target).await?;
+                Ok(Installed {
+                    command,
+                    bin_directory: None,
+                })
+            }
             (None, Some(package)) => {
                 self.ensure_global_package(agent, distribution.kind, package)
                     .await
@@ -163,6 +188,37 @@ impl Installer {
                 agent.id
             ))),
         }
+    }
+
+    /// Whether this version of a binary, or an earlier one, is installed. `None` for a command
+    /// path that leaves its folder.
+    pub(crate) fn has_binary(
+        &self,
+        agent: &AcpRegistryAgent,
+        target: &AcpRegistryBinaryTarget,
+    ) -> Option<Outcome<bool>> {
+        let paths = self.binary_paths(agent, target)?;
+        let executable = paths.command_in(&paths.install_root);
+        if !executable.exists() {
+            return Some(Ok(self.has_binary_version(&agent.id)));
+        }
+        let valid = self.assert_executable_in_root(&paths.install_root, &executable, false);
+        Some(valid.map(|_| true).map_err(|fault| {
+            fault.worded(|| format!("Could not validate cached ACP Registry agent {}.", agent.id))
+        }))
+    }
+
+    /// `hasInstalledBinaryVersion`.
+    fn has_binary_version(&self, agent_id: &str) -> bool {
+        let targets = resolve_acp_registry_platform_target_candidates(self.platform_target);
+        let versions = fs::read_dir(join(&self.tools_dir, &[agent_id]));
+        versions.is_ok_and(|versions| {
+            versions.flatten().any(|version| {
+                targets
+                    .iter()
+                    .any(|target| version.path().join(target).exists())
+            })
+        })
     }
 
     fn is_windows(&self) -> bool {
@@ -322,7 +378,7 @@ impl Installer {
         &self,
         agent: &AcpRegistryAgent,
         target: &AcpRegistryBinaryTarget,
-    ) -> Outcome<()> {
+    ) -> Outcome<String> {
         let paths = self.binary_paths(agent, target).ok_or_else(|| {
             error(
                 "archive_invalid",
@@ -425,7 +481,7 @@ impl Installer {
         target: &AcpRegistryBinaryTarget,
         paths: &BinaryPaths,
         folder: &Path,
-    ) -> Result<(), Fault> {
+    ) -> Result<String, Fault> {
         let executable = paths.command_in(&paths.install_root);
         if executable.exists() {
             return self.assert_executable_in_root(&paths.install_root, &executable, false);
@@ -446,7 +502,7 @@ impl Installer {
         target: &AcpRegistryBinaryTarget,
         paths: &BinaryPaths,
         temporary: &Path,
-    ) -> Result<(), Fault> {
+    ) -> Result<String, Fault> {
         let extraction = temporary.join("extracted");
         fs::create_dir_all(&extraction)?;
         let kind = archive_kind(&target.archive);
@@ -635,12 +691,13 @@ impl Installer {
         Ok(())
     }
 
+    /// The real path of the executable.
     fn assert_executable_in_root(
         &self,
         root: &Path,
         executable: &Path,
         make_executable: bool,
-    ) -> Result<(), Fault> {
+    ) -> Result<String, Fault> {
         let invalid = |detail: &str| Err(error("archive_invalid", detail).into());
         let executable = fs::canonicalize(executable)?;
         if !executable.starts_with(fs::canonicalize(root)?) {
@@ -656,7 +713,8 @@ impl Installer {
         if !metadata.is_file() || !(self.is_windows() || has_executable_mode(&metadata)) {
             return invalid("ACP Registry archive command is not a regular executable file.");
         }
-        Ok(())
+        let executable = executable.to_str().ok_or(Fault::Other)?;
+        Ok(strip_verbatim(executable))
     }
 
     async fn ensure_global_package(
@@ -664,7 +722,7 @@ impl Installer {
         agent: &AcpRegistryAgent,
         distribution: &str,
         package_spec: &str,
-    ) -> Outcome<()> {
+    ) -> Outcome<Installed> {
         let manager_name = package_manager_for(distribution).unwrap_or_default();
         let manager = self
             .resolve_executable(manager_name.to_owned(), &self.environment)
@@ -684,9 +742,12 @@ impl Installer {
             spec: package_spec,
             manager: &manager,
         };
-        let recorded = self.has_package_receipt(&package);
-        if recorded && distribution == "npx" {
-            return Ok(());
+        let receipt = self.read_package_receipt(&package);
+        let recorded = receipt.is_some();
+        if let Some(receipt) = receipt
+            && distribution == "npx"
+        {
+            return Ok(receipt.into());
         }
         let package_root = self.package_install_root(agent, distribution);
         fs::create_dir_all(&package_root).map_err(|_| {
@@ -710,7 +771,7 @@ impl Installer {
             if !recorded {
                 self.write_package_receipt(&existing)?;
             }
-            return Ok(());
+            return Ok(existing.into());
         }
         let install_environment = with_preferred_path(
             &environment,
@@ -737,7 +798,8 @@ impl Installer {
                     "ACP Registry installed {package_spec}, but could not resolve its global command."
                 ))
             })?;
-        self.write_package_receipt(&installed)
+        self.write_package_receipt(&installed)?;
+        Ok(installed.into())
     }
 
     async fn discover(
@@ -833,15 +895,13 @@ impl Installer {
     }
 
     /// `readPackageReceipt`, whose receipt is still good.
-    fn has_package_receipt(&self, package: &Package<'_>) -> bool {
+    fn read_package_receipt(
+        &self,
+        package: &Package<'_>,
+    ) -> Option<AcpRegistryPackageInstallReceipt> {
         let path =
             self.package_receipt_path(&package.agent.id, package.distribution, package.manager);
-        let Some(receipt) = read_text(&path)
-            .as_deref()
-            .and_then(AcpRegistryPackageInstallReceipt::decode_json)
-        else {
-            return false;
-        };
+        let receipt = AcpRegistryPackageInstallReceipt::decode_json(&read_text(&path)?)?;
         let expected = AcpRegistryPackageInstallReceipt {
             bin_directory: self.package_bin_directory(package.agent, package.distribution),
             executable_path: receipt.executable_path.clone(),
@@ -854,19 +914,17 @@ impl Installer {
             || executable.parent() != Some(Path::new(&receipt.bin_directory))
             || !executable.exists()
         {
-            return false;
+            return None;
         }
         if package.distribution != "npx" {
-            return true;
+            return Some(receipt);
         }
         let identity = parse_npx_package_spec(package.spec);
-        receipt.package_version.as_ref() == Some(&identity.version)
-            && receipt
-                .package_root
-                .and_then(|root| read_manifest(&root, None))
-                .is_some_and(|found| {
-                    found.name == identity.name && found.version == identity.version
-                })
+        let found = read_manifest(receipt.package_root.as_deref()?, None)?;
+        let is_same = receipt.package_version.as_ref() == Some(&identity.version)
+            && found.name == identity.name
+            && found.version == identity.version;
+        is_same.then_some(receipt)
     }
 
     fn write_package_receipt(&self, receipt: &AcpRegistryPackageInstallReceipt) -> Outcome<()> {

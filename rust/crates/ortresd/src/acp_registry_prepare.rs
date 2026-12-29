@@ -30,7 +30,7 @@ pub const PREPARE_LEASE_RENEW: &str = "acpRegistryPrepareLeaseRenew";
 pub const PREPARE_LEASE_RELEASE: &str = "acpRegistryPrepareLeaseRelease";
 
 /// Stops the install when the request's future is dropped.
-struct StopOnDrop(Arc<watch::Sender<bool>>);
+pub(crate) struct StopOnDrop(pub(crate) Arc<watch::Sender<bool>>);
 
 impl Drop for StopOnDrop {
     fn drop(&mut self) {
@@ -80,7 +80,7 @@ impl AcpRegistryCatalog {
         let stopping = Arc::new(watch::Sender::new(false));
         let _stop_with_request = StopOnDrop(stopping.clone());
         let held = Arc::new(Held::default());
-        let stop = Stop::new(stopping.subscribe(), held.clone());
+        let stop = Stop::new(stopping.subscribe(), Some(held.clone()));
         let installer = Installer {
             platform: host.platform,
             platform_target,
@@ -106,7 +106,7 @@ impl AcpRegistryCatalog {
                 (installed.is_ok() && distribution.kind == "binary").then_some(&agent.id);
             lease.release(reserved).await;
             match installed {
-                Ok(()) => Ok(json!({
+                Ok(_) => Ok(json!({
                     "agentId": agent.id,
                     "version": agent.version,
                     "distribution": distribution.kind,

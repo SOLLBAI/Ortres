@@ -104,6 +104,41 @@ pub fn apply(tables: &mut Tables, changes: &Changes) {
     }
 }
 
+/// Leaves what each event says and to which thread, but not when it came, which command wrote it or
+/// where a command ended.
+pub fn forget_order(tables: &mut Tables) {
+    let events = std::mem::take(tables.get_mut("orchestration_events").unwrap());
+    let mut events: Vec<Cells> = events.into_values().collect();
+    for event in &mut events {
+        for column in [
+            "sequence",
+            "event_id",
+            "stream_version",
+            "command_id",
+            "correlation_id",
+        ] {
+            event.shift_remove(column);
+        }
+        event.retain(|_, cell| !cell.is_null());
+    }
+    events.sort_by_cached_key(|event| {
+        let mut event = Value::Object(event.clone());
+        event.sort_all_objects();
+        event.to_string()
+    });
+    let numbered = events.into_iter().enumerate();
+    tables.insert(
+        "orchestration_events".to_owned(),
+        numbered
+            .map(|(number, event)| (number.to_string(), event))
+            .collect(),
+    );
+    let receipts = tables.get_mut("orchestration_command_receipts").unwrap();
+    for receipt in receipts.values_mut() {
+        receipt.shift_remove("result_sequence");
+    }
+}
+
 fn shown(value: Option<&Value>) -> String {
     value.map_or_else(|| "absent".to_owned(), Value::to_string)
 }
@@ -263,6 +298,20 @@ mod tests {
             first_difference(&node, &cell).unwrap(),
             "t[a].x\n  Node: null\n  Rust: 1"
         );
+    }
+
+    #[test]
+    fn forgets_the_order_of_events_but_not_what_they_say() {
+        let events = |first: Value, second: Value| {
+            let mut tables = tables(json!({ "orchestration_events": { "1": first, "2": second } }));
+            forget_order(&mut tables);
+            tables
+        };
+        let a = |sequence: i64| json!({ "sequence": sequence, "stream_id": "a" });
+        let b = |sequence: i64| json!({ "stream_id": "b", "sequence": sequence, "x": null });
+        let node = events(a(1), b(2));
+        assert_eq!(first_difference(&node, &events(b(1), a(2))), None);
+        assert!(first_difference(&node, &events(a(1), a(2))).is_some());
     }
 
     #[test]

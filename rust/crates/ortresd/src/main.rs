@@ -292,6 +292,7 @@ mod guest_share_service;
 mod guest_view;
 mod html_render;
 mod http_cors;
+mod http_without_node;
 mod ignore_patterns;
 mod image_mime;
 mod inference;
@@ -702,6 +703,7 @@ mod terminal_session;
 mod terminal_shell;
 mod terminal_wire;
 mod terminal_without_node;
+mod texts_without_node;
 #[cfg(test)]
 #[path = "git/test_git_workflow.rs"]
 mod test_git_workflow;
@@ -711,7 +713,6 @@ mod test_program;
 #[cfg(test)]
 #[path = "git/test_task_folder_git.rs"]
 mod test_task_folder_git;
-mod texts_without_node;
 mod thread_management_input;
 mod thread_projection_rpcs;
 mod thread_search_rpcs;

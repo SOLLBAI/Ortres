@@ -47,9 +47,9 @@ use crate::node_calls::NodeCalls;
 use crate::vcs_write::Held;
 
 #[path = "acp_registry_install.rs"]
-mod install;
+pub(crate) mod install;
 #[path = "acp_registry_prepare.rs"]
-mod prepare;
+pub(crate) mod prepare;
 
 pub const SEARCH_HOST: &str = "acpRegistrySearchHost";
 pub const UNINSTALL_LEASE: &str = "acpRegistryUninstallLease";
@@ -60,7 +60,7 @@ pub const UNINSTALL_LEASE_RELEASE: &str = "acpRegistryUninstallLeaseRelease";
 const QUERY_MAX_LENGTH: usize = 120;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// `REGISTRY_REQUEST_TIMEOUT`, for the response and again for its body.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// Past Node's own 30 s wait for the permit (`ACQUIRE_TIMEOUT`), so Node answers first.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(35);
@@ -98,9 +98,9 @@ pub fn is_valid_prepare(payload: &Value) -> bool {
 /// Downloads the index; `None` for anything but a complete successful response.
 type FetchIndex = Box<dyn Fn() -> BoxFuture<'static, Option<Vec<u8>>> + Send + Sync>;
 
-type ArchiveChunks = BoxStream<'static, Result<Vec<u8>, ()>>;
+pub(crate) type ArchiveChunks = BoxStream<'static, Result<Vec<u8>, ()>>;
 /// Starts the download of an archive; an error for anything but a successful response.
-type OpenArchive =
+pub(crate) type OpenArchive =
     Arc<dyn Fn(String) -> BoxFuture<'static, Result<ArchiveChunks, ()>> + Send + Sync>;
 
 #[derive(Clone)]
@@ -135,21 +135,13 @@ impl AcpRegistryCatalog {
     /// For the server whose `stateDir` is given: `deriveServerPaths` (apps/server/src/config.ts)
     /// puts it, `caches` and `tools` side by side in the base directory.
     pub fn new(state_dir: &Path) -> Self {
-        let client = ortres_provider::outbound_client::client_builder()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .user_agent("ortres")
-            .build()
-            .ok();
+        let client = client();
         let index_client = client.clone();
         let fetch: FetchIndex = Box::new(move || {
             let client = index_client.clone();
             Box::pin(async move { download(&client?, ACP_REGISTRY_URL).await })
         });
-        let open_archive: OpenArchive = Arc::new(move |url| {
-            let client = client.clone();
-            Box::pin(async move { open_archive(&client.ok_or(())?, &url).await })
-        });
-        Self::with_downloads(state_dir, fetch, open_archive)
+        Self::with_downloads(state_dir, fetch, archives(client))
     }
 
     #[cfg(test)]
@@ -312,6 +304,22 @@ impl AcpRegistryCatalog {
     }
 }
 
+/// For the index and the archives.
+pub(crate) fn client() -> Option<reqwest::Client> {
+    ortres_provider::outbound_client::client_builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .user_agent("ortres")
+        .build()
+        .ok()
+}
+
+pub(crate) fn archives(client: Option<reqwest::Client>) -> OpenArchive {
+    Arc::new(move |url| {
+        let client = client.clone();
+        Box::pin(async move { open_archive(&client.ok_or(())?, &url).await })
+    })
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -356,7 +364,11 @@ async fn open_archive(client: &reqwest::Client, url: &str) -> Result<ArchiveChun
 
 /// `decodeRegistryText`.
 fn decode_index(text: &str) -> Option<Vec<AcpRegistryAgent>> {
-    let envelope = decode_registry_index_envelope(&serde_json::from_str(text).ok()?)?;
+    decode_index_value(&serde_json::from_str(text).ok()?)
+}
+
+pub(crate) fn decode_index_value(index: &Value) -> Option<Vec<AcpRegistryAgent>> {
+    let envelope = decode_registry_index_envelope(index)?;
     let agents: Vec<_> = envelope
         .agents
         .iter()
@@ -370,7 +382,7 @@ fn decode_index(text: &str) -> Option<Vec<AcpRegistryAgent>> {
 }
 
 /// `writeRegistryCache`: Node may read or replace the file at any time.
-fn write_cache(cache_file: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn write_cache(cache_file: &Path, text: &str) -> io::Result<()> {
     let directory = cache_file.parent().unwrap_or(cache_file);
     std::fs::create_dir_all(directory)?;
     let temporary = directory.join(format!(

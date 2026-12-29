@@ -29,7 +29,8 @@ use super::provider_api::PullRequestProviderApi;
 use super::pull_request_merge_event::{
     FilesViewedStore, ProjectShells, PullRequestService, PullRequestServiceDependencies, make,
 };
-use super::pull_request_rpc::{PullRequestRpc, decode_payload};
+use super::pull_request_rpc::{PullRequestRpc, decode_diff, decode_payload};
+use super::verdict_labels::{SupportedProject, wire_error};
 use crate::forge::source_control_github::server_git_hub_app_access::GitHubAppAccess;
 use crate::forge::source_control_github::server_git_hub_graph_ql_client::GitHubGraphQlClient;
 use crate::forge::source_control_github::server_git_hub_pull_request_provider::GitHubPullRequestProvider;
@@ -395,14 +396,7 @@ impl PullRequestLive {
             return Box::pin(self.call_across(method, &input, payload)).await;
         }
         let target = input.get("reference").unwrap_or(&input);
-        let service = &self.rpc.pull_requests;
-        let project = service
-            .require_project(target)
-            .await
-            .map_err(|_| hand_back())?;
-        if project.kind != "github" {
-            return Err(hand_back());
-        }
+        let project = self.served_project(target).await?;
         let reference = live_listings::reference_in(&project, &target["number"]);
         self.catch_up(&reference).await?;
         if !WRITES.contains(&method) {
@@ -423,6 +417,46 @@ impl PullRequestLive {
                 json!({ "name": "Error", "message": error.to_string() }),
             ))
         })
+    }
+
+    /// The project of a pull request that is read here. Node says why another one is not served;
+    /// without a Node, this does.
+    pub(super) async fn served_project(
+        &self,
+        reference: &Value,
+    ) -> Result<SupportedProject, Failure> {
+        let project = self.rpc.pull_requests.require_project(reference).await;
+        let project = project.map_err(|error| {
+            if self.node.answers_here() {
+                Failure::Fail(wire_error(error))
+            } else {
+                hand_back()
+            }
+        })?;
+        if project.kind != "github" {
+            return Err(hand_back());
+        }
+        Ok(project)
+    }
+
+    /// Whether the schema of the diff takes `payload`.
+    pub fn reads_diff(payload: &Value) -> bool {
+        decode_diff(payload).is_some()
+    }
+
+    /// `POST /api/pull-requests/diff`. `None` for a body that its schema refuses.
+    pub async fn diff_for_http(&self, payload: &Value) -> Option<Result<Value, Failure>> {
+        let input = decode_diff(payload)?;
+        let work = async {
+            self.services.require_settings()?;
+            let project = self.served_project(&input).await?;
+            let reference = live_listings::reference_in(&project, &input["number"]);
+            self.catch_up(&reference).await?;
+            let diff = self.rpc.pull_requests.diff(&input).await;
+            diff.map(Arc::unwrap_or_clone)
+                .map_err(|error| Failure::Fail(wire_error(error)))
+        };
+        Some(work.boxed().await)
     }
 
     /// Forgets the reads that Node's writes, refreshes and turns have made old.

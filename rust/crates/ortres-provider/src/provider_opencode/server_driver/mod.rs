@@ -61,6 +61,8 @@ pub type OpenCode2AdapterFactory =
 /// What a status check in another process found last. `None` before its first check.
 pub type KnownRuntimeFn = Arc<dyn Fn() -> Option<ProbedOpenCode> + Send + Sync>;
 
+pub type KeepOwnerFn = Arc<dyn Fn(&Arc<OpenCodeServerOwner>) + Send + Sync>;
+
 /// The services `create` reads (`OpenCodeDriverEnv`).
 #[derive(Clone)]
 pub struct OpenCodeDriverEnv {
@@ -80,7 +82,7 @@ pub struct OpenCodeDriverEnv {
     pub go_usage_url: String,
     pub sleep: Sleep,
     /// Told of each instance's server owners, so that the end of the process can stop them.
-    pub keep_owner: Arc<dyn Fn(&Arc<OpenCodeServerOwner>) + Send + Sync>,
+    pub keep_owner: KeepOwnerFn,
 }
 
 /// `makeOpenCodeDriver`: OpenCode, or a 1.x fork whose instances belong to another driver.

@@ -278,8 +278,10 @@ async fn node_reads_its_own_config_folder_and_the_worker_any_other() {
         },
     });
     let host = environment("/home/claude");
-    let history: Arc<dyn ClaudeHistory> =
-        Arc::new(NodeHistory::new(Arc::clone(&node.calls), &host));
+    let history: Arc<dyn ClaudeHistory> = Arc::new(NodeHistory::new(
+        Arc::clone(&node.calls),
+        Some("/home/claude".to_owned()),
+    ));
 
     let resolve = resolve_claude_settings(Arc::clone(&history), host.clone());
     let resolved = resolve(ResolveSettingsOptions {
@@ -341,7 +343,7 @@ async fn node_reads_its_own_config_folder_and_the_worker_any_other() {
 #[tokio::test]
 async fn an_unanswered_history_fails_and_is_asked_again() {
     let host = environment("/home/claude");
-    let history = NodeHistory::new(away(), &host);
+    let history = NodeHistory::new(away(), Some("/home/claude".to_owned()));
     for method in ["forkSession", "getSessionMessages"] {
         let error = history.run(method, "s", &json!({}), &host).await;
         assert_eq!(error.unwrap_err().method, method);

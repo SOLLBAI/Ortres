@@ -30,7 +30,9 @@ fn read(
     match method {
         "getSessionMessages" => {
             let messages = sessions::messages(config_dir, session_id, options["dir"].as_str());
-            messages.map(Value::Array).map_err(|error| error.to_string())
+            messages
+                .map(Value::Array)
+                .map_err(|error| error.to_string())
         }
         "resolveSettings" => settings::resolve(config_dir, options, managed::Machine::read()?),
         _ => Err("This server cannot do this with the sessions of Claude yet.".to_owned()),

@@ -6,6 +6,7 @@
 //! Port of `packages/provider-acp-registry/src/server/driver.ts` lines 1136–1292: sign-in and the
 //! agent's own sessions and model providers, each dropping what it makes stale.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use futures::FutureExt;
@@ -116,6 +117,16 @@ impl AcpRegistrySessionManagementService {
             environment: self.state.environment.clone(),
             model_discovery: None,
         }
+    }
+
+    /// `agent`: what the catalog starts the agent of this instance from.
+    pub fn launch(&self) -> (&AcpRegistrySettings, &HashMap<String, String>) {
+        (&self.state.settings, &self.state.environment)
+    }
+
+    /// `providersChanged`.
+    pub async fn providers_changed(&self) {
+        self.state.invalidate_enrichment_cache().await;
     }
 
     pub async fn list_sessions(

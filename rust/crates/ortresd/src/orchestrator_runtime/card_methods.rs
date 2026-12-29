@@ -32,6 +32,7 @@ use crate::secrets::secret_requests::{
     self, SecretRequestAnswer, SecretRequests, SecretRequestsDependencies,
 };
 use crate::settings_plain::utf16_len;
+use crate::without_node::acp_registry_answers;
 
 pub const ANSWER_SECRET: &str = "secrets.answerRequest";
 pub const ACCEPT_URL_AUTH: &str = "server.acceptAcpRegistryUrlAuth";
@@ -191,13 +192,16 @@ async fn answer_secret(
     answered.await.map_err(failed)?
 }
 
-/// Node keeps the pages that its own agents and the provider settings ask for.
+/// The pages that the provider settings ask for are where the providers are: in Node, or here
+/// without it.
 async fn accept_url_auth(threads: &RunningThreads, payload: &Value) -> Result<Value, Failure> {
     let input = read_url_auth(payload).ok_or_else(|| invalid(ACCEPT_URL_AUTH))?;
     if threads.agents.accept_url_authentication(&input).await {
-        Ok(json!({ "accepted": true }))
-    } else {
-        Err(hand_back_because(HandBack::Unsupported))
+        return Ok(json!({ "accepted": true }));
+    }
+    match acp_registry_answers::accept_url_authentication(&input).await {
+        Some(accepted) => Ok(json!({ "accepted": accepted })),
+        None => Err(hand_back_because(HandBack::Unsupported)),
     }
 }
 

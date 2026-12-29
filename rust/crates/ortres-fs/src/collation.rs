@@ -66,7 +66,7 @@ pub static COLLATOR: LazyLock<Option<CollatorBorrowed<'static>>> = LazyLock::new
 /// Sorts by `locale` without comparing with Node: there is none behind this process. Call it before
 /// anything is sorted. A locale that cannot be read sorts as English.
 pub fn sort_alone(locale: &str) {
-    let locale = locale.parse().unwrap_or_else(|_| locale!("en-US"));
+    let locale = locale.parse().unwrap_or(locale!("en-US"));
     let _ = ALONE.set(locale);
 }
 

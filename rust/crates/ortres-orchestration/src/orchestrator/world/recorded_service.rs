@@ -16,6 +16,7 @@ use crate::orchestrator::mode_limit::with_dispatch_mode_limit;
 use crate::orchestrator::recorded::Service;
 use crate::orchestrator::service::{AutoArmLimitRecovery, CancelDelegatedTaskInput};
 use crate::provider_adapter_registry::ProviderAdapterRegistryV2Error;
+use crate::provider_runtime_recovery_service::RecoveryTrigger;
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequest;
 
 fn cause_json(cause: &WriteCause) -> Value {
@@ -278,6 +279,34 @@ impl Service for World {
                 }
                 method => panic!("{method} has no recorded call yet"),
             })
+        }
+        .boxed()
+    }
+
+    fn recover<'a>(&'a self, step: &'a str) -> BoxFuture<'a, Result<Value, Value>> {
+        async move {
+            let recovery = self.recorded_recovery();
+            let trigger = match step {
+                "prepare" => {
+                    let prepared = recovery.prepare_for_shutdown().await;
+                    return prepared
+                        .map(|()| Value::Null)
+                        .map_err(|error| json!(error.to_string()));
+                }
+                "shutdown" => RecoveryTrigger::Shutdown,
+                "startup" => RecoveryTrigger::Startup,
+                step => panic!("unknown step {step}"),
+            };
+            let summary = recovery.reconcile(trigger).await;
+            let summary = summary.map_err(|error| json!(error.to_string()))?;
+            assert!(summary.skipped_threads.is_empty(), "{summary:?}");
+            Ok(json!({
+                "terminalizedRuns": summary.terminalized_runs,
+                "stoppedSessions": summary.stopped_sessions,
+                "closedRequests": summary.closed_requests,
+                "retiredEffects": summary.retired_effects,
+                "requeuedEffects": summary.requeued_effects,
+            }))
         }
         .boxed()
     }

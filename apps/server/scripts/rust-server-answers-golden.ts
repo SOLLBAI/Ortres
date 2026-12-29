@@ -4,7 +4,6 @@ import { goldenHome, requireGoldenPath } from "./rust-golden-home.ts";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { AuthSessionId } from "@ortres/contracts";
 import * as DateTime from "effect/DateTime";
@@ -164,11 +163,11 @@ const recordAccess = Effect.gen(function* () {
   ),
 );
 
-Effect.gen(function* () {
-  const recorded = { themes: yield* recordThemes, access: yield* recordAccess };
-  yield* Effect.sync(() => {
-    NodeFS.mkdirSync(NodePath.dirname(output), { recursive: true });
-    NodeFS.writeFileSync(output, `${JSON.stringify(recorded, null, 1)}\n`);
-    console.log(`${recorded.themes.length} themes, ${recorded.access.length} events`);
-  });
-}).pipe(Effect.provide(NodeServices.layer), NodeRuntime.runMain);
+const recorded = await Effect.runPromise(
+  Effect.all({ themes: recordThemes, access: recordAccess }).pipe(
+    Effect.provide(NodeServices.layer),
+  ),
+);
+NodeFS.mkdirSync(NodePath.dirname(output), { recursive: true });
+NodeFS.writeFileSync(output, `${JSON.stringify(recorded, null, 1)}\n`);
+console.log(`${recorded.themes.length} themes, ${recorded.access.length} events`);

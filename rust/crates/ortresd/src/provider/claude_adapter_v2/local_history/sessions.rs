@@ -8,7 +8,8 @@ use std::io::{self, BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use serde_json::{Map, Value, json};
+use ortres_protocol::frame::decode_frame;
+use serde_json::{Map, Value};
 
 struct Entry {
     uuid: String,
@@ -69,7 +70,11 @@ impl Transcript {
     }
 
     fn add(&mut self, line: &str) {
-        let Ok(value) = ortres_protocol::frame::parse_json(line) else {
+        // Claude Code can cut text inside an emoji, which only this decoder accepts.
+        let decoded = Some(line)
+            .filter(|line| line.starts_with('{'))
+            .and_then(|line| decode_frame(line).ok()?.pop());
+        let Some(value) = decoded else {
             return;
         };
         let known = ["user", "assistant", "system", "attachment", "progress"];
@@ -251,7 +256,7 @@ fn message(mut entry: Value) -> Value {
         }
     }
     message.insert("parent_tool_use_id".to_owned(), Value::Null);
-    message.insert("parent_agent_id".to_owned(), json!(null));
+    message.insert("parent_agent_id".to_owned(), Value::Null);
     if let Some(timestamp) = entry.get_mut("timestamp") {
         message.insert("timestamp".to_owned(), timestamp.take());
     }
@@ -260,7 +265,7 @@ fn message(mut entry: Value) -> Value {
 
 /// The folder that Claude Code keeps the sessions of `dir` in. It cuts long names and adds a hash
 /// of its own, so those are not found by this name.
-fn project_folder(dir: &str) -> String {
+pub(super) fn project_folder(dir: &str) -> String {
     let kept = |unit: u16| {
         u8::try_from(unit)
             .ok()

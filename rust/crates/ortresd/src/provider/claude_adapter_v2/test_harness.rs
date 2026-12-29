@@ -10,12 +10,14 @@ use futures::FutureExt as _;
 use futures::StreamExt as _;
 use futures::future::BoxFuture;
 use ortres_provider::claude_model_catalog::ClaudeModelCatalog;
+use ortres_provider::claude_process::ClaudeSpawnOptions;
 use ortres_provider::claude_query_runner::{
     ClaudeQueryTimeouts, ClaudeQueryTransport, CloseFuture,
 };
 use ortres_provider::claude_query_runner_layer::{
     ClaudeAgentSdkQueryOpenInput, ClaudeAgentSdkQueryRunner, ClaudeAgentSdkSessionForkInput,
-    ClaudeAgentSdkSubagentLookupInput, ClaudeHistoryWorkerHost, ClaudeSessionForkResult,
+    ClaudeAgentSdkSubagentLookupInput, ClaudeHistory, ClaudeHistoryWorkerHost,
+    ClaudeSessionForkResult,
 };
 use ortres_provider::claude_query_runner_session::{
     ClaudeAgentSdkQueryRunnerError, ClaudeAgentSdkQuerySession,
@@ -77,6 +79,8 @@ pub type Resolve = Arc<dyn Fn(&ResolveSettingsOptions) -> Result<Value, String> 
 pub struct Seen {
     /// The options of each query opened.
     pub options: Vec<Map<String, Value>>,
+    /// The arguments of each process.
+    pub arguments: Vec<Vec<String>>,
     pub stdout: Vec<mpsc::UnboundedSender<Value>>,
     /// The user messages the processes read.
     pub offered: Vec<Value>,
@@ -215,6 +219,7 @@ impl ClaudeQueryTransport for FakeCli {
 struct RecordingRunner {
     runner: Arc<ClaudeAgentSdkQueryRunner<FakeCli>>,
     seen: Arc<Mutex<Seen>>,
+    reads_history: bool,
 }
 
 impl ClaudeQueryRunner for RecordingRunner {
@@ -235,8 +240,8 @@ impl ClaudeQueryRunner for RecordingRunner {
             }
             seen.options.push(input.options.clone());
         }
-        // The history worker that a continued turn reads is not installed here.
-        input.resume = false;
+        // Without a history of the test, there is no worker to read one with.
+        input.resume &= self.reads_history;
         ClaudeQueryRunner::open(Arc::clone(&self.runner), input)
     }
 
@@ -280,6 +285,8 @@ pub struct Options {
     pub environment: Vec<(String, String)>,
     pub answer: Answer,
     pub resolve: Resolve,
+    /// Where a continued turn reads the history of its session.
+    pub history: Option<Arc<dyn ClaudeHistory>>,
     pub read_program: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     pub installation_gate: Option<Arc<dyn ExecutionGate>>,
     pub idle_compaction: Option<&'static str>,
@@ -308,6 +315,7 @@ impl Default for Options {
                 })
             }),
             resolve: Arc::new(|_| Ok(json!({}))),
+            history: None,
             read_program: Arc::new(|| None),
             installation_gate: None,
             idle_compaction: None,
@@ -757,9 +765,13 @@ fn query_runner(seen: &Arc<Mutex<Seen>>, options: &Options) -> ClaudeAgentSdkQue
     let on_prompt = Arc::clone(&options.on_prompt);
     let (close_delay, read_delay) = (options.close_delay, options.read_delay);
     ClaudeAgentSdkQueryRunner {
-        spawn: Arc::new(move |_, _| {
+        spawn: Arc::new(move |launch: ClaudeSpawnOptions, _| {
             let (to_client, stdout) = mpsc::unbounded_channel();
-            lock(&seen).stdout.push(to_client.clone());
+            {
+                let mut seen = lock(&seen);
+                seen.stdout.push(to_client.clone());
+                seen.arguments.push(launch.args);
+            }
             let cli = FakeCli {
                 seen: Arc::clone(&seen),
                 answer: Arc::clone(&answer),
@@ -771,10 +783,12 @@ fn query_runner(seen: &Arc<Mutex<Seen>>, options: &Options) -> ClaudeAgentSdkQue
             };
             async move { Ok(cli) }.boxed()
         }),
-        history: Arc::new(ClaudeHistoryWorkerHost {
-            executable_path: "/nowhere/ortres-node".to_owned(),
-            is_executable: false,
-            entry: "/nowhere/claude-history-worker.mjs".to_owned(),
+        history: options.history.clone().unwrap_or_else(|| {
+            Arc::new(ClaudeHistoryWorkerHost {
+                executable_path: "/nowhere/ortres-node".to_owned(),
+                is_executable: false,
+                entry: "/nowhere/claude-history-worker.mjs".to_owned(),
+            })
         }),
         host_environment: Vec::new(),
         agent_scope: Arc::new(AgentScope),
@@ -798,6 +812,7 @@ fn adapter_input(
     home_directory: String,
 ) -> ClaudeAdapterV2Input {
     let runner = Arc::new(query_runner(seen, &options));
+    let reads_history = options.history.is_some();
     let limits = Arc::clone(seen);
     let catalog = options
         .model_catalog
@@ -835,6 +850,7 @@ fn adapter_input(
         query_runner: Arc::new(RecordingRunner {
             runner,
             seen: Arc::clone(seen),
+            reads_history,
         }),
         continuation_requests,
         mcp_sessions: options.mcp_sessions,

@@ -465,6 +465,22 @@ async fn finds_the_pull_request_of_a_status_as_node_does() {
 }
 
 #[tokio::test]
+async fn forgets_the_pull_request_of_a_folder_with_another_spelling() {
+    let cases = golden()["cases"].as_array().unwrap();
+    let is_kept = |case: &&Value| case["name"] == "an open one, kept until it is forgotten";
+    let mut case = cases.iter().find(is_kept).unwrap().clone();
+    let mut asked = 0;
+    for step in case["steps"].as_array_mut().unwrap() {
+        if step["ask"] == "pullRequestStatus" {
+            step["payload"]["cwd"] = json!("$/work/../work");
+            asked += 1;
+        }
+    }
+    assert_eq!(asked, 3);
+    repeat(&case).await;
+}
+
+#[tokio::test]
 async fn finds_the_pull_request_of_a_branch_to_clean_up_as_node_does() {
     repeat_all("storageCleanupPullRequest").await;
 }

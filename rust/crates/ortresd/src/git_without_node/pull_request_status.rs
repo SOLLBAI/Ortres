@@ -358,7 +358,8 @@ impl Server {
                 is_local: true,
                 remote_name: None,
             };
-            let checkout = self.pull_requests_at(cwd)?;
+            // `forget` counts under the real path, whatever spelling a caller has.
+            let checkout = self.pull_requests_at(&real_path(cwd).await)?;
             let is_default = details["isDefaultBranch"] == true;
             let refresh = if input["refreshMissingPullRequest"] == true {
                 Refresh::Missing

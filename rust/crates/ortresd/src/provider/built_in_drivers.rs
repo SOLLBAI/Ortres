@@ -220,6 +220,7 @@ pub struct DriversWithoutNodeEnv {
     pub pi: PiDriverEnv,
     pub omp: OmpDriverEnv,
     pub no_name: NoNameDriverEnv,
+    pub acp_registry: AcpRegistryDriverEnv,
 }
 
 pub fn drivers_without_node(env: &DriversWithoutNodeEnv) -> Vec<Arc<dyn AnyProviderDriver>> {
@@ -244,6 +245,7 @@ pub fn drivers_without_node(env: &DriversWithoutNodeEnv) -> Vec<Arc<dyn AnyProvi
         })),
         Arc::new(omp_driver(&env.omp)),
         Arc::new(no_name_driver(&env.no_name)),
+        Arc::new(acp_registry_driver(&env.acp_registry)),
     ]
 }
 
