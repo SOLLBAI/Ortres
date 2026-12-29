@@ -153,8 +153,8 @@ export const scheduledFlow = {
           dedupe: { replayKey: "{{headers.x-delivery}}" },
         },
       });
-      const call = async (delivery) => {
-        const response = await fetch(`${server.origin}${hooked.webhook.path}`, {
+      const call = async (delivery, path = hooked.webhook.path) => {
+        const response = await fetch(`${server.origin}${path}`, {
           method: "POST",
           headers: { "content-type": "application/json", "x-delivery": delivery },
           body: JSON.stringify({ what: delivery }),
@@ -174,6 +174,42 @@ export const scheduledFlow = {
         delivered.text.replaceAll(/webhook-data-\w+/g, "webhook-data"),
       );
       await waitForRun(server.client, delivered.threadId, 1);
+
+      const refused = async (step, method, payload) => {
+        const exit = await server.client.request(method, payload);
+        expectEqual(exit._tag, "Failure", step);
+        record(step, exit);
+      };
+      const none = { id: "scheduled-task:none" };
+      await refused("a task in a thread that is not there", "scheduledTasks.upsert", {
+        id: "scheduled-task:lost",
+        title: "Lost",
+        prompt: "Lost",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 3_600_000 },
+        projectId: ids.projectId,
+        threadId: "thread-that-is-not-there",
+        threadMode: "continue",
+        workspaceStrategy: { type: "root" },
+        modelSelection: ANSWERS,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      await refused("a webhook task run by hand", "scheduledTasks.runNow", { id: hook });
+      await refused("a run of no task", "scheduledTasks.runNow", none);
+      await refused("pausing no task", "scheduledTasks.setEnabled", { ...none, enabled: false });
+      await refused("a new URL for no task", "scheduledTasks.rotateWebhookToken", none);
+      await refused("a new URL for a task without one", "scheduledTasks.rotateWebhookToken", {
+        id: nightly,
+      });
+      record("deleting no task", await server.client.request("scheduledTasks.delete", none));
+      const { task: rotated } = await tasks.request("scheduledTasks.rotateWebhookToken", {
+        id: hook,
+      });
+      expect(rotated.webhook.path !== hooked.webhook.path, "A new path");
+      record("a task with a new URL", summary(rotated));
+      record("the old URL", await call("three"));
+      record("the new URL", await call("four", rotated.webhook.path));
 
       await tasks.request("orchestration.dispatchCommand", {
         type: "thread.delete",
