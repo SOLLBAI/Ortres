@@ -39,6 +39,12 @@ export async function runCliCommand() {
       import("@ortres/provider-cursor/server/worker"),
     ]);
     await runCursorSdkWorker(NodeServices.layer);
+  } else if (command === "__muse-sdk-worker") {
+    const [NodeServices, { runMuseSdkWorker }] = await Promise.all([
+      import("@effect/platform-node/NodeServices"),
+      import("@ortres/provider-muse/server/worker"),
+    ]);
+    await runMuseSdkWorker(NodeServices.layer);
   } else {
     // Before anything here can spawn: providers and terminals inherit process.env.
     const { takeSidecarEnv } = await import("./sidecarEnv.ts");

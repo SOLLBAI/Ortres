@@ -1,21 +1,13 @@
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { dispatch } from "./codex-flow.mjs";
-import {
-  createProject,
-  getProjection,
-  launchThread,
-  makeIds,
-  summarizeProjection,
-  waitForPendingRequest,
-  waitForThread,
-} from "./flows.mjs";
-import { makeGitRepository, sleep, TERMINAL_RUN_STATUSES } from "./harness.mjs";
+import { createPathMask, sleep, unwrapExit } from "./harness.mjs";
+import { expectEqual, Flow } from "./thread-flows.mjs";
 
 const ENDPOINT_VARIABLES =
-  /^(KIRO|GROK|XAI|OPENCODE|FX|PI|OMP|AI_GATEWAY|CURSOR|AGY|ANTIGRAVITY|GEMINI|GOOGLE)_/i;
+  /^(KIRO|GROK|XAI|OPENCODE|FX|PI|OMP|AI_GATEWAY|CURSOR|MUSE|META|AGY|ANTIGRAVITY|GEMINI|GOOGLE)_/i;
 
 function writeProgram(folder, name, script, args) {
   NodeFS.mkdirSync(folder, { recursive: true });
@@ -35,13 +27,17 @@ function writeProgram(folder, name, script, args) {
  * Keeps the machine's own agent out: the user's home is an empty folder, no variable of the agent
  * is passed on, and the scenario program is the first of its name on PATH.
  */
-export function isolate(tmp, repoRoot, { program: name, script, kind, variables }) {
-  const root = NodePath.join(tmp, "agent");
+export function isolate(
+  tmp,
+  repoRoot,
+  { program: name, script, kind, variables, folder = "agent", bin = "bin" },
+) {
+  const root = NodePath.join(tmp, folder);
   const userHome = NodePath.join(tmp, "user");
   // Without it PowerShell keeps its cache in the working directory.
   NodeFS.mkdirSync(NodePath.join(userHome, "AppData", "Local"), { recursive: true });
   const program = writeProgram(
-    NodePath.join(root, "bin"),
+    NodePath.join(root, bin),
     name,
     NodePath.join(repoRoot, "rust/tools/scenarios", script),
     [kind, root],
@@ -50,20 +46,40 @@ export function isolate(tmp, repoRoot, { program: name, script, kind, variables 
   const inherited = Object.keys(process.env).filter((key) => ENDPOINT_VARIABLES.test(key));
   const file = NodePath.join(root, "agent.ndjson");
   return {
+    root,
     program,
+    pathKey,
     env: {
       ...Object.fromEntries(inherited.map((key) => [key, ""])),
       HOME: userHome,
       USERPROFILE: userHome,
-      [pathKey]: `${NodePath.dirname(program)}${NodePath.delimiter}${process.env[pathKey] ?? ""}`,
+      [pathKey]: process.env[pathKey] ?? "",
       ...variables?.(root, repoRoot),
     },
     log: () =>
-      NodeFS.readFileSync(file, "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line)),
+      NodeFS.existsSync(file)
+        ? NodeFS.readFileSync(file, "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line))
+        : [],
   };
+}
+
+async function allEnded(pids) {
+  const running = () =>
+    [...new Set(pids)].filter((pid) => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    });
+  const deadline = Date.now() + 10_000;
+  while (running().length > 0) {
+    if (Date.now() > deadline) throw new Error(`The agent outlived the server: ${running()}`);
+    await sleep(100);
+  }
 }
 
 /** Cursor's public API, as far as a status check reads it. */
@@ -90,10 +106,75 @@ async function serveCursorApi() {
   };
 }
 
+/** The id that Ortres gives a message for OpenCode 1.x. */
+const OPENCODE_MESSAGE = /msg_[0-9a-f]{12}[0-9A-Za-z]{28}/g;
+
+/** Starts the server with one or more scenario agents, and `instances` made of their programs. */
+async function agentFlow(name, { agents, instances, serve }, { startPeer, repoRoot }, run) {
+  let fakes;
+  const api = await serve?.();
+  const start = (extra = {}) =>
+    startPeer({
+      ...extra,
+      prepare(folder) {
+        fakes ??= agents.map((agent) => isolate(folder, repoRoot, agent));
+        const [first] = fakes;
+        const folders = fakes.map(({ program }) => NodePath.dirname(program));
+        return {
+          env: {
+            ...Object.assign({}, ...fakes.map(({ env }) => env)),
+            [first.pathKey]: [...folders, first.env[first.pathKey]].join(NodePath.delimiter),
+            ...api?.env,
+            // Both servers store states that come at once as one, so what is stored would depend
+            // on the clock.
+            ORTRES_PROVIDER_COMMIT_BATCHING: "false",
+          },
+          settings: { projectSettingsFolded: true, ...instances(fakes) },
+        };
+      },
+    });
+  let backend = await start();
+  const maskPaths = createPathMask([
+    ["TMP", backend.tmp],
+    ["HOME", backend.home],
+    ["USER_HOME", NodeOS.homedir()],
+    ["REPO", repoRoot],
+  ]);
+  const context = {
+    backend,
+    client: backend.client,
+    home: backend.home,
+    maskPaths: (text) => maskPaths(text).replace(OPENCODE_MESSAGE, "<MESSAGE>"),
+    async restart() {
+      const { tmp, token } = backend;
+      await backend.stop({ keep: true });
+      backend = await start({ tmp, token });
+      Object.assign(context, { backend, client: backend.client });
+    },
+  };
+  const flow = new Flow(name, context);
+  try {
+    await flow.open();
+    await run(flow, fakes);
+  } finally {
+    flow.close();
+    await backend.stop();
+    api?.close();
+  }
+}
+
+/** Nothing asked the agent for what it does not know. */
+function expectKnown(log) {
+  const wrong = log.filter((entry) => entry.refused || entry.unknown);
+  if (wrong.length > 0) {
+    throw new Error(`The agent was asked for more than it knows: ${JSON.stringify(wrong)}`);
+  }
+}
+
 /**
- * The same conversation with every agent: a message, a command that is approved, one that is
- * refused, a question where the agent has one, a stop, and a message after a restart. An agent
- * without `decisions` asks for no approval, so its commands run at once.
+ * The same conversation with every agent. One without `decisions` asks for no approval, one that
+ * `asksAgain` does so after an approval for the session, and one that is `lostByCrash` starts no
+ * turn after the agent's death until the server restarts.
  */
 function turnsFlow({
   name,
@@ -102,7 +183,15 @@ function turnsFlow({
   agent,
   question,
   decisions,
+  asksAgain = false,
+  lostByCrash = false,
+  crashStatus = "failed",
+  lastingDecision = "acceptForSession",
   turnCalls,
+  /** Reads the account's limits that the agent reports. */
+  limits = false,
+  /** No process of the agent may outlive a server. */
+  endsWithServer = false,
   instance = ({ program }) => ({ config: { binaryPath: program } }),
   serve,
 }) {
@@ -111,218 +200,408 @@ function turnsFlow({
   return {
     name,
     threads: true,
-    async run({ startPeer, repoRoot }, record) {
-      const ids = makeIds();
-      let fake;
-      const api = await serve?.();
-      const start = (tmp) =>
-        startPeer({
-          tmp,
-          prepare(folder) {
-            fake ??= isolate(folder, repoRoot, agent);
-            return {
-              env: { ...fake.env, ...api?.env },
-              settings: {
-                projectSettingsFolded: true,
-                defaultModelSelection: MODEL,
-                providerInstances: {
-                  [instanceId]: {
-                    driver,
-                    displayName: "Scenario agent",
-                    enabled: true,
-                    ...instance(fake),
-                  },
-                },
-              },
-            };
+    async run(peers, record) {
+      const settings = {
+        agents: [agent],
+        serve,
+        instances: ([fake]) => ({
+          defaultModelSelection: MODEL,
+          providerInstances: {
+            [instanceId]: {
+              driver,
+              displayName: "Scenario agent",
+              enabled: true,
+              ...instance(fake),
+            },
           },
-        });
+        }),
+      };
+      await agentFlow(name, settings, peers, async (flow, [fake]) => {
+        const thread = await flow.thread("a", MODEL, { runtimeMode: "approval-required" });
+        let sent = 0;
+        const turn = async (message, text, status, during) => {
+          sent += 1;
+          await thread.send(message, { text });
+          if (during) await during();
+          await thread.over(message, status);
+          await flow.quiet();
+        };
+        const said = async (text) => {
+          const last = (await thread.said()).at(-1);
+          expectEqual(last, `assistant: ${text} Turn ${sent} of this session.`, "The answer");
+        };
+        /** The run counts as running before the agent has the turn. */
+        const begun = async (message) => {
+          const { id } = await thread.runOf(message);
+          const deadline = Date.now() + 60_000;
+          for (;;) {
+            const { messages } = await thread.projection();
+            if (messages.some((one) => one.runId === id && one.text === "Waiting.")) return id;
+            if (Date.now() > deadline) throw new Error("The agent did not begin to wait");
+            await sleep(50);
+          }
+        };
+        const restart = async () => {
+          const pids = fake.log().map(({ pid }) => pid);
+          await flow.restart();
+          if (endsWithServer) await allEnded(pids);
+        };
+        const decide = (message, decision) => () => thread.decide(`answer-${message}`, decision);
 
-      let server = await start();
-      const { threadId } = ids;
-      let step = 100;
-      const nextId = () =>
-        ids.projectId.replace(/[0-9a-f]{12}$/, (step++).toString(16).padStart(12, "0"));
-      const send = (text) =>
-        dispatch(server.client, {
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: nextId(),
-          threadId,
-          messageId: nextId(),
-          text,
-          attachments: [],
-          modelSelection: MODEL,
-          dispatchMode: { type: "start_immediately" },
-        });
-      const respond = (requestId, fields) =>
-        dispatch(server.client, {
-          type: "runtime-request.respond",
-          commandId: nextId(),
-          threadId,
-          requestId,
-          ...fields,
-        });
-      const decide = async (decision) => {
-        const pending = await waitForPendingRequest(server.client, threadId);
-        await respond(pending.id, { decision });
-        return { kind: pending.kind, responseCapability: pending.responseCapability };
-      };
-      const choose = async (label) => {
-        const pending = await waitForPendingRequest(server.client, threadId);
-        const { turnItems } = await getProjection(server.client, threadId);
-        const { questions } = turnItems.find((item) => item.requestId === pending.id);
-        await respond(pending.id, {
-          answers: Object.fromEntries(questions.map((one) => [one.id, label])),
-        });
-        return { kind: pending.kind, questions };
-      };
-      let ordinal = 1;
-      const ended = async (status) => {
-        const over = ordinal++;
-        const run = await waitForThread(server.client, threadId, ({ runs }) =>
-          runs.find(
-            (one) =>
-              one.ordinal === over &&
-              TERMINAL_RUN_STATUSES.has(one.status) &&
-              (one.status === "failed" || one.checkpointId !== null),
-          ),
+        await turn("hello", "Say hello", "completed");
+        await turn(
+          "run",
+          "Please run the command",
+          "completed",
+          decisions && decide("run", "accept"),
         );
-        if (run.status !== status) {
-          const { turnItems } = await getProjection(server.client, threadId);
-          const last = turnItems.findLast((item) => item.runId === run.id);
-          throw new Error(`Run ${over} is ${run.status}, not ${status}: ${JSON.stringify(last)}`);
-        }
-      };
-
-      try {
-        const workspace = makeGitRepository(NodePath.join(server.tmp, "workspace-agent"));
-        await createProject(server.client, ids, workspace, "Agent Project");
-        await launchThread(server.client, {
-          commandId: ids.launchCommandId,
-          threadId,
-          projectId: ids.projectId,
-          title: "Agent thread",
-          modelSelection: MODEL,
-          runtimeMode: "approval-required",
-          initialMessage: { messageId: ids.firstMessageId, text: "Say hello", attachments: [] },
-        });
-        await ended("completed");
-
-        await send("Please run the command");
-        if (decisions) record(`${name}.approval.accepted`, await decide("accept"));
-        await ended("completed");
-
         if (decisions) {
-          await send("Please run the command again");
-          record(`${name}.approval.refused`, await decide("decline"));
-          await ended("completed");
+          await turn(
+            "refused",
+            "Please run the command again",
+            "completed",
+            decide("refused", "decline"),
+          );
+          await said("The command was refused.");
+          const lasting = "Please run the command in this session";
+          await turn("lasting", lasting, "completed", decide("lasting", lastingDecision));
+          const answers = asksAgain && decide("unasked", "accept");
+          await turn("unasked", "Please run the command once more", "completed", answers);
+          await said("The command ran.");
         }
-
         if (question) {
-          await send("Please ask me");
-          record(`${name}.question`, await choose("Blue"));
-          await ended("completed");
+          await turn("ask", "Please ask me", "completed", async () => {
+            const request = await thread.pending();
+            const { questions } = await thread.until("the question", () =>
+              [...thread.records.values()].find(
+                (one) => one.requestId === request.id && one.questions,
+              ),
+            );
+            await thread.command("runtime-request.respond", "answer", {
+              requestId: request.id,
+              answers: Object.fromEntries(questions.map((one) => [one.id, "Blue"])),
+            });
+          });
+          await said("You chose Blue.");
         }
-
-        await send("Please wait");
-        const waiting = await waitForThread(server.client, threadId, ({ runs }) =>
-          runs.find((run) => run.ordinal === ordinal && run.status === "running"),
-        );
-        // The run counts as running before the agent has the turn; stop one that has begun.
-        const deadline = Date.now() + 60_000;
-        const begun = ({ messages }) => messages.some((message) => message.text === "Waiting.");
-        while (!begun(await getProjection(server.client, threadId))) {
-          if (Date.now() > deadline) throw new Error("The agent did not begin the turn to stop");
-          await sleep(50);
-        }
-        await dispatch(server.client, {
-          type: "run.interrupt",
-          commandId: nextId(),
-          threadId,
-          runId: waiting.id,
+        await turn("wait", "Please wait", "interrupted", async () => {
+          const runId = await begun("wait");
+          await thread.command("run.interrupt", "stop", { runId });
         });
-        await ended("interrupted");
-        record(
-          `${name}.beforeRestart`,
-          summarizeProjection(await getProjection(server.client, threadId)),
-        );
 
-        await server.stop({ keep: true });
-        server = await start(server.tmp);
-        await send("Say hello after the restart");
-        await ended("completed");
-        const projection = await getProjection(server.client, threadId);
-        record(`${name}.afterRestart`, summarizeProjection(projection));
-        record(
-          `${name}.usage`,
-          projection.providerTurns.map(({ ordinal, status, tokenUsage, turnTokenUsage }) => ({
-            ordinal,
-            status,
-            tokenUsage: tokenUsage && { ...tokenUsage, updatedAt: undefined },
-            turnTokenUsage,
-          })),
-        );
-        record(
-          `${name}.items`,
-          projection.turnItems
-            .filter((item) => ["command_execution", "user_input_request"].includes(item.type))
-            .map(({ type, status, title, input, output, questions, answers }) => ({
-              type,
-              status,
-              title,
-              input,
-              output,
-              questions,
-              answers,
-            })),
-        );
+        await restart();
+        await turn("after", "Say hello after the restart", "completed");
+        await said("Hello.");
+        await turn("fail", "Please fail", "failed");
+        await turn("later", "Say hello after the error", "completed");
+        await said("Hello.");
+        await turn("crash", "Please crash", crashStatus);
+        if (lostByCrash) {
+          await turn("lost", "Say hello too early", "failed");
+          sent -= 1;
+          await flow.restart();
+        }
+        await turn("again", "Say hello after the exit", "completed");
+        await said("Hello.");
+
+        sent += 1;
+        await thread.send("cut", { text: "Please wait again" });
+        await begun("cut");
+        await restart();
+        await turn("end", "Say hello at the end", "completed");
+        await said("Hello.");
 
         const log = fake.log();
-        const wrong = log.filter((entry) => entry.refused || entry.unknown);
-        if (wrong.length > 0) {
-          throw new Error(`The agent was asked for more than it knows: ${JSON.stringify(wrong)}`);
-        }
+        expectKnown(log);
         const turns = log.filter(({ method, call }) => turnCalls.includes(method ?? call));
-        if (turns.length !== ordinal - 1 || new Set(turns.map((turn) => turn.session)).size !== 1) {
-          throw new Error(
-            `Not ${ordinal - 1} turns in one native session: ${JSON.stringify(turns)}`,
-          );
+        if (turns.length !== sent || new Set(turns.map((one) => one.session)).size !== 1) {
+          throw new Error(`Not ${sent} turns in one native session: ${JSON.stringify(turns)}`);
         }
-        const last = projection.messages.findLast((message) => message.role === "assistant")?.text;
-        if (last !== `Hello. Turn ${ordinal - 1} of this session.`) {
-          throw new Error(`The thread was not continued after the restart: ${last}`);
-        }
-        const answers = log.flatMap(({ decision }) => (decision === undefined ? [] : [decision]));
-        if (JSON.stringify(answers) !== JSON.stringify(decisions ?? [])) {
-          throw new Error(`The agent heard ${JSON.stringify(answers)}`);
-        }
+        const heard = log.flatMap(({ decision }) => (decision === undefined ? [] : [decision]));
+        expectEqual(heard, decisions ?? [], "The decisions that the agent heard");
         const { session } = turns[0];
         record(
-          `${name}.native`,
+          "native",
           log.flatMap(({ method, call, configId, value, modelId, ...entry }) =>
             entry.session === session && (method ?? call) !== undefined
               ? [{ call: method ?? call, configId, value, modelId }]
               : [],
           ),
         );
+        const { providerTurns } = await thread.projection();
+        record(
+          "usage",
+          providerTurns.map(({ ordinal, status, tokenUsage, turnTokenUsage }) => ({
+            ordinal,
+            status,
+            tokenUsage: tokenUsage && { ...tokenUsage, updatedAt: undefined },
+            turnTokenUsage,
+          })),
+        );
+        if (limits) {
+          const deadline = Date.now() + 30_000;
+          for (;;) {
+            const config = unwrapExit(
+              await flow.client.request("server.getConfig", {}),
+              "server.getConfig",
+            );
+            const { auth, usageLimits } = config.providers.find(
+              (provider) => provider.instanceId === instanceId,
+            );
+            if (usageLimits?.windows[0]?.usedPercent === sent) {
+              record("limits", { label: auth.label, limits: usageLimits });
+              break;
+            }
+            if (Date.now() > deadline) {
+              throw new Error(`The limits did not arrive: ${JSON.stringify(usageLimits)}`);
+            }
+            await sleep(100);
+          }
+        }
+        await flow.compare(record);
+      });
+    },
+  };
+}
+
+/** A model server that says whether the gateway told it whose request it serves. */
+async function serveModel(heard) {
+  const server = NodeHttp.createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    const answer = (status, value) => {
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify(value));
+    };
+    if (request.headers.authorization !== "Bearer fake-scenario") return answer(401, {});
+    if (request.url === "/v1/models") {
+      return answer(200, { data: [{ id: "linked", owned_by: "vllm" }] });
+    }
+    if (request.url !== "/v1/chat/completions") return answer(404, {});
+    // Not the server's own check of the model, which no session is behind.
+    if (body.includes("Scenario OpenCode")) {
+      heard.push({
+        session: request.headers["x-proxy-session-id"] !== undefined,
+        turn: request.headers["x-proxy-turn-id"] !== undefined,
+      });
+    }
+    return answer(200, {
+      choices: [{ message: { content: "Hello from the server." }, finish_reason: "stop" }],
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+/**
+ * A model server is linked to an instance that has a thread open, and unlinked again. Each change
+ * ends the agent's server: a thread that is `lostByChange` starts no turn after it, a new one does.
+ * Only an agent that is `tracked` names its session to the gateway.
+ */
+function modelServerFlow(name, version, tracked, lostByChange) {
+  const instanceId = `scenario-${name}`;
+  const own = { instanceId, model: "scenario/scenario" };
+  const linked = { instanceId, model: "t3-scenario/linked" };
+  const instance = ({ program }) => ({
+    driver: "opencode",
+    displayName: "Scenario agent",
+    enabled: true,
+    config: { binaryPath: program },
+  });
+  return {
+    name,
+    threads: true,
+    async run(peers, record) {
+      const heard = [];
+      const models = await serveModel(heard);
+      const settings = {
+        agents: [{ program: "opencode", script: "fake-opencode.mjs", kind: version }],
+        instances: ([fake]) => ({
+          defaultModelSelection: own,
+          providerInstances: { [instanceId]: instance(fake) },
+        }),
+      };
+      try {
+        await agentFlow(name, settings, peers, async (flow, [fake]) => {
+          const call = async (method, payload) =>
+            unwrapExit(await flow.client.request(method, payload), method);
+          const offers = async (model, wanted) => {
+            const deadline = Date.now() + 60_000;
+            for (;;) {
+              const { providers } = await call("server.getConfig", {});
+              const found = providers.find((one) => one.instanceId === instanceId);
+              if (found?.models.some(({ slug }) => slug === model) === wanted) return;
+              if (Date.now() > deadline) {
+                throw new Error(`Wrong models after the change: ${JSON.stringify(found)}`);
+              }
+              await sleep(200);
+            }
+          };
+          let thread = await flow.thread("a", own);
+          let turns = 0;
+          const followed = () => fake.log().filter(({ follows }) => follows).length;
+          /** Changes the instance and waits until the thread that is open follows the new server. */
+          const change = async (provider, offered) => {
+            const before = followed();
+            await call("server.updateSettings", {
+              patch: { providerInstances: { [instanceId]: provider } },
+            });
+            await offers(linked.model, offered);
+            const deadline = Date.now() + 60_000;
+            while (!lostByChange && followed() === before) {
+              if (Date.now() > deadline) throw new Error("The thread did not find the new server");
+              await sleep(50);
+            }
+          };
+          const says = async (message, modelSelection, text) => {
+            await thread.send(message, { text: "Say hello", modelSelection });
+            await thread.over(message);
+            await flow.quiet();
+            turns += 1;
+            const answer = `assistant: ${text} Turn ${turns} of this session.`;
+            expectEqual((await thread.said()).at(-1), answer, `After ${message}`);
+          };
+          const loses = async (message, modelSelection, next) => {
+            if (!lostByChange) return;
+            await thread.send(message, { text: "Say hello too early", modelSelection });
+            await thread.over(message, "failed");
+            await flow.quiet();
+            thread = await flow.thread(next, modelSelection);
+            turns = 0;
+          };
+          await says("own", own, "Hello.");
+
+          const server = {
+            displayName: "Scenario",
+            baseUrl: models.baseUrl,
+            apiKey: "fake-scenario",
+            enabled: true,
+          };
+          await call("server.updateSettings", {
+            patch: { inferenceServers: { scenario: server } },
+          });
+          await call("server.refreshInferenceServers", { id: "scenario" });
+          const link = { ...instance(fake), inferenceServerId: "scenario" };
+          await change(link, true);
+          await loses("early", linked, "b");
+          await says("linked", linked, "Hello from the server.");
+          await says("more", linked, "Hello from the server.");
+
+          await change(instance(fake), false);
+          await loses("late", own, "c");
+          await says("unlinked", own, "Hello.");
+
+          expectKnown(fake.log());
+          const whose = { session: tracked, turn: tracked };
+          expectEqual(heard, [whose, whose], "What the model server heard");
+          record("requests", heard);
+          await flow.compare(record);
+        });
       } finally {
-        await server.stop();
-        api?.close();
+        models.close();
       }
     },
   };
 }
 
-const openCode = (name, version, turnCall) =>
+/**
+ * A message that is sent while an update replaces the agent's program waits for the update. Kiro
+ * and Cursor have no update in Ortres.
+ */
+const updatesFlow = {
+  name: "provider-updates",
+  threads: true,
+  async run(peers, record) {
+    const updated = [
+      ["opencode", "fake-opencode.mjs", "1", "opencode-ai", "POST /session/:session/prompt_async"],
+      ["pi", "fake-pi.mjs", "pi", "@earendil-works/pi-coding-agent", "prompt"],
+      ["omp", "fake-pi.mjs", "omp", "@oh-my-pi/pi-coding-agent", "prompt"],
+    ].map(([driver, script, kind, npmPackage, turnCall]) => ({
+      driver,
+      npmPackage,
+      turnCall,
+      selection: { instanceId: `scenario-${driver}`, model: "scenario/scenario" },
+      // Where bun keeps its programs, so that bun updates them.
+      agent: { program: driver, script, kind, folder: `agent-${driver}`, bin: ".bun/bin" },
+    }));
+    const settings = {
+      agents: [
+        ...updated.map(({ agent }) => agent),
+        { program: "bun", script: "fake-bun.mjs", kind: "bun", folder: "bun" },
+      ],
+      instances: (fakes) => ({
+        defaultModelSelection: updated[0].selection,
+        providerInstances: Object.fromEntries(
+          updated.map(({ driver, selection }, index) => [
+            selection.instanceId,
+            {
+              driver,
+              displayName: driver,
+              enabled: true,
+              config: { binaryPath: fakes[index].program },
+            },
+          ]),
+        ),
+      }),
+    };
+    await agentFlow("provider-updates", settings, peers, async (flow, fakes) => {
+      const bun = fakes.at(-1);
+      const updates = () =>
+        bun
+          .log()
+          .filter(({ args }) => args?.[0] === "i")
+          .map(({ args }) => args.at(-1));
+      for (const [index, one] of updated.entries()) {
+        const { driver, npmPackage, turnCall, selection } = one;
+        const release = NodePath.join(bun.root, "release");
+        NodeFS.rmSync(release, { force: true });
+        const thread = await flow.thread(driver, selection);
+        const { instanceId } = selection;
+        const update = flow.client.request("server.updateProvider", {
+          provider: driver,
+          instanceId,
+        });
+        const deadline = Date.now() + 60_000;
+        while (updates().length <= index) {
+          if (Date.now() > deadline) throw new Error(`No update of ${driver} began`);
+          await sleep(50);
+        }
+        expectEqual(updates().at(-1), `${npmPackage}@latest`, "What bun was asked to update");
+        const turns = () =>
+          fakes[index].log().filter(({ method, call }) => (method ?? call) === turnCall).length;
+        await thread.send(driver, { text: "Say hello" });
+        await thread.runOf(driver);
+        await sleep(2_000);
+        expectEqual(turns(), 0, `Turns of ${driver} during its update`);
+        NodeFS.writeFileSync(release, "");
+        await thread.over(driver);
+        await flow.quiet();
+        expectEqual(turns(), 1, `Turns of ${driver} after its update`);
+        const { providers } = unwrapExit(await update, "server.updateProvider");
+        const { updateState } = providers.find((provider) => provider.instanceId === instanceId);
+        record(`update ${driver}`, { status: updateState.status, message: updateState.message });
+        expectKnown(fakes[index].log());
+      }
+      await flow.compare(record);
+    });
+  },
+};
+
+const openCode = (name, version, turnCall, decisions, crash) =>
   turnsFlow({
     name,
     driver: "opencode",
     model: "scenario/scenario",
     agent: { program: "opencode", script: "fake-opencode.mjs", kind: version },
     question: true,
-    decisions: ["once", "reject"],
+    decisions,
+    ...crash,
     turnCalls: [turnCall],
   });
 
@@ -333,20 +612,34 @@ const pi = (kind) =>
     model: "scenario/scenario",
     agent: { program: kind, script: "fake-pi.mjs", kind },
     question: true,
-    decisions: ["accept", "decline"],
+    // Ortres gives the last answer itself.
+    decisions: ["accept", "decline", "accept", "accept"],
     turnCalls: ["prompt"],
   });
 
 export const providerFlows = [
-  openCode("opencode-turns", "1", "POST /session/:session/prompt_async"),
-  openCode("opencode2-turns", "2", "POST /api/session/:session/prompt"),
+  openCode(
+    "opencode-turns",
+    "1",
+    "POST /session/:session/prompt_async",
+    ["once", "reject", "always"],
+    { lostByCrash: true },
+  ),
+  openCode(
+    "opencode2-turns",
+    "2",
+    "POST /api/session/:session/prompt",
+    ["once", "reject", "once"],
+    { crashStatus: "interrupted" },
+  ),
   turnsFlow({
     name: "kiro-turns",
     driver: "kiro",
     model: "scenario-kiro",
     agent: { program: "kiro-cli", script: "fake-acp-providers.mjs", kind: "kiro" },
     question: false,
-    decisions: ["allow_once", "reject_once"],
+    decisions: ["allow_once", "reject_once", "allow_once", "allow_once"],
+    asksAgain: true,
     turnCalls: ["session/prompt"],
   }),
   turnsFlow({
@@ -355,7 +648,8 @@ export const providerFlows = [
     model: "scenario-grok",
     agent: { program: "grok", script: "fake-acp-providers.mjs", kind: "grok" },
     question: true,
-    decisions: ["allow_once", "reject_once"],
+    decisions: ["allow_once", "reject_once", "allow_once", "allow_once"],
+    asksAgain: true,
     turnCalls: ["session/prompt"],
   }),
   turnsFlow({
@@ -364,11 +658,24 @@ export const providerFlows = [
     model: "gateway:scenario-fx",
     agent: { program: "fx", script: "fake-acp-providers.mjs", kind: "fx" },
     question: false,
-    decisions: ["allow_once", "reject_once"],
+    decisions: ["allow_once", "reject_once", "allow_always"],
     turnCalls: ["session/prompt"],
   }),
   pi("pi"),
   pi("omp"),
+  turnsFlow({
+    name: "muse-turns",
+    driver: "muse",
+    model: "scenario-muse",
+    agent: { program: "muse", script: "fake-muse.mjs", kind: "muse" },
+    question: true,
+    // Muse was never recorded to offer an approval for the session, only one for the workspace.
+    decisions: ["allow_once", "abort", "allow_local_prefix"],
+    lastingDecision: "acceptAlways",
+    turnCalls: ["turn/start"],
+    limits: true,
+    endsWithServer: true,
+  }),
   turnsFlow({
     name: "cursor-turns",
     driver: "cursor",
@@ -392,4 +699,7 @@ export const providerFlows = [
     }),
     serve: serveCursorApi,
   }),
+  modelServerFlow("opencode-model-server", "1", false, true),
+  modelServerFlow("opencode2-model-server", "2", true, false),
+  updatesFlow,
 ];

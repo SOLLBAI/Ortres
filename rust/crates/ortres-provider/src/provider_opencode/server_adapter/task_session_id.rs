@@ -344,7 +344,7 @@ impl OpenCodeOpenSessionError {
                 "_tag": error.tag,
                 "operation": error.operation,
                 "detail": error.detail,
-                "message": error.to_string(),
+                "message": "",
             }),
             Self::Setup(error) => json!({
                 "_tag": "ProviderSetupError",
@@ -1666,6 +1666,7 @@ mod tests {
         let cause = &json!(error)["cause"];
         assert_eq!(cause["_tag"], "OpenCodeRuntimeError");
         assert_eq!(cause["operation"], "event.subscribe");
+        assert_eq!(cause["message"], "");
         assert_eq!(
             failing.disconnected(),
             [json!(t3_mcp_server_name("thread"))]

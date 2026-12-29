@@ -17,6 +17,7 @@ pub mod node_instances;
 pub mod node_launches;
 pub mod node_limit;
 pub mod node_mcp_sessions;
+pub mod node_muse;
 pub mod node_project_writes;
 pub mod node_settings;
 pub mod node_threads;

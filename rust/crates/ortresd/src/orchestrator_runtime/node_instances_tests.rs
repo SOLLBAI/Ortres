@@ -351,3 +351,25 @@ async fn the_models_of_a_run_are_those_node_shows_and_not_the_instances_own() {
         assert_eq!(fixture.instances.get_providers().await, [shown]);
     }
 }
+
+#[tokio::test]
+async fn tells_when_an_instance_is_made_anew_or_removed() {
+    let fixture = fixture();
+    let opencode = |script: &str| instance("opencode", "opencode", &json!({ "script": script }));
+    let input = |script: &str| {
+        let entry: Entry = serde_json::from_value(opencode(script)).unwrap();
+        entry.driver_input()
+    };
+    fixture.send(1, &[opencode("old")]);
+    let mut replaced = Box::pin(fixture.known.replaced(input("old")));
+    assert!(futures::poll!(&mut replaced).is_pending());
+    // A new status is no change of the instance.
+    fixture.send(2, &[opencode("old")]);
+    assert!(futures::poll!(&mut replaced).is_pending());
+    fixture.send(3, &[opencode("new")]);
+    replaced.await;
+
+    let removed = fixture.known.replaced(input("new"));
+    fixture.send(4, &[]);
+    removed.await;
+}

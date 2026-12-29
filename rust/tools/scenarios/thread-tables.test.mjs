@@ -134,3 +134,25 @@ NodeTest.test("the nodes of a projection may swap, but not differ", () => {
   NodeAssert.deepEqual(projection([first, second]), projection([second, first]));
   NodeAssert.notDeepEqual(projection([first, second]), projection([first, first]));
 });
+
+NodeTest.test("only the idle state of a session that is opened again does not count", () => {
+  const told = (...states) =>
+    histories(
+      states.map(([status, lastRunOrdinal]) => {
+        const payload = { id: "thread", status, lastRunOrdinal };
+        const type = "provider-thread.updated";
+        return { entity: entityOf(type, payload, "thread"), type, payload };
+      }),
+    );
+  const sent = [
+    ["idle", 1],
+    ["idle", 2],
+  ];
+  const ended = [
+    ["active", 2],
+    ["idle", 2],
+  ];
+  NodeAssert.deepEqual(told(...sent, ["idle", 2], ...ended), told(...sent, ...ended));
+  NodeAssert.notDeepEqual(told(...sent, ...ended, ["idle", 2]), told(...sent, ...ended));
+  NodeAssert.notDeepEqual(told(["idle", 1], ...ended), told(...sent, ...ended));
+});

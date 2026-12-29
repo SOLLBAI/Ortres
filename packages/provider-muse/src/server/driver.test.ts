@@ -210,6 +210,21 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
         expect(spawn.mock.calls.length).toBe(callsBeforeUsageRefresh);
         const refreshed = yield* instance.snapshot.refresh;
         expect(refreshed.usageLimits).toEqual(latest.usageLimits);
+
+        // ortresd reports the usage of the sessions it runs through the snapshot.
+        const checkedAt = "2030-01-01T00:00:00.000Z";
+        const windows = [
+          { id: "session", kind: "session" as const, label: "Session", usedPercent: 85 },
+        ];
+        yield* instance.snapshot.applyUsageLimits({ checkedAt, windows });
+        yield* instance.snapshot.applyUsageLimits({
+          checkedAt: "2029-01-01T00:00:00Z",
+          windows: [],
+        });
+        expect((yield* instance.snapshot.refresh).usageLimits).toMatchObject({
+          checkedAt,
+          windows,
+        });
         expect(refreshed.auth.label).toBe("tier-2");
       }),
   );

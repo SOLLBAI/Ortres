@@ -1,8 +1,6 @@
-// Stands in for `@cursor/sdk`. The server and its Cursor worker load this file first
-// (`NODE_OPTIONS`), and it answers their `require` of the SDK. The updates have the shapes of the
-// transcripts recorded for the replay tests. What a turn does follows from the words of the
-// message: "run" runs a command, "wait" stays open until it is stopped. Cursor's SDK asks for no
-// approval and puts no question.
+// Stands in for `@cursor/sdk`: the server and its Cursor worker load this file first
+// (`NODE_OPTIONS`), and it answers their `require` of the SDK. The message says what a turn does:
+// "run" a command, "wait" until it is stopped, "fail" in an error or "crash" the worker.
 const NodeCrypto = require("node:crypto");
 const NodeFS = require("node:fs");
 const NodeModule = require("node:module");
@@ -24,7 +22,9 @@ const logged = (entry) =>
 /** The user's words without what Ortres puts around them, whose instructions hold the words too. */
 const wordsOf = (message) => {
   const whole = typeof message === "string" ? message : message.text;
-  const latest = whole.split("which may continue or change that request:\n\n").at(-1);
+  const latest = whole
+    .split(/which may continue or change that request:\n\n|\n\nUser message:\n/)
+    .at(-1);
   return /<user_request>([\s\S]*)<\/user_request>/.exec(latest)?.[1] ?? latest;
 };
 
@@ -45,7 +45,7 @@ function startRun(agentId, message, { model, onDelta }) {
   let end;
   const done = new Promise((resolve) => (end = resolve));
   const emit = (update) => onDelta?.({ update });
-  const finish = async (status, result) => {
+  const finish = async (status, result, error) => {
     const usage = {
       inputTokens: 1887 + run.turnNumber,
       outputTokens: 21,
@@ -67,6 +67,7 @@ function startRun(agentId, message, { model, onDelta }) {
       requestId: NodeCrypto.randomUUID(),
       status,
       ...(result === undefined ? {} : { result }),
+      ...(error === undefined ? {} : { error }),
       model,
       durationMs: 5,
       ...(status === "finished" ? { usage: { ...usage, totalTokens: 2008 + run.turnNumber } } : {}),
@@ -82,10 +83,17 @@ function startRun(agentId, message, { model, onDelta }) {
       await emit({ type: "text-delta", text: "Waiting." });
       return;
     }
+    if (/\bcrash\b/i.test(text)) process.exit(1);
+    if (/\bfail\b/i.test(text)) {
+      await finish("error", undefined, { message: "Connection failed repeatedly" });
+      return;
+    }
     if (/\brun\b/i.test(text)) {
       const call = { callId: `tool_${NodeCrypto.randomUUID()}`, modelCallId: run.runId };
       const toolCall = { type: "shell", args: { command: COMMAND } };
       await emit({ type: "tool-call-started", ...call, toolCall });
+      // A command takes a moment; the server stores two states as one when they come at once.
+      await new Promise((resolve) => setTimeout(resolve, 200));
       const value = { exitCode: 0, signal: "", stdout: "approved\n", stderr: "", executionTime: 1 };
       const result = { status: "success", value };
       await emit({ type: "tool-call-completed", ...call, toolCall: { ...toolCall, result } });

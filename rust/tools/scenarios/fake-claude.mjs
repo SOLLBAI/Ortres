@@ -1,10 +1,7 @@
-// Stands in for the Claude CLI in its stream-json mode. It answers from this file alone, and what a
-// turn does follows from the words of the message, see `turnsByWord`. The frames follow the
-// recordings in apps/server/src/orchestration-v2/testkit/fixtures.
-//
-// The server names messages and items after Claude's ids, across all threads. A flow with one thread
-// that shows such ids puts the file `fixed-ids` beside the log: they then follow from the turn, and
-// are the same on every backend.
+// Stands in for the Claude CLI in its stream-json mode. The words of the message say what a turn
+// does, see `turnsByWord`; the frames follow orchestration-v2/testkit/fixtures. With the file
+// `fixed-ids` beside the log the ids follow from the turn: the server names items after them across
+// all threads, so only a flow with one thread may ask for that.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -199,11 +196,16 @@ const toolResult = (id, content, { details, parent = null, refused = false } = {
 
 const system = (subtype, fields) => emit({ type: "system", subtype, ...fields });
 
-const rateLimit = (info) =>
+/** What the account has used, for a server that asks for it in another process. */
+const usedFile = NodePath.join(root, "used");
+
+const rateLimit = (info) => {
+  NodeFS.writeFileSync(usedFile, String(Math.round(info.utilization * 100)));
   emit({
     type: "rate_limit_event",
     rate_limit_info: { rateLimitType: "five_hour", resetsAt: 1_893_456_000, ...info },
   });
+};
 
 /** A turn that the API refused, as the CLI reports it. */
 const apiFailure = (status, error, text) => {
@@ -850,7 +852,14 @@ const answers = {
   // An account with limits, so that the limits a turn reports have somewhere to show.
   get_usage: () => ({
     rate_limits_available: true,
-    rate_limits: { five_hour: { utilization: 7, resets_at: "2030-01-01T00:00:00Z" } },
+    rate_limits: {
+      five_hour: {
+        utilization: NodeFS.existsSync(usedFile)
+          ? Number(NodeFS.readFileSync(usedFile, "utf8"))
+          : 7,
+        resets_at: "2030-01-01T00:00:00Z",
+      },
+    },
   }),
   mcp_set_servers: ({ servers }) => {
     mcpServers = Object.keys(servers ?? {});

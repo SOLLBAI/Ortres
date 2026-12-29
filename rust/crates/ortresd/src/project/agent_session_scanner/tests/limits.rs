@@ -3,8 +3,6 @@
 use std::fs::{self, File};
 use std::io::Write as _;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
 use ortres_store::payload_scalars::iso_millis;
@@ -14,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::{Host, host, recent, write_file};
 use crate::project::agent_session_importer::inputs::AgentSessionRecentThread;
+use crate::project::agent_session_scanner::records::opened;
 use crate::workspace_paths::{path_join, path_resolve};
 
 const NOW_MS: i64 = 1_787_572_800_000;
@@ -1153,61 +1152,38 @@ async fn rechecks_codex_snapshot_cwd_after_replacement() {
     rechecks_snapshot_cwd_after_replacement("codex").await;
 }
 
-/// TS hooks `FileSystem.open` to grow the file during its read. Without an injectable filesystem,
-/// this keeps appending while the import reads; the Rust reader re-checks the file identity at EOF.
 #[tokio::test(flavor = "multi_thread")]
 async fn skips_growth_during_reading_without_exceeding_reserved_bytes() {
-    let mut skipped = false;
-    for _ in 0..20 {
-        let host = empty_host().await;
-        let workspace = workspace(&host, "workspace");
-        let relative = ".codex/sessions/2026/08/24/rollout-growing.jsonl";
-        let padding = "x".repeat(8 * 1024 * 1024);
-        let mut contents = String::new();
-        push_line(
-            &mut contents,
-            json!({
-                "type": "session_meta",
-                "payload": { "id": "growing-session", "cwd": workspace },
-            }),
-        );
-        push_line(
-            &mut contents,
-            json!({
-                "type": "event_msg",
-                "payload": {
-                    "type": "user_message",
-                    "message": "Do not import a changing file",
-                },
-            }),
-        );
-        push_line(
-            &mut contents,
-            json!({ "type": "progress", "padding": padding }),
-        );
-        write_transcript(&host, relative, &contents, NOW_MS);
-        let path = std::path::PathBuf::from(transcript_path(&host, relative));
-        let stop = Arc::new(AtomicBool::new(false));
-        let writer_stop = Arc::clone(&stop);
-        let writer = std::thread::spawn(move || {
-            let mut written = 0usize;
-            while !writer_stop.load(Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(1));
-                if let Ok(mut file) = fs::OpenOptions::new().append(true).open(&path)
-                    && file.write_all(b"\n{\"type\":\"progress\"}").is_ok()
-                {
-                    written += 1;
-                }
-            }
-            written
-        });
-        let outcomes = recent(&host, &workspace, Vec::new()).await;
-        stop.store(true, Ordering::SeqCst);
-        let written = writer.join().unwrap();
-        if written > 0 && matches!(outcomes.as_slice(), [AgentSessionRecentThread::Skipped]) {
-            skipped = true;
-            break;
-        }
-    }
-    assert!(skipped);
+    let host = empty_host().await;
+    let workspace = workspace(&host, "workspace");
+    let relative = ".codex/sessions/2026/08/24/rollout-growing.jsonl";
+    let mut contents = String::new();
+    push_line(
+        &mut contents,
+        json!({
+            "type": "session_meta",
+            "payload": { "id": "growing-session", "cwd": workspace },
+        }),
+    );
+    push_line(
+        &mut contents,
+        json!({
+            "type": "event_msg",
+            "payload": {
+                "type": "user_message",
+                "message": "Do not import a changing file",
+            },
+        }),
+    );
+    write_transcript(&host, relative, &contents, NOW_MS);
+    opened::change_once("rollout-growing.jsonl", |path| {
+        let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
+        file.write_all(b"{\"type\":\"progress\"}\n").unwrap();
+    });
+    let outcomes = recent(&host, &workspace, Vec::new()).await;
+    assert!(!opened::is_pending());
+    assert!(
+        matches!(outcomes.as_slice(), [AgentSessionRecentThread::Skipped]),
+        "{outcomes:?}"
+    );
 }

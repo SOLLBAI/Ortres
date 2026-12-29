@@ -203,6 +203,15 @@ export const MuseDriver: ProviderDriver<
       ),
     );
     const modelCatalog = snapshot.getSnapshot.pipe(Effect.map((current) => current.models));
+    const applyUsageLimits = (report: ProviderUsageLimitsReport) =>
+      usagePermit.withPermits(1)(
+        Effect.gen(function* () {
+          const previous = yield* Ref.get(latestUsage);
+          if (previous && Date.parse(report.checkedAt) < Date.parse(previous.checkedAt)) return;
+          yield* Ref.set(latestUsage, report);
+          yield* snapshot.applyUsageLimits({ ...report, complete: true });
+        }),
+      );
     const orchestrationAdapter = yield* makeMuseAdapterV2({
       instanceId,
       settings: effectiveConfig,
@@ -210,15 +219,7 @@ export const MuseDriver: ProviderDriver<
       modelCatalog,
       ...(eventLoggers.native ? { nativeEventLogger: eventLoggers.native } : {}),
       continuationRequests,
-      onUsageLimits: (report) =>
-        usagePermit.withPermits(1)(
-          Effect.gen(function* () {
-            const previous = yield* Ref.get(latestUsage);
-            if (previous && Date.parse(report.checkedAt) < Date.parse(previous.checkedAt)) return;
-            yield* Ref.set(latestUsage, report);
-            yield* snapshot.applyUsageLimits({ ...report, complete: true });
-          }),
-        ),
+      onUsageLimits: applyUsageLimits,
     });
     const textGeneration = yield* makeMuseTextGeneration(effectiveConfig, {
       environment: processEnvironment,
@@ -231,7 +232,7 @@ export const MuseDriver: ProviderDriver<
       displayName,
       accentColor,
       enabled,
-      snapshot: { ...snapshot, resolveMaintenance, refreshUsage: Effect.void },
+      snapshot: { ...snapshot, applyUsageLimits, resolveMaintenance, refreshUsage: Effect.void },
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

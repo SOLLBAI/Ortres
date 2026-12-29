@@ -36,6 +36,7 @@ const RUNNABLE_DRIVERS: ReadonlySet<DriverKind> = new Set([
   ProviderDriverKind.make("pi"),
   ProviderDriverKind.make("omp"),
   ProviderDriverKind.make("cursor"),
+  ProviderDriverKind.make("muse"),
   ProviderDriverKind.make("antigravity"),
 ]);
 

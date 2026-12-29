@@ -835,6 +835,8 @@ fn read_history(
         return Ok(None);
     }
     let mut bytes = Bytes::open(file.try_clone()?, file_path)?;
+    #[cfg(test)]
+    opened::tell(file_path);
     let mut history = HistoryReader::new(source, prefix.map_or(0, |prefix| prefix.history_bytes));
     let mut started = false;
     let mut bytes_read = 0;
@@ -880,4 +882,29 @@ pub fn read_transcript(
         tracing::warn!(file_path = expected.file_path, %cause, "Could not read imported transcript");
         None
     })
+}
+
+/// Lets a test change a transcript between its opening and its reading.
+#[cfg(test)]
+pub mod opened {
+    use std::sync::Mutex;
+
+    type Change = fn(&str);
+
+    static CHANGE: Mutex<Option<(String, Change)>> = Mutex::new(None);
+
+    pub fn change_once(file_name: &str, change: Change) {
+        *super::super::lock(&CHANGE) = Some((file_name.to_owned(), change));
+    }
+
+    pub fn is_pending() -> bool {
+        super::super::lock(&CHANGE).is_some()
+    }
+
+    pub fn tell(file_path: &str) {
+        let taken = super::super::lock(&CHANGE).take_if(|(name, _)| file_path.ends_with(&**name));
+        if let Some((_, change)) = taken {
+            change(file_path);
+        }
+    }
 }

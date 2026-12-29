@@ -327,13 +327,24 @@ impl OpenCodeServerOwner {
     /// The owner scope's finalizer.
     pub async fn close_owner(&self) {
         let mut state = self.state.lock().await;
-        cancel_idle_close(&mut state);
+        state.closed = true;
+        self.end_server(&mut state).await;
+    }
+
+    /// Ends the server when its instance is replaced. A session that is still open may start
+    /// another one, as in Node, whose owner starts servers after its scope has closed.
+    pub async fn stop_server(&self) {
+        let mut state = self.state.lock().await;
+        self.end_server(&mut state).await;
+    }
+
+    async fn end_server(&self, state: &mut OpenCodeServerOwnerState) {
+        cancel_idle_close(state);
         if let Some(watcher) = state.exit_watcher.take() {
             watcher.abort();
         }
         state.borrowers = 0;
-        state.closed = true;
-        self.close_current(&mut state).await;
+        self.close_current(state).await;
     }
 
     /// `server.exitCode` of a lent process.
@@ -588,6 +599,19 @@ mod tests {
         owner.close_owner().await;
         assert_eq!(runtime.starts.load(Ordering::SeqCst), 1);
         assert_eq!(runtime.closes.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_stopped_server_is_started_again_but_not_that_of_a_closed_owner() {
+        let runtime = Arc::new(FakeRuntime::default());
+        let owner = Arc::new(runtime.owner(input()));
+        assert_eq!(url_of(&owner).await.unwrap(), "http://127.0.0.1:1");
+        owner.stop_server().await;
+        assert_eq!(runtime.closes.load(Ordering::SeqCst), 1);
+        assert_eq!(url_of(&owner).await.unwrap(), "http://127.0.0.1:2");
+        owner.close_owner().await;
+        assert_eq!(runtime.closes.load(Ordering::SeqCst), 2);
+        assert!(url_of(&owner).await.is_err());
     }
 
     #[tokio::test]

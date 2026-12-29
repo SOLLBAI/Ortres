@@ -31,6 +31,7 @@ use ortres_provider::provider_core::server_provider_auth_flow::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
 use crate::node_calls::NodeCalls;
 
@@ -86,6 +87,21 @@ struct Entry {
     snapshot: Value,
 }
 
+impl Entry {
+    /// What the adapter is made from.
+    fn driver_input(&self) -> ProviderDriverCreateInput<Value> {
+        ProviderDriverCreateInput {
+            instance_id: self.instance_id.clone(),
+            display_name: self.display_name.clone(),
+            accent_color: self.accent_color.clone(),
+            environment: self.environment.clone(),
+            enabled: self.enabled,
+            config: self.config.clone(),
+            inference_server_id: self.inference_server_id.clone(),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct Sent {
     /// Counts up: one send can overtake another on its way.
@@ -105,11 +121,14 @@ struct Known {
 
 /// What Node sent last. Node sends it before the threads run here, so it outlives no adapter.
 #[derive(Clone, Default)]
-pub struct KnownInstances(Arc<Mutex<Known>>);
+pub struct KnownInstances {
+    known: Arc<Mutex<Known>>,
+    changes: watch::Sender<()>,
+}
 
 impl KnownInstances {
     fn lock(&self) -> MutexGuard<'_, Known> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// `internal.orchestration.instances`. `None` for a payload that is not one.
@@ -122,8 +141,30 @@ impl KnownInstances {
                 instances: sent.instances,
                 providers: sent.providers,
             };
+            drop(known);
+            self.changes.send_replace(());
         }
         Some(())
+    }
+
+    /// Resolves once Node has made the instance anew from something else than `input`, or removed
+    /// it.
+    pub fn replaced(
+        &self,
+        input: ProviderDriverCreateInput<Value>,
+    ) -> impl Future<Output = ()> + Send + use<> {
+        let (instances, mut changes) = (self.clone(), self.changes.subscribe());
+        async move {
+            loop {
+                let entry = instances.entry(&input.instance_id);
+                if entry.is_none_or(|entry| entry.driver_input() != input) {
+                    return;
+                }
+                if changes.changed().await.is_err() {
+                    return;
+                }
+            }
+        }
     }
 
     fn entry(&self, instance_id: &str) -> Option<Entry> {
@@ -225,18 +266,7 @@ impl NodeInstances {
 
     async fn registered(&self, entry: Entry) -> RegisteredProviderInstance {
         let adapter = match self.make_adapters.get(&entry.driver) {
-            Some(make) => {
-                make(ProviderDriverCreateInput {
-                    instance_id: entry.instance_id.clone(),
-                    display_name: entry.display_name.clone(),
-                    accent_color: entry.accent_color.clone(),
-                    environment: entry.environment,
-                    enabled: entry.enabled,
-                    config: entry.config,
-                    inference_server_id: entry.inference_server_id,
-                })
-                .await
-            }
+            Some(make) => make(entry.driver_input()).await,
             // Node takes the threads back at the next start, because this provider is on.
             None => Err(format!(
                 "{} was turned on while Ortres was running. Restart Ortres to use it.",
