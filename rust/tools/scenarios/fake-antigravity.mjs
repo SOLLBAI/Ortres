@@ -9,8 +9,8 @@ import * as NodeReadline from "node:readline";
 
 const COMMAND = "echo approved";
 const EDITED = "src/math.ts";
-const BEFORE = "a + b";
-const AFTER = "b + a";
+const BEFORE = "export const sum = (a: number, b: number) => a + b;";
+const AFTER = "export const sum = (a: number, b: number) => b + a;";
 const OPTIONS = [
   { optionId: "allow_once", name: "Allow once", kind: "allow_once" },
   { optionId: "allow_always", name: "Allow always", kind: "allow_always" },
@@ -190,8 +190,8 @@ async function serve() {
     running.set(sessionId, turn);
     // What Ortres puts before the message holds these words too.
     const whole = prompt.map((part) => part.text ?? "").join("\n");
-    const text = whole.replace("</user_request>", "").trimEnd().split("\n").at(-1);
-    log(root, { prompt: whole.slice(-600) });
+    const message = /<user_request>([\s\S]*)<\/user_request>/.exec(whole)?.[1] ?? whole;
+    const text = message.trimEnd().split("\n").at(-1);
     if (/\brun\b/i.test(text)) askToRun(turn);
     else if (/\bedit\b/i.test(text)) askToEdit(turn);
     else if (/\bwait\b/i.test(text)) say(turn, "Waiting.");

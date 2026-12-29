@@ -12,7 +12,13 @@ import {
   waitForPendingRequest,
   waitForThread,
 } from "./flows.mjs";
-import { makeGitRepository, sleep, TERMINAL_RUN_STATUSES, unwrapExit } from "./harness.mjs";
+import {
+  createPathMask,
+  makeGitRepository,
+  sleep,
+  TERMINAL_RUN_STATUSES,
+  unwrapExit,
+} from "./harness.mjs";
 import { isolate } from "./provider-flows.mjs";
 
 const NAME = "antigravity-turns";
@@ -172,26 +178,29 @@ export const antigravityFlow = {
       }
       return end;
     };
-    const itemsOf = ({ turnItems }, types) =>
-      turnItems
-        .filter((item) => types.includes(item.type))
-        .map(({ type, status, title, input, output, fileName, diffStr, changes, exitCode }) => ({
-          type,
-          status,
-          title,
-          input,
-          output,
-          fileName,
-          diffStr,
-          changes,
-          exitCode,
-        }));
+    // Each backend's second server has a folder of its own.
+    const maskPaths = createPathMask([["AGENT_TMP", server.tmp]]);
+    const FIELDS =
+      "type status title input output exitCode fileName oldStr newStr diffStr changes requestKind prompt options";
+    const itemsOf = async ({ turnItems }) => {
+      const types = ["command_execution", "file_change", "approval_request"];
+      const items = [];
+      for (const { id, type } of turnItems) {
+        if (!types.includes(type)) continue;
+        // A projection leaves out the text of an edit.
+        const tag = "orchestration.getTurnItem";
+        const answer = await server.client.request(tag, { threadId, itemId: id });
+        const { item } = unwrapExit(answer, tag);
+        items.push(Object.fromEntries(FIELDS.split(" ").map((field) => [field, item[field]])));
+      }
+      return JSON.parse(maskPaths(JSON.stringify(items)));
+    };
     const decide = async (name, decision) => {
       const pending = await waitForPendingRequest(server.client, threadId);
       record(`${NAME}.${name}`, {
         kind: pending.kind,
         responseCapability: pending.responseCapability,
-        items: itemsOf(await projection(), ["command_execution", "file_change"]),
+        items: await itemsOf(await projection()),
       });
       await dispatch(server.client, {
         type: "runtime-request.respond",
@@ -216,7 +225,9 @@ export const antigravityFlow = {
       });
       record(`${NAME}.signedOut`, await ended("failed"));
 
-      await (await beginSignIn(server.client))("first-account");
+      await (
+        await beginSignIn(server.client)
+      )("first-account");
       await turn("Say hello", "completed", "Hello. Turn 1 for first-account.");
 
       await send("Please run the command");
@@ -268,7 +279,7 @@ export const antigravityFlow = {
           turnTokenUsage,
         })),
       );
-      record(`${NAME}.items`, itemsOf(last, ["command_execution", "file_change"]));
+      record(`${NAME}.items`, await itemsOf(last));
 
       const log = fake.log();
       const wrong = log.filter((entry) => entry.refused || entry.unknown);
