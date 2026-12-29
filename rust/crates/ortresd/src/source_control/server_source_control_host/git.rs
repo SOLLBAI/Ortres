@@ -33,8 +33,8 @@ use crate::vcs_write::{WriteLease, WriteLock};
 const PROBE_TIMEOUT: Duration = Duration::from_millis(5_000);
 const FETCH_REMOTE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
-const LOCK_REFUSED: &str = "The server did not give the repository's config lock.";
-const LEASE_LOST: &str = "The server's lock on this checkout was lost.";
+pub const LOCK_REFUSED: &str = "The server did not give the repository's config lock.";
+pub const LEASE_LOST: &str = "The server's lock on this checkout was lost.";
 
 /// Asks whether a lease of Node's is still held, and keeps it from lapsing.
 pub type LeaseCheck = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;

@@ -73,6 +73,7 @@ export function AgentAvatar({
 export function StatusPill({
   status,
   failedCount = 0,
+  waitingForYou = false,
   className,
   onClick,
   ariaLabel,
@@ -80,25 +81,29 @@ export function StatusPill({
   status: AgentStatus;
   /** Teams only: how many members failed, shown with the attention status. */
   failedCount?: number;
+  /** A question or approval is open: it outranks whatever else is going on. */
+  waitingForYou?: boolean;
   className?: string;
   /** When given, the pill is a button (e.g. the team chip taking you to its failed members). */
-  onClick?: () => void;
-  ariaLabel?: string;
+  onClick?: (() => void) | undefined;
+  ariaLabel?: string | undefined;
 }) {
   const messages = useMessages();
   const gt = useGT();
-  const tone = AGENT_STATUS_TONES[status];
+  // "waiting" also means waiting on a teammate, so this is its own flag with the needs-you tone.
+  const shown = waitingForYou ? "attention" : status;
+  const tone = AGENT_STATUS_TONES[shown];
   const content = (
     <>
       <span
         className={cn(
           "size-1.5 rounded-full",
-          STATUS_PALETTE[AGENT_STATUS_TONE[status]].pulse && STATUS_PULSE_CLASS,
+          STATUS_PALETTE[AGENT_STATUS_TONE[shown]].pulse && STATUS_PULSE_CLASS,
         )}
         style={{ backgroundColor: tone }}
       />
-      {messages(AGENT_STATUS_LABELS[status])}
-      {status === "attention" && failedCount > 0 ? (
+      {waitingForYou ? gt("Waiting for you") : messages(AGENT_STATUS_LABELS[status])}
+      {failedCount > 0 ? (
         <>
           <span aria-hidden>{" · "}</span>
           <span className="opacity-80">

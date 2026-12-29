@@ -998,7 +998,7 @@ impl Inner {
                 .pending
                 .record(read_version, next.unwrap_or(i64::MAX), now);
         }
-        let Some(scope) = self.scope.upgrade() else {
+        let Some(scope) = self.scope.upgrade().filter(|scope| !scope.is_closed()) else {
             return Ok(());
         };
         // One worker per task waits for its turn, then drains the rows in order.
@@ -1029,6 +1029,10 @@ impl Inner {
     async fn drain_pending(self: &Arc<Self>, task_id: &str) -> Result<(), ScheduledTaskError> {
         let sql = &self.services.sql;
         loop {
+            // Closed meanwhile: the next start drains the rest.
+            if !self.is_open() {
+                return Ok(());
+            }
             let entry: Option<(String, String, String, String)> = sql
                 .read(|connection| {
                     connection

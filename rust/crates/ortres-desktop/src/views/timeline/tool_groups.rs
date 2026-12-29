@@ -26,6 +26,8 @@ pub struct Group {
     pub icon: Icon,
     pub failed: bool,
     pub expanded: bool,
+    /// Ends a working timeline, so it shows what the agent does now.
+    pub tail: bool,
     /// What the agent thought last, above what it does now.
     pub thought: Option<String>,
 }
@@ -282,7 +284,7 @@ impl<'a> Scene<'a> {
                 Group::new(label, kind_icon(&tools), failed),
             );
         }
-        let group = if is_stuck {
+        let mut group = if is_stuck {
             Group::new(i18n.t("Thinking"), Icon::Brain, false)
         } else if is_live {
             let key = format!("work-group:{anchor}");
@@ -291,6 +293,7 @@ impl<'a> Scene<'a> {
         } else {
             Group::new(summary(&all, i18n), icon(&all), latest.failed)
         };
+        group.tail = live;
         fold(recent, "", group);
     }
 
@@ -341,6 +344,7 @@ impl Group {
             icon,
             failed,
             expanded: false,
+            tail: false,
             thought: None,
         }
     }
@@ -531,7 +535,7 @@ fn summary(tools: &[&Tool], i18n: &I18n) -> String {
 }
 
 /// A plural whose form for one is written `=1`, which [`I18n::plural`] does not know.
-fn exact_plural(message: &str, count: u64, i18n: &I18n) -> String {
+pub(super) fn exact_plural(message: &str, count: u64, i18n: &I18n) -> String {
     if count != 1 {
         return i18n.plural(message, count);
     }

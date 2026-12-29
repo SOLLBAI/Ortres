@@ -27,10 +27,12 @@ you or your tools explicitly initiate:
   approve or re-run workflows. Prefer it over a classic `repo` token.
 - **Explicit update / release lookups**: if you explicitly trigger a provider CLI update check or
   open the update-track dialog, Ortres queries your configured npm registry.
-- **Remote access**: when you link environments with Ortres Connect or open a pairing link, traffic
-  goes through the Ortres Connect relay and the app.t3.codes pairing page. Both are run by
-  T3 Tools, Inc. (upstream), not by Ortres, under their own privacy policy. Local network,
-  Tailscale and SSH connections do not use them.
+- **Remote access**: Ortres Connect links your devices through a relay, and reaches your machine
+  through a tunnel the relay sets up. HTTPS pairing links, including Tailscale HTTPS ones, open a
+  page on app.t3.codes, which then connects to your machine directly. The relay, its tunnels and
+  that page are run by T3 Tools, Inc. (upstream), not by Ortres, under their own privacy policy.
+  Connections you add with a pairing code on a local network or Tailscale, and SSH connections, do
+  not use them. To use other servers, see [your own relay and pairing page](./own-relay.md).
 - **Desktop app updates**: packaged builds from this fork embed no update feed; set
   `ORTRES_DISABLE_AUTO_UPDATE=1` to guarantee auto-update checks stay off even with a custom feed.
 

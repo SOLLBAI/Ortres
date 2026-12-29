@@ -66,25 +66,39 @@ fn option_button(ui: &mut Ui, id: Id, enabled: bool, option: &ApprovalOption) ->
 }
 
 /// Draws one request and returns the decision the user clicked. `deciding` while one is on its
-/// way to the server.
+/// way to the server. `from` is the title of the child thread that asks.
 pub fn show(
     ui: &mut Ui,
     cx: &ViewContext<'_>,
     approval: &PendingApproval,
     deciding: bool,
+    from: Option<&str>,
 ) -> Option<String> {
     let muted = |text: String| RichText::new(text).small().color(color(cx.tokens.muted));
     let id = |part: &str| Id::unique(("approval", part.to_owned(), &approval.request_id));
     let mut decision = None;
-    let title = cx.i18n.t(title(&approval.kind));
+    let title = match from {
+        Some(from) => cx.i18n.with("Approval from {title}", &[("title", from)]),
+        None => cx.i18n.t(title(&approval.kind)),
+    };
     let card = Frame::new()
         .stroke(Stroke::new(1.0, color(cx.tokens.border)))
         .corner_radius(10)
         .inner_margin(Margin::symmetric(10, 6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.add(Label::new(muted(title.clone())).selectable(false));
-            if let Some(detail) = &approval.detail {
+            let heading = match from {
+                Some(from) => {
+                    let said = "Approval needed from {title}";
+                    let said = cx.i18n.with(said, &[("title", from)]);
+                    RichText::new(said).small().strong()
+                }
+                None => muted(title.clone()),
+            };
+            ui.add(Label::new(heading).selectable(false).wrap());
+            let detail = approval.detail.as_ref();
+            let detail = detail.or(from.map(|_| &approval.kind));
+            if let Some(detail) = detail {
                 ScrollArea::vertical()
                     .id_salt(id("detail"))
                     .max_height(DETAIL_HEIGHT)
@@ -125,7 +139,11 @@ pub fn show(
                         });
                     }
                 } else {
-                    let gone = "Provider process is gone. Interrupt or restart the run to respond.";
+                    let gone = if from.is_some() {
+                        msg("Provider process is gone. Interrupt or restart the child thread to respond.")
+                    } else {
+                        msg("Provider process is gone. Interrupt or restart the run to respond.")
+                    };
                     ui.label(muted(cx.i18n.t(gone)));
                 }
                 if let Some(reason) = &approval.full_access_override {

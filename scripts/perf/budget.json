@@ -1,5 +1,10 @@
 {
   "baseMB": 1800,
   "perRunningThreadMB": 3,
-  "cpuPercent": 60
+  "cpuPercent": 60,
+  "ui": {
+    "rendererMB": 250,
+    "backendMB": 400,
+    "measured": "2026-12-28, M-series Mac, private memory, 100 threads with 10 running: renderer 529-553 MB, backend 608-617 MB"
+  }
 }

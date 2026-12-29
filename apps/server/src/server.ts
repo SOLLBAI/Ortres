@@ -6,9 +6,6 @@ import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
-import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
-import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
-import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
@@ -157,7 +154,6 @@ import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdAcpManagement from "./ortresd/OrtresdAcpManagement.ts";
 import * as OrtresdAcpRegistry from "./ortresd/OrtresdAcpRegistry.ts";
-import * as OrtresdAcpSessions from "./ortresd/OrtresdAcpSessions.ts";
 import * as OrtresdBackgroundPolicy from "./ortresd/OrtresdBackgroundPolicy.ts";
 import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
 import * as OrtresdDatabaseStorage from "./ortresd/OrtresdDatabaseStorage.ts";
@@ -167,8 +163,10 @@ import * as OrtresdClaudeInstances from "./ortresd/OrtresdClaudeInstances.ts";
 import * as OrtresdCodexInstances from "./ortresd/OrtresdCodexInstances.ts";
 import * as OrtresdInstallation from "./ortresd/OrtresdInstallation.ts";
 import * as OrtresdProviderUpdate from "./ortresd/OrtresdProviderUpdate.ts";
+import * as OrtresdResetCredits from "./ortresd/OrtresdResetCredits.ts";
 import * as OrtresdInference from "./ortresd/OrtresdInference.ts";
 import * as OrtresdLocalEngines from "./ortresd/OrtresdLocalEngines.ts";
+import * as OrtresdMcpSessions from "./ortresd/OrtresdMcpSessions.ts";
 import * as OrtresdInstallOwner from "./ortresd/OrtresdInstallOwner.ts";
 import * as OrtresdOrchestration from "./ortresd/OrtresdOrchestration.ts";
 import * as OrtresdPortDiscovery from "./ortresd/OrtresdPortDiscovery.ts";
@@ -267,12 +265,11 @@ import * as UsageService from "./usage/UsageService.ts";
 import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
 import * as ResourceCleanupService from "./orchestration-v2/ResourceCleanupService.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
+import * as ThreadReactors from "./orchestration-v2/threadReactors.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
-import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
-import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
@@ -673,6 +670,7 @@ const layerVcs = Layer.empty.pipe(
       OrtresdCodexInstances.layer,
       OrtresdInstallation.layer,
       OrtresdProviderUpdate.layer,
+      OrtresdResetCredits.layer,
       OrtresdSecrets.layer,
     ),
   ),
@@ -825,14 +823,6 @@ const layerOrchestrationApplication = Layer.merge(
   NativeChildWorkQuery.layer,
 ).pipe(Layer.provideMerge(layerCheckpointStore), Layer.provideMerge(layerOrchestrationV2Runtime));
 
-const layerThreadSettlementWorker = Layer.effectDiscard(
-  ThreadSettlementService.make.pipe(Effect.flatMap((service) => service.start())),
-).pipe(Layer.provide(layerPullRequestService), Layer.provide(ProjectionStoreV2.layer));
-
-const layerIdleCompactionWorker = Layer.effectDiscard(
-  IdleCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
-).pipe(Layer.provide(ProjectionStoreV2.layer));
-
 const layerThreadPullRequestWorker = Layer.effectDiscard(
   ThreadPullRequestService.make.pipe(Effect.flatMap((service) => service.start())),
 ).pipe(Layer.provide(layerPullRequestService));
@@ -887,8 +877,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopHostChannel)),
   HeldHooksWaker.layer,
-  layerThreadSettlementWorker,
-  layerIdleCompactionWorker,
+  ThreadReactors.layer.pipe(Layer.provide(layerPullRequestService)),
   StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   OrtresdDatabaseStorage.layerDatabaseStorage.pipe(
     Layer.provide(ProjectionMaintenance.layer),
@@ -896,32 +885,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   layerThreadPullRequestWorker,
   KeepAwake.layer,
-  Layer.effectDiscard(
-    Effect.gen(function* () {
-      const service = yield* PullRequestSyncReactor.PullRequestSyncReactor;
-      yield* service.start();
-    }),
-  ).pipe(
-    Layer.provideMerge(PullRequestSyncReactor.layer),
-    Layer.provide(layerPullRequestService),
-    Layer.provide(ProjectionStoreV2.layer),
-  ),
-  Layer.effectDiscard(
-    Effect.gen(function* () {
-      const service = yield* PullRequestWatchReactor.PullRequestWatchReactor;
-      yield* service.start();
-    }),
-  ).pipe(
-    Layer.provide(PullRequestWatchReactor.layer),
-    Layer.provide(layerPullRequestService),
-    Layer.provide(ProjectionStoreV2.layer),
-  ),
-  Layer.effectDiscard(
-    Effect.gen(function* () {
-      const service = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
-      yield* service.start();
-    }),
-  ).pipe(Layer.provide(DelegatedTaskQuestionReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
   Layer.effectDiscard(
     Effect.gen(function* () {
       yield* (yield* OrchestrationMilestones.OrchestrationMilestones).start();
@@ -944,7 +907,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   // Gives ortresd the project work around its clones and publishes.
   OrtresdProjectClones.layerRegister,
   // Gives ortresd the commands it has this server dispatch.
-  OrtresdDispatch.layerRegister,
+  OrtresdDispatch.layerRegister.pipe(Layer.provide(layerPullRequestService)),
   // Gives ortresd the credentials of the threads it runs.
   OrtresdThreadCredentials.layerRegister,
   // Gives ortresd the catalog that starts the ACP agents of its threads.
@@ -959,7 +922,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   OrtresdTerminals.layerRegister,
   ProviderInstallation.layer,
   // Give ortresd what its Claude and Codex adapters need of the provider instances here.
-  Layer.mergeAll(OrtresdClaudeInstances.layerRegister, OrtresdCodexInstances.layerRegister),
+  Layer.mergeAll(
+    OrtresdClaudeInstances.layerRegister,
+    OrtresdCodexInstances.layerRegister,
+    OrtresdResetCredits.layerRegister,
+  ),
   // Gives ortresd the checks, holds and refreshes around its runtime installs.
   OrtresdInstallation.layerRegister.pipe(Layer.provide(ProviderInstallation.layer)),
   ReplayMarkers.layer,
@@ -1057,8 +1024,9 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       layerProviderEventLoggers,
       ModelManifest.layerModelCatalog.pipe(Layer.provideMerge(ModelManifest.layer)),
       ResetCreditCoordinator.layer,
+      OrtresdResetCredits.layerClaims,
       ProviderLatestVersions.layer,
-      OrtresdAcpSessions.layerMcpProviderSessions,
+      OrtresdMcpSessions.layer,
       OrtresdProviderAuth.layerFromEnvironment,
     ),
   ),

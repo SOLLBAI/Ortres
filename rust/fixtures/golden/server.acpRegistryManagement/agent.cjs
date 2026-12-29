@@ -92,6 +92,18 @@ const answers = {
   },
 };
 
+/** What a "storied" agent replays of a session before it answers session/load. */
+const history = (sessionId) =>
+  [
+    ["user_message_chunk", "Fix the build"],
+    ["agent_thought_chunk", "Look at the log"],
+    ["agent_message_chunk", "Fixed it"],
+  ].map(([sessionUpdate, text]) => ({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: { sessionId, update: { sessionUpdate, content: { type: "text", text } } },
+  }));
+
 const refuses = (method, params) =>
   profile === "forgetful"
     ? method === "session/load"
@@ -118,6 +130,10 @@ require("node:readline")
         : answers[method]
           ? { result: answers[method](params) }
           : { error: { code: -32601, message: `No ${method}` } };
+    if (profile === "storied" && method === "session/load") {
+      for (const update of history(params.sessionId))
+        process.stdout.write(`${JSON.stringify(update)}\n`);
+    }
     process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, ...reply })}\n`);
   })
   .on("close", () => process.exit(0));

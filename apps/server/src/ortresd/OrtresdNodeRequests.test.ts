@@ -13,6 +13,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Duration from "effect/Duration";
 import { GitCommandError } from "@ortres/contracts";
 
+import * as PairingGrantStore from "../auth/PairingGrantStore.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import { withLibraryWritePermit } from "../agentAssets/LibraryWritePermit.ts";
 import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
 import * as Keybindings from "../keybindings.ts";
@@ -33,6 +35,7 @@ import * as OrtresdCodexInstances from "./OrtresdCodexInstances.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
 import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 import * as OrtresdInstallation from "./OrtresdInstallation.ts";
+import * as OrtresdResetCredits from "./OrtresdResetCredits.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
@@ -451,6 +454,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             Layer.mergeAll(OrtresdClaudeInstances.layer, OrtresdCodexInstances.layer),
             OrtresdInstallation.layer,
             OrtresdProviderUpdate.layer,
+            OrtresdResetCredits.layer,
             OrtresdCheckoutGuard.layer,
             OrtresdUsagePlan.layer,
             OrtresdWorkflowCheck.layer,
@@ -469,6 +473,13 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             ),
             Layer.succeed(SourceControlBuiltInDrivers.SourceControlDrivers, []),
             Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+            Layer.mergeAll(
+              Layer.mock(PairingGrantStore.PairingGrantStore)({}),
+              Layer.mock(SessionStore.SessionStore)({
+                cookieName: "test",
+                legacyCookieName: undefined,
+              }),
+            ),
             Layer.mock(VcsStatusBroadcaster)({}),
             Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
               resolveLink: () => undefined,

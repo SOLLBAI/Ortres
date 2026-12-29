@@ -29,6 +29,8 @@ export const ProviderAuthAsk = Schema.Union([
   /** The turns of `AcpRegistryRuntimeCoordinator`. */
   Schema.TaggedStruct("Foreground", Ask),
   Schema.TaggedStruct("Probe", Ask),
+  /** `Cursor.auth.login`: the address is answered first, then what it gave. */
+  Schema.TaggedStruct("CursorLogin", { ...Ask, apiKeyName: Schema.String }),
   Schema.TaggedStruct("Release", Ask),
 ]);
 export type ProviderAuthAsk = typeof ProviderAuthAsk.Type;
@@ -74,6 +76,41 @@ export class OrtresdProviderAuthRpcs extends RpcGroup.make(
     },
     success: ProviderAuthAsk,
     stream: true,
+  }),
+  /** The same for Cursor, whose saved sign-in ortresd alone writes meanwhile. */
+  Rpc.make("internal.providerAuth.registerCursor", {
+    payload: {
+      ...Registration,
+      instanceId: ProviderInstanceId,
+      displayName: Schema.String,
+      enabled: Schema.Boolean,
+      apiKeyConfigured: Schema.Boolean,
+      secretsDirectory: Schema.String,
+    },
+    success: ProviderAuthAsk,
+    stream: true,
+  }),
+  /** The same for the sign-in of Antigravity, whose program ortresd then runs. */
+  Rpc.make("internal.providerAuth.registerAntigravity", {
+    payload: {
+      ...Registration,
+      instanceId: ProviderInstanceId,
+      stateDir: Schema.String,
+      authMethod: Schema.String,
+      apiKey: Schema.String,
+      gcpProject: Schema.String,
+      gcpLocation: Schema.String,
+      binaryPath: Schema.String,
+      environment: Schema.Record(Schema.String, Schema.String),
+      executablePath: Schema.String,
+      isExecutable: Schema.Boolean,
+    },
+    success: ProviderAuthAsk,
+    stream: true,
+  }),
+  Rpc.make("internal.providerAuth.signedInElsewhere", {
+    payload: Registration,
+    success: Schema.Null,
   }),
   Rpc.make("internal.providerAuth.chatGptProfile", {
     payload: Registration,

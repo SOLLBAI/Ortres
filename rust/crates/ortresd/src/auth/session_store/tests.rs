@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use futures::StreamExt;
 use futures::stream::BoxStream;
+use futures::{FutureExt, StreamExt};
 use jiff::Timestamp;
 use ortres_store::migrations::{RunMigrationsOptions, run_migration_module, run_migrations};
 use pretty_assertions::assert_eq;
@@ -1599,8 +1599,10 @@ async fn a_dropped_request_still_publishes_the_session_it_wrote() {
     let test = fixture();
     let mut changes = test.store.stream_changes();
     {
-        let mut issue = Box::pin(test.store.issue(subject("owner")));
-        assert!(futures::poll!(&mut issue).is_pending());
+        // Held, so that the write cannot end before the request is dropped.
+        let _busy = lock(&test.connection);
+        let issued = test.store.issue(subject("owner")).now_or_never();
+        assert!(issued.is_none());
     }
     let upserted = next_upsert(&mut changes).await;
     assert_eq!(test.listed_ids().await, [upserted.session_id]);

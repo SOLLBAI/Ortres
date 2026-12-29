@@ -147,7 +147,7 @@ export function TeamChat({
   onAddProject,
   projectLocked = false,
   working,
-  waitingAgent,
+  waitingAgents,
   interrupted,
   queue,
   draftKey = "chat",
@@ -208,7 +208,7 @@ export function TeamChat({
   /** The folder is shown but cannot change here (a lone agent's chat). */
   projectLocked?: boolean;
   /** A lone agent's own session while it waits on an approval or an answer. */
-  waitingAgent?: { readonly threadId: string; readonly name: string } | undefined;
+  waitingAgents?: ReadonlyArray<{ readonly threadId: string; readonly name: string }> | undefined;
   /** Members whose sessions are running now, each with Stop; absent hides the bar. */
   working?:
     | {
@@ -689,7 +689,7 @@ export function TeamChat({
                         <ListChecksIcon className="size-4" />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block text-4xs font-medium uppercase tracking-widest text-muted-foreground">
+                        <span className="block text-4xs font-medium text-muted-foreground">
                           <T>Task assigned</T>
                         </span>
                         <span className="mt-0.5 block text-xs">
@@ -827,14 +827,17 @@ export function TeamChat({
                 />
               ),
             )}
-        {waitingAgent === undefined || environmentId === undefined ? null : (
-          <MemberRequests
-            className="mb-2"
-            environmentId={environmentId}
-            threadId={waitingAgent.threadId}
-            agentName={waitingAgent.name}
-          />
-        )}
+        {environmentId === undefined
+          ? null
+          : waitingAgents?.map((waiting) => (
+              <MemberRequests
+                key={waiting.threadId}
+                className="mb-2"
+                environmentId={environmentId}
+                threadId={waiting.threadId}
+                agentName={waiting.name}
+              />
+            ))}
         {queue === undefined || queue.count === 0 ? null : (
           <button
             type="button"
@@ -896,7 +899,7 @@ export function TeamChat({
             role="listbox"
             className="absolute bottom-full left-2.5 z-10 mb-1 max-h-64 w-72 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-md"
           >
-            <p className="px-2 py-1 text-4xs uppercase tracking-widest text-muted-foreground">
+            <p className="px-2 py-1 text-4xs text-muted-foreground">
               <T>Mention an agent</T>
             </p>
             {candidates.map((member, index) => (

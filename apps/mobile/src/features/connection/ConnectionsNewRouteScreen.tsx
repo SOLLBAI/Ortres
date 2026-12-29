@@ -35,6 +35,7 @@ import { splitEnvironmentSections } from "./environmentSections";
 import { leaveSettingsPage } from "../settings/settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { m } from "../../i18n/messages";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 
 type ConnectionsNewRouteParams = {
   readonly mode?: string;
@@ -284,6 +285,19 @@ function PairingForm({
                       "For machines on your local network or tailnet. The machine keeps its own provider credentials.",
                     ))}
             </Text>
+            <Text className="px-4 text-sm leading-normal text-foreground-muted">
+              <T>
+                The app connects straight to the address you enter. Local network and Tailscale
+                addresses don't use T3 Tools' servers.
+              </T>{" "}
+              <Text
+                accessibilityRole="link"
+                className="text-sm underline"
+                onPress={() => void tryOpenExternalUrl(NETWORK_CALLS_URL)}
+              >
+                <T>More info</T>
+              </Text>
+            </Text>
           </View>
 
           {hasCloudPublicConfig() ? <T3ConnectSection /> : null}
@@ -293,6 +307,7 @@ function PairingForm({
   );
 }
 
+const NETWORK_CALLS_URL = "https://github.com/SOLLBAI/Ortres/blob/main/docs/user/network-calls.md";
 const SCAN_CARD_HEIGHT = 250;
 const SCAN_RETICLE_SIZE = 150;
 const SCAN_RETICLE_TOP = 36;

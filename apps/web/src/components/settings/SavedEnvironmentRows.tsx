@@ -74,6 +74,7 @@ import {
   ServerUpdateProgress,
 } from "../ServerUpdateAction";
 import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList";
+import { ConnectOperatorNote } from "../cloud/RemoteOperatorNote";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 
 type SavedBackendListRowProps = {
@@ -776,6 +777,7 @@ function ConfiguredCloudLinkRow({
             )
           }
         >
+          {connectDenial !== undefined ? null : <ConnectOperatorNote className="pb-3" />}
           {signedOut || connectDenial !== undefined ? null : (
             <T3ConnectTunnelUsage tunnelLimit={tunnelLimit} />
           )}

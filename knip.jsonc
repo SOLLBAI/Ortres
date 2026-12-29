@@ -88,6 +88,7 @@
         "scripts/cli.ts",
         "scripts/export-rust-mcp-tools.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
+        "scripts/rust-agent-sessions-golden.ts",
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
