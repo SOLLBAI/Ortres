@@ -15,6 +15,7 @@ pub mod database_repair;
 mod desktop;
 pub(crate) mod facts;
 pub mod feeds;
+pub(crate) mod first_start;
 mod identity_seed;
 pub mod inference_access;
 mod keybindings;
@@ -756,6 +757,12 @@ async fn prepare_home(
     let base_dir = &options.base_dir;
     let state_dir = base_dir.join("userdata");
     *held = Some(own_home(&state_dir).await?);
+    let version = facts::app_version().unwrap_or_default();
+    if let Some(copy) =
+        first_start::copy_before_start(&state_dir, &version, crate::owned_tables::now_millis())?
+    {
+        tracing::info!(copy = %copy.display(), "copied the Node home before the first start without Node");
+    }
 
     let database = state_dir.join("statev2.sqlite");
     std::fs::create_dir_all(&options.cwd)

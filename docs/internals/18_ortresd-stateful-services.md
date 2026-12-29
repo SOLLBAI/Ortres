@@ -57,6 +57,20 @@ channel, which an update needs. Rules that are easy to break:
 - Behind ortresd the server's own listener is internal. Take addresses to publish from
   `localListener`, never from `HttpServer`.
 
+## First start without Node
+
+Before the first `ortresd --without-node` start changes a home that Node used, it takes one full
+copy beside the database under `userdata/without-node-backups/first-start-<time>/`. It copies
+`statev2.sqlite` through the SQLite backup API of `ortres-db` (not as a file copy), `settings.json`,
+`keybindings.json`, `secrets/`, `environment-id`, `mtls/`, `themes/` and `agent-profiles/`. It does
+not copy `attachments/`, caches or logs; `copy.json` in the copy records the version, time, what was
+copied and what was not. Files keep the permissions of their originals, the copy only gets its final
+name after it is complete, and an unfinished copy is removed and made again on the next start. The
+`userdata/server-owner-kind.json` marker records that Rust owns the home; a start makes a new copy
+only when the marker is missing or not Rust's, or when one of the copied paths changed after the
+marker's time. Free space for the whole copy is checked first (also before the database backup of
+`orchestrator_runtime/takeover.rs`); a start without enough space refuses and changes nothing.
+
 ## What has moved
 
 Terminals moved as a whole. ortresd owns every shell and history file, and Node's `TerminalManager`
