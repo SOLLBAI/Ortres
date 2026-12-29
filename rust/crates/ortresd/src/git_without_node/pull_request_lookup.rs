@@ -8,7 +8,6 @@ use std::time::Duration;
 use futures::future::join_all;
 use indexmap::IndexMap;
 
-use crate::forge::source_control_core::server_pull_request_utils::to_iso_utc;
 use crate::git_execute::GitRun;
 use crate::git_run_stacked_action::StepError;
 use crate::git_stacked_pull_request::{HeadContext, HeadOf, PullRequests, is_from};
@@ -17,6 +16,7 @@ use crate::list_refs::trim_ascii;
 use crate::server_source_control_provider::{
     ChangeRequest, HeadBranchProbeInput, HeadBranchProbeResult, ListChangeRequestsInput,
 };
+use ortres_forge::server_pull_request_utils::to_iso_utc;
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(5);
 const PAGE: usize = 20;
