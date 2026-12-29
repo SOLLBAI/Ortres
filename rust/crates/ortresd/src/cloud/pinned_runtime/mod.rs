@@ -10,9 +10,11 @@ use std::time::Duration;
 
 use futures::future::BoxFuture;
 use futures::stream::{BoxStream, StreamExt};
+use ortres_protocol::message::error_defect;
 use ortres_shared::cli_release::{
     cli_archive_platform_key, cli_archive_tar_command, cli_release_asset_url,
 };
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 
@@ -62,8 +64,10 @@ pub struct PinnedRuntimeInstallError {
     pub stdout_length: Option<usize>,
     pub stderr_length: Option<usize>,
     pub http_status: Option<u16>,
-    pub download_host: Option<String>,
+    pub download_host: Option<Box<str>>,
     pub message: String,
+    /// The error behind this one, as `Schema.Defect` sends it.
+    pub cause: Option<Box<Value>>,
 }
 
 impl PinnedRuntimeInstallError {
@@ -76,6 +80,7 @@ impl PinnedRuntimeInstallError {
             http_status: None,
             download_host: None,
             message: format!("Pinned runtime install failed while {step}."),
+            cause: None,
         }
     }
 
@@ -88,6 +93,7 @@ impl PinnedRuntimeInstallError {
             http_status: None,
             download_host: None,
             message: format!("Pinned runtime install failed while {step} (exit code {exit_code})."),
+            cause: None,
         }
     }
 }
@@ -151,6 +157,24 @@ impl std::fmt::Display for PinnedRuntimeError {
 }
 
 impl std::error::Error for PinnedRuntimeError {}
+
+impl PinnedRuntimeError {
+    /// This error as `Schema.Defect` sends it.
+    pub fn defect(&self) -> Value {
+        match self {
+            Self::Install(error) => {
+                let mut defect = error_defect("PinnedRuntimeInstallError", &error.message);
+                if let Some(cause) = &error.cause {
+                    defect["cause"] = cause.as_ref().clone();
+                }
+                defect
+            }
+            Self::Preflight(error) => {
+                error_defect("PinnedRuntimePreflightBlockedError", &error.reason)
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PinnedRuntimeHttpError {
@@ -408,41 +432,35 @@ fn parse_length(text: &str) -> Option<f64> {
 }
 
 fn download_failure(step: &str, url: &str, kind: PinnedRuntimeHttpError) -> DownloadAttemptFailure {
-    let download_host = download_host_from_url(url);
-    match kind {
-        PinnedRuntimeHttpError::Timeout => {
-            let mut error = PinnedRuntimeInstallError::new(&format!("{step} (timed out)"));
-            error.download_host = download_host;
-            DownloadAttemptFailure {
-                error: Box::new(error),
-                transient: true,
-            }
+    let http_failure = |message: String| Some(error_defect("HttpClientError", &message));
+    let (step, status, transient, cause) = match kind {
+        PinnedRuntimeHttpError::Timeout => (format!("{step} (timed out)"), None, true, None),
+        PinnedRuntimeHttpError::Decode { message } => {
+            let cause = http_failure(format!("Decode: {message} (GET {url})"));
+            (step.to_owned(), None, true, cause)
         }
-        PinnedRuntimeHttpError::Decode { .. } => {
-            let mut error = PinnedRuntimeInstallError::new(step);
-            error.download_host = download_host;
-            DownloadAttemptFailure {
-                error: Box::new(error),
-                transient: true,
-            }
+        PinnedRuntimeHttpError::Status { status } => (
+            step.to_owned(),
+            Some(status),
+            is_transient_download_failure(Some(status), false, false),
+            http_failure(format!(
+                "StatusCode: non 2xx status code ({status} GET {url})"
+            )),
+        ),
+        PinnedRuntimeHttpError::Transport { message } => {
+            let mut cause =
+                error_defect("HttpClientError", &format!("Transport error (GET {url})"));
+            cause["cause"] = error_defect("Error", &message);
+            (step.to_owned(), None, false, Some(cause))
         }
-        PinnedRuntimeHttpError::Status { status } => {
-            let mut error = PinnedRuntimeInstallError::new(step);
-            error.http_status = Some(status);
-            error.download_host = download_host;
-            DownloadAttemptFailure {
-                error: Box::new(error),
-                transient: is_transient_download_failure(Some(status), false, false),
-            }
-        }
-        PinnedRuntimeHttpError::Transport { .. } => {
-            let mut error = PinnedRuntimeInstallError::new(step);
-            error.download_host = download_host;
-            DownloadAttemptFailure {
-                error: Box::new(error),
-                transient: false,
-            }
-        }
+    };
+    let mut error = PinnedRuntimeInstallError::new(&step);
+    error.http_status = status;
+    error.download_host = download_host_from_url(url).map(String::into_boxed_str);
+    error.cause = cause.map(Box::new);
+    DownloadAttemptFailure {
+        error: Box::new(error),
+        transient,
     }
 }
 

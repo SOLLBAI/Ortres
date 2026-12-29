@@ -26,6 +26,7 @@ import { mcpThreadToolsFlow } from "./mcp-thread-tools-flow.mjs";
 import { mcpTeamToolsFlow } from "./mcp-team-tools-flow.mjs";
 import { projectDoorsFlow } from "./project-doors-flow.mjs";
 import { scheduledFlow } from "./scheduled-flow.mjs";
+import { desktopUpdateFlow, serviceUpdateFlow } from "./self-update-flow.mjs";
 import { threadFlows } from "./thread-flows.mjs";
 import { unfinishedEffects } from "./thread-tables.mjs";
 import { workflowFlow } from "./workflow-flow.mjs";
@@ -44,6 +45,8 @@ const flows = [
   mcpTeamToolsFlow,
   ...liveFlows,
   scheduledFlow,
+  serviceUpdateFlow,
+  desktopUpdateFlow,
   ...forwardedFlows,
   historyImportFlow,
   previewProfilesFlow,
