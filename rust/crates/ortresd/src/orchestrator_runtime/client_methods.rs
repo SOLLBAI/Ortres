@@ -150,10 +150,7 @@ async fn answer(
                 match profiles.require_launchable(profile_id).await {
                     Ok(Ok(_)) => {}
                     Ok(Err(error)) => {
-                        return Err(refused(refused_agent_profile(
-                            &payload,
-                            &error.to_string(),
-                        )));
+                        return Err(refused(refused_agent_profile(&payload, &error.to_string())));
                     }
                     Err(error) => {
                         let cause = json!({
