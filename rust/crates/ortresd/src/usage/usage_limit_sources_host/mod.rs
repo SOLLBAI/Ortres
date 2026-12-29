@@ -128,7 +128,7 @@ impl UsageLimitSourcesHost {
     }
 
     /// The service, however long it takes to start.
-    async fn when_started(&self) -> Option<Service> {
+    pub async fn when_started(&self) -> Option<Service> {
         let mut service = self.service.subscribe();
         let started = service.wait_for(Option::is_some).await.ok()?;
         started.clone()
@@ -141,8 +141,8 @@ impl UsageLimitSourcesHost {
     }
 }
 
-/// `UsageLimitSourceConsumeResetCreditInput`. A request for a provider instance is not one: Node
-/// answers it, because it runs the instances.
+/// `UsageLimitSourceConsumeResetCreditInput`. A request for a provider instance is not one:
+/// `provider_reset_credit` answers it.
 fn consume_input(payload: &Value) -> Option<UsageLimitSourceConsumeResetCreditInput> {
     if payload.get("instanceId").is_some() {
         return None;

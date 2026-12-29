@@ -3705,6 +3705,7 @@ name = "ortres-desktop"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "egui",
  "egui-winit",
  "egui_commonmark",
  "egui_extras",
@@ -3946,6 +3947,7 @@ dependencies = [
  "pretty_assertions",
  "regex",
  "reqwest",
+ "ring",
  "rusqlite",
  "rustix 1.1.6",
  "ruzstd",

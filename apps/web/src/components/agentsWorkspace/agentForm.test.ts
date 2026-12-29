@@ -11,6 +11,7 @@ import {
   modelAfterProviderSwitch,
   providerSwitchPatch,
   type ProviderOption,
+  isModelMissing,
 } from "./agentForm";
 
 const provider: ProviderOption = {
@@ -84,6 +85,19 @@ describe("switching an agent's provider", () => {
         [cline, kilo],
       ),
     ).toBeNull();
+  });
+});
+
+describe("a model that is gone", () => {
+  it("is reported once the providers and their models are known", () => {
+    expect(isModelMissing([provider], provider.id, provider.models[0]!.slug)).toBe(false);
+    expect(isModelMissing([provider], provider.id, "gone")).toBe(true);
+    expect(isModelMissing([provider], "gone", "any")).toBe(true);
+  });
+
+  it("is not reported while they load", () => {
+    expect(isModelMissing([], provider.id, "any")).toBe(false);
+    expect(isModelMissing([{ ...provider, models: [] }], provider.id, "any")).toBe(false);
   });
 });
 

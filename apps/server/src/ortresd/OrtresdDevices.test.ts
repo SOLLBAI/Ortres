@@ -29,7 +29,7 @@ import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as Settings from "../serverSettings.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
-import type { OrtresdDevicesRpcs } from "./OrtresdDevicesRpcs.ts";
+import { OrtresdDevicesRpcs } from "./OrtresdDevicesRpcs.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
 
@@ -118,11 +118,10 @@ type Handlers = {
 };
 
 const makeOrtresd = (handlers: Handlers) =>
-  RpcTest.makeClient(OrtresdInternal.OrtresdInternalRpcs, { disableFatalDefects: true }).pipe(
+  RpcTest.makeClient(OrtresdDevicesRpcs, { disableFatalDefects: true }).pipe(
     Effect.provide(
-      OrtresdInternal.OrtresdInternalRpcs.toLayer({
-        ...OrtresdInternalTestkit.tableDeferrals,
-        ...OrtresdInternalTestkit.vcsDeferrals,
+      OrtresdDevicesRpcs.toLayer({
+        ...OrtresdInternalTestkit.devicesDeferrals,
         "internal.devices.settings": () => Effect.succeed(null),
         ...handlers,
       }),
@@ -146,7 +145,7 @@ const makeDevices = (handlers: Handlers) =>
       OrtresdDevices.layerProxy.pipe(
         Layer.provideMerge(OrtresdDevices.layer),
         Layer.provide(services.layer),
-        Layer.provide(Layer.succeed(OrtresdInternal.OrtresdInternal, client)),
+        Layer.provide(Layer.succeed(OrtresdInternal.OrtresdDeviceCalls, client)),
         Layer.provide(layerSurroundings),
       ),
     );

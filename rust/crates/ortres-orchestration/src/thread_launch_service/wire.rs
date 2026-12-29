@@ -180,7 +180,7 @@ mod tests {
         );
         assert_eq!(
             failed("Disk full.".into()).to_value()["cause"],
-            json!({ "name": "Error", "message": "Disk full." })
+            json!("Disk full.")
         );
     }
 

@@ -73,6 +73,20 @@ export function isStopped(home, threadIds) {
   });
 }
 
+/** What the worker has not done yet, of every thread. */
+export function unfinishedEffects(home) {
+  return withDatabase(home, (database) =>
+    database
+      .prepare(
+        `SELECT thread_id, effect_type, status, attempt_count, updated_at, last_error
+         FROM orchestration_v2_effect_outbox WHERE status IN ('pending', 'running')
+         ORDER BY created_at`,
+      )
+      .all()
+      .map((row) => JSON.stringify(row)),
+  );
+}
+
 /** Whether the worker has nothing left to do for the threads. */
 export function isQuiet(home, threadIds) {
   return withDatabase(home, (database) => {
@@ -201,7 +215,11 @@ export function histories(items) {
     kept.set(entity, history);
     const streams = payload?.streaming === true || payload?.status === "running";
     const mark = streams ? `${type} ${JSON.stringify(withoutStreamed(payload))}` : undefined;
-    if (streams && history.at(-1)?.mark === mark) history.pop();
+    if (streams) {
+      if (history.at(-1)?.mark === mark) history.pop();
+    } else if (type === "turn-item.updated") {
+      while (history.length > 0 && history.at(-1).mark !== undefined) history.pop();
+    }
     history.push({ mark, item: streams ? { ...item, payload: withoutStreamed(payload) } : item });
   }
   return [...kept.values()].flatMap((history) =>
@@ -210,23 +228,42 @@ export function histories(items) {
 }
 
 const TIME = /\d{4}-\d{2}-\d{2}T\d{2}(:|%(?:25)*3A)\d{2}\1\d{2}(?:\.\d+)?Z/g;
-/** Generated ids, and the hashes of commits, which hold the time. */
+/** The same in milliseconds, at the end of an id such as `server:force-stop:<run>:<time>`. */
+const MILLISECONDS = /(?<=:|%(?:25)*3A)1\d{12}(?!\d)/g;
+/** When a usage limit resets, in seconds, at the end of the id of its notice. */
+const RESET = /(?<=_hour(?::|%(?:25)*3A))1\d{9}(?!\d)/g;
+/** Generated ids, the hashes of commits, which hold the time, and those in the ids of subagents. */
 const GENERATED =
-  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])/gi;
+  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])|(?<=thread:subagent:)[0-9a-f]{16}/gi;
 /** Counters of the whole server, and lengths of time. */
 const COUNTERS = new Set([
   "sequence",
   "snapshotSequence",
+  "promptSequence",
   "stream_version",
   "result_sequence",
   "last_sequence",
   "durationMs",
 ]);
 
+/** A projection sorts its nodes by start time and then by id, so two that start together may swap. */
+const inAnyOrder = (nodes) => {
+  const text = (node) => JSON.stringify(node).replace(GENERATED, "<ID>");
+  return nodes.toSorted((a, b) => (text(a) < text(b) ? -1 : text(a) > text(b) ? 1 : 0));
+};
+
 function mask(value, maskPaths, key) {
-  if (typeof value === "string") return maskPaths(value).replace(TIME, "<TIME>");
+  if (typeof value === "string") {
+    return maskPaths(value)
+      .replace(TIME, "<TIME>")
+      .replace(MILLISECONDS, "<TIME>")
+      .replace(RESET, "<TIME>");
+  }
   if (typeof value === "number") return COUNTERS.has(key) ? "<N>" : value;
-  if (Array.isArray(value)) return value.map((child) => mask(child, maskPaths));
+  if (Array.isArray(value)) {
+    const children = value.map((child) => mask(child, maskPaths));
+    return key === "nodes" ? inAnyOrder(children) : children;
+  }
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(
     Object.entries(value)

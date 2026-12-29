@@ -311,6 +311,7 @@ impl<Runtime: AntigravityAuthRuntime> AntigravityAuth<Runtime> {
         {
             let mut control = self.0.lock.lock().await;
             control.operation = AuthOperation::Idle;
+            self.0.freed.notify_waiters();
             self.0.snapshot.send_replace(AuthSnapshot {
                 owner_session_id: None,
                 state: state.clone(),
@@ -367,6 +368,7 @@ impl<Runtime: AntigravityAuthRuntime> AntigravityAuth<Runtime> {
         }
         self.stop_owned_processes().await;
         self.0.closed.send_replace(true);
+        self.0.freed.notify_waiters();
     }
 
     /// `onSignedInElsewhere`: clears a sign-in that failed or was cancelled.

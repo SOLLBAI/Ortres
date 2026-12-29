@@ -6,6 +6,7 @@ import {
   memberNameTaken,
   newHarnessMember,
   nextFreeMemberName,
+  suggestMemberName,
   normalizeDeputy,
   teamDraftProblems,
   teamNameProblem,
@@ -236,6 +237,12 @@ describe("member names", () => {
 
   it("fills the lowest gap rather than counting past it", () => {
     expect(nextFreeMemberName("Kilo Code", ["Kilo Code 1", "Kilo Code 3"])).toBe("Kilo Code 2");
+  });
+
+  it("suggests a first name nobody holds, then falls back to a number", () => {
+    expect(suggestMemberName("Kilo Code", ["alex"])).toBe("Sam");
+    const all = "Alex Sam Robin Kim Jordan Casey Morgan Riley Taylor Jamie Avery Quinn".split(" ");
+    expect(suggestMemberName("Kilo Code", all)).toBe("Kilo Code 1");
   });
 
   it("compares names ignoring case and padding", () => {

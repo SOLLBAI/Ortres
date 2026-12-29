@@ -69,6 +69,18 @@ streamed at once and finished on one host process, 8% average CPU, 6.2 GB peak (
 host 1.4 GB) against a 4.8 GB budget. The backend grows most while turns finish and does not
 shrink after them.
 
+With `--ui` the same script is the app's RAM budget test (#493): the built server and web client,
+100 threads in the sidebar, 10 running, one open in headless Chromium, in about 40 seconds on
+macOS or Linux. It gates the peak private memory of the renderer and the backend on the `ui`
+entry of `budget.json`. Both are over it on main, so it is not wired into CI: with nothing
+running the renderer already goes from about 260 MB at one thread to 500 MB at 100, and the
+running threads and the three kept detail streams add little on top.
+
+```bash
+vp run --filter @ortres/web build && vp run --filter ortres build:bundle
+node apps/server/scripts/fleet-metrics.ts --ui --turn-seconds 90
+```
+
 ## Persistence and background work invariants
 
 - Event-store sequence cursors and startup recovery candidate selection must seek indexes rather

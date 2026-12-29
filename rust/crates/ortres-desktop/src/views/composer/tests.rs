@@ -33,6 +33,8 @@ pub struct FakeBackend {
     pub edits: RefCell<Vec<(EditSubmission, Mailbox)>>,
     pub responses: RefCell<Vec<(String, Response, Mailbox)>>,
     pub declines: RefCell<Vec<(Vec<String>, Mailbox)>>,
+    /// The threads the responses went to.
+    pub answered: RefCell<Vec<DraftKey>>,
     /// Work waits here while set.
     held_work: Option<RefCell<Vec<Work>>>,
 }
@@ -73,7 +75,8 @@ impl Backend for FakeBackend {
     fn save_edit(&self, edit: EditSubmission, mailbox: Mailbox) {
         self.edits.borrow_mut().push((edit, mailbox));
     }
-    fn respond(&self, _key: DraftKey, request_id: String, response: Response, mailbox: Mailbox) {
+    fn respond(&self, key: DraftKey, request_id: String, response: Response, mailbox: Mailbox) {
+        self.answered.borrow_mut().push(key);
         let mut responses = self.responses.borrow_mut();
         responses.push((request_id, response, mailbox));
     }
@@ -176,6 +179,7 @@ impl Window {
                 edits: RefCell::default(),
                 responses: RefCell::default(),
                 declines: RefCell::default(),
+                answered: RefCell::default(),
                 held_work: None,
             },
             screen: thread("a"),

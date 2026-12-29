@@ -43,6 +43,16 @@ NodeTest.test("two runs that did the same are equal", () => {
   NodeAssert.deepEqual(other(), reference());
 });
 
+NodeTest.test("a time in an id does not count, the rest of the id does", () => {
+  const stopped = (run, time) => {
+    const command = `server:force-stop:run:thread:${run}:ordinal:1:${time}`;
+    const value = { command, event: `event:command:${encodeURIComponent(command)}:end` };
+    return evenOut([{ kind: "receipts", value }], (text) => text);
+  };
+  NodeAssert.deepEqual(stopped("a", 1_767_225_600_000), stopped("a", 1_798_457_355_707));
+  NodeAssert.notDeepEqual(stopped("a", 1_767_225_600_000), stopped("b", 1_767_225_600_000));
+});
+
 NodeTest.test(
   "the pieces of a streamed text and the order of independent events do not count",
   () => {
@@ -115,4 +125,12 @@ NodeTest.test("another final text differs", () => {
     rows,
     events: [a, b, c, event(done.type, { ...done.payload, text: "Hello" }), e],
   }));
+});
+
+NodeTest.test("the nodes of a projection may swap, but not differ", () => {
+  const first = { id: "node:1b0b8a0e-0000-4000-8000-000000000001", kind: "subagent" };
+  const second = { id: "node:1b0b8a0e-0000-4000-8000-000000000002", kind: "assistant_message" };
+  const projection = (nodes) => evenOut([{ kind: "projection", value: { nodes } }], (text) => text);
+  NodeAssert.deepEqual(projection([first, second]), projection([second, first]));
+  NodeAssert.notDeepEqual(projection([first, second]), projection([first, first]));
 });

@@ -478,11 +478,9 @@ fn watch_kimi_prompt_outcome(home: Option<String>) -> AcpTask<String, PromptOutc
 fn live_configuration_value(configuration: &AcpRegistryLiveConfiguration) -> Value {
     let mut value = json!({
         "models": configuration.models,
+        "currentModelId": configuration.current_model_id,
         "configOptions": configuration.config_options,
     });
-    if let Some(current_model_id) = &configuration.current_model_id {
-        value["currentModelId"] = json!(current_model_id);
-    }
     if let Some(model_option_ids) = &configuration.model_option_ids {
         value["modelOptionIds"] = json!(model_option_ids);
     }

@@ -243,7 +243,7 @@ function AgentPromptPanel({
   return (
     <aside className="flex w-72 shrink-0 flex-col gap-3 border-s border-border bg-background p-3 max-sm:absolute max-sm:top-10 max-sm:bottom-0 max-sm:end-0 max-sm:z-10 max-sm:shadow-xl">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+        <p className="text-3xs font-medium text-muted-foreground">
           <T>Agent instructions</T>
         </p>
         <Button size="icon-xs" variant="ghost" aria-label={gt("Close")} onClick={onClose}>

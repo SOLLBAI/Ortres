@@ -131,6 +131,15 @@ impl KnownInstances {
             .cloned()
     }
 
+    pub fn driver(&self, instance_id: &str) -> Option<String> {
+        self.entry(instance_id).map(|entry| entry.driver)
+    }
+
+    /// Every `ServerProvider`, encoded.
+    pub fn providers(&self) -> Vec<Value> {
+        self.lock().providers.clone()
+    }
+
     /// The last status of an instance, as an encoded `ServerProvider`.
     pub fn status(&self, instance_id: &str) -> Option<Value> {
         self.entry(instance_id).map(|entry| entry.snapshot)
@@ -278,7 +287,7 @@ impl ProviderAdapterInstances for NodeInstances {
 
 impl ProviderTurnStartProviders for NodeInstances {
     fn get_providers(&self) -> BoxFuture<'_, Vec<Value>> {
-        ready(self.known.lock().providers.clone()).boxed()
+        ready(self.known.providers()).boxed()
     }
 }
 

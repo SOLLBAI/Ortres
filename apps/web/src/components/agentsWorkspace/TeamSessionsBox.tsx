@@ -117,9 +117,9 @@ function SessionRow({
   const modelLabel = session.model?.trim() || session.runtime;
   const detail =
     activity === "needs-you"
-      ? gt("Needs your answer")
+      ? gt("Waiting for you")
       : activity === "failed"
-        ? gt("Failed")
+        ? gt("Stuck")
         : activity === "paused"
           ? gt("Paused")
           : activity === "running"

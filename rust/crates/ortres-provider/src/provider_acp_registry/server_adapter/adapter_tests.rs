@@ -1305,3 +1305,19 @@ async fn runs_a_turn_with_an_agent_process() {
     .await;
     assert!(runtimes.lock().unwrap().is_empty(), "one agent process");
 }
+
+/// OrtresdInternal.ts refuses a configuration without `currentModelId`.
+#[test]
+fn a_live_configuration_without_a_model_names_none() {
+    let configuration = AcpRegistryLiveConfiguration {
+        models: Vec::new(),
+        current_model_id: None,
+        config_options: Vec::new(),
+        model_option_ids: None,
+        models_from_model_select: None,
+    };
+    assert_eq!(
+        live_configuration_value(&configuration),
+        json!({ "models": [], "currentModelId": null, "configOptions": [] })
+    );
+}

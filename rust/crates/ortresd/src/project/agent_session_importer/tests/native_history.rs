@@ -132,7 +132,7 @@ async fn copies_native_session_history_into_the_imported_thread_once_retrying_a_
         }
     });
     let importer = importer_with(&fixture, &adapters);
-    let import_history = || importer.importer.import_native_history(&thread_id, ROOT);
+    let import_history = || importer.history.import_native_history(&thread_id, ROOT);
 
     let error = import_history().await.unwrap_err();
     let NativeHistoryError::Adapter(cause) = &error else {
@@ -218,7 +218,7 @@ async fn releases_the_acp_import_lock_when_a_native_session_never_answers() {
             Box::pin(future::ready(Ok(session)))
         }
     });
-    let importer = importer_with(&fixture, &adapters).importer;
+    let importer = importer_with(&fixture, &adapters).history;
     let import_history = || {
         let coordinator = coordinator.clone();
         let importer = Arc::clone(&importer);
@@ -314,7 +314,7 @@ async fn import_during_command(
         write(fixture, vec![command(&thread)]).await;
         gate.open();
     });
-    let importing = importer.importer.import_native_history(&thread_id, ROOT);
+    let importing = importer.history.import_native_history(&thread_id, ROOT);
     let (imported, ()) = tokio::join!(importing, commanding);
     (imported.unwrap(), thread_id)
 }

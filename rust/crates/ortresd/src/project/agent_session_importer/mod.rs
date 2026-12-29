@@ -72,7 +72,7 @@ impl fmt::Display for AgentSessionImportError {
 
 impl Error for AgentSessionImportError {}
 
-/// What `make` takes from its context.
+/// What `importRecentAgentThreads` takes from the context of `make`.
 pub struct AgentSessionImporter {
     pub scanner: Arc<dyn AgentSessionScanner>,
     pub threads: Arc<dyn ImportThreads>,
@@ -80,11 +80,17 @@ pub struct AgentSessionImporter {
     pub event_sink: Arc<dyn ImportEventSink>,
     /// Holds `provider_session_runtime`; the database `event_sink` writes to.
     pub sql: SqlClient,
-    pub registry: Arc<dyn ProviderAdapterRegistryV2>,
-    pub thread_commands: Arc<ThreadCommandExecutor>,
     pub settings: Arc<dyn ServerSettingsService>,
     /// `managedPolicy.limits.maxRuntimeMode`.
     pub ceiling: Option<RuntimeMode>,
+}
+
+/// What `importNativeHistory` takes from the context of `make`. An ACP import needs only this one.
+pub struct NativeHistoryImporter {
+    pub threads: Arc<dyn ImportThreads>,
+    pub event_sink: Arc<dyn ImportEventSink>,
+    pub registry: Arc<dyn ProviderAdapterRegistryV2>,
+    pub thread_commands: Arc<ThreadCommandExecutor>,
     /// `Clock.currentTimeMillis`.
     pub now: Clock,
 }

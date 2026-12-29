@@ -13,6 +13,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Duration from "effect/Duration";
 import { GitCommandError } from "@ortres/contracts";
 
+import * as PairingGrantStore from "../auth/PairingGrantStore.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import { withLibraryWritePermit } from "../agentAssets/LibraryWritePermit.ts";
 import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
 import * as Keybindings from "../keybindings.ts";
@@ -33,6 +35,7 @@ import * as OrtresdCodexInstances from "./OrtresdCodexInstances.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
 import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 import * as OrtresdInstallation from "./OrtresdInstallation.ts";
+import * as OrtresdResetCredits from "./OrtresdResetCredits.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
@@ -51,11 +54,14 @@ import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerConfig from "../config.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
+import * as OrtresdProviderUpdate from "./OrtresdProviderUpdate.ts";
 import * as OrtresdNodeRequests from "./OrtresdNodeRequests.ts";
 
 type Subscription = Queue.Queue<OrtresdInternal.NodeRequest, Cause.Done>;
@@ -449,6 +455,8 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             OrtresdAcpRegistry.layer,
             Layer.mergeAll(OrtresdClaudeInstances.layer, OrtresdCodexInstances.layer),
             OrtresdInstallation.layer,
+            OrtresdProviderUpdate.layer,
+            OrtresdResetCredits.layer,
             OrtresdCheckoutGuard.layer,
             OrtresdUsagePlan.layer,
             OrtresdWorkflowCheck.layer,
@@ -467,6 +475,15 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             ),
             Layer.succeed(SourceControlBuiltInDrivers.SourceControlDrivers, []),
             Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+            Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({}),
+            Layer.mergeAll(
+              Layer.mock(PairingGrantStore.PairingGrantStore)({}),
+              Layer.mock(SessionStore.SessionStore)({
+                cookieName: "test",
+                legacyCookieName: undefined,
+              }),
+            ),
             Layer.mock(VcsStatusBroadcaster)({}),
             Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
               resolveLink: () => undefined,

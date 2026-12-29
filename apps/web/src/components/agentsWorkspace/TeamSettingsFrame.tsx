@@ -136,9 +136,7 @@ export function TeamSettingsFrame({ groupId }: { groupId: string }) {
               square
             />
             <div className="min-w-0">
-              <p className="text-3xs uppercase tracking-widest text-muted-foreground">
-                {gt("Settings")}
-              </p>
+              <p className="text-3xs text-muted-foreground">{gt("Settings")}</p>
               <p className="mt-0.5 truncate text-sm font-semibold">{group.name}</p>
               <p className="mt-0.5 line-clamp-2 text-3xs leading-relaxed text-muted-foreground">
                 {group.description || gt("A coordinated team of agents.")}
