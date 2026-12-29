@@ -877,6 +877,7 @@ const server = NodeHttp.createServer(async (request, response) => {
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.write(`data: ${JSON.stringify(api.connected())}\n\n`);
     streams.add(response);
+    logged({ follows: true });
     response.on("close", () => streams.delete(response));
     return undefined;
   }

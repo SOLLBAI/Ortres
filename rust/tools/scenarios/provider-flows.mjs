@@ -125,6 +125,9 @@ async function agentFlow(name, { agents, instances, serve }, { startPeer, repoRo
             ...Object.assign({}, ...fakes.map(({ env }) => env)),
             [first.pathKey]: [...folders, first.env[first.pathKey]].join(NodePath.delimiter),
             ...api?.env,
+            // Both servers store states that come at once as one, so what is stored would depend
+            // on the clock.
+            ORTRES_PROVIDER_COMMIT_BATCHING: "false",
           },
           settings: { projectSettingsFolded: true, ...instances(fakes) },
         };
@@ -442,6 +445,20 @@ function modelServerFlow(name, version, tracked, lostByChange) {
           };
           let thread = await flow.thread("a", own);
           let turns = 0;
+          const followed = () => fake.log().filter(({ follows }) => follows).length;
+          /** Changes the instance and waits until the thread that is open follows the new server. */
+          const change = async (provider, offered) => {
+            const before = followed();
+            await call("server.updateSettings", {
+              patch: { providerInstances: { [instanceId]: provider } },
+            });
+            await offers(linked.model, offered);
+            const deadline = Date.now() + 60_000;
+            while (!lostByChange && followed() === before) {
+              if (Date.now() > deadline) throw new Error("The thread did not find the new server");
+              await sleep(50);
+            }
+          };
           const says = async (message, modelSelection, text) => {
             await thread.send(message, { text: "Say hello", modelSelection });
             await thread.over(message);
@@ -471,17 +488,12 @@ function modelServerFlow(name, version, tracked, lostByChange) {
           });
           await call("server.refreshInferenceServers", { id: "scenario" });
           const link = { ...instance(fake), inferenceServerId: "scenario" };
-          await call("server.updateSettings", {
-            patch: { providerInstances: { [instanceId]: link } },
-          });
-          await offers(linked.model, true);
+          await change(link, true);
           await loses("early", linked, "b");
           await says("linked", linked, "Hello from the server.");
           await says("more", linked, "Hello from the server.");
 
-          const unlinked = { [instanceId]: instance(fake) };
-          await call("server.updateSettings", { patch: { providerInstances: unlinked } });
-          await offers(linked.model, false);
+          await change(instance(fake), false);
           await loses("late", own, "c");
           await says("unlinked", own, "Hello.");
 

@@ -376,11 +376,14 @@ async fn open_code(shared: Arc<Shared>, input: Input) -> Result<Adapter, String>
     if let Some(owner) = sessions.open_code2.owner() {
         close_at_exit(owner);
     }
-    // In Node the servers end with the scope of their instance.
+    // In Node the servers end with the scope of their instance; the open sessions go on.
     let (server_owner, open_code2) = (sessions.server_owner, sessions.open_code2);
     tokio::spawn(async move {
         replaced.await;
-        tokio::join!(server_owner.close_owner(), open_code2.close());
+        server_owner.stop_server().await;
+        if let Some(owner) = open_code2.owner() {
+            owner.stop_server().await;
+        }
     });
     Ok(sessions.adapter)
 }
