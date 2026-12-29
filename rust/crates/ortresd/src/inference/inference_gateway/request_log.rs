@@ -57,7 +57,7 @@ pub fn inference_failure_cause(signal: InferenceSignal, status: Option<u16>) -> 
         (InferenceSignal::Cancelled, _) => "cancelled",
         (InferenceSignal::Unknown, Some(422)) => "tool-format",
         (InferenceSignal::Unknown, Some(413)) => "context-overflow",
-        (InferenceSignal::Unknown, Some(400..500 | 501)) => "unsupported-field",
+        (InferenceSignal::Unknown, Some(400..=499 | 501)) => "unsupported-field",
         (InferenceSignal::Unknown, _) => "unknown",
     }
 }
