@@ -7,10 +7,8 @@ use std::sync::Arc;
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use ortres_provider::acp_content::utf16_len;
-use ortres_provider::provider_core::server_handoff_budget::{
-    historical_message, render_history, select_history,
-};
 use ortres_provider::provider_core::server_text_generation_prompts::ChangeProducer;
+use ortres_provider::server_handoff_budget::{historical_message, render_history, select_history};
 use ortres_shared::server_settings::ServerProvider;
 use ortres_store::project_store::find_active_project_by_workspace_root;
 use ortres_store::shell_snapshot::get_thread_shell_by_value;

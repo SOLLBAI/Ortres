@@ -245,6 +245,9 @@ async fn starts_a_session_only_while_no_sign_in_changes() {
     assert!(fixture.open_with(vec![settled(2)]).await.is_ok());
     assert_eq!(fixture.counts(), (1, 0));
     assert!(fixture.open_with(vec![changing()]).await.is_err());
+    let refused = json!({ "changing": false, "stops": 0, "refused": "Not on this server." });
+    let refused = fixture.open_with(vec![refused]).await.unwrap_err();
+    assert!(format!("{refused:?}").contains("Not on this server."));
     // An answer that says nothing is no permission.
     assert!(fixture.open_with(vec![Value::Null]).await.is_err());
     assert_eq!(fixture.counts(), (1, 0));

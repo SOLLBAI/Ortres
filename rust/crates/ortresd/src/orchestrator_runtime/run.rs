@@ -53,6 +53,7 @@ use super::node_launches::NodeLaunches;
 use super::node_settings::NodeServerSettings;
 use super::node_work::{NodeCaches, NodeTitles};
 use super::runtime_sources::{ModelServers, PolicySources, Teams};
+use super::start_gate::StartGate;
 use super::takeover::Ownership;
 use super::takeover_rpc::{Alone, Granted, RunThreads};
 use crate::acp_registry_host::agent_process_host;
@@ -253,6 +254,7 @@ impl LocalThreads for RunningThreads {
 /// Leaves each live run its continuation and ends every agent. It runs once: Node asks for it
 /// while it still answers, and `main.rs` on every way out of ortresd.
 pub async fn stop() {
+    ALONE.settled().await;
     let Some(threads) = RUNNING.get() else {
         return;
     };
@@ -273,6 +275,15 @@ pub async fn stop() {
     }
 }
 
+/// Only a server without Node goes through it: a Node that restarts can begin after a stop.
+static ALONE: LazyLock<StartGate> = LazyLock::new(StartGate::default);
+
+/// On the way out of a server without Node: no start goes on that has written nothing yet, and
+/// [`stop`] waits for one that has.
+pub fn begin_stop() {
+    ALONE.close();
+}
+
 pub fn run_threads() -> RunThreads {
     Arc::new(|granted| start(granted).boxed())
 }
@@ -280,7 +291,14 @@ pub fn run_threads() -> RunThreads {
 async fn start(granted: Granted) -> Result<(), String> {
     let server: Server = serde_json::from_value(granted.server)
         .map_err(|error| format!("Node's description of its server cannot be read: {error}"))?;
-    let services = services().await?;
+    // Until `RUNNING` is set, which is what a stop looks at.
+    let (services, _starting) = if granted.alone.is_some() {
+        let starting = ALONE.enter().await?;
+        (ALONE.unless_closed(services()).await?, Some(starting))
+    } else {
+        (services().await?, None)
+    };
+    let is_alone = granted.alone.is_some();
     let node = Arc::clone(services.vcs.node());
 
     let mut sql = SqlClient::new(granted.database.into_connection());
@@ -486,6 +504,10 @@ async fn start(granted: Granted) -> Result<(), String> {
         worker_id: format!("orchestration-v2:ortresd:{}", std::process::id()),
     };
     let provider_adapters = Arc::clone(&ports.provider_adapters);
+    // From here on the start writes, and runs to its end.
+    if is_alone {
+        ALONE.check()?;
+    }
     let runtime = layer(stores, ports).await;
     let runtime = runtime.map_err(|error| format!("The orchestrator did not start: {error}"))?;
     let (workers, recovered) = runtime.start().await.map_err(|error| error.to_string())?;

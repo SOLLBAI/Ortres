@@ -573,6 +573,7 @@ fn webhook_result(result: &WebhookTriggerResult) -> Value {
             delivery_id,
             outcome,
         } => json!({ "_tag": "accepted", "deliveryId": delivery_id, "outcome": outcome }),
+        WebhookTriggerResult::NotReady => json!({ "_tag": "not_ready" }),
         WebhookTriggerResult::NotFound => json!({ "_tag": "not_found" }),
         WebhookTriggerResult::RejectedSignature => json!({ "_tag": "rejected_signature" }),
         WebhookTriggerResult::Disabled => json!({ "_tag": "disabled" }),

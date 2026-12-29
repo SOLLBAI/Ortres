@@ -74,6 +74,11 @@ impl Info {
         (info.pid > 0).then_some(info)
     }
 
+    async fn is_registered(&self, file: &str) -> bool {
+        let current = Self::read(file).await;
+        current.is_some_and(|current| current.is_same(self))
+    }
+
     fn is_same(&self, other: &Self) -> bool {
         (&self.id, &self.version, &self.url, self.pid)
             == (&other.id, &other.version, &other.url, other.pid)
@@ -452,7 +457,9 @@ impl Pool {
     }
 
     fn reap(&mut self) -> Result<(), String> {
-        let ended = self.contenders.extract_if(.., |contender| contender.has_ended());
+        let ended = self
+            .contenders
+            .extract_if(.., |contender| contender.has_ended());
         let ended: Vec<Contender> = ended.collect();
         if self.failure.is_none() {
             self.failure = ended.iter().find_map(Contender::failure);
@@ -507,11 +514,7 @@ async fn has_stopped(pid: u32) -> bool {
 
 /// Ends the registered process and removes its registration, unless another has taken its place.
 async fn terminate(file: &str, info: &Info) -> Result<(), String> {
-    let is_registered = async || {
-        let current = Info::read(file).await;
-        current.is_some_and(|current| current.is_same(info))
-    };
-    if !is_registered().await {
+    if !info.is_registered(file).await {
         return Ok(());
     }
     let pid = info.pid;
@@ -523,7 +526,7 @@ async fn terminate(file: &str, info: &Info) -> Result<(), String> {
             && process.kill_with(signal).is_none()
         {
             // Windows has only this one, as Node's `process.kill` there.
-            process.kill();
+            let _ = process.kill();
         }
     };
     signal(Signal::Term);
@@ -533,7 +536,7 @@ async fn terminate(file: &str, info: &Info) -> Result<(), String> {
             return Err(format!("Server process {pid} is still running"));
         }
     }
-    if is_registered().await {
+    if info.is_registered(file).await {
         let _ = tokio::fs::remove_file(file).await;
     }
     Ok(())
@@ -567,7 +570,6 @@ fn is_handoff(value: &Value) -> bool {
         && value["expiresAt"].is_number()
 }
 
-#[allow(clippy::cast_precision_loss)]
 fn has_expired(expires_at: Option<f64>) -> bool {
     expires_at.is_none_or(|expires_at| expires_at <= now_millis() as f64)
 }
@@ -635,5 +637,6 @@ async fn clear_handoff(file: &str) {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #[path = "open_code_service_tests.rs"]
 mod tests;

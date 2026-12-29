@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
+use futures::future::ready;
 use ortres_provider::acp_session_config::AcpSessionMode;
 use ortres_provider::acp_session_update::parse_session_update_event;
 use ortres_provider::provider_acp::server_adapter::acp_mcp_call_launcher::AcpMcpContext;
@@ -782,7 +783,7 @@ impl Fixture {
         let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         let now_ms = i64::try_from(now_ms.as_millis()).unwrap();
         AntigravityDriverEnv {
-            installation: Arc::clone(&self.installation) as Arc<dyn AntigravityInstallationService>,
+            installation: installed(Arc::clone(&self.installation) as _),
             acp: self.acp(),
             snapshot: DriverSnapshotServices {
                 get_settings: Arc::new(|| Ok(json!({}))),

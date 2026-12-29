@@ -135,7 +135,10 @@ fn optional<T>(
 
 /// `decodeEnvironmentThemeFileJsonExit`.
 fn decode_theme_file(json: &str) -> Option<EnvironmentThemeFile> {
-    let value: Value = serde_json::from_str(json).ok()?;
+    decode_theme(&serde_json::from_str(json).ok()?)
+}
+
+pub(crate) fn decode_theme(value: &Value) -> Option<EnvironmentThemeFile> {
     let object = value.as_object()?;
     let appearance = object.get("appearance")?.as_str()?;
     if !matches!(appearance, "light" | "dark") {

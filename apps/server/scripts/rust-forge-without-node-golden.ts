@@ -61,7 +61,9 @@ interface Step {
   readonly payload: Json;
 }
 const ask = (tag: string, payload: Json): Step => ({ ask: tag, payload });
-type Handlers = Readonly<Record<string, (payload: unknown) => Effect.Effect<unknown, unknown>>>;
+type Handlers = Readonly<Record<string, (payload: unknown) => Effect.Effect<unknown, Error>>>;
+const encoded = (value: unknown) => JSON.stringify(value);
+const decoded = (text: string) => JSON.parse(text) as Json;
 
 const answerOf = (exit: Exit.Exit<unknown, unknown>) => {
   if (Exit.isSuccess(exit)) return { answer: exit.value ?? null };
@@ -351,7 +353,7 @@ const recordApp = Effect.fn("recordApp")(function* (appCase: AppCase) {
       requests.push({ url: request.url, form: Object.fromEntries(form) });
       return HttpClientResponse.fromWeb(
         request,
-        new Response(JSON.stringify(appCase.reply.body), {
+        new Response(encoded(appCase.reply.body), {
           status: appCase.reply.status,
           headers: { "content-type": "application/json" },
         }),
@@ -387,7 +389,7 @@ const recordApp = Effect.fn("recordApp")(function* (appCase: AppCase) {
         | { signIns?: Record<string, string> }
         | undefined;
       const saved = github?.signIns?.["github.com"];
-      const tokens = saved === undefined ? null : (JSON.parse(saved) as Json);
+      const tokens = saved === undefined ? null : decoded(saved);
       results.push({
         ...answered,
         // Without the times, which count from now.
@@ -408,7 +410,6 @@ const variable = (name: string, value: unknown, more: Json = {}) => ({
   ...more,
 });
 const terminalSettings = {
-  providers: DEFAULT_SERVER_SETTINGS.providers,
   providerInstances: {
     plain: { driver: "codex", enabled: true, config: {} },
     codexHome: { driver: "codex", enabled: true, config: { homePath: "~/codex" } },
@@ -475,7 +476,7 @@ const recordEnvironments = Effect.gen(function* () {
       ...DEFAULT_SERVER_SETTINGS,
       ...terminalSettings,
     } as unknown as Settings),
-  } as ServerSettings.ServerSettingsService["Service"];
+  } as unknown as ServerSettings.ServerSettingsService["Service"];
   const encode = Schema.encodeEffect(TerminalError);
   return yield* Effect.forEach(asksForEnvironment, (input) =>
     Effect.gen(function* () {

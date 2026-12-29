@@ -13,7 +13,7 @@ use ortres_protocol::CauseReason;
 use ortres_provider::provider_failure::encode_uri_component;
 use serde_json::{Value, json};
 
-pub use self::devices::{Devices, ReadSecrets};
+pub use self::devices::Devices;
 use crate::device::device_service::live::{READ_SECRETS, UPDATE_SETTINGS};
 use crate::git_without_node::ReadSettings;
 use crate::node_calls::{AnswerHere, NodeCalls};

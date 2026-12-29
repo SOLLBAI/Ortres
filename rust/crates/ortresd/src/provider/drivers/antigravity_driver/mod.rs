@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::FutureExt as _;
-use futures::future::{BoxFuture, ready};
+use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use ortres_provider::acp_session_config::AcpSessionModeState;
 use ortres_provider::provider_acp::server_adapter::acp_driver_services::AcpDriverServices;
@@ -141,7 +141,7 @@ pub type RunAntigravityUsageCommand = Arc<
 /// `AntigravityDriverEnv`.
 #[derive(Clone)]
 pub struct AntigravityDriverEnv {
-    pub installation: Arc<dyn AntigravityInstallationService>,
+    pub installation: InstallationSource,
     /// `ProviderHost`, `IdAllocator`, `McpProviderSessions`, the loggers and the process spawner.
     pub acp: AcpDriverServices,
     pub snapshot: DriverSnapshotServices,
@@ -162,10 +162,11 @@ pub(crate) type InstallationSource = Arc<
     dyn Fn() -> BoxFuture<'static, Option<Arc<dyn AntigravityInstallationService>>> + Send + Sync,
 >;
 
+#[cfg(test)]
 pub(crate) fn installed(
     installation: Arc<dyn AntigravityInstallationService>,
 ) -> InstallationSource {
-    Arc::new(move || ready(Some(Arc::clone(&installation))).boxed())
+    Arc::new(move || futures::future::ready(Some(Arc::clone(&installation))).boxed())
 }
 
 /// What a launch reads, of the instance or of a sign-in alone.

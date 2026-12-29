@@ -27,7 +27,7 @@ pub const MUTATE: &str = "projects.mutate";
 
 /// `ProjectMutation`.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum ProjectMutation {
+pub enum ProjectMutation {
     Create(ProjectCreateInput),
     Update(Box<ProjectUpdateInput>),
     Delete(ProjectDeleteInput),
@@ -35,7 +35,7 @@ pub(super) enum ProjectMutation {
 
 /// `None` for what Node's schema refuses, and for a `null` that it reads as a field left out: Node
 /// answers those.
-pub(super) fn read(payload: &Value) -> Option<ProjectMutation> {
+pub fn read(payload: &Value) -> Option<ProjectMutation> {
     let mut fields = payload.as_object()?.clone();
     // Only the MCP tools take this one; here it is an unknown field.
     fields.shift_remove("environmentId");
@@ -98,19 +98,30 @@ pub fn is_here(payload: &Value) -> bool {
     run::running().is_ok() && is_answerable(payload, &PROJECT_CLONES)
 }
 
-/// `requiredScopesForProjectMutation`: the host runs a project's scripts, so whoever saves them
-/// must also be allowed to change settings.
+impl ProjectMutation {
+    /// `requiredScopesForProjectMutation`: the host runs a project's scripts, so whoever saves
+    /// them must also be allowed to change settings.
+    pub fn required_scopes(&self) -> Vec<&'static str> {
+        let carries_scripts = match self {
+            Self::Create(input) => input.scripts.is_some(),
+            Self::Update(input) => input.scripts.is_some(),
+            Self::Delete(_) => false,
+        };
+        let mut scopes: Vec<_> = required_scope(MUTATE).into_iter().collect();
+        if carries_scripts {
+            scopes.push("settings:write");
+        }
+        scopes
+    }
+}
+
 fn authorize(scopes: &[String], payload: &Value) -> Result<(), Failure> {
     require_scope(scopes, required_scope(MUTATE).ok_or_else(invalid)?)?;
-    let carries_scripts = match read(payload).ok_or_else(invalid)? {
-        ProjectMutation::Create(input) => input.scripts.is_some(),
-        ProjectMutation::Update(input) => input.scripts.is_some(),
-        ProjectMutation::Delete(_) => false,
-    };
-    if carries_scripts {
-        require_scope(scopes, "settings:write")?;
-    }
-    Ok(())
+    let mutation = read(payload).ok_or_else(invalid)?;
+    let needed = mutation.required_scopes();
+    needed
+        .into_iter()
+        .try_for_each(|scope| require_scope(scopes, scope))
 }
 
 fn invalid() -> Failure {
@@ -130,13 +141,13 @@ fn refused(command_id: &str, error: &ProjectServiceError) -> Failure {
     }))
 }
 
-/// `mutateProjectWithClone`.
-pub(super) async fn mutate(
+/// `mutateProjectWithClone`, with the id of its command.
+async fn mutate_with_clone(
     projects: &ProjectService,
     clones: &ProjectClones,
     mutation: ProjectMutation,
-) -> Result<Value, Failure> {
-    let (command_id, mutated): (String, Result<Project, ProjectServiceError>) = match mutation {
+) -> (String, Result<Project, ProjectServiceError>) {
+    match mutation {
         ProjectMutation::Create(input) => (input.command_id.clone(), projects.create(input).await),
         ProjectMutation::Update(input) => (input.command_id.clone(), projects.update(*input).await),
         ProjectMutation::Delete(input) => {
@@ -147,7 +158,27 @@ pub(super) async fn mutate(
             }
             (command_id, deleted)
         }
-    };
+    }
+}
+
+/// `POST /api/projects/mutate`. The outer error is a defect.
+pub async fn mutate_for_http(
+    projects: Arc<ProjectService>,
+    mutation: ProjectMutation,
+) -> Result<Result<Project, ProjectServiceError>, String> {
+    // In a task of its own for the reason of `mutate_to_the_end`.
+    let mutated =
+        tokio::spawn(async move { mutate_with_clone(&projects, &PROJECT_CLONES, mutation).await });
+    let mutated = mutated.await.map_err(|error| error.to_string())?;
+    Ok(mutated.1)
+}
+
+pub(super) async fn mutate(
+    projects: &ProjectService,
+    clones: &ProjectClones,
+    mutation: ProjectMutation,
+) -> Result<Value, Failure> {
+    let (command_id, mutated) = mutate_with_clone(projects, clones, mutation).await;
     let project = mutated.map_err(|error| refused(&command_id, &error))?;
     serde_json::to_value(project).map_err(|error| Failure::Die(json!(error.to_string())))
 }

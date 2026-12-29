@@ -106,28 +106,23 @@ impl Client {
         response: Response,
     ) -> BoxStream<'static, Result<NoNameEvent, NoNameRequestError>> {
         let chunks = response.bytes_stream();
-        let lines = stream::unfold(
-            Some((chunks, Vec::<u8>::new())),
-            move |reading| {
-                let client = self.clone();
-                async move {
-                    let (mut chunks, mut rest) = reading?;
-                    Some(match chunks.next().await {
-                        Some(Ok(chunk)) => {
-                            rest.extend_from_slice(&chunk);
-                            let end = rest.iter().rposition(|byte| *byte == b'\n');
-                            let whole = end.map(|end| rest.drain(..=end).collect());
-                            let events = read_lines(&whole.unwrap_or_default());
-                            (events, Some((chunks, rest)))
-                        }
-                        Some(Err(error)) => {
-                            (vec![Err(client.no_answer("/ui/chat", error))], None)
-                        }
-                        None => (read_lines(&rest), None),
-                    })
-                }
-            },
-        );
+        let lines = stream::unfold(Some((chunks, Vec::<u8>::new())), move |reading| {
+            let client = self.clone();
+            async move {
+                let (mut chunks, mut rest) = reading?;
+                Some(match chunks.next().await {
+                    Some(Ok(chunk)) => {
+                        rest.extend_from_slice(&chunk);
+                        let end = rest.iter().rposition(|byte| *byte == b'\n');
+                        let whole: Option<Vec<u8>> = end.map(|end| rest.drain(..=end).collect());
+                        let events = read_lines(&whole.unwrap_or_default());
+                        (events, Some((chunks, rest)))
+                    }
+                    Some(Err(error)) => (vec![Err(client.no_answer("/ui/chat", error))], None),
+                    None => (read_lines(&rest), None),
+                })
+            }
+        });
         lines.flat_map(stream::iter).boxed()
     }
 }
@@ -204,17 +199,16 @@ mod tests {
     async fn no_name() -> (Arc<dyn NoNameClient>, Seen) {
         let seen = Seen::default();
         let log = Arc::clone(&seen);
-        let answer = move |method: Method, uri: Uri, headers: HeaderMap, body: String| {
-            let body = serde_json::from_str(&body).unwrap_or_default();
-            let marked = headers.contains_key("x-simplex-ui");
-            let asked = format!("{method} {}", uri.path());
-            log.lock().unwrap().push((asked, marked, body));
-            ready_answer(uri.path())
-        };
-        let app = axum::Router::new().fallback(move |method, uri, headers, body| {
-            let answered = answer(method, uri, headers, body);
-            async move { answered }
-        });
+        let app = axum::Router::new().fallback(
+            move |method: Method, uri: Uri, headers: HeaderMap, body: String| {
+                let body = serde_json::from_str(&body).unwrap_or_default();
+                let marked = headers.contains_key("x-simplex-ui");
+                let asked = format!("{method} {}", uri.path());
+                log.lock().unwrap().push((asked, marked, body));
+                let answered = answer_of(uri.path());
+                async move { answered }
+            },
+        );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -222,7 +216,7 @@ mod tests {
         (make(http)(&format!("http://{address}//")), seen)
     }
 
-    fn ready_answer(path: &str) -> (StatusCode, &'static str) {
+    fn answer_of(path: &str) -> (StatusCode, &'static str) {
         match path {
             "/ui/models" => (
                 StatusCode::OK,

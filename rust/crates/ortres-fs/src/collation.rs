@@ -6,6 +6,9 @@
 //! Vietnamese (`vi`, `vi-VN`, compared with `rust/fixtures/golden/collation.vi/`). For any
 //! other locale, and for text outside the proven ranges ([`sortable`]), ortresd hands the
 //! locale-sorted methods back to Node.
+//!
+//! A server without Node calls [`sort_alone`]: nobody else could sort, so every locale and every
+//! text is answered for, in the order of icu4x.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, OnceLock};
@@ -49,17 +52,35 @@ static COLLATION: OnceLock<Collation> = OnceLock::new();
 /// Set when Node's `collationLocale` is not one `COLLATOR` sorts like.
 static UNPORTED: AtomicBool = AtomicBool::new(false);
 
+/// The locale given to [`sort_alone`].
+static ALONE: OnceLock<Locale> = OnceLock::new();
+
 /// Node's `localeCompare` under the collation chosen with [`set_node_locale`], English
 /// until then.
 pub static COLLATOR: LazyLock<Option<CollatorBorrowed<'static>>> = LazyLock::new(|| {
     let collation = *COLLATION.get_or_init(|| Collation::English);
-    icu_collator::Collator::try_new(collation.locale().into(), CollatorOptions::default()).ok()
+    let locale = ALONE.get().cloned().unwrap_or_else(|| collation.locale());
+    icu_collator::Collator::try_new(locale.into(), CollatorOptions::default()).ok()
 });
+
+/// Sorts by `locale` without comparing with Node: there is none behind this process. Call it before
+/// anything is sorted. A locale that cannot be read sorts as English.
+pub fn sort_alone(locale: &str) {
+    let locale = locale.parse().unwrap_or_else(|_| locale!("en-US"));
+    let _ = ALONE.set(locale);
+}
+
+fn alone() -> bool {
+    ALONE.get().is_some()
+}
 
 /// Picks the collation for Node's `collationLocale`. True when `COLLATOR` sorts like Node:
 /// the locale is ported and no comparison ran under another collation before this call.
 /// When false, [`sortable`] refuses every text, so every sort guarded by it hands back.
 pub fn set_node_locale(locale: &str) -> bool {
+    if alone() {
+        return true;
+    }
     let ported = Collation::for_node_locale(locale).is_some_and(|collation| {
         let _ = COLLATION.set(collation);
         COLLATION.get() == Some(&collation) && COLLATOR.is_some()
@@ -103,7 +124,7 @@ pub fn current() -> Collation {
 /// combining sequence carries two of their marks, for example `o` + horn + circumflex; no
 /// Vietnamese word does. Such text is left to Node.
 pub fn sortable(text: &str) -> bool {
-    ported() && sortable_under(current(), text)
+    alone() || (ported() && sortable_under(current(), text))
 }
 
 /// Whether any fixed `en-US` collator (`ortres_shared::js_text::locale_compare`, which cannot
@@ -111,7 +132,7 @@ pub fn sortable(text: &str) -> bool {
 /// goldens prove ASCII, and the Vietnamese tailoring only reorders non-ASCII letters and
 /// combining marks, so ASCII sorts alike under every ported collation.
 pub fn ascii_sortable(text: &str) -> bool {
-    ported() && text.is_ascii()
+    alone() || (ported() && text.is_ascii())
 }
 
 fn sortable_under(collation: Collation, text: &str) -> bool {

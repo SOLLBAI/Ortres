@@ -120,6 +120,16 @@ struct Loaded {
     subagents: HashSet<String>,
 }
 
+impl Loaded {
+    fn into_snapshot(self) -> Value {
+        let mut snapshot = snapshot_of(self.sequence, self.projects, self.threads);
+        if let Some(older_settled) = self.older_settled {
+            snapshot["olderSettled"] = older_settled;
+        }
+        snapshot
+    }
+}
+
 fn failed(message: &str, cause: Value) -> Value {
     json!({
         "_tag": "OrchestrationV2GetShellSnapshotError",
@@ -388,17 +398,16 @@ impl Subscriber {
                 return Ok(stream::iter([Ok(required)]).boxed());
             }
         }
-        let loaded = self.load().await?;
+        let mut loaded = self.load().await?;
         let sequence = loaded.sequence;
-        let marked = marked_snapshot(sequence, &loaded.projects, loaded.resolved_roots);
-        let mut snapshot = snapshot_of(sequence, loaded.projects, loaded.threads);
-        if let Some(older_settled) = loaded.older_settled {
-            snapshot["olderSettled"] = older_settled;
-        }
+        let roots = std::mem::take(&mut loaded.resolved_roots);
+        let marked = marked_snapshot(sequence, &loaded.projects, roots);
+        let subagents = std::mem::take(&mut loaded.subagents);
+        let snapshot = loaded.into_snapshot();
         let mut initial = vec![json!({ "kind": "snapshot", "snapshot": snapshot })];
         initial.extend(marked);
         let nothing = stream::empty().boxed();
-        Ok(self.compose(initial, nothing, (sequence, loaded.subagents), changes))
+        Ok(self.compose(initial, nothing, (sequence, subagents), changes))
     }
 
     /// What was missed after `after`, up to `head`. `None` when it was pruned meanwhile.
@@ -663,6 +672,43 @@ impl Subscriber {
 }
 
 impl OrchestrationRuntime {
+    fn shell_subscriber(
+        &self,
+        input: ShellSubscription,
+        projects: Arc<dyn ShellProjects>,
+    ) -> Subscriber {
+        Subscriber {
+            threads: Arc::clone(&self.threads),
+            events: self.stores.event_sink.events.clone(),
+            sql: self.stores.sql.clone(),
+            clock: Arc::clone(&self.stores.clock),
+            projects,
+            input: Arc::new(input),
+        }
+    }
+
+    /// `answerShellSnapshot` of `orchestration-v2/http.ts`: what a client loads over HTTP, or
+    /// `resumable` when it can go on from the rows of its `after_sequence`. Of `input` only that
+    /// and what to omit count.
+    pub async fn shell_snapshot(
+        &self,
+        input: ShellSubscription,
+        projects: Arc<dyn ShellProjects>,
+    ) -> Result<Value, Value> {
+        let subscriber = self.shell_subscriber(input, projects);
+        if let Some(after) = subscriber.input.after_sequence {
+            let head = subscriber.read(latest_application_sequence).await?;
+            if subscriber.can_resume(after, head).await? {
+                return Ok(json!({ "resumable": true }));
+            }
+        }
+        let loaded = subscriber.load().await?;
+        let digest = identities_digest(&loaded.projects);
+        let mut snapshot = loaded.into_snapshot();
+        snapshot["projectIdentities"] = json!(digest);
+        Ok(snapshot)
+    }
+
     /// Call it inside a tokio runtime.
     pub fn subscribe_shell(
         &self,
@@ -671,14 +717,7 @@ impl OrchestrationRuntime {
     ) -> ThreadItems {
         // Before the first read, so that an identity found meanwhile is not lost.
         let changes = projects.changes();
-        let subscriber = Subscriber {
-            threads: Arc::clone(&self.threads),
-            events: self.stores.event_sink.events.clone(),
-            sql: self.stores.sql.clone(),
-            clock: Arc::clone(&self.stores.clock),
-            projects,
-            input: Arc::new(input),
-        };
+        let subscriber = self.shell_subscriber(input, projects);
         let opened = stream::once(subscriber.open(changes)).flat_map(|opened| match opened {
             Ok(chunks) => chunks
                 .map(|chunk| {

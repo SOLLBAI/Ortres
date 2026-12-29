@@ -482,9 +482,15 @@ const record = Effect.fn("record")(function* (recorded: Case) {
     ManagedPolicy.layerTest(),
     Layer.succeed(SourceControlProviderRegistry.SourceControlProviderRegistry, {
       resolveLink: () => undefined,
-      get: () => host,
-      resolveHandle: () => Effect.map(resolved, (provider) => ({ provider, context: null })),
-      resolve: () => resolved,
+      get: Effect.fn("get")(function* () {
+        return yield* Effect.succeed(host);
+      }),
+      resolveHandle: Effect.fn("resolveHandle")(function* () {
+        return { provider: yield* resolved, context: null };
+      }),
+      resolve: Effect.fn("resolve")(function* () {
+        return yield* resolved;
+      }),
       discover: Effect.succeed([]),
       forgetUnknownRemotes: Effect.void,
     }),
@@ -526,15 +532,23 @@ const record = Effect.fn("record")(function* (recorded: Case) {
     } as unknown as Handlers;
     return yield* handlers[recorded.ask]!(placed(recorded.payload));
   }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layer)), Effect.exit);
-  if (Exit.isFailure(answer)) console.error(recorded.name, Cause.pretty(answer.cause));
   return {
     ...recorded,
     settings: recorded.settings ?? {},
-    answer: Exit.isSuccess(answer) ? named(answer.value) : { died: true },
+    answer: Exit.isSuccess(answer)
+      ? settled(named(answer.value))
+      : { died: Cause.pretty(answer.cause) },
     asked,
     treeishes,
   };
 });
+
+/** Three reads of a range run at once, and any of them can be the first to fail. */
+const settled = (answer: unknown): unknown => {
+  const { error } = (answer ?? {}) as { readonly error?: Record<string, unknown> };
+  if (!String(error?.operation).startsWith("GitVcsDriver.readRangeContext.")) return answer;
+  return { error: { _tag: error?._tag, cwd: error?.cwd, exitCode: error?.exitCode } };
+};
 
 for (const step of setup) prepare(step);
 const recorded = await Effect.runPromise(

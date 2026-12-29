@@ -190,7 +190,9 @@ fn every_tag_of_the_source_is_in_a_list() {
     for of in ["ortresd/src", "ortres-forge/src"] {
         read_tags(&crates.join(of), &tag, &tests, &mut found);
     }
+    let with_ops = OPS.iter().map(|(tag, _)| tag);
     let listed = TAGS.iter().chain([&FOLLOW, &UNFOLLOW]).chain(OTHERS);
+    let listed = listed.chain(with_ops);
     let listed = listed.chain(TOPICS_AND_OPS).chain(WORDS);
     let listed: BTreeSet<String> = listed.map(|&tag| tag.to_owned()).collect();
     let unknown: Vec<_> = found.difference(&listed).collect();
@@ -203,17 +205,72 @@ fn every_tag_of_the_source_is_in_a_list() {
     assert_eq!(gone, empty, "nothing asks for these any more");
 }
 
+fn ops_of(tag: &str) -> BTreeSet<&'static str> {
+    let of_tag = OPS.iter().find(|(with_ops, _)| *with_ops == tag);
+    of_tag.unwrap().1.iter().copied().collect()
+}
+
+#[test]
+fn every_op_of_the_source_is_in_its_list() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let read = |file: &str| std::fs::read_to_string(source.join(file)).unwrap();
+    let op = Regex::new(r#""op": "([A-Za-z]+)""#).unwrap();
+    for (tag, file) in [
+        (
+            "orchestrationClaude",
+            "provider/claude_adapter_v2/node_host.rs",
+        ),
+        (
+            "orchestrationCodex",
+            "provider/codex_adapter_v2/node_host.rs",
+        ),
+        (
+            "orchestrationCredentials",
+            "orchestrator_runtime/node_credentials.rs",
+        ),
+    ] {
+        let asks = read(file);
+        let asked: BTreeSet<&str> = op
+            .captures_iter(&asks)
+            .map(|op| op.extract::<1>().1[0])
+            .collect();
+        assert_eq!(asked, ops_of(tag), "{file}");
+    }
+
+    let dispatched = Regex::new(r#"dispatch\(\s*&[a-z_.]*node,\s*"([A-Za-z]+)""#).unwrap();
+    for file in [
+        "guest/node_guest_shares.rs",
+        "peer/rpc.rs",
+        "project/node_projects.rs",
+    ] {
+        let asks = read(file);
+        for op in dispatched.captures_iter(&asks) {
+            let op = op.extract::<1>().1[0];
+            // The scheduled tasks of this process move those of a thread themselves.
+            let listed = ops_of("orchestrationDispatch").contains(op) || op == "moveThreadTasks";
+            assert!(listed, "{file} dispatches {op}");
+        }
+    }
+    for op in ops_of("orchestrationDispatch") {
+        assert!(super::super::thread_dispatch::is_dispatched(
+            &json!({ "op": op })
+        ));
+    }
+}
+
 #[tokio::test]
 async fn names_each_tag_and_feed_without_an_answer() {
     let node = NodeCalls::default();
     let everything = missing(&node);
-    assert_eq!(everything.len(), TAGS.len() + TOPICS.len());
+    let ops: usize = OPS.iter().map(|(_, ops)| ops.len()).sum();
+    assert_eq!(everything.len(), TAGS.len() + ops + TOPICS.len());
     assert!(everything.contains(&"orchestrationFollow merges".to_owned()));
 
     let node = Arc::<NodeCalls>::default();
     node.answer_here(Box::new(|tag, payload| {
         let answered = match tag {
             "vcsWriteLease" => false,
+            "orchestrationCodex" => payload["op"] != "gatewayRelease",
             FOLLOW => payload["feed"]["topic"] != "branches",
             _ => true,
         };
@@ -221,6 +278,10 @@ async fn names_each_tag_and_feed_without_an_answer() {
     }));
     assert_eq!(
         missing(&node),
-        ["vcsWriteLease", "orchestrationFollow branches"]
+        [
+            "vcsWriteLease",
+            "orchestrationCodex gatewayRelease",
+            "orchestrationFollow branches",
+        ]
     );
 }

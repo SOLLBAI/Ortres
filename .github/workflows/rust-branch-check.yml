@@ -11,6 +11,11 @@ name: Rust branch check
 # the threads in ortresd (rust/tools/scenarios, --rust-orchestrator), then the ChatGPT sign-in.
 # -f flows=<a,b> picks the flows and leaves the sign-in out. Add -f rust-orchestrator=false to run
 # the suite as rust-workspace.yml does, first without the switch.
+# With -f compile-check=true a job of its own runs only `cargo check`, which names the errors of the
+# compiler sooner than the lint and the tests.
+# With -f without-node=true it builds ortresd and runs the scenario suite against it with no Node
+# server behind it: first the smoke flows with the memory of both servers, beside them all others in
+# parts, or those of -f flows. Sign-in has to be open in the branch (OPENER in auth/owner.rs).
 # A pull request still needs every job of rust-workspace.yml.
 
 on:
@@ -38,6 +43,14 @@ on:
         type: string
         default: ""
 
+      without-node:
+        description: Also run the scenario suite against ortresd with no Node server behind it.
+        type: boolean
+        default: false
+      compile-check:
+        description: Also run only cargo check, in a job that reports before the others.
+        type: boolean
+        default: false
       rust-orchestrator:
         description: In the scenario suite, run the threads of all flows in ortresd.
         type: boolean
@@ -66,6 +79,8 @@ jobs:
       fail-fast: false
       matrix:
         check: ${{ fromJSON(inputs.os == 'windows-latest' && '["test"]' || '["lint", "test"]') }}
+        # An entry of its own, as a matrix has no condition.
+        include: ${{ fromJSON(inputs.compile-check && '[{"check":"compile"}]' || '[]') }}
     env:
       PACKAGE: ${{ inputs.package }}
       # As rust-workspace.yml tests ortresd.
@@ -97,6 +112,21 @@ jobs:
         if: ${{ matrix.check == 'lint' }}
         working-directory: rust
         run: cargo fmt --check
+
+      # The tests come second: what they use is wrong anyway while the rest does not compile.
+      - name: Check that it compiles
+        if: ${{ matrix.check == 'compile' }}
+        working-directory: rust
+        shell: bash
+        run: |
+          if [ -n "$PACKAGE" ]; then
+            read -ra names <<< "$PACKAGE"
+            packages=("${names[@]/#/-p=}")
+          else
+            packages=(--workspace --exclude ortres-types)
+          fi
+          cargo check --locked "${packages[@]}" --keep-going
+          cargo check --locked "${packages[@]}" --all-targets --keep-going
 
       - name: Install the Node server
         if: ${{ inputs.node && matrix.check == 'test' }}
@@ -215,5 +245,159 @@ jobs:
         with:
           name: scenario-results
           path: ${{ runner.temp }}/scenario-results-*.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  without-node-build:
+    name: Rust branch check (ortresd without Node, build)
+    if: ${{ inputs.without-node }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      # The cache of ortresd's tests that main saves in the job rust-workspace.
+      - name: Cache rust/target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          shared-key: ortresd-rust-workspace
+          save-if: false
+
+      - name: Build ortresd
+        working-directory: rust
+        run: cargo build --locked -p ortresd --features ortresd/fake-openai
+
+      - name: Upload ortresd
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ortresd-without-node
+          path: rust/target/debug/ortresd${{ inputs.os == 'windows-latest' && '.exe' || '' }}
+          if-no-files-found: error
+          retention-days: 1
+
+  without-node-smoke:
+    name: Rust branch check (ortresd without Node, smoke and memory)
+    needs: without-node-build
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Download ortresd
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ortresd-without-node
+          path: ${{ runner.temp }}/ortresd
+
+      - name: Name ortresd
+        shell: bash
+        run: |
+          program="$RUNNER_TEMP/ortresd/ortresd${{ inputs.os == 'windows-latest' && '.exe' || '' }}"
+          chmod +x "$program"
+          echo "ORTRESD=$program" >> "$GITHUB_ENV"
+
+      - name: Test the runner
+        run: node --test rust/tools/scenarios/without-node.test.mjs
+
+      - name: Smoke flows (ortresd without Node vs Node)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          node rust/tools/scenarios/run.mjs --backend both-without-node --memory --verbose \
+            --flows smoke,smoke-old-database --ortresd "$ORTRESD" \
+            --out "$RUNNER_TEMP/without-node-smoke.json"
+
+      # The server above runs from its sources, which takes more memory than the one people install.
+      - name: Memory of the built Node server
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          (cd apps/server && vp pack)
+          node rust/tools/scenarios/run.mjs --backend node --node-entry apps/server/dist/bin.mjs \
+            --memory --flows smoke --out "$RUNNER_TEMP/without-node-smoke-built-node.json"
+
+      - name: Upload the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: without-node-smoke
+          path: ${{ runner.temp }}/without-node-smoke*.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  without-node-flows:
+    name: Rust branch check (ortresd without Node, ${{ matrix.part }})
+    needs: without-node-build
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.flows != '' && '["flows"]' || '["1/8", "2/8", "3/8", "4/8", "5/8", "6/8", "7/8", "8/8"]') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Download ortresd
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ortresd-without-node
+          path: ${{ runner.temp }}/ortresd
+
+      - name: Name ortresd
+        shell: bash
+        run: |
+          program="$RUNNER_TEMP/ortresd/ortresd${{ inputs.os == 'windows-latest' && '.exe' || '' }}"
+          chmod +x "$program"
+          echo "ORTRESD=$program" >> "$GITHUB_ENV"
+
+      - name: Scenario suite (ortresd without Node vs Node)
+        shell: bash
+        env:
+          FLOWS: ${{ inputs.flows }}
+          PART: ${{ matrix.part }}
+        run: |
+          if [ -n "$FLOWS" ]; then picked=(--flows "$FLOWS"); else picked=(--part "$PART"); fi
+          node rust/tools/scenarios/run.mjs --backend both-without-node --verbose \
+            "${picked[@]}" --ortresd "$ORTRESD" --out "$RUNNER_TEMP/without-node-flows.json"
+
+      - name: Upload the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: without-node-flows-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/without-node-flows.json
           if-no-files-found: ignore
           retention-days: 7

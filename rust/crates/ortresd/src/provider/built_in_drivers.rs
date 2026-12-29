@@ -214,9 +214,12 @@ pub struct DriversWithoutNodeEnv {
     pub claude: ClaudeDriverEnv,
     pub grok: GrokDriverEnv,
     pub fx: FxDriverEnv,
+    pub open_code: OpenCodeDriverEnv,
+    pub antigravity: AntigravityDriverEnv,
     pub kiro: KiroDriverEnv,
     pub pi: PiDriverEnv,
     pub omp: OmpDriverEnv,
+    pub no_name: NoNameDriverEnv,
 }
 
 pub fn drivers_without_node(env: &DriversWithoutNodeEnv) -> Vec<Arc<dyn AnyProviderDriver>> {
@@ -229,6 +232,8 @@ pub fn drivers_without_node(env: &DriversWithoutNodeEnv) -> Vec<Arc<dyn AnyProvi
             create_grok_provider_instance,
         )),
         Arc::new(driver(FX_DRIVER_KIND, &env.fx, create_fx_provider_instance)),
+        Arc::new(open_code_driver(&env.open_code)),
+        Arc::new(antigravity_driver(&env.antigravity)),
         Arc::new(driver(
             KIRO_PROVIDER,
             &env.kiro,
@@ -238,6 +243,7 @@ pub fn drivers_without_node(env: &DriversWithoutNodeEnv) -> Vec<Arc<dyn AnyProvi
             create_pi_provider_instance(PI_FLAVOR, input, env)
         })),
         Arc::new(omp_driver(&env.omp)),
+        Arc::new(no_name_driver(&env.no_name)),
     ]
 }
 

@@ -383,6 +383,9 @@ impl NodeSignIn {
         let request = json!({ "instanceId": self.instance_id });
         let answer = self.node.call(SIGN_IN_CHANGING, request, SIGN_IN_TIMEOUT);
         let answer = answer.await.unwrap_or_default();
+        if let Some(detail) = answer["refused"].as_str() {
+            return Err(self.refused(detail));
+        }
         // Before the start the adapter says it itself, as Antigravity's does.
         let refuses = started && answer["refusesProcesses"] == true;
         match (answer["changing"].as_bool(), answer["stops"].as_u64()) {

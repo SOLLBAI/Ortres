@@ -326,6 +326,15 @@ async fn leaves_a_managed_server_to_node() {
 }
 
 #[test]
+fn knows_an_update_that_names_device_hosts() {
+    let of = |hosts: Value| json!({ "patch": { "deviceHosts": hosts } });
+    let host = json!({ "kind": "ssh", "id": "a", "label": "A", "target": "a.test" });
+    assert!(update(&of(json!([host]))).names_device_hosts());
+    assert!(!update(&of(json!([]))).names_device_hosts());
+    assert!(!update(&json!({ "patch": {} })).names_device_hosts());
+}
+
+#[test]
 fn takes_only_what_node_decodes_and_this_build_knows() {
     let session = Session::new(Arc::new(Router::new()), Vec::new());
     let taken = |payload: Value| {

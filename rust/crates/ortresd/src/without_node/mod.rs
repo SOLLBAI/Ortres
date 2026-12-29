@@ -5,18 +5,23 @@
 //! or local mTLS. What `proxy.rs` hands to Node goes to a listener of this process instead, so no
 //! other program can take that port and read the secret in those requests.
 
+mod access_feed;
 mod desktop;
 mod facts;
 pub mod feeds;
 mod identity_seed;
+mod inference_links;
 mod keybindings;
 mod leases;
 mod needed;
 mod new_database;
+mod no_name_client;
+mod open_code_service;
 mod options;
 mod probe_commands;
 mod provider_answers;
 mod provider_services;
+mod server_answers;
 mod session_instances;
 mod settings;
 mod sign_in;
@@ -44,6 +49,7 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use axum::Router;
+use axum::middleware::from_fn_with_state;
 use futures::StreamExt as _;
 use futures::stream;
 use ortres_provider::provider_core::server_provider_continuation_requests::{
@@ -55,6 +61,7 @@ use ortres_shared::host_process;
 #[cfg(not(windows))]
 use ortres_shared::managed_policy_file::run::RegistryKey;
 use ortres_shared::managed_policy_file::run::{CommandOutput, PlatformPolicyDeps, decode_text};
+use ortres_shared::shell::ResolvedSpawnCommand;
 use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_spawn_command};
 use ortres_store::migrations::LATEST_MIGRATION_ID;
 use serde_json::{Value, json};
@@ -75,6 +82,7 @@ use crate::policy::managed_policy;
 use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
 use crate::provider::provider_instance_registry::Scope;
 use crate::resource_monitor::desktop_host_channel::record_desktop_host_sample_health::DesktopHostChannel;
+use crate::scheduled_tasks::webhook_route;
 use crate::server_ownership::{
     AcquireServerOwnershipError, OwnershipHostProcess, ServerOwnership, acquire_server_ownership,
 };
@@ -123,6 +131,7 @@ async fn run(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow::Resul
     };
     crate::auth::cli_channel::close();
     crate::auth::owner::begin_stop();
+    crate::orchestrator_runtime::run::begin_stop();
     // First, over providers that still answer. Its own task, as `close_agents_after` waits for it
     // where this does not.
     let threads = tokio::spawn(async {
@@ -151,6 +160,7 @@ async fn serve_home(
 ) -> anyhow::Result<()> {
     let options = options::read(given).await?;
     let listen = prepare_home(&options, held).await?;
+    ortres_fs::collation::sort_alone(&listen.collation_locale);
     let mut prepared = crate::prepare().await?;
     let (registered, registration) = watch::channel(None);
     let owned = own_settings(&options, &prepared, registration).await?;
@@ -294,6 +304,7 @@ async fn own_settings(
     let watches = [watch, keybindings_watch, following];
     let told_updates = Arc::clone(&desktop);
     let about_settings = settings::answers::answer_here(settings.clone());
+    let about_server = server_answers::answer_here(&state_dir, settings.clone())?;
     let device_hosts = Arc::new(DeviceTestHost::new(&state_dir));
     let of_clients = settings::clients::answer_here(settings.clone(), device_hosts);
     let about_keybindings = keybindings.answer_here();
@@ -312,6 +323,7 @@ async fn own_settings(
             feed["options"].clone(),
         )),
         "desktopUpdates" => Some(desktop::updates(&told_updates)),
+        "authAccess" => access_feed::events(),
         _ => None,
     }));
     let followed = settings.clone();
@@ -414,6 +426,7 @@ async fn own_settings(
                 .or_else(|| about_credentials(tag, payload))
                 .or_else(|| about_work(tag, payload))
                 .or_else(|| about_threads(tag, payload))
+                .or_else(|| about_server(tag, payload))
         }));
     Ok((settings, credentials, devices, (desktop, watches)))
 }
@@ -427,14 +440,26 @@ async fn serve(
     let in_nodes_place = TcpListener::bind("127.0.0.1:0").await?;
     prepared.internal_port = in_nodes_place.local_addr()?.port();
     prepared.socket = crate::socket::Behind::Nothing;
+    let hooks = Arc::new(work_start::webhook_route(Path::new(&listen.secrets_dir))?);
     let app = Router::new()
         .fallback(web_app::answer)
-        .with_state(Arc::new(web_app::WebApp::open(static_dir)));
+        .with_state(Arc::new(web_app::WebApp::open(static_dir)))
+        .layer(from_fn_with_state(hooks, webhook_route::layer));
     prepared
         .servers
         .spawn(axum::serve(in_nodes_place, app).into_future());
     let addresses = crate::serve(listen, prepared).await?;
     addresses.first().copied().context("no public listener")
+}
+
+/// A machine without a Git has the bare name, as with Node: each use fails, and the threads, the
+/// sign-in and the rest go on. So does one whose Git needs a shell, which Node would keep.
+fn git_command(git: ResolvedSpawnCommand) -> String {
+    if git.shell {
+        "git".to_owned()
+    } else {
+        git.command
+    }
 }
 
 /// What Node does with its home before it listens. Nothing in it changes before `held` is set,
@@ -505,7 +530,7 @@ async fn prepare_home(
         "mtlsDir": text(&state_dir.join("mtls"))?,
         "dbPath": text(&database)?,
         "migrationHead": LATEST_MIGRATION_ID,
-        "gitCommand": (!git.shell).then_some(git.command),
+        "gitCommand": git_command(git),
         "collationLocale": facts::collation_locale(),
         "managedPolicy": false,
         "marketplaceLibraryDir": text(&base_dir.join("library"))?,
@@ -667,6 +692,20 @@ mod tests {
         assert_eq!(page.headers()["x-frame-options"], "DENY");
         assert_eq!(page.text().await.unwrap(), "the page");
         assert_eq!(get("/api/auth/session").await.unwrap().status(), 503);
+    }
+
+    #[test]
+    fn has_a_git_command_without_a_git_too() {
+        let git = |command: &str, shell: bool| {
+            git_command(ResolvedSpawnCommand {
+                command: command.to_owned(),
+                args: Vec::new(),
+                shell,
+            })
+        };
+        assert_eq!(git("/usr/bin/git", false), "/usr/bin/git");
+        assert_eq!(git("git", false), "git");
+        assert_eq!(git("C:\\shims\\git.cmd", true), "git");
     }
 
     #[tokio::test]

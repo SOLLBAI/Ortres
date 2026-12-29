@@ -413,6 +413,7 @@ fn unused_kilo_serve(snapshot: DriverSnapshotServices, folder: &str) -> KiloServ
             service: Arc::new(NoService),
             go_usage_url: String::new(),
             sleep: Arc::new(|_| futures::future::pending().boxed()),
+            keep_owner: Arc::new(|_| {}),
         },
         post_json: Arc::new(|_, _, _| panic!("no Kilo runs here")),
         provider_status_cache_dir: folder.to_owned(),

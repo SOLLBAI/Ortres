@@ -46,8 +46,8 @@ use tokio::sync::oneshot;
 use super::{
     AntigravityDriverEnv, AntigravityDriverSettings, AntigravityLaunch, AntigravityLaunchServices,
     DRIVER_KIND, DriverRuntime, OwnedScope, RunAntigravityUsageCommand, RuntimeFactory,
-    RuntimeRequest, close_scope, error_surface, installed, lock, refresh_failure_detail,
-    refused_by_setup, refused_runtime_detail, requires_sign_in,
+    RuntimeRequest, close_scope, error_surface, lock, refresh_failure_detail, refused_by_setup,
+    refused_runtime_detail, requires_sign_in,
 };
 use crate::antigravity_auth_support::rule_copies_json::OnAuthorizationUrlFn;
 use crate::antigravity_auth_support::{
@@ -1211,7 +1211,7 @@ pub async fn create_antigravity_provider_instance(
         settings,
         process_environment,
         services: AntigravityLaunchServices {
-            installation: installed(Arc::clone(&env.installation)),
+            installation: Arc::clone(&env.installation),
             profile: env.profile.clone(),
             session_runtime: Arc::clone(&env.acp.session_runtime),
         },
