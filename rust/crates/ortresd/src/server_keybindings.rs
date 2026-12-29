@@ -29,6 +29,8 @@ use crate::shared_file_turn::{SharedFiles, StillHeld, take_turn};
 
 pub const UPSERT_KEYBINDING: &str = "server.upsertKeybinding";
 pub const REMOVE_KEYBINDING: &str = "server.removeKeybinding";
+/// Answered only by the owner of the keybindings in this process, where there is no Node.
+pub const KEYBINDINGS_STATE: &str = "keybindingsState";
 const SCOPE: &str = "settings:write";
 
 pub fn handles(tag: &str) -> bool {
