@@ -79,10 +79,12 @@ const sections = [
     <p class="section-number">04</p>
     <h2>Remote access</h2>
     <p>
-      When you link environments with Ortres Connect or open a pairing link, traffic goes through
-      the Ortres Connect relay and the app.t3.codes pairing page. Both are run by T3 Tools, Inc.,
-      not by Ortres, under T3 Tools' own privacy policy. Local network, Tailscale and SSH
-      connections do not use them.
+      Ortres Connect links your devices through a relay and reaches your machine through a tunnel
+      the relay sets up. HTTPS pairing links, including Tailscale HTTPS ones, open a page on
+      app.t3.codes, which then connects to your machine directly. The relay, its tunnels and that
+      page are run by T3 Tools, Inc., not by Ortres, under T3 Tools' own privacy policy. Connections
+      you add with a pairing code on a local network or Tailscale, and SSH connections, do not use
+      them.
     </p>
   </section>
 
