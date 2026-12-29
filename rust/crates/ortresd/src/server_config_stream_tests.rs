@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use futures::channel::oneshot;
-use ortres_protocol::Session;
+use ortres_protocol::{FromServer, Session};
 use pretty_assertions::assert_eq;
 
 use super::*;
@@ -236,7 +236,12 @@ async fn is_counted_and_not_measured_in_its_window() {
     session.handle_value(&json!({
         "_tag": "Request", "id": "1", "tag": "config", "payload": {}, "headers": [],
     }));
+    let wait = std::time::Duration::from_secs(5);
     for _ in 0..output_protocol::MAX_PENDING_CHUNKS {
-        assert!(session.next().await.is_some());
+        let frame = tokio::time::timeout(wait, session.next()).await;
+        assert!(matches!(frame, Ok(FromServer::Chunk { .. })));
     }
+    let short = std::time::Duration::from_millis(100);
+    let full = tokio::time::timeout(short, session.next()).await;
+    assert!(full.is_err(), "nothing more goes out before an answer");
 }

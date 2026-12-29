@@ -305,11 +305,16 @@ impl DesktopAppUpdate {
                 .await
                 .map_err(unreachable)?
                 .changes;
-            self.receiver
-                .request_desktop_update(&request_id, track_switch)
-                .await
-                .map_err(unreachable)?;
+            // The app may have the request before this server hears so.
             guard.cancel = Some(request_id.clone());
+            let requested = self
+                .receiver
+                .request_desktop_update(&request_id, track_switch)
+                .await;
+            if let Err(cause) = requested {
+                guard.cancel = None;
+                return Err(unreachable(cause));
+            }
             let result = consume_reports(
                 &request_id,
                 changes,
