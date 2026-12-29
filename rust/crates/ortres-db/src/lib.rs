@@ -83,7 +83,9 @@ fn connect(path: &Path, expected_head: i64, access: OpenFlags) -> Result<Connect
         access | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI,
     )?;
     // The same as Node's connections (persistence/Sqlite.ts); file pragmas are Node's.
-    connection.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;")?;
+    connection.execute_batch(
+        "PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA cache_size = -512;",
+    )?;
     let found = recorded_head(&connection)?;
     if found != Some(expected_head) {
         return Err(OpenError::MigrationHead {
