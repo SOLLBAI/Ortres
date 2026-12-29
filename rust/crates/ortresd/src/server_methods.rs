@@ -1,22 +1,26 @@
 //! `server.getHostResources`, `server.getNpmRelease`, `server.discoverSourceControl` and the
-//! refusals of the three update methods.
+//! three update methods.
 //!
-//! An update replaces the installed server and ends both processes. Only Node holds what that
-//! takes, the service launcher's channel and the desktop's control descriptor, so ortresd answers
-//! an update only on a server that has neither, where nothing can start, and hands every other
-//! one back.
+//! An update replaces the installed server and ends both processes. Node holds the service
+//! launcher's channel and the desktop's control descriptor, so ortresd does the update over them
+//! (`cloud/node_self_update.rs`). It hands one back only before anything of it started.
 
 use std::collections::HashMap;
+use std::future::ready;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::future::{BoxFuture, FutureExt as _};
-use futures::stream::{self, StreamExt as _};
+use futures::stream::{self, StreamExt as _, TryStreamExt as _};
 use ortres_protocol::{Failure, Router};
 use ortres_shared::host_process::{self, repaired_environment};
 use serde_json::{Value, json};
+use tokio::sync::OnceCell;
 
+use crate::cloud::node_self_update;
 use crate::cloud::npm_release::{self, NpmRelease};
+use crate::cloud::self_update::{self, ServerSelfUpdate, ServerSelfUpdateInput};
+use crate::desktop_update::desktop_app_update::ServerSelfUpdateError;
 use crate::forge::source_control_core::server_discovery::is_vcs_process_spawn_error::HostServices;
 use crate::methods::{HandBack, hand_back, hand_back_because};
 use crate::node_calls::{NodeCallError, NodeCalls};
@@ -40,6 +44,8 @@ const UNARY: [&str; 5] = [
     UPDATE,
     COMMIT_DESKTOP_UPDATE,
 ];
+
+const NO_SERVICE: &str = "Remote updates require the Ortres background service. Run `t3 service install` on the server machine.";
 
 /// Past the 15 s Node gives the login shell.
 const PATH_REFRESH_TIMEOUT: Duration = Duration::from_secs(35);
@@ -100,6 +106,8 @@ pub struct ServerMethods {
     host_resources: HostResources,
     npm_release: NpmRelease,
     discovery: Option<Discovery>,
+    node: Arc<NodeCalls>,
+    self_update: OnceCell<Arc<ServerSelfUpdate>>,
     /// Neither a service launcher nor a desktop app can update this server, and no policy says
     /// more about it.
     refuses_updates: bool,
@@ -194,9 +202,11 @@ impl ServerMethods {
             discovery: source_control
                 .filter(|_| node_cwd.as_ref() == Some(&own_cwd))
                 .map(|services| Discovery {
-                    discovery: discovery(node, Arc::clone(&services), own_cwd),
+                    discovery: discovery(Arc::clone(&node), Arc::clone(&services), own_cwd),
                     services,
                 }),
+            node,
+            self_update: OnceCell::new(),
             refuses_updates,
         }
     }
@@ -212,12 +222,31 @@ impl ServerMethods {
         wire(&found)
     }
 
-    fn refuse_update(&self, reason: &str) -> Failure {
+    /// The one that does the updates, or why there is none: `refusal` where nothing can start,
+    /// and otherwise a hand-back.
+    async fn self_update(&self, refusal: &str) -> Result<Arc<ServerSelfUpdate>, Failure> {
         if self.refuses_updates {
-            Failure::Fail(json!({ "_tag": "ServerSelfUpdateError", "reason": reason }))
-        } else {
-            hand_back_because(HandBack::Unsupported)
+            return Err(Failure::Fail(
+                json!({ "_tag": "ServerSelfUpdateError", "reason": refusal }),
+            ));
         }
+        let connected = self
+            .self_update
+            .get_or_try_init(|| node_self_update::connect(&self.node));
+        let connected = connected.await;
+        connected
+            .cloned()
+            .map_err(|_| hand_back_because(HandBack::NodeCall))
+    }
+
+    /// The updater and the update asked of it.
+    async fn update(
+        &self,
+        payload: Value,
+    ) -> Result<(Arc<ServerSelfUpdate>, ServerSelfUpdateInput), Failure> {
+        let input =
+            serde_json::from_value(payload).map_err(|_| hand_back_because(HandBack::Gate))?;
+        Ok((self.self_update(NO_SERVICE).await?, input))
     }
 
     async fn answer(&self, tag: &str, payload: Value) -> Result<Value, Failure> {
@@ -236,15 +265,32 @@ impl ServerMethods {
                 }
             }
             DISCOVER_SOURCE_CONTROL => self.discover().await,
-            UPDATE | UPDATE_WITH_PROGRESS => Err(self.refuse_update(
-                "Remote updates require the Ortres background service. Run `t3 service install` on the server machine.",
-            )),
+            UPDATE => {
+                let (self_update, input) = self.update(payload).await?;
+                let updated = self_update.update(input, |_| ready(Ok(())), || ready(()));
+                wire(&updated.await.map_err(failed)?)
+            }
             COMMIT_DESKTOP_UPDATE => {
-                Err(self.refuse_update("This server cannot commit a desktop app update."))
+                let request_id = payload["requestId"]
+                    .as_str()
+                    .ok_or_else(|| hand_back_because(HandBack::Gate))?;
+                let refusal = "This server cannot commit a desktop app update.";
+                let self_update = self.self_update(refusal).await?;
+                // An install that went well ends this process.
+                match self_update
+                    .commit_desktop_update(request_id, || ready(()))
+                    .await
+                {
+                    Err(error) => Err(failed(error)),
+                }
             }
             _ => Err(hand_back_because(HandBack::Gate)),
         }
     }
+}
+
+fn failed(error: ServerSelfUpdateError) -> Failure {
+    Failure::Fail(error.wire())
 }
 
 fn wire(value: &impl serde::Serialize) -> Result<Value, Failure> {
@@ -253,6 +299,21 @@ fn wire(value: &impl serde::Serialize) -> Result<Value, Failure> {
 
 /// Adds the six methods.
 pub fn routes(router: Router, require_scope: RequireScope, methods: &Arc<ServerMethods>) -> Router {
+    let progress = {
+        let (methods, require_scope) = (Arc::clone(methods), Arc::clone(&require_scope));
+        move |payload: Value| {
+            let (methods, require_scope) = (Arc::clone(&methods), Arc::clone(&require_scope));
+            async move {
+                require_scope(scope(UPDATE_WITH_PROGRESS))?;
+                let (self_update, input) = methods.update(payload).await?;
+                let events = self_update::update_progress_stream(self_update, input);
+                Ok::<_, Failure>(events.map(|event| {
+                    let event = event.map_err(failed)?;
+                    Ok::<_, Failure>(vec![wire(&event)?])
+                }))
+            }
+        }
+    };
     let answer = {
         let methods = Arc::clone(methods);
         move |tag: &'static str, payload: Value| {
@@ -269,10 +330,7 @@ pub fn routes(router: Router, require_scope: RequireScope, methods: &Arc<ServerM
         router.unary(tag, move |payload, _| answer(tag, payload))
     });
     router.stream(UPDATE_WITH_PROGRESS, move |payload, _| {
-        // Only ever a refusal or a hand-back, so the stream ends with it.
-        stream::once(answer(UPDATE_WITH_PROGRESS, payload))
-            .map(|answer| answer.map(|event| vec![event]))
-            .boxed()
+        stream::once(progress(payload)).try_flatten().boxed()
     })
 }
 
