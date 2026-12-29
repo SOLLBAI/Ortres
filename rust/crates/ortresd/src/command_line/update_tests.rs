@@ -21,7 +21,7 @@ use crate::cloud::boot_service::boot_service_unit_path::BootService;
 use crate::cloud::boot_service::plan_for_unit::harness::{Harness, exists, read};
 use crate::cloud::boot_service::takeover::System;
 use crate::cloud::service_protocol::ServiceState;
-use crate::process_runner::{ProcessRunError, ProcessRunOutput};
+use crate::process_runner::{ProcessRunError, ProcessRunInput, ProcessRunOutput};
 use crate::service_launcher::restore_marker_path::{terminal_update, write_service_state};
 
 const OLD: &str = "1.2.3";

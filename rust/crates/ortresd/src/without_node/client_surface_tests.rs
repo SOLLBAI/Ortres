@@ -281,9 +281,15 @@ async fn ask_everything() {
         Arc::new(Catalog::new(&options.base_dir).unwrap()),
         make_coordinator(),
     );
-    let _settings = own_settings(&options, &prepared, registration, agents_of_registry)
-        .await
-        .unwrap();
+    let _settings = own_settings(
+        &options,
+        &prepared,
+        registration,
+        agents_of_registry,
+        &Arc::default(),
+    )
+    .await
+    .unwrap();
     let web = options.static_dir.clone();
     stand_in_nodes_place(&listen, web, &mut prepared)
         .await

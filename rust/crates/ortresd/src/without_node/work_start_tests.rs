@@ -239,7 +239,14 @@ async fn walk(home: &Path) {
     let (registered, registration) = watch::channel(None);
     let catalog = Arc::new(Catalog::new(&options.base_dir).unwrap());
     let agents_of_registry = (Arc::clone(&catalog), make_coordinator());
-    let owned = own_settings(&options, &prepared, registration, agents_of_registry).await;
+    let owned = own_settings(
+        &options,
+        &prepared,
+        registration,
+        agents_of_registry,
+        &Arc::default(),
+    )
+    .await;
     let (settings, _credentials, _devices, _desktop) = owned.unwrap();
     let node = Arc::clone(prepared.vcs.node());
     crate::terminal_without_node::start_terminals(&node, &options.base_dir).unwrap();

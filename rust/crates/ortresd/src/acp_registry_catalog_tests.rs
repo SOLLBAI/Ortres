@@ -618,14 +618,12 @@ async fn answers_every_recorded_uninstall_without_node() {
 async fn says_without_node_why_an_agent_was_not_looked_at() {
     let f = fixture(None);
     let payload = json!({ "agentId": "example-agent" });
-    let unread = f
-        .catalog
-        .uninstall(&alone(Some(REFERENCES_UNREAD)), &payload);
+    let unreadable = alone(Some(REFERENCES_UNREAD));
+    let unread = f.catalog.uninstall(&unreadable, &payload);
     let expected = prepare::failure(&install::install_failed(REFERENCES_UNREAD));
     assert_eq!(unread.await, Err(expected));
-    let busy = f
-        .catalog
-        .uninstall(&alone(Some("Lease a timed out")), &payload);
+    let leased = alone(Some("Lease a timed out"));
+    let busy = f.catalog.uninstall(&leased, &payload);
     let detail = "ACP Registry agent example-agent is being installed or changed. Try again when that is done.";
     assert_eq!(
         busy.await,
