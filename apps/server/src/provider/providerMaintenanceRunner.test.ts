@@ -36,6 +36,7 @@ import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
+import * as OrtresdProviderUpdate from "../ortresd/OrtresdProviderUpdate.ts";
 import * as ProviderLatestVersions from "@ortres/provider-core/server/ProviderLatestVersions";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
@@ -965,6 +966,98 @@ describe("providerMaintenanceRunner", () => {
           layerMockSpawner(() => ({ stdout: "updated" })),
         ),
       ),
+    );
+  });
+
+  const startForOrtresd = Effect.gen(function* () {
+    const { registry, updateStatesRef } = yield* makeRegistry(baseNativeCliProvider);
+    const updater = yield* makeTestRunner(registry);
+    const owner = yield* OrtresdProviderUpdate.OrtresdProviderUpdate;
+    yield* owner.register(updater);
+    const handlers = yield* OrtresdProviderUpdate.makeHandlers;
+    const started = yield* handlers.providerUpdateStart({
+      leaseId: "a",
+      input: { provider: NATIVE_CLI_DRIVER },
+    });
+    return { updater, handlers, started, updateStatesRef };
+  });
+  const layerForOrtresd = (spawns: Array<string>) =>
+    Layer.mergeAll(
+      OrtresdProviderUpdate.layer,
+      layerNonWindowsPlatform,
+      layerLatestVersionHttpClient("1.0.0"),
+      layerMockSpawner((command) => {
+        spawns.push(command);
+        return {};
+      }),
+    );
+
+  it.effect("hands ortresd the program and admits no second update meanwhile", () => {
+    const spawns: Array<string> = [];
+    return Effect.gen(function* () {
+      const { updater, handlers, started, updateStatesRef } = yield* startForOrtresd;
+      assert.ok("run" in started);
+      assert.include(started.run, { executable: "native-agent", lockKey: "native-agent" });
+
+      const second = yield* Effect.flip(updater.updateProvider(NATIVE_CLI_DRIVER));
+      assert.include(second.reason, "already running");
+
+      assert.isTrue(yield* handlers.providerUpdateRenew({ leaseId: "a", line: "Downloading" }));
+      yield* handlers.providerUpdateFinish({
+        leaseId: "a",
+        result: {
+          stdout: "",
+          stderr: "boom: error",
+          exitCode: 1,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+        },
+      });
+      assert.deepStrictEqual(
+        (yield* Ref.get(updateStatesRef)).slice(-2).map((state) => state.message),
+        ["Downloading", "Update command exited with code 1: boom: error"],
+      );
+      assert.deepStrictEqual(spawns, []);
+    }).pipe(Effect.scoped, Effect.provide(layerForOrtresd(spawns)));
+  });
+
+  it.effect("fails the update of an ortresd that goes silent and admits the next", () => {
+    const spawns: Array<string> = [];
+    return Effect.gen(function* () {
+      const { updater, handlers, updateStatesRef } = yield* startForOrtresd;
+      yield* TestClock.adjust("70 seconds");
+
+      // Answers only when the update ended, and the same again for a repeated FINISH.
+      const ended = yield* handlers.providerUpdateFinish({ leaseId: "a" });
+      assert.ok("providers" in ended);
+      assert.deepStrictEqual(yield* handlers.providerUpdateFinish({ leaseId: "a" }), ended);
+      assert.strictEqual(
+        (yield* Ref.get(updateStatesRef)).at(-1)?.message,
+        "Update stopped before it finished.",
+      );
+      yield* TestClock.adjust("1 minute");
+      assert.isFalse(yield* handlers.providerUpdateRenew({ leaseId: "a" }));
+      assert.deepStrictEqual(yield* handlers.providerUpdateFinish({ leaseId: "a" }), {
+        stopped: true,
+      });
+      yield* updater.updateProvider(NATIVE_CLI_DRIVER);
+      assert.deepStrictEqual(spawns, ["native-agent"]);
+    }).pipe(Effect.scoped, Effect.provide(layerForOrtresd(spawns)));
+  });
+
+  it.effect("sends ortresd one spelling of each variable on Windows, and its own folder", () => {
+    const spawns: Array<string> = [];
+    return Effect.gen(function* () {
+      const { started } = yield* startForOrtresd;
+      assert.ok("run" in started);
+      assert.include(started.run, { cwd: "/srv/ortres" });
+      assert.deepStrictEqual((started.run as { env: object }).env, { PATH: "upper", Home: "h" });
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HostProcess.Environment, { Path: "mixed", PATH: "upper", Home: "h" }),
+      Effect.provideService(HostProcess.WorkingDirectory, "/srv/ortres"),
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provide(layerForOrtresd(spawns)),
     );
   });
 
