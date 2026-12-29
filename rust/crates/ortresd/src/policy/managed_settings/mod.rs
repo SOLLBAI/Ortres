@@ -58,7 +58,8 @@ pub const OVERRIDDEN_BY: [(&str, &str); 1] = [("storageCleanup.worktree", "workt
 pub type Segments = Vec<String>;
 
 /// `RuntimeMode` from `packages/contracts/src/providerPolicy.ts`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum RuntimeMode {
     ApprovalRequired,
     AutoAcceptEdits,

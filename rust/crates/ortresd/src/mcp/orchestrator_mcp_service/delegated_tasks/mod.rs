@@ -1,6 +1,7 @@
 //! `delegateTask`, `taskStatus` and `cancelTask` of `OrchestratorMcpService.ts`.
 
 mod cancel;
+mod input;
 mod result;
 #[cfg(test)]
 mod tests;

@@ -59,6 +59,10 @@ model.
   picks its own modes, so only a caller at the broadest mode a thread may run in here (full access,
   or an administrator's ceiling below it) can start or change runs, change what workflows store, or
   read webhook paths. Narrower callers can still read runs.
+- **While ortresd runs the threads, it answers part of `/mcp`, and Node still checks every
+  credential.** ortresd holds no copy of one: it asks Node whose each request is, and hands over any
+  request it does not know how to read, so there is one place that refuses. A tool that moves to
+  ortresd must bring its access rule along.
 - **A project's worktree layout commands run only as a person approved them.** The commands come
   from the project folder's `t3.json` and run as the server's OS user, so each runs only after a
   client session holding `terminal:operate` approved its exact text for that project.

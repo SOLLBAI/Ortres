@@ -263,7 +263,10 @@ impl OrchestratorMcpService {
                 "This tool changes the environment, and this MCP client was approved for read-only access.",
             ));
         }
-        let shell = self.threads.get_thread_shell(&caller.thread.thread_id).await;
+        let shell = self
+            .threads
+            .get_thread_shell(&caller.thread.thread_id)
+            .await;
         let shell = shell.map_err(|_| {
             failure(
                 "orchestration_error",
