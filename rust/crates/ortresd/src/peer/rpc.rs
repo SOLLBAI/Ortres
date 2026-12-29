@@ -484,6 +484,12 @@ fn enabled(
     })
 }
 
+/// What the answer to `peerLinkProbeFailure` says. `None` for null.
+pub fn explanation(failure: &Value) -> Option<PeerLinkError> {
+    let reason = PeerLinkErrorReason::parse(failure["reason"].as_str()?)?;
+    Some(PeerLinkError::new(reason, failure["message"].as_str()?))
+}
+
 /// A certificate or connection failure is worded with the code Node's network stack gives it.
 fn explained_by(node: &Arc<NodeCalls>) -> ExplainFailure {
     let node = node.clone();
@@ -491,9 +497,7 @@ fn explained_by(node: &Arc<NodeCalls>) -> ExplainFailure {
         let node = node.clone();
         async move {
             let failure = node.call("peerLinkProbeFailure", json!({ "origin": origin }), EXPLAIN);
-            let failure = failure.await.ok()?;
-            let reason = PeerLinkErrorReason::parse(failure["reason"].as_str()?)?;
-            Some(PeerLinkError::new(reason, failure["message"].as_str()?))
+            explanation(&failure.await.ok()?)
         }
         .boxed()
     })

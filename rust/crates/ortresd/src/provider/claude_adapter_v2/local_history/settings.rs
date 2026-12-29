@@ -185,6 +185,88 @@ pub(super) fn merge(target: &mut Settings, settings: Settings) {
     merge_keys(target, settings, &["fallbackModel", "modelPicker"]);
 }
 
+/// Which only the highest managed source sets.
+const HIGHEST_ONLY: [&str; 15] = [
+    "forceLoginOrgUUID",
+    "forceLoginMethod",
+    "forceLoginGatewayUrl",
+    "gatewayInternalNetworks",
+    "apiKeyHelper",
+    "awsAuthRefresh",
+    "awsCredentialExport",
+    "gcpAuthRefresh",
+    "otelHeadersHelper",
+    "proxyAuthHelper",
+    "modelPicker",
+    "parentSettingsBehavior",
+    "policyHelper",
+    "policyHelpers",
+    "permissions.defaultMode",
+];
+/// Which the highest managed source that sets one owns whole.
+const WHOLE: [&str; 9] = [
+    "fallbackModel",
+    "allowedMcpServers",
+    "allowedProviders",
+    "availableModels",
+    "strictKnownMarketplaces",
+    "allowedChannelPlugins",
+    "modelOverrides",
+    "sandbox.credentials.awsPairs",
+    "sandbox.ripgrep",
+];
+
+/// Whether `true` or `"disable"` holds, whichever source says it.
+fn is_restriction(name: &str) -> bool {
+    RESTRICTIONS.contains(&name)
+        || name.starts_with("disable")
+        || (name.starts_with("allowManaged") && name.ends_with("Only"))
+}
+
+fn add_below(target: &mut Settings, lower: &Settings, path: &str, is_highest: bool) {
+    for (name, value) in lower {
+        let path = format!("{path}{name}");
+        if !is_highest && HIGHEST_ONLY.contains(&path.as_str()) {
+            continue;
+        }
+        let Some(known) = target.get_mut(name) else {
+            // Entry by entry, as a part of it can be for the highest source alone.
+            let mut added = value.clone();
+            if let (Value::Object(added), Value::Object(value)) = (&mut added, value) {
+                added.clear();
+                add_below(added, value, &format!("{path}."), is_highest);
+            }
+            target.insert(name.clone(), added);
+            continue;
+        };
+        if WHOLE.contains(&path.as_str()) || path.starts_with("managedMcpServers.") {
+            continue;
+        }
+        match (known, value) {
+            (Value::Object(known), Value::Object(value)) => {
+                add_below(known, value, &format!("{path}."), is_highest);
+            }
+            (Value::Array(known), Value::Array(value)) => {
+                for item in value {
+                    if !known.contains(item) {
+                        known.push(item.clone());
+                    }
+                }
+            }
+            (known, value) => {
+                if is_restriction(name) && (*value == true || value == "disable") {
+                    *known = value.clone();
+                }
+            }
+        }
+    }
+}
+
+/// Adds what a managed source of lower rank says, where the sources are combined.
+pub(super) fn merge_below(target: &mut Settings, lower: &Settings, is_highest: bool) {
+    add_below(target, lower, "", is_highest);
+}
+
 fn read_file(path: &Path) -> Option<Settings> {
     let text = std::fs::read_to_string(path).ok()?;
     let settings = serde_json::from_str(text.trim_start_matches('\u{FEFF}')).ok()?;
@@ -219,8 +301,7 @@ pub(super) fn resolve(
         merge(&mut effective, settings);
     }
     let remote = options["serverManagedSettings"].as_object().cloned();
-    let managed = machine.policy(remote)?;
-    if let Some(managed) = managed {
+    if let Some(managed) = machine.policy(remote) {
         sources.push(json!({ "source": "managed", "settings": managed }));
         let whole = ["fallbackModel", "modelPicker", "availableModels"];
         merge_keys(&mut effective, managed, &whole);

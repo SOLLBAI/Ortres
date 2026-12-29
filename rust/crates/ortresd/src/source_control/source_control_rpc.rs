@@ -278,14 +278,26 @@ fn publish(payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
         // The forge has the repository before git first runs, so a git ortresd cannot start (or
         // will not, where `GIT_CONFIG_COUNT` is inherited) has to show now.
         let branch = rpc.repositories.git.status_branch(input.cwd.clone());
+        let provider = input.provider.clone();
+        let refused = |left: HandBack| {
+            if !rpc.node.answers_here() {
+                return hand_back_because(left);
+            }
+            Failure::Fail(json!({
+                "_tag": "SourceControlRepositoryError",
+                "provider": provider,
+                "operation": "publishRepository",
+                "detail": "This folder is not a Git repository that can be published.",
+            }))
+        };
         if branch.await.is_err() {
-            return Err(hand_back_because(HandBack::NoGit));
+            return Err(refused(HandBack::NoGit));
         }
         // Adding the remote needs Node's lock, and the forge has the repository by then: without
         // Node, or outside a repository, Node answers before anything is created.
         let lease = WriteLease::acquire(&rpc.node, &input.cwd, WriteLock::Repository)
             .await
-            .ok_or_else(|| hand_back_because(HandBack::Lease))?;
+            .ok_or_else(|| refused(HandBack::Lease))?;
         let after = AfterPublish {
             published: Arc::clone(&rpc.published),
             cwd: Some(input.cwd.clone()),

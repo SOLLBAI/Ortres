@@ -275,7 +275,7 @@ fn the_highest_managed_source_applies() {
     };
     let named = |name: &str| json!({ "model": name });
     let policy = |machine: Machine, remote: Value| {
-        let policy = machine.policy(remote.as_object().cloned()).unwrap();
+        let policy = machine.policy(remote.as_object().cloned());
         policy.map_or(Value::Null, Value::Object)
     };
     let all = || machine(named("device"), named("files"), named("user"));
@@ -302,9 +302,91 @@ fn the_highest_managed_source_applies() {
     let combined = json!({ "managedSourcesBehavior": "merge" });
     let combined = machine(combined, named("files"), Value::Null);
     assert_eq!(policy(combined, Value::Null), named("files"));
-    let combined = json!({ "managedSourcesBehavior": "merge", "model": "device" });
-    let combined = machine(combined, named("files"), Value::Null);
-    assert!(combined.policy(None).is_err());
+}
+
+/// What `managedSourcesBehavior` says in the types of the agent SDK.
+#[test]
+fn managed_sources_combine_where_the_highest_says_so() {
+    let combined = |device: Value, files: Value| {
+        let mut remote = device;
+        remote["managedSourcesBehavior"] = "merge".into();
+        let machine = Machine {
+            files: Some(settings(files)),
+            user: Some(settings(json!({ "language": "user" }))),
+            ..Machine::default()
+        };
+        Value::Object(machine.policy(remote.as_object().cloned()).unwrap())
+    };
+    let policy = combined(
+        json!({
+            "model": "high",
+            "permissions": {
+                "deny": ["Read"],
+                "blockReadsOutsideWorkingDirectories": false,
+            },
+            "availableModels": ["a"],
+            "env": { "A": "high" },
+            "managedMcpServers": { "one": { "url": "high" } },
+        }),
+        json!({
+            "model": "low",
+            "language": "low",
+            "modelPicker": { "replaceBuiltInOptions": true },
+            "apiKeyHelper": "low",
+            "permissions": {
+                "deny": ["Bash", "Read"],
+                "ask": ["Edit"],
+                "defaultMode": "plan",
+                "disableBypassPermissionsMode": "disable",
+                "blockReadsOutsideWorkingDirectories": true,
+            },
+            "disableAutoMode": "disable",
+            "availableModels": ["b"],
+            "modelOverrides": { "a": "b" },
+            "env": { "A": "low", "B": "low" },
+            "managedMcpServers": { "one": { "url": "low", "x": 1 }, "two": {} },
+        }),
+    );
+    assert_eq!(
+        policy,
+        json!({
+            "model": "high",
+            "language": "low",
+            "permissions": {
+                "deny": ["Read", "Bash"],
+                "ask": ["Edit"],
+                "disableBypassPermissionsMode": "disable",
+                "blockReadsOutsideWorkingDirectories": true,
+            },
+            "disableAutoMode": "disable",
+            "availableModels": ["a"],
+            "env": { "A": "high", "B": "low" },
+            "managedMcpServers": { "one": { "url": "high" }, "two": {} },
+        })
+    );
+    // The names of the models are those of the source that lists them, or of one above it.
+    let models = json!({ "availableModels": ["b"], "modelOverrides": { "b": "c" } });
+    assert_eq!(
+        combined(json!({ "language": "high" }), models.clone())["modelOverrides"],
+        json!({ "b": "c" })
+    );
+    let named = json!({ "modelOverrides": { "b": "d" } });
+    assert_eq!(
+        combined(named, models)["modelOverrides"],
+        json!({ "b": "d" })
+    );
+    // Only the highest source can ask for it.
+    let machine = Machine {
+        device: Some(settings(json!({ "model": "device" }))),
+        files: Some(settings(
+            json!({ "managedSourcesBehavior": "merge", "language": "low" }),
+        )),
+        ..Machine::default()
+    };
+    assert_eq!(
+        machine.policy(None),
+        Some(settings(json!({ "model": "device" })))
+    );
 }
 
 const SAVED: &str = "aaaaaaaa-0000-4000-8000-000000000000";

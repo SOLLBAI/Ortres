@@ -472,6 +472,9 @@ fn beyond_serde_json(contents: &str) -> bool {
 /// Whether Node's `parseT3ProjectFile` may answer otherwise than the Rust port, which answered
 /// `decoded`.
 pub(crate) fn parsers_may_differ(contents: &str, decoded: bool) -> bool {
+    if ortres_fs::collation::alone() {
+        return false;
+    }
     // Node's string pattern stops at a backslash before a line break, so it strips what follows.
     let broken_escape = contents
         .match_indices('\\')

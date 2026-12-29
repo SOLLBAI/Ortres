@@ -7,6 +7,8 @@ mod owned;
 mod resolved_database_path;
 pub(crate) mod restore_marker_path;
 pub(crate) mod service_log_path;
+pub(crate) mod trial;
+pub(crate) mod trial_server;
 
 use std::future::Future;
 use std::pin::Pin;

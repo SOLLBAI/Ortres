@@ -16,6 +16,7 @@ use tokio::sync::Semaphore;
 use super::git::HostGit;
 use super::process::{VcsProcess, environment_of, exit_error, in_background};
 use super::{ServerSourceControlHost, ServerSourceControlHostServices};
+use crate::forge::source_control_core::server_discovery::is_vcs_process_spawn_error::is_missing_executable;
 use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
 #[cfg(unix)]
 use crate::git_execute::GitRun;
@@ -537,8 +538,28 @@ async fn retains_spawn_causes_without_the_arguments() {
         .expect_err("no such program");
     assert_eq!(error["_tag"], "VcsProcessSpawnError");
     assert_eq!(error["argumentCount"], 1);
-    assert!(error.get("cause").is_some());
+    let reason = &error["cause"]["reason"];
+    assert_eq!(reason["_tag"], "NotFound");
+    assert_eq!(reason["module"], "ChildProcess");
+    assert!(is_missing_executable(&error));
     assert!(!error.to_string().contains("test-token"));
+}
+
+#[tokio::test]
+async fn tells_a_deleted_folder_from_a_missing_program() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let gone = dir.path().to_string_lossy().into_owned();
+    dir.close().expect("deleted");
+    let error = processes()
+        .run(input("definitely-not-an-ortres-executable", &[], &gone))
+        .await
+        .expect_err("no such folder");
+    assert_eq!(error["_tag"], "VcsProcessSpawnError");
+    let reason = &error["cause"]["reason"];
+    assert_eq!(reason["_tag"], "NotFound");
+    assert_eq!(reason["module"], "FileSystem");
+    assert_eq!(reason["pathOrDescriptor"], gone);
+    assert!(!is_missing_executable(&error));
 }
 
 #[tokio::test]

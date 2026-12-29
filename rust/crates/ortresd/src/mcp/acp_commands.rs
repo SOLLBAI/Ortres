@@ -3,6 +3,7 @@
 //! from the agent's terminal. Both reach the MCP endpoint of the server that started the agent.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::FutureExt as _;
@@ -352,41 +353,90 @@ fn exchange(endpoint: &Endpoint, message: Value) -> BoxFuture<'_, Result<Vec<Val
     .boxed()
 }
 
-async fn request(
-    endpoint: &Endpoint,
-    id: &str,
-    method: &str,
-    params: Value,
-) -> Result<Value, String> {
-    let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-    let answers = exchange(endpoint, message).await?;
-    let answer = answers
-        .into_iter()
-        .find(|answer| answer.get("id").and_then(Value::as_str) == Some(id));
-    match answer {
-        Some(Value::Object(mut answer)) => match answer.get("error") {
-            Some(error) => Err(format!("Ortres MCP {method} failed: {error}")),
-            None => Ok(answer.remove("result").unwrap_or(Value::Null)),
-        },
-        _ => Err(format!("Ortres MCP {method} failed.")),
+/// `AcpMcpBridgeError`.
+#[derive(Debug)]
+pub struct ToolCallError {
+    pub message: String,
+    /// The code and the message of the JSON-RPC error, when the server answered with one.
+    pub rpc: Option<(i64, String)>,
+}
+
+impl From<String> for ToolCallError {
+    fn from(message: String) -> Self {
+        Self { message, rpc: None }
     }
 }
 
-async fn call(endpoint: &Endpoint, tool: &str, arguments: Value) -> Result<Value, String> {
-    let hello = json!({
-        "protocolVersion": PROTOCOL_VERSION,
-        "capabilities": {},
-        "clientInfo": { "name": "t3-code-acp-cli", "version": "0.0.0" },
-    });
-    let called = async {
-        request(endpoint, "t3-cli-0", "initialize", hello).await?;
+/// `mcpToolSession`: one MCP session, which `t3 thread` also has. Call [`ToolSession::end`] even
+/// when it did not open.
+pub struct ToolSession {
+    endpoint: Endpoint,
+    next_id: AtomicU64,
+}
+
+impl ToolSession {
+    pub fn new(http: reqwest::Client, url: String, authorization: String) -> Self {
+        Self::over(Endpoint::new(http, url, authorization))
+    }
+
+    fn over(endpoint: Endpoint) -> Self {
+        Self {
+            endpoint,
+            next_id: AtomicU64::new(0),
+        }
+    }
+
+    async fn request(&self, method: &str, params: Value) -> Result<Value, ToolCallError> {
+        let id = format!("t3-cli-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
+        let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        let answers = exchange(&self.endpoint, message).await?;
+        let answer = answers
+            .into_iter()
+            .find(|answer| answer.get("id").and_then(Value::as_str) == Some(id.as_str()));
+        let Some(Value::Object(mut answer)) = answer else {
+            return Err(format!("Ortres MCP {method} failed.").into());
+        };
+        let Some(error) = answer.get("error") else {
+            return Ok(answer.remove("result").unwrap_or(Value::Null));
+        };
+        let code = error.get("code").and_then(Value::as_i64);
+        let message = error.get("message").and_then(Value::as_str);
+        Err(ToolCallError {
+            message: format!("Ortres MCP {method} failed: {error}"),
+            rpc: code.zip(message.map(str::to_owned)),
+        })
+    }
+
+    pub async fn open(&self, client_name: &str) -> Result<(), ToolCallError> {
+        let hello = json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": { "name": client_name, "version": "0.0.0" },
+        });
+        self.request("initialize", hello).await?;
         let ready = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
-        exchange(endpoint, ready).await?;
+        exchange(&self.endpoint, ready).await?;
+        Ok(())
+    }
+
+    /// The `CallToolResult`.
+    pub async fn call(&self, tool: &str, arguments: Value) -> Result<Value, ToolCallError> {
         let params = json!({ "name": tool, "arguments": arguments });
-        request(endpoint, "t3-cli-1", "tools/call", params).await
+        self.request("tools/call", params).await
+    }
+
+    pub async fn end(&self) {
+        self.endpoint.terminate().await;
+    }
+}
+
+async fn call(session: &ToolSession, tool: &str, arguments: Value) -> Result<Value, ToolCallError> {
+    let called = async {
+        session.open("t3-code-acp-cli").await?;
+        session.call(tool, arguments).await
     };
     let result = called.await;
-    endpoint.terminate().await;
+    session.end().await;
     result
 }
 
@@ -405,7 +455,7 @@ fn without_repeated_text(mut result: Value) -> Value {
 
 /// What goes to stdout, or the exit code and what goes to stderr.
 async fn run_call(
-    endpoint: &Endpoint,
+    session: &ToolSession,
     args: &[String],
     mut input: impl AsyncRead + Unpin,
 ) -> Result<String, (i32, String)> {
@@ -429,8 +479,8 @@ async fn run_call(
         Ok(_) => return Err(usage("acp-mcp-call arguments must be a JSON object.")),
         Err(_) => return Err(usage("acp-mcp-call arguments must be valid JSON.")),
     };
-    let result = call(endpoint, tool, arguments).await;
-    let result = result.map_err(|reason| (1, reason))?;
+    let result = call(session, tool, arguments).await;
+    let result = result.map_err(|error| (1, error.message))?;
     Ok(without_repeated_text(result).to_string())
 }
 
@@ -464,7 +514,8 @@ where
         bridge(endpoint, BufReader::new(input), output).await;
         return (0, String::new());
     }
-    let result = match run_call(&endpoint, args, input).await {
+    let session = ToolSession::over(endpoint);
+    let result = match run_call(&session, args, input).await {
         Ok(result) => format!("{result}\n"),
         Err(refused) => return refused,
     };

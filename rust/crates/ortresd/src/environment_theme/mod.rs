@@ -79,7 +79,7 @@ pub struct EnvironmentTheme {
     pub background: Option<String>,
 }
 
-fn has_colors(file: &EnvironmentThemeFile) -> bool {
+pub(crate) fn has_colors(file: &EnvironmentThemeFile) -> bool {
     (file.canvas.is_some() && file.accent.is_some())
         || file
             .colors
@@ -134,7 +134,7 @@ fn optional<T>(
 }
 
 /// `decodeEnvironmentThemeFileJsonExit`.
-fn decode_theme_file(json: &str) -> Option<EnvironmentThemeFile> {
+pub(crate) fn decode_theme_file(json: &str) -> Option<EnvironmentThemeFile> {
     decode_theme(&serde_json::from_str(json).ok()?)
 }
 
@@ -267,12 +267,12 @@ pub fn read_theme_file_guarded(
 }
 
 #[cfg(unix)]
-fn inode(_path: &Path, info: &std::fs::Metadata) -> Option<u64> {
+pub(crate) fn inode(_path: &Path, info: &std::fs::Metadata) -> Option<u64> {
     Some(std::os::unix::fs::MetadataExt::ino(info))
 }
 
 #[cfg(windows)]
-fn inode(path: &Path, _info: &std::fs::Metadata) -> Option<u64> {
+pub(crate) fn inode(path: &Path, _info: &std::fs::Metadata) -> Option<u64> {
     let file = std::fs::File::open(path).ok()?;
     winapi_util::file::information(&file)
         .ok()

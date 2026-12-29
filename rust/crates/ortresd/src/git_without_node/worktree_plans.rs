@@ -105,7 +105,9 @@ impl Server {
             "defaultWorktreesDir": self.worktrees_dir(),
             "home": self.inputs.home,
             "submodules": submodules,
-            "fastCheckout": setting("fastWorktreeCheckout") == Some(Value::Bool(true)),
+            // The copy it needs on macOS is Node's.
+            "fastCheckout": !cfg!(target_os = "macos")
+                && setting("fastWorktreeCheckout") == Some(Value::Bool(true)),
         }))
     }
 
