@@ -8,12 +8,22 @@ use serde_json::{Map, Value};
 
 use super::mcp_invocation_context::{McpInvocationScope, OrchestratorMcpFailure};
 use super::tool_listing::AdvertisedTool;
+use crate::db::Store;
 use crate::mcp_tools::{ListedTool, ToolExposure};
 use crate::node_calls::NodeCalls;
 use crate::orchestrator_runtime::run::{self, RunningThreads};
+use crate::owned_tables::OwnedTables;
+
+/// The services of this process that tools use. A tool without its service is Node's.
+#[derive(Default)]
+pub struct McpServices {
+    pub tables: Option<Arc<OwnedTables>>,
+    pub store: Option<Arc<Store>>,
+}
 
 /// What the tools of one server share.
 pub struct McpHost {
+    pub services: McpServices,
     pub node: Arc<NodeCalls>,
     pub state_dir: String,
     exposure: Mutex<ToolExposure>,
@@ -23,11 +33,18 @@ pub struct McpHost {
 impl McpHost {
     pub fn new(node: Arc<NodeCalls>, state_dir: String) -> Self {
         Self {
+            services: McpServices::default(),
             node,
             state_dir,
             exposure: Mutex::default(),
             list_changes: AtomicU64::new(0),
         }
+    }
+
+    #[must_use]
+    pub fn with_services(mut self, services: McpServices) -> Self {
+        self.services = services;
+        self
     }
 
     /// The threads this process runs. `/mcp` is answered here only while it does.

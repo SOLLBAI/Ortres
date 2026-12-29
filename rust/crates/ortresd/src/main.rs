@@ -72,6 +72,9 @@ mod mcp {
         pub mod project {
             pub mod tools;
         }
+        pub mod tasks {
+            pub mod handlers;
+        }
         pub mod theme {
             pub mod handlers;
         }
@@ -1199,9 +1202,13 @@ async fn serve(
             refuses_updates: listen.no_self_update && !listen.managed_policy,
         },
     ));
-    let mcp = mcp::http_server::McpEndpoint::new(mcp::tool_handler::McpHost::new(
-        Arc::clone(vcs.node()),
-        listen.state_dir.clone(),
+    let mcp_host =
+        mcp::tool_handler::McpHost::new(Arc::clone(vcs.node()), listen.state_dir.clone());
+    let mcp = mcp::http_server::McpEndpoint::new(mcp_host.with_services(
+        mcp::tool_handler::McpServices {
+            tables: Some(Arc::clone(&prepared.tables)),
+            store: Some(db.clone()),
+        },
     ));
     let state = Arc::new(AppState {
         mcp,
