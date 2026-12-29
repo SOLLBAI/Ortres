@@ -7,7 +7,6 @@ use futures::StreamExt;
 use futures::future::{BoxFuture, FutureExt};
 use futures::stream::{self, BoxStream};
 use jiff::tz::TimeZone;
-use ortres_orchestration::orchestrator::OutputSchemas;
 use ortres_orchestration::sql_client::{Clock, SqlClient};
 use serde_json::Value;
 use tokio::sync::watch;
@@ -15,7 +14,9 @@ use tokio::task::AbortHandle;
 
 use super::super::workflow_agent_links::PeerCalls;
 use super::super::workflow_agent_threads::{self, WorkflowAgentThreadsServices};
-use super::super::workflow_engine::{self, EngineDefinition, EngineOptions, SkippedRunsKept};
+use super::super::workflow_engine::{
+    self, EngineDefinition, EngineOptions, SkippedRunsKept, WaitSchemas,
+};
 use super::super::workflows::{
     Delivery, ListFilter, OFF, Reply, RunPredicate, SignalAddress, SignalOptions, SignalOutcome,
     StartOptions, StartResult, StoredValue, UnfinishedRun, WorkflowsService, off,
@@ -358,7 +359,7 @@ pub struct LayerOptions<D, P> {
     /// What `WorkflowAgentThreads.layer` takes. Its forge is the engine's too.
     pub services: WorkflowAgentThreadsServices<P>,
     pub loader: Arc<dyn WorkflowDefinitionsLoader<D>>,
-    pub schemas: Arc<dyn OutputSchemas>,
+    pub schemas: Arc<dyn WaitSchemas>,
     pub hub: Option<MilestoneHub>,
     pub clock: Clock,
     pub sleep: Sleep,

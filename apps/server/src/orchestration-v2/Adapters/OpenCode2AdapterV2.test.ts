@@ -3114,7 +3114,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
 
   it.effect("names a session's thread for gateway attribution while the thread is loaded", () =>
     Effect.gen(function* () {
-      let threadOf: ((sessionId: string) => ThreadId | undefined) | undefined;
+      let threadOf: InferenceGateway.HarnessSessionThread | undefined;
       const scope = yield* Scope.make();
       const { runtime, thread } = yield* resumed([]).pipe(
         Effect.provideService(

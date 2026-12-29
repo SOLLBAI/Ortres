@@ -314,6 +314,8 @@ mod preview {
     pub mod preview_browser;
     #[path = "preview_browser_host.rs"]
     pub mod preview_browser_host;
+    pub mod profiles_rpc;
+    pub mod reported_profiles;
     #[path = "server_browser/mod.rs"]
     pub mod server_browser;
     #[path = "server_browser_page/mod.rs"]
@@ -563,6 +565,7 @@ mod agent_assets {
 mod storage_cleanup;
 #[path = "utils/subscribe_before_snapshot.rs"]
 mod subscribe_before_snapshot;
+mod subscribe_server_config;
 mod task_detail;
 mod task_folder;
 #[path = "tasks/task_input.rs"]
@@ -663,8 +666,8 @@ mod webhook_template;
 mod windows_tcp_listeners;
 #[path = "process/windows_verbatim_spawn.rs"]
 mod windows_verbatim_spawn;
-mod workflow_run;
 mod workflows {
+    pub mod host;
     #[path = "options.rs"]
     pub mod options;
     pub mod run_references;
@@ -799,6 +802,7 @@ async fn close_agents() {
         tokio::join!(
             async {
                 // The threads settle before their agents are taken away.
+                workflows::host::WORKFLOWS.close().await;
                 orchestrator_runtime::run::stop().await;
                 tokio::join!(
                     acp_registry_host::close_all(),
@@ -998,6 +1002,7 @@ async fn serve(
     prepared: &mut Prepared,
 ) -> anyhow::Result<Vec<SocketAddr>> {
     rpc_log::start(std::path::Path::new(&listen.state_dir));
+    preview::profiles_rpc::start(std::path::Path::new(&listen.state_dir)).await;
     let vcs = prepared.vcs.clone();
     vcs.set_git(listen.git_command.clone());
     storage_cleanup::live::set_git(listen.git_command.as_deref());

@@ -128,7 +128,7 @@ impl UsageLimitSourcesHost {
     }
 
     /// The service, however long it takes to start.
-    async fn when_started(&self) -> Option<Service> {
+    pub async fn when_started(&self) -> Option<Service> {
         let mut service = self.service.subscribe();
         let started = service.wait_for(Option::is_some).await.ok()?;
         started.clone()

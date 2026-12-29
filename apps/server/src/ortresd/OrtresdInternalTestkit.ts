@@ -63,6 +63,9 @@ const previewsUnknown = {
   "internal.preview.close": () => Effect.die("Unknown request tag"),
   "internal.preview.list": () => Effect.die("Unknown request tag"),
   "internal.preview.events": () => Stream.die("Unknown request tag"),
+  "internal.preview.reportProfiles": () => Effect.die("Unknown request tag"),
+  "internal.preview.withdrawProfiles": () => Effect.die("Unknown request tag"),
+  "internal.preview.profiles": () => Effect.die("Unknown request tag"),
 };
 
 /** The writes of a fake ortresd that leaves the tables it would own to this server. */
@@ -254,6 +257,19 @@ export const devicesDeferrals = {
 };
 
 const threadsDeferrals = {
+  "internal.workflows.activate": () => Effect.die(deferral),
+  "internal.workflows.turn": () => Effect.die(deferral),
+  "internal.workflows.changed": () => Effect.die(deferral),
+  "internal.workflows.call": () => Effect.die(deferral),
+  "internal.workflows.definitions": () => Effect.die(deferral),
+  "internal.workflows.saveDefinition": () => Effect.die(deferral),
+  "internal.workflows.deleteDefinition": () => Effect.die(deferral),
+  "internal.workflows.journal": () => Effect.die(deferral),
+  "internal.workflows.store": () => Effect.die(deferral),
+  "internal.workflows.jobDone": () => Effect.die(deferral),
+  "internal.workflows.watch": () => Stream.die(deferral),
+  "internal.workflows.counts": () => Stream.die(deferral),
+  "internal.workflows.run": () => Stream.die(deferral),
   "internal.mcpSessions.recordHtmlRender": () => Effect.die("Unknown request tag"),
   "internal.mcpSessions.takeHtmlRender": () => Effect.die("Unknown request tag"),
   "internal.mcpSessions.toolResultEpoch": () => Effect.die("Unknown request tag"),

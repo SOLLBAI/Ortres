@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 import { Rpc, RpcGroup } from "effect/rpc";
 
 import { OrtresdMcpSessionsRpcs } from "./OrtresdMcpSessionsRpcs.ts";
+import { OrtresdWorkflowsRpcs } from "./OrtresdWorkflowsRpcs.ts";
 
 /** What ortresd must know of this server to run ACP agents. */
 export const AcpAgentsHost = {
@@ -96,4 +97,4 @@ export class OrtresdThreadsRpcs extends RpcGroup.make(
     // Whether ortresd follows the feed.
     success: Schema.Boolean,
   }),
-).merge(OrtresdMcpSessionsRpcs) {}
+).merge(OrtresdMcpSessionsRpcs, OrtresdWorkflowsRpcs) {}

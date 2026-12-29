@@ -1,5 +1,4 @@
-#![allow(dead_code)]
-//! `[WS_METHODS.workflowsAnswer]` of `apps/server/src/ws.ts`. Not routed yet.
+//! `[WS_METHODS.workflowsAnswer]` of `apps/server/src/ws.ts`.
 
 use ortres_protocol::Failure;
 use serde_json::{Value, json};

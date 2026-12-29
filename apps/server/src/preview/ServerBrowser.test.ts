@@ -41,6 +41,7 @@ import * as Broker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
+import * as OrtresdPreviews from "../ortresd/OrtresdPreviews.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 
@@ -1055,6 +1056,44 @@ it.effect("an agent's tab the reloaded desktop dropped goes back to the desktop"
       expect(desktopConnections).toHaveLength(2);
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+it.effect("behind ortresd, agents get the profiles that ortresd holds", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.defaultProfileId).toBe("profile-work");
+      expect(status.profiles).toContainEqual({ id: "profile-work", name: "Work" });
+    }),
+  ).pipe(
+    Effect.provide(
+      ServerBrowser.layer.pipe(
+        Layer.provide(
+          Layer.succeed(
+            OrtresdPreviews.OrtresdBrowser,
+            OrtresdPreviews.OrtresdBrowser.of({
+              profileReporter: Effect.succeed(() => Effect.void),
+              profiles: Effect.succeed({
+                reported: {
+                  profiles: [{ id: "profile-work", name: "Work", kind: "persistent" }],
+                  defaultProfileId: "profile-work",
+                },
+                recordingFrameRate: 30,
+              }),
+              registerClearProfile: () => Effect.void,
+            }),
+          ),
+        ),
+        Layer.provideMerge(dependencies),
+      ),
+    ),
+  ),
 );
 
 // Playwright emulates a light color scheme on every page it attaches to.

@@ -1,5 +1,4 @@
-#![allow(dead_code)]
-//! `[WS_METHODS.workflowsSubscribe]` of `apps/server/src/ws.ts`. Not routed yet.
+//! `[WS_METHODS.workflowsSubscribe]` of `apps/server/src/ws.ts`.
 
 use futures::StreamExt as _;
 use ortres_protocol::server::ChunkStream;

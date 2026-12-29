@@ -210,6 +210,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         .is_some_and(|payload| {
                             crate::acp_registry_management::is_valid_input(tag, payload)
                         }),
+                    Some(tag) if crate::workflows_rpc::handles(tag) => {
+                        payload.is_some_and(|payload| crate::workflows_rpc::is_local(tag, payload))
+                    }
                     Some(tag) if crate::provider_sign_in::handles(tag) => {
                         payload.is_some_and(|payload| {
                             crate::provider_sign_in::is_valid_input(tag, payload)
@@ -277,6 +280,10 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(crate::server_get_config::SERVER_GET_CONFIG) => {
                         payload.is_some_and(Value::is_object)
                     }
+                    Some(crate::subscribe_server_config::SUBSCRIBE_SERVER_CONFIG) => payload
+                        .is_some_and(|payload| {
+                            crate::subscribe_server_config::Options::read(payload).is_some()
+                        }),
                     Some(SUBSCRIBE_SERVER_LIFECYCLE) => payload.is_some_and(Value::is_object),
                     Some(crate::auth::access_stream::SUBSCRIBE_AUTH_ACCESS) => {
                         payload.is_some_and(Value::is_object)
@@ -831,11 +838,13 @@ fn is_device_service_method(tag: &str) -> bool {
 pub fn may_hand_back(tag: &str) -> bool {
     if tag == crate::auth::access_stream::SUBSCRIBE_AUTH_ACCESS
         || tag == crate::server_get_config::SERVER_GET_CONFIG
+        || tag == crate::subscribe_server_config::SUBSCRIBE_SERVER_CONFIG
         || crate::resource_monitor::resource_monitor::methods::handles(tag)
         || crate::acp_registry_management::handles(tag)
         || crate::provider_sign_in::handles(tag)
         || crate::server_methods::handles(tag)
         || card_methods::may_hand_back(tag)
+        || crate::workflows_rpc::handles(tag)
     {
         return true;
     }
@@ -1424,7 +1433,7 @@ pub fn router(
         &scopes,
         state.vcs.node(),
     );
-    let router = preview_sessions::client_routes(router, &scopes);
+    let router = preview_sessions::client_routes(router, &scopes, state.vcs.node());
     let router = client_methods::routes(router, &scopes);
     let router = project_methods::routes(router, &scopes);
     let router = import_session::routes(router, &scopes, state.vcs.node());
@@ -1443,7 +1452,8 @@ pub fn router(
         folders: Arc::clone(&state.project_folders),
         sources: Box::new(project_sources(state)),
     });
-    let router = crate::server_get_config::routes(router, &scopes, caller);
+    let router = crate::server_get_config::routes(router, &scopes, Arc::clone(&caller));
+    let router = crate::subscribe_server_config::routes(router, &scopes, caller);
     with_environment_tools(router, &scopes, state)
         .stream(SUBSCRIBE_SERVER_LIFECYCLE, move |_, _| {
             if let Err(failure) = require_scope(&lifecycle_scopes, "orchestration:read") {
@@ -2691,6 +2701,7 @@ fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppS
         });
     }
     router = with_scheduled_tasks(router, scopes);
+    router = crate::workflows_rpc::routes(router, scopes);
     router = with_task_folder_additions(router, scopes, &state.vcs, &state.git, &state.tables);
     router = with_layout_approvals(router, scopes, &state.tables);
     router = with_storage_cleanup(router, scopes, &state.vcs, &state.tables);
