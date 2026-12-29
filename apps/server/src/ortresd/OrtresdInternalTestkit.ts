@@ -257,6 +257,19 @@ export const devicesDeferrals = {
 };
 
 const threadsDeferrals = {
+  "internal.workflows.activate": () => Effect.die(deferral),
+  "internal.workflows.turn": () => Effect.die(deferral),
+  "internal.workflows.changed": () => Effect.die(deferral),
+  "internal.workflows.call": () => Effect.die(deferral),
+  "internal.workflows.definitions": () => Effect.die(deferral),
+  "internal.workflows.saveDefinition": () => Effect.die(deferral),
+  "internal.workflows.deleteDefinition": () => Effect.die(deferral),
+  "internal.workflows.journal": () => Effect.die(deferral),
+  "internal.workflows.store": () => Effect.die(deferral),
+  "internal.workflows.jobDone": () => Effect.die(deferral),
+  "internal.workflows.watch": () => Stream.die(deferral),
+  "internal.workflows.counts": () => Stream.die(deferral),
+  "internal.workflows.run": () => Stream.die(deferral),
   "internal.mcpSessions.recordHtmlRender": () => Effect.die("Unknown request tag"),
   "internal.mcpSessions.takeHtmlRender": () => Effect.die("Unknown request tag"),
   "internal.mcpSessions.toolResultEpoch": () => Effect.die("Unknown request tag"),

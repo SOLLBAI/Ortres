@@ -59,13 +59,13 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
-import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as OrtresdPeerLinks from "../ortresd/OrtresdPeerLinks.ts";
 import * as OrtresdScheduledTasks from "../ortresd/OrtresdScheduledTasks.ts";
+import * as OrtresdWorkflows from "../ortresd/OrtresdWorkflows.ts";
 import * as OrtresdTables from "../ortresd/OrtresdTables.ts";
 import * as OrtresdThreads from "../ortresd/OrtresdThreads.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -377,7 +377,7 @@ const layerThreadLaunchProvided = layerByOwner(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrtresdLinkDependencies)),
   ),
 );
-const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
+const layerWorkflowsProvided = OrtresdWorkflows.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerThreadLaunchProvided,

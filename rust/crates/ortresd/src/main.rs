@@ -666,8 +666,8 @@ mod webhook_template;
 mod windows_tcp_listeners;
 #[path = "process/windows_verbatim_spawn.rs"]
 mod windows_verbatim_spawn;
-mod workflow_run;
 mod workflows {
+    pub mod host;
     #[path = "options.rs"]
     pub mod options;
     pub mod run_references;
@@ -802,6 +802,7 @@ async fn close_agents() {
         tokio::join!(
             async {
                 // The threads settle before their agents are taken away.
+                workflows::host::WORKFLOWS.close().await;
                 orchestrator_runtime::run::stop().await;
                 acp_registry_host::close_all().await;
             },

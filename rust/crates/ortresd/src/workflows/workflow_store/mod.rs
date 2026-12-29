@@ -179,7 +179,7 @@ impl Drop for TellOfDeleted<'_> {
 pub struct RunStarted {
     pub run_id: String,
     pub workflow: String,
-    pub version: i64,
+    pub version: f64,
     pub engine_tag: String,
     pub idempotency_key: String,
     pub input: Value,
@@ -215,6 +215,11 @@ impl WorkflowStore {
     /// `PubSub.subscribe(changes)`: the id of every run that changes from now on.
     pub fn changes(&self) -> UnboundedReceiver<String> {
         self.changes.subscribe()
+    }
+
+    /// Says that another process, the writer of the runs, changed one.
+    pub fn tell_changed(&self, run_id: &str) {
+        self.changes.publish(run_id);
     }
 
     fn now(&self) -> rusqlite::Result<String> {

@@ -1,17 +1,111 @@
-#![allow(dead_code)]
-//! What the nine `workflows.*` handlers of `apps/server/src/ws.ts` share. None is routed yet: the
-//! engine behind `Workflows` is still Node's.
+//! The nine `workflows.*` handlers of `apps/server/src/ws.ts`, over the service in
+//! `workflows/host`, and what they share.
 
-use ortres_protocol::Failure;
+use std::sync::Arc;
+
+use futures::future::FutureExt;
+use futures::stream::{self, StreamExt};
+use ortres_protocol::{Failure, Router};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{HandBack, hand_back_because, require_scope};
+use crate::workflows::host::{Hosted, WORKFLOWS};
 use crate::workflows::workflows::WorkflowError;
+use crate::{
+    workflows_answer, workflows_cancel, workflows_counts, workflows_delete_definition,
+    workflows_get, workflows_get_definition, workflows_resume, workflows_save_definition,
+    workflows_subscribe,
+};
+
+const OPERATE: &str = "orchestration:operate";
+const READ: &str = "orchestration:read";
+const UNARY: [(&str, &str); 7] = [
+    ("workflows.answer", OPERATE),
+    ("workflows.cancel", OPERATE),
+    ("workflows.deleteDefinition", "terminal:operate"),
+    ("workflows.get", READ),
+    ("workflows.getDefinition", "filesystem:read"),
+    ("workflows.resume", OPERATE),
+    ("workflows.saveDefinition", "terminal:operate"),
+];
+const COUNTS: &str = "workflows.counts";
+const SUBSCRIBE: &str = "workflows.subscribe";
+
+pub fn handles(tag: &str) -> bool {
+    [COUNTS, SUBSCRIBE].contains(&tag) || UNARY.iter().any(|(method, _)| *method == tag)
+}
+
+/// Whether ortresd may answer this request: only an input Node's schema takes.
+pub fn is_local(tag: &str, payload: &Value) -> bool {
+    match tag {
+        "workflows.answer" => workflows_answer::is_valid_input(payload),
+        "workflows.cancel" => workflows_cancel::is_valid_input(payload),
+        COUNTS => workflows_counts::is_valid_input(payload),
+        "workflows.deleteDefinition" => workflows_delete_definition::is_valid_input(payload),
+        "workflows.get" => workflows_get::is_valid_input(payload),
+        "workflows.getDefinition" => workflows_get_definition::is_valid_input(payload),
+        "workflows.resume" => workflows_resume::is_valid_input(payload),
+        "workflows.saveDefinition" => workflows_save_definition::is_valid_input(payload),
+        SUBSCRIBE => workflows_subscribe::is_valid_input(payload),
+        _ => false,
+    }
+}
+
+/// Until Node asked ortresd to serve workflows, a request is Node's.
+fn hosted() -> Result<Hosted, Failure> {
+    WORKFLOWS
+        .get()
+        .ok_or_else(|| hand_back_because(HandBack::Db))
+}
+
+pub fn routes(mut router: Router, scopes: &Arc<Vec<String>>) -> Router {
+    for (tag, scope) in UNARY {
+        let scopes = Arc::clone(scopes);
+        router = router.unary(tag, move |payload, _| {
+            let scopes = Arc::clone(&scopes);
+            async move {
+                require_scope(&scopes, scope)?;
+                let hosted = hosted()?;
+                let answered = hosted.run(async move |gate| match tag {
+                    "workflows.answer" => workflows_answer::answer(&payload, &gate).await,
+                    "workflows.cancel" => workflows_cancel::answer(&payload, &gate).await,
+                    "workflows.deleteDefinition" => {
+                        workflows_delete_definition::answer(&payload, &gate).await
+                    }
+                    "workflows.get" => workflows_get::answer(&payload, &gate).await,
+                    "workflows.getDefinition" => workflows_get_definition::answer(&gate).await,
+                    "workflows.resume" => workflows_resume::answer(&payload, &gate).await,
+                    _ => workflows_save_definition::answer(&payload, &gate).await,
+                });
+                answered.await?
+            }
+            .boxed()
+        });
+    }
+    for tag in [COUNTS, SUBSCRIBE] {
+        let scopes = Arc::clone(scopes);
+        router = router.stream(tag, move |_, _| {
+            let hosted = require_scope(&scopes, READ).and_then(|()| hosted());
+            match hosted {
+                Ok(hosted) if tag == COUNTS => workflows_counts::subscribe(&hosted.gate),
+                Ok(hosted) => workflows_subscribe::subscribe(&hosted.gate),
+                Err(failure) => stream::once(async { Err(failure) }).boxed(),
+            }
+        });
+    }
+    router
+}
 
 /// `toWorkflowRequestError`, encoded.
 pub fn request_error(error: WorkflowError) -> Failure {
-    Failure::Fail(json!({ "_tag": "WorkflowRequestError", "message": error.message() }))
+    match error {
+        WorkflowError::Broke(message) => Failure::Die(json!(message)),
+        error => Failure::Fail(json!({
+            "_tag": "WorkflowRequestError",
+            "message": error.message(),
+        })),
+    }
 }
 
 pub fn string<'a>(payload: &'a Value, key: &str) -> Option<&'a str> {
