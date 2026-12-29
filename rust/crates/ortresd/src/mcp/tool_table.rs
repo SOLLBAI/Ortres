@@ -1,10 +1,11 @@
 //! The tools that run here. Node runs every other one.
 
 use super::tool_handler::ToolHandler;
-use super::toolkits::{tasks, theme, tool_search};
+use super::toolkits::{message, tasks, theme, tool_search};
 
 pub fn handler(tool: &str) -> Option<ToolHandler> {
     [
+        message::handlers::handler,
         tasks::handlers::handler,
         theme::handlers::handler,
         tool_search::handlers::handler,
