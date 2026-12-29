@@ -1,6 +1,10 @@
 // Stands in for the Claude CLI in its stream-json mode. It answers from this file alone, and what a
 // turn does follows from the words of the message, see `turnsByWord`. The frames follow the
 // recordings in apps/server/src/orchestration-v2/testkit/fixtures.
+//
+// The server names messages and items after Claude's ids, across all threads. A flow with one thread
+// that shows such ids puts the file `fixed-ids` beside the log: they then follow from the turn, and
+// are the same on every backend.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -67,6 +71,8 @@ let prompts = [];
 const isPrompt = (entry) => entry.type === "user" && typeof entry.message.content === "string";
 let turns = history.filter(isPrompt).length;
 let last = history.at(-1)?.uuid ?? null;
+const fixedIds = NodeFS.existsSync(NodePath.join(root, "fixed-ids"));
+let parts = 0;
 
 const write = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
 const emit = (frame) => write({ uuid: NodeCrypto.randomUUID(), session_id: sessionId, ...frame });
@@ -98,25 +104,26 @@ const usage = () => ({
 });
 
 /** Sends one block of an answer, of a subagent when `parent` names the tool call that started it. */
-const assistant = (block, parent = null) => {
+const assistant = (block, { parent = null, tokens = usage(), of = model, extra = {} } = {}) => {
   const uuid = NodeCrypto.randomUUID();
   const message = {
-    model,
-    id: newId("msg"),
+    model: of,
+    id: fixedIds ? `msg_scenario_${turns}_${(parts += 1)}` : newId("msg"),
     type: "message",
     role: "assistant",
     content: [block],
     stop_reason: null,
     stop_sequence: null,
-    usage: usage(),
+    usage: tokens,
   };
   const about = {
     parent_tool_use_id: parent,
     ...(parent === null && prompts.length > 0 ? { user_message_uuids: prompts } : {}),
   };
   const stream = (event) => emit({ type: "stream_event", event, ...about });
-  const streams = partial && parent === null;
-  if (streams) {
+  // The CLI streams the parts of the main conversation only.
+  const streamed = partial && parent === null && of === model;
+  if (streamed) {
     const text = block.type === "text";
     stream({ type: "message_start", message: { ...message, content: [] } });
     stream({
@@ -132,8 +139,8 @@ const assistant = (block, parent = null) => {
         : { type: "input_json_delta", partial_json: JSON.stringify(block.input) },
     });
   }
-  emit({ type: "assistant", message, ...about, uuid });
-  if (streams) {
+  emit({ type: "assistant", message, ...about, uuid, ...extra });
+  if (streamed) {
     stream({ type: "content_block_stop", index: 0 });
     stream({
       type: "message_delta",
@@ -168,9 +175,8 @@ const done = (text) => {
   result({ subtype: "success", result: text });
 };
 
-const callTool = (name, input, parent) => {
-  const id = newId("toolu");
-  assistant({ type: "tool_use", id, name, input }, parent);
+const callTool = (name, input, { parent, id = newId("toolu") } = {}) => {
+  assistant({ type: "tool_use", id, name, input }, { parent });
   return id;
 };
 
@@ -192,6 +198,27 @@ const toolResult = (id, content, { details, parent = null, refused = false } = {
 };
 
 const system = (subtype, fields) => emit({ type: "system", subtype, ...fields });
+
+const rateLimit = (info) =>
+  emit({
+    type: "rate_limit_event",
+    rate_limit_info: { rateLimitType: "five_hour", resetsAt: 1_893_456_000, ...info },
+  });
+
+/** A turn that the API refused, as the CLI reports it. */
+const apiFailure = (status, error, text) => {
+  assistant(
+    { type: "text", text },
+    { of: "<synthetic>", tokens: { input_tokens: 0, output_tokens: 0 }, extra: { error } },
+  );
+  result({
+    subtype: "success",
+    is_error: true,
+    api_error_status: status,
+    stop_reason: "stop_sequence",
+    result: text,
+  });
+};
 
 /** What ends a wait of the running turn: by the id of a request, `interrupt` or `steer`. */
 const waiting = new Map();
@@ -373,6 +400,169 @@ const turnsByWord = [
       });
     },
   ],
+  [
+    /\buse the tools\b/i,
+    () => {
+      const found = callTool("Read", { file_path: "src/math.ts" }, { id: `toolu_${turns}_found` });
+      toolResult(found, "1\texport const sum = 1;");
+      const missing = callTool(
+        "Read",
+        { file_path: "src/missing.ts" },
+        { id: `toolu_${turns}_missing` },
+      );
+      toolResult(missing, "File does not exist.", { refused: true });
+      done("One file was read and one was missing.");
+    },
+  ],
+  [
+    /\bdelegate this\b/i,
+    () => {
+      const description = "Read math.ts";
+      const prompt = "Read src/math.ts and say what it exports.";
+      const answer = "It exports sum.";
+      const spent = (total_tokens) => ({ total_tokens, tool_uses: 1, duration_ms: 1 });
+      const input = { description, prompt, subagent_type: "general-purpose" };
+      const id = callTool("Agent", input, { id: `toolu_${turns}_agent` });
+      const about = { task_id: "scenariotask1", tool_use_id: id };
+      system("task_started", { ...about, description, prompt, task_type: "local_agent" });
+      emit({
+        type: "user",
+        message: { role: "user", content: [{ type: "text", text: prompt }] },
+        parent_tool_use_id: id,
+      });
+      const child = callTool(
+        "Read",
+        { file_path: "src/math.ts" },
+        { parent: id, id: `toolu_${turns}_child` },
+      );
+      system("task_progress", {
+        ...about,
+        description: "Reading math.ts",
+        usage: spent(100),
+        last_tool_name: "Read",
+      });
+      toolResult(child, "1\texport const sum = 1;", { parent: id });
+      assistant({ type: "text", text: answer }, { parent: id });
+      system("task_notification", {
+        ...about,
+        status: "completed",
+        output_file: "",
+        summary: description,
+        usage: spent(200),
+      });
+      toolResult(id, [{ type: "text", text: answer }]);
+      done("The subagent finished.");
+    },
+  ],
+  [
+    /\bpropose a plan\b/i,
+    async () => {
+      const input = { plan: "# Plan\n\n1. Add a product function.\n2. Test it." };
+      const id = callTool("ExitPlanMode", input, { id: `toolu_${turns}_plan` });
+      const answer = await ask("ExitPlanMode", id, input);
+      log({ event: "plan", behavior: answer.behavior, message: answer.message ?? null });
+      toolResult(id, answer.message ?? "Approved", { refused: answer.behavior !== "allow" });
+      done("The plan is ready.");
+    },
+  ],
+  [
+    /\bask me about files\b/i,
+    async () => {
+      const input = {
+        questions: [
+          {
+            question: "Which colour?",
+            header: "Colour",
+            options: [{ label: "Red", description: "Warm" }, { label: "Blue" }],
+            multiSelect: false,
+          },
+          {
+            question: "Which files?",
+            options: [
+              { label: "Source", description: "src" },
+              { label: "Tests", description: "tests" },
+            ],
+            multiSelect: true,
+          },
+        ],
+      };
+      const id = callTool("AskUserQuestion", input, { id: `toolu_${turns}_question` });
+      const answer = await ask("AskUserQuestion", id, input);
+      const given = answer.updatedInput?.answers ?? null;
+      const updatedInput = answer.updatedInput ?? null;
+      log({ event: "answer", behavior: answer.behavior, updatedInput });
+      toolResult(id, `User has answered your questions: ${JSON.stringify(given)}`);
+      done(`You chose ${given?.["Which colour?"]} and ${given?.["Which files?"]}.`);
+    },
+  ],
+  [
+    /\breport usage\b/i,
+    () => {
+      const tokens = {
+        input_tokens: 1000,
+        cache_creation_input_tokens: 200,
+        cache_read_input_tokens: 300,
+        output_tokens: 70,
+        service_tier: "standard",
+      };
+      rateLimit({ status: "allowed_warning", utilization: 0.42 });
+      assistant({ type: "text", text: "Usage reported." }, { tokens });
+      result({
+        subtype: "success",
+        result: "Usage reported.",
+        usage: tokens,
+        total_cost_usd: 0.01,
+        modelUsage: {
+          [model]: {
+            inputTokens: 1000,
+            outputTokens: 70,
+            cacheReadInputTokens: 300,
+            cacheCreationInputTokens: 200,
+            webSearchRequests: 0,
+            costUSD: 0.01,
+            contextWindow: 200_000,
+            maxOutputTokens: 32_000,
+          },
+        },
+      });
+    },
+  ],
+  [
+    /\bhit the limit\b/i,
+    () => {
+      rateLimit({ status: "rejected", utilization: 1 });
+      apiFailure(429, "rate_limit", "API Error: 429 The scenario limit is reached.");
+    },
+  ],
+  [
+    /\bexpire\b/i,
+    () =>
+      apiFailure(
+        401,
+        "authentication_failed",
+        "Failed to authenticate. API Error: 401 Invalid authentication credentials",
+      ),
+  ],
+  [
+    /\bfail\b/i,
+    () => {
+      say("Failing.");
+      result({
+        subtype: "error_during_execution",
+        is_error: true,
+        stop_reason: null,
+        errors: ["The scenario turn failed."],
+      });
+    },
+  ],
+  [
+    /\bcrash\b/i,
+    () => {
+      say("Crashing.");
+      process.stderr.write("The scenario Claude crashed.\n", () => process.exit(3));
+      return new Promise(() => {});
+    },
+  ],
   [/\bimplement\b/i, () => done("The plan is carried out.")],
   [
     /\bplan\b/i,
@@ -432,7 +622,7 @@ const turnsByWord = [
         message: { role: "user", content: [{ type: "text", text: input.prompt }] },
         parent_tool_use_id: id,
       });
-      const read = callTool("Read", { file_path: "hello.txt" }, id);
+      const read = callTool("Read", { file_path: "hello.txt" }, { parent: id });
       system("task_progress", {
         task_id: task,
         tool_use_id: id,
@@ -441,7 +631,7 @@ const turnsByWord = [
         last_tool_name: "Read",
       });
       toolResult(read, "1\thello", { parent: id });
-      assistant({ type: "text", text: "The file says hello." }, id);
+      assistant({ type: "text", text: "The file says hello." }, { parent: id });
       tasks.delete(task);
       system("task_notification", {
         task_id: task,
@@ -632,8 +822,9 @@ async function turn(frame) {
   const text = words(frame.message.content);
   const uuid = frame.uuid ?? NodeCrypto.randomUUID();
   turns += 1;
+  parts = 0;
   prompts = [uuid];
-  log({ event: "turn", session: sessionId, turn: turns, mode: permissionMode });
+  log({ event: "turn", session: sessionId, turn: turns, mode: permissionMode, prompt: text });
   save("user", uuid, { message: { role: "user", content: text } });
   lifecycle(uuid, "started");
   init();
@@ -655,6 +846,11 @@ const answers = {
     models: [{ value: model, displayName: "Scenario Claude", description: "Answers from a file" }],
     account: { tokenSource: "scenario", apiProvider: "firstParty" },
     pid: process.pid,
+  }),
+  // An account with limits, so that the limits a turn reports have somewhere to show.
+  get_usage: () => ({
+    rate_limits_available: true,
+    rate_limits: { five_hour: { utilization: 7, resets_at: "2030-01-01T00:00:00Z" } },
   }),
   mcp_set_servers: ({ servers }) => {
     mcpServers = Object.keys(servers ?? {});
@@ -688,8 +884,8 @@ NodeReadline.createInterface({ input: process.stdin })
       waiting.get(id)?.(response);
       waiting.delete(id);
     } else if (frame.type === "control_request") {
-      const { subtype } = frame.request;
-      log({ event: "request", subtype });
+      const { subtype, mode } = frame.request;
+      log({ event: "request", subtype, mode });
       write({
         type: "control_response",
         response: {
