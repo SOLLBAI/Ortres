@@ -40,7 +40,7 @@ fn selector_of(identity: &RepositoryIdentity) -> RepositorySelectorIdentity {
     }
 }
 
-fn host_of(identity: &RepositoryIdentity) -> ChangeRequestHostIdentity {
+pub(crate) fn host_of(identity: &RepositoryIdentity) -> ChangeRequestHostIdentity {
     ChangeRequestHostIdentity {
         canonical_key: Some(identity.canonical_key.clone()),
         locator: Some(ChangeRequestHostLocator {

@@ -83,6 +83,10 @@ mod mcp {
         pub mod orchestrator {
             pub mod handlers;
         }
+        pub mod pull_requests {
+            pub mod handlers;
+            mod read;
+        }
         pub mod project {
             pub mod handlers;
             mod launch;
@@ -499,6 +503,9 @@ mod pull_request {
     #[path = "pull_request_review_position.rs"]
     pub mod pull_request_review_position;
     pub mod pull_request_sync_key;
+    pub mod pull_request_target;
+    pub mod pull_request_tools;
+    pub mod pull_request_watch_service;
     pub mod pull_request_service {
         pub mod caller_context;
         pub mod detail_cache;
@@ -1244,6 +1251,7 @@ async fn serve(
             store: Some(db.clone()),
             source_control: source_control.clone(),
             secrets_dir: Some(listen.secrets_dir.clone().into()),
+            pull_requests: pull_requests.clone(),
         },
     ));
     let state = Arc::new(AppState {

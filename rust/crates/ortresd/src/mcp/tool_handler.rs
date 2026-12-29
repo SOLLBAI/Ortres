@@ -14,6 +14,7 @@ use crate::mcp_tools::{ListedTool, ToolExposure};
 use crate::node_calls::NodeCalls;
 use crate::orchestrator_runtime::run::{self, RunningThreads};
 use crate::owned_tables::OwnedTables;
+use crate::pull_request::pull_request_service::live::PullRequestLive;
 use crate::source_control::source_control_services::SourceControlServices;
 
 /// The services of this process that tools use. A tool without its service is Node's.
@@ -23,6 +24,7 @@ pub struct McpServices {
     pub store: Option<Arc<Store>>,
     pub source_control: Option<Arc<SourceControlServices>>,
     pub secrets_dir: Option<PathBuf>,
+    pub pull_requests: Option<Arc<PullRequestLive>>,
 }
 
 /// How many calls to Node all requests to `/mcp` share. A client decides how many it sends, and

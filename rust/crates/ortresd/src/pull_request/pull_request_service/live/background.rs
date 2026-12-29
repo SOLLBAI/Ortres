@@ -33,7 +33,7 @@ const FORGET: &str = "orchestrationPullRequestForget";
 const READ_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// The `message` getters of the contract's errors.
-fn message_of(error: &Value) -> String {
+pub(crate) fn message_of(error: &Value) -> String {
     let field = |key: &str| optional_text(error, key);
     match (error["_tag"].as_str(), error["reason"].as_str()) {
         (Some("PullRequestOperationError"), _) => format!(

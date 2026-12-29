@@ -364,6 +364,14 @@ impl PullRequestService {
             .map_or(true, |workspace| !workspace.supported.is_empty())
     }
 
+    /// Every project, each with its repository identity, as `ProjectService.listShells`.
+    pub async fn project_shells(&self) -> Read<Vec<Value>> {
+        let workspace = self
+            .list_workspace_projects(ProjectFilter::default())
+            .await?;
+        Ok(workspace.projects.clone())
+    }
+
     /// `addressedProject`.
     pub async fn addressed_project(&self, project_id: &str) -> Read<Option<Value>> {
         let workspace = self

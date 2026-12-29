@@ -2,8 +2,8 @@
 
 use super::tool_handler::ToolHandler;
 use super::toolkits::{
-    attachment, issues, message, orchestrator, project, tasks, team, theme, thread, tool_search,
-    worktree,
+    attachment, issues, message, orchestrator, project, pull_requests, tasks, team, theme, thread,
+    tool_search, worktree,
 };
 
 pub fn handler(tool: &str) -> Option<ToolHandler> {
@@ -13,6 +13,7 @@ pub fn handler(tool: &str) -> Option<ToolHandler> {
         message::handlers::handler,
         orchestrator::handlers::handler,
         project::handlers::handler,
+        pull_requests::handlers::handler,
         tasks::handlers::handler,
         team::handlers::handler,
         theme::handlers::handler,

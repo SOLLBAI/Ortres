@@ -1048,6 +1048,11 @@ pub fn hand_back() -> Failure {
     hand_back_because(HandBack::Other)
 }
 
+/// Whether `failure` is one of [`hand_back_because`].
+pub fn is_hand_back(failure: &Failure) -> bool {
+    matches!(failure, Failure::Die(defect) if defect["_tag"] == DEFER_TAG)
+}
+
 /// A hand-back whose module had no answer like Node's.
 fn unsupported() -> Failure {
     hand_back_because(HandBack::Unsupported)
