@@ -1,6 +1,10 @@
 #![allow(dead_code)]
 
-//! The `pull_requests` methods ortresd answers, over the server's own GitHub clients.
+//! The `pull_requests` methods ortresd answers, over the server's own GitHub clients and, without a
+//! Node, over the other forges of `forge_adapters`.
+//!
+//! What the registry holds is what is read here: a project of another forge is not a supported one,
+//! and goes back to Node. Beside a Node that is GitHub alone.
 //!
 //! Node still runs every other pull request method and keeps their caches, so each request first
 //! asks Node whether a write of its own has made ortresd's held reads old, and a write made here
@@ -22,6 +26,7 @@ use serde_json::{Value, json};
 
 use super::effect_cache::lock;
 use super::filter_options_limit::{ResolveContext, SourceControlProviders};
+use super::forge_adapters;
 use super::github_api::GitHubApi;
 use super::live_listings::{self, Listed};
 use super::live_writes;
@@ -59,7 +64,7 @@ pub mod tools;
 use refreshes::{REFRESHES, Refreshes};
 
 /// The mounted methods, each with its scope. A method joins them with a line here and, where it
-/// asks GitHub something new, an arm in `github_api`.
+/// asks a host something new, an arm in the host's adapter.
 pub const METHODS: [(&str, &str); 30] = [
     ("pullRequests.activity", "orchestration:read"),
     ("pullRequests.changeBreakdown", "orchestration:read"),
@@ -158,6 +163,8 @@ fn read_only(path: &str) -> rusqlite::Result<rusqlite::Connection> {
     )
 }
 
+type StoreAnswer<T> = Result<T, PullRequestFilesViewedRepositoryError>;
+
 fn store_error(operation: &str, detail: &str) -> PullRequestFilesViewedRepositoryError {
     Box::new(PersistenceSqlError {
         operation: operation.to_owned(),
@@ -167,10 +174,25 @@ fn store_error(operation: &str, detail: &str) -> PullRequestFilesViewedRepositor
     })
 }
 
-/// Marks for hosts that keep none themselves. GitHub keeps its own, and the other hosts' pull
-/// requests are Node's, so Node is the only writer.
+/// Marks for hosts that keep none themselves, which GitHub does. Beside a Node the other hosts'
+/// pull requests are Node's, so there Node is the only writer.
 struct ViewedMarks {
     database_path: String,
+    node: Arc<NodeCalls>,
+}
+
+impl ViewedMarks {
+    fn write(path: &str, input: &SetPullRequestFilesViewedInput) -> StoreAnswer<()> {
+        let write =
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let connection = rusqlite::Connection::open_with_flags(path, write)
+            .and_then(|connection| {
+                ortres_db::prepare_writer(&connection)?;
+                Ok(connection)
+            })
+            .map_err(|error| store_error("setPullRequestFilesViewed", &error.to_string()))?;
+        PullRequestFilesViewedRepository::new(&connection).set(input)
+    }
 }
 
 impl FilesViewedStore for ViewedMarks {
@@ -193,15 +215,19 @@ impl FilesViewedStore for ViewedMarks {
         .boxed()
     }
 
-    fn set(
-        &self,
-        _input: SetPullRequestFilesViewedInput,
-    ) -> BoxFuture<'static, Result<(), PullRequestFilesViewedRepositoryError>> {
-        let error = store_error(
-            "PullRequestFilesViewedRepository.set",
-            "Only the Node server writes this table.",
-        );
-        std::future::ready(Err(error)).boxed()
+    fn set(&self, input: SetPullRequestFilesViewedInput) -> BoxFuture<'static, StoreAnswer<()>> {
+        const OPERATION: &str = "PullRequestFilesViewedRepository.set";
+        if !self.node.answers_here() {
+            let error = store_error(OPERATION, "Only the Node server writes this table.");
+            return std::future::ready(Err(error)).boxed();
+        }
+        let path = self.database_path.clone();
+        async move {
+            tokio::task::spawn_blocking(move || Self::write(&path, &input))
+                .await
+                .unwrap_or_else(|_| Err(store_error(OPERATION, "The write did not finish.")))
+        }
+        .boxed()
     }
 }
 
@@ -257,6 +283,7 @@ pub struct PullRequestLive {
 
 fn pull_requests(
     services: &Arc<SourceControlServices>,
+    node: &Arc<NodeCalls>,
     database_path: &str,
 ) -> Result<PullRequestService, String> {
     let github = &services.github;
@@ -288,10 +315,18 @@ fn pull_requests(
     }));
     let github: Arc<dyn PullRequestProviderApi> =
         Arc::new(GitHubApi::new(GitHubPullRequestProvider::make(api))?);
+    let mut providers = vec![("github".to_owned(), github)];
+    if node.answers_here() {
+        providers.extend(forge_adapters::adapters(
+            &services.drivers,
+            &services.gitcafe_pull_requests,
+            &services.host,
+        )?);
+    }
     let settings = Arc::clone(services);
     let identities: Arc<RepositoryIdentityResolver> = Arc::clone(&services.repository_identities);
     Ok(make(PullRequestServiceDependencies {
-        registry: PullRequestProviderRegistry::from_providers(vec![("github".to_owned(), github)]),
+        registry: PullRequestProviderRegistry::from_providers(providers),
         definitions: Arc::clone(&services.definitions),
         get_settings: Arc::new(move || {
             let answer = settings
@@ -315,6 +350,7 @@ fn pull_requests(
         rate_limits: Arc::clone(&services.limits),
         files_viewed_store: Arc::new(ViewedMarks {
             database_path: database_path.to_owned(),
+            node: Arc::clone(node),
         }),
         // Not Node's folder: each server holds its revisions in memory and would undo the other's.
         read_cache: Arc::new(PullRequestReadCache::new(Arc::new(
@@ -339,7 +375,7 @@ impl PullRequestLive {
         database_path: &str,
     ) -> Result<Self, String> {
         let rpc = PullRequestRpc {
-            pull_requests: pull_requests(&services, database_path)?,
+            pull_requests: pull_requests(&services, &node, database_path)?,
             review_guides: None,
             // Node asks for it on the report of an action, once its own reads are gone.
             sync: None,
@@ -426,17 +462,13 @@ impl PullRequestLive {
         reference: &Value,
     ) -> Result<SupportedProject, Failure> {
         let project = self.rpc.pull_requests.require_project(reference).await;
-        let project = project.map_err(|error| {
+        project.map_err(|error| {
             if self.node.answers_here() {
                 Failure::Fail(wire_error(error))
             } else {
                 hand_back()
             }
-        })?;
-        if project.kind != "github" {
-            return Err(hand_back());
-        }
-        Ok(project)
+        })
     }
 
     /// Whether the schema of the diff takes `payload`.

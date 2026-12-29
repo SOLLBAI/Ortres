@@ -20,6 +20,9 @@ pub static EXTENSIONS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     ])
 });
 
+#[path = "document_text_notebook.rs"]
+mod notebook;
+
 const MAX_INPUT_BYTES: u64 = 16 * 1024 * 1024;
 const EXTRACT_TIMEOUT_MS: u64 = 15_000;
 const MAX_OUTPUT_BUFFER: usize = 4 * 1024 * 1024 + 1024;
@@ -382,6 +385,47 @@ pub fn stored_only() -> DocumentText {
     )
 }
 
+/// What a rejected document ends the worker with: trying it again would give nothing else.
+const REJECTED: i32 = 2;
+
+/// For a server without Node. Only notebooks have an extractor in Rust; any other document counts
+/// as one that the worker rejects, so that its message goes out and names only the file.
+pub fn without_node() -> DocumentText {
+    make_with(
+        String::new(),
+        true,
+        String::new(),
+        BTreeMap::new(),
+        Box::new(|input| {
+            Box::pin(async move {
+                let read = tokio::task::spawn_blocking(move || match &input.args[..] {
+                    [_, path, extension] if extension == ".ipynb" => extract_notebook(path),
+                    _ => Err(RunError {
+                        code: Some(REJECTED),
+                        message: "Unsupported document".to_owned(),
+                    }),
+                });
+                read.await.map_err(|error| RunError {
+                    code: None,
+                    message: error.to_string(),
+                })?
+            })
+        }),
+        Box::new(system_now_ms),
+    )
+}
+
+fn extract_notebook(path: &str) -> Result<String, RunError> {
+    let bytes = std::fs::read(path).map_err(|error| RunError {
+        code: None,
+        message: error.to_string(),
+    })?;
+    notebook::extract(&String::from_utf8_lossy(&bytes)).map_err(|reason| RunError {
+        code: Some(REJECTED),
+        message: reason.to_owned(),
+    })
+}
+
 /// A `DocumentText` whose worker returns the file as it is: under `cargo test` the real one would
 /// run the test binary.
 #[cfg(test)]
@@ -702,5 +746,24 @@ mod tests {
         *clock.lock().expect("clock") = u64::MAX / 2;
         assert_eq!(document.ensure(&path_text).await, None);
         assert_eq!(calls.lock().expect("calls").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn without_node_only_a_notebook_has_a_text() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let documents = without_node();
+        let ensure = async |name: &str, content: &str| {
+            let path = directory.path().join(name);
+            std::fs::write(&path, content).expect("document");
+            let sidecar = documents.ensure(&path.to_string_lossy()).await?;
+            Some(std::fs::read_to_string(sidecar).expect("sidecar"))
+        };
+        let notebook = r#"{ "cells": [{ "source": "Vessel: Larkspur" }] }"#;
+        assert_eq!(
+            ensure("survey.IPYNB", notebook).await.as_deref(),
+            Some("## Cell 1 (markdown)\nVessel: Larkspur")
+        );
+        assert_eq!(ensure("broken.ipynb", "{").await, None);
+        assert_eq!(ensure("report.docx", notebook).await, None);
     }
 }

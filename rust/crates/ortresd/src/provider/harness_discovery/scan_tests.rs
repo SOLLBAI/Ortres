@@ -258,6 +258,7 @@ async fn rate_limits_fresh_scans_while_keeping_the_ordinary_cache() {
     assert_eq!(scans.load(Counted::SeqCst), 3);
 }
 
+#[cfg(unix)]
 const TREE: &str =
     include_str!("../../../../../fixtures/golden/server.discoverHarnesses/tree.json");
 const NODE_ANSWERS: &str =

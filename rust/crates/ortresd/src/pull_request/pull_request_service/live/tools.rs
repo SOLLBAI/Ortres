@@ -23,9 +23,6 @@ impl PullRequestLive {
         let service = &self.rpc.pull_requests;
         let project = service.require_project(input).await;
         let project = project.map_err(|_| Refusal::Node)?;
-        if project.kind != "github" {
-            return Err(Refusal::Node);
-        }
         let reference = live_listings::reference_in(&project, &input["number"]);
         let caught_up = self.catch_up(&reference).await;
         caught_up.map_err(|_| Refusal::Node)?;

@@ -103,6 +103,7 @@ impl Host {
                 max_idle_pin_ms: None,
                 max_live_sessions: None,
                 configure_mcp: Some(false),
+                without_browser: false,
             },
             continuation_requests,
             baseline_checkpoints: self.clone(),

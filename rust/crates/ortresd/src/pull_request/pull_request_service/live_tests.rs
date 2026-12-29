@@ -13,11 +13,15 @@ use super::*;
 use crate::forge::source_control_github::server_git_hub_rest::{
     HttpClient, HttpRequest, HttpResponse, layer_over,
 };
+use crate::server_source_control_host::SourceControlHost;
+use crate::source_control::source_control_services::built_in_drivers_for;
 use crate::source_control::source_control_services::tests::services;
 use crate::source_control::test_host::{ProbeHost, output};
 
 #[path = "live_background_tests.rs"]
 mod background_reads;
+#[path = "live_forges_tests.rs"]
+mod forges;
 #[path = "live_golden_tests.rs"]
 mod golden;
 #[path = "live_guides_tests.rs"]
@@ -236,7 +240,12 @@ async fn server_with_settings(
                deleted_at TEXT, default_model_selection_json TEXT, default_thread_env_mode TEXT,
                favicon_path TEXT, auto_pull INTEGER NOT NULL DEFAULT 0, project_icon_json TEXT,
                pinned_at TEXT, archived_at TEXT, has_custom_title INTEGER NOT NULL DEFAULT 0,
-               tracked_folders_json TEXT NOT NULL DEFAULT '[]')",
+               tracked_folders_json TEXT NOT NULL DEFAULT '[]');
+             CREATE TABLE pull_request_files_viewed (
+               provider TEXT NOT NULL, host TEXT NOT NULL, repository TEXT NOT NULL,
+               number INTEGER NOT NULL, viewer TEXT NOT NULL, path TEXT NOT NULL, revision TEXT,
+               viewed_at TEXT NOT NULL,
+               PRIMARY KEY (provider, host, repository, number, viewer, path))",
         )
         .unwrap();
     connection
@@ -254,10 +263,18 @@ async fn server_with_settings(
     })));
     let node = node.unwrap_or_else(|| fake_node(Arc::clone(&epochs), Arc::clone(&told)));
 
+    let sign_ins = settings.get("sourceControlHosts").cloned();
+    let app_client_id = sign_ins.is_some().then(|| "Iv-made-up".to_owned());
     let mut services = Arc::into_inner(services(folder.path()).await).unwrap();
     services.read_settings = Arc::new(move || Some(settings.clone()));
     let mut host = ProbeHost::versions(|_| None);
+    if let Some(sign_ins) = sign_ins {
+        host.settings = Arc::new(Mutex::new(json!({ "sourceControlHosts": sign_ins })));
+    }
     host.run = Arc::new(|input| {
+        if input.command == "glab" {
+            return std::future::ready(forges::glab(&input)).boxed();
+        }
         let token = if input.args.first().is_some_and(|arg| arg == "auth") {
             "gho_test\n"
         } else {
@@ -275,13 +292,17 @@ async fn server_with_settings(
             ortres_shared::feature_flags::FeatureFlagValues {
                 secret_providers: false,
                 tanstack_source: false,
-                github_app_client_id: None,
+                github_app_client_id: app_client_id,
             },
         ),
         HashMap::new(),
         folder.path().to_string_lossy().into_owned(),
     )
     .await;
+    let forges: Arc<dyn SourceControlHost> = host.clone();
+    services.drivers = built_in_drivers_for(&services.definitions, false, &forges)
+        .await
+        .unwrap();
     services.host = host;
     let live = PullRequestLive::new(Arc::new(services), node, database.to_str().unwrap()).unwrap();
     Server {

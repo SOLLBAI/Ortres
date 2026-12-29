@@ -268,7 +268,11 @@ pub(super) fn message(mut entry: Value, call: Option<&str>, parent: Option<&str>
     }
     message.insert("parent_tool_use_id".to_owned(), json!(call));
     message.insert("parent_agent_id".to_owned(), json!(parent));
-    if entry["isMeta"] == true {
+    let is_summary = entry["isCompactSummary"] == true;
+    if is_summary {
+        message.insert("isCompactSummary".to_owned(), json!(true));
+    }
+    if is_summary || entry["isMeta"] == true {
         message.insert("is_meta".to_owned(), json!(true));
     }
     if let Some(timestamp) = entry.get_mut("timestamp") {

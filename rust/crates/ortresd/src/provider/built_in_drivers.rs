@@ -524,6 +524,26 @@ where
     }
 }
 
+/// [`driver`] for an instance that `create` makes, of a module with drivers of its own.
+pub fn driver_with<Config, Env, Creating>(
+    driver_kind: &'static str,
+    env: &Env,
+    create: impl Fn(core::ProviderDriverCreateInput<Config>, Env) -> Creating + Send + Sync + 'static,
+) -> Arc<dyn AnyProviderDriver>
+where
+    Config: Clone + Default + Serialize + DeserializeOwned + Send + Sync + 'static,
+    Env: Clone + Send + Sync + 'static,
+    Creating: Future<
+            Output = Result<
+                (core::ProviderInstance, DriverSnapshot<Config>),
+                core_errors::ProviderDriverError,
+            >,
+        > + Send
+        + 'static,
+{
+    Arc::new(driver(driver_kind, env, create))
+}
+
 fn secret_field(field: &str) -> SecretReferenceField {
     SecretReferenceField {
         field: field.to_owned(),

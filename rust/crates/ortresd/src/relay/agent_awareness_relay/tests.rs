@@ -23,6 +23,7 @@ use crate::cloud::config::{
     RELAY_URL_SECRET,
 };
 use crate::cloud::environment_keys;
+use crate::forge::source_control_github::server_git_hub_rest::reqwest_http;
 use crate::project::project_service::test_fixture::{NoHosts, database};
 
 use super::*;
@@ -360,7 +361,7 @@ struct Options {
     catch_up_threads: Vec<Value>,
     gate: Option<Arc<Semaphore>>,
     jtis: Vec<String>,
-    /// The time the relay is made at, which it takes as its start.
+    /// The time the relay is made at, and its start.
     now: i64,
 }
 
@@ -437,6 +438,7 @@ fn world(options: Options) -> World {
         signing_key,
         fetch: fetch.clone(),
         clock: clock.clone(),
+        started_at: options.now,
     });
     World {
         relay,
@@ -1547,7 +1549,7 @@ async fn posts_the_request_over_http() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, relay).await });
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = reqwest_http(reqwest::Client::builder().no_proxy().build().unwrap());
     let response = RelayFetch::post(
         &client,
         RelayRequest {

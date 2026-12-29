@@ -3,7 +3,7 @@
 //! Node answers when an administrator's policy applies, when the key is a secret reference (only
 //! Node's resolver hears of a reload) or not plain ASCII, when Node was told to trust the system's
 //! certificates or every one, and for settings or orderings ortresd cannot follow. Without a Node
-//! server the certificates are checked here in every case.
+//! server the certificates are checked here in every case, and every key is read here.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -15,7 +15,10 @@ use serde_json::{Map, Value, json};
 
 use crate::auth_utils::base64_url_encode;
 use crate::methods::{HandBack, hand_back_because};
+use crate::secrets::secret_host::SECRETS;
+use crate::server_secret_resolver::SecretResolver;
 use crate::server_settings::{SECRET_REDACTED, SettingsClient, answer_from_file, get_settings};
+use crate::settings_secret_value::{SecretReference, is_secret_reference};
 use crate::text_generation::text_generators::{
     GetSettings, ListTextGeneratorModelsInput, TextGenerators, make, sorts_like_node,
 };
@@ -26,7 +29,12 @@ pub const LIST_TEXT_GENERATOR_MODELS: &str = "server.listTextGeneratorModels";
 const CERTIFICATE_VARIABLES: [&str; 2] = ["NODE_TLS_REJECT_UNAUTHORIZED", "NODE_USE_SYSTEM_CA"];
 
 pub fn is_valid_input(payload: &Value) -> bool {
-    parse_input(payload).is_some()
+    let has_text = |input: ListTextGeneratorModelsInput| {
+        input
+            .config
+            .is_none_or(|config| config["apiKey"].is_string())
+    };
+    parse_input(payload).is_some_and(has_text)
 }
 
 fn is_instance_id(id: &str) -> bool {
@@ -37,13 +45,19 @@ fn is_instance_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
-/// `TextGeneratorConfig` as its schema decodes it, when the key is a text.
+/// `TextGeneratorConfig` as its schema decodes it.
 fn decode_config(id: &str, config: &Value) -> Option<Value> {
     let mut fields = config.as_object()?.clone();
     let api_key = match fields.remove("apiKey") {
-        None => String::new(),
-        Some(Value::String(key)) => js_trim(&key).to_owned(),
-        Some(_) => return None,
+        None => json!(""),
+        Some(Value::String(key)) => json!(js_trim(&key)),
+        Some(key) => {
+            let SecretReference {
+                provider,
+                reference,
+            } = is_secret_reference(&key)?;
+            json!({ "provider": provider, "reference": reference })
+        }
     };
     // The settings decoder trims, fills defaults and checks the rest as the schema does.
     let mut generators = Map::new();
@@ -51,7 +65,7 @@ fn decode_config(id: &str, config: &Value) -> Option<Value> {
     let file = json!({ "projectSettingsFolded": true, "textGenerators": generators });
     let decoded = answer_from_file(&file.to_string(), Path::new(""), SettingsClient::default())?;
     let mut config = decoded.get("textGenerators")?.get(id)?.clone();
-    config["apiKey"] = Value::String(api_key);
+    config["apiKey"] = api_key;
     Some(config)
 }
 
@@ -136,6 +150,7 @@ pub struct ServerListTextGeneratorModels {
     get_settings: GetSettings,
     /// Whether no administrator's policy applies and Node would trust the same certificates.
     answers: bool,
+    is_alone: bool,
 }
 
 impl ServerListTextGeneratorModels {
@@ -144,6 +159,7 @@ impl ServerListTextGeneratorModels {
         secrets_dir: PathBuf,
         managed_policy: bool,
         is_alone: bool,
+        secrets: SecretResolver,
         variable: impl Fn(&str) -> Option<String>,
     ) -> Self {
         let get_settings: GetSettings = Arc::new(move || {
@@ -152,12 +168,11 @@ impl ServerListTextGeneratorModels {
                 .map(|read| read.ok().flatten())
                 .boxed()
         });
-        // Secret references never get this far, so the resolver is never asked.
-        let secrets = crate::server_secret_resolver::make(Vec::new(), Default::default);
         Self {
             text_generators: make(Arc::clone(&get_settings), None, secrets),
             get_settings,
             answers: !managed_policy && (is_alone || trusts_like_node(variable)),
+            is_alone,
         }
     }
 
@@ -176,7 +191,7 @@ impl ServerListTextGeneratorModels {
             .get("textGenerators")
             .and_then(|all| all.get(&input.id));
         let mut configs = input.config.iter().chain(saved);
-        if !configs.all(is_plain_key) {
+        if !self.is_alone && !configs.all(is_plain_key) {
             return Err(unsupported());
         }
         match self.text_generators.list_models(input).await {
@@ -204,11 +219,17 @@ pub fn service(
 ) -> &'static ServerListTextGeneratorModels {
     static SERVICE: OnceLock<ServerListTextGeneratorModels> = OnceLock::new();
     SERVICE.get_or_init(|| {
+        let secrets = SECRETS.get().filter(|_| is_alone);
+        let secrets = secrets.map(|secrets| (*secrets.resolver()).clone());
+        // With Node no reference gets this far.
+        let secrets = secrets
+            .unwrap_or_else(|| crate::server_secret_resolver::make(Vec::new(), Default::default));
         ServerListTextGeneratorModels::new(
             settings_path.to_path_buf(),
             secrets_dir.to_path_buf(),
             managed_policy,
             is_alone,
+            secrets,
             |name| std::env::var(name).ok(),
         )
     })

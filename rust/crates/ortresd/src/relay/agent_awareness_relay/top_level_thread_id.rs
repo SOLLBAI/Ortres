@@ -387,6 +387,8 @@ pub struct AgentAwarenessRelayOptions {
     pub signing_key: Arc<EnvironmentSigningKey>,
     pub fetch: Arc<dyn RelayFetch>,
     pub clock: Arc<dyn RelayClock>,
+    /// Work that ended before it is not published. Take it before the threads recover.
+    pub started_at: i64,
 }
 
 /// `AgentAwarenessRelay`. Dropping it closes its scope: the loops, the timers and a publish in
@@ -404,7 +406,6 @@ pub struct AgentAwarenessRelay {
 impl AgentAwarenessRelay {
     /// `make`.
     pub fn new(options: AgentAwarenessRelayOptions) -> Self {
-        let started_at = options.clock.now_ms();
         let relay = Arc::new(Relay {
             secrets: options.secrets,
             environment_id: options.environment_id,
@@ -414,7 +415,7 @@ impl AgentAwarenessRelay {
             signing_key: options.signing_key,
             fetch: options.fetch,
             clock: options.clock,
-            started_at,
+            started_at: options.started_at,
             state: Mutex::default(),
             worker: OnceLock::new(),
         });

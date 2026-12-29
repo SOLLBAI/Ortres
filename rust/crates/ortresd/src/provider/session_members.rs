@@ -25,8 +25,13 @@ pub struct SessionMembers {
     pub claude: Option<ClaudeSessions>,
     /// Of a Codex whose sign-in Ortres manages.
     pub managed_runtime: Option<ResolveManagedRuntime>,
+    /// Only in a server without Node, for an instance that starts a program of the user's.
+    pub missing_node: Option<MissingNode>,
     pub reset_credit: Option<ResetCredit>,
 }
+
+/// Says that the program is a script whose Node is not there, if that is so now.
+pub type MissingNode = Arc<dyn Fn() -> BoxFuture<'static, Option<String>> + Send + Sync>;
 
 /// `antigravitySessions`, as `orchestrationAntigravity` asks for it. Can answer with the key and the
 /// environment of the instance: never logged.

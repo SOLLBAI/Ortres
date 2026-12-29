@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use axum::body::{Body, to_bytes};
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::http::{HeaderName, HeaderValue, Method, Response};
 use pretty_assertions::assert_eq;
 use regex::Regex;
@@ -16,6 +16,7 @@ use super::*;
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::net::{SIDECAR_E2EE_HEADER, SIDECAR_HEADER};
 use crate::scheduled_tasks::webhook_route::{Found, WebhookRoute, find};
+use crate::without_node::web_app::{self, WebApp};
 
 const NODE: &str = include_str!("../../../../../../fixtures/golden/webhook_route/node.json");
 const NO_ENGINE: &str = "Workflows need Node to run, and this server runs without it.";
@@ -55,12 +56,14 @@ impl Server {
         }
     }
 
-    /// `None` where another layer answers.
-    async fn send(&self, request: Request) -> Option<Response<Body>> {
-        let found = find(request.method(), request.uri().path())?;
-        let answer = self.route.answer(found, request).await;
+    /// With what stands behind the route (`stand_in_nodes_place`).
+    async fn send(&self, request: Request) -> Response<Body> {
+        let answer = match find(request.method(), request.uri().path()) {
+            Some(found) => self.route.answer(found, request).await,
+            None => web_app::answer(State(Arc::new(WebApp::open(None))), request).await,
+        };
         self.service.settle().await;
-        Some(answer)
+        answer
     }
 
     /// The prompts of the runs since the last call.
@@ -258,12 +261,9 @@ async fn answers_and_stores_as_nodes_route_does() {
         }
         let mut answer = None;
         for _ in 0..step["times"].as_u64().unwrap_or(1) {
-            answer = server.send(request_of(step)).await;
+            answer = Some(server.send(request_of(step)).await);
         }
-        match answer {
-            Some(answer) => assert_eq!(read(answer).await, step["answer"], "{name}"),
-            None => assert_eq!(step["method"], "OPTIONS", "{name}"),
-        }
+        assert_eq!(read(answer.unwrap()).await, step["answer"], "{name}");
         assert_eq!(server.new_launches(), step["launches"], "{name}");
         assert_eq!(server.new_deliveries().await, step["deliveries"], "{name}");
         assert_eq!(server.claims().await, step["claims"], "{name}");
@@ -290,7 +290,7 @@ async fn a_delivery_before_the_threads_run_is_held_and_not_lost() {
         .threads
         .are_missing
         .store(true, Ordering::SeqCst);
-    let refused = server.send(request_of(step)).await.unwrap();
+    let refused = server.send(request_of(step)).await;
     // One of the answers after which the relay sends the delivery again.
     assert_eq!(refused.status(), 503);
     assert_eq!(refused.headers()["retry-after"], "5");
@@ -303,7 +303,7 @@ async fn a_delivery_before_the_threads_run_is_held_and_not_lost() {
         .threads
         .are_missing
         .store(false, Ordering::SeqCst);
-    let accepted = server.send(request_of(step)).await.unwrap();
+    let accepted = server.send(request_of(step)).await;
     assert_eq!(read(accepted).await, step["answer"]);
     assert_eq!(server.new_launches(), step["launches"]);
 }
@@ -313,7 +313,7 @@ async fn a_delivery_before_the_tasks_are_here_is_held() {
     let recorded: Value = serde_json::from_str(NODE).unwrap();
     let mut server = Server::new(&recorded["tasks"]).await;
     server.route.trigger = Arc::new(|_| async { None }.boxed());
-    let refused = server.send(request_of(relayed(&recorded))).await.unwrap();
+    let refused = server.send(request_of(relayed(&recorded))).await;
     assert_eq!(refused.status(), 503);
 }
 
@@ -328,14 +328,21 @@ async fn the_secret_of_this_process_reaches_no_task() {
         let value = HeaderValue::from_static("made-up");
         request.headers_mut().insert(name, value);
     }
-    server.send(request).await.unwrap();
+    server.send(request).await;
     assert_eq!(server.new_launches(), step["launches"]);
     assert_eq!(server.new_deliveries().await, step["deliveries"]);
 }
 
 #[test]
 fn leaves_other_paths_alone() {
-    for path in ["/", "/api", "/api/hook/a/b", "/hooks/a/b", "/api/%E0/a/b"] {
+    for path in [
+        "/",
+        "/api",
+        "/api/hook/a/b",
+        "/hooks/a/b",
+        "/api/%E0/a/b",
+        "/api%2Fhooks/a/b",
+    ] {
         assert_eq!(find(&Method::POST, path), None, "{path}");
     }
     assert_eq!(find(&Method::GET, "/api/hooks"), Some(Found::Nothing));

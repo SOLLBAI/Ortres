@@ -25,6 +25,9 @@ macro_rules! provider_methods {
         pub enum ProviderMethod { $($variant,)* }
 
         impl ProviderMethod {
+            #[cfg(test)]
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)*];
+
             /// The TypeScript name, which errors carry as their operation.
             pub fn name(self) -> &'static str {
                 match self { $(Self::$variant => $name,)* }
