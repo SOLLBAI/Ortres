@@ -558,12 +558,19 @@ export const threadFlows = [
       );
     }
   }),
-  threadFlow("thread-rollback", async (flow) => {
+  threadFlow("thread-rollback", async (flow, record) => {
     // Files are only put back in a folder that the thread has for itself.
     const worktreePath = `${flow.workspace}-worktree`;
     const add = ["worktree", "add", "--quiet", "-b", "rollback", worktreePath];
     NodeChildProcess.execFileSync("git", add, { cwd: flow.workspace });
     const thread = await flow.thread("a", QUESTION, { branch: "rollback", worktreePath });
+    const found = await flow.client.request("orchestration.getWorktreeThreadIds", { worktreePath });
+    expectEqual(
+      unwrapExit(found, "orchestration.getWorktreeThreadIds"),
+      { threadIds: [thread.id] },
+      "The threads of the worktree",
+    );
+    record("the threads of the worktree", found);
     const file = NodePath.join(worktreePath, "notes.txt");
     for (const message of ["first", "second"]) {
       await thread.send(message);
