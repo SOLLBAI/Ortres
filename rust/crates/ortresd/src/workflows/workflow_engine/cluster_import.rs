@@ -304,14 +304,18 @@ fn export_run(
                     "input": value.get("input").cloned().unwrap_or(Value::Null),
                 });
                 let message_id = format!("{entity_type}/{run_id}/run/");
+                let reply = json!({
+                    "_tag": "Success",
+                    "value": { "_tag": "Suspended", "cause": null },
+                });
                 insert_message(
                     &entity_type,
                     "run",
                     &message_id,
                     &payload,
-                    false,
+                    true,
                     None,
-                    None,
+                    Some(&reply),
                     next_id,
                 )?;
             }
@@ -642,7 +646,7 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM cluster_replies", [], |row| row.get(0))
             .unwrap();
         assert_eq!(messages, 4);
-        assert_eq!(replies, 2);
+        assert_eq!(replies, 3);
 
         let rows = rows_for(
             &connection,
