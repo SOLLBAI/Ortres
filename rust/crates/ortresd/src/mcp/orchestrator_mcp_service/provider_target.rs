@@ -606,7 +606,7 @@ impl OrchestratorMcpService {
         let supported_runtime_modes = provider["supportedRuntimeModes"].as_array().map(|modes| {
             modes
                 .iter()
-                .filter_map(|mode| super::access::runtime_mode_of(&json!({ "runtimeMode": mode })))
+                .filter_map(|mode| super::runtime_mode_of(mode.as_str()?))
                 .collect()
         });
         Ok(ResolvedTarget {

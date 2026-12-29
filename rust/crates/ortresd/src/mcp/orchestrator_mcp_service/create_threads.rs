@@ -13,7 +13,6 @@ use ortres_store::thread_records::records::ThreadRecords;
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::{Value, json};
 
-use super::access::{TargetModes, resolve_interaction_mode, resolve_runtime_mode};
 use super::inputs::{Arguments, client_request_id, optional, target, trimmed_within};
 use super::task_state::{stable_message_id, stable_thread_id, thread_title};
 use super::thread_control::{dispatch_error_message, finish};
@@ -24,6 +23,9 @@ use super::{
     unset,
 };
 use crate::managed_settings::RuntimeMode;
+use crate::mcp::delegated_task_modes::{
+    TargetModes, resolve_interaction_mode, resolve_runtime_mode,
+};
 use crate::mcp::mcp_invocation_context::{McpInvocationScope, ProviderInteractionMode};
 
 /// One entry of `threads`. A mode of `None` is `inherit`.
@@ -208,7 +210,7 @@ impl OrchestratorMcpService {
                 index == 0,
             )
             .await?;
-        let modes = super::access::modes_of(&parent.thread).ok_or_else(|| {
+        let modes = super::modes_of(&parent.thread).ok_or_else(|| {
             OrchestratorMcpError::Defect("A thread has modes this server cannot read.".into())
         })?;
         let instance = text_of(&resolved.model_selection, "instanceId");

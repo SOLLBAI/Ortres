@@ -4,7 +4,6 @@
 //! threads that run in this process. Thread records are in their encoded form, and results are the
 //! encoded success of the tool.
 
-mod access;
 mod capabilities;
 mod create_threads;
 mod inputs;
@@ -36,27 +35,26 @@ use ortres_store::thread_records::records::ThreadRecords;
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::Value;
 
-use self::access::is_live_caller_shell;
+use crate::managed_settings::RuntimeMode;
 use crate::mcp::mcp_invocation_context::{
     ClientModes, McpCapability, McpInvocationScope, McpThreadInvocationScope,
-    OrchestratorMcpFailure, client_mode_ceiling, require_thread_scope, thread_link_for,
+    OrchestratorMcpFailure, ProviderInteractionMode, client_mode_ceiling, require_thread_scope,
+    thread_link_for,
 };
+use crate::mcp::thread_access::{is_live_caller_shell, thread_not_found};
 use crate::orchestrator_runtime::node_settings::NodeServerSettings;
 use crate::orchestrator_runtime::run::{self, RunningThreads};
 use crate::project::project_service::{Project, ProjectService};
 
-#[allow(unused_imports)]
 pub use capabilities::CapabilitiesInput;
 #[allow(unused_imports)]
-pub use create_threads::{CreateThreadRequest, CreateThreadsInput};
-#[allow(unused_imports)]
+pub use create_threads::CreateThreadRequest;
+pub use create_threads::CreateThreadsInput;
 pub use list_threads::ThreadListInput;
 pub use node_providers::NodeProviders;
 #[allow(unused_imports)]
 pub use provider_target::{McpTarget, ResolveTarget, ResolvedTarget};
-#[allow(unused_imports)]
 pub use read_thread::{AcknowledgeTaskRead, ThreadReadInput};
-#[allow(unused_imports)]
 pub use thread_control::{ThreadInterruptInput, ThreadSendInput, ThreadWaitInput};
 
 /// Why a call has no result.
@@ -228,6 +226,30 @@ pub(super) fn owned(values: &[&str]) -> Option<Vec<String>> {
     Some(values.iter().map(|&value| value.to_owned()).collect())
 }
 
+pub(super) fn runtime_mode_of(literal: &str) -> Option<RuntimeMode> {
+    [
+        RuntimeMode::ApprovalRequired,
+        RuntimeMode::AutoAcceptEdits,
+        RuntimeMode::Auto,
+        RuntimeMode::FullAccess,
+    ]
+    .into_iter()
+    .find(|mode| mode.as_str() == literal)
+}
+
+/// The modes of an encoded thread.
+pub(super) fn modes_of(thread: &Value) -> Option<ClientModes> {
+    let interaction_mode = match field(thread, "interactionMode")? {
+        "default" => ProviderInteractionMode::Default,
+        "plan" => ProviderInteractionMode::Plan,
+        _ => return None,
+    };
+    Some(ClientModes {
+        runtime_mode: runtime_mode_of(field(thread, "runtimeMode")?)?,
+        interaction_mode,
+    })
+}
+
 /// `stableCommandId`.
 pub fn stable_command_id(
     scope: &McpInvocationScope,
@@ -388,7 +410,7 @@ impl OrchestratorMcpService {
             });
         };
         let parent = self.load_caller_records(&thread.thread_id, fields).await?;
-        let limits = access::modes_of(&parent.thread).ok_or_else(|| {
+        let limits = modes_of(&parent.thread).ok_or_else(|| {
             let id = &thread.thread_id;
             OrchestratorMcpError::Defect(format!("Thread {id} has modes this server cannot read."))
         })?;
@@ -440,10 +462,11 @@ impl OrchestratorMcpService {
         let shell = self.threads.get_thread_shell(thread_id).await;
         match shell.map_err(|error| orchestration_error(&error))? {
             Some(shell) if unset(&shell, "deletedAt") => Ok(shell),
-            _ => Err(self
-                .thread_not_found(scope, thread_id, &missing())
-                .await
-                .into()),
+            _ => Err(
+                thread_not_found(self.threads.as_ref(), scope, thread_id, &missing())
+                    .await
+                    .into(),
+            ),
         }
     }
 

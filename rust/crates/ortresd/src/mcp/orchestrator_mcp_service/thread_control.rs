@@ -15,7 +15,6 @@ use ortres_orchestration::thread_management_service::{
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::{Map, Value, json};
 
-use super::access::assert_target_within_limits;
 use super::inputs::{Arguments, boolean, client_request_id, optional, trimmed, trimmed_within};
 use super::task_state::stable_operation_message_id;
 use super::views::{object, or_null};
@@ -25,6 +24,7 @@ use super::{
     thread_management_failure, unset,
 };
 use crate::mcp::mcp_invocation_context::McpInvocationScope;
+use crate::mcp::thread_access::assert_target_within_limits;
 
 const DEFAULT_WAIT_TIMEOUT_MS: f64 = 30_000.0;
 const MAX_WAIT_TIMEOUT_MS: f64 = 45_000.0;

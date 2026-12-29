@@ -22,7 +22,8 @@ use serde_json::{Value, json};
 
 use super::inputs::Arguments;
 use super::*;
-use crate::mcp::mcp_invocation_context::McpThreadCaller;
+use crate::auth::pairing_grant_store::AuthMcpClientAccess;
+use crate::mcp::mcp_invocation_context::{McpClientCaller, McpThreadCaller};
 use crate::project::project_service::test_fixture::{NoHosts, database};
 
 #[allow(clippy::duplicate_mod)]
@@ -387,6 +388,23 @@ fn scope(thread_id: Option<&str>) -> McpInvocationScope {
     }
 }
 
+/// A client from outside that was approved for full access.
+fn outside_client() -> McpInvocationScope {
+    McpInvocationScope {
+        client: Some(McpClientCaller {
+            session_id: "client".to_owned(),
+            label: "Client".to_owned(),
+            access: AuthMcpClientAccess::FullAccess,
+            linked: false,
+            link_expires_at: None,
+            narrowed_to: None,
+            sender_thread: None,
+            hosted_app_url: None,
+        }),
+        ..scope(None)
+    }
+}
+
 fn arguments(value: Value) -> Arguments {
     value.as_object().unwrap().clone()
 }
@@ -511,7 +529,6 @@ async fn capabilities_name_the_callers_model_and_each_providers_current_models()
             "displayName": "Codex",
             "models": [{
                 "id": "gpt-5.4",
-                "label": "GPT-5.4",
                 "options": [{ "id": "reasoningEffort", "values": ["low", "high"], "default": "high" }],
             }],
             "omittedModels": 1,
@@ -673,7 +690,7 @@ async fn a_send_is_checked_before_it_writes() {
                 .to_owned()
         )
     );
-    let outside = scope(None);
+    let outside = outside_client();
     let sent = world
         .service
         .send_to_thread(&outside, send("other"))
@@ -693,7 +710,7 @@ async fn a_send_is_checked_before_it_writes() {
 async fn a_wait_ends_at_once_for_an_idle_thread_and_an_interrupt_finds_no_run() {
     let world = World::new().await;
     world.thread("other", "Other", "full-access").await;
-    let caller = scope(None);
+    let caller = outside_client();
     let waited = world
         .service
         .wait_for_thread(
