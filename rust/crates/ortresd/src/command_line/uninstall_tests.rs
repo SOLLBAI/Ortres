@@ -45,6 +45,10 @@ const LAUNCHER: &str = if cfg!(windows) { "t3.cmd" } else { "t3" };
 
 struct Install {
     harness: Harness,
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "only Windows removes a folder later")
+    )]
     system: Arc<Kept>,
     machine: Machine,
     host: Host,
