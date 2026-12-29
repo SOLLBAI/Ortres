@@ -414,6 +414,10 @@ fn usage_limit_changes() -> BoxStream<'static, Change> {
 }
 
 async fn open(caller: Arc<Caller>, options: Options) -> Result<ChunkStream, Failure> {
+    // While Node starts it cannot be followed yet, and the client waits for this to open.
+    if !caller.node.is_connected() {
+        return Err(hand_back());
+    }
     let parts = parts().await.ok_or_else(hand_back)?;
     let mut feed = host_events::follow(&caller.node, options.feed());
     let first = tokio::time::timeout(READY_TIMEOUT, feed.next()).await;
@@ -443,13 +447,6 @@ async fn open(caller: Arc<Caller>, options: Options) -> Result<ChunkStream, Fail
         .environment_themes
         .then(|| theme_changes(parts.state_file("themes")));
 
-    let found = Arc::clone(&parts);
-    let targets =
-        tokio::spawn(async move { found.remote_open_targets(LATE_DISCOVERY_TIMEOUT).await });
-    let found = Arc::clone(&parts);
-    let endpoints =
-        tokio::spawn(async move { found.direct_endpoints(false, LATE_DISCOVERY_TIMEOUT).await });
-
     let mut config = load(&caller, &parts, true).await?;
     config["providers"] = providers;
     if let Some(stall) = first.get_mut("lastEventLoopStall") {
@@ -459,6 +456,7 @@ async fn open(caller: Arc<Caller>, options: Options) -> Result<ChunkStream, Fail
     let feed = feed
         .map(|mut told| Change::Providers(told["providers"].take()))
         .chain(stream::iter([Change::Lost]));
+    let for_targets = Arc::clone(&parts);
     let mut sources = vec![
         feed.boxed(),
         keybindings,
@@ -468,8 +466,14 @@ async fn open(caller: Arc<Caller>, options: Options) -> Result<ChunkStream, Fail
             let editors = ServerParts::editor_config(LATE_DISCOVERY_TIMEOUT).await?;
             Some(Change::Editors(editors))
         }),
-        once(async { Some(Change::RemoteOpenTargets(targets.await.ok()?)) }),
-        once(async { Some(Change::DirectEndpoints(endpoints.await.ok()?)) }),
+        once(async move {
+            let targets = for_targets.remote_open_targets(LATE_DISCOVERY_TIMEOUT);
+            Some(Change::RemoteOpenTargets(targets.await))
+        }),
+        once(async move {
+            let endpoints = parts.direct_endpoints(false, LATE_DISCOVERY_TIMEOUT);
+            Some(Change::DirectEndpoints(endpoints.await))
+        }),
     ];
     sources.extend(themes);
     if options.usage_limit_sources {
