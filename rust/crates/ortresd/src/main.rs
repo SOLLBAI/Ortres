@@ -563,6 +563,7 @@ mod agent_assets {
 mod storage_cleanup;
 #[path = "utils/subscribe_before_snapshot.rs"]
 mod subscribe_before_snapshot;
+mod subscribe_server_config;
 mod task_detail;
 mod task_folder;
 #[path = "tasks/task_input.rs"]

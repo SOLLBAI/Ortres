@@ -1,6 +1,4 @@
 import { GitCommandError, OrchestrationDispatchCommandError } from "@ortres/contracts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
-import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@ortres/shared/FeatureFlags";
 import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -185,6 +183,13 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+import {
+  catalogsPerCwdFor,
+  machineCatalogDigest,
+  machineCatalogNames,
+  providerSnapshotsForClient,
+  withoutWorkspaceSnapshots,
+} from "./provider/providerSnapshotsForClient.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -297,7 +302,7 @@ import {
   SOCKET_FRAME_PARTS_QUERY_PARAM,
   splitLargeSocketFrames,
 } from "@ortres/shared/socketFrameParts";
-import { sameUsageLimitCommandCoverage, withUsageLimitsCommands } from "@ortres/shared/usageLimits";
+import { withUsageLimitsCommands } from "@ortres/shared/usageLimits";
 import { collectLocalUsageModels } from "@ortres/shared/usageMerge";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
@@ -489,43 +494,6 @@ function workspaceSnapshotOrCatalog(
       skills: provider.skills,
     },
   ];
-}
-
-// What an on-demand catalog client keeps of the machine catalog: full entries come from the
-// cwd snapshot it fetches, and skill names and labels keep skill links working without one.
-function machineCatalogNames(provider: Pick<ServerProvider, "slashCommands" | "skills">) {
-  return {
-    slashCommands: provider.slashCommands.map(({ name }) => ({ name })),
-    skills: provider.skills.map(({ description: _d, shortDescription: _s, ...skill }) => skill),
-  };
-}
-
-// Stable across restarts, so a client's cached lists stay current until the catalog changes.
-// It covers the full entries: a changed description or input hint must reach the client too.
-const machineCatalogDigest = (provider: Pick<ServerProvider, "slashCommands" | "skills">) =>
-  NodeCrypto.createHash("sha256")
-    .update(JSON.stringify([provider.slashCommands, provider.skills]))
-    .digest("hex")
-    .slice(0, 16);
-
-// Names, or the digest that stands for them, still change the config when the machine catalog
-// does, so the client refetches its cwd snapshot.
-function withoutWorkspaceSnapshots(
-  providers: ReadonlyArray<ServerProvider>,
-  catalogsPerCwd: ReadonlySet<string> = new Set(),
-  catalogDigests = false,
-): ServerProvider[] {
-  return providers.map(({ workspaceSnapshots: _workspaceSnapshots, ...provider }) => {
-    if (!catalogsPerCwd.has(provider.instanceId)) return provider;
-    return catalogDigests
-      ? {
-          ...provider,
-          slashCommands: [],
-          skills: [],
-          catalogDigest: machineCatalogDigest(provider),
-        }
-      : { ...provider, ...machineCatalogNames(provider) };
-  });
 }
 
 // Deltas are taken from the list this client last received, which a late snapshot replaces.
@@ -3534,22 +3502,14 @@ export const layerWsRpc = (
             Effect.gen(function* () {
               const usageLimitsCommand = input.usageLimitsCommand === true;
               const workspaceSnapshotsOnDemand = input.workspaceSnapshotsOnDemand === true;
-              // Only providers that can scan a cwd answer the client's on-demand catalog fetch.
-              // Read per update, since a replaced instance can change that.
-              const currentCatalogsPerCwd =
-                workspaceSnapshotsOnDemand && input.providerCatalogsOnDemand === true
-                  ? providerInstances.listInstances.pipe(
-                      Effect.map(
-                        (instances) =>
-                          new Set(
-                            instances
-                              .filter((instance) => instance.snapshotForCwd !== undefined)
-                              .map((instance) => instance.instanceId),
-                          ),
-                      ),
-                    )
-                  : Effect.succeed(new Set<string>());
-              const catalogDigests = input.providerCatalogDigests === true;
+              const catalogs = {
+                usageLimitsCommand,
+                workspaceSnapshotsOnDemand,
+                providerCatalogsOnDemand: input.providerCatalogsOnDemand === true,
+                providerCatalogDigests: input.providerCatalogDigests === true,
+              };
+              const currentCatalogsPerCwd = catalogsPerCwdFor(providerInstances, catalogs);
+              const catalogDigests = catalogs.providerCatalogDigests;
               // Buffer changes through discovery and the initial snapshot's send.
               const keybindingsChanges = yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
@@ -3579,34 +3539,11 @@ export const layerWsRpc = (
                   },
                 })),
               );
-              const providerStatuses = Stream.zipLatestWith(
-                // Seed the changes-only stream so early source refreshes pair with current providers.
-                Stream.concat(
-                  Stream.fromEffect(providerRegistry.getProviders),
-                  providerRegistry.streamChanges,
-                ),
-                usageLimitSources.streamChanges.pipe(
-                  Stream.changesWith(
-                    usageLimitsCommand ? sameUsageLimitCommandCoverage : () => true,
-                  ),
-                ),
-                (providers, sources) =>
-                  usageLimitsCommand ? withUsageLimitsCommands(providers, sources) : providers,
+              const providerStatuses = providerSnapshotsForClient(
+                { providerRegistry, providerInstances, usageLimitSources },
+                catalogs,
               ).pipe(
                 // Stripped before the de-dupe below, so snapshot-only changes send nothing.
-                Stream.mapEffect((commandProviders) =>
-                  workspaceSnapshotsOnDemand
-                    ? currentCatalogsPerCwd.pipe(
-                        Effect.map((catalogsPerCwd) =>
-                          withoutWorkspaceSnapshots(
-                            commandProviders,
-                            catalogsPerCwd,
-                            catalogDigests,
-                          ),
-                        ),
-                      )
-                    : Effect.succeed(commandProviders),
-                ),
                 (providerUpdates) =>
                   Stream.zipLatestWith(
                     providerUpdates,

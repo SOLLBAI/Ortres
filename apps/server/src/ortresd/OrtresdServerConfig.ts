@@ -4,11 +4,18 @@ import { ServerProviders } from "@ortres/contracts";
 import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import * as EventLoopMonitor from "../observability/EventLoopMonitor.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import {
+  type ProviderSnapshotOptions,
+  providerSnapshotsForClient,
+} from "../provider/providerSnapshotsForClient.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 
 const encodeProviders = Schema.encodeEffect(Schema.toCodecJson(ServerProviders));
 
@@ -35,21 +42,45 @@ export const serverFacts = Effect.gen(function* () {
 });
 
 /**
- * The parts of `server.getConfig` that only this process knows, while ortresd answers it
- * (server_get_config.rs): the providers it runs, its event loop, and the interfaces as
- * `os.networkInterfaces` orders them.
+ * The parts of the server config that only this process knows, while ortresd answers
+ * `server.getConfig` and `subscribeServerConfig` (server_get_config.rs): the providers it runs, its
+ * event loop, and the interfaces as `os.networkInterfaces` orders them.
  */
-export const makeHandlers = Effect.gen(function* () {
-  const providers = yield* ProviderRegistry.ProviderRegistry;
+export const make = Effect.gen(function* () {
+  const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
   const eventLoop = yield* EventLoopMonitor.EventLoopMonitor;
+
+  const facts = Effect.fn("OrtresdServerConfig.facts")(function* (providers: ServerProviders) {
+    const lastEventLoopStall = yield* eventLoop.latestNoticeableStall;
+    return {
+      providers: yield* encodeProviders(providers).pipe(Effect.orDie),
+      networkInterfaces: NodeOS.networkInterfaces(),
+      ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
+    };
+  });
+
   return {
-    serverConfigFacts: Effect.fn("serverConfigFacts")(function* (_payload: unknown) {
-      const lastEventLoopStall = yield* eventLoop.latestNoticeableStall;
-      return {
-        providers: yield* encodeProviders(yield* providers.getProviders).pipe(Effect.orDie),
-        networkInterfaces: NodeOS.networkInterfaces(),
-        ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
-      };
-    }),
+    handlers: {
+      serverConfigFacts: (_payload: unknown) =>
+        providerRegistry.getProviders.pipe(Effect.flatMap(facts)),
+    },
+    /** For one config subscriber: first the facts as they are now, then each change of providers. */
+    feed: (options: ProviderSnapshotOptions) =>
+      providerSnapshotsForClient(
+        { providerRegistry, providerInstances, usageLimitSources },
+        options,
+      ).pipe(
+        Stream.zipWithIndex,
+        Stream.mapEffect(([providers, index]) =>
+          index === 0
+            ? facts(providers)
+            : encodeProviders(providers).pipe(
+                Effect.orDie,
+                Effect.map((encoded) => ({ providers: encoded })),
+              ),
+        ),
+      ),
   };
 });
