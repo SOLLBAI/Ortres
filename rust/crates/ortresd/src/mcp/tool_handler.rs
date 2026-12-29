@@ -1,5 +1,6 @@
 //! What a tool that runs here is given, and what it answers.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -8,6 +9,7 @@ use serde_json::{Map, Value};
 
 use super::mcp_invocation_context::{McpInvocationScope, OrchestratorMcpFailure};
 use super::tool_listing::AdvertisedTool;
+use crate::db::Store;
 use crate::mcp_tools::{ListedTool, ToolExposure};
 use crate::node_calls::NodeCalls;
 use crate::orchestrator_runtime::run::{self, RunningThreads};
@@ -20,6 +22,7 @@ const MAX_NODE_CALLS: usize = 16;
 pub struct McpHost {
     pub node: Arc<NodeCalls>,
     pub state_dir: String,
+    files: Option<(Arc<Store>, PathBuf)>,
     exposure: Mutex<ToolExposure>,
     list_changes: AtomicU64,
 }
@@ -29,9 +32,26 @@ impl McpHost {
         Self {
             node: node.limited(MAX_NODE_CALLS),
             state_dir,
+            files: None,
             exposure: Mutex::default(),
             list_changes: AtomicU64::new(0),
         }
+    }
+
+    /// Adds what some tools read from disk: the database and the server's secrets folder.
+    pub fn with_files(mut self, store: Arc<Store>, secrets_dir: PathBuf) -> Self {
+        self.files = Some((store, secrets_dir));
+        self
+    }
+
+    pub fn store(&self) -> Option<Arc<Store>> {
+        self.files.as_ref().map(|(store, _)| Arc::clone(store))
+    }
+
+    pub fn secrets_dir(&self) -> Option<PathBuf> {
+        self.files
+            .as_ref()
+            .map(|(_, secrets_dir)| secrets_dir.clone())
     }
 
     /// The threads this process runs. `/mcp` is answered here only while it does.

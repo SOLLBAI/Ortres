@@ -32,7 +32,7 @@ mod host;
 
 type Answer<T> = BoxFuture<'static, std::result::Result<T, ProviderAdapterV2Error>>;
 
-const PROJECT: &str = "project-1";
+pub(crate) const PROJECT: &str = "project-1";
 const AT: &str = "2026-05-01T00:00:00.000Z";
 const AT_MS: i64 = 1_777_593_600_000;
 
@@ -267,13 +267,13 @@ impl AcknowledgeTaskRead for NoAcknowledgement {
     }
 }
 
-struct World {
-    runtime: OrchestrationRuntime,
+pub(crate) struct World {
+    pub(crate) runtime: OrchestrationRuntime,
     service: OrchestratorMcpService,
 }
 
 impl World {
-    async fn new() -> Self {
+    pub(crate) async fn new() -> Self {
         let clock = Arc::new(RuntimeClock(Arc::new(|| AT_MS)));
         let stores =
             RuntimeStores::open(SqlClient::new(database()), Arc::new(NoHosts), clock, true);
@@ -327,12 +327,12 @@ impl World {
         Self { runtime, service }
     }
 
-    async fn dispatch(&self, command: Value) {
+    pub(crate) async fn dispatch(&self, command: Value) {
         let threads = self.service.threads.clone();
         threads.dispatch(&command).await.unwrap();
     }
 
-    async fn thread(&self, id: &str, title: &str, runtime_mode: &str) {
+    pub(crate) async fn thread(&self, id: &str, title: &str, runtime_mode: &str) {
         self.dispatch(json!({
             "type": "thread.create",
             "createdBy": "user",
@@ -351,7 +351,7 @@ impl World {
     }
 
     /// A run that stays active, since no worker opens its session.
-    async fn start_run(&self, thread_id: &str, text: &str) {
+    pub(crate) async fn start_run(&self, thread_id: &str, text: &str) {
         self.dispatch(json!({
             "type": "message.dispatch",
             "createdBy": "user",
@@ -367,7 +367,7 @@ impl World {
     }
 }
 
-fn scope(thread_id: Option<&str>) -> McpInvocationScope {
+pub(crate) fn scope(thread_id: Option<&str>) -> McpInvocationScope {
     McpInvocationScope {
         environment_id: "environment-1".to_owned(),
         capabilities: HashSet::from([McpCapability::Orchestration]),
