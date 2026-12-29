@@ -100,6 +100,11 @@ pub fn set_services(services: Option<ServerServices>) {
     SERVICES.send_replace(Some(services));
 }
 
+/// The services, once made. `None` where ortresd has none.
+pub fn made_services() -> Option<ServerServices> {
+    SERVICES.borrow().clone().flatten()
+}
+
 async fn services() -> Result<ServerServices, String> {
     let mut made = SERVICES.subscribe();
     let made = tokio::time::timeout(SERVICES_TIMEOUT, made.wait_for(Option::is_some)).await;
