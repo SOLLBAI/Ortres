@@ -1,14 +1,13 @@
 // Stands in for `kiro-cli`, `grok` and `fx` in their ACP mode. It answers from this file alone, in the
 // shapes of the transcripts recorded for the replay tests, and what a turn does follows from the
 // words of the message: "run" asks for approval, "ask" puts a question (Grok), "wait" stays open
-// until it is stopped, "fail" ends in an error of the agent and "crash" ends its process.
+// until it is stopped.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 
 const COMMAND = "echo approved";
-const FAILURE = "The scenario agent refused the request.";
 
 const [kind, root, ...args] = process.argv.slice(2);
 const logged = (entry) =>
@@ -92,18 +91,6 @@ const kiro = {
     });
     return {};
   },
-  failed(turn) {
-    const kiro = { turnEnd: { stopReason: "error" }, kind: "turn_end", stopReason: "error" };
-    update(turn.session, {
-      sessionUpdate: "session_info_update",
-      _meta: { kiro: { ...kiro, messageId: `${turn.id}-turn-end` } },
-    });
-    return {
-      code: -32000,
-      message: FAILURE,
-      data: { errorType: "InvalidModelError", retryErrorType: "CLIENT_ERROR" },
-    };
-  },
 };
 
 const GROK_MODELS = {
@@ -176,25 +163,6 @@ const grok = {
       },
     };
   },
-  failed({ session: { sessionId }, promptId }) {
-    const message = `API error (status 400 Bad Request): invalid_request_error: ${FAILURE}`;
-    const tell = (told) => notify("_x.ai/session_notification", { sessionId, update: told });
-    tell({ sessionUpdate: "retry_state", type: "failed", error_type: "api", message });
-    tell({
-      sessionUpdate: "turn_completed",
-      prompt_id: promptId,
-      stop_reason: "error",
-      agent_result: message,
-      elapsed_ms: 5,
-    });
-    notify("_x.ai/session/prompt_complete", {
-      sessionId,
-      promptId,
-      stopReason: "error",
-      agentResult: message,
-    });
-    return { code: -32603, message: "Internal error", data: { message, http_status: 400 } };
-  },
 };
 
 const select = (id, name, category, currentValue, values) => ({
@@ -246,7 +214,6 @@ const fx = {
     update(turn.session, { sessionUpdate: "usage_update", used: inputTokens + 9, size: 200_000 });
     return { usage: { inputTokens, outputTokens: 9, reasoningTokens: 0 } };
   },
-  failed: () => ({ code: -32603, message: FAILURE }),
 };
 
 const configured = (options, { config = {} }) =>
@@ -308,14 +275,6 @@ const answer = (turn, text) => {
   finish(turn, "end_turn");
 };
 
-const fail = (turn) => {
-  running.delete(turn.session.sessionId);
-  write({ id: turn.requestId, error: agent.failed(turn) });
-};
-
-/** Sessions whose user allowed the command for good. */
-const allowed = new Set();
-
 const askToRun = (turn) => {
   const toolCallId = `call-${NodeCrypto.randomUUID()}`;
   const tool = {
@@ -326,18 +285,6 @@ const askToRun = (turn) => {
     ...agent.tool,
   };
   update(turn.session, { sessionUpdate: "tool_call", ...tool, status: "pending" });
-  const ended = (ran) => {
-    update(turn.session, {
-      sessionUpdate: "tool_call_update",
-      toolCallId,
-      status: ran ? "completed" : "failed",
-      ...(ran
-        ? { content: [{ type: "content", content: { type: "text", text: "approved\n" } }] }
-        : {}),
-    });
-    answer(turn, ran ? "The command ran." : "The command was refused.");
-  };
-  if (allowed.has(turn.session.sessionId)) return ended(true);
   request(
     "session/request_permission",
     {
@@ -348,8 +295,16 @@ const askToRun = (turn) => {
     ({ outcome }) => {
       const chosen = agent.options.find(({ optionId }) => optionId === outcome?.optionId);
       logged({ decision: chosen?.kind ?? outcome?.outcome, session: turn.session.sessionId });
-      if (chosen?.kind === "allow_always") allowed.add(turn.session.sessionId);
-      ended(chosen?.kind.startsWith("allow") === true);
+      const allowed = chosen?.kind === "allow_once";
+      update(turn.session, {
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: allowed ? "completed" : "failed",
+        ...(allowed
+          ? { content: [{ type: "content", content: { type: "text", text: "approved\n" } }] }
+          : {}),
+      });
+      answer(turn, allowed ? "The command ran." : "The command was refused.");
     },
   );
 };
@@ -397,8 +352,6 @@ const startTurn = (requestId, { sessionId, prompt, _meta }) => {
   if (/\brun\b/i.test(text)) askToRun(turn);
   else if (kind === "grok" && /\bask\b/i.test(text)) askQuestion(turn);
   else if (/\bwait\b/i.test(text)) say(turn, "Waiting.");
-  else if (/\bfail\b/i.test(text)) fail(turn);
-  else if (/\bcrash\b/i.test(text)) process.exit(1);
   else answer(turn, "Hello.");
 };
 

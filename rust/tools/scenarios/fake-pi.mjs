@@ -1,8 +1,7 @@
 // Stands in for `pi --mode rpc` and `omp --mode rpc`. It answers from this file alone, in the
 // shapes of the transcripts recorded for the replay tests, and what a turn does follows from the
 // words of the message: "run" asks for approval the way Ortres's Pi extension does, "ask" puts an
-// extension's question, "wait" stays open until it is stopped, "fail" ends in an error of the
-// model's provider and "crash" ends the process.
+// extension's question, "wait" stays open until it is stopped.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -249,12 +248,6 @@ const requests = {
   clear_queue: () => ({ steering: [], followUp: [] }),
 };
 
-const fail = () => {
-  begin();
-  end(assistant([], NO_USAGE, "error", { errorMessage: "The scenario provider refused it." }));
-  settle();
-};
-
 const prompt = (request) => {
   // The instructions Ortres puts around the message hold these words too.
   const { message } = request;
@@ -271,9 +264,7 @@ const prompt = (request) => {
   else if (/\bwait\b/i.test(text)) {
     begin();
     say("Waiting.");
-  } else if (/\bfail\b/i.test(text)) fail();
-  else if (/\bcrash\b/i.test(text)) process.exit(1);
-  else answer("Hello.");
+  } else answer("Hello.");
 };
 
 const abort = (request) => {
