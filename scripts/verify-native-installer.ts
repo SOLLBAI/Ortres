@@ -167,8 +167,9 @@ async function checkApp(root: string, versionFolder: string, home: string, witho
   const launcher = NodePath.join(root, `${NATIVE_APP.productName}.exe`);
   const app = NodePath.join(versionFolder, "ortres-desktop.exe");
   const address = NodePath.join(home, "app.json");
-  const names = () => [...runningPrograms(root).values()].toSorted();
-  const nothingIsLeft = () => until("every program to end", STOP_TIMEOUT_MS, () => !names().length);
+  const names = () => [...runningPrograms(versionFolder).values()].toSorted();
+  const rootNames = () => [...runningPrograms(root).values()].toSorted();
+  const nothingIsLeft = () => until("every program to end", STOP_TIMEOUT_MS, () => !rootNames().length);
 
   /** The app's process id once it is connected to its server, or undefined if it ended before. */
   const start = async (options: ReadonlyArray<string>): Promise<number | undefined> => {
@@ -182,7 +183,9 @@ async function checkApp(root: string, versionFolder: string, home: string, witho
       } catch {
         // It is not there yet, or an app that could not go on has removed it again.
       }
-      return pid !== undefined || (performance.now() - started > 10_000 && names().length === 0);
+      return (
+        pid !== undefined || (performance.now() - started > 10_000 && rootNames().length === 0)
+      );
     });
     if (pid === undefined) return undefined;
     const app = pid;
@@ -204,11 +207,17 @@ async function checkApp(root: string, versionFolder: string, home: string, witho
     options = ["--background"];
     NodeAssert.ok((await start(options)) !== undefined, "the app ended without a window too");
   }
-  // ortresd is in front, so the app did not have to go on without it.
+  // ortresd is in front, so the app did not have to go on without it. The launcher and the server
+  // run from the version folder inside the install folder, so their paths are relative to it.
+  const running = names();
+  console.log(`Programs running below ${root}: ${JSON.stringify(rootNames())}`);
   for (const name of ["ortres-launcher.exe", "ortresd/ortresd.exe"]) {
-    NodeAssert.ok(names().includes(name), `${name} does not run`);
+    NodeAssert.ok(
+      running.includes(name),
+      `${name} does not run; programs below ${root}: ${JSON.stringify(rootNames())}; of this version: ${JSON.stringify(running)}`,
+    );
   }
-  NodeAssert.equal(names().includes("server/t3.exe"), !withoutNode);
+  NodeAssert.equal(running.includes("server/t3.exe"), !withoutNode);
 
   console.log("A second start hands over to the first");
   const second = NodeChildProcess.spawnSync(app, ["--home", home, ...options]);
@@ -225,7 +234,7 @@ async function checkApp(root: string, versionFolder: string, home: string, witho
   console.log("Nothing is left after it crashes, and it starts again");
   const pid = await start(options);
   NodeAssert.ok(pid !== undefined, "the app did not start again");
-  NodeAssert.equal(runningPrograms(root).get(pid), "ortres-desktop.exe");
+  NodeAssert.equal(runningPrograms(versionFolder).get(pid), "ortres-desktop.exe");
   process.kill(pid, "SIGKILL");
   await nothingIsLeft();
   NodeAssert.ok((await start(options)) !== undefined, "the app did not start after the crash");
@@ -238,7 +247,7 @@ async function checkApp(root: string, versionFolder: string, home: string, witho
  * stays behind would stop the second start. False when this build signs nobody in without Node.
  */
 async function checkKeeper(root: string, versionFolder: string, home: string): Promise<boolean> {
-  const names = () => [...runningPrograms(root).values()].toSorted();
+  const names = () => [...runningPrograms(versionFolder).values()].toSorted();
   const start = () =>
     startKeeper({
       command: [NodePath.join(versionFolder, "ortres-launcher.exe"), "--keep-server"],
@@ -249,7 +258,7 @@ async function checkKeeper(root: string, versionFolder: string, home: string): P
     });
   const close = async (keeper: Keeper) => {
     NodeAssert.equal(await keeper.close(), 0);
-    await until("every program to end", STOP_TIMEOUT_MS, () => !names().length);
+    await until("every program to end", STOP_TIMEOUT_MS, () => runningPrograms(root).size === 0);
   };
   const secrets: Array<string> = [];
   let token: string | undefined;
