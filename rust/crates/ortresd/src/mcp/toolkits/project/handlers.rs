@@ -413,7 +413,16 @@ async fn project_delete(ports: &Ports, scope: &McpInvocationScope, arguments: &V
     }
     input.command_id = new_command_id();
     let held = Arc::clone(ports);
-    let deleted = to_the_end(async move { held.delete(input).await }).await?;
+    // `mutateProjectWithClone`.
+    let deleted = to_the_end(async move {
+        let project_id = input.project_id.clone();
+        let deleted = held.delete(input).await;
+        if deleted.is_ok() {
+            held.discard_clone(&project_id).await;
+        }
+        deleted
+    })
+    .await?;
     encoded(&deleted.map_err(|error| project_failure(&error))?)
 }
 

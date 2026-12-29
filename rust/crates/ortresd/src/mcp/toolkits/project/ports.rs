@@ -53,9 +53,10 @@ pub trait ProjectPorts: ThreadAccessReads {
     -> Answer<'_, Result<Project, ProjectServiceError>>;
     /// Whether this process can stop a deleted project's clone.
     fn clones_are_here(&self) -> bool;
-    /// `mutateProjectWithClone` of a delete.
     fn delete(&self, input: ProjectDeleteInput)
     -> Answer<'_, Result<Project, ProjectServiceError>>;
+    /// Stops a deleted project's clone and forgets its record.
+    fn discard_clone<'a>(&'a self, project_id: &'a str) -> Answer<'a, ()>;
     fn is_scratch_project<'a>(&'a self, project_id: &'a str) -> Answer<'a, bool>;
     /// The project id of `ensureScratchProject`, or its error's message.
     fn ensure_scratch_project(&self) -> Answer<'_, Result<String, String>>;
@@ -177,15 +178,11 @@ impl ProjectPorts for LivePorts {
         &self,
         input: ProjectDeleteInput,
     ) -> Answer<'_, Result<Project, ProjectServiceError>> {
-        async move {
-            let project_id = input.project_id.clone();
-            let deleted = self.threads.projects.delete(input).await;
-            if deleted.is_ok() {
-                PROJECT_CLONES.discard(&project_id).await;
-            }
-            deleted
-        }
-        .boxed()
+        self.threads.projects.delete(input).boxed()
+    }
+
+    fn discard_clone<'a>(&'a self, project_id: &'a str) -> Answer<'a, ()> {
+        PROJECT_CLONES.discard(project_id).boxed()
     }
 
     fn is_scratch_project<'a>(&'a self, project_id: &'a str) -> Answer<'a, bool> {
