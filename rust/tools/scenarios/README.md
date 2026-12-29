@@ -30,7 +30,8 @@ node rust/tools/scenarios/run.mjs --flows approval-and-diff --out results.json
 
 The runner exits `0` only when every selected flow passes on every selected backend and, with
 `--backend both`, the normalized step outputs match. `--verbose` prints server logs and stack
-traces; `--keep` keeps the temporary data directories.
+traces; `--keep` keeps the temporary data directories. `--part 1/2` runs one half of the flows, as CI
+does on two machines.
 
 ## Flows
 
