@@ -54,6 +54,7 @@ use crate::acp_registry_routes::ConnectPayload;
 use crate::agent_profiles::agent_profile_service::rpc::AgentProfilesHost;
 use crate::device::local_device_host::scope::SystemClock;
 use crate::forge::source_control_definitions::registry::canonicalize_git_cafe_pull_request_url;
+use crate::mcp::worktree_mcp_service::{WorktreeMcpService, WorktreeMcpServiceDeps};
 use crate::orchestrator_host_ports::reactors::{self, ReactorInputs, RunningReactors};
 use crate::orchestrator_host_ports::reads::{
     read_timeline_index, resolve_branch_name, usage_limit_reset_at,
@@ -135,6 +136,8 @@ pub struct RunningThreads {
     reactor_inputs: ReactorInputs,
     pub mcp_sessions: McpProviderSessions,
     pub projects: Arc<ProjectService>,
+    /// One per process: it holds which threads have a worktree handoff in flight.
+    pub worktrees: Arc<WorktreeMcpService>,
     pub provider_adapters: Arc<dyn ProviderAdapterRegistryV2>,
     pub files: ClientFiles,
     /// Empty once the threads were stopped.
@@ -422,6 +425,17 @@ async fn start(granted: Granted) -> Result<(), String> {
     let launcher = Arc::clone(&launches.launches);
     let files = client_files::make(Arc::clone(&threads), launcher, uploads);
     let continuations = ProviderContinuationService::new(continuation_requests, threads, clock);
+    let worktree_tools = workspace.worktree_tools;
+    let worktrees = Arc::new(WorktreeMcpService::new(WorktreeMcpServiceDeps {
+        threads: runtime.threads.management(),
+        projects: workspace.projects.clone(),
+        settings: worktree_tools.settings,
+        git: worktree_tools.git,
+        setup_scripts: workspace.setup_script_runner.clone(),
+        task_folders: worktree_tools.task_folders,
+        // Under a policy Node runs the threads.
+        max_runtime_mode: None,
+    }));
     let running = Arc::new(RunningThreads {
         runtime,
         agents,
@@ -430,6 +444,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         reactor_inputs,
         mcp_sessions,
         projects: workspace.projects,
+        worktrees,
         provider_adapters,
         files,
         work: Mutex::new(Some(Work {

@@ -66,6 +66,7 @@ mod mcp {
     pub mod preview_automation_broker;
     pub mod teammate_send;
     pub mod thread_access;
+    pub mod thread_metadata_mcp_service;
     pub mod tool_handler;
     pub mod tool_listing;
     pub mod tool_table;
@@ -82,7 +83,11 @@ mod mcp {
         pub mod tool_search {
             pub mod handlers;
         }
+        pub mod worktree {
+            pub mod handlers;
+        }
     }
+    pub mod worktree_mcp_service;
 }
 mod environment {
     pub mod remote_open_targets;
