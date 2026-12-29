@@ -56,6 +56,7 @@ mod mcp {
     pub mod link_origin;
     pub mod mcp_invocation_context;
     pub mod mcp_session_registry;
+    pub mod mcp_tool_access;
     pub mod preview_automation_broker;
     pub mod teammate_send;
     pub mod thread_access;
