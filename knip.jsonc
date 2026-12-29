@@ -99,6 +99,7 @@
         "scripts/rust-without-node-golden.ts",
         "scripts/rust-server-options-golden.ts",
         "scripts/rust-settings-golden.ts",
+        "scripts/rust-keybindings-golden.ts",
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",

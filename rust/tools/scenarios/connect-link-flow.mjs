@@ -74,7 +74,8 @@ async function startRelay({ caCertPem, serverCertPem, serverKeyPem }, folder) {
         endpointRuntime: tunnel("second"),
       };
     }
-    if (body?.liveActivitiesEnabled !== undefined) return { ok: true };
+    if (path.endsWith("/link-preferences")) return body;
+    if (path.endsWith("/live-activity-preference")) return { ok: true };
     return undefined;
   };
   const server = NodeHttps.createServer(
@@ -168,6 +169,20 @@ export const connectLinkFlow = {
       backend = await startPeer({ prepare });
       tmp = backend.tmp;
       const { token } = backend;
+      // No session gets the right to link unless it is asked for.
+      const owner = bearer(
+        await authClient(backend, repoRoot, record).cli(
+          "session",
+          "issue",
+          "--token-only",
+          "--scope",
+          "relay:read",
+          "--scope",
+          "relay:write",
+          "--scope",
+          "relay:configure",
+        ),
+      );
       const { publicKey } = NodeCrypto.generateKeyPairSync("ed25519");
       const link = {
         relayUrl: relay.origin,
@@ -187,7 +202,7 @@ export const connectLinkFlow = {
         );
       const ask = async (step, status, method, path, json) => {
         const auth = authClient(backend, repoRoot, (name, value) => record(name, mask(value)));
-        const options = { headers: bearer(token), json };
+        const options = { headers: owner, json };
         return (await auth.call(step, status, method, `/api/connect/${path}`, options)).body;
       };
       const tunnels = () =>
@@ -201,9 +216,12 @@ export const connectLinkFlow = {
       let read = 0;
       /** What the relay was asked about the tunnel since the last time, each thing once. */
       const relayCalls = () => {
-        const calls = relay.asked.slice(read).filter(({ path }) => path.includes("/tunnel"));
+        const calls = relay.asked
+          .slice(read)
+          .filter(({ path }) => /\/tunnel|preference/.test(path));
         read = relay.asked.length;
         const noted = calls.map(({ body: { proof, ...body }, ...call }) => {
+          if (proof === undefined) return JSON.stringify({ ...call, body });
           const { iat, exp, jti, iss, sub, environmentId, ...claims } = claimsOf(proof);
           check(iss === `t3-env:${environmentId}` && sub === environmentId, "Another issuer");
           check(typeof jti === "string" && exp - iat === 60, "Another lifetime of a proof");
@@ -213,18 +231,21 @@ export const connectLinkFlow = {
       };
       /** One tunnel that others reach, and what led to it. */
       const linked = async (step) => {
-        const state = await until("the tunnel is reachable", async () => {
+        // The last check may be of the tunnel before, so the one that runs has a say too.
+        const state = await until("one tunnel is reachable", async () => {
           const now = await ask(undefined, 200, "GET", "link-state");
-          return now.reachability?.status === "reachable" && now;
+          const isReachable = now.reachability?.status === "reachable" && now.tunnelHostname;
+          return isReachable && running().length === 1 && now;
         });
-        const [connector, ...others] = running();
-        check(connector !== undefined && others.length === 0, `${others.length + 1} tunnels run`);
+        const [connector] = running();
         record(`${step}: state`, mask(state));
         record(`${step}: tunnel`, { args: connector.args, token: connector.token });
         record(`${step}: relay`, relayCalls());
       };
       const unlinked = async (step) => {
-        await ask(`${step}: state`, 200, "GET", "link-state");
+        // The last check may still be of the tunnel that ended.
+        const { reachability: _, ...state } = await ask(undefined, 200, "GET", "link-state");
+        record(`${step}: state`, mask(state));
         await noTunnel();
         record(`${step}: relay`, relayCalls());
       };
@@ -236,9 +257,10 @@ export const connectLinkFlow = {
       const isHeld = relay.hold();
       const halfway = ask(undefined, 200, "POST", "relay-config", link).then(
         () => "answered",
-        () => "no answer",
+        (error) => (/^HTTP|: HTTP/.test(error.message) ? error.message : "no answer"),
       );
-      await isHeld;
+      const early = await Promise.race([isHeld, halfway]);
+      check(early === undefined, `The relay was not asked: ${early}`);
       record("killed while linking: tunnels", running().length);
       let crashed = backend;
       backend = undefined;

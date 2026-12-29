@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures::FutureExt;
-use ortres_protocol::{Failure, Router};
+use ortres_protocol::{CauseReason, Failure, Router};
 use ortres_shared::atomic_write::write_file_string_atomically;
 use serde_json::{Map, Value, json};
 
@@ -35,7 +35,7 @@ pub fn handles(tag: &str) -> bool {
     matches!(tag, UPSERT_KEYBINDING | REMOVE_KEYBINDING)
 }
 
-enum Change {
+pub(crate) enum Change {
     Upsert {
         rule: KeybindingRule,
         replace: Option<KeybindingRule>,
@@ -44,7 +44,7 @@ enum Change {
 }
 
 impl Change {
-    fn read(tag: &str, payload: &Value) -> Option<Self> {
+    pub(crate) fn read(tag: &str, payload: &Value) -> Option<Self> {
         let payload = payload.as_object()?;
         let rule = decode_rule(payload)?;
         match tag {
@@ -59,6 +59,26 @@ impl Change {
             _ => None,
         }
     }
+
+    /// The new entries of the file, or `None` when the change does not fit.
+    pub(crate) fn apply(&self, entries: Vec<Entry>) -> Option<Vec<Value>> {
+        match self {
+            Self::Upsert { rule, replace } => upsert(entries, rule, replace.as_ref()),
+            Self::Remove(target) => Some(remove(entries, target)),
+        }
+    }
+}
+
+pub(crate) const NO_ROOM: &str =
+    "Not enough room to save this shortcut and its inherited shortcuts.";
+
+/// `KeybindingsConfigError`.
+pub(crate) fn config_error(path: &Path, detail: &str) -> Value {
+    json!({
+        "_tag": "KeybindingsConfigParseError",
+        "configPath": path.to_string_lossy(),
+        "detail": detail,
+    })
 }
 
 /// `ServerUpsertKeybindingInput` or `ServerRemoveKeybindingInput`; anything they reject goes to
@@ -97,6 +117,15 @@ async fn answer(
     payload: &Value,
 ) -> Result<Value, Failure> {
     let change = Change::read(tag, payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
+    if let Some(answer) = node.ask_here(tag, payload) {
+        return answer
+            .await
+            .map_err(|reasons| match reasons.into_iter().next() {
+                Some(CauseReason::Fail(error)) => Failure::Fail(error),
+                Some(CauseReason::Die(defect)) => Failure::Die(defect),
+                _ => Failure::Die(json!("The keybindings did not answer")),
+            });
+    }
     // A request that is interrupted must not give the lock back in the middle of its write.
     tokio::spawn(async move {
         let turn = take_turn(Some(&node), SharedFiles::Keybindings)
@@ -118,18 +147,13 @@ fn unsupported() -> Failure {
 fn apply(change: &Change, path: &Path, still_held: &StillHeld) -> Result<Value, Failure> {
     let text = read_config_text(path).ok_or_else(unsupported)?;
     let entries = read_entries(text.as_deref()).ok_or_else(unsupported)?;
-    let next = match change {
-        Change::Upsert { rule, replace } => {
-            upsert(entries, rule, replace.as_ref()).ok_or_else(|| {
-                Failure::Fail(json!({
-                    "_tag": "KeybindingsConfigParseError",
-                    "configPath": path.to_string_lossy(),
-                    "detail": "Not enough room to save this shortcut and its inherited shortcuts.",
-                }))
-            })?
-        }
-        Change::Remove(target) => remove(entries, target),
-    };
+    let kept_alike = |entry: &Entry| entry.rule.is_some() || is_written_alike(&entry.value);
+    if !entries.iter().all(kept_alike) {
+        return Err(unsupported());
+    }
+    let next = change
+        .apply(entries)
+        .ok_or_else(|| Failure::Fail(config_error(path, NO_ROOM)))?;
     let mut text = serde_json::to_string_pretty(&next).map_err(|_| unsupported())?;
     text.push('\n');
     let state = keybindings_state(Some(&text)).ok_or_else(unsupported)?;
@@ -143,21 +167,20 @@ fn apply(change: &Change, path: &Path, still_held: &StillHeld) -> Result<Value, 
 
 /// One entry of the file. `rule` is `None` where this build cannot use the entry, which is then
 /// written back as it was.
-struct Entry {
+pub(crate) struct Entry {
     value: Value,
     rule: Option<KeybindingRule>,
 }
 
-/// `loadWritableCustomKeybindingsConfig`. `None` where Node fails, or would write a kept entry
-/// differently.
-fn read_entries(text: Option<&str>) -> Option<Vec<Entry>> {
+/// `loadWritableCustomKeybindingsConfig`. `None` where Node fails.
+pub(crate) fn read_entries(text: Option<&str>) -> Option<Vec<Entry>> {
     let Some(text) = text else {
         return Some(Vec::new());
     };
     let Value::Array(values) = parse_lenient_json(text)? else {
         return None;
     };
-    values
+    let entries = values
         .into_iter()
         .map(|value| {
             let rule = value
@@ -165,14 +188,15 @@ fn read_entries(text: Option<&str>) -> Option<Vec<Entry>> {
                 .and_then(decode_rule)
                 .filter(|rule| compile_rule(rule).is_some());
             match rule {
-                Some(rule) => Some(Entry {
+                Some(rule) => Entry {
                     value: rule_json(&rule),
                     rule: Some(rule),
-                }),
-                None => is_written_alike(&value).then_some(Entry { value, rule: None }),
+                },
+                None => Entry { value, rule: None },
             }
         })
-        .collect()
+        .collect();
+    Some(entries)
 }
 
 /// Whether `JSON.stringify` writes `value` as serde does: JavaScript has its own number format,
@@ -193,7 +217,7 @@ fn is_written_alike(value: &Value) -> bool {
     }
 }
 
-fn rule_json(rule: &KeybindingRule) -> Value {
+pub(crate) fn rule_json(rule: &KeybindingRule) -> Value {
     let mut json = Map::new();
     json.insert("key".to_owned(), json!(rule.key));
     json.insert("command".to_owned(), json!(rule.command));
@@ -281,7 +305,7 @@ fn sibling_defaults(
 }
 
 /// `keybindingRuleIdentity`: spellings of one shortcut are one rule.
-fn identity(rule: &KeybindingRule) -> (String, String, Option<String>) {
+pub(crate) fn identity(rule: &KeybindingRule) -> (String, String, Option<String>) {
     let key = parse_shortcut(&rule.key)
         .and_then(|shortcut| encode_shortcut(&shortcut))
         .unwrap_or_else(|| rule.key.clone());
@@ -292,7 +316,7 @@ fn identity(rule: &KeybindingRule) -> (String, String, Option<String>) {
     (rule.command.clone(), key, when)
 }
 
-fn encode_shortcut(shortcut: &Shortcut) -> Option<String> {
+pub(crate) fn encode_shortcut(shortcut: &Shortcut) -> Option<String> {
     if shortcut.key.is_empty() || (shortcut.key != "+" && shortcut.key.contains('+')) {
         return None;
     }

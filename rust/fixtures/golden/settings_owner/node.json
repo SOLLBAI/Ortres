@@ -2323,7 +2323,7 @@
           "file": "{\"projectSettingsFolded\":true,\"providers\":{\"codex\":{\"enabled\":false,\"homePath\":\"/x\"},\"claudeAgent\":{\"enabled\":true},\"cursor\":{},\"grok\":{\"enabled\":false},\"opencode\":{\"serverPassword\":\"made-up\",\"serverUrl\":\"http://x\"},\"pi\":{\"enabled\":true},\"fx\":[],\"1x\":{\"enabled\":true},\"kiro\":null},\"providerInstances\":{\"mine\":{\"driver\":\"grok\"},\"other\":{\"driver\":\"grok\"}}}",
           "secrets": {}
         },
-        "then": {
+        "next": {
           "settings": {
             "projectSettingsFolded": true,
             "idleCompaction": "onReturn",
@@ -2382,7 +2382,7 @@
             "provider-config-b3BlbmNvZGU-b3BlbmNvZGU-c2VydmVyUGFzc3dvcmQ": "made-up"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "projectSettingsFolded": true,
             "idleCompaction": "onReturn",
@@ -2590,7 +2590,7 @@
           "file": null,
           "secrets": {}
         },
-        "then": {
+        "next": {
           "settings": {
             "projectScriptOverrides": {
               "p1": [
@@ -2640,7 +2640,7 @@
           "file": "{\n  \"projectScriptOverrides\": {\n    \"p1\": [\n      {\n        \"id\": \"build\",\n        \"name\": \"Build\",\n        \"command\": \"make\",\n        \"icon\": \"build\",\n        \"runOnWorktreeCreate\": false\n      }\n    ]\n  },\n  \"projectAutoPullOverrides\": {\n    \"p1\": true\n  },\n  \"projectSettingsOverrides\": {\n    \"p1\": {\n      \"defaultModelSelection\": {\n        \"instanceId\": \"codex\",\n        \"model\": \"made-up\"\n      },\n      \"defaultThreadEnvMode\": \"worktree\",\n      \"defaultAutoPull\": true,\n      \"defaultProjectScripts\": [\n        {\n          \"id\": \"build\",\n          \"name\": \"Build\",\n          \"command\": \"make\",\n          \"icon\": \"build\",\n          \"runOnWorktreeCreate\": false\n        }\n      ]\n    }\n  },\n  \"projectSettingsFolded\": true,\n  \"idleCompaction\": \"onReturn\"\n}\n",
           "secrets": {}
         },
-        "then": {
+        "next": {
           "settings": {
             "projectScriptOverrides": {
               "p1": [
@@ -2690,7 +2690,7 @@
           "file": "{\n  \"projectScriptOverrides\": {\n    \"p1\": [\n      {\n        \"id\": \"build\",\n        \"name\": \"Build\",\n        \"command\": \"make\",\n        \"icon\": \"build\",\n        \"runOnWorktreeCreate\": false\n      }\n    ]\n  },\n  \"projectAutoPullOverrides\": {\n    \"p1\": true\n  },\n  \"projectSettingsOverrides\": {\n    \"p1\": {\n      \"defaultModelSelection\": {\n        \"instanceId\": \"codex\",\n        \"model\": \"made-up\"\n      },\n      \"defaultThreadEnvMode\": \"worktree\",\n      \"defaultAutoPull\": true,\n      \"defaultProjectScripts\": [\n        {\n          \"id\": \"build\",\n          \"name\": \"Build\",\n          \"command\": \"make\",\n          \"icon\": \"build\",\n          \"runOnWorktreeCreate\": false\n        }\n      ]\n    }\n  },\n  \"projectSettingsFolded\": true,\n  \"idleCompaction\": \"onReturn\"\n}\n",
           "secrets": {}
         },
-        "then": {
+        "next": {
           "settings": {
             "projectScriptOverrides": {
               "p1": [
@@ -2740,7 +2740,7 @@
           "file": "{\n  \"projectScriptOverrides\": {\n    \"p1\": [\n      {\n        \"id\": \"build\",\n        \"name\": \"Build\",\n        \"command\": \"make\",\n        \"icon\": \"build\",\n        \"runOnWorktreeCreate\": false\n      }\n    ]\n  },\n  \"projectAutoPullOverrides\": {\n    \"p1\": true\n  },\n  \"projectSettingsOverrides\": {\n    \"p1\": {\n      \"defaultModelSelection\": {\n        \"instanceId\": \"codex\",\n        \"model\": \"made-up\"\n      },\n      \"defaultThreadEnvMode\": \"worktree\",\n      \"defaultAutoPull\": true,\n      \"defaultProjectScripts\": [\n        {\n          \"id\": \"build\",\n          \"name\": \"Build\",\n          \"command\": \"make\",\n          \"icon\": \"build\",\n          \"runOnWorktreeCreate\": false\n        }\n      ]\n    }\n  },\n  \"projectSettingsFolded\": true,\n  \"idleCompaction\": \"onReturn\"\n}\n",
           "secrets": {}
         },
-        "then": {
+        "next": {
           "settings": {
             "projectScriptOverrides": {
               "p1": [
@@ -2790,7 +2790,7 @@
           "file": "{\n  \"projectScriptOverrides\": {\n    \"p1\": [\n      {\n        \"id\": \"build\",\n        \"name\": \"Build\",\n        \"command\": \"make\",\n        \"icon\": \"build\",\n        \"runOnWorktreeCreate\": false\n      }\n    ]\n  },\n  \"projectAutoPullOverrides\": {\n    \"p1\": true\n  },\n  \"projectSettingsOverrides\": {\n    \"p1\": {\n      \"defaultModelSelection\": {\n        \"instanceId\": \"codex\",\n        \"model\": \"made-up\"\n      },\n      \"defaultThreadEnvMode\": \"worktree\",\n      \"defaultAutoPull\": true,\n      \"defaultProjectScripts\": [\n        {\n          \"id\": \"build\",\n          \"name\": \"Build\",\n          \"command\": \"make\",\n          \"icon\": \"build\",\n          \"runOnWorktreeCreate\": false\n        }\n      ]\n    }\n  },\n  \"projectSettingsFolded\": true,\n  \"idleCompaction\": \"onReturn\"\n}\n",
           "secrets": {}
         },
-        "then": {
+        "next": {
           "settings": {
             "projectScriptOverrides": {
               "p1": [
@@ -2980,7 +2980,7 @@
             "github-token-Z2l0aHViLmNvbQ": "old-token"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "projectSettingsFolded": true,
             "idleCompaction": "onReturn",
@@ -3018,7 +3018,7 @@
             "source-control-Yml0YnVja2V0-YWNjZXNzVG9rZW4": "old-access"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "projectSettingsFolded": true,
             "idleCompaction": "onReturn",
@@ -3057,7 +3057,7 @@
             "source-control-Z2l0aHVi-dG9rZW5z-Z2l0aHViLmNvbQ": "old-token"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "projectSettingsFolded": true,
             "idleCompaction": "onReturn",
@@ -3097,7 +3097,7 @@
             "source-control-Z2l0aHVi-dG9rZW5z-Z2l0aHViLmNvbQ": "old-token"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "projectSettingsFolded": true,
             "idleCompaction": "onReturn",
@@ -3137,7 +3137,7 @@
             "source-control-Z2l0aHVi-dG9rZW5z-Z2l0aHViLmNvbQ": "old-token"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "projectSettingsFolded": true,
             "idleCompaction": "onReturn",
@@ -3178,7 +3178,7 @@
             "source-control-Z2l0aHVi-dG9rZW5z-Z2l0aHViLmNvbQ": "old-token"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "projectSettingsFolded": true,
             "idleCompaction": "onReturn",
@@ -3218,7 +3218,7 @@
             "source-control-Z2l0aHVi-dG9rZW5z-Z2l0aHViLmNvbQ": "old-token"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "projectSettingsFolded": true,
             "idleCompaction": "onReturn",
@@ -3730,7 +3730,7 @@
           "file": "{\"projectSettingsFolded\":true,\"sourceControlHosts\":{\"bitbucket\":{\"accessToken\":\"made-up-access\",\"email\":\"a@example.com\"},\"github\":{\"tokens\":{\"GitHub.com \":\"made-up-token\",\"ghe.example\":\"••••••\"}}},\"cloudSpeechCredentials\":{\"openai\":\"made-up-speech\"},\"usageLimitSources\":{\"hub\":{\"kind\":\"cliproxy\",\"url\":\"http://hub.example\",\"managementKey\":\"made-up-key\"},\"page\":{\"kind\":\"http\",\"url\":\"http://page.example\"}},\"inferenceServers\":{\"lab\":{\"baseUrl\":\"http://lab.example/v1\",\"apiKey\":\"made-up-lab\"}},\"textGenerators\":{\"writer\":{\"kind\":\"openaiCompatible\",\"baseUrl\":\"http://writer.example/v1\",\"apiKey\":{\"provider\":\"vault\",\"reference\":\"op://made/up/field\"}}},\"providerInstances\":{\"codex\":{\"driver\":\"codex\",\"enabled\":true,\"environment\":[{\"name\":\"TOKEN\",\"value\":\"made-up-inline\",\"sensitive\":true}],\"config\":{}}},\"secretProviders\":{\"vault\":{\"kind\":\"one_password\",\"label\":\"Vault\",\"config\":{\"account\":\"made-up\"}},\"later\":{\"kind\":\"later_kind\",\"label\":\"Later\",\"config\":{\"token\":\"made-up-hidden\"}}}}",
           "secrets": {}
         },
-        "then": {
+        "next": {
           "settings": {
             "cloudSpeechCredentials": {
               "openai": "made-up-speech",
@@ -3834,7 +3834,7 @@
             "source-control-Yml0YnVja2V0-YWNjZXNzVG9rZW4": "made-up-access"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "cloudSpeechCredentials": {
               "openai": "made-up-speech",
@@ -3939,7 +3939,7 @@
             "source-control-Z2l0aHVi-dG9rZW5z-Z2l0aHViLmNvbQ": "made-up-token"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "cloudSpeechCredentials": {
               "openai": "made-up-speech",
@@ -4045,7 +4045,7 @@
             "usage-limit-source-aHVi": "made-up-key"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "cloudSpeechCredentials": {
               "openai": "made-up-speech",
@@ -4152,7 +4152,7 @@
             "usage-limit-source-aHVi": "made-up-key"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "cloudSpeechCredentials": {
               "openai": "made-up-speech",
@@ -4260,7 +4260,7 @@
             "voice-cloud-openai": "made-up-speech"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "cloudSpeechCredentials": {
               "openai": "made-up-speech",
@@ -5480,7 +5480,7 @@
             "provider-env-Y29kZXg-U0VDT05E": "two"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "projectSettingsFolded": true,
             "idleCompaction": "onReturn",
@@ -5524,7 +5524,7 @@
             "provider-env-Y29kZXg-U0VDT05E": "two"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "projectSettingsFolded": true,
             "idleCompaction": "onReturn",
@@ -5569,7 +5569,7 @@
             "provider-env-Y29kZXg-VEhJUkQ": "three"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "projectSettingsFolded": true,
             "idleCompaction": "onReturn",
@@ -5615,7 +5615,7 @@
             "provider-env-Y29kZXg-VEhJUkQ": "three"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "projectSettingsFolded": true,
             "idleCompaction": "onReturn",
@@ -5661,7 +5661,7 @@
             "provider-env-Y29kZXg-VEhJUkQ": "three"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "projectSettingsFolded": true,
             "idleCompaction": "onReturn",
@@ -5707,7 +5707,7 @@
             "provider-env-Y29kZXg-VEhJUkQ": "three"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "projectSettingsFolded": true,
             "idleCompaction": "onReturn",
@@ -5752,7 +5752,7 @@
             "provider-env-Y29kZXg-VEhJUkQ": "three"
           }
         },
-        "then": {
+        "next": {
           "settings": {
             "projectSettingsFolded": true,
             "idleCompaction": "onReturn",

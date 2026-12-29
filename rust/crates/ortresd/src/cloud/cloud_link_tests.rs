@@ -241,13 +241,13 @@ async fn answer(rig: &Rig, call: &str, input: &Value) -> Result<Value, LinkError
         "register" => registered(link.register(&text(input), false).await?),
         "recover" => {
             let expected = serde_json::from_value(input["expected"].clone()).ok();
-            let recovered = link.recover(&text(&input["origin"]), expected.as_ref(), false);
-            json!(recovered.await?)
+            let origin = text(&input["origin"]);
+            json!(link.recover(&origin, expected.as_ref(), false).await?)
         }
         "startStored" => {
             let needs_confirmed = input["needsConfirmedOrigin"].as_bool().unwrap();
-            let started = link.start_stored_tunnel(&text(&input["origin"]), needs_confirmed);
-            json!(started.await?)
+            let origin = text(&input["origin"]);
+            json!(link.start_stored_tunnel(&origin, needs_confirmed).await?)
         }
         "release" => json!(link.release_on_shutdown(|| false).await?),
         other => panic!("{other}"),

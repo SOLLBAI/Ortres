@@ -86,8 +86,8 @@ async fn answers_as_node_does() {
         let method: Method = case["method"].as_str().unwrap().parse().unwrap();
         let app = &apps[case["tree"].as_str().unwrap()];
         let path = case["path"].as_str().unwrap();
-        let response = app.respond(&method, path, &header_map(&case["headers"]));
-        let actual = read(response.await).await;
+        let headers = header_map(&case["headers"]);
+        let actual = read(app.respond(&method, path, &headers).await).await;
         let answer = &case["answer"];
         let mut headers: BTreeMap<String, String> =
             serde_json::from_value(answer["headers"].clone()).unwrap();

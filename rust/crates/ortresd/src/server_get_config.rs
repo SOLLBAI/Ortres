@@ -19,7 +19,8 @@ use crate::project::node_projects::{NodeProjectFolders, Sources};
 use crate::server_config_parts::{
     DISCOVERY_TIMEOUT, ServerInputs, ServerParts, make_parts, read_interfaces,
 };
-use crate::server_settings::{SettingsClient, get_settings};
+use crate::server_keybindings::KEYBINDINGS_STATE;
+use crate::server_settings::{GET_SETTINGS, SettingsClient, ask_owner, get_settings};
 use crate::sidecar::Listen;
 
 pub const SERVER_GET_CONFIG: &str = "server.getConfig";
@@ -99,14 +100,23 @@ async fn answer(caller: &Caller) -> Result<Value, Failure> {
     Ok(config)
 }
 
-async fn keybindings(parts: &ServerParts) -> Option<crate::keybindings_file::KeybindingsState> {
+/// `{ keybindings, issues }`.
+pub async fn keybindings(caller: &Caller, parts: &ServerParts) -> Option<Value> {
+    if let Some(answer) = caller.node.ask_here(KEYBINDINGS_STATE, &Value::Null) {
+        return answer.await.ok();
+    }
     let path = parts.state_file("keybindings.json");
     let read = move || crate::keybindings_file::read_keybindings_state(&path);
-    tokio::task::spawn_blocking(read).await.ok()?
+    let state = tokio::task::spawn_blocking(read).await.ok()??;
+    Some(json!({ "keybindings": state.keybindings_json(), "issues": state.issues }))
 }
 
 /// The settings as this client reads them.
 pub async fn settings(caller: &Caller) -> Option<Value> {
+    let nothing = json!({});
+    if let Some(answer) = ask_owner(&caller.node, GET_SETTINGS, &nothing, caller.settings_client) {
+        return answer.await.ok();
+    }
     let (source, client) = (Arc::clone(&caller.settings), caller.settings_client);
     let read = move || get_settings(&source.path, source.managed_policy, client);
     tokio::task::spawn_blocking(read).await.ok()?
@@ -119,7 +129,7 @@ pub async fn load(
     parts: &Arc<ServerParts>,
     defer: bool,
 ) -> Result<Value, Failure> {
-    let keybindings = keybindings(parts).await.ok_or_else(hand_back)?;
+    let mut keybindings = keybindings(caller, parts).await.ok_or_else(hand_back)?;
     let settings = settings(caller).await.ok_or_else(hand_back)?;
     let (key, fingerprint) = parts.identity().await.ok_or_else(hand_back)?;
     let environment = parts.environment().await.ok_or_else(hand_back)?;
@@ -154,8 +164,8 @@ pub async fn load(
         "cwd": parts.inputs.cwd,
         "hostname": hostname,
         "keybindingsConfigPath": parts.state_file("keybindings.json").to_string_lossy(),
-        "keybindings": keybindings.keybindings_json(),
-        "issues": keybindings.issues,
+        "keybindings": keybindings["keybindings"].take(),
+        "issues": keybindings["issues"].take(),
         "inferenceServers": inference,
         "remoteOpenTargets": targets,
         "directEndpoints": endpoints,

@@ -143,8 +143,8 @@ const ATTACHMENTS_CREATE_UPLOAD_URL: &str = "attachments.createUploadUrl";
 const ATTACHMENTS_DELETE: &str = "attachments.delete";
 const ASSETS_CREATE_URL: &str = "assets.createUrl";
 const ASSETS_PERSIST_CHAT_ATTACHMENTS: &str = "assets.persistChatAttachments";
-const GET_SETTINGS: &str = "server.getSettings";
 use crate::server_list_text_generator_models::LIST_TEXT_GENERATOR_MODELS;
+use crate::server_settings::GET_SETTINGS;
 use crate::server_update_settings::UPDATE_SETTINGS;
 const SERVER_PROBE: &str = "server.probe";
 const SUBSCRIBE_VCS_BRANCH: &str = "subscribeVcsBranch";
@@ -1358,6 +1358,7 @@ pub fn router(
     let list_indexes = state.search_indexes.clone();
     let get_settings_scopes = scopes.clone();
     let get_settings_source = state.settings.clone();
+    let get_settings_node = Arc::clone(state.vcs.node());
     let probe_scopes = scopes.clone();
     let branch_scopes = scopes.clone();
     let branch_vcs = state.vcs.clone();
@@ -2139,8 +2140,18 @@ pub fn router(
         .unary(GET_SETTINGS, move |_, _| {
             let scopes = get_settings_scopes.clone();
             let settings = get_settings_source.clone();
+            let node = Arc::clone(&get_settings_node);
             async move {
                 require_scope(&scopes, "orchestration:read")?;
+                let here = crate::server_settings::ask_owner(
+                    &node,
+                    GET_SETTINGS,
+                    &json!({}),
+                    settings_client,
+                );
+                if let Some(answer) = here {
+                    return answer.await;
+                }
                 read_db(move || {
                     crate::server_settings::get_settings(
                         &settings.path,

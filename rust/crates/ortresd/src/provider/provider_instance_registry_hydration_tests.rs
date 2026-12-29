@@ -703,7 +703,7 @@ async fn gives_drivers_track_agent_when_a_host_without_port_discovery_was_built_
     assert!(hydrated.track_agent.is_some());
 }
 
-type Hydrated = (
+pub(crate) type Hydrated = (
     ProviderInstanceRegistryServices,
     Scope,
     HashMap<String, String>,
@@ -721,9 +721,17 @@ async fn hydrate_with(
     host_environment: HashMap<String, String>,
     driver: Arc<dyn AnyProviderDriver>,
 ) -> Hydrated {
+    hydrate_from(Arc::clone(settings) as _, host_environment, driver).await
+}
+
+pub(crate) async fn hydrate_from(
+    server_settings: Arc<dyn ServerSettingsService>,
+    host_environment: HashMap<String, String>,
+    driver: Arc<dyn AnyProviderDriver>,
+) -> Hydrated {
     let scope = Scope::default();
     let env = ProviderInstanceRegistryHydrationEnv {
-        server_settings: Arc::clone(settings) as _,
+        server_settings,
         dev_replay: dev_replay(None),
         local_agents: LocalAgentHost {
             platform: ortres_shared::host_process::platform().to_owned(),

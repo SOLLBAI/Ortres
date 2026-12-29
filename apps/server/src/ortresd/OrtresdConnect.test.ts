@@ -199,7 +199,7 @@ describe("OrtresdConnect", () => {
   it.live("refuses to link, sign or run a tunnel here", () =>
     Effect.gen(function* () {
       const { link, reachability, runtime, own } = yield* start({});
-      const exits = [
+      const exits: ReadonlyArray<Exit.Exit<unknown, object>> = [
         yield* Effect.exit(link.linkState()),
         yield* Effect.exit(link.unlink()),
         yield* Effect.exit(link.releaseManagedTunnelOnShutdown()),

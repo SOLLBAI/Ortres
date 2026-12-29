@@ -133,10 +133,10 @@ pub fn load(home: &dyn Home) -> Result<Loaded, SettingsError> {
     if legacy.bitbucket.is_some() || legacy.github.is_some() {
         let (hosts, moves) = source_control_hosts(&settings, &legacy);
         // The older names go once the new file is there; a copy that fails is tried again next time.
-        let copied = moves
-            .iter()
-            .map(|secret| copy_secret(home, secret))
-            .fold(true, |all, copied| all && copied);
+        let mut copied = true;
+        for secret in &moves {
+            copied &= copy_secret(home, secret);
+        }
         if copied {
             settings.insert("sourceControlHosts".to_owned(), Value::Object(hosts));
             old_secrets = moves;
@@ -337,7 +337,7 @@ fn source_control_hosts(
             if let Some(server_host) = server_host
                 && value == SECRET_REDACTED
             {
-                let host = base64_url_encode(&server_host.trim().to_lowercase());
+                let host = base64_url_encode(server_host.trim().to_lowercase());
                 moves.push(SecretMove {
                     from: format!("github-token-{host}"),
                     to: new_name("github", "tokens", Some(server_host)),

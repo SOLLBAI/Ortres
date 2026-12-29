@@ -100,32 +100,28 @@ const database = Effect.gen(function* () {
   }
 });
 
-try {
-  const identities = [];
-  for (const found of [undefined, 32, 0, 31, 33]) {
-    identities.push(
-      await Effect.runPromise(
-        identity(found).pipe(Effect.provide(layerIn(`identity-${found ?? "none"}`))),
-      ),
-    );
-  }
-  const made = await Effect.runPromise(database.pipe(Effect.provide(layerIn("database"))));
-  // The schema itself is in migrations.schema/head.json, which the port is compared with.
-  const head = JSON.parse(
-    NodeFS.readFileSync(
-      new URL("../../../rust/fixtures/golden/migrations.schema/head.json", import.meta.url),
-      "utf8",
+const identities = [];
+for (const found of [undefined, 32, 0, 31, 33]) {
+  identities.push(
+    await Effect.runPromise(
+      identity(found).pipe(Effect.provide(layerIn(`identity-${found ?? "none"}`))),
     ),
   );
-  for (const part of ["schema", "migrations"] as const) {
-    if (JSON.stringify(made[part]) !== JSON.stringify(head[part])) {
-      throw new Error(`${part} of a new database is not that of migrations.schema/head.json`);
-    }
-  }
-  const golden = { identities, database: { files: made.files, pragmas: made.pragmas } };
-  NodeFS.mkdirSync(NodePath.dirname(output), { recursive: true });
-  NodeFS.writeFileSync(output, `${JSON.stringify(golden, undefined, 2)}\n`);
-  console.log(JSON.stringify(golden, undefined, 1));
-} finally {
-  NodeFS.rmSync(root, { recursive: true, force: true });
 }
+const made = await Effect.runPromise(database.pipe(Effect.provide(layerIn("database"))));
+// The schema itself is in migrations.schema/head.json, which the port is compared with.
+const head = JSON.parse(
+  NodeFS.readFileSync(
+    new URL("../../../rust/fixtures/golden/migrations.schema/head.json", import.meta.url),
+    "utf8",
+  ),
+);
+for (const part of ["schema", "migrations"] as const) {
+  if (JSON.stringify(made[part]) !== JSON.stringify(head[part])) {
+    throw new Error(`${part} of a new database is not that of migrations.schema/head.json`);
+  }
+}
+const golden = { identities, database: { files: made.files, pragmas: made.pragmas } };
+NodeFS.mkdirSync(NodePath.dirname(output), { recursive: true });
+NodeFS.writeFileSync(output, `${JSON.stringify(golden, undefined, 2)}\n`);
+console.log(JSON.stringify(golden, undefined, 1));

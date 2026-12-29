@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 
 use ortres_shared::js_json;
@@ -12,6 +12,9 @@ use super::home::ProjectRow;
 use super::view::for_client;
 use super::*;
 use crate::auth_server_secret_store::SecretStoreError;
+use crate::provider::built_in_drivers::tests::no_name;
+use crate::provider::drivers::antigravity_driver::driver_tests::{Fixture, soon};
+use crate::provider::provider_instance_registry_hydration::tests::hydrate_from;
 use crate::server_settings::SettingsClient;
 use crate::server_settings_codec::patch::{decode_instance_mutation, decode_server_patch};
 use crate::server_settings_codec::{default_server_settings, encode_server_settings};
@@ -345,7 +348,7 @@ async fn owns_the_settings_as_node_does() {
             let then = Value::from(then);
             assert_eq!(
                 then,
-                plain(&expected["then"]),
+                plain(&expected["next"]),
                 "{name}, stopped before {before}"
             );
         }
@@ -395,6 +398,35 @@ async fn says_which_read_of_the_database_failed() {
     std::fs::remove_file(running.state_dir.join("statev2.sqlite")).unwrap();
     let error = running.service.get().await.unwrap_err();
     assert_eq!(error.operation, "read-provider-history");
+}
+
+/// With a made-up driver, whose agent has no on/off choice in the file yet.
+#[tokio::test]
+async fn builds_and_follows_the_provider_instances() {
+    let file = r#"{ "providerInstances": { "noname": { "driver": "noname" } } }"#;
+    let running = Case::new(&json!({}), &json!({ "file": file }));
+    let _watch = running.service.start().await.unwrap();
+    let fixture = Fixture::new();
+    let (driver, _up) = no_name(&fixture);
+    let service = Arc::new(running.service.clone());
+    let (services, scope, _) = hydrate_from(service, HashMap::new(), driver).await;
+    let is_on = || {
+        let instance = services.registry.get_instance("noname");
+        instance.unwrap().enabled
+    };
+    assert!(is_on());
+    let path = running.state_dir.join("settings.json");
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved["providerInstances"]["noname"]["enabled"], true);
+
+    let mut changes = services.registry.subscribe_changes();
+    let mut edited = saved;
+    edited["providerInstances"]["noname"]["enabled"] = json!(false);
+    std::fs::write(&path, edited.to_string()).unwrap();
+    while is_on() {
+        soon(changes.recv()).await.unwrap();
+    }
+    scope.close().await;
 }
 
 #[tokio::test]

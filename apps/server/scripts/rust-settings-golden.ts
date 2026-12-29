@@ -605,13 +605,12 @@ const run = Effect.fn("run")(function* (home: Home, steps: ReadonlyArray<Step>) 
   });
   const files = FileSystem.FileSystem.of({
     ...fs,
-    rename: (from, to) =>
-      NodePath.resolve(to) === settingsPath
-        ? about("settings.json").pipe(
-            Effect.mapError(() => refused),
-            Effect.andThen(fs.rename(from, to)),
-          )
-        : fs.rename(from, to),
+    rename: Effect.fn("rename")(function* (from: string, to: string) {
+      if (NodePath.resolve(to) === settingsPath) {
+        yield* about("settings.json").pipe(Effect.mapError(() => refused));
+      }
+      yield* fs.rename(from, to);
+    }),
   });
   const layerStore = Layer.effect(
     ServerSecretStore.ServerSecretStore,
@@ -629,10 +628,15 @@ const run = Effect.fn("run")(function* (home: Home, steps: ReadonlyArray<Step>) 
         );
       return ServerSecretStore.ServerSecretStore.of({
         ...store,
-        set: (name, value) => guard(name).pipe(Effect.andThen(store.set(name, value))),
-        // A removal that fails reports the same way to the settings.
-        remove: (name) =>
-          guard(name).pipe(Effect.andThen(store.remove(name))) as ReturnType<typeof store.remove>,
+        set: Effect.fn("set")(function* (name: string, value: Uint8Array) {
+          yield* guard(name);
+          yield* store.set(name, value);
+        }),
+        remove: Effect.fn("remove")(function* (name: string) {
+          // A removal that fails reports the same way to the settings.
+          yield* guard(name) as ReturnType<typeof store.remove>;
+          yield* store.remove(name);
+        }),
       });
     }),
   ).pipe(Layer.provide(ServerSecretStore.layer));
@@ -658,7 +662,7 @@ const run = Effect.fn("run")(function* (home: Home, steps: ReadonlyArray<Step>) 
         reconcileBranch: () => Effect.void,
         threadRecords: Effect.void,
       });
-      const handlers: Record<string, (payload: unknown) => Effect.Effect<unknown, unknown>> = {
+      const handlers: Record<string, (payload: unknown) => Effect.Effect<unknown, Error>> = {
         ...(yield* OrtresdOrchestration.makeHandlers),
         ...(yield* OrtresdOrchestrationHost.makeHandlers.pipe(
           Effect.provideService(UsageLimitSources.UsageLimitSources, {} as never),
@@ -773,7 +777,7 @@ const record = Effect.fn("record")(function* (entry: Case) {
   if (entry.stops) {
     for (const { before, ...left } of stops) {
       const again = yield* run(left, []);
-      restarted.push({ before, left, then: again.results[0] });
+      restarted.push({ before, left, next: again.results[0] });
     }
   }
   return {

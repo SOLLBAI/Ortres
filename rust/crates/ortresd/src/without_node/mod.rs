@@ -7,6 +7,7 @@
 
 mod facts;
 mod identity_seed;
+mod keybindings;
 mod new_database;
 mod options;
 mod settings;
@@ -29,6 +30,7 @@ use ortres_store::migrations::LATEST_MIGRATION_ID;
 use serde_json::json;
 use tokio::net::TcpListener;
 
+use self::keybindings::Keybindings;
 use self::options::{DEFAULT_PORT, Given, Options};
 use self::settings::SettingsService;
 use crate::auth_server_secret_store::{ServerSecretStore, chmod};
@@ -82,7 +84,7 @@ async fn serve_home(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow
     let options = options::read(given).await?;
     let listen = prepare_home(&options, held).await?;
     let mut prepared = crate::prepare().await?;
-    let (settings, _watch) = own_settings(&options, &prepared).await?;
+    let (settings, _watches) = own_settings(&options, &prepared).await?;
     let port = serve(&listen, options.static_dir.clone(), &mut prepared).await?;
     let origin = crate::net::resolve_local_origin(listen.host.as_deref(), port);
     println!("Serving the web app at {origin} without Node.");
@@ -102,17 +104,25 @@ async fn serve_home(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow
     bail!("a listener stopped")
 }
 
-/// Makes this process the owner of the settings, for every part that asks Node about them.
+/// Makes this process the owner of the settings and the keybindings, for every part that asks Node
+/// about them.
 async fn own_settings(
     options: &Options,
     prepared: &crate::Prepared,
-) -> anyhow::Result<(SettingsService, AbortOnDrop)> {
+) -> anyhow::Result<(SettingsService, [AbortOnDrop; 2])> {
     let state_dir = options.base_dir.join("userdata");
     let settings = SettingsService::open(&state_dir, state_dir.join("statev2.sqlite"))?;
-    let watch = settings.start().await?;
-    let node = prepared.vcs.node();
-    node.answer_here(settings::answers::answer_here(settings.clone()));
-    Ok((settings, watch))
+    let keybindings = Keybindings::of(state_dir.join("keybindings.json"));
+    let watches = [settings.start().await?, keybindings.start().await?];
+    let about_settings = settings::answers::answer_here(settings.clone());
+    let about_keybindings = keybindings.answer_here();
+    prepared
+        .vcs
+        .node()
+        .answer_here(Box::new(move |tag, payload| {
+            about_settings(tag, payload).or_else(|| about_keybindings(tag, payload))
+        }));
+    Ok((settings, watches))
 }
 
 /// Opens the public listener, with the web app where `proxy.rs` expects Node. Returns its port.
@@ -123,6 +133,7 @@ async fn serve(
 ) -> anyhow::Result<u16> {
     let in_nodes_place = TcpListener::bind("127.0.0.1:0").await?;
     prepared.internal_port = in_nodes_place.local_addr()?.port();
+    prepared.socket = crate::socket::Behind::Nothing;
     let app = Router::new()
         .fallback(web_app::answer)
         .with_state(Arc::new(web_app::WebApp::open(static_dir)));
@@ -345,6 +356,7 @@ mod tests {
             async move { node.call(tag, json!({}), Duration::from_secs(30)).await }
         };
         assert_eq!(ask("peerLinksEnabled").await, Ok(json!(false)));
+        assert!(options.base_dir.join("userdata/keybindings.json").is_file());
         assert_eq!(ask("anotherTag").await, Err(NodeCallError::NotConnected));
         let port = serve(&listen, options.static_dir.clone(), &mut prepared)
             .await

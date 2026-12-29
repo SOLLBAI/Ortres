@@ -138,6 +138,20 @@ impl NodeCalls {
         let _ = self.here.set(answer);
     }
 
+    /// Whether this process answers in place of Node.
+    pub fn answers_here(&self) -> bool {
+        self.here.get().is_some()
+    }
+
+    /// The answer of this process to `tag`, or `None` where that is for Node.
+    pub fn ask_here(
+        &self,
+        tag: &str,
+        payload: &Value,
+    ) -> Option<BoxFuture<'static, Result<Value, Vec<CauseReason>>>> {
+        self.here.get().and_then(|here| here(tag, payload))
+    }
+
     /// Whether Node takes calls now.
     pub fn is_connected(&self) -> bool {
         self.inner().link.is_some()
@@ -151,7 +165,7 @@ impl NodeCalls {
     }
 
     async fn ask(&self, tag: &str, payload: Value) -> Answer {
-        if let Some(answer) = self.here.get().and_then(|here| here(tag, &payload)) {
+        if let Some(answer) = self.ask_here(tag, &payload) {
             return answer.await.map_err(NodeCallError::Failed);
         }
         let _turn = match &self.turns {
@@ -243,6 +257,7 @@ impl Drop for Forget<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::FutureExt;
     use pretty_assertions::{assert_eq, assert_ne};
 
     const LONG: Duration = Duration::from_secs(30);
@@ -266,6 +281,7 @@ mod tests {
     async fn fails_fast_without_node() {
         let calls = NodeCalls::default();
         assert!(!calls.is_connected());
+        assert!(!calls.answers_here());
         assert_eq!(
             calls.call("x", Value::Null, LONG).await,
             Err(NodeCallError::NotConnected)
@@ -284,6 +300,7 @@ mod tests {
             };
             Some(futures::future::ready(answer).boxed())
         }));
+        assert!(part.answers_here());
         assert_eq!(part.call("here", json!(1), LONG).await, Ok(json!(1)));
         assert_eq!(
             calls.call("failing", Value::Null, LONG).await,

@@ -28,7 +28,7 @@ use crate::agent_sessions::SettingsSource;
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::methods::{HandBack, hand_back_because, require_scope};
 use crate::node_calls::NodeCalls;
-use crate::server_settings::{SettingsClient, answer_from_file, js_reorders_key};
+use crate::server_settings::{SettingsClient, answer_from_file, ask_owner, js_reorders_key};
 use crate::server_settings_codec::patch::{decode_client_patch, decode_instance_mutation};
 use crate::shared_file_turn::{SharedFiles, StillHeld, take_turn};
 
@@ -41,7 +41,7 @@ pub(crate) struct Update {
 }
 
 impl Update {
-    fn read(payload: &Value) -> Option<Self> {
+    pub(crate) fn read(payload: &Value) -> Option<Self> {
         let payload = payload.as_object()?;
         if payload
             .keys()
@@ -117,7 +117,14 @@ pub fn route(
             Ok(update)
         });
         let (node, target) = (Arc::clone(&node), target.clone());
-        async move { answer(node, target, update?).await }.boxed()
+        async move {
+            let update = update?;
+            if let Some(answer) = ask_owner(&node, UPDATE_SETTINGS, &payload, target.client) {
+                return answer.await;
+            }
+            answer(node, target, update).await
+        }
+        .boxed()
     })
 }
 

@@ -251,7 +251,9 @@ unlinks this environment, and which secrets each step wrote. No relay is asked: 
 from fixed bytes, the clock stands still, and `{{name}}` stands for what differs in every run.
 `cloud::connect_credentials::tests` repeats the steps under `/api/t3-connect`, and
 `cloud::link_state::tests` those under `/api/connect`. The `route.*` steps are answered before
-Connect is asked, so they are for the routes. Record it again from `apps/server` with:
+Connect is asked, so they are for the routes. `clientSteps` holds what each route under
+`/api/connect` answers per scope, over real sign-in, to a readable and an unreadable payload;
+`auth::environment_auth::http_routes::tests` repeats it. Record it again from `apps/server` with:
 
 ```sh
 node scripts/rust-connect-golden.ts ../../rust/fixtures/golden/connect/node.json
@@ -308,17 +310,19 @@ node scripts/rust-web-app-golden.ts ../../rust/fixtures/golden/web_app/node.json
 node scripts/rust-server-options-golden.ts ../../rust/fixtures/golden/server_options/node.json
 ```
 
-## `settings_owner`
+## `settings_owner` and `keybindings_owner`
 
 `node.json` holds what `ServerSettingsService` makes of made-up settings files, secrets and rows:
 the settings after each step (only what differs from the defaults), what it tells its subscribers,
 the file and the secrets it leaves, the order of its writes, and its answers to ortresd's requests.
 Where `restarted` is there, it is what a new server makes of the home as it was before each write.
-`without_node::settings::tests` in ortresd repeats the steps. Record it again from `apps/server`
-with:
+`without_node::settings::tests` in ortresd repeats the steps. `keybindings_owner/node.json` holds the
+same for the `Keybindings` service, with each default as its place in the list; `keybindings::tests`
+beside it repeats those. Record them again from `apps/server` with:
 
 ```sh
 node scripts/rust-settings-golden.ts ../../rust/fixtures/golden/settings_owner/node.json
+node scripts/rust-keybindings-golden.ts ../../rust/fixtures/golden/keybindings_owner/node.json
 ```
 
 ## `socket_e2ee`

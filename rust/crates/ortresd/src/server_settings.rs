@@ -66,11 +66,17 @@
 //! The file is read on every request, so a hand edit or a `server.updateSettings` that Node
 //! wrote is seen at once; Node's cache follows the same file through its watcher.
 
+use crate::node_calls::NodeCalls;
 use crate::settings_models::decode_model_fields;
 use crate::settings_nested::decode_nested_fields;
 use crate::settings_plain::{decode_plain_fields, provider_instance_id, trimmed_non_empty};
-use serde_json::{Map, Value};
+use futures::FutureExt as _;
+use futures::future::BoxFuture;
+use ortres_protocol::{CauseReason, Failure};
+use serde_json::{Map, Value, json};
 use std::path::Path;
+
+pub const GET_SETTINGS: &str = "server.getSettings";
 
 /// `ServerSettings` field order (packages/contracts/src/settings.ts); the wire object follows it.
 const FIELD_ORDER: [&str; 96] = [
@@ -393,6 +399,32 @@ pub struct SettingsClient {
     pub secret_references: bool,
     /// `HTTP_USAGE_LIMIT_SOURCES_CAPABILITY`: usage limit sources of every kind.
     pub http_usage_limit_sources: bool,
+}
+
+/// Asks the owner of the settings in this process, which there is only without Node
+/// (`without_node/settings/clients.rs`).
+pub fn ask_owner(
+    node: &NodeCalls,
+    tag: &str,
+    input: &Value,
+    client: SettingsClient,
+) -> Option<BoxFuture<'static, Result<Value, Failure>>> {
+    if !node.answers_here() {
+        return None;
+    }
+    let asked = json!({
+        "input": input,
+        "secretReferences": client.secret_references,
+        "httpUsageLimitSources": client.http_usage_limit_sources,
+    });
+    let answer = node.ask_here(tag, &asked)?.map(|answer| {
+        answer.map_err(|reasons| match reasons.into_iter().next() {
+            Some(CauseReason::Fail(error)) => Failure::Fail(error),
+            Some(CauseReason::Die(defect)) => Failure::Die(defect),
+            _ => Failure::Die(json!("The settings did not answer")),
+        })
+    });
+    Some(answer.boxed())
 }
 
 /// `application/x-www-form-urlencoded` decoding of one name or value, as `URLSearchParams`

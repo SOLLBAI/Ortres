@@ -169,7 +169,11 @@ const layerFiles = Layer.effect(
   Effect.map(FileSystem.FileSystem, (fs) =>
     FileSystem.FileSystem.of({
       ...fs,
-      makeDirectory: (path, options) => fs.makeDirectory(requireGoldenPath(path), options),
+      makeDirectory: Effect.fn("makeDirectory")(function* (
+        ...[path, options]: Parameters<typeof fs.makeDirectory>
+      ) {
+        yield* fs.makeDirectory(requireGoldenPath(path), options);
+      }),
     }),
   ),
 ).pipe(Layer.provideMerge(NodeServices.layer));

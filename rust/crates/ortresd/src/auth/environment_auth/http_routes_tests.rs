@@ -437,6 +437,8 @@ async fn answers_the_clients_of_connect_as_node_does() {
             assert_eq!(body, step["answer"], "{name}");
         }
     }
+    // Of the preferences above.
+    assert_eq!(connect.catch_ups().next().await, Some(()));
     let mut steps = golden["steps"].as_array().unwrap().iter();
     let link = steps.find(|step| step["name"] == "link").unwrap();
     let token = server.token(Some(&["relay:configure"])).await;

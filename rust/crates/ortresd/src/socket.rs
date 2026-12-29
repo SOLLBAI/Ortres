@@ -43,7 +43,6 @@ const SESSION_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 pub enum Behind {
     /// Signs each client in, and answers what is not ported.
     Node,
-    #[allow(dead_code)] // For `without_node`, once clients can sign in there.
     Nothing,
 }
 

@@ -1,7 +1,7 @@
 //! The server's E2EE identity key, which `apps/server/src/auth/ServerE2eeIdentity.ts` makes on
 //! first use. Clients pin it, so a seed that is there is never replaced, not even a broken one.
 
-use anyhow::{Context, bail};
+use anyhow::bail;
 
 use crate::auth_server_secret_store::{SecretStoreError, ServerSecretStore};
 use crate::server_config_parts::IDENTITY_SECRET_NAME;

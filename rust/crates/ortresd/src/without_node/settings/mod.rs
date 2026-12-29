@@ -5,8 +5,10 @@
 //! One lock covers each read and write, so a read during a write waits for its end.
 
 pub mod answers;
+pub mod clients;
 mod home;
 mod load;
+mod providers;
 mod view;
 
 use std::fmt;
@@ -31,7 +33,7 @@ use crate::watch_directory_replacements::{
 };
 
 /// A save makes several events, the first perhaps before its text is written.
-const DEBOUNCE: Duration = Duration::from_millis(100);
+pub(super) const DEBOUNCE: Duration = Duration::from_millis(100);
 const OPEN_WAIT: Duration = Duration::from_secs(1);
 
 /// `ServerSettingsError`. Holds no secret.
@@ -233,6 +235,10 @@ impl SettingsService {
             .unwrap_or_else(|error| Err(SettingsError::new("read-file", error.to_string())))
     }
 
+    fn path(&self) -> &Path {
+        self.0.home.path()
+    }
+
     pub async fn get(&self) -> Result<Settings, SettingsError> {
         self.run(Owner::get).await
     }
@@ -320,10 +326,10 @@ impl SettingsService {
     }
 }
 
-type Events = BoxStream<'static, ()>;
+pub(super) type Events = BoxStream<'static, ()>;
 
 /// Resolves once the watch is there, or cannot be.
-async fn watched(path: &Path) -> Events {
+pub(super) async fn watched(path: &Path) -> Events {
     let (ready, mut is_ready) = watch::channel(false);
     let events = watch_directory_entry(path, ready);
     let _ = is_ready.wait_for(|ready| *ready).await;
