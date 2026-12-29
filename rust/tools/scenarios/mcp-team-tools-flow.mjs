@@ -328,10 +328,9 @@ export const mcpTeamToolsFlow = {
         tasks: [{ card: 1, to: "Other" }],
       });
       await manager.tool("team.send.busy", "team_send", { message: "@Worker: also this" });
-      await manager.tool("team.send.missingCard", "team_send", {
-        message: "Please",
-        tasks: [{ card: 99, to: "Other" }],
-      });
+      // Node may have promised a card that ortresd does not know, so an unknown one is Node's.
+      const missingCard = { message: "Please", tasks: [{ card: 99, to: "Other" }] };
+      await manager.tool("team.send.missingCard", "team_send", missingCard, NODE);
       await manager.tool("team.send.unknownReply", "team_send", {
         message: "Yes",
         reply: "m000000",
@@ -381,9 +380,8 @@ export const mcpTeamToolsFlow = {
         before: 2,
       });
       await manager.tool("team.queueRemove", "team_queue_remove", { keys: ["docs"] });
-      await manager.tool("team.queueRemove.refused", "team_queue_remove", {
-        keys: ["card #2", "nothing"],
-      });
+      const unknownKey = { keys: ["card #2", "nothing"] };
+      await manager.tool("team.queueRemove.refused", "team_queue_remove", unknownKey, NODE);
 
       await member.tool("team.ruleAdd", "team_rule_add", { rule: "Review every change" });
       await member.tool("team.ruleAdd.duplicate", "team_rule_add", { rule: "write tests first" });
