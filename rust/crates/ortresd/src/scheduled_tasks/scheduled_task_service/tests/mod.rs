@@ -3,7 +3,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures::FutureExt;
@@ -45,6 +45,8 @@ pub(super) struct FakeThreads {
     /// The run `waitForThread` answers.
     pub waited_run: Mutex<Option<Value>>,
     pub non_git: Mutex<bool>,
+    /// As before the threads run.
+    pub are_missing: AtomicBool,
 }
 
 impl FakeThreads {
@@ -64,6 +66,10 @@ impl FakeThreads {
 }
 
 impl ScheduledTaskThreads for FakeThreads {
+    fn are_ready(&self) -> bool {
+        !self.are_missing.load(Ordering::SeqCst)
+    }
+
     fn launch(&self, input: ThreadLaunchInput) -> BoxFuture<'_, Result<String, String>> {
         async move {
             let thread_id = format!("thread-{}", input.command_id);
@@ -303,6 +309,8 @@ mod interval;
 mod rpc;
 mod schedule;
 mod service;
+mod two_processes;
 mod webhook;
 mod webhook_queue;
+mod webhook_route;
 mod without_node;

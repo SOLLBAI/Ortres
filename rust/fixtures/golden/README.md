@@ -349,6 +349,18 @@ Record it again from `apps/server` with:
 node scripts/rust-turn-answers-golden.ts ../../rust/fixtures/golden/turn_answers/node.json
 ```
 
+## `claude_history`
+
+`node.json` holds what the Agent SDK of the installed version resolves from made-up settings files of
+Claude Code and which messages it reads from made-up sessions, in a temporary `CLAUDE_CONFIG_DIR`. The
+managed settings of the machine that records would show in it, so record on one without them.
+`claude_adapter_v2::local_history::tests` in ortresd repeats the cases. Record it again after an
+update of the SDK, from `apps/server`, with:
+
+```sh
+node scripts/rust-claude-history-golden.ts ../../rust/fixtures/golden/claude_history/node.json
+```
+
 ## `socket_e2ee`
 
 `node.json` holds what the real client and server of `packages/shared/src/socketE2ee.ts` write to
@@ -391,6 +403,29 @@ ortresd repeats the steps. Record it again from `apps/server` with:
 
 ```sh
 node scripts/rust-thread-credentials-golden.ts ../../rust/fixtures/golden/thread_credentials/node.json
+```
+
+## `crash_recovery`
+
+`sequences.jsonl` holds what Node's `ProviderRuntimeRecoveryService` does with the threads of a server
+that crashed or quit, in the format of `orchestrator` and with its harness: made-up threads in a
+database in memory, and the whole database after each step. The world tests of the orchestrator in
+`ortres-orchestration` repeat the steps. In the lot `several` they ignore the order of events, because
+Rust stops the sessions of a pass after all its threads. Record it again, or check it with `--check`,
+from the root with:
+
+```sh
+node rust/fixtures/golden/crash_recovery/record.mts
+```
+
+## `thread_dispatch`
+
+`node.json` holds what Node answers `orchestrationDispatch` about projects and threads, with a made-up
+thread in a database in memory. A step without an `answer` died. `without_node::thread_dispatch` in
+ortresd repeats the steps. Record it again, or check it with `--check`, from the root with:
+
+```sh
+node rust/fixtures/golden/thread_dispatch/record.mts
 ```
 
 ## `server_answers`
@@ -449,6 +484,18 @@ them. Record it again from `apps/server` with:
 
 ```sh
 node scripts/rust-work-without-node-golden.ts ../../rust/fixtures/golden/work_without_node/node.json
+```
+
+## `webhook_route`
+
+`node.json` holds what Node's webhook route answers over HTTP, with what each request started and
+stored: paths, sizes, signatures, repeats, the rate limit and the proofs of the relay, which made-up
+keys sign. The recorder makes the threads and the time.
+`scheduled_task_service::tests::webhook_route` in ortresd repeats the requests. Record it again from
+`apps/server` with:
+
+```sh
+node scripts/rust-webhook-route-golden.ts ../../rust/fixtures/golden/webhook_route/node.json
 ```
 
 ## `mcp_oauth`

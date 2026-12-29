@@ -200,6 +200,42 @@ impl Inner {
         self.next_run_at(task.enabled, &task.schedule, started.unwrap_or(now))
     }
 
+    /// `markRunning` for a due run, unless its row changed since `task` was read: another process
+    /// on the same database may have taken the run, which `active_runs` does not show.
+    async fn claim_due_run(
+        &self,
+        task: &ScheduledTask,
+        started_at: &str,
+    ) -> Result<bool, ScheduledTaskError> {
+        let claimed = self.services.sql.run(|connection| {
+            connection.execute(
+                "UPDATE scheduled_tasks
+        SET updated_at = ?1,
+            last_run_at = ?1,
+            last_run_webhook_delivery_id = NULL,
+            last_run_status = 'running',
+            last_run_error = NULL
+        WHERE task_id = ?2
+          AND created_at = ?3
+          AND next_run_at IS ?4
+          AND last_run_at IS ?5
+          AND last_run_status <> 'running'",
+                params![
+                    started_at,
+                    task.id,
+                    task.created_at,
+                    task.next_run_at,
+                    task.last_run_at
+                ],
+            )
+        });
+        claimed.await.map(|rows| rows > 0).map_err(|cause| {
+            ScheduledTaskError::new("Could not mark schedule task as running.")
+                .task(&task.id)
+                .cause(cause)
+        })
+    }
+
     /// `markRunning`.
     async fn mark_running(
         &self,
@@ -799,6 +835,11 @@ impl Inner {
         }
 
         match webhook {
+            None if trigger == Trigger::Scheduled => {
+                if !self.claim_due_run(&active, &started_iso).await? {
+                    return Ok(RunResult::untouched(active));
+                }
+            }
             None => self.mark_running(&active.id, &started_iso, None).await?,
             Some(webhook) => {
                 let sql = &self.services.sql;

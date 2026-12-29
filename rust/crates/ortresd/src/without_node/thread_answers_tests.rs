@@ -112,11 +112,6 @@ async fn refuses_in_words_what_needs_node() {
         ask("orchestrationAntigravity", launch).await,
         refused(NO_ANTIGRAVITY)
     );
-    let error = json!({ "reason": "runner_unavailable", "detail": NO_ACP_AGENTS });
-    assert_eq!(
-        ask("orchestrationAgentResolve", json!({})).await,
-        Ok(json!({ "error": error }))
-    );
 }
 
 #[tokio::test]

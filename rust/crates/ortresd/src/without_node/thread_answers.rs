@@ -1,6 +1,5 @@
 //! What the orchestrator still asks of Node, answered from the parts of this process
-//! (OrtresdOrchestrationHost.ts, OrtresdProviderInstances.ts, OrtresdThreadCleanup.ts and
-//! OrtresdThreadAgents.ts).
+//! (OrtresdOrchestrationHost.ts, OrtresdProviderInstances.ts and OrtresdThreadCleanup.ts).
 
 use std::sync::Arc;
 
@@ -31,7 +30,6 @@ use crate::usage::usage_limit_sources_host::USAGE_LIMIT_SOURCES;
 
 type Answer = Result<Value, Vec<CauseReason>>;
 
-const NO_ACP_AGENTS: &str = "This server cannot start agents of the ACP registry without Node yet.";
 const NO_ANTIGRAVITY: &str = "This server cannot run Antigravity without Node yet.";
 const NO_CURSOR: &str = "This server cannot run Cursor without Node: its SDK is JavaScript.";
 const NO_MUSE: &str = "This server cannot run Muse Code without Node: its SDK is JavaScript.";
@@ -119,12 +117,6 @@ pub fn answer_here(providers: Registered, settings: ReadSettings) -> AnswerHere 
             "orchestrationProviderRefresh" => {
                 |threads, payload| async move { threads.refresh(&payload).await }.boxed()
             }
-            "orchestrationAgentResolve" => |_, _| {
-                let error = json!({ "reason": "runner_unavailable", "detail": NO_ACP_AGENTS });
-                std::future::ready(Ok(json!({ "error": error }))).boxed()
-            },
-            // Of agents that never start here, and the native log, which this server does not keep.
-            "orchestrationAgentEvents" => |_, _| std::future::ready(Ok(Value::Null)).boxed(),
             "orchestrationAntigravity" => |_, _| refuse(NO_ANTIGRAVITY),
             "orchestrationCursorKey" => |_, _| refuse(NO_CURSOR),
             "orchestrationSdkWorker" => |_, payload| match payload["worker"].as_str() {

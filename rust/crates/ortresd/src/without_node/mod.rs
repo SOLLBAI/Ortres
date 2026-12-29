@@ -6,6 +6,8 @@
 //! other program can take that port and read the secret in those requests.
 
 mod access_feed;
+pub mod acp_registry_answers;
+mod acp_registry_catalog;
 mod desktop;
 mod facts;
 pub mod feeds;
@@ -52,6 +54,9 @@ use axum::Router;
 use axum::middleware::from_fn_with_state;
 use futures::StreamExt as _;
 use futures::stream;
+use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordinator::{
+    AcpRegistryRuntimeCoordinator, make as make_coordinator,
+};
 use ortres_provider::provider_core::server_provider_continuation_requests::{
     self, ProviderContinuationRequests,
 };
@@ -68,6 +73,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+use self::acp_registry_catalog::Catalog;
 use self::keybindings::Keybindings;
 use self::options::{DEFAULT_PORT, Given, Options};
 use self::provider_answers::{Providers, Registered};
@@ -161,9 +167,26 @@ async fn serve_home(
     let options = options::read(given).await?;
     let listen = prepare_home(&options, held).await?;
     ortres_fs::collation::sort_alone(&listen.collation_locale);
+    let desktop = options.desktop_bootstrap.as_ref();
+    if let Some(secret) = desktop.and_then(|desktop| desktop.readiness.as_ref()) {
+        crate::http_without_node::prove_launch_with(secret.value().to_owned());
+    }
     let mut prepared = crate::prepare().await?;
     let (registered, registration) = watch::channel(None);
-    let owned = own_settings(&options, &prepared, registration).await?;
+    // One pair for the providers and for what answers about their agents.
+    let agents_of_registry = (
+        Arc::new(Catalog::new(&options.base_dir)?),
+        make_coordinator(),
+    );
+    agents_of_registry.0.sweep_temp_folders().await;
+    acp_registry_answers::own_sign_in_pages(&agents_of_registry.1);
+    let owned = own_settings(
+        &options,
+        &prepared,
+        registration,
+        agents_of_registry.clone(),
+    )
+    .await?;
     let (settings, credentials, devices, (desktop, _watches)) = owned;
     terminal_without_node::start_terminals(prepared.vcs.node(), &options.base_dir)
         .map_err(anyhow::Error::msg)?;
@@ -186,7 +209,14 @@ async fn serve_home(
     let continuation_requests = server_provider_continuation_requests::layer();
     let providers = async {
         let shared = (mcp_sessions.clone(), continuation_requests.clone());
-        let started = start_providers(&options, &prepared, settings.clone(), shared, agents);
+        let started = start_providers(
+            &options,
+            &prepared,
+            settings.clone(),
+            shared,
+            agents_of_registry,
+            agents,
+        );
         let started = started.await.context("the providers did not start")?;
         registered.send_replace(Some(Arc::clone(&started)));
         // Before anybody can sign in, and only where somebody can.
@@ -226,12 +256,15 @@ async fn serve_home(
     bail!("a listener stopped")
 }
 
+type AgentsOfRegistry = (Arc<Catalog>, AcpRegistryRuntimeCoordinator);
+
 /// After [`crate::serve`], which makes the services that this takes from it.
 async fn start_providers(
     options: &Options,
     prepared: &crate::Prepared,
     settings: SettingsService,
     (mcp_sessions, continuation_requests): (McpProviderSessions, ProviderContinuationRequests),
+    (acp_registry, acp_coordinator): AgentsOfRegistry,
     agents: &Scope,
 ) -> anyhow::Result<Arc<Providers>> {
     let state_dir = options.base_dir.join("userdata");
@@ -245,6 +278,8 @@ async fn start_providers(
         should_run_scope_work: prepared.background.should_run_scope_work(),
         mcp_sessions,
         continuation_requests,
+        acp_registry,
+        acp_coordinator,
         paths: ProviderHostPaths {
             cwd: text(&options.cwd)?.to_owned(),
             base_dir: text(&options.base_dir)?.to_owned(),
@@ -289,6 +324,7 @@ async fn own_settings(
     options: &Options,
     prepared: &crate::Prepared,
     providers: Registered,
+    (acp_registry, acp_coordinator): AgentsOfRegistry,
 ) -> anyhow::Result<(
     SettingsService,
     Arc<ThreadCredentials>,
@@ -311,6 +347,12 @@ async fn own_settings(
     let about_providers = provider_answers::answer_here(providers.clone());
     let about_turns = turn_answers::answer_here(providers.clone(), settings.clone());
     let about_upkeep = upkeep_answers::answer_here(providers.clone());
+    let about_acp_agents = acp_registry_answers::answer_here(
+        acp_registry,
+        acp_coordinator,
+        providers.clone(),
+        settings.clone(),
+    );
     let of_threads = providers.clone();
     let registered = providers.clone();
     let told_settings = settings.clone();
@@ -425,6 +467,7 @@ async fn own_settings(
                 .or_else(|| about_texts(tag, payload))
                 .or_else(|| about_credentials(tag, payload))
                 .or_else(|| about_work(tag, payload))
+                .or_else(|| about_acp_agents(tag, payload))
                 .or_else(|| about_threads(tag, payload))
                 .or_else(|| about_server(tag, payload))
         }));
@@ -504,6 +547,8 @@ async fn prepare_home(
     let secrets_dir = state_dir.join("secrets");
     let secrets = ServerSecretStore::open(&secrets_dir)?;
     identity_seed::ensure(&secrets)?;
+    // Upload links are only signed with a key that is there.
+    secrets.get_or_create_random("asset-access-signing-key", 32)?;
     // Not on another thread: a stop request then waits until the file is there or is not. Being
     // killed is safe at any point.
     new_database::ensure(&database, &mut |line| println!("{line}"))?;
@@ -670,7 +715,11 @@ mod tests {
         let mut prepared = crate::prepare().await.unwrap();
         // Nothing registers providers, so that no program of this machine is started.
         let (_registered, registration) = watch::channel(None);
-        let _settings = own_settings(&options, &prepared, registration)
+        let agents_of_registry = (
+            Arc::new(Catalog::new(&options.base_dir).unwrap()),
+            make_coordinator(),
+        );
+        let _settings = own_settings(&options, &prepared, registration, agents_of_registry)
             .await
             .unwrap();
         let ask = |tag: &'static str| {

@@ -5,8 +5,7 @@
 
 use std::time::Duration;
 
-use futures::future::BoxFuture;
-use futures::stream::{StreamExt as _, iter};
+use futures::future::{BoxFuture, join_all};
 use ortres_shared::js_text::is_js_space;
 use reqwest::Url;
 use serde::Serialize;
@@ -106,14 +105,11 @@ pub async fn resolve_thread_title_links(
             break;
         }
     }
-    let summaries: Vec<String> = iter(
-        links
-            .into_iter()
-            .map(|(url, lookup)| summarize(url, lookup)),
-    )
-    .buffered(2)
-    .collect()
-    .await;
+    // Not a buffered stream: that keeps the closure, and the future is then not provably `Send`.
+    let lookups = links
+        .into_iter()
+        .map(|(url, lookup)| summarize(url, lookup));
+    let summaries: Vec<String> = join_all(lookups).await;
     if summaries.is_empty() {
         None
     } else {

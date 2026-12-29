@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use futures::future::{BoxFuture, FutureExt as _};
-use ortres_orchestration::orchestrator::OrchestratorError;
+use ortres_orchestration::orchestrator::{OrchestratorError, OrchestratorV2DispatchResult};
 use ortres_orchestration::thread_management_service::ThreadManagementFailure;
 use ortres_protocol::message::error_defect;
 use serde::Deserialize;
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::link_created_pull_request::{
     CreatedPullRequest, CreatedPullRequestServices, PullRequestThreads, link_created_pull_request,
 };
-use crate::nested_defect;
+use crate::nested_defect::caused_by;
 use crate::orchestrator_runtime::run::RunningThreads;
 use crate::project::project_service::{
     ProjectCreateInput, ProjectService, ProjectServiceError, ProjectUpdateInput,
@@ -81,25 +81,27 @@ fn project_refusal(error: &ProjectServiceError) -> Stopped {
     Stopped::Refused(refusal)
 }
 
-/// `value` is the error as its schema encodes it, which leaves its message out.
-fn encoded(mut value: Value, message: &str) -> Value {
-    if value.get("message").is_none() {
-        value["message"] = json!(message);
+/// `value` is the error as its schema encodes it: without its message, and with a cause that is a
+/// defect already or the text that Node gave as one.
+fn encoded(value: &Value, message: &str) -> Value {
+    let name = value["_tag"].as_str().unwrap_or("Error");
+    match value.get("cause").filter(|cause| !cause.is_null()) {
+        Some(cause) => caused_by(name, message, cause.clone()),
+        None => error_defect(name, message),
     }
-    nested_defect::defect(&value)
 }
 
 fn thread_refusal(error: &ThreadManagementFailure) -> Stopped {
     let message = error.to_string();
     match error.to_value() {
-        Some(value) => refused(&message, encoded(value, &message)),
+        Some(value) => refused(&message, encoded(&value, &message)),
         None => Stopped::Died(message),
     }
 }
 
 fn orchestrator_refusal(error: &OrchestratorError) -> Stopped {
     let message = error.to_string();
-    refused(&message, encoded(error.to_value(), &message))
+    refused(&message, encoded(&error.to_value(), &message))
 }
 
 fn new_project(input: &Value) -> Result<ProjectCreateInput, Stopped> {
@@ -127,6 +129,9 @@ fn project_update(input: &Value) -> Result<ProjectUpdateInput, Stopped> {
     })
 }
 
+const ADOPT: &str = "thread.project.adopt-folder";
+const SHARE: &str = "thread.guest-share.open";
+
 /// The command of `kind` with the members of `input`.
 fn command(kind: &str, input: &Value) -> Value {
     let mut command = input.clone();
@@ -134,10 +139,40 @@ fn command(kind: &str, input: &Value) -> Value {
     command
 }
 
-async fn dispatch_to_threads(threads: &RunningThreads, command: &Value) -> Done {
-    let dispatched = threads.runtime.threads.management().dispatch(command).await;
+type Dispatched<Error> = Result<OrchestratorV2DispatchResult, Error>;
+
+fn sent(dispatched: Dispatched<ThreadManagementFailure>) -> Done {
     let dispatched = dispatched.map_err(|error| thread_refusal(&error))?;
     Ok(json!({ "sequence": dispatched.sequence }))
+}
+
+fn shared(dispatched: Dispatched<OrchestratorError>) -> Done {
+    let dispatched = dispatched.map_err(|error| orchestrator_refusal(&error))?;
+    Ok(json!({ "sequence": dispatched.sequence }))
+}
+
+async fn dispatch_to_threads(threads: &RunningThreads, command: &Value) -> Done {
+    sent(threads.runtime.threads.management().dispatch(command).await)
+}
+
+async fn change_project(projects: &ProjectService, op: &str, input: &Value) -> Done {
+    match op {
+        "projectCreate" => {
+            let created = projects.create(new_project(input)?).await;
+            let project = created.map_err(|error| project_refusal(&error))?;
+            Ok(json!({ "projectId": project.id }))
+        }
+        "projectBootstrap" => {
+            let made = projects.bootstrap(new_project(input)?).await;
+            let made = made.map_err(|error| project_refusal(&error))?;
+            Ok(json!({ "projectId": made.project.id, "created": made.created }))
+        }
+        _ => {
+            let updated = projects.update(project_update(input)?).await;
+            let updated = updated.map_err(|error| project_refusal(&error));
+            updated.map(|_| Value::Null)
+        }
+    }
 }
 
 /// The threads as what follows a Git action reads them.
@@ -277,30 +312,14 @@ async fn run(threads: &RunningThreads, op: &str, input: &Value) -> Done {
             });
             ran.map(|_| Value::Null)
         }
-        "projectCreate" => {
-            let created = threads.projects.create(new_project(input)?).await;
-            let project = created.map_err(|error| project_refusal(&error))?;
-            Ok(json!({ "projectId": project.id }))
+        "projectCreate" | "projectBootstrap" | "projectUpdate" => {
+            change_project(&threads.projects, op, input).await
         }
-        "projectBootstrap" => {
-            let made = threads.projects.bootstrap(new_project(input)?).await;
-            let made = made.map_err(|error| project_refusal(&error))?;
-            Ok(json!({ "projectId": made.project.id, "created": made.created }))
-        }
-        "projectUpdate" => {
-            let updated = threads.projects.update(project_update(input)?).await;
-            let updated = updated.map_err(|error| project_refusal(&error));
-            updated.map(|_| Value::Null)
-        }
-        "adoptFolder" => {
-            dispatch_to_threads(threads, &command("thread.project.adopt-folder", input)).await
-        }
+        "adoptFolder" => dispatch_to_threads(threads, &command(ADOPT, input)).await,
         "linkRequestRecord" => dispatch_to_threads(threads, input).await,
         "guestShareOpen" => {
-            let command = command("thread.guest-share.open", input);
-            let dispatched = threads.runtime.orchestrator.dispatch(&command).await;
-            let dispatched = dispatched.map_err(|error| orchestrator_refusal(&error))?;
-            Ok(json!({ "sequence": dispatched.sequence }))
+            let command = command(SHARE, input);
+            shared(threads.runtime.orchestrator.dispatch(&command).await)
         }
         "connectHostname" => {
             let facts = match crate::auth::owner::connect() {
@@ -319,7 +338,11 @@ async fn run(threads: &RunningThreads, op: &str, input: &Value) -> Done {
 /// `Err` is a defect.
 pub async fn dispatch(threads: &RunningThreads, payload: &Value) -> Result<Value, String> {
     let op = payload["op"].as_str().unwrap_or_default();
-    match run(threads, op, &payload["input"]).await {
+    answered(run(threads, op, &payload["input"]).await)
+}
+
+fn answered(done: Done) -> Result<Value, String> {
+    match done {
         Ok(value) => Ok(json!({ "ok": value })),
         Err(Stopped::Refused(error)) => Ok(json!({ "error": error })),
         Err(Stopped::Died(message)) => Err(message),
@@ -332,6 +355,8 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+    use crate::guest_share_service::tests::world::World;
+    use crate::project::project_service::test_fixture::Fixture;
 
     fn died<T>(read: Result<T, Stopped>) -> bool {
         matches!(read, Err(Stopped::Died(_)))
@@ -366,8 +391,60 @@ mod tests {
     fn an_error_becomes_the_defect_that_node_sends() {
         let value = json!({ "_tag": "OrchestratorCommandRejectedError", "commandId": "c" });
         assert_eq!(
-            encoded(value, "No such thread"),
+            encoded(&value, "No such thread"),
             json!({ "name": "OrchestratorCommandRejectedError", "message": "No such thread" })
         );
+    }
+
+    fn golden() -> Value {
+        serde_json::from_str(include_str!(
+            "../../../../fixtures/golden/thread_dispatch/node.json"
+        ))
+        .unwrap()
+    }
+
+    /// Node answers a defect with nothing.
+    fn check(step: &Value, done: Done) {
+        let answer = answered(done).ok();
+        assert_eq!(answer.as_ref(), step.get("answer"), "{}", step["name"]);
+    }
+
+    #[tokio::test]
+    async fn changes_projects_as_node_does() {
+        let projects = Fixture::new().service();
+        for step in golden()["projects"].as_array().unwrap() {
+            let payload = &step["payload"];
+            let op = payload["op"].as_str().unwrap();
+            assert!(is_dispatched(payload));
+            check(step, change_project(&projects, op, &payload["input"]).await);
+        }
+    }
+
+    #[tokio::test]
+    async fn sends_commands_to_threads_as_node_does() {
+        let golden = golden();
+        let world = World::new().await;
+        world
+            .orchestrator
+            .dispatch(&golden["thread"])
+            .await
+            .unwrap();
+        for step in golden["threads"].as_array().unwrap() {
+            let payload = &step["payload"];
+            let input = &payload["input"];
+            assert!(is_dispatched(payload));
+            let command = match payload["op"].as_str().unwrap() {
+                "adoptFolder" => command(ADOPT, input),
+                "guestShareOpen" => command(SHARE, input),
+                _ => input.clone(),
+            };
+            let dispatched = world.orchestrator.dispatch(&command).await;
+            let done = if payload["op"] == "guestShareOpen" {
+                shared(dispatched)
+            } else {
+                sent(dispatched.map_err(ThreadManagementFailure::from))
+            };
+            check(step, done);
+        }
     }
 }

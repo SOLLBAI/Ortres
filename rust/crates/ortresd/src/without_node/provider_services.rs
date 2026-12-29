@@ -1,7 +1,6 @@
 //! The provider registry with the drivers that need nothing of Node, over the settings and the
-//! secrets of this process. Cursor and Muse run in JavaScript SDKs, and the ACP Registry still
-//! lacks its catalog here. Their instances are listed as unavailable, as those of any driver a
-//! build does not have.
+//! secrets of this process. Cursor and Muse run in JavaScript SDKs. Their instances are listed as
+//! unavailable, as those of any driver a build does not have.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -12,6 +11,10 @@ use futures::future::{BoxFuture, ready};
 use futures::stream::{self, BoxStream};
 use futures::{FutureExt as _, StreamExt as _};
 use ortres_provider::provider_acp::server_adapter::acp_driver_services::AcpDriverServices;
+use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordinator::AcpRegistryRuntimeCoordinator;
+use ortres_provider::provider_acp_registry::server_adapter::acp_registry_adapter::KiloAcp;
+use ortres_provider::provider_acp_registry::server_driver::AcpRegistryDriverEnv;
+use ortres_provider::provider_acp_registry::server_kilo_serve::KiloServeEnv;
 use ortres_provider::provider_core::server_compatibility::{
     CompatibilityAdvisory, ProviderCompatibilityLookup,
 };
@@ -46,13 +49,15 @@ use ortres_shared::host_process::{self, repaired_environment};
 use ortres_shared::node_runtime::{HostProcess, SelfInvocation};
 use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_spawn_command};
 
+use super::acp_registry_catalog::{AgentRuntimes, Catalog};
 use super::open_code_service::LiveOpenCodeService;
 use super::provider_answers::Providers;
 use super::settings::SettingsService;
 use super::upkeep_answers::Upkeep;
 use super::{no_name_client, probe_commands};
-use crate::acp_registry_host::kilo_serve_host::{KiloProcess, close_at_exit};
+use crate::acp_registry_host::kilo_serve_host::{KiloProcess, close_at_exit, post_json};
 use crate::acp_registry_host::{acp_driver_services, agent_process_host, open_code_host};
+use crate::acp_registry_routes::sign_in::pty::SignInPty;
 use crate::antigravity_auth_support::rule_copies_json::AntigravityProfileServices;
 use crate::background::background_policy::BackgroundScope;
 use crate::environment::server_environment::make_identity;
@@ -66,8 +71,9 @@ use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
 use crate::provider::built_in_auth::BuiltInAuthInstances;
 use crate::provider::built_in_drivers::{DriversWithoutNodeEnv, drivers_without_node};
 use crate::provider::claude_adapter_v2::create::create_claude_adapter_v2;
+use crate::provider::claude_adapter_v2::local_history::LocalHistory;
 use crate::provider::claude_adapter_v2::node_host::{
-    NodeClaudeHost, driver_env as claude_adapter_env,
+    NodeClaudeHost, driver_env_over as claude_adapter_env,
 };
 use crate::provider::claude_provider::non_empty_probe_string::ClaudeProbeHost;
 use crate::provider::claude_reset_credits::ReqwestClaudeHttpClient;
@@ -127,6 +133,9 @@ pub struct Inputs {
     pub mcp_sessions: McpProviderSessions,
     /// The queue that the continuation worker takes from.
     pub continuation_requests: ProviderContinuationRequests,
+    pub acp_registry: Arc<Catalog>,
+    /// Shared with what the agents of threads tell.
+    pub acp_coordinator: AcpRegistryRuntimeCoordinator,
     pub paths: ProviderHostPaths,
     /// What the providers start from.
     pub environment: Environment,
@@ -261,6 +270,10 @@ struct Shared {
     http: reqwest::Client,
     make_no_name_client: MakeNoNameClient,
     open_code_runtime: Arc<OpenCodeRuntime>,
+    acp_registry: Arc<Catalog>,
+    acp_coordinator: AcpRegistryRuntimeCoordinator,
+    /// Of the sign-ins that run in a terminal.
+    sign_in_pty: Arc<SignInPty>,
     scope: Scope,
 }
 
@@ -284,12 +297,20 @@ impl Shared {
             home_directory: inputs.home.clone(),
             ..agent_process_host()
         };
+        let sign_ins = ProviderAuthScope::make();
+        let sign_in_pty = Arc::new(SignInPty::native(&sign_ins));
+        scope
+            .add_finalizer(move || async move { sign_ins.close().await })
+            .await;
         let open_code = KiloProcess::live(&process);
         let open_code_runtime = open_code.runtime(inputs.paths.state_dir.clone()).await;
         Ok(Self {
             node: inputs.node,
             ports: inputs.ports,
             open_code_runtime,
+            acp_registry: inputs.acp_registry,
+            acp_coordinator: inputs.acp_coordinator,
+            sign_in_pty,
             http,
             make_no_name_client,
             scope,
@@ -364,6 +385,7 @@ impl Shared {
             codex: self.codex(&process),
             open_code: self.open_code(&process),
             antigravity: self.antigravity(&adapter, &process),
+            acp_registry: self.acp_registry(&adapter, &process),
             no_name: NoNameDriverEnv {
                 adapter: adapter.clone(),
                 snapshot: self.snapshot.clone(),
@@ -390,6 +412,38 @@ impl Shared {
             },
             omp: pi.clone(),
             pi,
+        }
+    }
+
+    fn acp_registry(
+        &self,
+        acp: &AcpDriverServices,
+        process: &AcpProcessHost,
+    ) -> AcpRegistryDriverEnv {
+        let continuation_requests = self.continuation_requests.clone();
+        let runtimes = Arc::new(AgentRuntimes {
+            catalog: Arc::clone(&self.acp_registry),
+            host: process.clone(),
+        });
+        AcpRegistryDriverEnv {
+            adapter: acp.clone(),
+            snapshot: self.snapshot.clone(),
+            catalog: Arc::clone(&self.acp_registry) as _,
+            runtimes: Arc::clone(&runtimes) as _,
+            auth_runtimes: runtimes,
+            pty: Some(Arc::clone(&self.sign_in_pty) as _),
+            runtime_coordinator: Some(self.acp_coordinator.clone()),
+            kilo: KiloAcp::default(),
+            continuation_requests: Arc::new(move |request| {
+                continuation_requests.offer(request);
+                ready(()).boxed()
+            }),
+            kilo_serve: KiloServeEnv {
+                open_code: self.open_code(process),
+                post_json: post_json(),
+                provider_status_cache_dir: self.paths.provider_status_cache_dir.clone(),
+            },
+            cwd: self.paths.cwd.clone(),
         }
     }
 
@@ -510,7 +564,7 @@ impl Shared {
 
     fn claude(&self, process: AcpProcessHost) -> ClaudeDriverEnv {
         let host_environment = process.environment.clone().into_iter().collect();
-        let adapter = claude_adapter_env(NodeClaudeHost {
+        let host = NodeClaudeHost {
             node: Arc::clone(&self.node),
             process,
             mcp_sessions: self.mcp_sessions.clone(),
@@ -519,7 +573,8 @@ impl Shared {
             attachments_dir: self.paths.attachments_dir.clone(),
             native_events: None,
             ports: Arc::clone(&self.ports),
-        });
+        };
+        let adapter = claude_adapter_env(host, Arc::new(LocalHistory));
         let http_client = Arc::clone(&self.snapshot.http_client);
         ClaudeDriverEnv {
             snapshot: self.snapshot.clone(),
@@ -530,7 +585,6 @@ impl Shared {
                 layer_model_catalog(model_manifest::make().ok()?, now_millis).current("claudeAgent")
             }),
             refresh_model_catalog: Arc::new(refresh_model_catalog),
-            // The Agent SDK's function, which only Node has: without it the models get no routes.
             resolve_settings: Arc::clone(&adapter.resolve_settings),
             connect_probe: live_connect_claude_probe(),
             maintenance: Arc::new(move |binary_path, environment| {
@@ -651,6 +705,7 @@ impl ManagedCodexInstallation for ManagedCodex {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordinator;
     use ortres_provider::provider_core::server_provider_continuation_requests;
     use ortres_provider::server_mcp_provider_sessions;
     use pretty_assertions::assert_eq;
@@ -680,6 +735,7 @@ mod tests {
             "noname": off("noname"),
             "cursor": on("cursor"),
             "muse": on("muse"),
+            "agent": { "driver": "acpRegistry", "enabled": false, "config": { "agentId": "agent" } },
         } });
         std::fs::write(state_dir.join("settings.json"), file.to_string()).unwrap();
         let database = state_dir.join("statev2.sqlite");
@@ -699,6 +755,8 @@ mod tests {
             should_run_scope_work: Arc::new(|_| ready(false).boxed()),
             mcp_sessions: server_mcp_provider_sessions::make(),
             continuation_requests: server_provider_continuation_requests::layer(),
+            acp_registry: Arc::new(Catalog::new(home.path()).unwrap()),
+            acp_coordinator: server_acp_registry_runtime_coordinator::make(),
             paths: ProviderHostPaths {
                 cwd: folder("empty"),
                 base_dir: folder("."),
@@ -726,6 +784,7 @@ mod tests {
         assert_eq!(
             listed,
             [
+                of("agent", false, ""),
                 of("antigravity", false, ""),
                 of("claudeAgent", false, ""),
                 of("codex", false, ""),

@@ -203,6 +203,7 @@ mod tests {
         options.desktop_bootstrap = Some(DesktopBootstrap {
             token: Redacted::make("token".to_owned()),
             secret: Some(Redacted::make("secret".to_owned())),
+            readiness: None,
             host_fd: None,
             host_control_fd: None,
         });

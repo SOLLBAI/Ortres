@@ -118,3 +118,8 @@ pub async fn follow(settings: SettingsService) {
         }
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#[path = "work_start_tests.rs"]
+mod tests;

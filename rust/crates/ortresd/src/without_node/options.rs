@@ -50,6 +50,8 @@ impl Mode {
 pub struct DesktopBootstrap {
     pub token: Redacted,
     pub secret: Option<Redacted>,
+    /// Proves to the app that this is the server it started.
+    pub readiness: Option<Redacted>,
     pub host_fd: Option<i64>,
     pub host_control_fd: Option<i64>,
 }
@@ -341,6 +343,7 @@ impl Envelope {
             bootstrap: text("desktopBootstrapToken").map(|token| DesktopBootstrap {
                 token: Redacted::make(token),
                 secret: text("desktopBootstrapSecret").map(Redacted::make),
+                readiness: text("desktopReadinessSecret").map(Redacted::make),
                 host_fd: fields.get("desktopHostFd").and_then(whole),
                 host_control_fd: fields.get("desktopHostControlFd").and_then(whole),
             }),

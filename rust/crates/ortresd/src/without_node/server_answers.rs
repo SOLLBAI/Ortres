@@ -35,7 +35,9 @@ impl ThemeSettings for SettingsService {
         };
         // Not why: it can hold what the settings hold.
         let updated = self.update_now(&update);
-        updated.map_err(|_| "the settings were not saved".to_owned())
+        updated
+            .map(drop)
+            .map_err(|_| "the settings were not saved".to_owned())
     }
 
     fn default_theme(&self) -> Result<String, String> {

@@ -280,6 +280,12 @@ const DIFF_FILE_CONTENTS: &[Field] = &[
     required("newPath", NOT_EMPTY),
 ];
 
+const DIFF_PAGE: &[Field] = &[
+    optional("cursor", WORDS),
+    optional("commit", WORDS),
+    optional("path", WORDS),
+];
+
 const FILE_VIEWED: &[Field] = &[
     required("path", FILE_PATH),
     required("viewed", flag),
@@ -473,6 +479,11 @@ fn payload_fields(method: &str) -> Option<Vec<&'static [Field]>> {
 
 pub fn decode_payload(method: &str, payload: &Value) -> Option<Value> {
     record(payload, &payload_fields(method)?)
+}
+
+/// `PullRequestDiffInput`, which only comes over HTTP.
+pub fn decode_diff(payload: &Value) -> Option<Value> {
+    record(payload, &[REFERENCE, DIFF_PAGE])
 }
 
 /// A write has already happened by now, so an answer that cannot be encoded is a defect rather
