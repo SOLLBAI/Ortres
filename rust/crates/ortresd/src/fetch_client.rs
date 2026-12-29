@@ -31,6 +31,9 @@ use crate::preview::port_scanner::live::is_fetchable;
 /// The connect timeout of Node's `fetch`.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// As many as `fetch` follows.
+const MAX_REDIRECTS: usize = 20;
+
 const SELF_SIGNED: &str = "DEPTH_ZERO_SELF_SIGNED_CERT";
 const UNKNOWN_ISSUER: &str = "UNABLE_TO_VERIFY_LEAF_SIGNATURE";
 
@@ -117,7 +120,47 @@ fn trusting(certificates: impl Fn() -> Arc<str> + Send + Sync + 'static) -> Http
     })
 }
 
-fn clients(pem: Arc<str>) -> Clients {
+/// The body as it arrives, of a `GET` that [`fetch_client`] would send. `Err` when nothing answered.
+pub async fn download(url: &str, range: Option<&str>) -> Result<reqwest::Response, String> {
+    if !Url::parse(url).is_ok_and(|url| is_fetchable(&url)) {
+        return Err("bad port".to_owned());
+    }
+    let (usual, listed) = trusted_builders(&node_certificates());
+    match send_download(usual, url, range).await {
+        Err(code) if code == SELF_SIGNED || code == UNKNOWN_ISSUER => match listed {
+            Some(Ok(listed)) => send_download(listed, url, range).await,
+            _ => Err(code),
+        },
+        answer => answer,
+    }
+}
+
+async fn send_download(
+    builder: reqwest::ClientBuilder,
+    url: &str,
+    range: Option<&str>,
+) -> Result<reqwest::Response, String> {
+    let redirects = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() > MAX_REDIRECTS {
+            attempt.error("redirect count exceeded")
+        } else if is_fetchable(attempt.url()) {
+            attempt.follow()
+        } else {
+            attempt.error("bad port")
+        }
+    });
+    let client = builder.redirect(redirects).build().map_err(describe)?;
+    let mut request = client.get(url);
+    if let Some(range) = range {
+        request = request.header(reqwest::header::RANGE, range);
+    }
+    request.send().await.map_err(describe)
+}
+
+type TrustedBuilder = Result<reqwest::ClientBuilder, Error>;
+
+/// The usual client, and the one that trusts the listed certificates themselves.
+fn trusted_builders(pem: &str) -> (reqwest::ClientBuilder, Option<TrustedBuilder>) {
     let certificates: Vec<_> = CertificateDer::pem_slice_iter(pem.as_bytes())
         .filter_map(Result::ok)
         .collect();
@@ -129,8 +172,15 @@ fn clients(pem: Arc<str>) -> Clients {
             usual = usual.add_root_certificate(root);
         }
     }
-    let listed = (!certificates.is_empty()).then(|| match listed_only(certificates) {
-        Ok(config) => sender(builder().use_preconfigured_tls(config)),
+    let listed = (!certificates.is_empty())
+        .then(|| listed_only(certificates).map(|tls| builder().use_preconfigured_tls(tls)));
+    (usual, listed)
+}
+
+fn clients(pem: Arc<str>) -> Clients {
+    let (usual, listed) = trusted_builders(&pem);
+    let listed = listed.map(|listed| match listed {
+        Ok(listed) => sender(listed),
         Err(error) => failing(error.to_string()),
     });
     Clients {
@@ -150,12 +200,14 @@ fn builder() -> reqwest::ClientBuilder {
 
 fn sender(builder: reqwest::ClientBuilder) -> HttpClient {
     match builder.build() {
-        Ok(client) => reqwest_http_describing(client, |error| {
-            let code = node_error_code(&error).map(str::to_owned);
-            code.unwrap_or_else(|| error.without_url().to_string())
-        }),
+        Ok(client) => reqwest_http_describing(client, describe),
         Err(error) => failing(error.to_string()),
     }
+}
+
+fn describe(error: reqwest::Error) -> String {
+    let code = node_error_code(&error).map(str::to_owned);
+    code.unwrap_or_else(|| error.without_url().to_string())
 }
 
 fn failing(reason: String) -> HttpClient {
