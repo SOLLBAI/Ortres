@@ -192,7 +192,15 @@ export class ProjectService extends Context.Service<
 
 const FOLDER_SYNC_INTERVAL_MS = 30_000;
 
-export const make = Effect.gen(function* () {
+/** What changes the projects in place of this service, which then only reads them. */
+export interface ProjectWriter extends Pick<
+  ProjectService["Service"],
+  "create" | "update" | "delete"
+> {
+  readonly syncFolders: (projectId: ProjectId) => Effect.Effect<void, ProjectServiceError>;
+}
+
+export const makeWith = Effect.fn("ProjectService.makeWith")(function* (writer?: ProjectWriter) {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
@@ -243,6 +251,7 @@ export const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     if ((folderSyncDue.get(row.projectId) ?? 0) > now) return;
     folderSyncDue.set(row.projectId, now + FOLDER_SYNC_INTERVAL_MS);
+    if (writer !== undefined) return yield* writer.syncFolders(row.projectId);
     const discovered = yield* discoverFolders(row.workspaceRoot).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
@@ -583,7 +592,7 @@ export const make = Effect.gen(function* () {
           ),
         );
 
-  const create: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
+  const createHere: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
     function* (input) {
       yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
       const workspaceRoot = yield* normalizeWorkspaceRoot({
@@ -615,7 +624,7 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const update: ProjectService["Service"]["update"] = Effect.fn("ProjectService.update")(
+  const updateHere: ProjectService["Service"]["update"] = Effect.fn("ProjectService.update")(
     function* (input) {
       const existing = yield* readRow(input.projectId);
       if (Option.isNone(existing)) {
@@ -701,6 +710,8 @@ export const make = Effect.gen(function* () {
       return yield* readCommitted(input.projectId);
     },
   );
+
+  const create = writer?.create ?? createHere;
 
   const bootstrap: ProjectService["Service"]["bootstrap"] = Effect.fn("ProjectService.bootstrap")(
     function* (input) {
@@ -813,7 +824,7 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const deleteProject: ProjectService["Service"]["delete"] = Effect.fn("ProjectService.delete")(
+  const deleteHere: ProjectService["Service"]["delete"] = Effect.fn("ProjectService.delete")(
     function* (input) {
       const { projectId } = input;
       // Read deleted rows so retries replay receipts and other command ids fail as not found.
@@ -908,8 +919,8 @@ export const make = Effect.gen(function* () {
   return ProjectService.of({
     create,
     bootstrap,
-    update,
-    delete: deleteProject,
+    update: writer?.update ?? updateHere,
+    delete: writer?.delete ?? deleteHere,
     getById,
     getByWorkspaceRoot,
     workspaceScanDirectory,
@@ -919,6 +930,8 @@ export const make = Effect.gen(function* () {
     listShells,
   });
 });
+
+export const make = makeWith();
 
 export const layer = Layer.effect(ProjectService, make).pipe(
   Layer.provide(ThreadCommandExecutor.layer),

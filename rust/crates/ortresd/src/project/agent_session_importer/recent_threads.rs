@@ -227,6 +227,27 @@ impl Session<'_> {
     }
 }
 
+/// The root of the project, which has to be there and where the client expects it.
+pub fn check_project<'a>(
+    project: Option<&'a Value>,
+    input: &AgentSessionImportInput,
+) -> Result<&'a str, AgentSessionImportError> {
+    let project_id = || input.project_id.clone();
+    let project = project.ok_or_else(|| AgentSessionImportError::ProjectNotFound {
+        project_id: project_id(),
+    })?;
+    let workspace_root = project["workspaceRoot"].as_str().unwrap_or_default();
+    if let Some(expected) = &input.expected_workspace_root
+        && normalize_project_path_for_comparison(workspace_root)
+            != normalize_project_path_for_comparison(expected)
+    {
+        return Err(AgentSessionImportError::ProjectChanged {
+            project_id: project_id(),
+        });
+    }
+    Ok(workspace_root)
+}
+
 impl AgentSessionImporter {
     /// `importRecentAgentThreads`: imports what the scanner finds for the project. A session that
     /// cannot be imported is logged and counted as skipped.
@@ -236,20 +257,8 @@ impl AgentSessionImporter {
     ) -> Result<AgentSessionImportResult, AgentSessionImportError> {
         let project_id = input.project_id.as_str();
         let project = self.projects.get_by_id(project_id).await;
-        let project = project
-            .map_err(scan_error(ScanOperation::ReadProjects))?
-            .ok_or_else(|| AgentSessionImportError::ProjectNotFound {
-                project_id: project_id.to_owned(),
-            })?;
-        let workspace_root = project["workspaceRoot"].as_str().unwrap_or_default();
-        if let Some(expected) = &input.expected_workspace_root
-            && normalize_project_path_for_comparison(workspace_root)
-                != normalize_project_path_for_comparison(expected)
-        {
-            return Err(AgentSessionImportError::ProjectChanged {
-                project_id: project_id.to_owned(),
-            });
-        }
+        let project = project.map_err(scan_error(ScanOperation::ReadProjects))?;
+        let workspace_root = check_project(project.as_ref(), input)?;
         let runtime_mode = self.imported_runtime_mode(project_id).await?;
         let completed_sources = self.completed_sources(project_id).await?;
 

@@ -155,7 +155,7 @@ async fn a_cause_is_encoded_as_its_name_and_message() {
     };
     assert_eq!(
         failed(error).await,
-        r#"{"_tag":"SecretRequestError","reason":"store_failed","cause":{"name":"SecretStorePersistError","message":"Failed to persist secret secret-request-1."}}"#
+        r#"{"_tag":"SecretRequestError","reason":"store_failed","cause":{"name":"SecretStorePersistError","message":"Failed to persist secret secret-request-1.","cause":{"name":"PlatformError","message":"disk full"}}}"#
     );
     let orchestrator = OrchestratorError::Projection {
         thread_id: "thread-1".to_owned(),

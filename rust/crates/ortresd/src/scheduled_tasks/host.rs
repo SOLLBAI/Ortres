@@ -1,6 +1,7 @@
 //! The running `ScheduledTaskService` of `ortresd`, the one scheduler and writer of the
 //! `scheduled_task*` tables once Node asked for it (apps/server/src/ortresd/OrtresdScheduledTasks.ts).
-//! Node keeps the webhook route and everything about threads; this asks it for those.
+//! Node keeps the webhook route, the projects and the secrets; this asks it for those. The threads
+//! of a run are asked of the process that runs them: this one ([`LocalThreads`]), or else Node.
 //!
 //! The service has a thread of its own: its SQLite calls may wait for Node's write lock, and a
 //! request a client dropped still runs to its end there.
@@ -14,6 +15,7 @@ use futures::stream::{BoxStream, StreamExt};
 use futures::{FutureExt, future, stream};
 use jiff::tz::TimeZone;
 use ortres_forge::node_calls::NodeCalls;
+use ortres_orchestration::orchestrator::{dispatch_mode_limit, with_dispatch_mode_limit};
 use ortres_orchestration::sql_client::SqlClient;
 use ortres_orchestration::thread_launch_service::ThreadLaunchInput;
 use ortres_orchestration::thread_management_service::{
@@ -29,6 +31,7 @@ use tokio::sync::OnceCell;
 
 use crate::managed_settings::make_managed_settings::unmanaged_settings;
 use crate::node_dispatch::dispatch_within;
+use crate::orchestrator_runtime::run;
 use crate::owned_tables::OwnedTables;
 use crate::payload_signer::base64url_decode;
 use crate::policy::managed_policy::ManagedPolicy;
@@ -58,11 +61,32 @@ const ASK_AGAIN: Duration = if cfg!(test) {
 } else {
     Duration::from_secs(1)
 };
+/// How long a stop waits for the runs under way. One that takes longer is recorded as interrupted
+/// by the next start.
+const STOP_TIMEOUT: Duration = Duration::from_secs(3);
 const UNANSWERED: &str = "The server did not answer while the task was starting.";
 
 pub static SCHEDULED_TASKS: Host = Host {
     hosted: OnceCell::const_new(),
 };
+
+/// The threads that ortresd runs itself. A repeat with the same command id is applied once, also
+/// when Node was asked first: both lead to the same receipts.
+pub trait LocalThreads: Send + Sync {
+    /// Answers the id of the launched thread.
+    fn launch(
+        self: Arc<Self>,
+        input: ThreadLaunchInput,
+    ) -> BoxFuture<'static, Result<String, String>>;
+
+    fn send(
+        self: Arc<Self>,
+        input: ThreadManagementSendInput,
+    ) -> BoxFuture<'static, Result<(), SendFailure>>;
+}
+
+/// `None` while this process does not run the threads.
+pub type FindLocalThreads = Arc<dyn Fn() -> Option<Arc<dyn LocalThreads>> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct Hosted {
@@ -103,15 +127,33 @@ impl Host {
         &self,
         tables: &OwnedTables,
         node: Arc<NodeCalls>,
+        local: FindLocalThreads,
         policy: &Value,
     ) -> Result<(), Failure> {
         self.hosted
             .get_or_try_init(|| async {
-                let sql = tables.connect().await?;
-                start(sql, node, managed_policy(policy)).await
+                let inputs = NodeInputs {
+                    node,
+                    sql: tables.connect().await?,
+                    local,
+                    runtime: Handle::current(),
+                };
+                start(inputs, managed_policy(policy)).await
             })
             .await
             .map(|_| ())
+    }
+
+    /// Starts no more runs, and lets those under way write their records. To call before the
+    /// threads stop: a run that finds them stopped would be lost.
+    pub async fn stop(&self) {
+        let Some(hosted) = self.get() else {
+            return;
+        };
+        let closed = hosted.run(async move |service| service.close().await);
+        if tokio::time::timeout(STOP_TIMEOUT, closed).await.is_err() {
+            tracing::warn!("a scheduled task was still starting when ortresd stopped");
+        }
     }
 }
 
@@ -127,11 +169,7 @@ fn managed_policy(payload: &Value) -> ManagedPolicy {
     }
 }
 
-async fn start(
-    sql: SqlClient,
-    node: Arc<NodeCalls>,
-    policy: ManagedPolicy,
-) -> Result<Hosted, Failure> {
+async fn start(inputs: NodeInputs, policy: ManagedPolicy) -> Result<Hosted, Failure> {
     let (ready, started) = tokio::sync::oneshot::channel();
     let thread = std::thread::Builder::new().name("scheduled-tasks".to_owned());
     let spawned = thread.spawn(move || {
@@ -146,7 +184,8 @@ async fn start(
             }
         };
         runtime.block_on(async move {
-            let services = services(sql, Arc::clone(&node), policy);
+            let node = Arc::clone(&inputs.node);
+            let services = services(inputs, policy);
             let service = Arc::new(ScheduledTaskService::layer(services).await);
             let hosted = Hosted {
                 service: Arc::clone(&service),
@@ -191,13 +230,11 @@ where
     }
 }
 
-fn services(sql: SqlClient, node: Arc<NodeCalls>, policy: ManagedPolicy) -> ScheduledTaskServices {
-    let inputs = Arc::new(NodeInputs {
-        node: Arc::clone(&node),
-        sql: sql.clone(),
-    });
+fn services(inputs: NodeInputs, policy: ManagedPolicy) -> ScheduledTaskServices {
+    let node = Arc::clone(&inputs.node);
+    let inputs = Arc::new(inputs);
     ScheduledTaskServices {
-        sql,
+        sql: inputs.sql.clone(),
         threads: inputs.clone(),
         folders: inputs.clone(),
         secrets: inputs,
@@ -217,13 +254,35 @@ fn services(sql: SqlClient, node: Arc<NodeCalls>, policy: ManagedPolicy) -> Sche
     }
 }
 
-/// The other services of the server, which Node holds; threads are read from the database.
+/// The other services of the server, most of which Node holds; threads are read from the database.
 struct NodeInputs {
     node: Arc<NodeCalls>,
     sql: SqlClient,
+    local: FindLocalThreads,
+    /// The server's: what a launch starts must not end with the service's thread.
+    runtime: Handle,
 }
 
 impl NodeInputs {
+    /// Runs `work` on the threads of this process. A command that began goes on to its end.
+    async fn on_server<T, E>(
+        &self,
+        work: BoxFuture<'static, Result<T, E>>,
+        cut: impl FnOnce(String) -> E,
+    ) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: Send + 'static,
+    {
+        // A task does not inherit the caller's limit.
+        let work = match dispatch_mode_limit() {
+            Some(limit) => with_dispatch_mode_limit(limit, work).boxed(),
+            None => work,
+        };
+        let ran = self.runtime.spawn(work).await;
+        ran.unwrap_or_else(|error| Err(cut(error.to_string())))
+    }
+
     /// Node answers a refusal as a value, so an error here means it was not heard from. It may
     /// still have applied the command, so it is asked again with the same ids, which its
     /// receipts apply only once.
@@ -302,6 +361,9 @@ fn launch_payload(input: &ThreadLaunchInput) -> Value {
 impl ScheduledTaskThreads for NodeInputs {
     fn launch(&self, input: ThreadLaunchInput) -> BoxFuture<'_, Result<String, String>> {
         async move {
+            if let Some(threads) = (self.local)() {
+                return self.on_server(threads.launch(input), |cut| cut).await;
+            }
             let payload = launch_payload(&input);
             let answer = self.dispatch("scheduledTaskLaunch", payload).await?;
             match answer["threadId"].as_str() {
@@ -324,6 +386,10 @@ impl ScheduledTaskThreads for NodeInputs {
         input: ThreadManagementSendInput,
     ) -> BoxFuture<'_, Result<(), SendFailure>> {
         async move {
+            if let Some(threads) = (self.local)() {
+                let sent = threads.send(input);
+                return self.on_server(sent, SendFailure::Failed).await;
+            }
             let mut payload = json!({
                 "projectId": input.project_id,
                 "commandId": input.command_id,
@@ -624,8 +690,9 @@ pub fn routes(router: Router, tables: &Arc<OwnedTables>, node: &Arc<NodeCalls>) 
         .unary(&format!("{PREFIX}activate"), move |payload, _| {
             let (tables, node) = (Arc::clone(&tables), Arc::clone(&node));
             async move {
+                let local: FindLocalThreads = Arc::new(run::local_threads);
                 SCHEDULED_TASKS
-                    .activate(&tables, node, &payload["policy"])
+                    .activate(&tables, node, local, &payload["policy"])
                     .await
                     .map(|()| Value::Null)
             }

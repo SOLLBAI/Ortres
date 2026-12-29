@@ -15,7 +15,7 @@ import {
 import { makeGitRepository, sleep, TERMINAL_RUN_STATUSES } from "./harness.mjs";
 
 const INSTANCE = "scenarioClaude";
-const MODEL = { instanceId: INSTANCE, model: "claude-haiku-4-5" };
+export const MODEL = { instanceId: INSTANCE, model: "claude-haiku-4-5" };
 
 /** A program named `claude` that both servers start the same way as the real one. */
 function writeProgram(folder, script, root) {
@@ -46,7 +46,7 @@ function writeProgram(folder, script, root) {
  * Keeps the machine's own Claude out: the user's home is an empty folder, no credential of the
  * environment is passed on, and the scenario program is the first `claude` on PATH.
  */
-function isolate(tmp, repoRoot) {
+export function isolate(tmp, repoRoot) {
   const root = NodePath.join(tmp, "claude");
   const userHome = NodePath.join(tmp, "user");
   const configDir = NodePath.join(root, "home");
@@ -66,8 +66,17 @@ function isolate(tmp, repoRoot) {
       .split("\n")
       .map((line) => JSON.parse(line));
   return {
+    root,
     program,
     configDir,
+    providerInstances: {
+      [INSTANCE]: {
+        driver: "claudeAgent",
+        displayName: "Scenario Claude",
+        enabled: true,
+        config: { binaryPath: program, homePath: configDir },
+      },
+    },
     env: {
       ...Object.fromEntries(inherited.map((key) => [key, ""])),
       HOME: userHome,
@@ -102,14 +111,7 @@ export const claudeFlow = {
             env: claude.env,
             settings: {
               ...settings,
-              providerInstances: {
-                [INSTANCE]: {
-                  driver: "claudeAgent",
-                  displayName: "Scenario Claude",
-                  enabled: true,
-                  config: { binaryPath: claude.program, homePath: claude.configDir },
-                },
-              },
+              providerInstances: claude.providerInstances,
             },
           };
         },

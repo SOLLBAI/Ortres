@@ -133,6 +133,18 @@ impl NodeLease {
         }));
         Some((lease, answer))
     }
+
+    /// Resolves once Node no longer has the lease, or has not confirmed it for too long.
+    pub async fn lapsed(&mut self) {
+        let Some(renewer) = &mut self.renewer else {
+            return;
+        };
+        // The renewer ends by itself only when Node refuses a renewal.
+        tokio::select! {
+            () = self.held.lapsed() => {}
+            _ = renewer => self.renewer = None,
+        }
+    }
 }
 
 /// Also cancels an acquisition Node is still waiting on.

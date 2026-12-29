@@ -14,29 +14,29 @@ fn with(mut payload: Value, key: &str, value: Value) -> Value {
 }
 
 #[test]
-fn leaves_every_other_action_to_node() {
+fn reads_what_the_contract_allows() {
     let root = env!("CARGO_MANIFEST_DIR");
     let valid = commit(root);
     assert!(is_valid_input(&valid));
     for (key, value) in [
         ("featureBranch", json!(false)),
+        ("featureBranch", json!(true)),
         ("threadId", json!("thread")),
         ("projectId", json!("project")),
         ("filePaths", json!(["a", " b "])),
         ("commitMessage", json!("é".repeat(10_000))),
+        ("action", json!("commit_push")),
+        ("action", json!("commit_push_pr")),
     ] {
         assert!(is_valid_input(&with(valid.clone(), key, value)), "{key}");
     }
     for (key, value) in [
-        ("action", json!("push")),
-        ("action", json!("create_pr")),
-        ("action", json!("commit_push")),
-        ("action", json!("commit_push_pr")),
+        ("action", json!("deploy")),
         ("commitMessage", Value::Null),
         ("commitMessage", json!("")),
         ("commitMessage", json!(" padded")),
         ("commitMessage", json!("é".repeat(10_001))),
-        ("featureBranch", json!(true)),
+        ("featureBranch", json!("true")),
         ("featureBranch", Value::Null),
         ("filePaths", json!([])),
         ("filePaths", json!([""])),
@@ -51,7 +51,7 @@ fn leaves_every_other_action_to_node() {
     }
     let mut unwritten = valid;
     unwritten.as_object_mut().unwrap().remove("commitMessage");
-    assert!(!is_valid_input(&unwritten));
+    assert_eq!(ActionInput::read(&unwritten).unwrap().message, None);
 }
 
 #[test]
@@ -62,8 +62,8 @@ fn splits_a_message_like_node() {
             "commitMessage",
             json!(message),
         );
-        let input = CommitInput::read(&payload).unwrap();
-        (input.subject, input.body)
+        let message = ActionInput::read(&payload).unwrap().message.unwrap();
+        (message.subject, message.body)
     };
     assert_eq!(read("One"), ("One".to_owned(), String::new()));
     assert_eq!(
@@ -73,17 +73,9 @@ fn splits_a_message_like_node() {
 }
 
 #[test]
-fn knows_which_git_reads_pathspecs_from_a_file() {
-    for (version, supported) in [
-        ("git version 2.25.0", true),
-        ("git version 2.47.1.windows.2", true),
-        ("git version 3.0", true),
-        ("git version 2.24.9", false),
-        ("git version 1.99", false),
-        ("nonsense", false),
-    ] {
-        assert_eq!(supports_pathspec_from_file(version), supported, "{version}");
-    }
+fn limits_what_a_model_reads() {
+    assert_eq!(limited("four", 4), "four");
+    assert_eq!(limited("fives", 4), "five\n\n[truncated]");
 }
 
 #[test]
@@ -125,6 +117,7 @@ fn tells_the_hooks_of_nested_git_processes_apart() {
 }
 
 mod over_repositories {
+    use std::path::Path;
     use std::process::Command;
     use std::sync::atomic::{AtomicI64, Ordering};
 
@@ -135,42 +128,48 @@ mod over_repositories {
     use crate::project::project_clone_node::test_node::{self, FakeNode};
     use crate::project::project_service::test_fixture::{git, temp_directory};
 
-    const FOLDER: &str = concat!(
+    pub(super) const FOLDER: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/golden/git.runStackedAction"
     );
 
-    struct Fixture {
+    pub(super) struct Fixture {
         _folder: tempfile::TempDir,
-        root: String,
-        vcs: Arc<VcsState>,
-        node: FakeNode,
-        held: Arc<AtomicI64>,
+        pub(super) root: String,
+        pub(super) vcs: Arc<VcsState>,
+        pub(super) node: FakeNode,
+        pub(super) held: Arc<AtomicI64>,
     }
 
-    /// The recorded repositories, with a Node that gives every lease unless `refuses`.
-    fn fixture(refuses: bool) -> Fixture {
+    /// The repositories of `script`, with a Node that answers with `answer` and else gives leases.
+    pub(super) fn build(
+        script: &str,
+        answer: impl Fn(&str, &Value) -> Option<Exit> + Send + Sync + 'static,
+    ) -> Fixture {
         let (folder, root) = temp_directory("run-stacked-action-");
         // As the cases were recorded, and as `sh` and JSON take it.
         let root = root.replace('\\', "/");
-        let script = format!("{FOLDER}/repos.sh");
+        let script = format!("{FOLDER}/{script}");
         let built = Command::new("sh").args([&script, &root]).status().unwrap();
         assert!(built.success());
         let vcs = Arc::new(VcsState::default());
         let held = Arc::new(AtomicI64::new(0));
         let leases = Arc::clone(&held);
-        let node = test_node::start_on(Arc::clone(vcs.node()), move |tag, _| match tag {
-            "vcsWriteLease" if refuses => test_node::died(),
-            "vcsWriteLease" => {
-                leases.fetch_add(1, Ordering::SeqCst);
-                Exit::Success(Value::Null)
+        let node = test_node::start_on(Arc::clone(vcs.node()), move |tag, payload| {
+            if let Some(answer) = answer(tag, payload) {
+                return answer;
             }
-            "vcsWriteRelease" => {
-                leases.fetch_sub(1, Ordering::SeqCst);
-                Exit::Success(Value::Null)
+            match tag {
+                "vcsWriteLease" => {
+                    leases.fetch_add(1, Ordering::SeqCst);
+                }
+                "vcsWriteRelease" => {
+                    leases.fetch_sub(1, Ordering::SeqCst);
+                }
+                "vcsWriteLeaseRenew" => return Exit::Success(json!(true)),
+                _ => {}
             }
-            "vcsWriteLeaseRenew" => Exit::Success(json!(true)),
-            _ => Exit::Success(Value::Null),
+            Exit::Success(Value::Null)
         });
         Fixture {
             _folder: folder,
@@ -181,16 +180,23 @@ mod over_repositories {
         }
     }
 
-    /// What a test does to the repositories before the request.
-    type Change = fn(&Fixture);
+    /// The recorded repositories, with a Node that gives every lease unless `refuses`.
+    fn fixture(refuses: bool) -> Fixture {
+        build("repos.sh", move |tag, _| {
+            (refuses && tag == "vcsWriteLease").then(test_node::died)
+        })
+    }
 
     impl Fixture {
-        fn start(&self, payload: &Value) -> BoxStream<'static, Result<Vec<Value>, Failure>> {
-            let input = CommitInput::read(payload).unwrap();
-            stream(self.vcs.clone(), "git".to_owned(), input)
+        pub(super) fn start(
+            &self,
+            payload: &Value,
+        ) -> BoxStream<'static, Result<Vec<Value>, Failure>> {
+            let input = ActionInput::read(payload).unwrap();
+            stream(None, self.vcs.clone(), "git".to_owned(), input)
         }
 
-        async fn run(&self, payload: &Value) -> (Vec<Value>, Option<Failure>) {
+        pub(super) async fn run(&self, payload: &Value) -> (Vec<Value>, Option<Failure>) {
             let (mut events, mut failure) = (Vec::new(), None);
             let mut items = self.start(payload);
             while let Some(item) = items.next().await {
@@ -202,8 +208,23 @@ mod over_repositories {
             (events, failure)
         }
 
-        fn head(&self, repo: &str) -> String {
-            git(format!("{}/{repo}", self.root), &["rev-parse", "HEAD"])
+        pub(super) fn git(&self, repo: &str, args: &[&str]) -> String {
+            git(format!("{}/{repo}", self.root), args)
+        }
+
+        pub(super) fn head(&self, repo: &str) -> String {
+            self.git(repo, &["rev-parse", "HEAD"])
+        }
+
+        pub(super) async fn released(&self) {
+            let released = async {
+                while self.held.load(Ordering::SeqCst) != 0 {
+                    tokio::task::yield_now().await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(20), released)
+                .await
+                .unwrap();
         }
     }
 
@@ -244,6 +265,31 @@ mod over_repositories {
         (changes, others)
     }
 
+    pub(super) fn assert_answered(
+        name: &str,
+        events: Vec<Value>,
+        failure: Option<Failure>,
+        node: &mut Value,
+    ) {
+        let expected = serde_json::from_value(node["chunks"].take()).unwrap();
+        assert_eq!(split(events), split(expected), "{name}");
+        let mut exit = match failure {
+            None => json!({ "_tag": "Success", "value": null }),
+            Some(Failure::Fail(error)) => json!({
+                "_tag": "Failure",
+                "cause": [{ "_tag": "Fail", "error": error }],
+            }),
+            Some(other) => panic!("{name}: {other:?}"),
+        };
+        // Git's own words differ between its versions.
+        for exit in [&mut exit, &mut node["exit"]] {
+            if let Some(length) = exit.pointer_mut("/cause/0/error/stderrLength") {
+                *length = json!("<length>");
+            }
+        }
+        assert_eq!(exit, node["exit"], "{name}");
+    }
+
     #[tokio::test]
     async fn answers_the_recorded_requests_as_node_does() {
         let fixture = fixture(false);
@@ -259,23 +305,7 @@ mod over_repositories {
             let mut node: Value = serde_json::from_str(node).unwrap();
             assert_eq!(node["name"], case["name"]);
             let (events, failure) = fixture.run(&case["payload"]).await;
-            let expected = serde_json::from_value(node["chunks"].take()).unwrap();
-            assert_eq!(split(events), split(expected), "{name}");
-            // Git's own words differ between its versions.
-            let mut exit = match failure {
-                None => json!({ "_tag": "Success", "value": null }),
-                Some(Failure::Fail(error)) => json!({
-                    "_tag": "Failure",
-                    "cause": [{ "_tag": "Fail", "error": error }],
-                }),
-                Some(other) => panic!("{name}: {other:?}"),
-            };
-            for exit in [&mut exit, &mut node["exit"]] {
-                if let Some(length) = exit.pointer_mut("/cause/0/error/stderrLength") {
-                    *length = json!("<length>");
-                }
-            }
-            assert_eq!(exit, node["exit"], "{name}");
+            assert_answered(name, events, failure, &mut node);
             assert_eq!(fixture.held.load(Ordering::SeqCst), 0, "{name}");
         }
         let committed = git(
@@ -324,56 +354,13 @@ mod over_repositories {
     }
 
     #[tokio::test]
-    async fn commits_nothing_for_a_selected_folder() {
+    async fn hands_back_outside_a_repository() {
         let fixture = fixture(false);
-        let head = fixture.head("selected");
-        let payload = commit(&format!("{}/selected", fixture.root));
-        let payload = with(payload, "filePaths", json!(["sub"]));
-        let (events, failure) = fixture.run(&payload).await;
-        assert_eq!(failure, None);
-        assert_eq!(
-            events.last().unwrap()["result"]["commit"],
-            json!({ "status": "skipped_no_changes" })
-        );
-        assert_eq!(fixture.head("selected"), head);
-    }
-
-    #[tokio::test]
-    async fn hands_back_before_it_writes() {
-        let staged = |fixture: &Fixture| {
-            git(format!("{}/all", fixture.root), &["add", "a.txt"]);
-        };
-        let merging = |fixture: &Fixture| {
-            let head = fixture.head("all");
-            let path = format!("{}/all/.git/MERGE_HEAD", fixture.root);
-            std::fs::write(path, head).unwrap();
-        };
-        let no_repository = |fixture: &Fixture| {
-            std::fs::remove_dir_all(format!("{}/all/.git", fixture.root)).unwrap();
-        };
-        let cases: [(&str, Change); 3] = [
-            ("staged", staged),
-            ("merging", merging),
-            ("no repository", no_repository),
-        ];
-        for (name, change) in cases {
-            let fixture = fixture(false);
-            change(&fixture);
-            let cwd = format!("{}/all", fixture.root);
-            let status = || {
-                let output = Command::new("git")
-                    .args(["-C", &cwd, "status", "--porcelain"])
-                    .output();
-                output.unwrap().stdout
-            };
-            let before = status();
-            let (events, failure) = fixture.run(&commit(&cwd)).await;
-            assert_eq!(events, Vec::<Value>::new(), "{name}");
-            let expected = hand_back_because(HandBack::Unsupported);
-            assert_eq!(failure, Some(expected), "{name}");
-            assert_eq!(status(), before, "{name}");
-            assert_eq!(fixture.held.load(Ordering::SeqCst), 0, "{name}");
-        }
+        std::fs::remove_dir_all(format!("{}/all/.git", fixture.root)).unwrap();
+        let (events, failure) = fixture.run(&commit(&format!("{}/all", fixture.root))).await;
+        assert_eq!(events, Vec::<Value>::new());
+        assert_eq!(failure, Some(hand_back_because(HandBack::Unsupported)));
+        assert_eq!(fixture.held.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
@@ -396,17 +383,30 @@ mod over_repositories {
             }
         }
         drop(items);
-        let released = async {
-            while fixture.held.load(Ordering::SeqCst) != 0 {
-                tokio::task::yield_now().await;
-            }
-        };
-        tokio::time::timeout(Duration::from_secs(20), released)
-            .await
-            .unwrap();
+        fixture.released().await;
         assert_eq!(fixture.head("hooked"), head);
         let lock = format!("{}/hooked/.git/index.lock", fixture.root);
         assert!(!Path::new(&lock).exists(), "the next commit would fail");
+    }
+
+    #[tokio::test]
+    async fn needs_to_read_the_thread_a_pull_request_is_written_from() {
+        let fixture = fixture(false);
+        let scopes = Arc::new(vec!["source-control:write".to_owned()]);
+        let git = Arc::new(Some("git".to_owned()));
+        let router = mount(Router::new(), &scopes, None, &fixture.vcs, git);
+        let mut session = Session::new(Arc::new(router), Vec::new());
+        session.handle_value(&json!({
+            "_tag": "Request", "id": "1", "tag": GIT_RUN_STACKED_ACTION, "headers": [],
+            "payload": {
+                "actionId": "a", "cwd": format!("{}/all", fixture.root), "action": "create_pr",
+                "threadId": "thread",
+            },
+        }));
+        let reply = session.next().await.encode();
+        let error = &reply["exit"]["cause"][0]["error"];
+        assert_eq!(error["requiredPermission"], "orchestration:read", "{reply}");
+        assert!(fixture.node.asked().is_empty());
     }
 
     #[tokio::test]
@@ -414,7 +414,7 @@ mod over_repositories {
         let fixture = fixture(false);
         let scopes = Arc::new(vec!["orchestration:read".to_owned()]);
         let git = Arc::new(Some("git".to_owned()));
-        let router = mount(Router::new(), &scopes, &fixture.vcs, git);
+        let router = mount(Router::new(), &scopes, None, &fixture.vcs, git);
         let mut session = Session::new(Arc::new(router), Vec::new());
         session.handle_value(&json!({
             "_tag": "Request", "id": "1", "tag": GIT_RUN_STACKED_ACTION, "headers": [],
@@ -429,3 +429,10 @@ mod over_repositories {
         assert!(fixture.node.asked().is_empty());
     }
 }
+
+#[path = "git_stacked_message_tests.rs"]
+mod messages;
+
+#[cfg(unix)]
+#[path = "git_stacked_publish_tests.rs"]
+mod publishes;

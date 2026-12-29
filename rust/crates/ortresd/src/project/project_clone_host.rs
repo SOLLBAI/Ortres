@@ -64,6 +64,18 @@ impl ProjectClones {
         }
     }
 
+    /// Whether a deleted project's clone can be stopped here.
+    pub fn are_here(&self) -> bool {
+        !matches!(self.settled.get(), Some(None))
+    }
+
+    /// Ends the clone of a deleted project and removes what it wrote. Ask [`Self::are_here`] first.
+    pub async fn discard(&self, project_id: &str) {
+        if let Some(Some(clones)) = self.settled.get() {
+            clones.clones.discard(project_id).await;
+        }
+    }
+
     fn serving(&self) -> Result<Arc<SourceControlState>, Failure> {
         self.here()?
             .ok_or_else(|| Failure::Die(json!("ortresd does not serve project clones yet")))
@@ -175,4 +187,4 @@ pub fn routes(router: Router, clones: &'static ProjectClones) -> Router {
 
 #[cfg(test)]
 #[path = "project_clone_host_tests.rs"]
-mod tests;
+pub(crate) mod tests;

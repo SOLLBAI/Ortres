@@ -74,11 +74,16 @@ impl SecretHost {
         Arc::clone(&self.resolver)
     }
 
+    /// Whether this process can read the settings in force, and needs no copy that Node sent.
+    pub fn reads_settings(&self) -> bool {
+        (self.read_settings)().is_some()
+    }
+
     /// `SecretCheck.check`. Node does it again when it cannot be told of the secret: a check can
     /// be repeated.
     pub async fn check(&self, payload: &Value) -> Result<Value, Failure> {
         let reference = check_input(payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
-        if (self.read_settings)().is_none() {
+        if !self.reads_settings() {
             return Err(hand_back_because(HandBack::Unsupported));
         }
         let result = match read_fresh(&self.resolver, &reference).await {

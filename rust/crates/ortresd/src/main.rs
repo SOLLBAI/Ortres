@@ -163,6 +163,8 @@ pub(crate) use ortres_forge::git_command_error;
 pub(crate) use ortres_forge::git_execute;
 pub(crate) use ortres_forge::git_failure_detail;
 pub(crate) use ortres_forge::git_failure_reason;
+#[path = "git/git_commit_staging.rs"]
+mod git_commit_staging;
 #[path = "git/git_prepare_pull_request_inputs.rs"]
 mod git_prepare_pull_request_inputs;
 #[path = "git/git_prepare_pull_request_thread.rs"]
@@ -174,6 +176,10 @@ mod git_ref_run;
 mod git_resolve_pull_request;
 #[path = "git/git_run_stacked_action.rs"]
 mod git_run_stacked_action;
+#[path = "git/git_stacked_pull_request.rs"]
+mod git_stacked_pull_request;
+#[path = "git/git_stacked_push.rs"]
+mod git_stacked_push;
 mod git_switch_ref;
 mod git_switch_ref_run;
 #[path = "git/git_workflow_service.rs"]
@@ -272,6 +278,8 @@ mod spawn_worker;
 mod project {
     pub mod agent_session_import_rpc;
     pub mod agent_session_importer;
+    pub mod agent_session_routes;
+    pub mod agent_session_scanner;
     #[path = "git_clone_progress.rs"]
     pub mod git_clone_progress;
     pub mod managed_project_folders;
@@ -826,10 +834,13 @@ async fn close_agents() {
 }
 
 fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .max_blocking_threads(8)
-        .build()
+    let mut builder = tokio::runtime::Builder::new_current_thread();
+    let builder = builder.enable_all();
+    // On Windows tokio reads a child's pipes on blocking threads; each agent holds two, so the
+    // default pool leaves room for SQLite and file work.
+    #[cfg(not(windows))]
+    let builder = builder.max_blocking_threads(8);
+    builder.build()
 }
 
 /// What ortresd sets up before the Node server reports its listener: the
@@ -1090,17 +1101,19 @@ async fn serve(
             prepared.background.should_run_opportunistic_work(),
         )
     });
-    let of_threads = source_control.clone().zip(listen.git_command.clone());
-    orchestrator_runtime::run::set_services(of_threads.map(|(source_control, git)| {
-        orchestrator_runtime::run::ServerServices {
+    let of_threads = source_control.clone().zip(pull_requests.clone());
+    let of_threads = of_threads.zip(listen.git_command.clone());
+    orchestrator_runtime::run::set_services(of_threads.map(
+        |((source_control, pull_requests), git)| orchestrator_runtime::run::ServerServices {
             vcs: Arc::clone(&vcs),
             tables: Arc::clone(&prepared.tables),
             source_control,
+            pull_requests,
             git,
             agent_profiles: Arc::clone(&agent_profiles),
             ports: Arc::clone(ports),
-        }
-    }));
+        },
+    ));
     server_get_config::set_listen(listen);
     let marketplace = Arc::new(listen.marketplace.clone());
     let marketplace_profiles = Arc::clone(&agent_profiles);
@@ -1479,5 +1492,56 @@ mod attach_serve_tests {
             .await?;
         assert_eq!(body, prepared.secret);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod runtime_tests {
+    use std::process::Stdio;
+    use std::time::Duration;
+
+    use tokio::io::AsyncReadExt as _;
+
+    /// Says nothing and ends with its input.
+    fn silent_child() -> tokio::process::Child {
+        let mut command = if cfg!(windows) {
+            let mut command = tokio::process::Command::new("findstr.exe");
+            command.arg("x");
+            command
+        } else {
+            tokio::process::Command::new("cat")
+        };
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap()
+    }
+
+    #[test]
+    fn silent_children_leave_room_for_blocking_work() {
+        let runtime = super::runtime().unwrap();
+        let finished = runtime.block_on(async {
+            let mut children: Vec<_> = (0..12).map(|_| silent_child()).collect();
+            let mut reads = tokio::task::JoinSet::new();
+            for child in &mut children {
+                let (mut stdout, mut stderr) =
+                    (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+                reads.spawn(async move { stdout.read_to_end(&mut Vec::new()).await });
+                reads.spawn(async move { stderr.read_to_end(&mut Vec::new()).await });
+            }
+            // Every read waits by now.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let work = tokio::task::spawn_blocking(|| ());
+            let finished = tokio::time::timeout(Duration::from_secs(10), work).await;
+            // The children end first: the runtime waits for blocking work when it is dropped.
+            drop(children);
+            while reads.join_next().await.is_some() {}
+            finished
+        });
+        assert!(finished.is_ok(), "blocking work waited for the children");
     }
 }

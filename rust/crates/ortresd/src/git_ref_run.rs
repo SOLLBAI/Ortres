@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::git::{Collect, collect};
 use crate::git_command_error::option_like_ref_error;
 use crate::git_execute::{GitFailure, GitRun, execute_git};
 use crate::git_switch_ref::create_ref_args;
@@ -30,26 +29,6 @@ pub async fn create_ref(
     run.fallback_error_detail = Some("git branch create failed");
     execute_git(git, &run).await?;
     Ok(json!({ "refName": ref_name }))
-}
-
-/// `initRepository`: `Value::Null` when `git -C <cwd> init` exits 0, else `HandBack`.
-pub async fn init_repo(git: &str, cwd: &str) -> Result<Value, GitFailure> {
-    // Spawn from the process cwd so a relative `cwd` reaches Git once, through `-C`.
-    let collected = collect(
-        git,
-        &["-C", cwd, "init"],
-        ".",
-        &[],
-        None,
-        Some(Duration::from_millis(10_000)),
-        64 * 1024,
-        false,
-    )
-    .await;
-    match collected {
-        Collect::Done(done) if done.code == Some(0) => Ok(Value::Null),
-        _ => Err(GitFailure::HandBack),
-    }
 }
 
 #[cfg(test)]
@@ -242,44 +221,5 @@ mod tests {
             without_stderr_length(&error),
             serde_json::to_string(&expected).expect("serialize expected")
         );
-    }
-
-    #[tokio::test]
-    async fn initializes_an_empty_folder_and_is_idempotent() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let cwd = dir.path().to_string_lossy().into_owned();
-        let first = init_repo("git", &cwd).await.expect("ok");
-        assert_eq!(first, Value::Null);
-        assert!(dir.path().join(".git").join("HEAD").exists());
-        let second = init_repo("git", &cwd).await.expect("ok");
-        assert_eq!(second, Value::Null);
-    }
-
-    #[tokio::test]
-    async fn init_failure_hands_back() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let missing = dir.path().join("missing").join("x");
-        let cwd = missing.to_string_lossy().into_owned();
-        assert_eq!(init_repo("git", &cwd).await, Err(GitFailure::HandBack));
-    }
-
-    #[tokio::test]
-    async fn relative_cwd_initializes_only_that_directory() {
-        let process_cwd = std::env::current_dir().expect("current dir");
-        let dir = tempfile::Builder::new()
-            .prefix("git-ref-run-")
-            .tempdir_in(&process_cwd)
-            .expect("tempdir");
-        let name = dir
-            .path()
-            .file_name()
-            .expect("dir name")
-            .to_string_lossy()
-            .into_owned();
-        std::fs::create_dir(dir.path().join(&name)).expect("nested dir");
-        let result = init_repo("git", &name).await.expect("ok");
-        assert_eq!(result, Value::Null);
-        assert!(dir.path().join(".git").join("HEAD").exists());
-        assert!(!dir.path().join(&name).join(".git").exists());
     }
 }
