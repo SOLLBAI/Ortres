@@ -484,7 +484,10 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
               Layer.mock(ProviderRegistry.ProviderRegistry)({}),
               Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({}),
               Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),
-              Layer.mock(ServiceLauncherClient.ServiceLauncherClient)({}),
+              Layer.mock(ServiceLauncherClient.ServiceLauncherClient)({
+                managed: false,
+                protocol: undefined,
+              }),
               DesktopHostChannel.layerTest(),
             ),
             Layer.mergeAll(
