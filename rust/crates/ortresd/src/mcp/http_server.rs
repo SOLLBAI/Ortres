@@ -262,6 +262,10 @@ fn call_result(outcome: ToolOutcome) -> Option<Value> {
             content,
             structured,
         } => Some(json!({ "content": content, "structuredContent": structured, "isError": false })),
+        ToolOutcome::ContentError {
+            content,
+            structured,
+        } => Some(json!({ "content": content, "structuredContent": structured, "isError": true })),
         ToolOutcome::Failure(failure) => {
             text(&failure).map(|content| json!({ "content": content, "isError": true }))
         }

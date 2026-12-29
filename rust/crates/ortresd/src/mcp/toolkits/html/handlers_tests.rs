@@ -31,7 +31,20 @@ async fn rendered(home: &Home, mode: &str, arguments: Value) -> ToolOutcome {
 
 fn error_text(outcome: ToolOutcome) -> String {
     match outcome {
-        ToolOutcome::ErrorText(message) => message,
+        ToolOutcome::ContentError {
+            content,
+            structured,
+        } => {
+            let message = content[0]["text"].as_str().unwrap().to_owned();
+            let error = json!({
+                "_tag": "OrchestratorMcpFailure",
+                "operation": "preview",
+                "failureCount": 1,
+                "message": message,
+            });
+            assert_eq!(structured, json!({ "error": error }));
+            message
+        }
         _ => panic!("expected an error"),
     }
 }

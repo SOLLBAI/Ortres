@@ -179,6 +179,22 @@ fn image_result(preview: HtmlPreview) -> ToolOutcome {
     }
 }
 
+/// `imageToolFailure`. Every failure of a preview reaches it as an `OrchestratorMcpFailure`.
+fn image_failure(message: &str) -> ToolOutcome {
+    tracing::warn!("html_preview failed");
+    ToolOutcome::ContentError {
+        content: json!([{ "type": "text", "text": message }]),
+        structured: json!({
+            "error": {
+                "_tag": "OrchestratorMcpFailure",
+                "operation": "preview",
+                "failureCount": 1,
+                "message": message,
+            },
+        }),
+    }
+}
+
 async fn preview(
     scope: &McpInvocationScope,
     arguments: &Map<String, Value>,
@@ -198,23 +214,21 @@ async fn preview(
     ) else {
         return ToolOutcome::ToNode;
     };
-    // This tool does not return its failures: Node sends the message alone.
-    let failed = |failure: OrchestratorMcpFailure| ToolOutcome::ErrorText(failure.message);
     if let Err(failure) = check_here(&Access::ReadsAsCaller, scope, threads).await {
-        return failed(failure);
+        return image_failure(&failure.message);
     }
     let source = match page_source(page, scope, threads).await {
         Ok(source) => source,
-        Err(failure) => return failed(failure),
+        Err(failure) => return image_failure(&failure.message),
     };
     match html.preview(source, width, appearance).await {
         Ok(preview) => image_result(preview),
-        Err(PreviewError::Page(error)) => failed(to_failure(&error)),
+        Err(PreviewError::Page(error)) => image_failure(&error.message()),
         // A browser that said why it stopped may lack something on this host, which Node words.
         // A preview changes nothing, so it can run again there.
         Err(PreviewError::NoBrowser) => ToolOutcome::ToNode,
         Err(PreviewError::Browser(error)) if error.output.is_some() => ToolOutcome::ToNode,
-        Err(PreviewError::Browser(error)) => ToolOutcome::ErrorText(error.message()),
+        Err(PreviewError::Browser(error)) => image_failure(&error.message()),
     }
 }
 
