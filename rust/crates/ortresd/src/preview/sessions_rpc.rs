@@ -20,7 +20,8 @@ use serde_json::{Value, json};
 use super::manager::{
     self, BeforeCloseGuard, PreviewAdjustInput, PreviewCloseInput, PreviewError,
     PreviewFileDownload, PreviewListInput, PreviewManager, PreviewNavStatus, PreviewOpenInput,
-    PreviewReportStatusInput, PreviewResizeInput, PreviewSessionSnapshot, PreviewViewportSetting,
+    PreviewReportStatusInput, PreviewResizeInput, PreviewRuntime, PreviewSessionSnapshot,
+    PreviewViewportSetting,
 };
 use super::profiles_rpc;
 use crate::mcp::preview_automation_broker;
@@ -36,6 +37,9 @@ const CLIENT_UNARY: [(&str, &str); 6] = [
     ("preview.list", "orchestration:read"),
     ("preview.reportStatus", "preview:operate"),
 ];
+/// The contract has no failure for it, so it is a defect, whose text clients show.
+const NEEDS_NODE: &str =
+    "Browser tabs on the server need Node, and this Ortres server runs without it.";
 const SUBSCRIBE_EVENTS: &str = "subscribePreviewEvents";
 const SUBSCRIBE_EVENTS_SCOPE: &str = "orchestration:read";
 
@@ -446,15 +450,30 @@ fn failed(failure: Failure) -> ChunkStream {
     stream::once(async { Err(failure) }).boxed()
 }
 
+/// A tab that a desktop app draws itself needs no browser here.
+fn needs_server_browser(tag: &str, payload: &Value) -> bool {
+    let runtime = match read(tag, payload) {
+        Some(Call::Open(input)) => input.runtime,
+        _ => None,
+    };
+    runtime == Some(PreviewRuntime::Server)
+}
+
 fn client_routes_with(
     mut router: Router,
     scopes: &Arc<Vec<String>>,
+    without_node: bool,
     sessions: impl Fn() -> Result<PreviewManager, Failure> + Clone + Send + Sync + 'static,
 ) -> Router {
     for (tag, scope) in CLIENT_UNARY {
         let (scopes, sessions) = (scopes.clone(), sessions.clone());
         router = router.unary(tag, move |payload, _| {
-            let allowed = require_scope(&scopes, scope).and_then(|()| sessions());
+            let allowed = require_scope(&scopes, scope).and_then(|()| {
+                if without_node && needs_server_browser(tag, &payload) {
+                    return Err(Failure::Die(json!(NEEDS_NODE)));
+                }
+                sessions()
+            });
             async move { answer(allowed?, tag, &payload).await }.boxed()
         });
     }
@@ -469,7 +488,7 @@ fn client_routes_with(
 
 /// The methods of one client connection, for a session with `scopes`.
 pub fn client_routes(router: Router, scopes: &Arc<Vec<String>>, node: &Arc<NodeCalls>) -> Router {
-    let router = client_routes_with(router, scopes, sessions);
+    let router = client_routes_with(router, scopes, node.answers_here(), sessions);
     profiles_rpc::client_routes(router, scopes, Arc::clone(node))
 }
 

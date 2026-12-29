@@ -5,7 +5,7 @@
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::future::Future;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -454,6 +454,83 @@ fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
     std::cmp::Ordering::Equal
 }
 
+/// Whether an entry stays in the folder it is unpacked to. On Windows also a backslash separates,
+/// and a colon names a drive or a stream.
+fn stays_inside(relative: &str, windows: bool) -> bool {
+    !(windows && relative.contains(['\\', ':']))
+        && Path::new(relative)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+}
+
+fn unpack(
+    archive_path: &Path,
+    destination: &Path,
+    root: &str,
+    executable_name: &str,
+    windows: bool,
+) -> Result<(), InstallFailure> {
+    let mut archive =
+        crate::zip_archive::open_zip_archive(&archive_path.to_string_lossy(), |detail, cause| {
+            PreviewBrowserInstallError {
+                detail: detail.to_string(),
+                cause,
+            }
+        })
+        .map_err(InstallFailure::Install)?;
+    let unsafe_entry = || install_failure("The archive contains an unexpected or unsafe entry.");
+    fs::create_dir_all(destination).map_err(io_cause)?;
+    let mut found_executable = false;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(io_cause)?;
+        let name = entry.name().to_string();
+        let unix_mode = entry.unix_mode().unwrap_or(0);
+        let unix_type = unix_mode & 0o170000;
+        let is_directory = name.ends_with('/');
+        let expected_type = if is_directory { 0o040000 } else { 0o100000 };
+        let relative = name.strip_prefix(root).ok_or_else(unsafe_entry)?;
+        if !stays_inside(relative, windows)
+            || (unix_type != 0 && unix_type != expected_type)
+            || entry.encrypted()
+            || !matches!(
+                entry.compression(),
+                zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated
+            )
+        {
+            return Err(unsafe_entry());
+        }
+        let target = destination.join(relative);
+        if is_directory {
+            fs::create_dir_all(&target).map_err(io_cause)?;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(io_cause)?;
+        }
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(io_cause)?;
+        std::io::copy(&mut entry, &mut file).map_err(io_cause)?;
+        // The binary and its shared libraries carry exec bits in the archive.
+        #[cfg(unix)]
+        if !windows && (unix_mode & 0o777) != 0 {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&target, fs::Permissions::from_mode(unix_mode & 0o777))
+                .map_err(io_cause)?;
+        }
+        found_executable |= relative == executable_name;
+    }
+    if found_executable {
+        Ok(())
+    } else {
+        Err(install_failure(
+            "The archive does not contain chrome-headless-shell.",
+        ))
+    }
+}
+
 fn now_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -530,9 +607,11 @@ impl PreviewBrowser {
     async fn join(&self, release: &PreviewBrowserRelease) -> JoinOutcome {
         let mut service = self.inner.state.lock().await;
         match &service.state {
-            InstallState::Installing { done } => {
+            // An install that is gone without an answer panicked; a new one starts below.
+            InstallState::Installing { done } if done.has_changed().is_ok() => {
                 return JoinOutcome::Installing { done: done.clone() };
             }
+            InstallState::Installing { .. } => {}
             InstallState::Failed { error } => {
                 let error = error.clone();
                 service.state = InstallState::Idle;
@@ -722,89 +801,32 @@ impl PreviewBrowser {
         }
     }
 
+    /// Off the runtime's thread: the browser is some 250 MB.
     async fn extract(
         &self,
         release: &PreviewBrowserRelease,
         archive_path: &Path,
         destination: &Path,
     ) -> Result<(), PreviewBrowserError> {
-        let unpack_detail =
-            "Could not unpack the browser. Check free disk space in T3's home directory.";
-        let result: Result<(), InstallFailure> = async {
-            let archive_string = archive_path.to_string_lossy().into_owned();
-            let mut archive =
-                crate::zip_archive::open_zip_archive(&archive_string, |detail, cause| {
-                    PreviewBrowserInstallError {
-                        detail: detail.to_string(),
-                        cause,
-                    }
-                })
-                .map_err(InstallFailure::Install)?;
-            let unsafe_entry =
-                || install_failure("The archive contains an unexpected or unsafe entry.");
-            let root = format!("chrome-headless-shell-{}/", release.platform);
-            fs::create_dir_all(destination).map_err(io_cause)?;
-            let mut found_executable = false;
-            let entry_count = archive.len();
-            for index in 0..entry_count {
-                let mut entry = archive.by_index(index).map_err(io_cause)?;
-                let name = entry.name().to_string();
-                let unix_mode = entry.unix_mode().unwrap_or(0);
-                let unix_type = unix_mode & 0o170000;
-                let is_directory = name.ends_with('/');
-                let Some(relative) = name.strip_prefix(&root) else {
-                    return Err(unsafe_entry());
-                };
-                let target = destination.join(relative);
-                let expected_type = if is_directory { 0o040000 } else { 0o100000 };
-                if (!relative.is_empty() && !target.starts_with(destination))
-                    || relative.split('/').any(|segment| segment == "..")
-                    || (unix_type != 0 && unix_type != expected_type)
-                    || entry.encrypted()
-                    || !matches!(
-                        entry.compression(),
-                        zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated
-                    )
-                {
-                    return Err(unsafe_entry());
-                }
-                if is_directory {
-                    fs::create_dir_all(&target).map_err(io_cause)?;
-                    continue;
-                }
-                if let Some(parent) = target.parent() {
-                    fs::create_dir_all(parent).map_err(io_cause)?;
-                }
-                let mut file = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&target)
-                    .map_err(io_cause)?;
-                let mut bytes = Vec::new();
-                entry.read_to_end(&mut bytes).map_err(io_cause)?;
-                file.write_all(&bytes).map_err(io_cause)?;
-                // The binary and its shared libraries carry exec bits in the archive.
-                if self.inner.platform != "win32" && (unix_mode & 0o777) != 0 {
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        fs::set_permissions(&target, fs::Permissions::from_mode(unix_mode & 0o777))
-                            .map_err(io_cause)?;
-                    }
-                }
-                if relative == self.inner.executable_name {
-                    found_executable = true;
-                }
-            }
-            if !found_executable {
-                return Err(install_failure(
-                    "The archive does not contain chrome-headless-shell.",
-                ));
-            }
-            Ok(())
-        }
-        .await;
-        result.map_err(|failure| wrap_failure(unpack_detail, failure))
+        let browser = Arc::clone(&self.inner);
+        let root = format!("chrome-headless-shell-{}/", release.platform);
+        let (archive, destination) = (archive_path.to_owned(), destination.to_owned());
+        let unpacked = tokio::task::spawn_blocking(move || {
+            unpack(
+                &archive,
+                &destination,
+                &root,
+                &browser.executable_name,
+                browser.platform == "win32",
+            )
+        });
+        let unpacked = unpacked.await.unwrap_or_else(|error| Err(io_cause(error)));
+        unpacked.map_err(|failure| {
+            wrap_failure(
+                "Could not unpack the browser. Check free disk space in T3's home directory.",
+                failure,
+            )
+        })
     }
 
     async fn install(
@@ -891,7 +913,7 @@ impl PreviewBrowser {
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     use std::io::{Cursor, Write};
 
     use pretty_assertions::assert_eq;
@@ -904,7 +926,7 @@ mod tests {
     const ROOT: &str = "chrome-headless-shell-fixture/";
     const FIXTURE_URL: &str = "https://storage.googleapis.com/chrome-headless-shell-fixture.zip";
 
-    fn host_platform() -> &'static str {
+    pub(crate) fn host_platform() -> &'static str {
         if platform() == "win32" {
             "win32"
         } else {
@@ -912,7 +934,7 @@ mod tests {
         }
     }
 
-    fn host_executable_name(host: &str) -> &'static str {
+    pub(crate) fn host_executable_name(host: &str) -> &'static str {
         if host == "win32" {
             "chrome-headless-shell.exe"
         } else {
@@ -961,7 +983,7 @@ mod tests {
         writer.finish().expect("finish zip").into_inner()
     }
 
-    fn browser_archive(executable_name: &str) -> Vec<u8> {
+    pub(crate) fn browser_archive(executable_name: &str) -> Vec<u8> {
         make_zip(&[
             (ROOT, "", 0o40755),
             (&format!("{ROOT}{executable_name}"), "#!/bin/sh\n", 0o100755),
@@ -1237,6 +1259,25 @@ mod tests {
     #[tokio::test]
     async fn rejects_an_archive_with_a_parent_directory_entry() {
         rejects_archive_with_entry(&format!("{ROOT}../escape")).await;
+    }
+
+    #[test]
+    fn an_entry_stays_in_its_folder() {
+        for inside in ["", "chrome-headless-shell", "locales/en-US.pak", "locales/"] {
+            assert!(stays_inside(inside, true) && stays_inside(inside, false));
+        }
+        for outside in ["../escape", "locales/../../escape", "/escape"] {
+            assert!(!stays_inside(outside, true) && !stays_inside(outside, false));
+        }
+        for outside in [
+            "..\\escape",
+            "\\escape",
+            "C:\\escape",
+            "C:escape",
+            "a.pak:stream",
+        ] {
+            assert!(!stays_inside(outside, true), "{outside}");
+        }
     }
 
     #[tokio::test]

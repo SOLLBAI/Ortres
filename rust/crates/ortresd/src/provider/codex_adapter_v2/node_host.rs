@@ -404,18 +404,7 @@ pub fn node_gateway_access(
                     .call(ORCHESTRATION_CODEX, payload, CALL_TIMEOUT)
                     .await
                     .ok()?;
-                let held: GatewayCredentialAnswer = serde_json::from_value(answer).ok()?;
-                Some((
-                    ManagedServerCredential {
-                        server: held.server.into(),
-                        credential: InferenceGatewayCredential {
-                            server_id: held.credential.server_id,
-                            base_url: held.credential.base_url,
-                            token: held.credential.token,
-                        },
-                    },
-                    lease,
-                ))
+                Some((managed_credential(answer)?, lease))
             }
             .boxed()
         }),
@@ -440,6 +429,19 @@ struct GatewayCredential {
     server_id: String,
     base_url: String,
     token: String,
+}
+
+/// What `gatewayCredential` answered.
+pub fn managed_credential(answer: Value) -> Option<ManagedServerCredential> {
+    let held: GatewayCredentialAnswer = serde_json::from_value(answer).ok()?;
+    Some(ManagedServerCredential {
+        server: held.server.into(),
+        credential: InferenceGatewayCredential {
+            server_id: held.credential.server_id,
+            base_url: held.credential.base_url,
+            token: held.credential.token,
+        },
+    })
 }
 
 struct NodeGateway(Arc<NodeCalls>);

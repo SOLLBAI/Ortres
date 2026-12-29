@@ -34,6 +34,7 @@ use super::create::{
     ClaudeAdapterV2DriverEnv, claude_protocol_logger, create_claude_adapter_v2,
     resolve_claude_settings,
 };
+use super::local_history::LocalHistory;
 use super::lock;
 use crate::node_calls::NodeCalls;
 use crate::orchestrator_runtime::node_instances::MakeAdapter;
@@ -85,9 +86,13 @@ pub fn make_node_claude_adapter(host: NodeClaudeHost) -> MakeAdapter {
 }
 
 fn driver_env(host: NodeClaudeHost) -> ClaudeAdapterV2DriverEnv {
-    let config_dir = host.process.environment.get("CLAUDE_CONFIG_DIR").cloned();
-    let history = NodeHistory::new(Arc::clone(&host.node), config_dir);
-    driver_env_over(host, Arc::new(history))
+    let history: Arc<dyn ClaudeHistory> = if host.node.answers_here() {
+        Arc::new(LocalHistory)
+    } else {
+        let config_dir = host.process.environment.get("CLAUDE_CONFIG_DIR").cloned();
+        Arc::new(NodeHistory::new(Arc::clone(&host.node), config_dir))
+    };
+    driver_env_over(host, history)
 }
 
 pub(crate) fn driver_env_over(

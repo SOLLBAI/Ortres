@@ -90,7 +90,9 @@ impl NodeLaunches {
 
     /// Ends the preparations, before what their clean-up writes to stops.
     pub async fn stop(&self) {
-        let closed = tokio::time::timeout(STOP_TIMEOUT, self.launches.close()).await;
+        // While Windows closes ortresd, the threads after it need the time more.
+        let limit = crate::shutdown::within(STOP_TIMEOUT, Duration::from_secs(3));
+        let closed = tokio::time::timeout(limit, self.launches.close()).await;
         if closed.is_err() {
             tracing::warn!("a workspace was still being prepared when ortresd stopped");
         }

@@ -3,9 +3,12 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::html_render::headless_chrome::HtmlRenderBrowserError;
+use crate::html_render::own_browser::OwnBrowser;
 use crate::html_render::tests::{FakeChrome, Home};
 use crate::mcp::thread_access::tests::{Threads, live_thread_shell};
 use crate::mcp::toolkits::tasks::handlers::tests::{failure_code, scope, success};
+use crate::preview::preview_browser::{PreviewBrowserError, PreviewBrowserUnsupportedError};
+use crate::preview::preview_browser_host::{PreviewBrowserHostError, PreviewBrowserRootError};
 
 fn object(arguments: Value) -> Map<String, Value> {
     arguments.as_object().unwrap().clone()
@@ -126,6 +129,61 @@ async fn leaves_a_browser_that_said_why_it_stopped_to_node() {
     assert_eq!(
         error_text(outcome),
         "Headless Chrome could not render the page: the browser exited unexpectedly (exit code 1)."
+    );
+}
+
+#[tokio::test]
+async fn without_node_words_what_the_browser_lacks() {
+    let lacks_sandbox = || FakeChrome {
+        failure: Some(HtmlRenderBrowserError {
+            output: Some("No usable sandbox".to_owned()),
+            exit_code: Some(1),
+            ..HtmlRenderBrowserError::new("the browser exited unexpectedly")
+        }),
+        ..FakeChrome::default()
+    };
+    let of_host = PreviewBrowserHostError::Root(PreviewBrowserRootError);
+    let as_it_stopped = "Headless Chrome could not render the page: the browser exited unexpectedly (exit code 1). Chrome said: No usable sandbox";
+    for (diagnosis, expected) in [
+        (Some(of_host.clone()), of_host.message()),
+        (None, as_it_stopped.to_owned()),
+    ] {
+        let home = Home::new();
+        let own_browser = OwnBrowser {
+            executable: Arc::new(|| async { Ok("chrome-headless-shell".to_owned()) }.boxed()),
+            diagnose: Arc::new(move |failure| {
+                assert_eq!(failure.executable, "chrome-headless-shell");
+                assert_eq!(failure.output, "No usable sandbox");
+                let diagnosis = diagnosis.clone();
+                async move { diagnosis }.boxed()
+            }),
+        };
+        let html = Arc::new(home.render_alone(lacks_sandbox(), own_browser));
+        let arguments = object(json!({ "html": "<p>x</p>" }));
+        let outcome = preview(&scope(), &arguments, &threads("full-access"), &html).await;
+        assert_eq!(error_text(outcome), expected);
+    }
+}
+
+#[tokio::test]
+async fn without_node_says_when_there_is_no_browser_for_the_host() {
+    let home = Home::new();
+    let own_browser = OwnBrowser {
+        executable: Arc::new(|| {
+            let unsupported = PreviewBrowserUnsupportedError {
+                platform: "freebsd".to_owned(),
+                arch: "x64".to_owned(),
+            };
+            async { Err(PreviewBrowserError::Unsupported(unsupported)) }.boxed()
+        }),
+        diagnose: Arc::new(|_| async { None }.boxed()),
+    };
+    let html = Arc::new(home.render_alone(FakeChrome::default(), own_browser));
+    let arguments = object(json!({ "html": "<p>x</p>" }));
+    let outcome = preview(&scope(), &arguments, &threads("full-access"), &html).await;
+    assert_eq!(
+        error_text(outcome),
+        "T3's headless browser is not available on freebsd-x64: Chrome for Testing has no headless shell for it."
     );
 }
 

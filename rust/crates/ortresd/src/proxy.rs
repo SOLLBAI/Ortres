@@ -8,6 +8,7 @@ use crate::net::{is_hop_by_hop, upstream_headers};
 use crate::orchestrator_runtime::run;
 use crate::peer::link_thread_http;
 use crate::socket;
+use crate::without_node::inference_access;
 use axum::body::Body;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{ConnectInfo, FromRequestParts, State};
@@ -116,6 +117,11 @@ pub async fn handle(
         let sign_in = owner::sign_in();
         let served = state.mcp.serve(&sign_in, peer.ip(), parts, body, &forward);
         return served.await;
+    }
+    if state.socket == socket::Behind::Nothing
+        && let Some(gateway) = inference_access::gateway_of(&parts)
+    {
+        return gateway.handle(&parts, body).await;
     }
     if state.socket == socket::Behind::Nothing
         && let Some(route) = http_without_node::Route::of(&parts.method, parts.uri.path())

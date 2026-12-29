@@ -581,6 +581,7 @@ where
             })
         };
         let launch = build_claude_launch(&claude_probe_query(options))
+            .and_then(ClaudeLaunch::with_its_node)
             .map_err(|error| failed(error.to_string()))?;
         let fields = launch.initialize_fields.clone();
         let transport = connect(launch, spawn_via)

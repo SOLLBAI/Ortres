@@ -86,16 +86,17 @@ pub fn read(payload: &Value) -> Option<ProjectMutation> {
 }
 
 /// A deleted project's clone must stop, so a delete goes to the server that has the clones.
-fn is_answerable(payload: &Value, clones: &ProjectClones) -> bool {
+fn is_answerable(payload: &Value, clones: &ProjectClones, is_alone: bool) -> bool {
     match read(payload) {
-        Some(ProjectMutation::Delete(_)) => clones.are_here(),
+        Some(ProjectMutation::Delete(_)) => clones.may_delete(is_alone),
         mutation => mutation.is_some(),
     }
 }
 
 /// Asked for each request: Node can leave the threads to ortresd while a client is connected.
 pub fn is_here(payload: &Value) -> bool {
-    run::running().is_ok() && is_answerable(payload, &PROJECT_CLONES)
+    let is_alone = ortres_fs::collation::alone();
+    run::running().is_ok() && is_answerable(payload, &PROJECT_CLONES, is_alone)
 }
 
 impl ProjectMutation {

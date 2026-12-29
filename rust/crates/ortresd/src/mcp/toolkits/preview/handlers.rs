@@ -98,6 +98,9 @@ impl Tool {
     }
 }
 
+/// No browser of this server runs without Node. The broker's own refusal says to retry.
+const NEEDS_NODE: &str = "Browser tabs on the server need Node, and this Ortres server runs without it. No preview tool can work here, so do not retry them. To check a page, use a headless browser from the shell, such as Playwright, or curl.";
+
 /// A failure the tools declare.
 #[derive(Debug)]
 pub(crate) struct Refused {
@@ -192,6 +195,7 @@ struct Preview<'a> {
     threads: &'a dyn ThreadAccessReads,
     broker: &'a PreviewAutomationBroker,
     state_dir: &'a Path,
+    without_node: bool,
 }
 
 async fn run(call: ToolCall, tool: Tool) -> ToolOutcome {
@@ -204,6 +208,7 @@ async fn run(call: ToolCall, tool: Tool) -> ToolOutcome {
         threads: &*running.runtime.threads,
         broker: &broker,
         state_dir: Path::new(&call.host.state_dir),
+        without_node: call.host.node.answers_here(),
     };
     preview.answer(tool, &call.arguments).await
 }
@@ -222,6 +227,11 @@ impl Preview<'_> {
     }
 
     async fn call(&self, tool: Tool, arguments: &Map<String, Value>) -> Result<ToolOutcome, Stop> {
+        if self.without_node {
+            admit(tool.access(), self.scope, self.threads).await?;
+            let error = json!({ "_tag": "PreviewBrowserNeedsNodeError", "message": NEEDS_NODE });
+            return Err(Refused::new(NEEDS_NODE.to_owned(), error).into());
+        }
         let mut request = input::decode(tool, arguments).ok_or(Stop::ToNode)?;
         let scope = admit(tool.access(), self.scope, self.threads).await?;
         let then_target = request.then_target.take();

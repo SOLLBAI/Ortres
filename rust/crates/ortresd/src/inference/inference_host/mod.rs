@@ -1,7 +1,7 @@
 //! The one owner of the model servers' state: their snapshots, what image checks found
 //! (`inference-image-checks.json`) and the queue for their generation slots. Node keeps none of
 //! these beside it: its services pass every call here (`apps/server/src/ortresd/OrtresdInference.ts`),
-//! also for the gateway, which stays in Node. Node keeps the settings and the secret providers.
+//! also for the gateway. Node keeps the settings and the secret providers.
 //!
 //! It starts with the settings Node sends first (`internal.inference.settings`).
 

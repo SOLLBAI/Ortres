@@ -337,7 +337,9 @@ async fn open_code(shared: Arc<Shared>, input: Input) -> Result<Adapter, String>
     let is_kilo = is_kilo_command_path(&input.config.binary_path);
     let known_runtime = move || known_runtime(&instances.status(&id)?, is_kilo);
     // The server is this machine's or the user's own, and the request carries its password.
-    let client = reqwest::Client::builder().no_proxy().build();
+    let client = ortres_provider::outbound_client::trusting(reqwest::Client::builder())
+        .no_proxy()
+        .build();
     let client = client.map_err(|_| "OpenCode's HTTP client could not start.".to_owned())?;
     let sessions = make_open_code_sessions(
         &OPENCODE_FLAVOR,

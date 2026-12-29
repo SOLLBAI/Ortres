@@ -72,7 +72,7 @@ pub(crate) struct LaunchPayload {
 /// What a launch takes from this process.
 pub(crate) struct Services {
     installation: InstallationSource,
-    profile: AntigravityProfileServices,
+    pub(crate) profile: AntigravityProfileServices,
     session_runtime: AcpSessionRuntimeLayer,
 }
 

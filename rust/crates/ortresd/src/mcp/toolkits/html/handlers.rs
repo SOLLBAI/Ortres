@@ -1,5 +1,5 @@
-//! Port of `apps/server/src/mcp/toolkits/html/handlers.ts`. A call that needs a browser installed,
-//! or whose arguments this process cannot read, is Node's.
+//! Port of `apps/server/src/mcp/toolkits/html/handlers.ts`. A call whose arguments this
+//! process cannot read is Node's, and beside Node one that needs a browser installed.
 
 use std::sync::Arc;
 
@@ -37,10 +37,6 @@ enum Tool {
 }
 
 async fn run(call: ToolCall, tool: Tool) -> ToolOutcome {
-    // Own addresses and page files cannot be checked here on Windows.
-    if cfg!(windows) {
-        return ToolOutcome::ToNode;
-    }
     let (Some(threads), Some(html)) = (call.host.threads(), call.host.services.html.clone()) else {
         return ToolOutcome::ToNode;
     };
@@ -224,11 +220,13 @@ async fn preview(
     match html.preview(source, width, appearance).await {
         Ok(preview) => image_result(preview),
         Err(PreviewError::Page(error)) => image_failure(&error.message()),
-        // A browser that said why it stopped may lack something on this host, which Node words.
-        // A preview changes nothing, so it can run again there.
-        Err(PreviewError::NoBrowser) => ToolOutcome::ToNode,
-        Err(PreviewError::Browser(error)) if error.output.is_some() => ToolOutcome::ToNode,
         Err(PreviewError::Browser(error)) => image_failure(&error.message()),
+        Err(PreviewError::Install(error)) => image_failure(&error.message()),
+        Err(PreviewError::Host(error)) => image_failure(&error.message()),
+        Err(PreviewError::Stopped { error, said }) => {
+            image_failure(&format!("{} Chrome said: {said}", error.message()))
+        }
+        Err(PreviewError::ForNode) => ToolOutcome::ToNode,
     }
 }
 
