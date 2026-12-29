@@ -77,7 +77,8 @@ pub trait Scheduler: Send + Sync {
     fn list(&self) -> BoxFuture<'_, Option<Vec<Value>>>;
 
     /// `runNow`; the error is the message of `ScheduledTaskError`.
-    fn run_now(&self, id: String) -> BoxFuture<'_, Result<RanTask, String>>;
+    /// The error is the scheduler's message; `None` when the run ended without an answer.
+    fn run_now(&self, id: String) -> BoxFuture<'_, Result<RanTask, Option<String>>>;
 }
 
 impl Scheduler for Hosted {
@@ -93,16 +94,20 @@ impl Scheduler for Hosted {
         .boxed()
     }
 
-    fn run_now(&self, id: String) -> BoxFuture<'_, Result<RanTask, String>> {
+    fn run_now(&self, id: String) -> BoxFuture<'_, Result<RanTask, Option<String>>> {
         async move {
             let ran = self
                 .run(async move |service| service.run_now(&id).await)
                 .await;
             let ran = ran
-                .map_err(|failure| format!("{failure:?}"))?
-                .map_err(|error| error.message)?;
+                .map_err(|_| {
+                    // Not the failure: it holds what a panic said, which can quote arguments.
+                    tracing::error!("a scheduled task run ended without an answer");
+                    None
+                })?
+                .map_err(|error| Some(error.message))?;
             Ok(RanTask {
-                task: serde_json::to_value(&ran.task).map_err(|error| error.to_string())?,
+                task: serde_json::to_value(&ran.task).map_err(|error| Some(error.to_string()))?,
                 thread_id: ran.thread_id,
             })
         }
@@ -197,8 +202,9 @@ pub(crate) async fn detached(
 ) -> ToolOutcome {
     match tokio::spawn(work).await {
         Ok(outcome) => outcome,
-        Err(error) => {
-            tracing::error!(%error, "an MCP tool call ended without an answer");
+        Err(_) => {
+            // Not what it panicked with: that can quote the arguments.
+            tracing::error!("an MCP tool call ended without an answer");
             ToolOutcome::Defect
         }
     }
@@ -931,7 +937,11 @@ async fn run_scheduled_task(
         ));
     }
     let ran = scheduler.run_now(task_id.to_owned()).await;
-    let ran = ran.map_err(|message| refused("orchestration_error", message))?;
+    let ran = ran.map_err(|message| {
+        message.map_or(Stop::Defect, |message| {
+            refused("orchestration_error", message)
+        })
+    })?;
     let mut result = json!({ "taskId": ran.task["id"], "threadId": ran.thread_id });
     if let Some(thread_id) = &ran.thread_id {
         result["link"] = json!(link(scope, thread_id, None)?);
