@@ -602,12 +602,15 @@ const TASK_FOLDER = /(worktrees[\\/]+)ortres-scenarios-[^\\/]+([\\/]+[^\\/]+)-[0
 
 /** Puts names in the place of paths that differ from run to run. */
 export function createPathMask(replacements) {
+  const escaped = (value) => JSON.stringify(value).slice(1, -1);
   const replacementsSorted = [...replacements]
     .filter(([, value]) => typeof value === "string" && value.length > 0)
     .flatMap(([name, value]) => [
       [value, `<${name}>`],
       [value.replaceAll("\\", "/"), `<${name}>`],
-      [JSON.stringify(value).slice(1, -1), `<${name}>`],
+      [escaped(value), `<${name}>`],
+      // A path that a message quotes, in a record that is JSON itself.
+      [escaped(escaped(value)), `<${name}>`],
     ])
     .sort((a, b) => b[0].length - a[0].length);
   return (value) => {

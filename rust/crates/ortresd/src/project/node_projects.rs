@@ -342,8 +342,21 @@ pub struct NodeProjectFolders {
 }
 
 impl NodeProjectFolders {
+    /// `scratchRoot` and `namedProjectsRoot`, which only read.
+    pub async fn roots(&self, sources: &Sources) -> Result<(Option<String>, String), Failure> {
+        let folders = self.folders_of(sources)?;
+        let scratch = folders.scratch_root().await;
+        Ok((scratch, folders.named_projects_root().to_owned()))
+    }
+
     /// Hands the request back unless Node can dispatch it, before anything is written.
     async fn open(&self, sources: &Sources) -> Result<Arc<ManagedProjectFolders>, Failure> {
+        let folders = self.folders_of(sources)?;
+        ready(&sources.node).await?;
+        Ok(folders)
+    }
+
+    fn folders_of(&self, sources: &Sources) -> Result<Arc<ManagedProjectFolders>, Failure> {
         let git = sources.git.as_deref();
         let git = git.map(str::to_owned);
         let git = git.ok_or_else(|| hand_back_because(HandBack::NoGit))?;
@@ -351,7 +364,6 @@ impl NodeProjectFolders {
             .parent()
             .and_then(Path::to_str);
         let base_dir = base_dir.ok_or_else(|| hand_back_because(HandBack::Unsupported))?;
-        ready(&sources.node).await?;
         let folders = self.folders.get_or_init(|| {
             Arc::new(make(ManagedProjectFoldersDeps {
                 base_dir: base_dir.to_owned(),

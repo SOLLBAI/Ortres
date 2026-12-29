@@ -43,6 +43,25 @@ export interface SidecarListen {
   readonly cwd: string;
   /** Null when nothing can update this server, which ortresd then tells a client that asks. */
   readonly serverSelfUpdate: ServerSelfUpdateCapability | null;
+  /** What `server.getConfig` says of this process and its options (server_get_config.rs). */
+  readonly serverFacts: {
+    readonly mode: string;
+    readonly development: boolean;
+    readonly tailscaleServeEnabled: boolean;
+    readonly tailscaleServePort: number;
+    readonly desktopAppUpdate: boolean;
+    readonly version: string;
+    readonly architecture: string;
+    readonly process: {
+      readonly executablePath: string;
+      /** The first two, which name the entry script. */
+      readonly arguments: ReadonlyArray<string>;
+      readonly isExecutable: boolean;
+      readonly invokedAs: string;
+      readonly workingDirectory: string;
+      readonly homeDirectory: string;
+    };
+  };
 }
 
 export const sidecarListenLine = (listen: SidecarListen): string =>
