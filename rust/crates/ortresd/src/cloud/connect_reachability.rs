@@ -105,6 +105,51 @@ fn exit_node_hint(exit_node: Option<&TailscaleExitNode>) -> Option<String> {
     ))
 }
 
+const CAUSES: [&str; 9] = [
+    "not_linked",
+    "connector_not_running",
+    "connector_not_ready",
+    "edge_unreachable",
+    "no_connector",
+    "origin_unreachable",
+    "dns_failed",
+    "timeout",
+    "unexpected_response",
+];
+
+impl Reachability {
+    /// What a server answered to `connect.checkReachability`.
+    pub fn decode(answer: &Value) -> Option<Self> {
+        let text = |name: &str| answer.get(name)?.as_str().map(str::to_owned);
+        let or_null = |name: &str| match answer.get(name)? {
+            Value::Null => Some(None),
+            value => value.as_str().map(|value| Some(value.to_owned())),
+        };
+        let checked_at = text("checkedAt")?;
+        match answer.get("status")?.as_str()? {
+            "reachable" => Some(Self::Reachable {
+                checked_at,
+                ready_connections: match answer.get("readyConnections")? {
+                    Value::Null => None,
+                    count => Some(count.as_i64()?),
+                },
+                protocol: or_null("protocol")?,
+            }),
+            "unreachable" => {
+                let cause = text("cause")?;
+                Some(Self::Unreachable {
+                    checked_at,
+                    cause: CAUSES.into_iter().find(|known| *known == cause)?,
+                    reason: text("reason")?,
+                    hint: or_null("hint")?,
+                    fix: text("fix")?,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
 const RESTART: &str = "Restart Ortres. If it stays, run `t3 connect` again.";
 
 /// Why, and what to do about it.
@@ -292,7 +337,7 @@ fn help_url(cause: &str) -> String {
 }
 
 /// `formatReachabilityFailure` and `formatConnectReachable`: what the log says.
-fn format_result(result: &Reachability) -> String {
+pub fn format_result(result: &Reachability) -> String {
     match result {
         Reachability::Reachable {
             ready_connections,

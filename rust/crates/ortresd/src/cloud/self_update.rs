@@ -285,8 +285,8 @@ fn running_deps(host: &SelfUpdateHost, runner: &PinnedRuntimeRunner) -> RunningD
 }
 
 /// `pruneRuntimesOnStart`: a server starting from the runtime its launcher settled on means
-/// runtimes left by earlier updates can go. Node still does this while it starts the server.
-#[allow(dead_code)]
+/// runtimes left by earlier updates can go. Node still does this while it starts the server, and
+/// `t3 update` once it has switched.
 pub async fn prune_runtimes_on_start(
     base_dir: &str,
     managed: bool,

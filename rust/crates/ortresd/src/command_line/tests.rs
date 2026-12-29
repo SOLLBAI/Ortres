@@ -267,7 +267,7 @@ async fn a_server_certificate_has_every_name_of_the_san_option() {
 }
 
 #[derive(Clone)]
-struct Stub {
+pub struct Stub {
     status: StatusCode,
     body: &'static str,
     /// The path, the two headers that carry a secret, and the body.
@@ -292,7 +292,7 @@ async fn answer(
 }
 
 impl Stub {
-    async fn start(status: StatusCode, body: &'static str) -> (Self, u16) {
+    pub async fn start(status: StatusCode, body: &'static str) -> (Self, u16) {
         let stub = Self {
             status,
             body,
@@ -303,6 +303,11 @@ impl Stub {
         let router = Router::new().fallback(answer).with_state(stub.clone());
         tokio::spawn(async move { axum::serve(listener, router).await });
         (stub, port)
+    }
+
+    pub fn routes(&self) -> Vec<String> {
+        let asked = self.asked.lock().unwrap();
+        asked.iter().map(|(route, ..)| route.clone()).collect()
     }
 }
 
@@ -527,11 +532,19 @@ fn names_a_command_the_way_this_program_takes_it() {
     let program = ortres_shared::host_process::executable_path();
     let own = host.command("pair", &["--json"]);
     assert!(own.contains(&program), "{own}");
-    assert!(own.ends_with(" --without-node pair --json"), "{own}");
+    // For PowerShell every argument is quoted, as `hostShellWord` of cli/invocation.ts does.
+    let expected = if cfg!(windows) {
+        " --without-node pair \"--json\""
+    } else {
+        " --without-node pair --json"
+    };
+    assert!(own.ends_with(expected), "{own}");
     let start = host.command("service start", &[]);
     assert!(start.ends_with(" --without-node service start"), "{start}");
-    assert!(host.command("up", &[]).ends_with(" up"));
-    assert!(!host.command("up", &[]).contains("--without-node"));
+    let alone = host.command("", &[]);
+    assert!(alone.ends_with(" --without-node start"), "{alone}");
+    assert!(host.command("elsewhere", &[]).ends_with(" elsewhere"));
+    assert!(!host.command("elsewhere", &[]).contains("--without-node"));
 }
 
 fn line(args: &[&str]) -> Vec<String> {
@@ -542,15 +555,14 @@ const ORTRESD: &str = "/opt/ortres/ortresd";
 const T3: &str = "/home/user/.ortres/runtime/versions/1.2.3/t3";
 
 #[test]
-fn takes_every_command_only_behind_its_option() {
+fn takes_every_command_behind_its_option_or_as_t3() {
     let commands = spec::ROOT.subcommands;
     assert!(commands.iter().any(|command| command.name == "serve"));
     assert!(commands.iter().any(|command| command.name == "start"));
     for command in commands {
         let bare = line(&[command.name, "--base-dir", "/home/other"]);
-        for program in [ORTRESD, T3] {
-            assert_eq!(taken(&bare, program), None, "{}", command.name);
-        }
+        assert_eq!(taken(&bare, ORTRESD), None, "{}", command.name);
+        assert_eq!(taken(&bare, T3), Some(&bare[..]), "{}", command.name);
         let mut behind = line(&["--without-node"]);
         behind.extend(bare.clone());
         assert_eq!(taken(&behind, ORTRESD), Some(&bare[..]), "{}", command.name);
@@ -563,17 +575,69 @@ fn leaves_every_other_line_to_whoever_had_it() {
         &[][..],
         &["up"],
         &["connect"],
+        &["--help"],
         &["--attach"],
         &["--node", "node", "serve"],
         &["--log-level", "debug", "serve"],
         &["--without-node"],
-        &["--without-node", "doctor"],
         &["--without-node", "--port", "80"],
         &["--without-node", "--", "serve"],
         &["--version"],
     ] {
         assert_eq!(taken(&line(args), ORTRESD), None, "{args:?}");
     }
+}
+
+#[test]
+fn as_t3_it_takes_all_but_the_options_of_the_server_itself() {
+    for args in [&[][..], &["--port", "80"], &["./app"], &["nothing-here"]] {
+        assert_eq!(taken(&line(args), T3), Some(&line(args)[..]), "{args:?}");
+    }
+    for args in [
+        &["--without-node"][..],
+        &["--without-node", "--port", "80"],
+        &["--node", "node", "serve"],
+        &["--node-entry", "bin.mjs"],
+    ] {
+        assert_eq!(taken(&line(args), T3), None, "{args:?}");
+    }
+}
+
+#[test]
+fn without_a_command_word_it_starts() {
+    let machine = Host::new(Vec::new(), "/home/user".to_owned(), "/".into());
+    let alone = invocation(&["--port=80", "./app"]);
+    assert!(alone.path.is_empty());
+    assert_eq!(
+        server_arguments(&alone, &machine),
+        server_arguments(&invocation(&["start", "--port=80", "./app"]), &machine)
+    );
+    // An option before the command word is not one of the command.
+    let serve = invocation(&["--port=80", "serve"]);
+    assert_eq!(serve.path, ["serve"]);
+    assert_eq!(serve.flag("port"), None);
+}
+
+#[test]
+fn a_word_that_is_no_folder_is_an_unknown_command() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::create_dir(folder.path().join("app")).unwrap();
+    let host = Host::new(
+        Vec::new(),
+        "/home/user".to_owned(),
+        folder.path().to_owned(),
+    );
+    let refused = |word: &str| refuse_unknown_command(&invocation(&[word]), &host);
+    for word in ["app", " app ", "./new", "..", "~", "a/b"] {
+        assert_eq!(refused(word), Ok(()), "{word}");
+    }
+    let Err(Failure(error)) = refused("updte") else {
+        panic!("it was taken for a folder");
+    };
+    assert!(
+        error.starts_with("Unknown command \"updte\". Use "),
+        "{error}"
+    );
 }
 
 #[test]

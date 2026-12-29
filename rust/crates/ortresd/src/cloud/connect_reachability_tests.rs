@@ -58,6 +58,8 @@ fn says_what_node_says() {
             "{known}"
         );
         assert_eq!(format_result(&result), diagnosis["text"], "{known}");
+        let answer = serde_json::to_value(&result).unwrap();
+        assert_eq!(Reachability::decode(&answer), Some(result), "{known}");
     }
 }
 

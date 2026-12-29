@@ -44,6 +44,8 @@ pub struct Argument {
 pub struct Command {
     pub name: &'static str,
     pub description: &'static str,
+    /// What the list of the command above says, where that is not the description.
+    pub short: Option<&'static str>,
     pub flags: &'static [Flag],
     pub arguments: &'static [Argument],
     pub subcommands: &'static [Command],
@@ -96,6 +98,7 @@ pub const fn command(
     Command {
         name,
         description,
+        short: None,
         flags,
         arguments,
         subcommands: &[],
@@ -260,51 +263,58 @@ const AUTO_BOOTSTRAP_PROJECT: Flag = flag(
     "Create a project for the current working directory on startup when missing.",
 );
 
-const SERVE: Command = command(
-    "serve",
-    "Run Ortres in this terminal without opening a browser, and print pairing details. The background service runs this. To set up access from your other devices, run `t3 up`.",
-    &[
-        MODE,
-        PORT,
-        HOST,
-        BASE_DIR,
-        DEV_URL,
-        NO_BROWSER,
-        BOOTSTRAP_FD,
-        LOG_WEBSOCKET_EVENTS,
-        TAILSCALE_SERVE,
-        TAILSCALE_SERVE_PORT,
-        LAN,
-        MTLS,
-        TLS_CERT,
-        TLS_KEY,
-        TLS_CA,
-    ],
-    &[CWD],
-);
-const START: Command = command(
-    "start",
-    "Same as `t3`.",
-    &[
-        MODE,
-        PORT,
-        HOST,
-        BASE_DIR,
-        DEV_URL,
-        NO_BROWSER,
-        BOOTSTRAP_FD,
-        AUTO_BOOTSTRAP_PROJECT,
-        LOG_WEBSOCKET_EVENTS,
-        TAILSCALE_SERVE,
-        TAILSCALE_SERVE_PORT,
-        LAN,
-        MTLS,
-        TLS_CERT,
-        TLS_KEY,
-        TLS_CA,
-    ],
-    &[CWD],
-);
+const SERVE: Command = Command {
+    short: Some("Run Ortres in this terminal, with no browser."),
+    ..command(
+        "serve",
+        "Run Ortres in this terminal without opening a browser, and print pairing details. The background service runs this. To set up access from your other devices, run `t3 up`.",
+        &[
+            MODE,
+            PORT,
+            HOST,
+            BASE_DIR,
+            DEV_URL,
+            NO_BROWSER,
+            BOOTSTRAP_FD,
+            LOG_WEBSOCKET_EVENTS,
+            TAILSCALE_SERVE,
+            TAILSCALE_SERVE_PORT,
+            LAN,
+            MTLS,
+            TLS_CERT,
+            TLS_KEY,
+            TLS_CA,
+        ],
+        &[CWD],
+    )
+};
+
+const START: Command = Command {
+    is_listed: false,
+    ..command(
+        "start",
+        "Same as `t3`.",
+        &[
+            MODE,
+            PORT,
+            HOST,
+            BASE_DIR,
+            DEV_URL,
+            NO_BROWSER,
+            BOOTSTRAP_FD,
+            AUTO_BOOTSTRAP_PROJECT,
+            LOG_WEBSOCKET_EVENTS,
+            TAILSCALE_SERVE,
+            TAILSCALE_SERVE_PORT,
+            LAN,
+            MTLS,
+            TLS_CERT,
+            TLS_KEY,
+            TLS_CA,
+        ],
+        &[CWD],
+    )
+};
 
 const PAIR_TTL: Flag = checked(
     "ttl",
@@ -627,6 +637,15 @@ const SERVICE_INSTALL: Command = command(
     &[BASE_DIR, ALLOW_DOWNGRADE],
     &[],
 );
+const SERVICE_UPDATE: Command = Command {
+    is_listed: false,
+    ..command(
+        "update",
+        "Deprecated. Run `t3 update` to move to a newer release.",
+        &[BASE_DIR, ALLOW_DOWNGRADE],
+        &[],
+    )
+};
 const SERVICE_RESTART: Command = command(
     "restart",
     "Restart the background service. Picks up a version installed by `t3 update` that was not restarted at the time.",
@@ -673,7 +692,7 @@ const SERVICE_PROTECT: Command = command(
     &[BASE_DIR, UNDO, PROTECT_YES],
     &[],
 );
-/// The last two are not in Node.
+/// `stop` and `start` are not in Node.
 const SERVICE: Command = group(
     "service",
     "Manage the Ortres background service.",
@@ -685,6 +704,7 @@ const SERVICE: Command = group(
         SERVICE_PROTECT,
         SERVICE_STOP,
         SERVICE_START,
+        SERVICE_UPDATE,
     ],
 );
 
@@ -711,14 +731,37 @@ const UNINSTALL: Command = command(
     &[],
 );
 
-/// Its own options and help stay with whoever ran without a command word before.
-pub static ROOT: Command = group(
-    "t3",
-    "",
-    &[
-        SERVE, START, PAIR, AUTH, PROJECT, STATUS, SERVICE, UNINSTALL, BROWSER, TRIAGE,
-    ],
-);
+/// Alone it does what `start` does.
+pub static ROOT: Command = Command {
+    flags: START.flags,
+    arguments: START.arguments,
+    runs_alone: true,
+    ..group(
+        "t3",
+        "Run Ortres in this terminal and open it in your browser. To use it from your other devices, run `t3 up`.",
+        &[
+            SERVE,
+            START,
+            PAIR,
+            AUTH,
+            PROJECT,
+            STATUS,
+            SERVICE,
+            UNINSTALL,
+            BROWSER,
+            TRIAGE,
+            super::install::COMMAND,
+            super::ssh_helper::COMMAND,
+            super::up::COMMAND,
+            super::update::COMMAND,
+            super::connect::COMMAND,
+            super::environment::COMMAND,
+            super::theme::COMMAND,
+            super::thread::COMMAND,
+            super::doctor::COMMAND,
+        ],
+    )
+};
 
 /// Allowed anywhere. `--wizard` and `--completions` are not here.
 pub static GLOBAL_FLAGS: [Flag; 3] = [
@@ -820,7 +863,10 @@ pub fn help(command: &Command, path: &[&str]) -> String {
         let rows = command.subcommands.iter();
         let rows: Vec<_> = rows
             .filter(|command| command.is_listed)
-            .map(|command| (command.name.to_owned(), command.description.to_owned()))
+            .map(|command| {
+                let description = command.short.unwrap_or(command.description);
+                (command.name.to_owned(), description.to_owned())
+            })
             .collect();
         sections.push(format!("SUBCOMMANDS\n{}", table(&rows, Some(20))));
     }

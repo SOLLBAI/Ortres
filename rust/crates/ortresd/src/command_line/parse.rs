@@ -17,7 +17,7 @@ const MAX_DURATION_MS: f64 = 100.0 * 366.0 * 24.0 * 60.0 * 60.0 * 1000.0;
 /// Every value in it fits its flag.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Invocation {
-    /// Without `t3`.
+    /// Without `t3`, so nothing for `t3` alone.
     pub path: Vec<&'static str>,
     pub flags: BTreeMap<&'static str, Vec<String>>,
     pub arguments: Vec<String>,
@@ -289,7 +289,6 @@ fn unrecognized(token: &OptionToken, command: &Command, path: &[&str]) -> String
     )
 }
 
-/// `args` starts with a command word.
 pub fn parse(args: &[String]) -> Parsed {
     let end = args.iter().position(|arg| arg == "--");
     let (options, operands) = match end {
@@ -311,10 +310,11 @@ pub fn parse(args: &[String]) -> Parsed {
                     if let Some(subcommand) = command.subcommand(&word) {
                         command = subcommand;
                         path.push(subcommand.name);
+                        flags.clear();
                         continue;
                     }
                     awaits_command = false;
-                    if !command.subcommands.is_empty() {
+                    if !command.subcommands.is_empty() && command.arguments.is_empty() {
                         let names = command.subcommands.iter();
                         let names = names.filter(|command| command.is_listed);
                         let names = names.map(|command| command.name.to_owned()).collect();

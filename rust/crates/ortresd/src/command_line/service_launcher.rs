@@ -1,37 +1,49 @@
 //! `__service-launcher` and `__service-preflight`, which the service manager and an install run by
 //! the names that apps/server/src/serviceLauncher.ts gave them. The launcher keeps the server of
-//! one home running. It starts the version that is selected and makes no updates itself: only
-//! `service install` changes the version, while this is stopped.
+//! one home running. It starts the version that is selected, and tries a selected update first
+//! ([`trial`]), which `t3 update` asks for. `service install` changes the version while this is
+//! stopped.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ortres_shared::host_process;
+use ortres_store::database_maintenance::reclaim_files;
 use tokio::process::{Child, Command};
 
 use super::home::version;
+use super::spec::{AUTO_BOOTSTRAP, NO_BROWSER_NAME};
+use crate::cloud::boot_service::boot_service_unit_path::boot_service_unit_path;
+use crate::cloud::node_self_update::runner;
 use crate::cloud::pinned_runtime::pinned_runtime_paths;
 use crate::cloud::service_preflight::run_service_preflight;
 use crate::cloud::service_protocol::{
-    SERVICE_RESTART_PENDING_FILE, SERVICE_STOP_MARKER_FILE, SERVICE_UNIT_ENV, ServiceUpdateRecord,
-    compare_exact_service_versions, is_exact_service_version,
+    SERVICE_LAUNCHER_CONTEXT_ENV, SERVICE_RESTART_PENDING_FILE, SERVICE_STOP_MARKER_FILE,
+    SERVICE_UNIT_ENV, ServiceUpdateRecord, compare_exact_service_versions,
+    is_exact_service_version,
 };
+use crate::cloud::user_manager_oom::RESTORE_OOMD_WATCH_SCRIPT;
 use crate::provider::antigravity_installation::free_space::read_disk;
 use crate::server_ownership::is_server_ownership_held;
+use crate::service_launcher::launcher::LauncherSelectionOptions;
 use crate::service_launcher::restore_marker_path::{
     SqliteLock, read_service_state, runtime_exists, service_launcher_lock_path, service_state_path,
-    serving_lock_path, try_acquire_sqlite_lock,
+    service_task_name, serving_lock_path, try_acquire_sqlite_lock,
 };
-use crate::service_launcher::service_log_path::read_service_environment;
+use crate::service_launcher::service_log_path::{BackupSpaceProbe, read_service_environment};
+use crate::service_launcher::trial::{self, Event, Outcome};
 use crate::service_launcher::{
     DISK_SPACE_RETRY_MS, LOCK_ATTEMPTS, LOCK_RETRY_MS, MIN_SERVICE_START_FREE_BYTES,
-    STATE_DIR_OWNED_EXIT_CODE, STATE_DIR_OWNER_POLL_MS,
+    STATE_DIR_OWNED_EXIT_CODE, STATE_DIR_OWNER_POLL_MS, ServiceUnit, register_service_task,
+    run_schtasks,
 };
 use crate::shutdown::{self, StopRequests};
 use crate::without_node;
+use crate::without_node::options::SUPERVISED;
 
 pub const LAUNCHER: &str = "__service-launcher";
 pub const PREFLIGHT: &str = "__service-preflight";
@@ -43,6 +55,7 @@ const LAST_RESTART: Duration = Duration::from_secs(60);
 const STOP_GRACE: Duration = Duration::from_secs(20);
 const LOG_CHECK: Duration = Duration::from_secs(10 * 60);
 const MAX_LOG_BYTES: u64 = 10 * 1024 * 1024;
+const RELOAD_LIMIT: Duration = Duration::from_secs(30);
 
 /// The exit code of the command that `args` name, if it is one of these.
 pub fn run_internal(args: &[String]) -> Option<i32> {
@@ -184,11 +197,90 @@ async fn keep_log_short(path: Option<String>) {
     }
 }
 
+/// Those of `t3 serve`, and that this launcher starts the server again.
+fn server_arguments() -> [String; 4] {
+    [
+        without_node::ARGUMENT.to_owned(),
+        format!("--{AUTO_BOOTSTRAP}=false"),
+        format!("--{NO_BROWSER_NAME}=true"),
+        format!("--{SUPERVISED}=true"),
+    ]
+}
+
+async fn reload_with(program: &str, args: &[&str]) {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let error = match tokio::time::timeout(RELOAD_LIMIT, command.status()).await {
+        Ok(Ok(status)) if status.success() => return,
+        Ok(Ok(status)) => status.to_string(),
+        Ok(Err(error)) => error.to_string(),
+        Err(_) => "it took too long".to_owned(),
+    };
+    eprintln!("[service-launcher] {program} did not work: {error}");
+}
+
+async fn reload_units() {
+    match host_process::platform() {
+        "win32" => {
+            let variable = |name| std::env::var(name).unwrap_or_default();
+            let task = service_task_name(&variable("USERDOMAIN"), &variable("USERNAME"));
+            let Some(unit) = unit_path().await else {
+                return;
+            };
+            let schtasks = |args: Vec<String>| async move { run_schtasks(&args).await };
+            if let Err(error) = register_service_task(&unit, &task, schtasks).await {
+                eprintln!("[service-launcher] Could not register {task}: {error}");
+            }
+        }
+        "linux" => {
+            reload_with("systemctl", &["--user", "daemon-reload"]).await;
+            // A reload drops what `service protect` set for the user manager.
+            reload_with("/bin/sh", &["-c", RESTORE_OOMD_WATCH_SCRIPT]).await;
+        }
+        _ => {}
+    }
+}
+
+/// With the variables of the service manager, not with those of `service.env`.
+async fn unit_path() -> Option<String> {
+    let home = host_process::home_directory();
+    let environment = host_process::environment();
+    boot_service_unit_path(host_process::platform(), &home, &environment, &runner()).await
+}
+
+/// `serviceUnitFromEnvironment`. `name` is what the manager said that it started.
+async fn service_unit(name: Option<&str>) -> Option<ServiceUnit> {
+    let name = name.map(str::trim).filter(|name| !name.is_empty())?;
+    let path = unit_path().await?;
+    let is_it = Path::new(&path)
+        .file_name()
+        .is_some_and(|file| file == name);
+    is_it.then(|| ServiceUnit {
+        path,
+        reload: Arc::new(|| Box::pin(reload_units())),
+    })
+}
+
 struct Launcher {
     base_dir: String,
     environment: Vec<(String, String)>,
+    unit: Option<String>,
     log: Log,
     stop: StopRequests,
+    /// Also when that came while a server was ending, so that no other one starts.
+    is_asked: bool,
+}
+
+enum Next {
+    /// Of this version.
+    Server(String, Child),
+    Asked,
+    Owned,
 }
 
 enum Ended {
@@ -223,10 +315,15 @@ async fn keep_running(given: Given) -> Result<(), String> {
         environment.push(("ORTRES_LAN".to_owned(), "true".to_owned()));
     }
     let log = Log::open(given.log_file.as_deref())?;
+    let unit = inherited
+        .into_iter()
+        .find(|(name, _)| name == SERVICE_UNIT_ENV);
     let launcher = Launcher {
         environment,
+        unit: unit.map(|(_, unit)| unit),
         log,
         stop,
+        is_asked: false,
         base_dir,
     };
     tokio::select! {
@@ -238,10 +335,13 @@ async fn keep_running(given: Given) -> Result<(), String> {
 impl Launcher {
     /// `false` when it was asked to stop meanwhile.
     async fn wait(&mut self, time: Duration) -> bool {
-        tokio::select! {
-            () = tokio::time::sleep(time) => true,
-            () = self.stop.next() => false,
+        if !self.is_asked {
+            tokio::select! {
+                () = tokio::time::sleep(time) => {}
+                () = self.stop.next() => self.is_asked = true,
+            }
         }
+        !self.is_asked
     }
 
     fn runtime_file(&self, name: &str) -> PathBuf {
@@ -259,14 +359,23 @@ impl Launcher {
             None
         };
         let _ = std::fs::remove_file(self.runtime_file(SERVICE_STOP_MARKER_FILE));
+        self.finish_update().await?;
         let mut delay = FIRST_RESTART;
         loop {
             if !self.wait_for_disk_space().await {
                 return Ok(());
             }
-            let version = self.selected_version().await?;
+            let (version, mut child) = match self.next_server().await? {
+                Next::Server(version, child) => (version, child),
+                Next::Asked => return Ok(()),
+                Next::Owned => {
+                    if !self.wait_for_home().await {
+                        return Ok(());
+                    }
+                    continue;
+                }
+            };
             let started = Instant::now();
-            let mut child = self.start(&version)?;
             let pid = child.id().unwrap_or_default();
             self.log.line(&format!("Started t3@{version} (pid {pid})."));
             // Tells an SSH launch that this home has a server.
@@ -280,9 +389,7 @@ impl Launcher {
             };
             match ended {
                 Ended::Asked => {
-                    // The server reads it while it ends.
-                    let _ = std::fs::write(self.runtime_file(SERVICE_STOP_MARKER_FILE), "");
-                    self.stop_server(child).await;
+                    self.stop_for_good(child).await;
                     return Ok(());
                 }
                 Ended::Alone(Some(STATE_DIR_OWNED_EXIT_CODE)) => {
@@ -290,6 +397,12 @@ impl Launcher {
                     if !self.wait_for_home().await {
                         return Ok(());
                     }
+                    delay = FIRST_RESTART;
+                }
+                Ended::Alone(Some(0)) if self.is_repair_asked() => {
+                    drop(serving);
+                    self.log
+                        .line("The server ended to reclaim database space. It starts again.");
                     delay = FIRST_RESTART;
                 }
                 Ended::Alone(code) => {
@@ -309,6 +422,13 @@ impl Launcher {
                 }
             }
         }
+    }
+
+    /// Settings asked for it, and the next server does it before it opens the database.
+    fn is_repair_asked(&self) -> bool {
+        let state_dir = Path::new(&self.base_dir).join("userdata");
+        let (request, _) = reclaim_files(&state_dir.join("statev2.sqlite").to_string_lossy());
+        Path::new(&request).exists()
     }
 
     /// A launcher that is stopping still has it. `None` when this one was asked to stop too.
@@ -349,36 +469,78 @@ impl Launcher {
         }
     }
 
-    async fn selected_version(&self) -> Result<String, String> {
+    async fn selection_options(&self) -> LauncherSelectionOptions {
+        LauncherSelectionOptions {
+            backup_space_probe: BackupSpaceProbe::of_host(),
+            service_unit: service_unit(self.unit.as_deref()).await,
+        }
+    }
+
+    async fn finish_update(&self) -> Result<(), String> {
         let state = read_service_state(&service_state_path(&self.base_dir)).await?;
-        if let Some(ServiceUpdateRecord::Pending(update)) = &state.update {
-            return Err(format!(
-                "An update to t3@{} is not finished, and only the version that began it can go on.",
-                update.target_version
-            ));
+        if !matches!(state.update, Some(ServiceUpdateRecord::Pending(_)) | None) {
+            trial::finish(&self.base_dir, &state, self.selection_options().await).await;
         }
-        let version = state.active_version;
-        if !runtime_exists(&self.base_dir, &version).await {
-            return Err(format!(
-                "Selected t3@{version} runtime is missing or incomplete."
-            ));
+        Ok(())
+    }
+
+    /// Starts what is selected. A selected update is tried first.
+    async fn next_server(&mut self) -> Result<Next, String> {
+        while !self.is_asked {
+            let state = read_service_state(&service_state_path(&self.base_dir)).await?;
+            let Some(ServiceUpdateRecord::Pending(update)) = &state.update else {
+                let version = state.active_version;
+                if !runtime_exists(&self.base_dir, &version).await {
+                    return Err(format!(
+                        "Selected t3@{version} runtime is missing or incomplete."
+                    ));
+                }
+                self.forget_awaited_restart(&version);
+                let child = self.spawn(&version, None)?;
+                return Ok(Next::Server(version, child));
+            };
+            self.forget_awaited_restart(&update.target_version);
+            let base_dir = self.base_dir.clone();
+            let options = self.selection_options().await;
+            match trial::go_on(self, &base_dir, &state, update, options).await? {
+                Outcome::Committed(child) => {
+                    return Ok(Next::Server(update.target_version.clone(), child));
+                }
+                Outcome::Returned => {}
+                Outcome::Owned => return Ok(Next::Owned),
+                Outcome::Asked(child) => {
+                    if let Some(child) = child {
+                        self.stop_for_good(child).await;
+                    }
+                    return Ok(Next::Asked);
+                }
+            }
         }
+        Ok(Next::Asked)
+    }
+
+    /// A server that finds the file ends at once, as it is not the version that was waited for.
+    fn forget_awaited_restart(&self, version: &str) {
         let pending = self.runtime_file(SERVICE_RESTART_PENDING_FILE);
         let awaited = std::fs::read_to_string(&pending).unwrap_or_default();
         let awaited = awaited.trim();
         if is_exact_service_version(awaited)
-            && compare_exact_service_versions(awaited, &version) <= 0
+            && compare_exact_service_versions(awaited, version) <= 0
         {
             let _ = std::fs::remove_file(pending);
         }
-        Ok(version)
     }
 
-    fn start(&self, version: &str) -> Result<Child, String> {
+    /// `context` is for a server on trial.
+    fn spawn(&self, version: &str, context: Option<&str>) -> Result<Child, String> {
         let program = pinned_runtime_paths(&self.base_dir, version, host_process::platform());
-        let environment = self.environment.iter().map(|(name, value)| (name, value));
+        let environment = self.environment.iter();
+        let environment = environment
+            .filter(|(name, _)| name != SERVICE_LAUNCHER_CONTEXT_ENV)
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .chain(context.map(|context| (SERVICE_LAUNCHER_CONTEXT_ENV, context)));
         Command::new(&program.entry_path)
-            .args([without_node::ARGUMENT, "serve"])
+            .args(server_arguments())
             .env_clear()
             .envs(environment)
             .stdin(Stdio::null())
@@ -386,6 +548,12 @@ impl Launcher {
             .stderr(self.log.stdio()?)
             .spawn()
             .map_err(|error| format!("Could not start {}: {error}", program.entry_path))
+    }
+
+    async fn stop_for_good(&mut self, child: Child) {
+        // The server reads it while it ends.
+        let _ = std::fs::write(self.runtime_file(SERVICE_STOP_MARKER_FILE), "");
+        self.stop_server(child).await;
     }
 
     async fn stop_server(&mut self, mut child: Child) {
@@ -396,7 +564,11 @@ impl Launcher {
                 return;
             }
         }
-        shutdown::stop_node(&mut child, STOP_GRACE, self.stop.next()).await;
+        let asked = async {
+            self.stop.next().await;
+            self.is_asked = true;
+        };
+        shutdown::stop_node(&mut child, STOP_GRACE, asked).await;
     }
 
     /// Asks twice, as a desktop app that restarts frees the home for a moment.
@@ -427,12 +599,49 @@ impl Launcher {
     }
 }
 
+impl trial::Machine for Launcher {
+    type Server = Child;
+
+    fn start(&mut self, version: &str, context: &str) -> Result<Child, String> {
+        self.spawn(version, Some(context))
+    }
+
+    async fn watch(&mut self, server: &mut Child, time: Duration) -> Event {
+        tokio::select! {
+            biased;
+            ended = server.wait() => Event::Ended(ended.ok().and_then(|status| status.code())),
+            () = self.stop.next() => {
+                self.is_asked = true;
+                Event::Asked
+            }
+            () = tokio::time::sleep(time) => Event::Elapsed,
+        }
+    }
+
+    async fn stop(&mut self, server: Child) {
+        self.stop_server(server).await;
+    }
+
+    async fn wait(&mut self, time: Duration) -> bool {
+        Self::wait(self, time).await
+    }
+
+    async fn wait_for_space(&mut self) -> bool {
+        !self.is_asked && self.wait_for_disk_space().await
+    }
+
+    fn log(&self, text: &str) {
+        self.log.line(text);
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+    use crate::without_node::options::Given;
 
     fn line(args: &[&str]) -> Vec<String> {
         args.iter().map(|arg| (*arg).to_owned()).collect()
@@ -456,6 +665,34 @@ mod tests {
         for args in [&[][..], &["serve"], &["--attach"], &["--without-node"]] {
             assert_eq!(run_internal(&line(args)), None);
         }
+    }
+
+    #[test]
+    fn starts_a_server_that_knows_it_is_started_again() {
+        let environment = vec![("ORTRES_HOME".to_owned(), Some("home".to_owned()))];
+        let args = server_arguments().into_iter().skip(1);
+        let given = Given::parse(args, environment).unwrap();
+        let options = given.resolve(None, Path::new("/"), "/home/user").unwrap();
+        assert!(options.starts_again());
+        assert!(!options.bootstraps_project && !options.opens_browser);
+    }
+
+    #[tokio::test]
+    async fn knows_a_server_that_ended_for_a_repair() {
+        let home = tempfile::tempdir().unwrap();
+        let state_dir = home.path().join("userdata");
+        std::fs::create_dir(&state_dir).unwrap();
+        let launcher = Launcher {
+            base_dir: home.path().to_string_lossy().into_owned(),
+            environment: Vec::new(),
+            unit: None,
+            log: Log(None),
+            stop: StopRequests::new().unwrap(),
+            is_asked: false,
+        };
+        assert!(!launcher.is_repair_asked());
+        std::fs::write(state_dir.join("reclaim-requested"), "1").unwrap();
+        assert!(launcher.is_repair_asked());
     }
 
     #[test]
