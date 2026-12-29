@@ -69,6 +69,9 @@ mod mcp {
     pub mod tool_listing;
     pub mod tool_table;
     pub mod toolkits {
+        pub mod issues {
+            pub mod handlers;
+        }
         pub mod message {
             pub mod handlers;
         }
@@ -1211,6 +1214,7 @@ async fn serve(
         mcp::tool_handler::McpServices {
             tables: Some(Arc::clone(&prepared.tables)),
             store: Some(db.clone()),
+            source_control: source_control.clone(),
         },
     ));
     let state = Arc::new(AppState {

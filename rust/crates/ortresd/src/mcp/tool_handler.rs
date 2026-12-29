@@ -13,12 +13,14 @@ use crate::mcp_tools::{ListedTool, ToolExposure};
 use crate::node_calls::NodeCalls;
 use crate::orchestrator_runtime::run::{self, RunningThreads};
 use crate::owned_tables::OwnedTables;
+use crate::source_control::source_control_services::SourceControlServices;
 
 /// The services of this process that tools use. A tool without its service is Node's.
 #[derive(Default)]
 pub struct McpServices {
     pub tables: Option<Arc<OwnedTables>>,
     pub store: Option<Arc<Store>>,
+    pub source_control: Option<Arc<SourceControlServices>>,
 }
 
 /// What the tools of one server share.
@@ -109,6 +111,8 @@ pub enum ToolOutcome {
     Content { content: Value, structured: Value },
     /// A failure the tool declares, such as an [`OrchestratorMcpFailure`].
     Failure(Value),
+    /// A declared failure of a tool that does not return its failures: Node sends the message alone.
+    ErrorText(String),
     /// A failure it does not declare. Log it first: the client is told nothing of it.
     #[allow(dead_code)]
     Defect,
